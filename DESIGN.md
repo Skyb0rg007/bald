@@ -1,0 +1,165 @@
+# bald — design and performance strategy
+
+Goal: the world's fastest linker. Correctness is non-negotiable; speed is the
+product. We studied mold (C++/TBB) and wild (Rust/rayon) — currently the two
+fastest ELF linkers — and this document records what we're taking from each,
+what we're doing differently, and the roadmap.
+
+## Where the time goes
+
+Both mold's and wild's profiles agree on the shape of a link:
+
+| Phase        | Share of wall time (wild, rustc-sized link) |
+|--------------|---------------------------------------------|
+| Write (copy + relocate) | ~36% |
+| Layout / GC  | ~24% |
+| Symbol resolution | ~18% |
+| Symbol DB build | ~8% |
+| Shutdown (munmap, drops) | ~9% |
+
+Every design decision below is aimed at one of those buckets.
+
+## Core principles
+
+1. **Zero-copy everything.** Inputs are mmapped and `#[repr(C)]` ELF structs
+   are cast directly onto the mapped bytes (`bytemuck`). No intermediate IR,
+   no per-symbol allocations. Input mmaps are deliberately leaked — a linker
+   is a short-lived process; the kernel reclaims pages at exit far faster
+   than any allocator can (mold `madvise(MADV_DONTNEED)`s and `_exit(0)`s for
+   the same reason).
+
+2. **Serial pass list, parallel passes.** mold's concurrency model: the
+   driver is a simple sequential list of phases, and each phase is internally
+   a parallel loop. No futures, no channels, no cross-phase pipelining to
+   reason about. wild shows selective phase overlap (string merging ‖ GC)
+   is worth doing later, but the baseline model stays simple.
+
+3. **Fused copy + relocate.** Relocations are applied while the copied bytes
+   are still hot in cache. mold's design doc calls the relocation cost
+   "effectively zero" when fused with the copy. We do this from day one.
+
+4. **Size everything, then split the output.** Compute the exact size and
+   offset of every output range first; then split the output mmap into
+   disjoint `&mut [u8]` slices (one per input section) and fill them from
+   rayon tasks. This is wild's `OutputSectionPartMap` insight expressed in
+   safe Rust: parallel writing needs no locks and no unsafe because
+   disjointness is proven by construction (`split_at_mut`).
+
+5. **Never hash in the hot path.** Symbol names are hashed exactly once,
+   during resolution. Resolution produces per-file dense arrays mapping
+   symbol index → global index → value, so the relocation loop is pure
+   array indexing. (mold gets this via interned `Symbol*` pointer identity;
+   wild via `SymbolId` ranges.)
+
+6. **Determinism despite parallelism.** Output bytes must be identical run
+   to run regardless of thread count. Anything computed in parallel gets a
+   canonical ordering before it affects layout (mold uses file priority as
+   a global tiebreaker; we use command-line order).
+
+7. **Measure everything.** `--stats` prints per-phase wall times. Every
+   optimization lands with a number attached.
+
+## Current pipeline (v0)
+
+1. **Parse** — rayon-parallel mmap + zero-copy header/symtab/rela table
+   validation per file.
+2. **Resolve** — sequential pass building the global symbol table with ELF
+   precedence (strong > common > weak > undef), duplicate/undefined
+   diagnostics batched so users see all errors at once. Also emits per-file
+   `symbol index → global index` arrays for the hot path.
+3. **Layout** — bin input sections into output sections (mold-style
+   `.text.*` → `.text` name canonicalization); parallel relocation scan
+   decides GOT slots and validates relocation types before we spend any
+   time on layout; commons allocated in `.bss`; sections ordered R → RX → RW
+   (NOBITS last) and grouped into PT_LOAD segments; addresses and file
+   offsets assigned; every symbol value precomputed into per-file arrays
+   (parallel).
+4. **Write** — output file mmapped at final size, split into disjoint slices,
+   parallel fused copy+relocate, then GOT contents, ELF/program/section
+   headers. No msync — the page cache is coherent without it.
+
+### v0 feature set
+
+- ELF x86-64 relocatable objects → static ET_EXEC executable
+- Relocations: `64`, `32`, `32S`, `16`, `8`, `PC64`, `PC32`, `PC16`, `PC8`,
+  `PLT32` (static → direct call), `GOTPC32`, and the `GOTPCREL` family with
+  psABI relaxation (`mov` → `lea` for `REX_GOTPCRELX`, `call *` → direct
+  `call` for `GOTPCRELX`) with real GOT slots as fallback
+- Weak/strong/common symbol semantics, weak-undef → 0
+- Linker-defined symbols: `__ehdr_start`, `__bss_start`, `_edata`, `_end`,
+  `_GLOBAL_OFFSET_TABLE_`, `__init_array_start/end`, …
+- Batch error reporting with symbol/file context
+
+### Deliberate v0 limitations (roadmap order)
+
+1. **Archives (`.a`) and `-L`/`-l`** — required to link against libc.
+   Plan: mold's approach — ignore the archive symbol table, parse all
+   members up front in parallel, emulate extraction semantics with a
+   reachability fixpoint over strong-undef references.
+2. **TLS** (`.tdata`/`.tbss`, TLS relocations + GD→LE/IE relaxation ladder).
+   Rejected inputs fail loudly today.
+3. **COMDAT groups** — dedup keyed by group signature; mold's ordering
+   lesson: dedup must run *after* archive extraction, *before* final
+   resolution.
+4. **`.eh_frame` rebuild** (CIE dedup, dead FDE elimination) + `.eh_frame_hdr`.
+5. **Output `.symtab`** — count → prefix-sum → parallel-fill pattern.
+6. **SHF_MERGE string dedup** — mold's crown jewel: HyperLogLog-sized
+   non-resizing concurrent map whose shards double as the output layout
+   (dedup, layout, and copy reuse one structure).
+7. **`--gc-sections`** — parallel mark-sweep with work-stealing feeders.
+8. **Dynamic linking** (PLT for real, dynsym, `.gnu.hash`, versioning) and
+   **PIE**.
+9. **aarch64/riscv64** backends behind an `Arch` trait.
+
+## Performance techniques adopted from the references
+
+From **mold**:
+- Fused copy+relocate; trap-instruction padding in exec sections (later)
+- Intern-once symbols; resolution as a commutative rank function so parallel
+  resolution is order-independent (planned for the parallel-resolve upgrade)
+- Output file reuse: overwriting an existing output's already-allocated
+  blocks is ~free vs fresh allocation; write to `.file.pid` then `rename()`
+  (planned)
+- `fork()` early-exit: parent returns to the build system the moment the
+  output is written; page teardown happens in the orphaned child (planned)
+- HyperLogLog-sized concurrent maps for string merging (planned with §6)
+- Count → serial prefix over files → parallel fill for symtab/strtab
+- Thread cap (~16–32): linking stops scaling past memory bandwidth
+
+From **wild**:
+- Size-then-split parallel output writing with per-range `&mut [u8]`
+- Group-based sharding (~5 groups per thread, packed FileIds) as the unit
+  of parallelism once file counts get large (planned)
+- Prehashed, sharded symbol hash maps (`PassThroughHasher`) (planned for
+  parallel resolution)
+- Background output-file creation overlapped with layout (planned)
+- `linker-diff`-style differential testing against reference linkers
+  (planned; see Testing)
+
+Deliberately **rejected** (with the references' scars as evidence):
+- Preloading/daemon mode — mold abandoned it; cold links are fast enough
+- Incremental linking — cascading-semantics hazard; gold's null-incremental
+  took 30s. Revisit only with hard evidence
+- Full linker-script language — pragmatic subset only
+
+## Testing strategy
+
+- Integration tests compile real C/asm with the system compiler, link with
+  bald, **execute the result**, and assert on exit codes/stdout. Behavior,
+  not byte-diffs, is ground truth.
+- Error-path tests assert diagnostics (undefined/duplicate symbols) name the
+  symbol and file.
+- `readelf` structural validation.
+- Planned: differential testing against GNU ld/mold outputs (wild's
+  `linker-diff` approach), fuzzing the parser, and linking real-world
+  corpora (musl libc, then full applications) as gates for each roadmap
+  milestone.
+
+## Benchmarking
+
+`scripts/bench.sh` generates a synthetic N-object corpus and compares bald
+against every linker on the machine. Current status (201 objects, 4 cores,
+debug-free release build): **bald ~9ms vs GNU ld ~30-35ms**. This corpus is
+tiny — the point today is catching regressions, not bragging. Real
+benchmarks (mold's and wild's corpora: clang, chromium, rustc artifacts)
+come with archive + dynamic linking support.
