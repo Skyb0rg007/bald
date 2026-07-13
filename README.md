@@ -5,7 +5,9 @@ in that order of proof, the reverse order of design effort.
 
 ## Status
 
-v0: links ELF x86-64 relocatable objects into static executables.
+Links real programs against real (musl) libc — stdio, malloc, pthreads
+with per-thread TLS, constructors, atexit all work. ELF x86-64 static
+executables.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap
@@ -14,6 +16,8 @@ v0: links ELF x86-64 relocatable objects into static executables.
 - Archives (GNU + thin) with lazy extraction via a reachability fixpoint —
   circular archive deps link without `--start-group`
 - `-L`/`-l` library search
+- TLS (LE/IE, and GD/LD relaxed to LE) with PT_TLS
+- COMDAT group deduplication (C++ vague linkage)
 - Weak / common / duplicate / undefined symbol semantics with batch
   diagnostics
 - ~3.5–4× faster than GNU ld on the (small, synthetic) starter benchmark
