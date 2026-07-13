@@ -11,18 +11,21 @@ v0: links ELF x86-64 relocatable objects into static executables.
 - Fused parallel copy + relocate into the output mmap
 - GOTPCREL relaxation (psABI `mov`→`lea`, `call *`→direct) with real GOT
   fallback
+- Archives (GNU + thin) with lazy extraction via a reachability fixpoint —
+  circular archive deps link without `--start-group`
+- `-L`/`-l` library search
 - Weak / common / duplicate / undefined symbol semantics with batch
   diagnostics
 - ~3.5–4× faster than GNU ld on the (small, synthetic) starter benchmark
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance techniques
-adopted from mold and wild, and the roadmap (archives → TLS → COMDAT →
-dynamic linking).
+adopted from mold and wild, and the roadmap (TLS → COMDAT → .eh_frame →
+string merging → gc-sections → dynamic linking).
 
 ## Usage
 
 ```
-bald -o <output> [-e <entry>] [--stats] <objects>...
+bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives>...
 ```
 
 `--stats` prints per-phase wall times to stderr.

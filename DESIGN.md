@@ -90,26 +90,36 @@ Every design decision below is aimed at one of those buckets.
   `_GLOBAL_OFFSET_TABLE_`, `__init_array_start/end`, …
 - Batch error reporting with symbol/file context
 
-### Deliberate v0 limitations (roadmap order)
+### Archives (done)
 
-1. **Archives (`.a`) and `-L`/`-l`** — required to link against libc.
-   Plan: mold's approach — ignore the archive symbol table, parse all
-   members up front in parallel, emulate extraction semantics with a
-   reachability fixpoint over strong-undef references.
-2. **TLS** (`.tdata`/`.tbss`, TLS relocations + GD→LE/IE relaxation ladder).
+Archives (GNU and thin, incl. long-name tables) follow mold's model: the
+archive symbol table is ignored entirely, every member is parsed up front
+(zero-copy slices of the parent map, realigned only when the 2-byte ar
+alignment demands it), and extraction is a reachability fixpoint
+(`resolve::select_live`): a member goes live when a still-unsatisfied
+strong reference resolves to it, or when it upgrades a common (tentative)
+definition to a real one. Weak refs never extract; weak defs suppress
+extraction. Consequences: `--start-group` is a no-op (circular archive
+deps just work), and extraction is independent of thread count and
+archive position — a deliberate, saner deviation from GNU ld's
+left-to-right rescan, same as mold. `-L`/`-l`/`-l:file` search implemented.
+
+### Deliberate limitations (roadmap order)
+
+1. **TLS** (`.tdata`/`.tbss`, TLS relocations + GD→LE/IE relaxation ladder).
    Rejected inputs fail loudly today.
-3. **COMDAT groups** — dedup keyed by group signature; mold's ordering
+2. **COMDAT groups** — dedup keyed by group signature; mold's ordering
    lesson: dedup must run *after* archive extraction, *before* final
    resolution.
-4. **`.eh_frame` rebuild** (CIE dedup, dead FDE elimination) + `.eh_frame_hdr`.
-5. **Output `.symtab`** — count → prefix-sum → parallel-fill pattern.
-6. **SHF_MERGE string dedup** — mold's crown jewel: HyperLogLog-sized
+3. **`.eh_frame` rebuild** (CIE dedup, dead FDE elimination) + `.eh_frame_hdr`.
+4. **Output `.symtab`** — count → prefix-sum → parallel-fill pattern.
+5. **SHF_MERGE string dedup** — mold's crown jewel: HyperLogLog-sized
    non-resizing concurrent map whose shards double as the output layout
    (dedup, layout, and copy reuse one structure).
-7. **`--gc-sections`** — parallel mark-sweep with work-stealing feeders.
-8. **Dynamic linking** (PLT for real, dynsym, `.gnu.hash`, versioning) and
+6. **`--gc-sections`** — parallel mark-sweep with work-stealing feeders.
+7. **Dynamic linking** (PLT for real, dynsym, `.gnu.hash`, versioning) and
    **PIE**.
-9. **aarch64/riscv64** backends behind an `Arch` trait.
+8. **aarch64/riscv64** backends behind an `Arch` trait.
 
 ## Performance techniques adopted from the references
 
