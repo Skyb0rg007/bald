@@ -5,9 +5,9 @@ in that order of proof, the reverse order of design effort.
 
 ## Status
 
-Links real programs against real (musl) libc — stdio, malloc, pthreads
-with per-thread TLS, constructors, atexit all work. ELF x86-64 static
-executables.
+Links real C, C++ (exceptions included), and Rust programs — static
+against musl or glibc, or dynamic against shared libraries (libc.so,
+libstdc++.so, your own .so files). ELF x86-64; PIE is next.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap
@@ -22,9 +22,14 @@ executables.
   diagnostics
 - ~3.5–4× faster than GNU ld on the (small, synthetic) starter benchmark
 
-See [DESIGN.md](DESIGN.md) for the architecture, the performance techniques
-adopted from mold and wild, and the roadmap (TLS → COMDAT → .eh_frame →
-string merging → gc-sections → dynamic linking).
+- Dynamic executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
+  relocations (with glibc's alias sets), .dynsym/.hash, DT_NEEDED
+- IFUNC/IRELATIVE, --gc-sections, SHF_MERGE dedup, COMDAT, TLS,
+  .eh_frame rebuild + .eh_frame_hdr
+
+See [DESIGN.md](DESIGN.md) for the architecture, the performance
+techniques adopted from mold and wild, and the roadmap (PIE →
+shared-library output → RELRO/BIND_NOW → symbol versioning).
 
 ## Usage
 
