@@ -104,22 +104,34 @@ deps just work), and extraction is independent of thread count and
 archive position — a deliberate, saner deviation from GNU ld's
 left-to-right rescan, same as mold. `-L`/`-l`/`-l:file` search implemented.
 
+### TLS (done)
+
+`.tdata`/`.tbss` layout with a PT_TLS segment (`.tbss` is address-virtual:
+it defines template offsets but occupies no runtime address space), x86-64
+variant-2 thread pointer (`tp = align_up(vaddr + memsz, align)`), and the
+full traditional relocation family: TPOFF32/64 (local-exec), GOTTPOFF
+(initial-exec, GOT slots holding TP offsets), and TLSGD/TLSLD always
+relaxed to local-exec — a static executable needs no `__tls_get_addr`, so
+the psABI GD/LD code sequences are rewritten to `mov %fs:0` forms and the
+paired call relocation is consumed. `__tls_get_addr` gets deferred
+undefined handling: no error at resolution time, but any reference that
+survives relaxation is diagnosed during relocation. TLSDESC
+(`-mtls-dialect=gnu2`) is rejected with a clear error for now.
+
 ### Deliberate limitations (roadmap order)
 
-1. **TLS** (`.tdata`/`.tbss`, TLS relocations + GD→LE/IE relaxation ladder).
-   Rejected inputs fail loudly today.
-2. **COMDAT groups** — dedup keyed by group signature; mold's ordering
+1. **COMDAT groups** — dedup keyed by group signature; mold's ordering
    lesson: dedup must run *after* archive extraction, *before* final
    resolution.
-3. **`.eh_frame` rebuild** (CIE dedup, dead FDE elimination) + `.eh_frame_hdr`.
-4. **Output `.symtab`** — count → prefix-sum → parallel-fill pattern.
-5. **SHF_MERGE string dedup** — mold's crown jewel: HyperLogLog-sized
+2. **`.eh_frame` rebuild** (CIE dedup, dead FDE elimination) + `.eh_frame_hdr`.
+3. **Output `.symtab`** — count → prefix-sum → parallel-fill pattern.
+4. **SHF_MERGE string dedup** — mold's crown jewel: HyperLogLog-sized
    non-resizing concurrent map whose shards double as the output layout
    (dedup, layout, and copy reuse one structure).
-6. **`--gc-sections`** — parallel mark-sweep with work-stealing feeders.
-7. **Dynamic linking** (PLT for real, dynsym, `.gnu.hash`, versioning) and
+5. **`--gc-sections`** — parallel mark-sweep with work-stealing feeders.
+6. **Dynamic linking** (PLT for real, dynsym, `.gnu.hash`, versioning) and
    **PIE**.
-8. **aarch64/riscv64** backends behind an `Arch` trait.
+7. **aarch64/riscv64** backends behind an `Arch` trait.
 
 ## Performance techniques adopted from the references
 
