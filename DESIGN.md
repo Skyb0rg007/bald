@@ -118,20 +118,44 @@ undefined handling: no error at resolution time, but any reference that
 survives relaxation is diagnosed during relocation. TLSDESC
 (`-mtls-dialect=gnu2`) is rejected with a clear error for now.
 
+### COMDAT groups (done)
+
+GRP_COMDAT groups dedup by signature symbol name, first live file wins.
+Ordering is load-bearing: after archive extraction (only live files own
+groups), before resolution (discarded STB_GNU_UNIQUE definitions must
+never enter the symbol table).
+
+### .eh_frame (done)
+
+Parsed and rebuilt, not concatenated: CIEs dedup by content + resolved
+relocations, FDEs of COMDAT-discarded functions are dropped, and
+`.eh_frame_hdr` (sorted binary-search table) is emitted with
+PT_GNU_EH_FRAME. Validated by libgcc's production unwinder walking a
+real stack through our tables.
+
+### Output .symtab (done)
+
+Named locals + defined globals with output section indices; `-s` skips
+it. Sequential build for now; count → prefix-sum → parallel-fill when
+profiles demand.
+
+### Milestone reached: real programs against real libc
+
+bald links genuine binaries against musl's static libc.a: stdio, malloc,
+qsort, float printf, errno, constructors, atexit, and pthreads with
+per-thread TLS all verified by executing the results in CI.
+
 ### Deliberate limitations (roadmap order)
 
-1. **COMDAT groups** — dedup keyed by group signature; mold's ordering
-   lesson: dedup must run *after* archive extraction, *before* final
-   resolution.
-2. **`.eh_frame` rebuild** (CIE dedup, dead FDE elimination) + `.eh_frame_hdr`.
-3. **Output `.symtab`** — count → prefix-sum → parallel-fill pattern.
-4. **SHF_MERGE string dedup** — mold's crown jewel: HyperLogLog-sized
+1. **SHF_MERGE string dedup** — mold's crown jewel: HyperLogLog-sized
    non-resizing concurrent map whose shards double as the output layout
    (dedup, layout, and copy reuse one structure).
-5. **`--gc-sections`** — parallel mark-sweep with work-stealing feeders.
-6. **Dynamic linking** (PLT for real, dynsym, `.gnu.hash`, versioning) and
+2. **IFUNC/IRELATIVE** (.iplt stubs, `__rela_iplt_start/end`) — unlocks
+   static glibc, and with it `g++ -static` C++ exceptions and Rust.
+3. **`--gc-sections`** — parallel mark-sweep with work-stealing feeders.
+4. **Dynamic linking** (PLT for real, dynsym, `.gnu.hash`, versioning) and
    **PIE**.
-7. **aarch64/riscv64** backends behind an `Arch` trait.
+5. **aarch64/riscv64** backends behind an `Arch` trait.
 
 ## Performance techniques adopted from the references
 
