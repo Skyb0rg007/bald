@@ -8,7 +8,8 @@ in that order of proof, the reverse order of design effort.
 Links real C, C++ (exceptions included), and Rust programs the stock
 toolchains produce — `gcc hello.c` works with zero flags. Static
 (musl/glibc), dynamic (against libc.so, libstdc++.so, your own .so),
-and position-independent (PIE, the modern default). ELF x86-64.
+position-independent (PIE, the modern default), and shared libraries
+(`-shared`, exported dynsym + DT_SONAME, dlopen-able). ELF x86-64.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap
@@ -25,13 +26,18 @@ and position-independent (PIE, the modern default). ELF x86-64.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,
-  .dynsym/.hash, DT_NEEDED, DT_FLAGS_1
+  .dynsym/.hash/.gnu.hash, DT_NEEDED, DT_FLAGS_1
+- Shared libraries (`-shared`): exported dynsym, DT_SONAME, symbolic
+  R_X86_64_64 for address-taken imports (process-wide pointer equality),
+  weak imports bound to 0, transitive DT_NEEDED
+- Symbol versioning (verneed/.gnu.version), RELRO + BIND_NOW
+  (`-z relro`/`-z now`, PT_GNU_RELRO), `--build-id`
 - IFUNC/IRELATIVE, --gc-sections, SHF_MERGE dedup, COMDAT, TLS,
   .eh_frame rebuild + .eh_frame_hdr
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
-techniques adopted from mold and wild, and the roadmap (shared-library
-output → RELRO/BIND_NOW → symbol versioning → .gnu.hash).
+techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
+support is the next major target).
 
 ## Usage
 
