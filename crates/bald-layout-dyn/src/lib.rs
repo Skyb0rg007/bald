@@ -1,0 +1,943 @@
+//! Layout phase 2: the dynamic shape of the output. Classifies exports and
+//! preemptibility, runs the relocation scan, merges GOT/IPLT demands,
+//! builds DynInfo (dynsym, versioning, PLT, COPY relocations), counts every
+//! dynamic relocation, and sizes the synthetic sections.
+
+use anyhow::{bail, Result};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use bald_elf::*;
+use bald_input::ObjectFile;
+use bald_layout_bin::Bin;
+use bald_layout_types::*;
+use bald_reloc::{
+    base_relative_global, base_relative_target, interposable_gidx, scan_file,
+    ScanResult,
+};
+use bald_resolve::{Definition, Resolution};
+
+/// Everything phase 2 decides.
+pub struct DynShape {
+    pub got: GotTable,
+    pub iplt: IpltTable,
+    pub dyn_info: Option<DynInfo>,
+    pub iplt_sec: Option<u32>,
+    pub igot_sec: Option<u32>,
+    pub rela_iplt_sec: Option<u32>,
+    pub eh: EhFrames,
+    pub eh_sec: Option<u32>,
+    pub eh_hdr_sec: Option<u32>,
+    pub got_sec: Option<u32>,
+}
+
+pub fn build_dynamic_shape(
+    files: &[ObjectFile],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    bin: &mut Bin,
+    opts: &Options,
+) -> Result<DynShape> {
+    let Options {
+        interp,
+        pie,
+        relro,
+        now,
+        shared,
+        soname,
+        export_dynamic,
+        rpath,
+        version_script,
+        output_basename,
+        bsymbolic,
+        exclude_libs,
+        init,
+        fini,
+        ..
+    } = *opts;
+    let pic = pie || shared;
+    let outsecs = &mut bin.outsecs;
+    let placements = &bin.placements;
+    // --- Exported defined globals: every shared library exports its defined,
+    // default-visibility globals; an executable does the same only under
+    // -E/--export-dynamic (so a dlopen'd plugin or a DSO can bind back to
+    // the main program). A --version-script further filters this set (its
+    // `local:` patterns hide symbols) and versions what remains.
+    let mut exports: Vec<u32> = Vec::new();
+    let mut export_node: FxHashMap<u32, usize> = FxHashMap::default();
+    if shared || export_dynamic {
+        for (gidx, g) in resolution.globals.iter().enumerate() {
+            let default_vis = match g.def {
+                Definition::Section(r) => {
+                    let obj = &files[r.file as usize];
+                    // --exclude-libs: definitions pulled from the named
+                    // archives are treated as hidden for export purposes.
+                    if excluded_from_exports(&obj.name, exclude_libs) {
+                        continue;
+                    }
+                    let sym = &obj.symbols[r.sym as usize];
+                    sym.st_other & 0x3 == 0 // STV_DEFAULT
+                }
+                Definition::Common { .. } => true,
+                // Linker-defined symbols (_GLOBAL_OFFSET_TABLE_, _end, …)
+                // are module-internal; real linkers keep them out of a
+                // shared library's exported dynsym.
+                _ => false,
+            };
+            if !default_vis {
+                continue;
+            }
+            if let Some(vs) = version_script {
+                // classify → Some(node) exports (with that node's version);
+                // None means a `local:` pattern hid the symbol.
+                if let Some(node) = vs.classify(g.name) {
+                    export_node.insert(gidx as u32, node);
+                    exports.push(gidx as u32);
+                }
+            } else {
+                exports.push(gidx as u32);
+            }
+        }
+    }
+
+    // --- Preemptibility. An exported definition in a shared library can be
+    // interposed at load time (LD_PRELOAD, link order), so references to it
+    // must stay loader-mediated: calls through a PLT, GOT slots as GLOB_DAT,
+    // 64-bit data references as symbolic dynamic relocations. -Bsymbolic
+    // (everything) and -Bsymbolic-functions (functions) opt back into direct
+    // binding; IFUNCs always bind directly (their canonical-stub protocol is
+    // module-internal).
+    let preemptible: FxHashSet<u32> = if shared && bsymbolic != bald_args::Bsymbolic::All {
+        exports
+            .iter()
+            .copied()
+            .filter(|&gidx| {
+                let is_func = match resolution.globals[gidx as usize].def {
+                    Definition::Section(r) => matches!(
+                        files[r.file as usize].symbols[r.sym as usize].sym_type(),
+                        STT_FUNC | STT_GNU_IFUNC
+                    ),
+                    _ => false,
+                };
+                let is_ifunc = match resolution.globals[gidx as usize].def {
+                    Definition::Section(r) => files[r.file as usize].symbols[r.sym as usize]
+                        .sym_type()
+                        == STT_GNU_IFUNC,
+                    _ => false,
+                };
+                !is_ifunc
+                    && !(bsymbolic == bald_args::Bsymbolic::Functions && is_func)
+            })
+            .collect()
+    } else {
+        FxHashSet::default()
+    };
+
+    // --- Scan relocations: decide which symbols need GOT slots, and reject
+    // unsupported relocation types before spending time on layout.
+    // The scan is parallel per file; per-file GOT demands are merged
+    // sequentially so slot order is deterministic.
+    let per_file_got: Vec<ScanResult> = files
+        .par_iter()
+        .enumerate()
+        .map(|(file_idx, obj)| {
+            scan_file(
+                file_idx as u32,
+                obj,
+                files,
+                resolution,
+                &placements[file_idx],
+                &outsecs,
+                &preemptible,
+                pic,
+                shared,
+            )
+        })
+        .collect::<Result<_>>()?;
+
+    let mut got = GotTable::default();
+    let mut iplt = IpltTable::default();
+    // Per-import reference flags: (direct, got, tls, plt_call, abs_ref).
+    #[derive(Default, Clone, Copy)]
+    struct RefFlags {
+        direct: bool,
+        got: bool,
+        tls: bool,
+        plt_call: bool,
+        abs_ref: bool,
+    }
+    let mut import_flags: FxHashMap<u32, RefFlags> = FxHashMap::default();
+    let mut import_order: Vec<u32> = Vec::new();
+    for (keys, itargets, imports) in per_file_got {
+        for key in keys {
+            got.add(key);
+        }
+        for t in itargets {
+            iplt.add(t);
+        }
+        for (gidx, kind) in imports {
+            let e = import_flags.entry(gidx).or_insert_with(|| {
+                import_order.push(gidx);
+                RefFlags::default()
+            });
+            match kind {
+                ImportKind::Direct => e.direct = true,
+                ImportKind::Got => e.got = true,
+                ImportKind::Tls => e.tls = true,
+                ImportKind::PltCall => e.plt_call = true,
+                ImportKind::AbsRef => e.abs_ref = true,
+            }
+        }
+    }
+
+    // --- Classify imports: functions get canonical PLT entries; data with
+    // direct references gets COPY relocations; GOT-only references get
+    // GLOB_DAT slots the dynamic loader fills.
+    let mut dyn_info = if !shared && dsos.is_empty() {
+        None
+    } else {
+        let mut d = DynInfo {
+            shared,
+            preemptible: preemptible.clone(),
+            dt_flags: 0,
+            plt_syms: Vec::new(),
+            plt_map: FxHashMap::default(),
+            glob_dat: Vec::new(),
+            copies: Vec::new(),
+            tls_imports: Vec::new(),
+            exports: Vec::new(),
+            abs_imports: Vec::new(),
+            dynsyms: Vec::new(),
+            dynsym_map: FxHashMap::default(),
+            dynstr: vec![0],
+            name_off: FxHashMap::default(),
+            needed_off: Vec::new(),
+            copy_aliases: Vec::new(),
+            interp_sec: None,
+            init_name: None,
+            fini_name: None,
+            soname_off: None,
+            runpath_off: None,
+            dynsym_sec: 0,
+            dynstr_sec: 0,
+            hash_sec: 0,
+            gnu_hash_sec: None,
+            gnu_hash_symoffset: 0,
+            gnu_hash_nexports: 0,
+            rela_dyn_sec: None,
+            rela_plt_sec: None,
+            plt_sec: None,
+            got_plt_sec: None,
+            dynamic_sec: 0,
+            init_sec: None,
+            fini_sec: None,
+            init_array_sec: None,
+            fini_array_sec: None,
+            versym: Vec::new(),
+            verneeds: Vec::new(),
+            verdefs: Vec::new(),
+            gnu_version_sec: None,
+            gnu_version_r_sec: None,
+            gnu_version_d_sec: None,
+            dyn_count: 0,
+        };
+        for &gidx in &import_order {
+            let f = import_flags[&gidx];
+            let g = &resolution.globals[gidx as usize];
+            // A gidx lands here either as a DSO import or as a preemptible
+            // export of this shared library (interposable_gidx).
+            let (sym_type, size, is_import) = match g.def {
+                bald_resolve::Definition::Dynamic { sym_type, size, .. } => {
+                    (sym_type, size, true)
+                }
+                bald_resolve::Definition::Section(r) => {
+                    let sym = &files[r.file as usize].symbols[r.sym as usize];
+                    (sym.sym_type(), sym.st_size, false)
+                }
+                bald_resolve::Definition::Common { size, .. } => (STT_OBJECT, size, false),
+                _ => continue,
+            };
+            if f.tls {
+                // Imported/preemptible thread-local: initial-exec GOT slot,
+                // filled by a TPOFF64 dynamic relocation against its dynsym.
+                d.tls_imports.push(gidx);
+                continue;
+            }
+            if f.got {
+                d.glob_dat.push(gidx);
+            }
+            if shared {
+                // Shared library: calls go through a PLT (JUMP_SLOT), data
+                // pointers through a symbolic R_X86_64_64 (bare dynsym entry).
+                // No COPY relocations in a library.
+                if f.plt_call || f.direct {
+                    if sym_type == STT_OBJECT && f.direct {
+                        bail!(
+                            "direct reference to interposable data symbol `{}` cannot be \
+                             used when making a shared object (recompile with -fPIC, or \
+                             bind it locally with -Bsymbolic or a version script)",
+                            String::from_utf8_lossy(g.name)
+                        );
+                    }
+                    let i = d.plt_syms.len() as u32;
+                    d.plt_map.insert(gidx, i);
+                    d.plt_syms.push(gidx);
+                } else if f.abs_ref && is_import {
+                    d.abs_imports.push(gidx);
+                }
+            } else if f.direct {
+                // Executable: canonical PLT for functions, COPY for data.
+                if sym_type == STT_OBJECT {
+                    if size == 0 {
+                        bail!(
+                            "cannot copy-relocate zero-sized object {} from a shared library",
+                            String::from_utf8_lossy(g.name)
+                        );
+                    }
+                    d.copies.push((gidx, 0)); // address assigned below
+                } else {
+                    let i = d.plt_syms.len() as u32;
+                    d.plt_map.insert(gidx, i);
+                    d.plt_syms.push(gidx);
+                }
+            }
+        }
+        // --version-script: assign a version index to each node. Named nodes
+        // get indices 2.. (index 1 is the base "filename" version, defined only
+        // when at least one named version exists); anonymous nodes map to
+        // VER_NDX_GLOBAL. export_ver records the version each exported gidx
+        // carries, consumed when the versym array is built below.
+        let mut export_ver: FxHashMap<u32, u16> = FxHashMap::default();
+        let mut node_ndx: Vec<u16> = Vec::new();
+        if let Some(vs) = version_script {
+            if vs.has_named_version() {
+                // Base version (index 1): identifies this object; named after
+                // the soname, or the output file if none.
+                let base_name = soname.unwrap_or(output_basename);
+                let name_off = d.dynstr.len() as u32;
+                d.dynstr.extend_from_slice(base_name.as_bytes());
+                d.dynstr.push(0);
+                d.verdefs.push(VerDef {
+                    ndx: VER_NDX_GLOBAL,
+                    flags: VER_FLG_BASE,
+                    name_off,
+                    hash: elf_hash(base_name.as_bytes()),
+                    parent_name_off: None,
+                });
+                let mut next: u16 = 2;
+                // First pass: allocate indices + record name offsets by name.
+                let mut name_offs: FxHashMap<&str, u32> = FxHashMap::default();
+                for node in &vs.nodes {
+                    match &node.name {
+                        Some(n) => {
+                            let off = d.dynstr.len() as u32;
+                            d.dynstr.extend_from_slice(n.as_bytes());
+                            d.dynstr.push(0);
+                            name_offs.insert(n.as_str(), off);
+                            node_ndx.push(next);
+                            next += 1;
+                        }
+                        None => node_ndx.push(VER_NDX_GLOBAL),
+                    }
+                }
+                // Second pass: emit a Verdef per named node, resolving parents.
+                for (i, node) in vs.nodes.iter().enumerate() {
+                    if node.name.is_some() {
+                        let n = node.name.as_deref().unwrap();
+                        d.verdefs.push(VerDef {
+                            ndx: node_ndx[i],
+                            flags: 0,
+                            name_off: name_offs[n],
+                            hash: elf_hash(n.as_bytes()),
+                            parent_name_off: node
+                                .parent
+                                .as_deref()
+                                .and_then(|p| name_offs.get(p).copied()),
+                        });
+                    }
+                }
+            } else {
+                node_ndx = vec![VER_NDX_GLOBAL; vs.nodes.len()];
+            }
+        }
+
+        // Exported defined symbols were classified before the relocation
+        // scan (the preemptible set derives from them); attach each export's
+        // version-script node index here, where the Verdef table exists.
+        d.exports = exports.clone();
+        for (&gidx, &node) in &export_node {
+            let v = node_ndx.get(node).copied().unwrap_or(VER_NDX_GLOBAL);
+            if v != VER_NDX_GLOBAL {
+                export_ver.insert(gidx, v);
+            }
+        }
+        // dynsym: undefined imports first (plt, glob_dat, tls), then the
+        // symbols we define and export (copies). This keeps every exported
+        // symbol contiguous at the tail, which .gnu.hash requires (its symbol
+        // offset splits imports from the hashed exports). Aliases, also
+        // exports, are appended after in the writer.
+        // One dynsym entry per symbol: undefined imports first (a gidx may sit
+        // in several slot lists — plt and glob for one function — but is
+        // imported once), then the defined tail (copies for an executable /
+        // exports for a shared library) which .gnu.hash requires contiguous.
+        let copy_set: FxHashSet<u32> = d.copies.iter().map(|(g, _)| *g).collect();
+        // Preemptible exports appear in import_order too (their references
+        // are loader-mediated); their dynsym entry is the DEFINED export at
+        // the tail, not an extra UNDEF at the head.
+        let export_set: FxHashSet<u32> = d.exports.iter().copied().collect();
+        let undef_imports: Vec<u32> = import_order
+            .iter()
+            .copied()
+            .filter(|g| !copy_set.contains(g) && !export_set.contains(g))
+            .collect();
+        let dynsym_order: Vec<u32> = undef_imports
+            .iter()
+            .copied()
+            .chain(d.copies.iter().map(|(g, _)| *g))
+            .chain(d.exports.iter().copied())
+            .collect();
+        for gidx in dynsym_order {
+            let idx = d.dynsyms.len() as u32 + 1;
+            d.dynsym_map.insert(gidx, idx);
+            d.dynsyms.push(gidx);
+            let off = d.dynstr.len() as u32;
+            d.name_off.insert(gidx, off);
+            d.dynstr
+                .extend_from_slice(resolution.globals[gidx as usize].name);
+            d.dynstr.push(0);
+        }
+        // DT_NEEDED: every explicitly-listed DSO, plus any --as-needed DSO
+        // that the link actually bound a symbol to. import_order holds exactly
+        // the globals that resolved to a DSO definition.
+        let mut used_dsos: FxHashSet<u32> = FxHashSet::default();
+        for &gidx in &import_order {
+            if let Definition::Dynamic { dso, .. } = resolution.globals[gidx as usize].def {
+                used_dsos.insert(dso);
+            }
+        }
+        for (i, dso) in dsos.iter().enumerate() {
+            if dso.as_needed && !used_dsos.contains(&(i as u32)) {
+                continue;
+            }
+            d.needed_off.push(d.dynstr.len() as u32);
+            d.dynstr.extend_from_slice(dso.soname.as_bytes());
+            d.dynstr.push(0);
+        }
+        // DT_SONAME for a shared library built with -soname.
+        if let Some(name) = soname {
+            let off = d.dynstr.len() as u32;
+            d.dynstr.extend_from_slice(name.as_bytes());
+            d.dynstr.push(0);
+            d.soname_off = Some(off);
+        }
+        // DT_RUNPATH: colon-separated loader search paths from -rpath. We emit
+        // the modern DT_RUNPATH (searched after LD_LIBRARY_PATH, not applied to
+        // transitive deps) rather than legacy DT_RPATH, matching --enable-new-dtags.
+        if let Some(paths) = rpath.filter(|p| !p.is_empty()) {
+            let off = d.dynstr.len() as u32;
+            d.dynstr.extend_from_slice(paths.as_bytes());
+            d.dynstr.push(0);
+            d.runpath_off = Some(off);
+        }
+        // DSO-side aliases of copy-relocated objects must be exported at the
+        // same copy address: glibc writes environ through __environ, and both
+        // live at one address in libc.so — every alias has to resolve to the
+        // executable's copy or such writes land in the DSO's own storage.
+        for ci in 0..d.copies.len() {
+            let gidx = d.copies[ci].0;
+            let g = &resolution.globals[gidx as usize];
+            let bald_resolve::Definition::Dynamic { dso, .. } = g.def else {
+                continue;
+            };
+            let src = &dsos[dso as usize];
+            let Some(orig) = src.defs.get(g.name) else {
+                continue;
+            };
+            for (name, ds) in &src.defs {
+                if ds.value == orig.value && *name != g.name && ds.sym_type == STT_OBJECT {
+                    let off = d.dynstr.len() as u32;
+                    d.dynstr.extend_from_slice(name);
+                    d.dynstr.push(0);
+                    d.copy_aliases.push((off, ci as u32, ds.sym_type, ds.size));
+                }
+            }
+        }
+
+        // Symbol versioning: assign an index to each (DSO, version) an import
+        // binds to, grouped into per-DSO Verneed entries, and build the
+        // versym array (one u16 per .dynsym entry). Undefined imports carry
+        // their version; definitions we export (copies, aliases) are
+        // VER_NDX_GLOBAL — the main executable satisfies any versioned ref.
+        {
+            let mut versym: Vec<u16> = vec![VER_NDX_LOCAL]; // null dynsym entry
+            let mut per_dso: FxHashMap<u32, Vec<(u32, u16, u32)>> = FxHashMap::default();
+            let mut seen: FxHashMap<(u32, &'static [u8]), u16> = FxHashMap::default();
+            let mut next_ver: u16 = 2;
+            let dynsyms = d.dynsyms.clone();
+            for gidx in dynsyms {
+                let is_copy = d.copies.iter().any(|(g, _)| *g == gidx);
+                if is_copy {
+                    versym.push(VER_NDX_GLOBAL);
+                    continue;
+                }
+                let g = &resolution.globals[gidx as usize];
+                let ver = match g.def {
+                    // NO_DSO: a symbol left undefined in a shared library (no
+                    // owning DSO, hence no version) — bound at load time.
+                    Definition::Dynamic { dso, .. } if dso != bald_resolve::NO_DSO => {
+                        dsos[dso as usize].defs.get(g.name).and_then(|s| s.version).map(|v| (dso, v))
+                    }
+                    _ => None,
+                };
+                match ver {
+                    Some((dso, v)) => {
+                        let idx = *seen.entry((dso, v)).or_insert_with(|| {
+                            let i = next_ver;
+                            next_ver += 1;
+                            let name_off = d.dynstr.len() as u32;
+                            d.dynstr.extend_from_slice(v);
+                            d.dynstr.push(0);
+                            per_dso
+                                .entry(dso)
+                                .or_default()
+                                .push((elf_hash(v), i, name_off));
+                            i
+                        });
+                        versym.push(idx);
+                    }
+                    // A defined export carries the version its --version-script
+                    // node assigned (else the base/global version).
+                    None => versym.push(export_ver.get(&gidx).copied().unwrap_or(VER_NDX_GLOBAL)),
+                }
+            }
+            versym.extend(std::iter::repeat_n(VER_NDX_GLOBAL, d.copy_aliases.len()));
+            // Emit versioning if any import is versioned or we define our own
+            // versions (a --version-script with named nodes).
+            if next_ver > 2 || !d.verdefs.is_empty() {
+                d.versym = versym;
+                // Verneed entries in DSO order for determinism.
+                for (dso, obj) in dsos.iter().enumerate() {
+                    if let Some(auxes) = per_dso.remove(&(dso as u32)) {
+                        let soname_off = d.dynstr.len() as u32;
+                        d.dynstr.extend_from_slice(obj.soname.as_bytes());
+                        d.dynstr.push(0);
+                        d.verneeds.push(VerNeed { soname_off, auxes });
+                    }
+                }
+            }
+        }
+
+        // Reserve .bss space for COPY-relocated objects (offsets for now;
+        // converted to addresses once .bss has one). Copies of aliased DSO
+        // symbols (same source address) share one .bss slot.
+        if !d.copies.is_empty() {
+            let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+            let mut by_src: FxHashMap<(u32, u64), u64> = FxHashMap::default();
+            for i in 0..d.copies.len() {
+                let gidx = d.copies[i].0;
+                let bald_resolve::Definition::Dynamic { dso, size, .. } =
+                    resolution.globals[gidx as usize].def
+                else {
+                    unreachable!()
+                };
+                let src_val = dsos[dso as usize]
+                    .defs
+                    .get(resolution.globals[gidx as usize].name)
+                    .map(|s| s.value)
+                    .unwrap_or(0);
+                if let Some(&shared) = by_src.get(&(dso, src_val)) {
+                    d.copies[i].1 = shared;
+                    continue;
+                }
+                let align = if size >= 32 { 32 } else { 16 };
+                let osec = &mut outsecs[bss as usize];
+                osec.align = osec.align.max(align);
+                osec.size = align_up(osec.size, align);
+                d.copies[i].1 = osec.size;
+                osec.size += size;
+                by_src.insert((dso, src_val), d.copies[i].1);
+            }
+        }
+        // Defined exports (copies + aliases for an executable, or the export
+        // set for a shared library) occupy the dynsym tail; the preceding
+        // entries (null + undefined imports) are not hashed.
+        let defined = (d.copies.len() + d.exports.len()) as u32;
+        d.gnu_hash_nexports = defined + d.copy_aliases.len() as u32;
+        d.gnu_hash_symoffset = 1 + d.dynsyms.len() as u32 - defined;
+        Some(d)
+    };
+
+    // --- Count R_X86_64_RELATIVE dynamic relocations the loader will need to
+    // slide the image (PIE only). This shares its predicates (base_relative_*)
+    // with the apply pass in output.rs, so counting and emission agree
+    // exactly — a mismatch would corrupt .rela.dyn.
+    let mut relative_count: u64 = 0;
+    if pic {
+        for (fi, obj) in files.iter().enumerate() {
+            for (shndx, pl) in placements[fi].iter().enumerate() {
+                if pl.out_sec == DROPPED
+                    || pl.out_sec == EH_FRAME_SEC
+                    || pl.out_sec == MERGE_SEC
+                    || outsecs[pl.out_sec as usize].flags & SHF_ALLOC == 0
+                {
+                    continue;
+                }
+                for rela in obj.relas_for(shndx)? {
+                    if rela.rtype() == R_X86_64_64
+                        && base_relative_target(
+                            files,
+                            fi as u32,
+                            obj,
+                            resolution,
+                            dyn_info.as_ref(),
+                            rela.sym(),
+                        )
+                    {
+                        relative_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    // Symbolic R_X86_64_64 relocations against imports (shared library data
+    // pointers to external symbols); one per reference, mirrored in the apply.
+    let mut symbolic_count: u64 = 0;
+    if shared {
+        for (fi, obj) in files.iter().enumerate() {
+            for (shndx, pl) in placements[fi].iter().enumerate() {
+                if pl.out_sec == DROPPED
+                    || pl.out_sec == EH_FRAME_SEC
+                    || pl.out_sec == MERGE_SEC
+                    || outsecs[pl.out_sec as usize].flags & SHF_ALLOC == 0
+                {
+                    continue;
+                }
+                for rela in obj.relas_for(shndx)? {
+                    if rela.rtype() == R_X86_64_64
+                        && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
+                            .is_some()
+                    {
+                        symbolic_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    // GOT slots holding base-relative addresses need a RELATIVE reloc in any
+    // PIC output (PIE or shared); this mirrors the writer's GOT-slot pass,
+    // which is gated on the same `pic` condition.
+    if pic {
+        for key in &got.keys {
+            if key.tp_offset {
+                continue;
+            }
+            match key.target {
+                GotTarget::Global(gidx) => {
+                    let is_glob = dyn_info
+                        .as_ref()
+                        .is_some_and(|d| d.glob_dat.contains(&gidx));
+                    if !is_glob
+                        && base_relative_global(files, resolution, dyn_info.as_ref(), gidx)
+                    {
+                        relative_count += 1;
+                    }
+                }
+                GotTarget::Local(f, s) => {
+                    let sym = &files[f as usize].symbols[s as usize];
+                    if !sym.is_abs() && !sym.is_undef() {
+                        relative_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    // In a dynamic (incl. PIE) executable, IFUNC IRELATIVE records are
+    // processed by ld.so out of .rela.dyn, not the static __rela_iplt path.
+    let ifunc_in_rela_dyn = dyn_info.is_some();
+    let irelative_count = if ifunc_in_rela_dyn {
+        iplt.keys.len() as u64
+    } else {
+        0
+    };
+
+    // --- Synthetic sections for the dynamic executable machinery.
+    if let Some(d) = &mut dyn_info {
+        // d.dynsyms already includes copies and exports (built from
+        // dynsym_order); only the null entry and the copy aliases are extra.
+        let nsym = (d.dynsyms.len() + d.copy_aliases.len()) as u64 + 1;
+        // Shared libraries have no interpreter.
+        if !shared {
+            d.interp_sec =
+                Some(outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS));
+            outsecs[d.interp_sec.unwrap() as usize].size = interp.len() as u64 + 1;
+        }
+        d.dynsym_sec = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
+        let o = &mut outsecs[d.dynsym_sec as usize];
+        o.align = 8;
+        o.size = nsym * 24;
+        d.dynstr_sec = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
+        outsecs[d.dynstr_sec as usize].size = d.dynstr.len() as u64;
+        d.hash_sec = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
+        let o = &mut outsecs[d.hash_sec as usize];
+        o.align = 8;
+        o.size = 8 + 4 * (nsym.max(1) + nsym); // nbucket = nsym
+        // .gnu.hash: header(16) + 1 bloom word(8) + 1 bucket(4) + chain per
+        // export(4). One bucket keeps every export consecutive from the symbol
+        // offset (no dynsym sort needed); still a valid, loader-usable table.
+        {
+            let gh = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
+            let o = &mut outsecs[gh as usize];
+            o.align = 8;
+            o.size = 16 + 8 + 4 + d.gnu_hash_nexports as u64 * 4;
+            d.gnu_hash_sec = Some(gh);
+        }
+        // Symbol version tables. .gnu.version (versym) is needed whenever we
+        // reference or define any version; .gnu.version_r holds imported
+        // (Verneed) versions, .gnu.version_d our own defined (Verdef) versions.
+        if !d.verneeds.is_empty() || !d.verdefs.is_empty() {
+            let vs = outsecs.get_sec(b".gnu.version", SHF_ALLOC, SHT_GNU_VERSYM);
+            let o = &mut outsecs[vs as usize];
+            o.align = 2;
+            o.size = nsym * 2;
+            d.gnu_version_sec = Some(vs);
+        }
+        if !d.verneeds.is_empty() {
+            let vr = outsecs.get_sec(b".gnu.version_r", SHF_ALLOC, SHT_GNU_VERNEED);
+            let sz: u64 = d
+                .verneeds
+                .iter()
+                .map(|v| 16 + v.auxes.len() as u64 * 16)
+                .sum();
+            let o = &mut outsecs[vr as usize];
+            o.align = 8;
+            o.size = sz;
+            d.gnu_version_r_sec = Some(vr);
+        }
+        if !d.verdefs.is_empty() {
+            // Verdef is 20 bytes; each Verdaux is 8. Every record has one aux
+            // for its own name plus one for a parent version, if any.
+            let vd = outsecs.get_sec(b".gnu.version_d", SHF_ALLOC, SHT_GNU_VERDEF);
+            let sz: u64 = d
+                .verdefs
+                .iter()
+                .map(|v| 20 + 8 + if v.parent_name_off.is_some() { 8 } else { 0 })
+                .sum();
+            let o = &mut outsecs[vd as usize];
+            o.align = 4;
+            o.size = sz;
+            d.gnu_version_d_sec = Some(vd);
+        }
+        // TPOFF64 records for tp_offset GOT slots resolved within this
+        // shared library (symbol 0 + in-block addend); slots for imported or
+        // preemptible thread-locals are counted via tls_imports instead.
+        let tls_local_count: u64 = if shared {
+            let tls_import_set: FxHashSet<u32> = d.tls_imports.iter().copied().collect();
+            got.keys
+                .iter()
+                .filter(|k| {
+                    k.tp_offset
+                        && !matches!(k.target,
+                            GotTarget::Global(g) if tls_import_set.contains(&g))
+                })
+                .count() as u64
+        } else {
+            0
+        };
+        let n_rela_dyn = (d.glob_dat.len() + d.copies.len() + d.tls_imports.len()) as u64
+            + tls_local_count
+            + relative_count
+            + irelative_count
+            + symbolic_count;
+        if n_rela_dyn > 0 {
+            let s = outsecs.get_sec(b".rela.dyn", SHF_ALLOC, SHT_RELA);
+            let o = &mut outsecs[s as usize];
+            o.align = 8;
+            o.size = n_rela_dyn * 24;
+            d.rela_dyn_sec = Some(s);
+        }
+        if !d.plt_syms.is_empty() {
+            let n = d.plt_syms.len() as u64;
+            let s = outsecs.get_sec(b".rela.plt", SHF_ALLOC, SHT_RELA);
+            let o = &mut outsecs[s as usize];
+            o.align = 8;
+            o.size = n * 24;
+            d.rela_plt_sec = Some(s);
+            let s = outsecs.get_sec(b".plt",
+                SHF_ALLOC | SHF_EXECINSTR,
+                SHT_PROGBITS,
+            );
+            let o = &mut outsecs[s as usize];
+            o.align = 16;
+            o.size = (n + 1) * PLT_ENTRY_SIZE; // + PLT0
+            d.plt_sec = Some(s);
+            let s = outsecs.get_sec(b".got.plt",
+                SHF_ALLOC | SHF_WRITE,
+                SHT_PROGBITS,
+            );
+            let o = &mut outsecs[s as usize];
+            o.align = 8;
+            o.size = (3 + n) * 8; // reserved: &.dynamic, link_map, resolver
+            d.got_plt_sec = Some(s);
+        }
+        // Locate init/fini sections so the loader can run
+        // constructors/destructors (DT_INIT_ARRAY etc.) — without these,
+        // ctors silently don't run in dynamic/PIE executables.
+        let find = |name: &[u8]| outsecs.iter().position(|s| s.name == name).map(|i| i as u32);
+        d.init_sec = find(b".init");
+        d.fini_sec = find(b".fini");
+        d.init_array_sec = find(b".init_array");
+        d.fini_array_sec = find(b".fini_array");
+        // -init/-fini: a *defined* named symbol overrides the section
+        // address as the DT_INIT/DT_FINI target (GNU semantics: an
+        // undefined name silently falls back).
+        let defined_sym = |name: Option<&str>| -> Option<Vec<u8>> {
+            let n = name?;
+            matches!(
+                resolution.lookup(n.as_bytes())?.def,
+                Definition::Section(_) | Definition::Absolute(_)
+            )
+            .then(|| n.as_bytes().to_vec())
+        };
+        d.init_name = defined_sym(init);
+        d.fini_name = defined_sym(fini);
+        let init_fini_tags = (d.init_name.is_some() || d.init_sec.is_some()) as u64
+            + (d.fini_name.is_some() || d.fini_sec.is_some()) as u64
+            + d.init_array_sec.is_some() as u64 * 2 // ARRAY + ARRAYSZ
+            + d.fini_array_sec.is_some() as u64 * 2;
+
+        // DT_FLAGS accumulates DF_BIND_NOW (-z now under RELRO), DF_SYMBOLIC
+        // (-Bsymbolic), and DF_STATIC_TLS (a shared library whose TLS access
+        // relaxed to initial-exec must live in the loader's static TLS
+        // reserve).
+        d.dt_flags = 0;
+        if now && relro {
+            d.dt_flags |= DF_BIND_NOW;
+        }
+        if shared && bsymbolic == bald_args::Bsymbolic::All {
+            d.dt_flags |= DF_SYMBOLIC;
+        }
+        if shared && got.keys.iter().any(|k| k.tp_offset) {
+            d.dt_flags |= DF_STATIC_TLS;
+        }
+
+        // .dynamic entry count: NEEDED×k + fixed tags + optional groups + NULL.
+        d.dyn_count = d.needed_off.len() as u64
+            + 7 // SYMTAB SYMENT STRTAB STRSZ HASH GNU_HASH DEBUG
+            + d.soname_off.is_some() as u64 // DT_SONAME
+            + d.runpath_off.is_some() as u64 // DT_RUNPATH
+            + init_fini_tags
+            + if n_rela_dyn > 0 { 3 } else { 0 }
+            + if d.plt_sec.is_some() { 4 } else { 0 }
+            + d.gnu_version_sec.is_some() as u64 // DT_VERSYM
+            + if d.gnu_version_r_sec.is_some() { 2 } else { 0 } // VERNEED VERNEEDNUM
+            + if d.gnu_version_d_sec.is_some() { 2 } else { 0 } // VERDEF VERDEFNUM
+            + u64::from(pie) // DT_FLAGS_1 = DF_1_PIE
+            + u64::from(d.dt_flags != 0) // DT_FLAGS
+            + 1; // NULL
+        d.dynamic_sec = outsecs.get_sec(b".dynamic",
+            SHF_ALLOC | SHF_WRITE,
+            SHT_DYNAMIC,
+        );
+        let o = &mut outsecs[d.dynamic_sec as usize];
+        o.align = 8;
+        o.size = d.dyn_count * 16;
+    }
+
+    // --- IFUNC machinery: .iplt stubs and writable .igot slots. In a static
+    // link the IRELATIVE records go in .rela.iplt (processed by crt via
+    // __rela_iplt_start/end); in a dynamic/PIE link ld.so processes them out
+    // of .rela.dyn instead (folded in above via irelative_count).
+    let (iplt_sec, igot_sec, rela_iplt_sec) = if iplt.keys.is_empty() {
+        (None, None, None)
+    } else {
+        let n = iplt.keys.len() as u64;
+        let i = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+        outsecs[i as usize].align = 16;
+        outsecs[i as usize].size = n * IPLT_ENTRY_SIZE;
+        let g = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+        outsecs[g as usize].align = 8;
+        outsecs[g as usize].size = n * 8;
+        let rela = if ifunc_in_rela_dyn {
+            None
+        } else {
+            let r = outsecs.get_sec(b".rela.iplt", SHF_ALLOC, SHT_RELA);
+            outsecs[r as usize].align = 8;
+            outsecs[r as usize].size = n * 24;
+            Some(r)
+        };
+        (Some(i), Some(g), rela)
+    };
+
+    // --- Parse and lay out .eh_frame fragments (CIE dedup, dead-FDE drop),
+    // then size the synthetic .eh_frame and .eh_frame_hdr sections.
+    let eh = bald_eh_frame::collect(files, resolution, placements)?;
+    let (eh_sec, eh_hdr_sec) = if eh.frags.is_empty() {
+        (None, None)
+    } else {
+        let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
+        let osec = &mut outsecs[sec as usize];
+        osec.align = osec.align.max(8);
+        osec.size = eh.size;
+        let hdr = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
+        let osec = &mut outsecs[hdr as usize];
+        osec.align = 4;
+        // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
+        osec.size = 12 + eh.fde_count as u64 * 8;
+        (Some(sec), Some(hdr))
+    };
+    let got_sec = if got.keys.is_empty()
+        && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
+    {
+        None
+    } else {
+        // In a dynamic executable the loader writes GLOB_DAT slots, so
+        // .got must be writable (no RELRO support yet).
+        let got_flags = if dyn_info.is_some() {
+            SHF_ALLOC | SHF_WRITE
+        } else {
+            SHF_ALLOC
+        };
+        let idx = outsecs.get_sec(b".got", got_flags, SHT_PROGBITS);
+        let osec = &mut outsecs[idx as usize];
+        osec.flags |= got_flags;
+        osec.align = 8;
+        osec.size = got.keys.len() as u64 * 8;
+        Some(idx)
+    };
+
+
+    Ok(DynShape {
+        got,
+        iplt,
+        dyn_info,
+        iplt_sec,
+        igot_sec,
+        rela_iplt_sec,
+        eh,
+        eh_sec,
+        eh_hdr_sec,
+        got_sec,
+    })
+}
+
+/// Does this input file's name identify an archive member from a library
+/// listed in --exclude-libs? Member names carry their origin as
+/// "path/libfoo.a(member.o)"; entries match the archive basename with or
+/// without the lib prefix / .a suffix, and "ALL" matches every archive.
+fn excluded_from_exports(file_name: &str, exclude_libs: &[String]) -> bool {
+    if exclude_libs.is_empty() {
+        return false;
+    }
+    let Some(paren) = file_name.rfind('(') else {
+        return false; // not an archive member
+    };
+    let archive = &file_name[..paren];
+    let base = archive.rsplit('/').next().unwrap_or(archive);
+    exclude_libs.iter().any(|e| {
+        e == "ALL"
+            || base == e
+            || base == format!("lib{e}.a")
+            || base == format!("{e}.a")
+    })
+}
+

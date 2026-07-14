@@ -1,6 +1,5 @@
-mod eh_frame;
 use bald_input as input;
-mod layout;
+use bald_layout as layout;
 use bald_args as args;
 use bald_macho as macho;
 mod macho_dyld;

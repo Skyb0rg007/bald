@@ -1,0 +1,587 @@
+//! Layout phase 3 and driver: order sections into segments, assign virtual
+//! addresses and file offsets, place the TLS template, resolve every symbol
+//! value, and assemble the final Layout.
+
+use anyhow::{bail, Context, Result};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
+use bald_elf::*;
+use bald_input::ObjectFile;
+use bald_layout_bin::Bin;
+use bald_layout_dyn::DynShape;
+use bald_resolve::{Definition, Resolution};
+
+pub use bald_layout_types::*;
+
+/// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
+/// Non-alloc sections (debug info) sort after everything loadable — the
+/// segment builder and address assigner rely on their being a strict suffix.
+fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
+    if flags & SHF_ALLOC == 0 {
+        return 100;
+    }
+    let w = flags & SHF_WRITE != 0;
+    let x = flags & SHF_EXECINSTR != 0;
+    match (w, x) {
+        (false, false) => match name {
+            b".interp" => 3,
+            n if n.starts_with(b".note") => 4,
+            b".hash" => 5,
+            b".gnu.hash" => 5,
+            b".dynsym" => 6,
+            b".dynstr" => 7,
+            b".rodata" => 8,
+            b".gcc_except_table" => 10,
+            b".eh_frame_hdr" => 11,
+            b".eh_frame" => 12,
+            b".rela.dyn" => 13,
+            b".rela.plt" => 13,
+            b".got" => 14,
+            _ => 9,
+        },
+        (false, true) => match name {
+            b".init" => 20,
+            b".plt" => 21,
+            b".text" => 22,
+            b".fini" => 26,
+            _ => 24,
+        },
+        (true, _) => {
+            // TLS sections must be contiguous (they form the PT_TLS template
+            // image): .tdata directly followed by .tbss.
+            if flags & SHF_TLS != 0 {
+                if sh_type == SHT_NOBITS { 34 } else { 33 }
+            } else if sh_type == SHT_NOBITS {
+                40
+            } else {
+                match name {
+                    b".init_array" => 30,
+                    b".fini_array" => 31,
+                    b".dynamic" => 32,
+                    b".data.rel.ro" => 32,
+                    b".got" => 32, // writable in dynamic executables
+                    b".got.plt" => 33,
+                    b".data" => 35,
+                    _ => 36,
+                }
+            }
+        }
+    }
+}
+
+
+/// Is this output section part of the RELRO region (read-only after the
+/// loader applies dynamic relocations)? `.got.plt` joins only under -z now.
+fn is_relro(name: &[u8], now: bool) -> bool {
+    matches!(
+        name,
+        b".preinit_array"
+            | b".init_array"
+            | b".fini_array"
+            | b".dynamic"
+            | b".got"
+            | b".data.rel.ro"
+    ) || (now && name == b".got.plt")
+}
+
+
+pub fn compute(
+    files: &[ObjectFile],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &mut Resolution,
+    discarded: &[Option<Vec<bool>>],
+    opts: &Options,
+) -> Result<Layout> {
+    if opts.pie && !opts.shared && dsos.is_empty() {
+        bail!("static PIE is not supported yet (link against shared libraries or use -no-pie)");
+    }
+    let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts)?;
+    let shape = bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts)?;
+    assign_addresses(files, resolution, bin, shape, opts)
+}
+
+fn assign_addresses(
+    files: &[ObjectFile],
+    resolution: &mut Resolution,
+    bin: Bin,
+    shape: DynShape,
+    opts: &Options,
+) -> Result<Layout> {
+    let Options {
+        entry,
+        pie,
+        relro,
+        now,
+        shared,
+        page_size,
+        ..
+    } = *opts;
+    let pic = pie || shared;
+    let base: u64 = if pic { 0 } else { BASE_ADDR };
+    let page = page_size.max(PAGE);
+    let Bin {
+        outsecs,
+        placements,
+        merge,
+        common_offsets,
+        gnu_properties,
+        gnu_property_sec,
+        build_id_sec,
+        stack_exec,
+    } = bin;
+    let OutSecs {
+        secs: mut outsecs,
+        by_name,
+    } = outsecs;
+    let DynShape {
+        got,
+        iplt,
+        mut dyn_info,
+        iplt_sec,
+        igot_sec,
+        rela_iplt_sec,
+        eh,
+        eh_sec,
+        eh_hdr_sec,
+        got_sec,
+    } = shape;
+    // --- Order sections and group into segments.
+    for osec in &mut outsecs {
+        osec.rank = section_rank(osec.name, osec.flags, osec.sh_type);
+    }
+    let mut order: Vec<u32> = (0..outsecs.len() as u32).collect();
+    order.sort_by_key(|&i| {
+        let s = &outsecs[i as usize];
+        (s.rank, s.name)
+    });
+
+    // The TLS template image must start aligned to the whole segment's
+    // alignment (e.g. .tbss may be more aligned than .tdata), or TP-relative
+    // offsets computed from align_up(vaddr + memsz, align) would be wrong at
+    // runtime.
+    let tls_align = outsecs
+        .iter()
+        .filter(|s| s.flags & SHF_TLS != 0)
+        .map(|s| s.align)
+        .max();
+    if let Some(align) = tls_align
+        && let Some(&first) = order
+            .iter()
+            .find(|&&i| outsecs[i as usize].flags & SHF_TLS != 0)
+    {
+        let osec = &mut outsecs[first as usize];
+        osec.align = osec.align.max(align);
+    }
+
+    let mut segments: Vec<Segment> = Vec::new();
+    for (pos, &i) in order.iter().enumerate() {
+        // Non-alloc sections (a strict suffix, by rank) join no segment.
+        if outsecs[i as usize].flags & SHF_ALLOC == 0 {
+            continue;
+        }
+        let perm = outsecs[i as usize].perm();
+        match segments.last_mut() {
+            Some(seg) if seg.flags == perm => seg.last = pos,
+            _ => segments.push(Segment {
+                flags: perm,
+                first: pos,
+                last: pos,
+                vaddr: 0,
+                offset: 0,
+                filesz: 0,
+                memsz: 0,
+            }),
+        }
+    }
+    let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
+    // + PT_GNU_STACK [+ PT_TLS] [+ PT_GNU_EH_FRAME]
+    let phnum = segments.len() as u64
+        + 1
+        + has_tls as u64
+        + eh_hdr_sec.is_some() as u64
+        + build_id_sec.is_some() as u64 // PT_NOTE
+        + gnu_property_sec.is_some() as u64 // PT_GNU_PROPERTY
+        + (relro && dyn_info.is_some()) as u64 // PT_GNU_RELRO
+        // PT_PHDR + PT_DYNAMIC always; PT_INTERP only for executables.
+        + if dyn_info.is_some() { 2 + !shared as u64 } else { 0 };
+
+    // --- Assign addresses. The ELF and program headers live at the start of
+    // the first segment so the kernel maps them along with the first page.
+    let headers_size = EHDR_SIZE + phnum * PHDR_SIZE;
+    let mut vaddr = base + headers_size;
+    let mut off = headers_size;
+
+    // RELRO region: the leading run of RELRO sections in the writable segment,
+    // ending on a page boundary so the loader can mprotect whole pages.
+    let relro_enabled = relro && dyn_info.is_some();
+    let mut relro_start: Option<u64> = None;
+    let mut relro_end: u64 = 0;
+
+    for (seg_idx, seg) in segments.iter_mut().enumerate() {
+        if seg_idx > 0 {
+            vaddr = align_up(vaddr, page);
+            off = align_up(off, page);
+        }
+        let (seg_vaddr, seg_off) = if seg_idx == 0 {
+            (base, 0)
+        } else {
+            (vaddr, off)
+        };
+        seg.vaddr = seg_vaddr;
+        seg.offset = seg_off;
+        let mut prev_relro = false;
+        for &sec in &order[seg.first..=seg.last] {
+            let idx = sec as usize;
+            let this_relro = relro_enabled && is_relro(outsecs[idx].name, now);
+            // Leaving the RELRO run: pad to a page so the following writable
+            // sections (.got.plt under lazy binding, .data, .bss) land on
+            // fresh pages the loader leaves writable.
+            if prev_relro && !this_relro {
+                let aligned = align_up(vaddr, page);
+                off += aligned - vaddr;
+                vaddr = aligned;
+                relro_end = vaddr;
+            }
+            prev_relro = this_relro;
+            let osec = &mut outsecs[idx];
+            // TLS NOBITS (.tbss) occupies no runtime address space: its
+            // "addresses" only define offsets within the PT_TLS template
+            // image, so neither cursor advances and later sections overlap it.
+            if osec.flags & SHF_TLS != 0 && osec.is_nobits() {
+                osec.addr = align_up(vaddr, osec.align);
+                osec.offset = off;
+                continue;
+            }
+            let pad = align_up(vaddr, osec.align) - vaddr;
+            vaddr += pad;
+            osec.addr = vaddr;
+            if osec.is_nobits() {
+                osec.offset = off;
+            } else {
+                off += pad;
+                osec.offset = off;
+                off += osec.size;
+            }
+            vaddr += osec.size;
+            if this_relro {
+                relro_start.get_or_insert(osec.addr);
+                relro_end = vaddr;
+            }
+        }
+        seg.filesz = off - seg_off;
+        seg.memsz = vaddr - seg_vaddr;
+    }
+    let (relro_addr, relro_size) = match relro_start {
+        Some(start) => (start, align_up(relro_end, page) - start),
+        None => (0, 0),
+    };
+    // Non-alloc sections (.debug_*, .comment) occupy file space after the
+    // loadable image and get no virtual addresses: debuggers and readers
+    // find them via section headers, the loader never maps them.
+    for &i in &order {
+        let osec = &mut outsecs[i as usize];
+        if osec.flags & SHF_ALLOC != 0 {
+            continue;
+        }
+        if osec.is_nobits() {
+            osec.offset = off;
+            continue;
+        }
+        off = align_up(off, osec.align.max(1));
+        osec.offset = off;
+        off += osec.size;
+    }
+    let file_data_end = off;
+    let got_addr = got_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
+    let iplt_addr = iplt_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
+    let igot_addr = igot_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
+    let rela_iplt_bounds = rela_iplt_sec
+        .map(|i| {
+            let s = &outsecs[i as usize];
+            (s.addr, s.addr + s.size)
+        })
+        .unwrap_or((0, 0));
+
+    // --- PT_TLS template image bounds and the thread pointer.
+    let tls = if has_tls {
+        let mut t = TlsInfo {
+            vaddr: u64::MAX,
+            offset: 0,
+            filesz: 0,
+            memsz: 0,
+            align: 1,
+        };
+        let mut filesz_end = 0u64;
+        let mut memsz_end = 0u64;
+        for osec in outsecs.iter().filter(|s| s.flags & SHF_TLS != 0) {
+            if osec.addr < t.vaddr {
+                t.vaddr = osec.addr;
+                t.offset = osec.offset;
+            }
+            t.align = t.align.max(osec.align);
+            memsz_end = memsz_end.max(osec.addr + osec.size);
+            if !osec.is_nobits() {
+                filesz_end = filesz_end.max(osec.addr + osec.size);
+            }
+        }
+        t.filesz = filesz_end.saturating_sub(t.vaddr);
+        t.memsz = memsz_end - t.vaddr;
+        Some(t)
+    } else {
+        None
+    };
+    let tp_addr = tls
+        .map(|t| align_up(t.vaddr + t.memsz, t.align))
+        .unwrap_or(0);
+
+    // --- Compute values for globals.
+    let image_end = vaddr;
+    let file_backed_end = outsecs
+        .iter()
+        .filter(|s| !s.is_nobits() && s.flags & SHF_ALLOC != 0)
+        .map(|s| s.addr + s.size)
+        .max()
+        .unwrap_or(base);
+    let bss_start = by_name
+        .get(b".bss".as_slice())
+        .map(|&i| outsecs[i as usize].addr)
+        .unwrap_or(file_backed_end);
+    let array_bounds = |name: &[u8]| -> (u64, u64) {
+        by_name
+            .get(name)
+            .map(|&i| {
+                let s = &outsecs[i as usize];
+                (s.addr, s.addr + s.size)
+            })
+            .unwrap_or((0, 0))
+    };
+
+    // Convert COPY offsets to absolute .bss addresses.
+    if let Some(d) = &mut dyn_info
+        && !d.copies.is_empty()
+    {
+        let bss_addr = outsecs[*by_name.get(b".bss".as_slice()).unwrap() as usize].addr;
+        for (_, off) in &mut d.copies {
+            *off += bss_addr;
+        }
+    }
+
+    for (gidx, offset) in &common_offsets {
+        let bss_addr = outsecs[*by_name.get(b".bss".as_slice()).unwrap() as usize].addr;
+        resolution.globals[*gidx as usize].value = bss_addr + offset;
+    }
+    for (gidx, g) in resolution.globals.iter_mut().enumerate() {
+        match g.def {
+            Definition::Section(r) => {
+                let obj = &files[r.file as usize];
+                let sym = &obj.symbols[r.sym as usize];
+                // Globals whose defining section was garbage-collected are
+                // unreferenced by construction; give them address 0.
+                if sym.st_shndx < SHN_LORESERVE
+                    && placements[r.file as usize][sym.st_shndx as usize].out_sec == DROPPED
+                {
+                    g.value = 0;
+                    continue;
+                }
+                g.value =
+                    section_sym_value(obj, r.file, sym, &placements[r.file as usize], &outsecs, &merge)
+                    .with_context(|| {
+                        format!(
+                            "resolving symbol {} in {}",
+                            String::from_utf8_lossy(g.name),
+                            obj.name
+                        )
+                    })?;
+                // Referenced IFUNCs get a canonical .iplt stub address; the
+                // raw resolver address feeds the IRELATIVE record instead.
+                if sym.sym_type() == STT_GNU_IFUNC
+                    && let Some(&slot) = iplt.slots.get(&GotTarget::Global(gidx as u32))
+                {
+                    g.value = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                }
+            }
+            Definition::Common { .. } => {} // set above
+            Definition::Absolute(v) => g.value = v, // --defsym
+            Definition::WeakUndef => g.value = 0,
+            Definition::DeferredUndef => g.value = DEFERRED_VALUE,
+            Definition::Dynamic { .. } => {
+                // Canonical PLT entry for functions, .bss copy for data with
+                // direct references, 0 (GLOB_DAT slot) otherwise.
+                g.value = 0;
+                if let Some(d) = &dyn_info {
+                    if d.plt_map.contains_key(&(gidx as u32)) {
+                        g.value = d.plt_addr(&outsecs, gidx as u32);
+                    } else if let Some(&(_, addr)) =
+                        d.copies.iter().find(|(gi, _)| *gi == gidx as u32)
+                    {
+                        g.value = addr;
+                    }
+                }
+            }
+            Definition::LinkerDefined => {
+                g.value = match g.name {
+                    b"__ehdr_start" | b"__executable_start" => base,
+                    b"_edata" | b"edata" => file_backed_end,
+                    b"__bss_start" => bss_start,
+                    b"_end" | b"end" => image_end,
+                    b"_GLOBAL_OFFSET_TABLE_" => got_addr,
+                    b"__init_array_start" => array_bounds(b".init_array").0,
+                    b"__init_array_end" => array_bounds(b".init_array").1,
+                    b"__fini_array_start" => array_bounds(b".fini_array").0,
+                    b"__fini_array_end" => array_bounds(b".fini_array").1,
+                    b"__preinit_array_start" | b"__preinit_array_end" => 0,
+                    b"__rela_iplt_start" => rela_iplt_bounds.0,
+                    b"__rela_iplt_end" => rela_iplt_bounds.1,
+                    // Encapsulation symbols: bounds of the same-named output
+                    // section (resolve only defines them when it exists).
+                    n if n.starts_with(b"__start_") => array_bounds(&n[b"__start_".len()..]).0,
+                    n if n.starts_with(b"__stop_") => array_bounds(&n[b"__stop_".len()..]).1,
+                    _ => unreachable!(),
+                };
+            }
+        }
+    }
+
+    // --- Precompute every symbol's value per file (parallel). The relocation
+    // loop then never touches a hash map: locals are computed from placements,
+    // globals are a single indexed load.
+    let values: Vec<Vec<u64>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(file_idx, obj)| {
+            let mut vals = vec![0u64; obj.symbols.len()];
+            for (i, sym) in obj.symbols.iter().enumerate() {
+                if i >= obj.first_global {
+                    let gidx = resolution.file_globals[file_idx][i - obj.first_global];
+                    vals[i] = resolution.globals[gidx as usize].value;
+                } else if !sym.is_undef() {
+                    // Locals in dropped sections keep value 0; relocations
+                    // against them only occur from sections we also dropped.
+                    vals[i] =
+                        section_sym_value(
+                            obj,
+                            file_idx as u32,
+                            sym,
+                            &placements[file_idx],
+                            &outsecs,
+                            &merge,
+                        )
+                        .unwrap_or(0);
+                    if sym.sym_type() == STT_GNU_IFUNC
+                        && let Some(&slot) = iplt
+                            .slots
+                            .get(&GotTarget::Local(file_idx as u32, i as u32))
+                    {
+                        vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                    }
+                }
+            }
+            vals
+        })
+        .collect();
+
+    // Raw resolver addresses for the IRELATIVE records (the canonical
+    // values above point at the stubs, deliberately).
+    let iplt_resolvers: Vec<u64> = iplt
+        .keys
+        .iter()
+        .map(|key| -> Result<u64> {
+            let (file, sym_idx) = match *key {
+                GotTarget::Global(gidx) => match resolution.globals[gidx as usize].def {
+                    bald_resolve::Definition::Section(r) => (r.file, r.sym),
+                    _ => bail!("ifunc symbol without a definition"),
+                },
+                GotTarget::Local(f, s) => (f, s),
+            };
+            let obj = &files[file as usize];
+            section_sym_value(
+                obj,
+                file,
+                &obj.symbols[sym_idx as usize],
+                &placements[file as usize],
+                &outsecs,
+                &merge,
+            )
+        })
+        .collect::<Result<_>>()?;
+
+    let entry_addr = match resolution.lookup(entry.as_bytes()) {
+        Some(g) => g.value,
+        // A shared library has no entry point; an executable requires one.
+        None if shared => 0,
+        None => bail!("entry symbol {entry} is not defined"),
+    };
+
+    Ok(Layout {
+        outsecs,
+        order,
+        placements,
+        segments,
+        got,
+        got_sec,
+        got_addr,
+        eh,
+        eh_sec,
+        eh_hdr_sec,
+        merge,
+        iplt,
+        iplt_addr,
+        igot_addr,
+        iplt_resolvers,
+        iplt_sec,
+        igot_sec,
+        rela_iplt_sec,
+        dynamic: dyn_info,
+        base,
+        page,
+        // `pie` here means "base-0 ET_DYN needing RELATIVE relocs" — true for
+        // both a PIE executable and a shared library.
+        pie: pic,
+        tls,
+        tp_addr,
+        file_data_end,
+        phnum,
+        values,
+        entry_addr,
+        stack_exec,
+        build_id_sec,
+        gnu_property_sec,
+        gnu_properties,
+        relro_addr,
+        relro_size,
+        shared,
+        is_pie_exe: pie && !shared,
+    })
+}
+
+fn section_sym_value(
+    obj: &ObjectFile,
+    file_idx: u32,
+    sym: &Sym,
+    placements: &[Placement],
+    outsecs: &[OutputSection],
+    merge: &FxHashMap<(u32, u32), FragMap>,
+) -> Result<u64> {
+    if sym.is_abs() {
+        return Ok(sym.st_value);
+    }
+    let shndx = sym.st_shndx as usize;
+    if sym.st_shndx >= SHN_LORESERVE || shndx >= placements.len() {
+        bail!("unsupported section index {}", sym.st_shndx);
+    }
+    let p = &placements[shndx];
+    if p.out_sec == MERGE_SEC {
+        let fm = &merge[&(file_idx, shndx as u32)];
+        return fm.map_addr(outsecs, sym.st_value);
+    }
+    if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+        bail!(
+            "symbol defined in discarded section {}",
+            String::from_utf8_lossy(obj.section_name(&obj.sections[shndx]))
+        );
+    }
+    let osec = &outsecs[p.out_sec as usize];
+    Ok(osec.addr + p.offset + sym.st_value)
+}
+

@@ -1,0 +1,472 @@
+//! Layout data model shared by the binning, dynamic-shape, address, and
+//! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
+//! the merged-fragment maps, and the final Layout.
+
+use anyhow::{bail, Result};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use bald_elf::*;
+
+pub const BASE_ADDR: u64 = 0x40_0000;
+pub const PAGE: u64 = 0x1000;
+pub const EHDR_SIZE: u64 = 64;
+pub const PHDR_SIZE: u64 = 56;
+pub const SHDR_SIZE: u64 = 64;
+
+pub const DROPPED: u32 = u32::MAX;
+/// Placement marker for input .eh_frame sections: they are not copied
+/// wholesale but rebuilt fragment by fragment (see eh_frame.rs).
+pub const EH_FRAME_SEC: u32 = u32::MAX - 1;
+/// Placement marker for SHF_MERGE sections: contents deduplicate at
+/// fragment granularity; addresses go through Layout::merge maps.
+pub const MERGE_SEC: u32 = u32::MAX - 2;
+
+#[derive(Clone, Copy)]
+pub struct Placement {
+    /// Index into `Layout::outsecs`, or `DROPPED`.
+    pub out_sec: u32,
+    /// Byte offset within the output section.
+    pub offset: u64,
+}
+
+pub struct OutputSection {
+    pub name: &'static [u8],
+    pub flags: u64,
+    pub sh_type: u32,
+    pub align: u64,
+    pub size: u64,
+    /// Assigned virtual address.
+    pub addr: u64,
+    /// Assigned file offset (for NOBITS: position where it would start).
+    pub offset: u64,
+    pub rank: u32,
+}
+
+impl OutputSection {
+    pub fn is_nobits(&self) -> bool {
+        self.sh_type == SHT_NOBITS
+    }
+    pub fn perm(&self) -> u32 {
+        let mut p = PF_R;
+        if self.flags & SHF_WRITE != 0 {
+            p |= PF_W;
+        }
+        if self.flags & SHF_EXECINSTR != 0 {
+            p |= PF_X;
+        }
+        p
+    }
+}
+
+pub struct Segment {
+    pub flags: u32,
+    /// Range of `Layout::order` covered by this segment.
+    pub first: usize,
+    pub last: usize,
+    pub vaddr: u64,
+    pub offset: u64,
+    pub filesz: u64,
+    pub memsz: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GotTarget {
+    Global(u32),     // index into resolution.globals
+    Local(u32, u32), // (file, symbol index)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GotKey {
+    pub target: GotTarget,
+    /// Slot holds the symbol's TP offset (GOTTPOFF) rather than its address.
+    pub tp_offset: bool,
+}
+
+#[derive(Default)]
+pub struct GotTable {
+    pub slots: FxHashMap<GotKey, u32>,
+    pub keys: Vec<GotKey>,
+}
+
+impl GotTable {
+    pub fn add(&mut self, key: GotKey) {
+        let n = self.keys.len() as u32;
+        if let std::collections::hash_map::Entry::Vacant(e) =
+            self.slots.entry(key)
+        {
+            e.insert(n);
+            self.keys.push(key);
+        }
+    }
+}
+
+/// IFUNC canonical-address table: every referenced STT_GNU_IFUNC symbol gets
+/// a 16-byte .iplt stub jumping through a writable .igot slot, patched at
+/// startup by libc processing the R_X86_64_IRELATIVE records in .rela.iplt.
+#[derive(Default)]
+pub struct IpltTable {
+    pub slots: FxHashMap<GotTarget, u32>,
+    pub keys: Vec<GotTarget>,
+}
+
+impl IpltTable {
+    pub fn add(&mut self, key: GotTarget) {
+        let n = self.keys.len() as u32;
+        if let std::collections::hash_map::Entry::Vacant(e) = self.slots.entry(key) {
+            e.insert(n);
+            self.keys.push(key);
+        }
+    }
+}
+
+pub const IPLT_ENTRY_SIZE: u64 = 16;
+pub const PLT_ENTRY_SIZE: u64 = 16;
+
+
+
+/// How a relocation references an imported symbol.
+#[derive(Clone, Copy)]
+pub enum ImportKind {
+    /// Direct code/data reference in an executable: canonical PLT (functions)
+    /// or COPY relocation (data).
+    Direct,
+    /// GOT-mediated reference (GOTPCREL): GLOB_DAT slot.
+    Got,
+    /// Thread-local (imported __thread): initial-exec GOT slot filled by a
+    /// TPOFF64 dynamic relocation.
+    Tls,
+    /// Call via PLT32 in a shared library: PLT entry + JUMP_SLOT.
+    PltCall,
+    /// Absolute 64-bit reference to an import in a shared library: a symbolic
+    /// R_X86_64_64 dynamic relocation (no PLT/GOT).
+    AbsRef,
+}
+
+/// Everything the dynamic executable machinery needs: import tables, string
+/// blobs, and the synthetic section ids. Present iff DSOs are on the link
+/// line.
+pub struct DynInfo {
+    /// Building a shared library (affects preemption: an import's address is
+    /// never baked in as a canonical-PLT/COPY value; it is left to a symbolic
+    /// dynamic relocation for pointer equality across the process).
+    pub shared: bool,
+    /// Exports of this shared library that a loaded definition may interpose
+    /// (empty for executables and under -Bsymbolic): references to them stay
+    /// loader-mediated exactly like DSO imports.
+    pub preemptible: FxHashSet<u32>,
+    /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
+    pub dt_flags: u64,
+    /// gidx per PLT entry, in slot order (entry i sits after PLT0).
+    pub plt_syms: Vec<u32>,
+    pub plt_map: FxHashMap<u32, u32>,
+    /// gidx whose GOT slot holds 0 and gets an R_X86_64_GLOB_DAT.
+    pub glob_dat: Vec<u32>,
+    /// (gidx, assigned .bss address) per R_X86_64_COPY.
+    pub copies: Vec<(u32, u64)>,
+    /// gidx per imported thread-local: gets a dynsym entry and a TPOFF64
+    /// dynamic relocation on its tp_offset GOT slot (initial-exec).
+    pub tls_imports: Vec<u32>,
+    /// gidx per exported defined global (shared libraries): DEFINED dynsym
+    /// entries at the tail. Empty for executables.
+    pub exports: Vec<u32>,
+    /// gidx per import needing only a bare UNDEF dynsym entry (target of a
+    /// symbolic R_X86_64_64 in a shared library).
+    pub abs_imports: Vec<u32>,
+    /// gidx per dynsym entry (dynsym index = position + 1).
+    pub dynsyms: Vec<u32>,
+    pub dynsym_map: FxHashMap<u32, u32>,
+    pub dynstr: Vec<u8>,
+    /// gidx -> offset of its name in dynstr.
+    pub name_off: FxHashMap<u32, u32>,
+    /// dynstr offsets of DT_NEEDED sonames.
+    pub needed_off: Vec<u32>,
+    /// Extra dynsym entries for DSO-side aliases of copy-relocated symbols
+    /// (same address in the DSO ⇒ same copy in .bss): (dynstr name offset,
+    /// copy index into `copies`, sym_type, size).
+    pub copy_aliases: Vec<(u32, u32, u8, u64)>,
+    pub interp_sec: Option<u32>,
+    /// dynstr offset of DT_SONAME (shared libraries with -soname).
+    pub soname_off: Option<u32>,
+    /// dynstr offset of DT_RUNPATH (-rpath), if any.
+    pub runpath_off: Option<u32>,
+    pub dynsym_sec: u32,
+    pub dynstr_sec: u32,
+    pub hash_sec: u32,
+    pub gnu_hash_sec: Option<u32>,
+    /// .dynsym index of the first exported (hashed) symbol; imports precede it.
+    pub gnu_hash_symoffset: u32,
+    /// Number of exported symbols in .gnu.hash (copies + aliases).
+    pub gnu_hash_nexports: u32,
+    pub rela_dyn_sec: Option<u32>,
+    pub rela_plt_sec: Option<u32>,
+    pub plt_sec: Option<u32>,
+    pub got_plt_sec: Option<u32>,
+    pub dynamic_sec: u32,
+    /// Init/fini sections for DT_INIT/DT_FINI/DT_INIT_ARRAY/DT_FINI_ARRAY.
+    pub init_sec: Option<u32>,
+    pub fini_sec: Option<u32>,
+    /// -init/-fini symbol overriding the section address (defined symbols
+    /// only; the writer resolves the value from the resolution).
+    pub init_name: Option<Vec<u8>>,
+    pub fini_name: Option<Vec<u8>>,
+    pub init_array_sec: Option<u32>,
+    pub fini_array_sec: Option<u32>,
+    /// Symbol versioning. versym has one u16 per .dynsym entry (incl. null);
+    /// verneeds groups needed versions by DSO. Empty when no import carries a
+    /// version.
+    pub versym: Vec<u16>,
+    pub verneeds: Vec<VerNeed>,
+    /// Version definitions from --version-script (export side). Includes the
+    /// base (filename) version at index 1 when any named version exists.
+    pub verdefs: Vec<VerDef>,
+    pub gnu_version_sec: Option<u32>,
+    pub gnu_version_r_sec: Option<u32>,
+    pub gnu_version_d_sec: Option<u32>,
+    /// Number of Dyn entries in .dynamic (including DT_NULL).
+    pub dyn_count: u64,
+}
+
+/// One .gnu.version_d (Verdef) record we define for our own exports.
+pub struct VerDef {
+    /// Assigned version index (1 = base, 2.. = named nodes).
+    pub ndx: u16,
+    pub flags: u16,
+    /// dynstr offset of the version name.
+    pub name_off: u32,
+    /// ELF hash of the version name (vd_hash).
+    pub hash: u32,
+    /// Parent version's name dynstr offset, if this node inherits one.
+    pub parent_name_off: Option<u32>,
+}
+
+/// One .gnu.version_r (Verneed) entry: a DSO and the versions we need from it.
+pub struct VerNeed {
+    pub soname_off: u32,
+    /// (version hash, assigned index, version-name dynstr offset) per version.
+    pub auxes: Vec<(u32, u16, u32)>,
+}
+
+impl DynInfo {
+    /// PLT entry address for a gidx (entry 0 is PLT0).
+    pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: u32) -> u64 {
+        let sec = &outsecs[self.plt_sec.unwrap() as usize];
+        sec.addr + (1 + self.plt_map[&gidx] as u64) * PLT_ENTRY_SIZE
+    }
+    /// .got.plt slot address for PLT entry i (3 reserved slots first).
+    #[allow(dead_code)]
+    pub fn got_plt_slot(&self, outsecs: &[OutputSection], i: u64) -> u64 {
+        outsecs[self.got_plt_sec.unwrap() as usize].addr + (3 + i) * 8
+    }
+}
+
+/// PT_TLS segment description.
+#[derive(Clone, Copy)]
+pub struct TlsInfo {
+    pub vaddr: u64,
+    pub offset: u64,
+    pub filesz: u64,
+    pub memsz: u64,
+    pub align: u64,
+}
+
+pub struct Layout {
+    pub outsecs: Vec<OutputSection>,
+    /// Output sections in address order (indices into `outsecs`).
+    pub order: Vec<u32>,
+    /// placements[file][shndx]
+    pub placements: Vec<Vec<Placement>>,
+    pub segments: Vec<Segment>,
+    pub got: GotTable,
+    pub got_sec: Option<u32>,
+    pub got_addr: u64,
+    pub eh: EhFrames,
+    pub eh_sec: Option<u32>,
+    pub eh_hdr_sec: Option<u32>,
+    /// Fragment maps for SHF_MERGE input sections, keyed by (file, shndx).
+    pub merge: FxHashMap<(u32, u32), FragMap>,
+    #[allow(dead_code)] // consumers arrive with dynamic-linking support
+    pub iplt: IpltTable,
+    #[allow(dead_code)]
+    pub iplt_addr: u64,
+    #[allow(dead_code)]
+    pub igot_addr: u64,
+    /// Raw resolver addresses, parallel to iplt.keys.
+    pub iplt_resolvers: Vec<u64>,
+    pub iplt_sec: Option<u32>,
+    pub igot_sec: Option<u32>,
+    pub rela_iplt_sec: Option<u32>,
+    pub dynamic: Option<DynInfo>,
+    pub tls: Option<TlsInfo>,
+    /// x86-64 thread pointer for the executable's TLS block: TP points just
+    /// past the (aligned) end of the block; variables sit at negative
+    /// offsets. 0 when there is no TLS.
+    pub tp_addr: u64,
+    /// Image base address (0 for PIE).
+    pub base: u64,
+    /// Loadable-segment alignment (-z max-page-size; default PAGE).
+    pub page: u64,
+    pub pie: bool,
+    /// End of segment data in the file (section header table goes after).
+    pub file_data_end: u64,
+    pub phnum: u64,
+    /// Fully resolved symbol values for every file: values[file][sym_idx].
+    pub values: Vec<Vec<u64>>,
+    pub entry_addr: u64,
+    /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
+    pub stack_exec: bool,
+    /// .note.gnu.build-id section, if --build-id was requested.
+    pub build_id_sec: Option<u32>,
+    /// Merged .note.gnu.property section and its (pr_type, value) contents.
+    pub gnu_property_sec: Option<u32>,
+    pub gnu_properties: Vec<(u32, u32)>,
+    /// PT_GNU_RELRO region (0 size if RELRO is off or inapplicable).
+    pub relro_addr: u64,
+    pub relro_size: u64,
+    /// Building a shared library (no PT_INTERP; DT_SONAME; no DF_1_PIE).
+    pub shared: bool,
+    /// DF_1_PIE should be set: a position-independent *executable*, not a lib.
+    pub is_pie_exe: bool,
+}
+
+/// Sentinel for Definition::DeferredUndef symbol values: any relocation that
+/// actually consumes this value (i.e. wasn't relaxed away) is an error.
+pub const DEFERRED_VALUE: u64 = u64::MAX;
+
+/// Length of the build-id descriptor in bytes (160-bit, like GNU ld's sha1).
+pub const BUILD_ID_LEN: usize = 20;
+
+/// Where each fragment of one input SHF_MERGE section landed:
+/// (input offset, output offset within outsec, length), sorted by input
+/// offset.
+pub struct FragMap {
+    pub outsec: u32,
+    pub frags: Vec<(u32, u32, u32)>,
+}
+
+impl FragMap {
+    /// Map an input-section offset to its absolute output address.
+    pub fn map_addr(&self, outsecs: &[OutputSection], in_off: u64) -> Result<u64> {
+        let i = self.frags.partition_point(|&(start, _, _)| (start as u64) <= in_off);
+        if i > 0 {
+            let (start, out, len) = self.frags[i - 1];
+            let delta = in_off - start as u64;
+            if delta < len as u64 {
+                return Ok(outsecs[self.outsec as usize].addr + out as u64 + delta);
+            }
+        }
+        bail!("reference to offset {in_off} does not fall inside any merge fragment");
+    }
+}
+
+
+pub fn align_up(v: u64, align: u64) -> u64 {
+    debug_assert!(align.is_power_of_two());
+    (v + align - 1) & !(align - 1)
+}
+
+
+/// Output-shaping options passed to layout (mostly derived from CLI flags).
+pub struct Options<'a> {
+    pub entry: &'a str,
+    pub interp: &'a str,
+    pub pie: bool,
+    pub execstack: Option<bool>,
+    pub build_id: bool,
+    pub relro: bool,
+    pub now: bool,
+    pub shared: bool,
+    pub soname: Option<&'a str>,
+    /// Export all defined globals from an executable's dynsym (-E).
+    pub export_dynamic: bool,
+    /// Colon-separated DT_RUNPATH loader search paths (-rpath).
+    pub rpath: Option<&'a str>,
+    /// --version-script: export filtering + symbol version assignment.
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
+    /// Output file's base name — the base (filename) version's name when a
+    /// version script defines versions and no -soname was given.
+    pub output_basename: &'a str,
+    /// Drop .debug_* input sections (-S/--strip-debug, implied by -s).
+    pub strip_debug: bool,
+    /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
+    pub bsymbolic: bald_args::Bsymbolic,
+    /// --exclude-libs: archives whose symbols stay out of the dynamic
+    /// export set ("ALL" matches every archive).
+    pub exclude_libs: &'a [String],
+    /// -init/-fini: symbol whose address DT_INIT/DT_FINI carries (when
+    /// defined); the .init/.fini section address is the fallback.
+    pub init: Option<&'a str>,
+    pub fini: Option<&'a str>,
+    /// -z max-page-size: loadable-segment alignment (default PAGE).
+    pub page_size: u64,
+}
+
+
+/// Output sections plus the name → index map used to bin into them.
+#[derive(Default)]
+pub struct OutSecs {
+    pub secs: Vec<OutputSection>,
+    pub by_name: FxHashMap<&'static [u8], u32>,
+}
+
+impl OutSecs {
+    pub fn get_sec(&mut self, name: &'static [u8], flags: u64, sh_type: u32) -> u32 {
+        *self.by_name.entry(name).or_insert_with(|| {
+            self.secs.push(OutputSection {
+                name,
+                flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
+                sh_type,
+                align: 1,
+                size: 0,
+                addr: 0,
+                offset: 0,
+                rank: 0,
+            });
+            (self.secs.len() - 1) as u32
+        })
+    }
+}
+
+impl std::ops::Deref for OutSecs {
+    type Target = Vec<OutputSection>;
+    fn deref(&self) -> &Self::Target {
+        &self.secs
+    }
+}
+
+impl std::ops::DerefMut for OutSecs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.secs
+    }
+}
+
+/// One parsed .eh_frame record (CIE or FDE) placed in the rebuilt section.
+pub struct Frag {
+    pub file: u32,
+    pub shndx: u32,
+    /// Offset of this record within the input section.
+    pub in_off: u32,
+    /// Record length including the 4-byte length field.
+    pub len: u32,
+    /// Assigned offset within the output .eh_frame section.
+    pub out_off: u64,
+    pub kind: FragKind,
+}
+
+pub enum FragKind {
+    Cie,
+    Fde {
+        /// Index into `EhFrames::frags` of the (deduplicated) owning CIE.
+        cie: u32,
+        /// pc_begin pointer encoding, from the CIE's 'R' augmentation.
+        pc_enc: u8,
+    },
+}
+
+#[derive(Default)]
+pub struct EhFrames {
+    pub frags: Vec<Frag>,
+    /// Total output .eh_frame size (including the 4-byte terminator).
+    pub size: u64,
+    pub fde_count: usize,
+}
+

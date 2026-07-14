@@ -1,0 +1,543 @@
+//! Relocation classification and the per-file relocation scan: relaxation
+//! decisions (GOTPCREL, TLS GD/LD/DESC), preemptibility-aware target
+//! predicates, and GOT/IPLT/import demand collection. Shared by the layout
+//! and output crates so the counting and apply passes agree exactly.
+
+use anyhow::{bail, Result};
+use rustc_hash::FxHashSet;
+
+use bald_elf::*;
+use bald_input::ObjectFile;
+use bald_layout_types::*;
+use bald_resolve::{Definition, Resolution};
+
+/// Per-file relocation scan results: GOT slots, IFUNC targets, imports.
+pub type ScanResult = (Vec<GotKey>, Vec<GotTarget>, Vec<(u32, ImportKind)>);
+
+/// Instruction-relaxation decision for GOT-relative relocations.
+/// Must be a pure function of the input bytes so the scan pass (deciding GOT
+/// slot allocation) and the apply pass agree.
+#[derive(Clone, Copy, PartialEq)]
+pub enum GotUse {
+    /// `mov sym@GOTPCREL(%rip), %reg` → `lea sym(%rip), %reg`
+    RelaxMovToLea,
+    /// `call *sym@GOTPCREL(%rip)` → `addr32 call sym`
+    RelaxCallToDirect,
+    /// Keep a real GOT slot.
+    Slot,
+}
+
+pub fn classify_gotpcrel(rtype: u32, sec: &[u8], r_offset: u64, addend: i64) -> GotUse {
+    // Relaxation requires the standard -4 addend (value points at the end of
+    // the 4-byte field, i.e. the next instruction).
+    if addend != -4 {
+        return GotUse::Slot;
+    }
+    let off = r_offset as usize;
+    if off < 3 || off + 4 > sec.len() {
+        return GotUse::Slot;
+    }
+    match rtype {
+        R_X86_64_REX_GOTPCRELX => {
+            // REX.W prefix + 8b /r (mov r64, m64) with RIP-relative modrm.
+            let rex = sec[off - 3];
+            let opcode = sec[off - 2];
+            let modrm = sec[off - 1];
+            if (0x48..=0x4f).contains(&rex) && opcode == 0x8b && modrm & 0xc7 == 0x05 {
+                GotUse::RelaxMovToLea
+            } else {
+                GotUse::Slot
+            }
+        }
+        R_X86_64_GOTPCRELX => {
+            // ff /2 (call m64) with RIP-relative modrm.
+            if sec[off - 2] == 0xff && sec[off - 1] == 0x15 {
+                GotUse::RelaxCallToDirect
+            } else {
+                GotUse::Slot
+            }
+        }
+        _ => GotUse::Slot,
+    }
+}
+
+/// The call-instruction form of a TLSLD sequence (determines rewrite length).
+#[derive(Clone, Copy, PartialEq)]
+pub enum LdForm {
+    /// `call __tls_get_addr` (e8 rel32)
+    Direct,
+    /// `call *__tls_get_addr@GOT(%rip)` (ff 15 rel32)
+    Indirect,
+}
+
+/// Validate a TLSGD code sequence (psABI general-dynamic, small model):
+///   66 48 8d 3d xx xx xx xx    data16 lea x@tlsgd(%rip), %rdi
+///   66 66 48 e8 xx xx xx xx    data16 data16 rex64 call __tls_get_addr
+/// (or 66 48 ff 15 for the indirect-call variant). Both relax to the same
+/// 16-byte LE sequence, so only validity matters.
+pub fn tlsgd_relaxable(sec: &[u8], r_offset: u64) -> bool {
+    let off = r_offset as usize;
+    if off < 4 || off + 12 > sec.len() {
+        return false;
+    }
+    if sec[off - 4..off] != [0x66, 0x48, 0x8d, 0x3d] {
+        return false;
+    }
+    let call = &sec[off + 4..off + 8];
+    call == [0x66, 0x66, 0x48, 0xe8] || call == [0x66, 0x48, 0xff, 0x15]
+}
+
+/// Validate a TLSDESC code sequence (-mtls-dialect=gnu2, small model):
+///   48 8d 05 xx xx xx xx    lea x@tlsdesc(%rip), %rax
+/// (the descriptor call convention mandates %rax). The paired
+/// R_X86_64_TLSDESC_CALL sits on the 2-byte `call *(%rax)` (ff 10), which
+/// relaxes to a nop.
+pub fn tlsdesc_relaxable(sec: &[u8], r_offset: u64) -> bool {
+    let off = r_offset as usize;
+    off >= 3 && off + 4 <= sec.len() && sec[off - 3..off] == [0x48, 0x8d, 0x05]
+}
+
+/// Validate a TLSLD code sequence (psABI local-dynamic):
+///   48 8d 3d xx xx xx xx    lea x@tlsld(%rip), %rdi
+///   e8 xx xx xx xx          call __tls_get_addr        (Direct)
+///   ff 15 xx xx xx xx       call *__tls_get_addr@GOT   (Indirect)
+pub fn tlsld_form(sec: &[u8], r_offset: u64) -> Option<LdForm> {
+    let off = r_offset as usize;
+    if off < 3 || off + 5 > sec.len() || sec[off - 3..off] != [0x48, 0x8d, 0x3d] {
+        return None;
+    }
+    if sec[off + 4] == 0xe8 && off + 9 <= sec.len() {
+        Some(LdForm::Direct)
+    } else if off + 10 <= sec.len() && sec[off + 4..off + 6] == [0xff, 0x15] {
+        Some(LdForm::Indirect)
+    } else {
+        None
+    }
+}
+
+/// Resolve a relocation's target to an ifunc canonical-address demand, if
+/// its ultimate definition is STT_GNU_IFUNC.
+fn ifunc_target(
+    file_idx: u32,
+    obj: &ObjectFile,
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    sym_idx: u32,
+) -> Option<GotTarget> {
+    let i = sym_idx as usize;
+    let sym = obj.symbols.get(i)?;
+    if i >= obj.first_global {
+        let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+        if let bald_resolve::Definition::Section(r) =
+            resolution.globals[gidx as usize].def
+        {
+            let def = &files[r.file as usize].symbols[r.sym as usize];
+            if def.sym_type() == STT_GNU_IFUNC {
+                return Some(GotTarget::Global(gidx));
+            }
+        }
+        None
+    } else if sym.sym_type() == STT_GNU_IFUNC {
+        Some(GotTarget::Local(file_idx, sym_idx))
+    } else {
+        None
+    }
+}
+
+/// Per-file relocation scan: validate relocation types, validate TLS
+/// sequences we will relax, and collect GOT and IPLT needs.
+/// Does this global's resolved value slide with the image base? Decides
+/// R_X86_64_RELATIVE emission in PIE — must give identical answers in the
+/// scan (counting) and apply (emitting) passes.
+pub fn base_relative_global(
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    dyn_info: Option<&DynInfo>,
+    gidx: u32,
+) -> bool {
+    // A preemptible export's address is chosen by the loader (it may be
+    // interposed): a symbolic dynamic relocation binds it, never RELATIVE.
+    if dyn_info.is_some_and(|d| d.preemptible.contains(&gidx)) {
+        return false;
+    }
+    match resolution.globals[gidx as usize].def {
+        Definition::Section(r) => !files[r.file as usize].symbols[r.sym as usize].is_abs(),
+        Definition::Common { .. } | Definition::LinkerDefined => true,
+        // An absolute --defsym value is fixed, like SHN_ABS: not base-relative.
+        Definition::Absolute(_) => false,
+        Definition::WeakUndef | Definition::DeferredUndef => false,
+        // Canonical PLT and COPY addresses are image-relative; GLOB_DAT
+        // slots are loader-filled instead. In a shared library an import is
+        // never baked in as a canonical address — a 64-bit reference becomes a
+        // symbolic dynamic relocation so pointer equality holds process-wide.
+        Definition::Dynamic { .. } => dyn_info.is_some_and(|d| {
+            !d.shared && (d.plt_map.contains_key(&gidx) || d.copies.iter().any(|(g, _)| *g == gidx))
+        }),
+    }
+}
+
+/// Same question for an arbitrary relocation target symbol.
+pub fn base_relative_target(
+    files: &[ObjectFile],
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    dyn_info: Option<&DynInfo>,
+    sym_idx: u32,
+) -> bool {
+    let i = sym_idx as usize;
+    if i >= obj.symbols.len() {
+        return false;
+    }
+    if i >= obj.first_global {
+        let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+        base_relative_global(files, resolution, dyn_info, gidx)
+    } else {
+        let sym = &obj.symbols[i];
+        !sym.is_undef() && !sym.is_abs()
+    }
+}
+
+/// May a GOTPCREL reference to this symbol be relaxed to `lea`/direct? Only
+/// when the target has a concrete link-time address. Undefined-weak symbols
+/// (value 0, guarded by `test;je` in the caller) must keep the GOT slot: a
+/// relaxed `lea` would compute base+0 in a PIE, not 0, defeating the guard.
+/// Imports and preemptible exports keep the slot too (loader-filled).
+/// Shared by scan and apply.
+pub fn gotpcrel_relaxable(
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    preemptible: Option<&FxHashSet<u32>>,
+    sym_idx: u32,
+) -> bool {
+    let i = sym_idx as usize;
+    if i >= obj.symbols.len() {
+        return false;
+    }
+    if i >= obj.first_global {
+        let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+        if preemptible.is_some_and(|p| p.contains(&gidx)) {
+            return false;
+        }
+        matches!(
+            resolution.globals[gidx as usize].def,
+            Definition::Section(_) | Definition::Common { .. } | Definition::LinkerDefined
+        )
+    } else {
+        !obj.symbols[i].is_undef()
+    }
+}
+
+/// If the relocation target resolves to a DSO definition, its global index.
+pub fn dynamic_gidx(
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    sym_idx: u32,
+) -> Option<u32> {
+    let i = sym_idx as usize;
+    if i < obj.first_global || i >= obj.symbols.len() {
+        return None;
+    }
+    let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+    matches!(
+        resolution.globals[gidx as usize].def,
+        bald_resolve::Definition::Dynamic { .. }
+    )
+    .then_some(gidx)
+}
+
+/// Like `dynamic_gidx`, but also matches preemptible exports: symbols whose
+/// references must stay loader-mediated (PLT / GLOB_DAT / symbolic reloc)
+/// whether the definition lives in a DSO or in this shared library itself.
+pub fn interposable_gidx(
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    preemptible: &FxHashSet<u32>,
+    sym_idx: u32,
+) -> Option<u32> {
+    let i = sym_idx as usize;
+    if i < obj.first_global || i >= obj.symbols.len() {
+        return None;
+    }
+    let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+    let interposable = matches!(
+        resolution.globals[gidx as usize].def,
+        bald_resolve::Definition::Dynamic { .. }
+    ) || preemptible.contains(&gidx);
+    interposable.then_some(gidx)
+}
+
+pub fn scan_file(
+    file_idx: u32,
+    obj: &ObjectFile,
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    placements: &[Placement],
+    outsecs: &[OutputSection],
+    preemptible: &FxHashSet<u32>,
+    pie: bool,
+    shared: bool,
+) -> Result<ScanResult> {
+    let mut keys = Vec::new();
+    let mut itargets = Vec::new();
+    let mut imports = Vec::new();
+    for (shndx, placement) in placements.iter().enumerate() {
+        // SHF_MERGE sections carry no relocations of their own.
+        if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
+            continue;
+        }
+        // .eh_frame content is copied and relocated by the fragment writer, not
+        // the generic relocation loop — but its relocations can still create
+        // imports. A no-PIC CIE references the personality routine with a
+        // *direct* absolute relocation (e.g. R_X86_64_32 against
+        // `__gxx_personality_v0`), and that is often the only reference to it in
+        // the entire link. If we skipped it wholesale the personality would
+        // never be imported, never get a canonical PLT, and the field would be
+        // written as 0 — leaving the runtime unwinder with a null personality
+        // so it runs no landing pad and every `catch` is missed. Scan for such
+        // imports here; the fragment writer still does the actual byte writes.
+        if placement.out_sec == EH_FRAME_SEC {
+            for rela in obj.relas_for(shndx)? {
+                let Some(gidx) = dynamic_gidx(file_idx, obj, resolution, rela.sym()) else {
+                    continue;
+                };
+                match rela.rtype() {
+                    R_X86_64_64 if shared => imports.push((gidx, ImportKind::AbsRef)),
+                    R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 => {
+                        imports.push((gidx, ImportKind::Direct));
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        // Non-alloc sections (debug info) never enter the loadable image:
+        // their relocations resolve to link-time values in the file only, so
+        // they must not create GOT slots, imports, dynamic relocations, or
+        // position-independence diagnostics.
+        if outsecs[placement.out_sec as usize].flags & SHF_ALLOC == 0 {
+            for rela in obj.relas_for(shndx)? {
+                match rela.rtype() {
+                    R_X86_64_NONE | R_X86_64_64 | R_X86_64_32 | R_X86_64_32S
+                    | R_X86_64_16 | R_X86_64_8 | R_X86_64_PC64 | R_X86_64_PC32
+                    | R_X86_64_PC16 | R_X86_64_PC8 | R_X86_64_PLT32
+                    | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
+                    | R_X86_64_DTPOFF64 => {}
+                    other => bail!(
+                        "{}: unsupported relocation {} in non-allocated section {}",
+                        obj.name,
+                        rtype_name(other),
+                        String::from_utf8_lossy(
+                            obj.section_name(&obj.sections[shndx])
+                        )
+                    ),
+                }
+            }
+            continue;
+        }
+        let relas = obj.relas_for(shndx)?;
+        if relas.is_empty() {
+            continue;
+        }
+        let sec = obj.section_bytes(shndx)?;
+        let mut i = 0;
+        while i < relas.len() {
+            let rela = &relas[i];
+            i += 1;
+            if let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym()) {
+                itargets.push(t);
+            }
+            // Absolute 32-bit relocations cannot be made position-independent
+            // (there is nowhere to store a full runtime address). PIE input is
+            // compiled -fPIE precisely to avoid these.
+            if pie
+                && matches!(
+                    rela.rtype(),
+                    R_X86_64_32 | R_X86_64_32S | R_X86_64_16 | R_X86_64_8
+                )
+                && base_relative_target(files, file_idx, obj, resolution, None, rela.sym())
+            {
+                bail!(
+                    "{}: absolute relocation {} against `{}` cannot be used in a \
+                     position-independent executable (recompile with -fPIE)",
+                    obj.name,
+                    rtype_name(rela.rtype()),
+                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[rela.sym() as usize]))
+                );
+            }
+            if let Some(gidx) =
+                interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+            {
+                match rela.rtype() {
+                    R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => {
+                        imports.push((gidx, ImportKind::Got));
+                    }
+                    // Imported thread-locals: initial-exec. GOTTPOFF is
+                    // already IE; TLSGD (general-dynamic) and TLSDESC relax
+                    // to IE since a startup DSO's TLS block gets a static TP
+                    // offset.
+                    R_X86_64_GOTTPOFF | R_X86_64_TLSGD | R_X86_64_GOTPC32_TLSDESC => {
+                        imports.push((gidx, ImportKind::Tls));
+                    }
+                    R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64
+                    | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 => bail!(
+                        "{}: TLS access form {} against imported `{}` is not supported \
+                         (only GD/IE for imported thread-locals)",
+                        obj.name,
+                        rtype_name(rela.rtype()),
+                        String::from_utf8_lossy(obj.sym_name(&obj.symbols[rela.sym() as usize]))
+                    ),
+                    // TLSDESC_CALL marks the descriptor call we rewrite to a
+                    // nop; it never creates an import of its own.
+                    R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}
+                    // A shared library resolves calls through a PLT and data
+                    // pointers through a symbolic relocation; an executable
+                    // uses a canonical PLT / COPY for both.
+                    R_X86_64_PLT32 if shared => imports.push((gidx, ImportKind::PltCall)),
+                    R_X86_64_64 if shared => imports.push((gidx, ImportKind::AbsRef)),
+                    _ => imports.push((gidx, ImportKind::Direct)),
+                }
+            }
+            match rela.rtype() {
+                // Local-exec TLS bakes a link-time TP offset into the code;
+                // a shared library's TLS block gets its TP offset at load.
+                R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if shared => bail!(
+                    "{}: local-exec TLS access against `{}` cannot be used in a shared \
+                     library (recompile with -fPIC)",
+                    obj.name,
+                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[rela.sym() as usize]))
+                ),
+                R_X86_64_NONE
+                | R_X86_64_64
+                | R_X86_64_PC32
+                | R_X86_64_PLT32
+                | R_X86_64_32
+                | R_X86_64_32S
+                | R_X86_64_16
+                | R_X86_64_PC16
+                | R_X86_64_8
+                | R_X86_64_PC8
+                | R_X86_64_PC64
+                | R_X86_64_GOTPC32
+                | R_X86_64_TPOFF32
+                | R_X86_64_TPOFF64
+                | R_X86_64_DTPOFF32
+                | R_X86_64_DTPOFF64 => {}
+                rt @ (R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) => {
+                    // Keep the GOT slot unless the target is relaxable: imports
+                    // (loader-filled), preemptible exports, and undefined-weak
+                    // symbols (guarded 0) must retain the indirection.
+                    if !gotpcrel_relaxable(file_idx, obj, resolution, Some(preemptible), rela.sym())
+                        || classify_gotpcrel(rt, sec, rela.r_offset, rela.r_addend)
+                            == GotUse::Slot
+                    {
+                        keys.push(got_key(file_idx, obj, resolution, rela.sym(), false)?);
+                    }
+                }
+                R_X86_64_GOTTPOFF => {
+                    keys.push(got_key(file_idx, obj, resolution, rela.sym(), true)?);
+                }
+                // GD relaxes to LE for local thread-locals, or to IE for ones
+                // imported from a shared object (needs a tp_offset GOT slot).
+                // Either way the paired __tls_get_addr call reloc is consumed.
+                R_X86_64_TLSGD => {
+                    if !tlsgd_relaxable(sec, rela.r_offset) || i >= relas.len() {
+                        bail!(
+                            "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
+                            obj.name,
+                            String::from_utf8_lossy(
+                                obj.sym_name(&obj.symbols[rela.sym() as usize])
+                            )
+                        );
+                    }
+                    // GD → IE needs a tp_offset GOT slot: always in a shared
+                    // library (the loader supplies the module's TP offset via
+                    // TPOFF64), else only for imports.
+                    if shared
+                        || interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+                            .is_some()
+                    {
+                        keys.push(got_key(file_idx, obj, resolution, rela.sym(), true)?);
+                    }
+                    i += 1; // consume the __tls_get_addr call reloc
+                }
+                R_X86_64_TLSLD => {
+                    // LD relaxes to LE, which is only valid when the TP offset
+                    // is a link-time constant — never in a shared library (the
+                    // 12-byte LD sequence has no room for the IE rewrite).
+                    if shared {
+                        bail!(
+                            "{}: local-dynamic TLS cannot be used in a shared library yet \
+                             (compile with -ftls-model=initial-exec or -mtls-dialect=gnu2)",
+                            obj.name
+                        );
+                    }
+                    if tlsld_form(sec, rela.r_offset).is_none() || i >= relas.len() {
+                        bail!(
+                            "{}: unrecognized TLSLD code sequence (cannot relax to LE)",
+                            obj.name
+                        );
+                    }
+                    i += 1; // consume the __tls_get_addr call reloc
+                }
+                // TLSDESC always relaxes: LE for thread-locals with a
+                // link-time TP offset, IE (tp_offset GOT slot) for imports.
+                R_X86_64_GOTPC32_TLSDESC => {
+                    if !tlsdesc_relaxable(sec, rela.r_offset) {
+                        bail!(
+                            "{}: unrecognized TLSDESC code sequence for {} (cannot relax)",
+                            obj.name,
+                            String::from_utf8_lossy(
+                                obj.sym_name(&obj.symbols[rela.sym() as usize])
+                            )
+                        );
+                    }
+                    if shared
+                        || interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+                            .is_some()
+                    {
+                        keys.push(got_key(file_idx, obj, resolution, rela.sym(), true)?);
+                    }
+                }
+                R_X86_64_TLSDESC_CALL => {
+                    let off = rela.r_offset as usize;
+                    if off + 2 > sec.len() || sec[off..off + 2] != [0xff, 0x10] {
+                        bail!(
+                            "{}: unrecognized TLSDESC call (expected `call *(%rax)`)",
+                            obj.name
+                        );
+                    }
+                }
+                other => bail!(
+                    "{}: unsupported relocation {} against {}",
+                    obj.name,
+                    rtype_name(other),
+                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[rela.sym() as usize]))
+                ),
+            }
+        }
+    }
+    Ok((keys, itargets, imports))
+}
+
+pub fn got_key(
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    sym_idx: u32,
+    tp_offset: bool,
+) -> Result<GotKey> {
+    let i = sym_idx as usize;
+    if i >= obj.symbols.len() {
+        bail!("{}: relocation references bad symbol index {i}", obj.name);
+    }
+    let target = if i >= obj.first_global {
+        GotTarget::Global(resolution.file_globals[file_idx as usize][i - obj.first_global])
+    } else {
+        GotTarget::Local(file_idx, sym_idx)
+    };
+    Ok(GotKey { target, tp_offset })
+}

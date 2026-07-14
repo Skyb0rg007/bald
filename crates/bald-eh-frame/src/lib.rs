@@ -1,0 +1,339 @@
+//! .eh_frame rebuilding.
+//!
+//! Input .eh_frame sections are parsed into CIE and FDE records rather than
+//! concatenated blindly, because:
+//!   1. FDEs describing COMDAT-discarded functions must be dropped, or the
+//!      unwind table contains entries pointing at garbage addresses;
+//!   2. identical CIEs (one or two per TU) collapse to one — with hundreds of
+//!      input files this is a real size win;
+//!   3. .eh_frame_hdr (the binary-search table unwinders actually use, found
+//!      via PT_GNU_EH_FRAME) requires knowing every FDE's pc_begin anyway.
+//!
+//! Both mold and wild parse and rebuild .eh_frame for the same reasons.
+
+use anyhow::{bail, Context, Result};
+use rustc_hash::FxHashMap;
+
+use bald_input::ObjectFile;
+pub use bald_layout_types::{EhFrames, Frag, FragKind};
+use bald_layout_types::{GotTarget, Placement, DROPPED, EH_FRAME_SEC};
+use bald_resolve::Resolution;
+
+// DW_EH_PE pointer encodings
+const DW_EH_PE_ABSPTR: u8 = 0x00;
+const DW_EH_PE_ULEB128: u8 = 0x01;
+const DW_EH_PE_UDATA2: u8 = 0x02;
+const DW_EH_PE_UDATA4: u8 = 0x03;
+const DW_EH_PE_UDATA8: u8 = 0x04;
+const DW_EH_PE_SLEB128: u8 = 0x09;
+const DW_EH_PE_SDATA2: u8 = 0x0a;
+const DW_EH_PE_SDATA4: u8 = 0x0b;
+const DW_EH_PE_SDATA8: u8 = 0x0c;
+const DW_EH_PE_PCREL: u8 = 0x10;
+const DW_EH_PE_OMIT: u8 = 0xff;
+
+/// Key identifying a CIE up to relocation: raw bytes plus resolved
+/// relocation targets (e.g. the personality routine reference).
+#[derive(PartialEq, Eq, Hash)]
+struct CieKey {
+    bytes: &'static [u8],
+    relocs: Vec<(u32, GotTarget, i64)>,
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Reader { data, pos: 0 }
+    }
+    fn u8(&mut self) -> Result<u8> {
+        let v = *self.data.get(self.pos).context("eh_frame: truncated")?;
+        self.pos += 1;
+        Ok(v)
+    }
+    fn uleb(&mut self) -> Result<u64> {
+        let mut v = 0u64;
+        let mut shift = 0;
+        loop {
+            let b = self.u8()?;
+            v |= ((b & 0x7f) as u64) << shift;
+            if b & 0x80 == 0 {
+                return Ok(v);
+            }
+            shift += 7;
+        }
+    }
+    fn sleb(&mut self) -> Result<i64> {
+        // Value unused; decode for stream position only.
+        self.uleb().map(|v| v as i64)
+    }
+    fn skip(&mut self, n: usize) -> Result<()> {
+        if self.pos + n > self.data.len() {
+            bail!("eh_frame: truncated");
+        }
+        self.pos += n;
+        Ok(())
+    }
+    fn skip_cstr(&mut self) -> Result<&'a [u8]> {
+        let start = self.pos;
+        while self.u8()? != 0 {}
+        Ok(&self.data[start..self.pos - 1])
+    }
+    fn skip_encoded_ptr(&mut self, enc: u8) -> Result<()> {
+        match enc & 0x0f {
+            DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => self.skip(8),
+            DW_EH_PE_UDATA4 | DW_EH_PE_SDATA4 => self.skip(4),
+            DW_EH_PE_UDATA2 | DW_EH_PE_SDATA2 => self.skip(2),
+            DW_EH_PE_ULEB128 | DW_EH_PE_SLEB128 => self.uleb().map(|_| ()),
+            f => bail!("eh_frame: unsupported pointer encoding 0x{f:02x}"),
+        }
+    }
+}
+
+/// Parse a CIE's augmentation data and return the FDE pointer encoding.
+fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
+    // Skip length (4) + CIE id (4).
+    let mut r = Reader::new(&cie_bytes[8..]);
+    let version = r.u8()?;
+    if version != 1 && version != 3 {
+        bail!("eh_frame: unsupported CIE version {version}");
+    }
+    let aug = r.skip_cstr()?.to_vec();
+    r.uleb()?; // code alignment factor
+    r.sleb()?; // data alignment factor
+    if version == 1 {
+        r.u8()?; // return address register
+    } else {
+        r.uleb()?;
+    }
+    let mut fde_enc = DW_EH_PE_ABSPTR;
+    if aug.first() == Some(&b'z') {
+        r.uleb()?; // augmentation data length
+        for &c in &aug[1..] {
+            match c {
+                b'L' => {
+                    r.u8()?; // LSDA encoding
+                }
+                b'P' => {
+                    let enc = r.u8()?;
+                    r.skip_encoded_ptr(enc)?; // personality pointer
+                }
+                b'R' => fde_enc = r.u8()?,
+                b'S' | b'B' | b'G' => {}
+                c => bail!("eh_frame: unsupported augmentation character {:?}", c as char),
+            }
+        }
+    }
+    Ok(fde_enc)
+}
+
+/// Parse and lay out all input .eh_frame sections. Sequential over files so
+/// CIE dedup and fragment order are deterministic.
+pub fn collect(
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    placements: &[Vec<Placement>],
+) -> Result<EhFrames> {
+    let mut eh = EhFrames::default();
+    let mut cie_dedup: FxHashMap<CieKey, u32> = FxHashMap::default();
+
+    for (file_idx, obj) in files.iter().enumerate() {
+        for (shndx, placement) in placements[file_idx].iter().enumerate() {
+            if placement.out_sec != EH_FRAME_SEC {
+                continue;
+            }
+            collect_section(
+                &mut eh,
+                &mut cie_dedup,
+                files,
+                resolution,
+                placements,
+                file_idx as u32,
+                shndx as u32,
+                obj,
+            )
+            .with_context(|| format!("{}: bad .eh_frame", obj.name))?;
+        }
+    }
+    if !eh.frags.is_empty() {
+        eh.size += 4; // null terminator record
+    }
+    Ok(eh)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_section(
+    eh: &mut EhFrames,
+    cie_dedup: &mut FxHashMap<CieKey, u32>,
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    placements: &[Vec<Placement>],
+    file_idx: u32,
+    shndx: u32,
+    obj: &ObjectFile,
+) -> Result<()> {
+    let data = obj.section_bytes(shndx as usize)?;
+    let relas = obj.relas_for(shndx as usize)?;
+    // Map from input offset of each kept-or-deduped CIE to its frag index.
+    let mut local_cies: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut pos: usize = 0;
+
+    while pos + 4 <= data.len() {
+        let len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
+        if len == 0 {
+            break; // terminator (crtend-style); we emit our own at the end
+        }
+        if len == u32::MAX {
+            bail!("64-bit DWARF .eh_frame records are not supported");
+        }
+        let total = 4 + len as usize;
+        let end = pos + total;
+        if end > data.len() {
+            bail!("record at offset {pos} overruns section");
+        }
+        // Every record needs at least the length field plus the 4-byte CIE
+        // pointer; a shorter one (len < 4) is malformed.
+        if total < 8 {
+            bail!("record at offset {pos} is too short");
+        }
+        let record = &data[pos..end];
+        let cie_ptr = u32::from_le_bytes(record[4..8].try_into().unwrap());
+
+        if cie_ptr == 0 {
+            // CIE: dedup by content + resolved relocation targets.
+            let mut relocs = Vec::new();
+            for r in relas_in(relas, pos, end) {
+                let target = resolve_target(file_idx, obj, resolution, r.sym())?;
+                relocs.push(((r.r_offset - pos as u64) as u32, target, r.r_addend));
+            }
+            let key = CieKey {
+                bytes: record,
+                relocs,
+            };
+            let frag_idx = match cie_dedup.entry(key) {
+                std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let idx = eh.frags.len() as u32;
+                    eh.frags.push(Frag {
+                        file: file_idx,
+                        shndx,
+                        in_off: pos as u32,
+                        len: total as u32,
+                        out_off: eh.size,
+                        kind: FragKind::Cie,
+                    });
+                    eh.size += total as u64;
+                    e.insert(idx);
+                    idx
+                }
+            };
+            local_cies.insert(pos as u32, frag_idx);
+        } else {
+            // FDE: find its CIE (cie_ptr counts back from the field at pos+4).
+            let cie_off = (pos as u64 + 4)
+                .checked_sub(cie_ptr as u64)
+                .with_context(|| format!("FDE at {pos}: bad CIE pointer"))?;
+            let &cie_frag = local_cies
+                .get(&(cie_off as u32))
+                .with_context(|| format!("FDE at {pos}: CIE not found at offset {cie_off}"))?;
+
+            // Drop FDEs whose function landed in a discarded section.
+            let pc_rela = relas_in(relas, pos + 8, pos + 9).first().copied();
+            if let Some(r) = pc_rela
+                && let Some(sym) = obj.symbols.get(r.sym() as usize)
+            {
+                let pl = (sym.st_shndx < bald_elf::SHN_LORESERVE)
+                    .then(|| placements[file_idx as usize].get(sym.st_shndx as usize))
+                    .flatten();
+                if !sym.is_undef() && pl.is_some_and(|p| p.out_sec == DROPPED) {
+                    pos = end;
+                    continue;
+                }
+            }
+
+            let pc_enc = parse_cie_fde_enc(frag_bytes(files, &eh.frags[cie_frag as usize])?)?;
+            eh.frags.push(Frag {
+                file: file_idx,
+                shndx,
+                in_off: pos as u32,
+                len: total as u32,
+                out_off: eh.size,
+                kind: FragKind::Fde {
+                    cie: cie_frag,
+                    pc_enc,
+                },
+            });
+            eh.size += total as u64;
+            eh.fde_count += 1;
+        }
+        pos = end;
+    }
+    Ok(())
+}
+
+pub fn frag_bytes(files: &[ObjectFile], frag: &Frag) -> Result<&'static [u8]> {
+    let data = files[frag.file as usize].section_bytes(frag.shndx as usize)?;
+    Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
+}
+
+fn relas_in(relas: &[bald_elf::Rela], start: usize, end: usize) -> &[bald_elf::Rela] {
+    // Relocations are sorted by r_offset (standard for compiler output).
+    let lo = relas.partition_point(|r| (r.r_offset as usize) < start);
+    let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
+    &relas[lo..hi]
+}
+
+pub fn relas_for_frag(
+    obj: &ObjectFile,
+    frag: &Frag,
+) -> Result<&'static [bald_elf::Rela]> {
+    let relas = obj.relas_for(frag.shndx as usize)?;
+    let start = frag.in_off as usize;
+    let end = start + frag.len as usize;
+    let lo = relas.partition_point(|r| (r.r_offset as usize) < start);
+    let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
+    Ok(&relas[lo..hi])
+}
+
+fn resolve_target(
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    sym_idx: u32,
+) -> Result<GotTarget> {
+    let i = sym_idx as usize;
+    if i >= obj.symbols.len() {
+        bail!("relocation references bad symbol index {i}");
+    }
+    if i >= obj.first_global {
+        Ok(GotTarget::Global(
+            resolution.file_globals[file_idx as usize][i - obj.first_global],
+        ))
+    } else {
+        Ok(GotTarget::Local(file_idx, sym_idx))
+    }
+}
+
+/// Decode an FDE's pc_begin field (already relocated) at absolute address
+/// `field_addr`, returning the function address.
+pub fn decode_pc_begin(bytes: &[u8], enc: u8, field_addr: u64) -> Result<u64> {
+    if enc == DW_EH_PE_OMIT {
+        bail!("eh_frame: FDE with omitted pc_begin");
+    }
+    let raw: i64 = match enc & 0x0f {
+        DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
+            i64::from_le_bytes(bytes[..8].try_into().unwrap())
+        }
+        DW_EH_PE_UDATA4 => u32::from_le_bytes(bytes[..4].try_into().unwrap()) as i64,
+        DW_EH_PE_SDATA4 => i32::from_le_bytes(bytes[..4].try_into().unwrap()) as i64,
+        f => bail!("eh_frame: unsupported pc_begin encoding 0x{f:02x}"),
+    };
+    match enc & 0x70 {
+        0 => Ok(raw as u64),
+        DW_EH_PE_PCREL => Ok((field_addr as i64 + raw) as u64),
+        m => bail!("eh_frame: unsupported pc_begin modifier 0x{m:02x}"),
+    }
+}

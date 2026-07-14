@@ -1,0 +1,391 @@
+//! Layout phase 1: bin input sections into output sections, deduplicate
+//! SHF_MERGE fragments, allocate common symbols in .bss, merge program
+//! property notes, and reserve the build-id note. Produces the placements
+//! every later phase keys on.
+
+use anyhow::{bail, Result};
+use rustc_hash::FxHashMap;
+
+use bald_elf::*;
+use bald_input::ObjectFile;
+use bald_layout_types::*;
+use bald_resolve::{Definition, Resolution};
+
+/// Everything phase 1 decides.
+pub struct Bin {
+    pub outsecs: OutSecs,
+    /// placements[file][shndx]
+    pub placements: Vec<Vec<Placement>>,
+    /// Fragment maps for SHF_MERGE input sections, keyed by (file, shndx).
+    pub merge: FxHashMap<(u32, u32), FragMap>,
+    /// (global idx, offset in .bss) per common symbol.
+    pub common_offsets: Vec<(u32, u64)>,
+    pub gnu_properties: Vec<(u32, u32)>,
+    pub gnu_property_sec: Option<u32>,
+    pub build_id_sec: Option<u32>,
+    pub stack_exec: bool,
+}
+
+/// Is this a section whose contents we deduplicate at fragment granularity?
+/// Anything unusual falls back to plain copying — never wrong, just larger.
+fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
+    let f = shdr.sh_flags;
+    if f & SHF_MERGE == 0 || f & SHF_ALLOC == 0 || f & (SHF_WRITE | SHF_TLS) != 0 {
+        return false;
+    }
+    // A mergeable section may legitimately carry relocations: GCC puts
+    // function-pointer constant pools in SHF_MERGE `.rodata.cst8` (e.g. the
+    // std::function invoker/manager thunks), where each 8-byte entry is filled
+    // by an R_X86_64_64 against .text. Content-merging such a section is wrong
+    // (two entries with identical zero bytes but different relocations would
+    // collapse) and our merge path drops its relocations outright. Real linkers
+    // decline to merge these; treat them as ordinary sections instead.
+    if has_relocs {
+        return false;
+    }
+    let entsize = shdr.sh_entsize;
+    if entsize == 0 || data.is_empty() {
+        return false;
+    }
+    if f & SHF_STRINGS != 0 {
+        entsize == 1 && data.last() == Some(&0)
+    } else {
+        (data.len() as u64).is_multiple_of(entsize)
+    }
+}
+
+/// Map an input section name to its output section name (mold-style binning).
+fn output_name(name: &'static [u8]) -> &'static [u8] {
+    const PREFIXES: &[&[u8]] = &[
+        b".text",
+        b".data.rel.ro",
+        b".data",
+        b".rodata",
+        b".bss",
+        b".init_array",
+        b".fini_array",
+        b".tbss",
+        b".tdata",
+        b".gcc_except_table",
+        b".ldata",
+        b".lrodata",
+        b".lbss",
+    ];
+    for &p in PREFIXES {
+        if name == p || (name.len() > p.len() && name.starts_with(p) && name[p.len()] == b'.') {
+            return p;
+        }
+    }
+    name
+}
+
+
+/// Should this input section be placed in the output? Allocatable sections
+/// join the loadable image; non-alloc sections (.debug_*, .comment) are
+/// copied into the file after it — debuggers read them by file offset.
+fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
+    if matches!(
+        shdr.sh_type,
+        SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_GROUP | SHT_LLVM_ADDRSIG
+    ) {
+        return false;
+    }
+    if shdr.sh_flags & SHF_ALLOC != 0 {
+        return true;
+    }
+    // Non-alloc: marker and intermediate-representation sections carry
+    // linker-input metadata, not output content.
+    if name == b".note.GNU-stack" || name.starts_with(b".gnu.lto_") {
+        return false;
+    }
+    if strip_debug && (name.starts_with(b".debug_") || name.starts_with(b".zdebug_")) {
+        return false;
+    }
+    true
+}
+
+
+pub fn bin_sections(
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    discarded: &[Option<Vec<bool>>],
+    opts: &Options,
+) -> Result<Bin> {
+    let strip_debug = opts.strip_debug;
+    let execstack = opts.execstack;
+    let build_id = opts.build_id;
+    // Executable stack: forced by -z exec/noexecstack, else requested only if
+    // an input's .note.GNU-stack section is marked executable. Default (and
+    // the modern convention) is a non-executable stack.
+    let stack_exec = execstack.unwrap_or_else(|| {
+        files.iter().any(|obj| {
+            obj.sections.iter().any(|s| {
+                obj.section_name(s) == b".note.GNU-stack" && s.sh_flags & SHF_EXECINSTR != 0
+            })
+        })
+    });
+
+
+    let mut outsecs = OutSecs::default();
+    // --- Bin input sections into output sections and assign intra-section
+    // offsets. Sequential; deterministic in command-line order.
+    let mut placements: Vec<Vec<Placement>> = Vec::with_capacity(files.len());
+    let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
+    let mut property_inputs: Vec<(u32, u32)> = Vec::new();
+    for (file_idx, obj) in files.iter().enumerate() {
+        let mut file_placements = Vec::with_capacity(obj.sections.len());
+        let comdat_mask = discarded[file_idx].as_deref();
+        for (shndx, shdr) in obj.sections.iter().enumerate() {
+            // Legacy -gz=zlib-gnu sections decompress at parse; their output
+            // section carries the modern name (.zdebug_info → .debug_info),
+            // since the contents are no longer in the ZLIB-header format.
+            let in_name = match obj.section_name(shdr) {
+                n if n.starts_with(b".zdebug_")
+                    && obj.decompressed.contains_key(&(shndx as u32)) =>
+                {
+                    let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
+                    Box::leak(renamed.into_boxed_slice()) as &'static [u8]
+                }
+                n => n,
+            };
+            let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
+            if comdat_dropped || !is_placed(shdr, in_name, strip_debug) {
+                file_placements.push(Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                });
+                continue;
+            }
+            if is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty()) {
+                merge_inputs.push((file_idx as u32, shndx as u32));
+                file_placements.push(Placement {
+                    out_sec: MERGE_SEC,
+                    offset: 0,
+                });
+                continue;
+            }
+            // Program property notes are not concatenated: their properties
+            // merge (AND for feature bits, OR for ISA sets) into one
+            // synthetic note built below.
+            if in_name == b".note.gnu.property" {
+                property_inputs.push((file_idx as u32, shndx as u32));
+                file_placements.push(Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                });
+                continue;
+            }
+            if in_name == b".eh_frame"
+                || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
+            {
+                file_placements.push(Placement {
+                    out_sec: EH_FRAME_SEC,
+                    offset: 0,
+                });
+                continue;
+            }
+            let name = output_name(in_name);
+            let idx = outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type);
+            let osec = &mut outsecs[idx as usize];
+            // Merge flags; a NOBITS output section becomes PROGBITS if any
+            // contributor has file contents.
+            osec.flags |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+            if osec.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
+                osec.sh_type = shdr.sh_type;
+            }
+            let (sec_size, align) = obj.section_geometry(shndx);
+            if !align.is_power_of_two() {
+                bail!("{}: section alignment {} is not a power of two", obj.name, align);
+            }
+            osec.align = osec.align.max(align);
+            osec.size = align_up(osec.size, align);
+            file_placements.push(Placement {
+                out_sec: idx,
+                offset: osec.size,
+            });
+            osec.size += sec_size;
+        }
+        placements.push(file_placements);
+    }
+
+    // --- SHF_MERGE dedup: split each mergeable section into fragments
+    // (NUL-terminated strings or fixed-size records), keep one copy of each
+    // distinct fragment, and record per-input-section offset maps for symbol
+    // and relocation remapping. Sequential and in command-line order, so
+    // output offsets are deterministic.
+    let mut merge: FxHashMap<(u32, u32), FragMap> = FxHashMap::default();
+    {
+        let mut dedup: FxHashMap<u32, FxHashMap<&'static [u8], u32>> = FxHashMap::default();
+        for &(file_idx, shndx) in &merge_inputs {
+            let obj = &files[file_idx as usize];
+            let shdr = &obj.sections[shndx as usize];
+            let data = obj.section_bytes(shndx as usize)?;
+            let idx = outsecs.get_sec(obj.section_name(shdr),
+                shdr.sh_flags,
+                shdr.sh_type,
+            );
+            let align = shdr.sh_addralign.max(1);
+            outsecs[idx as usize].align = outsecs[idx as usize].align.max(align);
+            let strings = shdr.sh_flags & SHF_STRINGS != 0;
+            let entsize = shdr.sh_entsize as usize;
+            let table = dedup.entry(idx).or_default();
+            let osec = &mut outsecs[idx as usize];
+
+            let mut frags = Vec::new();
+            let mut pos = 0usize;
+            while pos < data.len() {
+                let len = if strings {
+                    // Validated by is_mergeable: data ends with NUL.
+                    data[pos..].iter().position(|&b| b == 0).unwrap() + 1
+                } else {
+                    entsize
+                };
+                let frag = &data[pos..pos + len];
+                let out = *table.entry(frag).or_insert_with(|| {
+                    let o = align_up(osec.size, align);
+                    osec.size = o + len as u64;
+                    o as u32
+                });
+                frags.push((pos as u32, out, len as u32));
+                pos += len;
+            }
+            merge.insert((file_idx, shndx), FragMap { outsec: idx, frags });
+        }
+    }
+
+    // --- Allocate common symbols in .bss.
+    let mut common_offsets: Vec<(u32, u64)> = Vec::new(); // (global idx, offset in .bss)
+    let has_commons = resolution
+        .globals
+        .iter()
+        .any(|g| matches!(g.def, Definition::Common { .. }));
+    if has_commons {
+        let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+        for (gidx, g) in resolution.globals.iter().enumerate() {
+            if let Definition::Common { size, align } = g.def {
+                let osec = &mut outsecs[bss as usize];
+                osec.align = osec.align.max(align);
+                osec.size = align_up(osec.size, align);
+                common_offsets.push((gidx as u32, osec.size));
+                osec.size += size;
+            }
+        }
+    }
+
+    // --- Merged program properties (.note.gnu.property + PT_GNU_PROPERTY).
+    // Feature bits like CET's IBT/SHSTK are guarantees about every byte of
+    // code in the image, so AND-class properties survive only when *every*
+    // input object supplies them; OR-class (ISA needed/used) accumulate.
+    let gnu_properties: Vec<(u32, u32)> = {
+        // (value, distinct-file count, last file counted) per AND property.
+        let mut and_props: FxHashMap<u32, (u32, usize, u32)> = FxHashMap::default();
+        let mut or_props: FxHashMap<u32, u32> = FxHashMap::default();
+        for &(fi, shndx) in &property_inputs {
+            let data = files[fi as usize].section_bytes(shndx as usize)?;
+            for (pr_type, value) in parse_gnu_properties(data) {
+                if is_and_property(pr_type) {
+                    let e = and_props.entry(pr_type).or_insert((u32::MAX, 0, u32::MAX));
+                    e.0 &= value;
+                    if e.2 != fi {
+                        e.1 += 1;
+                        e.2 = fi;
+                    }
+                } else if is_or_property(pr_type) {
+                    *or_props.entry(pr_type).or_insert(0) |= value;
+                }
+            }
+        }
+        let mut props: Vec<(u32, u32)> = and_props
+            .into_iter()
+            // An object without the property contributes all-zeroes; only
+            // properties present in every input object survive the AND.
+            .filter(|&(_, (v, n, _))| n == files.len() && v != 0)
+            .map(|(t, (v, ..))| (t, v))
+            .chain(or_props.into_iter().filter(|&(_, v)| v != 0))
+            .collect();
+        props.sort_unstable(); // the gABI requires ascending pr_type order
+        props
+    };
+    let gnu_property_sec = if gnu_properties.is_empty() {
+        None
+    } else {
+        let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, SHT_NOTE);
+        let osec = &mut outsecs[s as usize];
+        osec.align = 8;
+        // namesz/descsz/type + "GNU\0" + 16 bytes per 4-byte property.
+        osec.size = 16 + gnu_properties.len() as u64 * 16;
+        Some(s)
+    };
+
+    // --- Build-ID note: fixed-size synthetic note whose descriptor is
+    // filled with a content hash after the output is written.
+    let build_id_sec = if build_id {
+        let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
+        let osec = &mut outsecs[s as usize];
+        osec.align = 4;
+        // namesz(4) descsz(4) type(4) + "GNU\0"(4) + 20-byte id.
+        osec.size = 16 + BUILD_ID_LEN as u64;
+        Some(s)
+    } else {
+        None
+    };
+
+
+    Ok(Bin {
+        outsecs,
+        placements,
+        merge,
+        common_offsets,
+        gnu_properties,
+        gnu_property_sec,
+        build_id_sec,
+        stack_exec,
+    })
+}
+
+/// Parse the properties out of one input .note.gnu.property section:
+/// (pr_type, value) pairs for the 4-byte-payload properties we can merge.
+/// Malformed or unusual notes contribute nothing — dropping a property is
+/// always safe (it only disables an optional hardening/ISA annotation).
+fn parse_gnu_properties(data: &[u8]) -> Vec<(u32, u32)> {
+    let u32le = |off: usize| -> Option<u32> {
+        data.get(off..off + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    };
+    let mut props = Vec::new();
+    let (Some(namesz), Some(descsz), Some(ntype)) = (u32le(0), u32le(4), u32le(8)) else {
+        return props;
+    };
+    if namesz != 4 || ntype != NT_GNU_PROPERTY_TYPE_0 || data.get(12..16) != Some(b"GNU\0") {
+        return props;
+    }
+    let desc_end = (16 + descsz as usize).min(data.len());
+    let mut pos = 16;
+    while pos + 8 <= desc_end {
+        let (Some(pr_type), Some(pr_datasz)) = (u32le(pos), u32le(pos + 4)) else {
+            break;
+        };
+        if pr_datasz == 4
+            && let Some(v) = u32le(pos + 8)
+        {
+            props.push((pr_type, v));
+        }
+        // Payload padded to 8 bytes in ELF64 property notes.
+        pos += 8 + (pr_datasz as usize).div_ceil(8) * 8;
+    }
+    props
+}
+
+/// AND-merged properties: guarantees that must hold for every input object
+/// (e.g. GNU_PROPERTY_X86_FEATURE_1_AND's IBT/SHSTK bits).
+fn is_and_property(pr_type: u32) -> bool {
+    (GNU_PROPERTY_UINT32_AND_LO..=GNU_PROPERTY_UINT32_AND_HI).contains(&pr_type)
+        || (GNU_PROPERTY_X86_AND_LO..=GNU_PROPERTY_X86_AND_HI).contains(&pr_type)
+}
+
+/// OR-merged properties: accumulated facts (ISA needed/used sets).
+fn is_or_property(pr_type: u32) -> bool {
+    (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
+        || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
+}
+

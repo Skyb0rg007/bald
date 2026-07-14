@@ -21,10 +21,14 @@ dependencies = [
  "anyhow",
  "bald-args",
  "bald-dynamic",
+ "bald-eh-frame",
  "bald-elf",
  "bald-gc",
  "bald-input",
+ "bald-layout",
+ "bald-layout-types",
  "bald-macho",
+ "bald-reloc",
  "bald-resolve",
  "bald-sha256",
  "bald-version-script",
@@ -53,6 +57,18 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-eh-frame"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-resolve",
  "rustc-hash",
 ]
 
@@ -90,10 +106,79 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-bin",
+ "bald-layout-dyn",
+ "bald-layout-types",
+ "bald-resolve",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-bin"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-resolve",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-eh-frame",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-bin",
+ "bald-layout-types",
+ "bald-reloc",
+ "bald-resolve",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-types"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-elf",
+ "bald-version-script",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "bald-reloc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-resolve",
+ "rustc-hash",
 ]
 
 [[package]]
