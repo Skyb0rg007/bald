@@ -750,6 +750,7 @@ pub fn build_dynamic_shape(
                 GotEntry::TpOff(t) => (dynsym_tls(t) || shared) as u64,
                 GotEntry::TlsIndex(t) => 1 + dynsym_tls(t) as u64,
                 GotEntry::TlsLdIndex => 1,
+                GotEntry::TlsDesc(_) => 1,
                 GotEntry::Addr(_) => 0,
             })
             .sum();

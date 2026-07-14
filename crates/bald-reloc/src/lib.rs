@@ -509,33 +509,44 @@ pub fn scan_file(
                         i += 1; // consume the __tls_get_addr call reloc
                     }
                 }
-                // TLSDESC always relaxes: LE for thread-locals with a
-                // link-time TP offset, IE (tp_offset GOT slot) for imports.
+                // Executables relax TLSDESC: LE for thread-locals with a
+                // link-time TP offset, IE (TpOff GOT slot) for imports. A
+                // shared library keeps the sequence against a real 16-byte
+                // descriptor the loader fills via R_X86_64_TLSDESC — lazy,
+                // and no static-TLS requirement.
                 R_X86_64_GOTPC32_TLSDESC => {
-                    if !tlsdesc_relaxable(sec, rela.r_offset) {
-                        bail!(
-                            "{}: unrecognized TLSDESC code sequence for {} (cannot relax)",
-                            obj.name,
-                            String::from_utf8_lossy(
-                                obj.sym_name(&obj.symbols[rela.sym() as usize])
-                            )
-                        );
-                    }
-                    if shared
-                        || interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
-                            .is_some()
-                    {
-                        keys.push(GotEntry::TpOff(got_target(
+                    if shared {
+                        keys.push(GotEntry::TlsDesc(got_target(
                             file_idx,
                             obj,
                             resolution,
                             rela.sym(),
                         )?));
+                    } else {
+                        if !tlsdesc_relaxable(sec, rela.r_offset) {
+                            bail!(
+                                "{}: unrecognized TLSDESC code sequence for {} (cannot relax)",
+                                obj.name,
+                                String::from_utf8_lossy(
+                                    obj.sym_name(&obj.symbols[rela.sym() as usize])
+                                )
+                            );
+                        }
+                        if interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+                            .is_some()
+                        {
+                            keys.push(GotEntry::TpOff(got_target(
+                                file_idx,
+                                obj,
+                                resolution,
+                                rela.sym(),
+                            )?));
+                        }
                     }
                 }
                 R_X86_64_TLSDESC_CALL => {
                     let off = rela.r_offset as usize;
-                    if off + 2 > sec.len() || sec[off..off + 2] != [0xff, 0x10] {
+                    if !shared && (off + 2 > sec.len() || sec[off..off + 2] != [0xff, 0x10]) {
                         bail!(
                             "{}: unrecognized TLSDESC call (expected `call *(%rax)`)",
                             obj.name

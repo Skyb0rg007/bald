@@ -88,13 +88,16 @@ pub enum GotEntry {
     TlsIndex(GotTarget),
     /// tls_index for local-dynamic: module id + offset 0 (one per module).
     TlsLdIndex,
+    /// TLSDESC descriptor (resolver fn ptr + argument), lazily resolved by
+    /// the loader via an R_X86_64_TLSDESC record (shared libraries).
+    TlsDesc(GotTarget),
 }
 
 impl GotEntry {
     pub fn size(self) -> u64 {
         match self {
             GotEntry::Addr(_) | GotEntry::TpOff(_) => 8,
-            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => 16,
+            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => 16,
         }
     }
 }

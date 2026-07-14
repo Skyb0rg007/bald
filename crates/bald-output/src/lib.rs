@@ -174,6 +174,9 @@ pub fn write(
                     }
                 }
                 bald_layout_types::GotEntry::TlsLdIndex => {}
+                // Descriptor entries (resolver ptr + argument) are entirely
+                // loader-written via R_X86_64_TLSDESC.
+                bald_layout_types::GotEntry::TlsDesc(_) => {}
             }
         }
     }

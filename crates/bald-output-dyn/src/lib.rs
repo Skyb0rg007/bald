@@ -331,6 +331,20 @@ pub fn write_dynamic(
                             r_addend: 0,
                         });
                     }
+                    // TLSDESC: the loader installs the resolver and its
+                    // argument; symbol-bound for interposable thread-locals,
+                    // module-local with an in-block addend otherwise.
+                    GotEntry::TlsDesc(t) => {
+                        let (sym, addend) = match dynsym_of(t) {
+                            Some(idx) => ((idx as u64) << 32, 0),
+                            None => (0, target_value(t).wrapping_sub(tls_base) as i64),
+                        };
+                        emit(&mut off, Rela {
+                            r_offset: at,
+                            r_info: sym | R_X86_64_TLSDESC as u64,
+                            r_addend: addend,
+                        });
+                    }
                     GotEntry::Addr(_) => {}
                 }
             }

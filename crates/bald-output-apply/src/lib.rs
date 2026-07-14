@@ -286,6 +286,16 @@ pub fn apply_relocations(
                 i += 1; // the __tls_get_addr call reloc is consumed
             }
             R_X86_64_GOTPC32_TLSDESC => {
+                // Shared library: no rewrite — point the lea at the 16-byte
+                // descriptor the loader resolves via R_X86_64_TLSDESC.
+                if layout.shared {
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(t));
+                    let v = entry as i64 + a - p;
+                    check_i32(v).map_err(|_| err_ctx("GOT out of range"))?;
+                    write32(dst, off, v as u32);
+                    continue;
+                }
                 if !tlsdesc_relaxable(src, rela.r_offset) {
                     return Err(err_ctx("internal error: unrelaxable TLSDESC at apply time"));
                 }
@@ -317,10 +327,13 @@ pub fn apply_relocations(
                 }
             }
             R_X86_64_TLSDESC_CALL => {
-                // The descriptor call collapses to a 2-byte nop: %rax already
-                // holds the TP offset after the relaxed sequence above.
-                dst[off] = 0x66;
-                dst[off + 1] = 0x90;
+                // Executables relax the descriptor call to a 2-byte nop
+                // (%rax already holds the TP offset); a shared library keeps
+                // the real `call *(%rax)` into the loader's resolver.
+                if !layout.shared {
+                    dst[off] = 0x66;
+                    dst[off + 1] = 0x90;
+                }
             }
             R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => {
                 // Must mirror the scan pass: only relaxable targets (concrete
