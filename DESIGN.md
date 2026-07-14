@@ -145,17 +145,42 @@ bald links genuine binaries against musl's static libc.a: stdio, malloc,
 qsort, float printf, errno, constructors, atexit, and pthreads with
 per-thread TLS all verified by executing the results in CI.
 
+### Feature-completeness pass (2026-07, done)
+
+Beyond the v0 roadmap items (SHF_MERGE dedup, IFUNC, GC, dynamic/PIE —
+all long done), a dedicated pass closed the gaps a general-purpose
+linker is expected to cover:
+
+- **Debug info**: non-alloc sections (.debug_*, .comment) are emitted
+  after the loadable image (previously they were silently discarded);
+  SHF_COMPRESSED/-gz inputs (zlib, zstd, legacy .zdebug) decompress at
+  parse so relocation offsets line up. addr2line/gdb work on the output.
+- **Interposition semantics**: a shared library's exports are
+  preemptible by default — PLT calls, GLOB_DAT GOT slots, symbolic
+  R_X86_64_64 — with `-Bsymbolic`/`-Bsymbolic-functions` (DF_SYMBOLIC)
+  opting back into direct binding. TLS in DSOs relaxes
+  GD/TLSDESC/GOTTPOFF to initial-exec with loader-filled TPOFF64 slots
+  and DF_STATIC_TLS; LE/LD forms are rejected with actionable errors
+  instead of miscompiling.
+- **TLSDESC** (`-mtls-dialect=gnu2`, clang's and aarch64's default)
+  relaxes to LE/IE.
+- **Encapsulation symbols** (`__start_`/`__stop_`, GC-aware);
+  **.note.gnu.property merging** + PT_GNU_PROPERTY (CET IBT/SHSTK);
+  **LTO input detection** (slim GCC objects and LLVM bitcode error
+  clearly, fat objects link via machine code); and the flag long tail:
+  `-u`/`--require-defined`, `--exclude-libs`, `-z defs`, `-init`/`-fini`,
+  `-Map`/`-M`, `-z max-page-size`, `-S` (strip debug, keep symtab).
+
 ### Deliberate limitations (roadmap order)
 
-1. **SHF_MERGE string dedup** — mold's crown jewel: HyperLogLog-sized
-   non-resizing concurrent map whose shards double as the output layout
-   (dedup, layout, and copy reuse one structure).
-2. **IFUNC/IRELATIVE** (.iplt stubs, `__rela_iplt_start/end`) — unlocks
-   static glibc, and with it `g++ -static` C++ exceptions and Rust.
-3. **`--gc-sections`** — parallel mark-sweep with work-stealing feeders.
-4. **Dynamic linking** (PLT for real, dynsym, `.gnu.hash`, versioning) and
-   **PIE**.
-5. **aarch64/riscv64** backends behind an `Arch` trait.
+1. **LTO plugin API** — run IR through the compiler's linker plugin
+   (ld-plugin.h) instead of erroring on slim-LTO inputs.
+2. **Local-dynamic TLS in shared libraries** — needs DTPMOD64 records
+   and a preserved `__tls_get_addr` call; today it errors (GD/IE/DESC
+   forms work).
+3. **`-r`/`--relocatable`** output (kernel builds, glibc's own build).
+4. **aarch64/riscv64** backends behind an `Arch` trait.
+5. **Mach-O `.tbd` text stubs** — linking against real macOS SDKs.
 
 ## Performance techniques adopted from the references
 

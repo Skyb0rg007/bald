@@ -34,15 +34,29 @@ against `ld64.lld`.
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,
   .dynsym/.hash/.gnu.hash, DT_NEEDED, DT_FLAGS_1
-- Shared libraries (`-shared`): exported dynsym, DT_SONAME, symbolic
-  R_X86_64_64 for address-taken imports (process-wide pointer equality),
-  weak imports bound to 0, transitive DT_NEEDED
+- Shared libraries (`-shared`): exported dynsym, DT_SONAME, **interposable
+  exports by default** (PLT/GLOB_DAT/symbolic relocations, so LD_PRELOAD
+  and cross-DSO overrides behave like GNU ld), `-Bsymbolic` /
+  `-Bsymbolic-functions` (DF_SYMBOLIC) to bind directly, weak imports
+  bound to 0, transitive DT_NEEDED, TLS via IE relaxation + TPOFF64
+  (DF_STATIC_TLS)
 - Symbol versioning (verneed/.gnu.version), RELRO + BIND_NOW
   (`-z relro`/`-z now`, PT_GNU_RELRO), `--build-id`
-- IFUNC/IRELATIVE, --gc-sections, SHF_MERGE dedup, COMDAT, TLS,
+- IFUNC/IRELATIVE, --gc-sections, SHF_MERGE dedup, COMDAT, TLS
+  (traditional + TLSDESC/`-mtls-dialect=gnu2`, relaxed to LE/IE),
   .eh_frame rebuild + .eh_frame_hdr, `-E`/`--export-dynamic`,
   `-rpath` (DT_RUNPATH), `--whole-archive`, `--version-script`
   (symbol filtering + verdef)
+- **DWARF debug info**: non-alloc sections (.debug_*, .comment) are
+  emitted, with SHF_COMPRESSED (`-gz` zlib/zstd, legacy .zdebug) inputs
+  decompressed — addr2line/gdb work on the output; `-S`/`-s` strip
+- `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware)
+- `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
+  PT_GNU_PROPERTY
+- Clear errors for LTO inputs (GCC slim objects, LLVM bitcode) instead of
+  silent mislinks; fat LTO objects link via their machine code
+- `-u`/`--require-defined`, `--exclude-libs`, `-z defs`/`--no-undefined`,
+  `-init`/`-fini`, `-Map`/`-M` link maps, `-z max-page-size`
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
