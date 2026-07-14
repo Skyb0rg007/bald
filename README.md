@@ -11,6 +11,13 @@ toolchains produce — `gcc hello.c` works with zero flags. Static
 position-independent (PIE, the modern default), and shared libraries
 (`-shared`, exported dynsym + DT_SONAME, dlopen-able). ELF x86-64.
 
+Also links **Mach-O** for macOS — arm64 (Apple Silicon) and x86-64 —
+producing executables, dylibs (`-dylib`), and dynamic executables that
+import from dylibs, with stubs/GOT and non-lazy binds, `__unwind_info`
+for C++ exceptions, and an ad-hoc `LC_CODE_SIGNATURE` (required to run on
+arm64). Verified structurally with the LLVM binutils and differentially
+against `ld64.lld`.
+
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap
 - GOTPCREL relaxation (psABI `mov`→`lea`, `call *`→direct) with real GOT
