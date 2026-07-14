@@ -12,7 +12,7 @@ use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
 /// Per-file relocation scan results: GOT slots, IFUNC targets, imports.
-pub type ScanResult = (Vec<GotKey>, Vec<GotTarget>, Vec<(u32, ImportKind)>);
+pub type ScanResult = (Vec<GotEntry>, Vec<GotTarget>, Vec<(u32, ImportKind)>);
 
 /// Instruction-relaxation decision for GOT-relative relocations.
 /// Must be a pure function of the input bytes so the scan pass (deciding GOT
@@ -382,6 +382,16 @@ pub fn scan_file(
                     R_X86_64_GOTTPOFF | R_X86_64_TLSGD | R_X86_64_GOTPC32_TLSDESC => {
                         imports.push((gidx, ImportKind::Tls));
                     }
+                    // Local-dynamic forms bind within the defining module even
+                    // when the symbol is exported (preemptible): they are fine
+                    // in a shared library and only impossible against symbols
+                    // whose definition genuinely lives in another DSO.
+                    R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
+                        if shared
+                            && !matches!(
+                                resolution.globals[gidx as usize].def,
+                                Definition::Dynamic { .. }
+                            ) => {}
                     R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64
                     | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 => bail!(
                         "{}: TLS access form {} against imported `{}` is not supported \
@@ -434,54 +444,70 @@ pub fn scan_file(
                         || classify_gotpcrel(rt, sec, rela.r_offset, rela.r_addend)
                             == GotUse::Slot
                     {
-                        keys.push(got_key(file_idx, obj, resolution, rela.sym(), false)?);
+                        keys.push(GotEntry::Addr(got_target(
+                            file_idx,
+                            obj,
+                            resolution,
+                            rela.sym(),
+                        )?));
                     }
                 }
                 R_X86_64_GOTTPOFF => {
-                    keys.push(got_key(file_idx, obj, resolution, rela.sym(), true)?);
+                    keys.push(GotEntry::TpOff(got_target(file_idx, obj, resolution, rela.sym())?));
                 }
-                // GD relaxes to LE for local thread-locals, or to IE for ones
-                // imported from a shared object (needs a tp_offset GOT slot).
-                // Either way the paired __tls_get_addr call reloc is consumed.
+                // In an executable, GD relaxes to LE for local thread-locals
+                // or to IE for imported ones (consuming the paired
+                // __tls_get_addr call). A shared library keeps the real
+                // general-dynamic sequence: the lea targets a 16-byte
+                // tls_index GOT entry (DTPMOD64/DTPOFF64) and the call binds
+                // to __tls_get_addr through the PLT.
                 R_X86_64_TLSGD => {
-                    if !tlsgd_relaxable(sec, rela.r_offset) || i >= relas.len() {
-                        bail!(
-                            "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
-                            obj.name,
-                            String::from_utf8_lossy(
-                                obj.sym_name(&obj.symbols[rela.sym() as usize])
-                            )
-                        );
-                    }
-                    // GD → IE needs a tp_offset GOT slot: always in a shared
-                    // library (the loader supplies the module's TP offset via
-                    // TPOFF64), else only for imports.
-                    if shared
-                        || interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+                    if shared {
+                        keys.push(GotEntry::TlsIndex(got_target(
+                            file_idx,
+                            obj,
+                            resolution,
+                            rela.sym(),
+                        )?));
+                        // The call reloc is processed normally (PLT import).
+                    } else {
+                        if !tlsgd_relaxable(sec, rela.r_offset) || i >= relas.len() {
+                            bail!(
+                                "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
+                                obj.name,
+                                String::from_utf8_lossy(
+                                    obj.sym_name(&obj.symbols[rela.sym() as usize])
+                                )
+                            );
+                        }
+                        if interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
                             .is_some()
-                    {
-                        keys.push(got_key(file_idx, obj, resolution, rela.sym(), true)?);
+                        {
+                            keys.push(GotEntry::TpOff(got_target(
+                                file_idx,
+                                obj,
+                                resolution,
+                                rela.sym(),
+                            )?));
+                        }
+                        i += 1; // consume the __tls_get_addr call reloc
                     }
-                    i += 1; // consume the __tls_get_addr call reloc
                 }
                 R_X86_64_TLSLD => {
-                    // LD relaxes to LE, which is only valid when the TP offset
-                    // is a link-time constant — never in a shared library (the
-                    // 12-byte LD sequence has no room for the IE rewrite).
+                    // Executables relax LD to LE (consuming the call); a
+                    // shared library keeps the sequence against the shared
+                    // module-id tls_index entry.
                     if shared {
-                        bail!(
-                            "{}: local-dynamic TLS cannot be used in a shared library yet \
-                             (compile with -ftls-model=initial-exec or -mtls-dialect=gnu2)",
-                            obj.name
-                        );
+                        keys.push(GotEntry::TlsLdIndex);
+                    } else {
+                        if tlsld_form(sec, rela.r_offset).is_none() || i >= relas.len() {
+                            bail!(
+                                "{}: unrecognized TLSLD code sequence (cannot relax to LE)",
+                                obj.name
+                            );
+                        }
+                        i += 1; // consume the __tls_get_addr call reloc
                     }
-                    if tlsld_form(sec, rela.r_offset).is_none() || i >= relas.len() {
-                        bail!(
-                            "{}: unrecognized TLSLD code sequence (cannot relax to LE)",
-                            obj.name
-                        );
-                    }
-                    i += 1; // consume the __tls_get_addr call reloc
                 }
                 // TLSDESC always relaxes: LE for thread-locals with a
                 // link-time TP offset, IE (tp_offset GOT slot) for imports.
@@ -499,7 +525,12 @@ pub fn scan_file(
                         || interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
                             .is_some()
                     {
-                        keys.push(got_key(file_idx, obj, resolution, rela.sym(), true)?);
+                        keys.push(GotEntry::TpOff(got_target(
+                            file_idx,
+                            obj,
+                            resolution,
+                            rela.sym(),
+                        )?));
                     }
                 }
                 R_X86_64_TLSDESC_CALL => {
@@ -523,13 +554,12 @@ pub fn scan_file(
     Ok((keys, itargets, imports))
 }
 
-pub fn got_key(
+pub fn got_target(
     file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
     sym_idx: u32,
-    tp_offset: bool,
-) -> Result<GotKey> {
+) -> Result<GotTarget> {
     let i = sym_idx as usize;
     if i >= obj.symbols.len() {
         bail!("{}: relocation references bad symbol index {i}", obj.name);
@@ -539,5 +569,5 @@ pub fn got_key(
     } else {
         GotTarget::Local(file_idx, sym_idx)
     };
-    Ok(GotKey { target, tp_offset })
+    Ok(target)
 }

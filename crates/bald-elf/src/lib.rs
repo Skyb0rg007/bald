@@ -209,6 +209,7 @@ pub const R_X86_64_COPY: u32 = 5;
 pub const R_X86_64_GLOB_DAT: u32 = 6;
 pub const R_X86_64_JUMP_SLOT: u32 = 7;
 pub const R_X86_64_GOTPCREL: u32 = 9;
+pub const R_X86_64_DTPMOD64: u32 = 16;
 pub const R_X86_64_DTPOFF64: u32 = 17;
 pub const R_X86_64_TPOFF64: u32 = 18;
 pub const R_X86_64_TLSGD: u32 = 19;

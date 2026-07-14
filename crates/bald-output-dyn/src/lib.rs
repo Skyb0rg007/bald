@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 
 use bald_elf::*;
 use bald_input::ObjectFile;
-use bald_layout_types::{GotKey, GotTarget, Layout, DROPPED, EH_FRAME_SEC, MERGE_SEC};
+use bald_layout_types::{GotEntry, GotTarget, Layout, DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_output_apply::{write32, write64};
 use bald_resolve::Resolution;
 
@@ -232,18 +232,15 @@ pub fn write_dynamic(
         let rd = sec(rd_sec);
         let mut off = rd.offset as usize;
         for &gidx in &d.glob_dat {
-            let key = GotKey {
-                target: GotTarget::Global(gidx),
-                tp_offset: false,
-            };
-            let slot = *layout.got.slots.get(&key).with_context(|| {
+            let entry = GotEntry::Addr(GotTarget::Global(gidx));
+            let slot = *layout.got.offsets.get(&entry).with_context(|| {
                 format!(
                     "internal error: no GOT slot for import {}",
                     String::from_utf8_lossy(resolution.globals[gidx as usize].name)
                 )
             })?;
             let r = Rela {
-                r_offset: layout.got_addr + slot as u64 * 8,
+                r_offset: layout.got_addr + slot,
                 r_info: ((d.dynsym_map[&gidx] as u64) << 32) | R_X86_64_GLOB_DAT as u64,
                 r_addend: 0,
             };
@@ -259,53 +256,83 @@ pub fn write_dynamic(
             out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
             off += 24;
         }
-        // TPOFF64 for imported thread-locals: the loader computes the symbol's
-        // offset relative to the thread pointer and writes it into the GOT.
-        for &gidx in &d.tls_imports {
-            let key = GotKey {
-                target: GotTarget::Global(gidx),
-                tp_offset: true,
-            };
-            let slot = *layout.got.slots.get(&key).with_context(|| {
-                format!(
-                    "internal error: no TLS GOT slot for import {}",
-                    String::from_utf8_lossy(resolution.globals[gidx as usize].name)
-                )
-            })?;
-            let r = Rela {
-                r_offset: layout.got_addr + slot as u64 * 8,
-                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | R_X86_64_TPOFF64 as u64,
-                r_addend: 0,
-            };
-            out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-            off += 24;
-        }
-        // Shared library: tp_offset slots for thread-locals resolved within
-        // this module get symbol-0 TPOFF64 records — the loader adds the
-        // module's TP offset to the in-block addend. Mirrors layout's
-        // tls_local_count exactly.
-        if layout.shared {
-            let tls_import_set: rustc_hash::FxHashSet<u32> =
-                d.tls_imports.iter().copied().collect();
+        // TLS records derived from the GOT entries; predicates mirror the
+        // sizing pass in bald-layout-dyn exactly. TpOff slots against
+        // dynsym-bound symbols get TPOFF64(sym); module-local ones in a
+        // shared library get TPOFF64(0, in-block addend). tls_index entries
+        // (general-dynamic) get DTPMOD64(sym) + DTPOFF64(sym) when the
+        // symbol may be interposed, else DTPMOD64(0) with the offset half
+        // written at link time. The local-dynamic entry is DTPMOD64(0).
+        {
             let tls_base = layout.tls.map(|t| t.vaddr).unwrap_or(0);
-            for (i, key) in layout.got.keys.iter().enumerate() {
-                if !key.tp_offset
-                    || matches!(key.target,
-                        GotTarget::Global(g) if tls_import_set.contains(&g))
-                {
-                    continue;
-                }
-                let value = match key.target {
+            let dynsym_of = |t: GotTarget| -> Option<u32> {
+                let GotTarget::Global(g) = t else { return None };
+                let bound = matches!(
+                    resolution.globals[g as usize].def,
+                    bald_resolve::Definition::Dynamic { .. }
+                ) || d.preemptible.contains(&g);
+                bound.then(|| d.dynsym_map[&g])
+            };
+            let target_value = |t: GotTarget| -> u64 {
+                match t {
                     GotTarget::Global(gidx) => resolution.globals[gidx as usize].value,
-                    GotTarget::Local(f, s) => layout.values[f as usize][s as usize],
-                };
-                let r = Rela {
-                    r_offset: layout.got_addr + i as u64 * 8,
-                    r_info: R_X86_64_TPOFF64 as u64,
-                    r_addend: value.wrapping_sub(tls_base) as i64,
-                };
-                out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-                off += 24;
+                    GotTarget::Local(f, sy) => layout.values[f as usize][sy as usize],
+                }
+            };
+            let mut emit = |off: &mut usize, r: Rela| {
+                out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+                *off += 24;
+            };
+            for &(entry, goff) in &layout.got.entries {
+                let at = layout.got_addr + goff;
+                match entry {
+                    GotEntry::TpOff(t) => {
+                        if let Some(idx) = dynsym_of(t) {
+                            emit(&mut off, Rela {
+                                r_offset: at,
+                                r_info: ((idx as u64) << 32) | R_X86_64_TPOFF64 as u64,
+                                r_addend: 0,
+                            });
+                        } else if layout.shared {
+                            emit(&mut off, Rela {
+                                r_offset: at,
+                                r_info: R_X86_64_TPOFF64 as u64,
+                                r_addend: target_value(t).wrapping_sub(tls_base) as i64,
+                            });
+                        }
+                    }
+                    GotEntry::TlsIndex(t) => {
+                        if let Some(idx) = dynsym_of(t) {
+                            emit(&mut off, Rela {
+                                r_offset: at,
+                                r_info: ((idx as u64) << 32) | R_X86_64_DTPMOD64 as u64,
+                                r_addend: 0,
+                            });
+                            emit(&mut off, Rela {
+                                r_offset: at + 8,
+                                r_info: ((idx as u64) << 32) | R_X86_64_DTPOFF64 as u64,
+                                r_addend: 0,
+                            });
+                        } else {
+                            // Module-local: the offset half is a link-time
+                            // constant (written by the GOT filler); only the
+                            // module id needs the loader.
+                            emit(&mut off, Rela {
+                                r_offset: at,
+                                r_info: R_X86_64_DTPMOD64 as u64,
+                                r_addend: 0,
+                            });
+                        }
+                    }
+                    GotEntry::TlsLdIndex => {
+                        emit(&mut off, Rela {
+                            r_offset: at,
+                            r_info: R_X86_64_DTPMOD64 as u64,
+                            r_addend: 0,
+                        });
+                    }
+                    GotEntry::Addr(_) => {}
+                }
             }
         }
         // R_X86_64_RELATIVE for every base-relative address baked into the
@@ -370,12 +397,12 @@ pub fn write_dynamic(
                 }
             }
             // Local GOT slots holding base-relative addresses.
-            for (i, key) in layout.got.keys.iter().enumerate() {
-                if key.tp_offset {
+            for &(entry, goff) in &layout.got.entries {
+                let GotEntry::Addr(target) = entry else {
                     continue;
-                }
-                let slot_at = layout.got_addr + i as u64 * 8;
-                match key.target {
+                };
+                let slot_at = layout.got_addr + goff;
+                match target {
                     GotTarget::Global(gidx) => {
                         if d.glob_dat.contains(&gidx) {
                             continue;

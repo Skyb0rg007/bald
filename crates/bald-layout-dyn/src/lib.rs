@@ -204,7 +204,6 @@ pub fn build_dynamic_shape(
             plt_map: FxHashMap::default(),
             glob_dat: Vec::new(),
             copies: Vec::new(),
-            tls_imports: Vec::new(),
             exports: Vec::new(),
             abs_imports: Vec::new(),
             dynsyms: Vec::new(),
@@ -258,9 +257,9 @@ pub fn build_dynamic_shape(
                 _ => continue,
             };
             if f.tls {
-                // Imported/preemptible thread-local: initial-exec GOT slot,
-                // filled by a TPOFF64 dynamic relocation against its dynsym.
-                d.tls_imports.push(gidx);
+                // Imported/preemptible thread-local: it needs only its dynsym
+                // entry (created below); the TPOFF64/DTPMOD64/DTPOFF64
+                // records are derived from the GOT entries directly.
                 continue;
             }
             if f.got {
@@ -627,11 +626,11 @@ pub fn build_dynamic_shape(
     // PIC output (PIE or shared); this mirrors the writer's GOT-slot pass,
     // which is gated on the same `pic` condition.
     if pic {
-        for key in &got.keys {
-            if key.tp_offset {
+        for &(entry, _) in &got.entries {
+            let GotEntry::Addr(target) = entry else {
                 continue;
-            }
-            match key.target {
+            };
+            match target {
                 GotTarget::Global(gidx) => {
                     let is_glob = dyn_info
                         .as_ref()
@@ -727,24 +726,31 @@ pub fn build_dynamic_shape(
             o.size = sz;
             d.gnu_version_d_sec = Some(vd);
         }
-        // TPOFF64 records for tp_offset GOT slots resolved within this
-        // shared library (symbol 0 + in-block addend); slots for imported or
-        // preemptible thread-locals are counted via tls_imports instead.
-        let tls_local_count: u64 = if shared {
-            let tls_import_set: FxHashSet<u32> = d.tls_imports.iter().copied().collect();
-            got.keys
-                .iter()
-                .filter(|k| {
-                    k.tp_offset
-                        && !matches!(k.target,
-                            GotTarget::Global(g) if tls_import_set.contains(&g))
-                })
-                .count() as u64
-        } else {
-            0
+        // TLS records derived from the GOT entries. This predicate must
+        // mirror the writer's emission pass exactly:
+        //   TpOff against a dynsym-bound symbol → TPOFF64(sym);
+        //   TpOff resolved locally in a shared library → TPOFF64(0, addend);
+        //   TlsIndex → DTPMOD64(sym) + DTPOFF64(sym), or DTPMOD64(0) with a
+        //   link-time offset for module-local symbols;
+        //   TlsLdIndex → DTPMOD64(0).
+        let dynsym_tls = |t: GotTarget| -> bool {
+            matches!(t, GotTarget::Global(g) if matches!(
+                resolution.globals[g as usize].def,
+                Definition::Dynamic { .. }
+            ) || d.preemptible.contains(&g))
         };
-        let n_rela_dyn = (d.glob_dat.len() + d.copies.len() + d.tls_imports.len()) as u64
-            + tls_local_count
+        let tls_reloc_count: u64 = got
+            .entries
+            .iter()
+            .map(|&(e, _)| match e {
+                GotEntry::TpOff(t) => (dynsym_tls(t) || shared) as u64,
+                GotEntry::TlsIndex(t) => 1 + dynsym_tls(t) as u64,
+                GotEntry::TlsLdIndex => 1,
+                GotEntry::Addr(_) => 0,
+            })
+            .sum();
+        let n_rela_dyn = (d.glob_dat.len() + d.copies.len()) as u64
+            + tls_reloc_count
             + relative_count
             + irelative_count
             + symbolic_count;
@@ -816,7 +822,7 @@ pub fn build_dynamic_shape(
         if shared && bsymbolic == bald_args::Bsymbolic::All {
             d.dt_flags |= DF_SYMBOLIC;
         }
-        if shared && got.keys.iter().any(|k| k.tp_offset) {
+        if shared && got.entries.iter().any(|(e, _)| matches!(e, GotEntry::TpOff(_))) {
             d.dt_flags |= DF_STATIC_TLS;
         }
 
@@ -885,7 +891,7 @@ pub fn build_dynamic_shape(
         osec.size = 12 + eh.fde_count as u64 * 8;
         (Some(sec), Some(hdr))
     };
-    let got_sec = if got.keys.is_empty()
+    let got_sec = if got.entries.is_empty()
         && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
     {
         None
@@ -901,7 +907,7 @@ pub fn build_dynamic_shape(
         let osec = &mut outsecs[idx as usize];
         osec.flags |= got_flags;
         osec.align = 8;
-        osec.size = got.keys.len() as u64 * 8;
+        osec.size = got.size;
         Some(idx)
     };
 

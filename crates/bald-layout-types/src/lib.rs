@@ -75,28 +75,52 @@ pub enum GotTarget {
     Local(u32, u32), // (file, symbol index)
 }
 
+/// One GOT entry. Address and TP-offset entries occupy one 8-byte slot; the
+/// `tls_index` entries that un-relaxed general/local-dynamic TLS sequences
+/// point at occupy two (module id + offset within the module's TLS block).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GotKey {
-    pub target: GotTarget,
-    /// Slot holds the symbol's TP offset (GOTTPOFF) rather than its address.
-    pub tp_offset: bool,
+pub enum GotEntry {
+    /// The symbol's address (plain GOTPCREL indirection / GLOB_DAT).
+    Addr(GotTarget),
+    /// The symbol's TP-relative offset (initial-exec, GOTTPOFF).
+    TpOff(GotTarget),
+    /// tls_index for general-dynamic __tls_get_addr calls (shared libraries).
+    TlsIndex(GotTarget),
+    /// tls_index for local-dynamic: module id + offset 0 (one per module).
+    TlsLdIndex,
+}
+
+impl GotEntry {
+    pub fn size(self) -> u64 {
+        match self {
+            GotEntry::Addr(_) | GotEntry::TpOff(_) => 8,
+            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => 16,
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct GotTable {
-    pub slots: FxHashMap<GotKey, u32>,
-    pub keys: Vec<GotKey>,
+    /// Byte offset of each entry within .got.
+    pub offsets: FxHashMap<GotEntry, u64>,
+    /// Entries with their offsets, in allocation order.
+    pub entries: Vec<(GotEntry, u64)>,
+    /// Total .got size in bytes.
+    pub size: u64,
 }
 
 impl GotTable {
-    pub fn add(&mut self, key: GotKey) {
-        let n = self.keys.len() as u32;
-        if let std::collections::hash_map::Entry::Vacant(e) =
-            self.slots.entry(key)
-        {
-            e.insert(n);
-            self.keys.push(key);
+    pub fn add(&mut self, entry: GotEntry) {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.offsets.entry(entry) {
+            e.insert(self.size);
+            self.entries.push((entry, self.size));
+            self.size += entry.size();
         }
+    }
+    /// Byte offset of an entry recorded during the scan. Panics on a missing
+    /// entry: the scan and apply passes must agree exactly.
+    pub fn offset_of(&self, entry: GotEntry) -> u64 {
+        self.offsets[&entry]
     }
 }
 
@@ -163,9 +187,6 @@ pub struct DynInfo {
     pub glob_dat: Vec<u32>,
     /// (gidx, assigned .bss address) per R_X86_64_COPY.
     pub copies: Vec<(u32, u64)>,
-    /// gidx per imported thread-local: gets a dynsym entry and a TPOFF64
-    /// dynamic relocation on its tp_offset GOT slot (initial-exec).
-    pub tls_imports: Vec<u32>,
     /// gidx per exported defined global (shared libraries): DEFINED dynsym
     /// entries at the tail. Empty for executables.
     pub exports: Vec<u32>,

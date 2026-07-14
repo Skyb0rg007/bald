@@ -131,31 +131,50 @@ pub fn write(
     // static executable).
     if let Some(got_sec) = layout.got_sec {
         let osec = &layout.outsecs[got_sec as usize];
-        for (i, key) in layout.got.keys.iter().enumerate() {
-            // Loader-filled tp_offset slots stay zero: every one in a shared
-            // library (the module's TP offset is a load-time fact) and the
-            // imported-thread-local ones in executables (TPOFF64).
-            let loader_filled = key.tp_offset
-                && (layout.shared
-                    || matches!(key.target, GotTarget::Global(gidx) if matches!(
-                        resolution.globals[gidx as usize].def,
-                        bald_resolve::Definition::Dynamic { .. }
-                    )));
-            if loader_filled {
-                continue;
-            }
-            let value = match key.target {
+        let tls_base = layout.tls.map(|t| t.vaddr).unwrap_or(0);
+        let target_value = |t: GotTarget| -> u64 {
+            match t {
                 GotTarget::Global(gidx) => resolution.globals[gidx as usize].value,
                 GotTarget::Local(f, s) => layout.values[f as usize][s as usize],
-            };
-            // Local GOTTPOFF slots hold the TP-relative offset, not the address.
-            let value = if key.tp_offset {
-                value.wrapping_sub(layout.tp_addr)
-            } else {
-                value
-            };
-            let off = (osec.offset + i as u64 * 8) as usize;
-            out[off..off + 8].copy_from_slice(&value.to_le_bytes());
+            }
+        };
+        let dynamic_target = |t: GotTarget| -> bool {
+            matches!(t, GotTarget::Global(gidx) if matches!(
+                resolution.globals[gidx as usize].def,
+                bald_resolve::Definition::Dynamic { .. }
+            ))
+        };
+        for &(entry, goff) in &layout.got.entries {
+            let off = (osec.offset + goff) as usize;
+            match entry {
+                bald_layout_types::GotEntry::Addr(t) => {
+                    out[off..off + 8].copy_from_slice(&target_value(t).to_le_bytes());
+                }
+                // Loader-filled TP offsets stay zero: every one in a shared
+                // library (the module's TP offset is a load-time fact) and
+                // the imported-thread-local ones in executables (TPOFF64).
+                bald_layout_types::GotEntry::TpOff(t) => {
+                    if !(layout.shared || dynamic_target(t)) {
+                        let v = target_value(t).wrapping_sub(layout.tp_addr);
+                        out[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                    }
+                }
+                // tls_index: the module id is always loader-filled
+                // (DTPMOD64); the offset half is a link-time constant for
+                // module-local symbols, loader-filled (DTPOFF64) otherwise.
+                bald_layout_types::GotEntry::TlsIndex(t) => {
+                    let interposable = dynamic_target(t)
+                        || matches!(
+                            (t, layout.dynamic.as_ref()),
+                            (GotTarget::Global(g), Some(d)) if d.preemptible.contains(&g)
+                        );
+                    if !interposable {
+                        let v = target_value(t).wrapping_sub(tls_base);
+                        out[off + 8..off + 16].copy_from_slice(&v.to_le_bytes());
+                    }
+                }
+                bald_layout_types::GotEntry::TlsLdIndex => {}
+            }
         }
     }
 

@@ -8,7 +8,11 @@ use anyhow::{bail, Context, Result};
 use bald_elf::*;
 use bald_input::ObjectFile;
 use bald_layout_types::{Layout, DEFERRED_VALUE, MERGE_SEC};
-use bald_reloc::{classify_gotpcrel, got_key, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form, GotUse, LdForm};
+use bald_layout_types::GotEntry;
+use bald_reloc::{
+    classify_gotpcrel, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form, GotUse,
+    LdForm,
+};
 use bald_resolve::Resolution;
 
 pub struct Job {
@@ -180,29 +184,38 @@ pub fn apply_relocations(
             }
             R_X86_64_DTPOFF64 => write64(dst, off, (s + a - dtp) as u64),
             R_X86_64_GOTTPOFF => {
-                let key = got_key(job.file, obj, resolution, rela.sym(), true)?;
-                let slot = layout.got.slots[&key];
-                let got_entry = layout.got_addr + slot as u64 * 8;
+                let t = got_target(job.file, obj, resolution, rela.sym())?;
+                let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
                 let v = got_entry as i64 + a - p;
                 check_i32(v).map_err(|_| err_ctx("GOT out of range"))?;
                 write32(dst, off, v as u32);
             }
             R_X86_64_TLSGD => {
+                // A shared library keeps the general-dynamic sequence: the
+                // imm32 points at the tls_index GOT entry the loader fills
+                // via DTPMOD64/DTPOFF64, and the paired __tls_get_addr call
+                // relocates as an ordinary PLT call.
+                if layout.shared {
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsIndex(t));
+                    let v = entry as i64 + a - p;
+                    check_i32(v).map_err(|_| err_ctx("GOT out of range"))?;
+                    write32(dst, off, v as u32);
+                    continue;
+                }
                 if !tlsgd_relaxable(src, rela.r_offset) {
                     return Err(err_ctx("internal error: unrelaxable TLSGD at apply time"));
                 }
-                // IE whenever the TP offset is a load-time fact: imported
-                // thread-locals, and everything in a shared library (whose
-                // own block offset the loader assigns).
-                let use_ie = layout.shared
-                    || (sym_idx >= obj.first_global
-                        && matches!(
-                            resolution.globals[resolution.file_globals[job.file as usize]
-                                [sym_idx - obj.first_global]
-                                as usize]
-                                .def,
-                            bald_resolve::Definition::Dynamic { .. }
-                        ));
+                // Executables relax: IE when the TP offset is a load-time
+                // fact (imported thread-locals), LE otherwise.
+                let use_ie = sym_idx >= obj.first_global
+                    && matches!(
+                        resolution.globals[resolution.file_globals[job.file as usize]
+                            [sym_idx - obj.first_global]
+                            as usize]
+                            .def,
+                        bald_resolve::Definition::Dynamic { .. }
+                    );
                 if use_ie {
                     // Relax GD → IE (thread-local imported from a DSO):
                     //   lea x@tlsgd(%rip),%rdi; call __tls_get_addr
@@ -214,9 +227,8 @@ pub fn apply_relocations(
                         0x48, 0x03, 0x05, // add imm32(%rip), %rax
                     ];
                     dst[off - 4..off + 8].copy_from_slice(&IE);
-                    let key = got_key(job.file, obj, resolution, rela.sym(), true)?;
-                    let slot = layout.got.slots[&key];
-                    let got_entry = layout.got_addr + slot as u64 * 8;
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
                     // RIP-relative from the end of the 16-byte block (off+12).
                     let v = got_entry as i64 - (p + 12);
                     check_i32(v).map_err(|_| err_ctx("GOT TP offset out of range"))?;
@@ -236,6 +248,15 @@ pub fn apply_relocations(
                 i += 1; // the __tls_get_addr call reloc is consumed
             }
             R_X86_64_TLSLD => {
+                // A shared library keeps the local-dynamic sequence against
+                // the module's shared tls_index entry (DTPMOD64 + 0).
+                if layout.shared {
+                    let entry = layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex);
+                    let v = entry as i64 + a - p;
+                    check_i32(v).map_err(|_| err_ctx("GOT out of range"))?;
+                    write32(dst, off, v as u32);
+                    continue;
+                }
                 // Relax LD → LE: materialize the TLS block base in %rax
                 // (what __tls_get_addr(offset 0) would return).
                 let tls_size = (tp - dtp) as u32;
@@ -282,9 +303,8 @@ pub fn apply_relocations(
                     // mov x@gottpoff(%rip),%rax; the slot holds the
                     // loader-supplied TP offset (TPOFF64).
                     dst[off - 3..off].copy_from_slice(&[0x48, 0x8b, 0x05]);
-                    let key = got_key(job.file, obj, resolution, rela.sym(), true)?;
-                    let slot = layout.got.slots[&key];
-                    let got_entry = layout.got_addr + slot as u64 * 8;
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
                     let v = got_entry as i64 + a - p;
                     check_i32(v).map_err(|_| err_ctx("GOT TP offset out of range"))?;
                     write32(dst, off, v as u32);
@@ -332,9 +352,9 @@ pub fn apply_relocations(
                         write32(dst, off, v as u32);
                     }
                     GotUse::Slot => {
-                        let key = got_key(job.file, obj, resolution, rela.sym(), false)?;
-                        let slot = layout.got.slots[&key];
-                        let got_entry = layout.got_addr + slot as u64 * 8;
+                        let t = got_target(job.file, obj, resolution, rela.sym())?;
+                        let got_entry =
+                            layout.got_addr + layout.got.offset_of(GotEntry::Addr(t));
                         let v = got_entry as i64 + a - p;
                         check_i32(v).map_err(|_| err_ctx("GOT out of range"))?;
                         write32(dst, off, v as u32);
