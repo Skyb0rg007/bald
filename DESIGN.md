@@ -116,7 +116,8 @@ the psABI GD/LD code sequences are rewritten to `mov %fs:0` forms and the
 paired call relocation is consumed. `__tls_get_addr` gets deferred
 undefined handling: no error at resolution time, but any reference that
 survives relaxation is diagnosed during relocation. TLSDESC
-(`-mtls-dialect=gnu2`) is rejected with a clear error for now.
+(`-mtls-dialect=gnu2`) relaxes to LE/IE in executables. Shared libraries
+keep the full dynamic forms — see the later passes below.
 
 ### COMDAT groups (done)
 

@@ -53,8 +53,8 @@ against `ld64.lld`.
 - `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware)
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
-- Clear errors for LTO inputs (GCC slim objects, LLVM bitcode) instead of
-  silent mislinks; fat LTO objects link via their machine code
+- LTO (see below); when no plugin is available, IR inputs error clearly
+  rather than mislinking
 - `-u`/`--require-defined`, `--exclude-libs`, `-z defs`/`--no-undefined`,
   `-init`/`-fini`, `-Map`/`-M` link maps, `-z max-page-size`
 - **Real dynamic TLS in shared libraries** (DTPMOD64/DTPOFF64 tls_index
