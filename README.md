@@ -74,6 +74,14 @@ bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives
 
 ```
 cargo test            # integration tests: compile with cc, link, run, assert
-cargo build --release
+cargo build --release # binary lands in target/release/bald
 scripts/bench.sh      # synthetic benchmark vs system linkers
 ```
+
+The project is a cargo workspace of small crates (each under ~1000
+lines) so release builds parallelize codegen across crates and an edit
+only recompiles its crate and dependents. `crates/bald` is the CLI
+driver and owns the integration tests; the ELF pipeline flows
+elf → args/input → resolve → gc → layout-{types,bin,dyn} + reloc +
+eh-frame → layout → output-{apply,dyn} → output, and the Mach-O backend
+mirrors it under `crates/bald-macho-*`.
