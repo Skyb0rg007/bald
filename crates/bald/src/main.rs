@@ -1,7 +1,5 @@
-mod archive;
 mod eh_frame;
-mod gc;
-mod input;
+use bald_input as input;
 mod layout;
 use bald_args as args;
 use bald_macho as macho;
@@ -11,7 +9,7 @@ mod macho_layout;
 mod macho_sign;
 mod macho_unwind;
 mod output;
-mod resolve;
+use bald_resolve as resolve;
 mod subprocess;
 
 use anyhow::Result;
@@ -80,7 +78,7 @@ fn link(args: &args::Args) -> Result<()> {
         args.no_undefined,
     )?;
     if args.gc_sections {
-        gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
+        bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
     }
     timer.phase("resolve");
 

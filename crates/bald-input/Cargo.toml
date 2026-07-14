@@ -1,0 +1,16 @@
+[package]
+name = "bald-input"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+miniz_oxide.workspace = true
+ruzstd.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-args = { path = "../bald-args" }
+bald-dynamic = { path = "../bald-dynamic" }

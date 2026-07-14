@@ -1,0 +1,795 @@
+//! Input file loading and zero-copy object file parsing.
+//!
+//! Files are mmapped and intentionally leaked: a linker is a short-lived
+//! process and the kernel reclaims everything at exit. Leaking gives us
+//! `&'static [u8]` views, which keeps every downstream data structure free of
+//! lifetime plumbing and lets us share slices across rayon tasks with zero
+//! overhead. mold does the same thing (it never frees input buffers).
+
+use anyhow::{bail, Context, Result};
+use memmap2::Mmap;
+use rayon::prelude::*;
+use std::fs::File;
+use std::mem::size_of;
+use std::path::{Path, PathBuf};
+
+pub mod archive;
+use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
+use bald_args::{Input, InputKind};
+use bald_elf::*;
+
+/// Copy bytes into a leaked 8-byte-aligned buffer. Used for archive members,
+/// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
+/// need natural alignment. Members that happen to be aligned skip this.
+pub fn aligned_static_copy(data: &[u8]) -> &'static [u8] {
+    let words = data.len().div_ceil(8);
+    let buf: &'static mut [u64] = Vec::leak(vec![0u64; words]);
+    let bytes: &'static mut [u8] = bytemuck::cast_slice_mut(buf);
+    bytes[..data.len()].copy_from_slice(data);
+    &bytes[..data.len()]
+}
+
+pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
+    let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    // SAFETY: standard mmap caveat — the mapping is UB if the file is
+    // concurrently truncated. Every linker accepts this.
+    let mmap = unsafe { Mmap::map(&file) }
+        .with_context(|| format!("cannot mmap {}", path.display()))?;
+    // Ask the kernel to start readahead on large files (archives); parsing
+    // touches most of the bytes and demand-faulting serializes on I/O. For
+    // small objects the madvise syscall costs more than it saves.
+    if mmap.len() >= 1 << 20 {
+        let _ = mmap.advise(memmap2::Advice::WillNeed);
+    }
+    Ok(Box::leak(Box::new(mmap)))
+}
+
+/// Cast a byte range of `data` to a slice of `T`, validating bounds and alignment.
+fn slice_at<'a, T: bytemuck::Pod>(
+    data: &'a [u8],
+    offset: u64,
+    count: usize,
+    what: &str,
+) -> Result<&'a [T]> {
+    let offset = offset as usize;
+    let len = count
+        .checked_mul(size_of::<T>())
+        .context("size overflow")?;
+    let end = offset.checked_add(len).context("offset overflow")?;
+    if end > data.len() {
+        bail!("{what} out of bounds (offset {offset}, len {len}, file size {})", data.len());
+    }
+    bytemuck::try_cast_slice(&data[offset..end])
+        .map_err(|e| anyhow::anyhow!("{what}: misaligned or invalid cast: {e}"))
+}
+
+fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
+    let offset = offset as usize;
+    if offset >= strtab.len() {
+        return b"";
+    }
+    let rest = &strtab[offset..];
+    match memchr(0, rest) {
+        Some(end) => &rest[..end],
+        None => rest,
+    }
+}
+
+#[inline]
+fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
+    haystack.iter().position(|&b| b == needle)
+}
+
+/// A parsed relocatable object file. All slices point into the leaked mmap.
+pub struct ObjectFile {
+    pub name: String,
+    pub data: &'static [u8],
+    pub sections: &'static [Shdr],
+    pub shstrtab: &'static [u8],
+    pub symbols: &'static [Sym],
+    pub strtab: &'static [u8],
+    /// Index of the first global symbol in `symbols` (sh_info of .symtab).
+    pub first_global: usize,
+    /// For each section index, the index of the SHT_RELA section targeting it.
+    pub rela_map: Vec<u32>,
+    /// Indices of SHT_GROUP sections (COMDAT candidates).
+    pub group_sections: Vec<u32>,
+    /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
+    /// sections: shndx → (bytes, alignment). Everything downstream sees the
+    /// uncompressed view — relocation offsets refer to it.
+    pub decompressed: rustc_hash::FxHashMap<u32, (&'static [u8], u64)>,
+}
+
+pub const NO_RELA: u32 = u32::MAX;
+
+impl ObjectFile {
+    pub fn parse(name: String, data: &'static [u8]) -> Result<Self> {
+        if data.len() < size_of::<Ehdr>() {
+            bail!("{name}: file too small to be an ELF file");
+        }
+        let ehdr: &Ehdr = &slice_at(data, 0, 1, "ELF header")?[0];
+        if ehdr.e_ident[..4] != ELF_MAGIC {
+            bail!("{name}: not an ELF file");
+        }
+        if ehdr.e_ident[4] != ELFCLASS64 || ehdr.e_ident[5] != ELFDATA2LSB {
+            bail!("{name}: only 64-bit little-endian ELF is supported");
+        }
+        if ehdr.e_type != ET_REL {
+            bail!("{name}: not a relocatable object file (e_type={})", ehdr.e_type);
+        }
+        if ehdr.e_machine != EM_X86_64 {
+            bail!("{name}: unsupported machine {} (only x86-64)", ehdr.e_machine);
+        }
+
+        // e_shnum == 0 means the real count is in section 0's sh_size.
+        let shnum = if ehdr.e_shnum == 0 && ehdr.e_shoff != 0 {
+            let first: &[Shdr] = slice_at(data, ehdr.e_shoff, 1, "section header 0")?;
+            first[0].sh_size as usize
+        } else {
+            ehdr.e_shnum as usize
+        };
+        let sections: &'static [Shdr] = slice_at(data, ehdr.e_shoff, shnum, "section headers")
+            .with_context(|| format!("{name}: bad section header table"))?;
+
+        let shstrndx = if ehdr.e_shstrndx == SHN_XINDEX {
+            sections.first().map(|s| s.sh_link as usize).unwrap_or(0)
+        } else {
+            ehdr.e_shstrndx as usize
+        };
+        let shstrtab = section_data(data, sections, shstrndx, &name)?;
+
+        // Find the symbol table (at most one SHT_SYMTAB per object).
+        let mut symbols: &'static [Sym] = &[];
+        let mut strtab: &'static [u8] = &[];
+        let mut first_global = 0usize;
+        for shdr in sections {
+            if shdr.sh_type == SHT_SYMTAB {
+                let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
+                symbols = slice_at(data, shdr.sh_offset, count, "symbol table")
+                    .with_context(|| format!("{name}: bad symbol table"))?;
+                // sh_info is the index of the first global symbol; a malformed
+                // object can set it past the table, so clamp it. Every consumer
+                // slices `symbols[first_global..]`, which must stay in bounds.
+                first_global = (shdr.sh_info as usize).min(count);
+                // A defined symbol's st_shndx indexes the section (and hence
+                // per-file `placements`) table; a non-special index past the
+                // section count is malformed and would panic downstream.
+                if let Some(bad) = symbols
+                    .iter()
+                    .find(|s| s.st_shndx != SHN_UNDEF && s.st_shndx < SHN_LORESERVE && (s.st_shndx as usize) >= shnum)
+                {
+                    bail!(
+                        "{name}: symbol section index {} exceeds {} sections",
+                        bad.st_shndx,
+                        shnum
+                    );
+                }
+                strtab = section_data(data, sections, shdr.sh_link as usize, &name)?;
+                break;
+            }
+        }
+
+        // GCC slim LTO objects (default -flto) carry only intermediate
+        // representation — the __gnu_lto_slim marker means there is no
+        // machine code to link. Erroring beats silently linking an object
+        // whose every function is missing. (Fat LTO objects lack the marker
+        // and link fine via their machine-code sections.)
+        if sections
+            .iter()
+            .any(|s| c_str(shstrtab, s.sh_name).starts_with(b".gnu.lto_"))
+            && symbols.iter().any(|s| c_str(strtab, s.st_name) == b"__gnu_lto_slim")
+        {
+            bail!(
+                "{name}: GCC LTO object with no machine code (slim LTO). \
+                 bald does not run LTO; recompile with -ffat-lto-objects, or without -flto"
+            );
+        }
+
+        // Map each section to its RELA section so relocation application can
+        // find relocations in O(1) per section. Validate every relocation's
+        // symbol index up front so the downstream fast paths (which index
+        // `symbols`/`values` by `rela.sym()` without bounds checks, for speed)
+        // can never be driven out of bounds by a malformed object.
+        let mut rela_map = vec![NO_RELA; shnum];
+        let mut group_sections = Vec::new();
+        let nsyms = symbols.len() as u32;
+        for (i, shdr) in sections.iter().enumerate() {
+            if shdr.sh_type == SHT_RELA {
+                let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
+                let relas: &[Rela] = slice_at(data, shdr.sh_offset, count, "relocations")
+                    .with_context(|| format!("{name}: bad relocation section"))?;
+                if let Some(bad) = relas.iter().find(|r| r.sym() >= nsyms) {
+                    bail!(
+                        "{name}: relocation references symbol {} but the table has {}",
+                        bad.sym(),
+                        nsyms
+                    );
+                }
+                let target = shdr.sh_info as usize;
+                if target < shnum {
+                    rela_map[target] = i as u32;
+                }
+            } else if shdr.sh_type == SHT_GROUP {
+                group_sections.push(i as u32);
+            }
+        }
+
+        // Decompress SHF_COMPRESSED sections (compiled with -gz) up front so
+        // every downstream consumer — sizing, copying, relocation offsets —
+        // sees the uncompressed content the relocations were computed against.
+        let mut decompressed = rustc_hash::FxHashMap::default();
+        for (i, shdr) in sections.iter().enumerate() {
+            let is_zdebug = c_str(shstrtab, shdr.sh_name).starts_with(b".zdebug_");
+            if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
+                continue;
+            }
+            let raw = section_data(data, sections, i, &name)?;
+            let (bytes, align) = decompress_section(raw, shdr, is_zdebug)
+                .with_context(|| {
+                    format!(
+                        "{name}: cannot decompress section {}",
+                        String::from_utf8_lossy(c_str(shstrtab, shdr.sh_name))
+                    )
+                })?;
+            decompressed.insert(i as u32, (bytes, align));
+        }
+
+        Ok(ObjectFile {
+            name,
+            data,
+            sections,
+            shstrtab,
+            symbols,
+            strtab,
+            first_global,
+            rela_map,
+            group_sections,
+            decompressed,
+        })
+    }
+
+    #[inline]
+    pub fn section_name(&self, shdr: &Shdr) -> &'static [u8] {
+        c_str_static(self.shstrtab, shdr.sh_name)
+    }
+
+    #[inline]
+    pub fn sym_name(&self, sym: &Sym) -> &'static [u8] {
+        c_str_static(self.strtab, sym.st_name)
+    }
+
+    /// File contents of section `idx` (empty for SHT_NOBITS; compressed
+    /// sections yield their decompressed content).
+    pub fn section_bytes(&self, idx: usize) -> Result<&'static [u8]> {
+        if let Some(&(bytes, _)) = self.decompressed.get(&(idx as u32)) {
+            return Ok(bytes);
+        }
+        section_data(self.data, self.sections, idx, &self.name)
+    }
+
+    /// Output-relevant (size, alignment) of section `idx`: the decompressed
+    /// geometry for SHF_COMPRESSED sections, the header's otherwise.
+    pub fn section_geometry(&self, idx: usize) -> (u64, u64) {
+        match self.decompressed.get(&(idx as u32)) {
+            Some(&(bytes, align)) => (bytes.len() as u64, align.max(1)),
+            None => {
+                let shdr = &self.sections[idx];
+                (shdr.sh_size, shdr.sh_addralign.max(1))
+            }
+        }
+    }
+
+    /// Contents of a SHT_GROUP section: [flags, member section indices...].
+    pub fn group_content(&self, idx: usize) -> Result<&'static [u32]> {
+        let shdr = &self.sections[idx];
+        let count = (shdr.sh_size / 4) as usize;
+        slice_at(self.data, shdr.sh_offset, count, "section group")
+            .with_context(|| format!("{}: bad section group", self.name))
+    }
+
+    /// Relocations targeting section `idx`, if any.
+    pub fn relas_for(&self, idx: usize) -> Result<&'static [Rela]> {
+        let rela_idx = self.rela_map[idx];
+        if rela_idx == NO_RELA {
+            return Ok(&[]);
+        }
+        let shdr = &self.sections[rela_idx as usize];
+        let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
+        slice_at(self.data, shdr.sh_offset, count, "relocations")
+            .with_context(|| format!("{}: bad relocation section", self.name))
+    }
+}
+
+/// Decompress one section's raw file contents. Modern form: an Elf64_Chdr
+/// (ch_type/ch_reserved/ch_size/ch_addralign) followed by a zlib or zstd
+/// stream. Legacy .zdebug_* form: "ZLIB" + big-endian u64 size + zlib stream.
+fn decompress_section(
+    raw: &[u8],
+    shdr: &Shdr,
+    legacy_zdebug: bool,
+) -> Result<(&'static [u8], u64)> {
+    let (ch_type, size, align, stream) = if shdr.sh_flags & SHF_COMPRESSED != 0 {
+        if raw.len() < 24 {
+            bail!("truncated compression header");
+        }
+        let ch_type = u32::from_le_bytes(raw[0..4].try_into().unwrap());
+        let ch_size = u64::from_le_bytes(raw[8..16].try_into().unwrap());
+        let ch_addralign = u64::from_le_bytes(raw[16..24].try_into().unwrap());
+        (ch_type, ch_size, ch_addralign, &raw[24..])
+    } else {
+        debug_assert!(legacy_zdebug);
+        if raw.len() < 12 || &raw[0..4] != b"ZLIB" {
+            bail!("legacy .zdebug section without ZLIB header");
+        }
+        let size = u64::from_be_bytes(raw[4..12].try_into().unwrap());
+        (ELFCOMPRESS_ZLIB, size, shdr.sh_addralign, &raw[12..])
+    };
+    if size > 1 << 32 {
+        bail!("implausible decompressed size {size}");
+    }
+    let bytes = match ch_type {
+        ELFCOMPRESS_ZLIB => miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
+            stream,
+            size as usize,
+        )
+        .map_err(|e| anyhow::anyhow!("zlib: {e}"))?,
+        ELFCOMPRESS_ZSTD => {
+            use std::io::Read;
+            let mut dec = ruzstd::decoding::StreamingDecoder::new(stream)
+                .map_err(|e| anyhow::anyhow!("zstd: {e}"))?;
+            let mut out = Vec::with_capacity(size as usize);
+            dec.read_to_end(&mut out)
+                .map_err(|e| anyhow::anyhow!("zstd: {e}"))?;
+            out
+        }
+        other => bail!("unknown compression type {other}"),
+    };
+    if bytes.len() as u64 != size {
+        bail!(
+            "decompressed size {} does not match header's {size}",
+            bytes.len()
+        );
+    }
+    Ok((Vec::leak(bytes), align))
+}
+
+fn section_data(
+    data: &'static [u8],
+    sections: &'static [Shdr],
+    idx: usize,
+    name: &str,
+) -> Result<&'static [u8]> {
+    if idx >= sections.len() {
+        bail!("{name}: section index {idx} out of range");
+    }
+    let shdr = &sections[idx];
+    if shdr.sh_type == SHT_NOBITS {
+        return Ok(&[]);
+    }
+    let start = shdr.sh_offset as usize;
+    let end = start
+        .checked_add(shdr.sh_size as usize)
+        .filter(|&e| e <= data.len())
+        .with_context(|| format!("{name}: section {idx} data out of bounds"))?;
+    Ok(&data[start..end])
+}
+
+#[inline]
+fn c_str_static(strtab: &'static [u8], offset: u32) -> &'static [u8] {
+    c_str(strtab, offset)
+}
+
+/// Global-symbol facts needed by the extraction fixpoint, produced by a
+/// cheap unaligned scan without fully parsing (or realigning) the member.
+#[derive(Clone, Copy)]
+pub enum LazySym {
+    StrongUndef(&'static [u8]),
+    /// Non-common definition (weak or strong).
+    Def(&'static [u8]),
+    /// Real (non-weak, non-common) definition — upgrades commons.
+    StrongDef(&'static [u8]),
+    Common(&'static [u8]),
+}
+
+/// An input file: eagerly parsed object, an archive member that stays a
+/// cheap symbol summary until the reachability fixpoint extracts it, or a
+/// shared object contributing runtime-bound definitions.
+pub enum LoadedFile {
+    Eager(ObjectFile),
+    Lazy {
+        name: String,
+        data: &'static [u8],
+        syms: Vec<LazySym>,
+    },
+    Dso(bald_dynamic::SharedObject),
+}
+
+/// Unaligned symbol summary scan of a relocatable object. Only reads the
+/// fields the extraction fixpoint needs; full validation happens later in
+/// ObjectFile::parse for members that actually join the link.
+fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>> {
+    let rd_u16 = |off: usize| -> Result<u16> {
+        data.get(off..off + 2)
+            .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
+            .with_context(|| format!("{name}: truncated"))
+    };
+    let rd_u32 = |off: usize| -> Result<u32> {
+        data.get(off..off + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .with_context(|| format!("{name}: truncated"))
+    };
+    let rd_u64 = |off: usize| -> Result<u64> {
+        data.get(off..off + 8)
+            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+            .with_context(|| format!("{name}: truncated"))
+    };
+
+    if is_bitcode(data) {
+        bail!(
+            "{name}: LLVM bitcode (LTO) archive member. bald does not run LTO; \
+             recompile without -flto, or with -ffat-lto-objects"
+        );
+    }
+    if data.len() < 64 || data[..4] != ELF_MAGIC {
+        bail!("{name}: not an ELF object");
+    }
+    let shoff = rd_u64(0x28)? as usize;
+    let shnum = rd_u16(0x3c)? as usize;
+
+    // Find the symbol table section header (unaligned walk).
+    let mut syms = Vec::new();
+    for i in 0..shnum {
+        let sh = shoff + i * 64;
+        if rd_u32(sh + 4)? != SHT_SYMTAB {
+            continue;
+        }
+        let sym_off = rd_u64(sh + 24)? as usize;
+        let sym_count = (rd_u64(sh + 32)? / 24) as usize;
+        let first_global = rd_u32(sh + 44)? as usize;
+        // The whole symbol table must fit in the member, or a malformed
+        // sh_size would drive `reserve` (below) into a multi-terabyte
+        // allocation that aborts the process instead of erroring.
+        if sym_count
+            .checked_mul(24)
+            .and_then(|n| sym_off.checked_add(n))
+            .is_none_or(|end| end > data.len())
+        {
+            bail!("{name}: symbol table out of bounds");
+        }
+        let strtab_idx = rd_u32(sh + 40)? as usize;
+        let str_sh = shoff + strtab_idx * 64;
+        let str_off = rd_u64(str_sh + 24)? as usize;
+        let str_size = rd_u64(str_sh + 32)? as usize;
+        let strtab = str_off
+            .checked_add(str_size)
+            .and_then(|end| data.get(str_off..end))
+            .with_context(|| format!("{name}: bad strtab"))?;
+
+        syms.reserve(sym_count.saturating_sub(first_global));
+        for s in first_global..sym_count {
+            let off = sym_off + s * 24;
+            let st_name = rd_u32(off)? as usize;
+            let st_info = *data.get(off + 4).context("truncated symbol")?;
+            let st_shndx = rd_u16(off + 6)?;
+            let nm = {
+                let rest = strtab.get(st_name..).unwrap_or(b"");
+                let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+                &rest[..end]
+            };
+            let binding = st_info >> 4;
+            if st_shndx == SHN_UNDEF {
+                if binding != STB_WEAK {
+                    syms.push(LazySym::StrongUndef(nm));
+                }
+            } else if st_shndx == SHN_COMMON {
+                syms.push(LazySym::Common(nm));
+            } else if binding == STB_WEAK {
+                syms.push(LazySym::Def(nm));
+            } else {
+                syms.push(LazySym::StrongDef(nm));
+            }
+        }
+        break;
+    }
+    Ok(syms)
+}
+
+/// A pre-parse input unit produced by path expansion.
+enum RawInput {
+    Object { name: String, data: &'static [u8] },
+    /// An archive member. `force` (set under --whole-archive) pulls it into the
+    /// link unconditionally, as if it had been named directly on the command
+    /// line, rather than only when it satisfies an undefined reference.
+    Member { name: String, data: &'static [u8], force: bool },
+    Dso { path: PathBuf, data: &'static [u8], as_needed: bool },
+}
+
+/// Resolve -l names against the search path, mmap every input, expand
+/// archives into their members, and parse everything in parallel.
+pub fn load_all(
+    inputs: &[Input],
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+) -> Result<Vec<LoadedFile>> {
+    let paths: Vec<(PathBuf, bool, bool)> = inputs
+        .iter()
+        .map(|input| {
+            let p = match &input.kind {
+                InputKind::File(p) => p.clone(),
+                InputKind::Lib(name) => find_library(name, lib_dirs, static_mode)?,
+            };
+            Ok((p, input.as_needed, input.whole_archive))
+        })
+        .collect::<Result<_>>()?;
+
+    let groups: Vec<Vec<RawInput>> = paths
+        .par_iter()
+        .map(|(path, as_needed, whole_archive)| {
+            expand_path(path, lib_dirs, static_mode, *as_needed, *whole_archive, 0)
+        })
+        .collect::<Result<_>>()?;
+
+    groups
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|raw| match raw {
+            RawInput::Object { name, data } => Ok(LoadedFile::Eager(parse_object(name, data)?)),
+            RawInput::Member { name, data, force } => {
+                if force {
+                    // --whole-archive: include unconditionally, like a named
+                    // object — full parse now, always live.
+                    Ok(LoadedFile::Eager(parse_object(name, data)?))
+                } else {
+                    // Cheap unaligned summary; full parse + realignment are
+                    // deferred until (unless) the member is extracted.
+                    let syms = scan_lazy_symbols(&name, data)?;
+                    Ok(LoadedFile::Lazy { name, data, syms })
+                }
+            }
+            RawInput::Dso { path, data, as_needed } => {
+                let name = path.display().to_string();
+                Ok(LoadedFile::Dso(bald_dynamic::SharedObject::parse(
+                    name, &path, data, as_needed,
+                )?))
+            }
+        })
+        .collect()
+}
+
+/// Fully parse an object, realigning archive-member bytes when the ar
+/// format's 2-byte alignment breaks our zero-copy Pod casts.
+pub fn parse_object(name: String, data: &'static [u8]) -> Result<ObjectFile> {
+    let data = if (data.as_ptr() as usize).is_multiple_of(8) {
+        data
+    } else {
+        aligned_static_copy(data)
+    };
+    ObjectFile::parse(name.clone(), data).with_context(|| format!("failed to parse {name}"))
+}
+
+/// Materialize the live subset chosen by the extraction fixpoint: eager
+/// files pass through, extracted lazy members get their full parse (in
+/// parallel), unextracted members are dropped, and shared objects split off
+/// into their own list (they contribute symbols, not contents).
+pub fn materialize(
+    loaded: Vec<LoadedFile>,
+    live: &[bool],
+) -> Result<(Vec<ObjectFile>, Vec<bald_dynamic::SharedObject>)> {
+    let mut dsos = Vec::new();
+    let mut objs = Vec::new();
+    for (f, &keep) in loaded.into_iter().zip(live) {
+        if !keep {
+            continue;
+        }
+        match f {
+            LoadedFile::Dso(dso) => dsos.push(dso),
+            other => objs.push(other),
+        }
+    }
+    let objects: Vec<ObjectFile> = objs
+        .into_par_iter()
+        .map(|f| match f {
+            LoadedFile::Eager(obj) => Ok(obj),
+            LoadedFile::Lazy { name, data, .. } => parse_object(name, data),
+            LoadedFile::Dso(_) => unreachable!(),
+        })
+        .collect::<Result<_>>()?;
+    Ok((objects, dsos))
+}
+
+fn expand_path(
+    path: &Path,
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+    as_needed: bool,
+    whole_archive: bool,
+    depth: u32,
+) -> Result<Vec<RawInput>> {
+    if depth > 8 {
+        bail!("{}: linker scripts nested too deeply", path.display());
+    }
+    let data = mmap_input(path)?;
+    match detect_kind(data) {
+        Kind::Object => Ok(vec![RawInput::Object {
+            name: path.display().to_string(),
+            data,
+        }]),
+        Kind::Archive | Kind::ThinArchive => {
+            let thin = detect_kind(data) == Kind::ThinArchive;
+            Ok(archive::parse_archive(path, data, thin)?
+                .into_iter()
+                .map(|m| RawInput::Member {
+                    name: m.name,
+                    data: m.data,
+                    force: whole_archive,
+                })
+                .collect())
+        }
+        Kind::SharedObject => {
+            if static_mode {
+                bail!(
+                    "{}: cannot link a shared object with -static",
+                    path.display()
+                );
+            }
+            Ok(vec![RawInput::Dso {
+                path: path.to_path_buf(),
+                data,
+                as_needed,
+            }])
+        }
+        Kind::Bitcode => bail!(
+            "{}: LLVM bitcode (LTO) object. bald does not run LTO; \
+             recompile without -flto, or with -ffat-lto-objects",
+            path.display()
+        ),
+        Kind::Unknown => {
+            // glibc ships tiny ld scripts as .a stubs, e.g.
+            // libm.a = "GROUP(libm-2.39.a libmvec.a)". Support the
+            // GROUP/INPUT file-list subset; anything else is an error.
+            let Some(entries) = parse_script_file_list(data) else {
+                bail!(
+                    "{}: unrecognized file type (full linker scripts are not supported)",
+                    path.display()
+                );
+            };
+            let parent = path.parent().unwrap_or_else(|| Path::new("."));
+            let mut out = Vec::new();
+            for entry in entries {
+                let p = if let Some(lib) = entry.strip_prefix("-l") {
+                    find_library(lib, lib_dirs, static_mode)?
+                } else {
+                    let direct = PathBuf::from(&entry);
+                    if direct.is_absolute() && direct.exists() {
+                        direct
+                    } else {
+                        // Bare names resolve against the script's directory,
+                        // then the library search path (GNU ld semantics).
+                        let rel = parent.join(&entry);
+                        if rel.exists() {
+                            rel
+                        } else if let Some(found) =
+                            lib_dirs.iter().map(|d| d.join(&entry)).find(|p| p.exists())
+                        {
+                            found
+                        } else {
+                            direct
+                        }
+                    }
+                };
+                out.extend(expand_path(&p, lib_dirs, static_mode, as_needed, whole_archive, depth + 1)?);
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// Parse the GROUP/INPUT subset of GNU ld scripts, returning the referenced
+/// file names. Returns None if the content doesn't look like such a script.
+fn parse_script_file_list(data: &[u8]) -> Option<Vec<String>> {
+    if data.len() > 4096 || !data.is_ascii() {
+        return None;
+    }
+    // Strip /* ... */ comments, then tokenize on whitespace and parens.
+    let text = String::from_utf8_lossy(data);
+    let mut stripped = String::with_capacity(text.len());
+    let mut rest = text.as_ref();
+    while let Some(start) = rest.find("/*") {
+        stripped.push_str(&rest[..start]);
+        rest = rest[start..].split_once("*/").map(|(_, r)| r).unwrap_or("");
+    }
+    stripped.push_str(rest);
+
+    let tokens: Vec<&str> = stripped
+        .split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == ',')
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    let mut files = Vec::new();
+    let mut in_list = false;
+    let mut seen_directive = false;
+    for tok in tokens {
+        match tok {
+            "GROUP" | "INPUT" => {
+                in_list = true;
+                seen_directive = true;
+            }
+            "AS_NEEDED" => {} // static link: treat contents as normal inputs
+            "OUTPUT_FORMAT" | "TARGET" => in_list = false,
+            t if t.starts_with("elf") || t.starts_with('"') => {} // format names
+            t if in_list => files.push(t.to_string()),
+            _ => return None, // unknown directive: not our subset
+        }
+    }
+    seen_directive.then_some(files)
+}
+
+#[derive(PartialEq)]
+enum Kind {
+    Object,
+    Archive,
+    ThinArchive,
+    SharedObject,
+    Bitcode,
+    Unknown,
+}
+
+/// LLVM bitcode: raw magic "BC\xc0\xde" or the 0x0B17C0DE wrapper header.
+pub fn is_bitcode(data: &[u8]) -> bool {
+    data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
+}
+
+fn detect_kind(data: &[u8]) -> Kind {
+    if data.starts_with(ARCHIVE_MAGIC) {
+        return Kind::Archive;
+    }
+    if data.starts_with(THIN_MAGIC) {
+        return Kind::ThinArchive;
+    }
+    if is_bitcode(data) {
+        return Kind::Bitcode;
+    }
+    if data.len() >= 18 && data[..4] == ELF_MAGIC {
+        let e_type = u16::from_le_bytes([data[16], data[17]]);
+        return match e_type {
+            ET_REL => Kind::Object,
+            3 => Kind::SharedObject, // ET_DYN
+            _ => Kind::Unknown,
+        };
+    }
+    Kind::Unknown
+}
+
+fn find_library(name: &str, dirs: &[PathBuf], static_mode: bool) -> Result<PathBuf> {
+    // "-l:exact_filename" searches for the literal name.
+    if let Some(exact) = name.strip_prefix(':') {
+        for dir in dirs {
+            let path = dir.join(exact);
+            if path.exists() {
+                return Ok(path);
+            }
+        }
+        bail!("cannot find -l{name}");
+    }
+    // GNU search order per directory: lib<name>.so then lib<name>.a
+    // (reversed under -static, which forbids .so entirely).
+    for dir in dirs {
+        if !static_mode {
+            let so = dir.join(format!("lib{name}.so"));
+            if so.exists() {
+                return Ok(so);
+            }
+        }
+        let a = dir.join(format!("lib{name}.a"));
+        if a.exists() {
+            return Ok(a);
+        }
+    }
+    bail!(
+        "cannot find -l{name} (searched {} director{})",
+        dirs.len(),
+        if dirs.len() == 1 { "y" } else { "ies" }
+    );
+}

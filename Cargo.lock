@@ -22,7 +22,10 @@ dependencies = [
  "bald-args",
  "bald-dynamic",
  "bald-elf",
+ "bald-gc",
+ "bald-input",
  "bald-macho",
+ "bald-resolve",
  "bald-sha256",
  "bald-version-script",
  "bytemuck",
@@ -61,10 +64,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-gc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-resolve",
+]
+
+[[package]]
+name = "bald-input"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bytemuck",
+ "memmap2",
+ "miniz_oxide",
+ "rayon",
+ "rustc-hash",
+ "ruzstd",
+]
+
+[[package]]
 name = "bald-macho"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "bald-resolve"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "rustc-hash",
 ]
 
 [[package]]
