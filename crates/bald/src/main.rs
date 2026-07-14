@@ -6,6 +6,7 @@ use bald_macho_input as macho_input;
 use bald_macho_link as macho_layout;
 use bald_output as output;
 use bald_resolve as resolve;
+mod lto;
 mod subprocess;
 
 use anyhow::Result;
@@ -48,9 +49,12 @@ fn link(args: &args::Args) -> Result<()> {
 
     let mut timer = Timer::new(args.stats);
 
-    // Phase 1: mmap and parse all inputs in parallel (zero-copy). Archives
-    // expand into lazy members, all parsed up front.
-    let loaded = input::load_all(&args.inputs, &args.lib_dirs, args.static_mode)?;
+    // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
+    // plugin is available (splicing the plugin's machine-code objects back
+    // into the input list); then parse everything in parallel.
+    let raw = input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?;
+    let (raw, mut lto) = lto::run(raw, args)?;
+    let loaded = input::materialize_raw(raw)?;
     timer.phase("parse");
 
     // Phase 2: archive member extraction (reachability fixpoint over cheap
@@ -143,6 +147,11 @@ fn link(args: &args::Args) -> Result<()> {
     // Phase 4: parallel copy + relocate into the output mmap.
     output::write(&args.output, &files, &resolution, &layout, args.strip_all, &args.dynamic_linker)?;
     timer.phase("write");
+
+    // Let the plugin delete its temporary object files now the output exists.
+    if let Some(p) = &mut lto {
+        p.cleanup();
+    }
 
     Ok(())
 }

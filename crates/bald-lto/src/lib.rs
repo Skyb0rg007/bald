@@ -1,0 +1,571 @@
+//! Host side of the GNU linker-plugin API (ld-plugin.h): dlopen the
+//! compiler's LTO plugin, offer it the transfer vector, feed it the IR
+//! objects to claim, answer its symbol-resolution queries, and collect the
+//! machine-code objects it produces.
+//!
+//! The ABI is the stable C interface both GCC's liblto_plugin and LLVM's
+//! LLVMgold implement. Callbacks arrive on the linker thread while we are
+//! inside a plugin call, so a global mutex-guarded state block is safe.
+
+use anyhow::{bail, Result};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+// --- plugin-api.h constants -------------------------------------------------
+
+const LDPS_OK: c_int = 0;
+const LDPS_ERR: c_int = 3;
+
+// Tag values from plugin-api.h — order is load-bearing (the plugin indexes
+// the linker's callbacks by these).
+const LDPT_NULL: c_int = 0;
+const LDPT_API_VERSION: c_int = 1;
+const LDPT_LINKER_OUTPUT: c_int = 3;
+const LDPT_OPTION: c_int = 4;
+const LDPT_REGISTER_CLAIM_FILE_HOOK: c_int = 5;
+const LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK: c_int = 6;
+const LDPT_REGISTER_CLEANUP_HOOK: c_int = 7;
+const LDPT_ADD_SYMBOLS: c_int = 8;
+const LDPT_GET_SYMBOLS: c_int = 9;
+const LDPT_ADD_INPUT_FILE: c_int = 10;
+const LDPT_MESSAGE: c_int = 11;
+const LDPT_ADD_INPUT_LIBRARY: c_int = 14;
+const LDPT_OUTPUT_NAME: c_int = 15;
+const LDPT_SET_EXTRA_LIBRARY_PATH: c_int = 16;
+const LDPT_GNU_LD_VERSION: c_int = 17;
+const LDPT_GET_VIEW: c_int = 18;
+const LDPT_GET_SYMBOLS_V2: c_int = 28;
+
+// Symbol kinds (ld_plugin_symbol.def).
+pub const LDPK_DEF: u8 = 0;
+pub const LDPK_WEAKDEF: u8 = 1;
+pub const LDPK_COMMON: u8 = 2;
+pub const LDPK_UNDEF: u8 = 3;
+pub const LDPK_WEAKUNDEF: u8 = 4;
+
+// Resolutions (ld_plugin_symbol.resolution).
+pub const LDPR_UNDEF: c_int = 1;
+pub const LDPR_PREVAILING_DEF: c_int = 2;
+pub const LDPR_PREEMPTED_REG: c_int = 4;
+pub const LDPR_PREEMPTED_IR: c_int = 5;
+pub const LDPR_RESOLVED_IR: c_int = 6;
+pub const LDPR_RESOLVED_EXEC: c_int = 7;
+pub const LDPR_RESOLVED_DYN: c_int = 8;
+
+/// ld_plugin_output_file_type.
+pub const LDPO_REL: c_int = 0;
+pub const LDPO_EXEC: c_int = 1;
+pub const LDPO_DYN: c_int = 2;
+pub const LDPO_PIE: c_int = 3;
+
+// --- ABI structs -------------------------------------------------------------
+
+#[repr(C)]
+struct LdPluginInputFile {
+    name: *const c_char,
+    fd: c_int,
+    offset: i64,
+    filesize: i64,
+    handle: *mut c_void,
+}
+
+#[repr(C)]
+struct LdPluginSymbol {
+    name: *mut c_char,
+    version: *mut c_char,
+    // Little-endian layout of the old `int def` field.
+    def: u8,
+    symbol_type: u8,
+    section_kind: u8,
+    unused: u8,
+    visibility: c_int,
+    size: u64,
+    comdat_key: *mut c_char,
+    resolution: c_int,
+}
+
+#[repr(C)]
+struct LdPluginTv {
+    tag: c_int,
+    // The union is pointer-sized; c_int values live in the low bytes.
+    value: usize,
+}
+
+// --- linker-side state -------------------------------------------------------
+
+/// One symbol reported by the plugin for a claimed file.
+#[derive(Clone)]
+pub struct PluginSym {
+    pub name: Vec<u8>,
+    pub kind: u8,
+    pub visibility: u8, // STV_* (already mapped from LDPV_*)
+    pub size: u64,
+    pub has_comdat: bool,
+}
+
+#[derive(Default)]
+struct State {
+    /// Per claimed handle: the symbols the plugin reported.
+    syms: Vec<Vec<PluginSym>>,
+    /// Per claimed handle: file contents for get_view.
+    views: Vec<&'static [u8]>,
+    /// Filled by the host before all_symbols_read: LDPR_* per (handle, sym).
+    resolutions: Vec<Vec<c_int>>,
+    added_files: Vec<PathBuf>,
+    added_libs: Vec<String>,
+    extra_lib_paths: Vec<PathBuf>,
+    /// Set while claim_file runs: the handle add_symbols may target.
+    claiming: Option<usize>,
+    claimed_current: bool,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+fn ldpv_to_stv(v: c_int) -> u8 {
+    match v {
+        1 => 3, // LDPV_PROTECTED -> STV_PROTECTED
+        2 => 1, // LDPV_INTERNAL  -> STV_INTERNAL
+        3 => 2, // LDPV_HIDDEN    -> STV_HIDDEN
+        _ => 0, // LDPV_DEFAULT   -> STV_DEFAULT
+    }
+}
+
+// --- callbacks the plugin invokes ---------------------------------------------
+
+unsafe extern "C" fn cb_register_claim_file(handler: *mut c_void) -> c_int {
+    HOOKS.lock().unwrap().claim_file = handler as usize;
+    LDPS_OK
+}
+unsafe extern "C" fn cb_register_all_symbols_read(handler: *mut c_void) -> c_int {
+    HOOKS.lock().unwrap().all_symbols_read = handler as usize;
+    LDPS_OK
+}
+unsafe extern "C" fn cb_register_cleanup(handler: *mut c_void) -> c_int {
+    HOOKS.lock().unwrap().cleanup = handler as usize;
+    LDPS_OK
+}
+
+unsafe extern "C" fn cb_add_symbols(
+    handle: *mut c_void,
+    nsyms: c_int,
+    syms: *const LdPluginSymbol,
+) -> c_int {
+    let idx = handle as usize;
+    let mut guard = STATE.lock().unwrap();
+    let Some(state) = guard.as_mut() else {
+        return LDPS_ERR;
+    };
+    if state.claiming != Some(idx) || nsyms < 0 {
+        return LDPS_ERR;
+    }
+    let mut out = Vec::with_capacity(nsyms as usize);
+    for i in 0..nsyms as usize {
+        let s = unsafe { &*syms.add(i) };
+        let name = if s.name.is_null() {
+            Vec::new()
+        } else {
+            unsafe { CStr::from_ptr(s.name) }.to_bytes().to_vec()
+        };
+        out.push(PluginSym {
+            name,
+            kind: s.def,
+            visibility: ldpv_to_stv(s.visibility),
+            size: s.size,
+            has_comdat: !s.comdat_key.is_null(),
+        });
+    }
+    state.syms[idx] = out;
+    state.claimed_current = true;
+    LDPS_OK
+}
+
+unsafe extern "C" fn cb_get_symbols(
+    handle: *mut c_void,
+    nsyms: c_int,
+    syms: *mut LdPluginSymbol,
+) -> c_int {
+    let idx = handle as usize;
+    let guard = STATE.lock().unwrap();
+    let Some(state) = guard.as_ref() else {
+        return LDPS_ERR;
+    };
+    let Some(res) = state.resolutions.get(idx) else {
+        return LDPS_ERR;
+    };
+    for i in 0..(nsyms as usize).min(res.len()) {
+        unsafe { (*syms.add(i)).resolution = res[i] };
+    }
+    LDPS_OK
+}
+
+unsafe extern "C" fn cb_add_input_file(name: *const c_char) -> c_int {
+    let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
+        return LDPS_ERR;
+    };
+    let mut guard = STATE.lock().unwrap();
+    if let Some(state) = guard.as_mut() {
+        state.added_files.push(PathBuf::from(s));
+        LDPS_OK
+    } else {
+        LDPS_ERR
+    }
+}
+
+unsafe extern "C" fn cb_add_input_library(name: *const c_char) -> c_int {
+    let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
+        return LDPS_ERR;
+    };
+    let mut guard = STATE.lock().unwrap();
+    if let Some(state) = guard.as_mut() {
+        state.added_libs.push(s.to_string());
+        LDPS_OK
+    } else {
+        LDPS_ERR
+    }
+}
+
+unsafe extern "C" fn cb_set_extra_library_path(path: *const c_char) -> c_int {
+    let Ok(s) = unsafe { CStr::from_ptr(path) }.to_str() else {
+        return LDPS_ERR;
+    };
+    let mut guard = STATE.lock().unwrap();
+    if let Some(state) = guard.as_mut() {
+        state.extra_lib_paths.push(PathBuf::from(s));
+        LDPS_OK
+    } else {
+        LDPS_ERR
+    }
+}
+
+unsafe extern "C" fn cb_get_view(handle: *mut c_void, viewp: *mut *const c_void) -> c_int {
+    let idx = handle as usize;
+    let guard = STATE.lock().unwrap();
+    let Some(state) = guard.as_ref() else {
+        return LDPS_ERR;
+    };
+    match state.views.get(idx) {
+        Some(v) => {
+            unsafe { *viewp = v.as_ptr() as *const c_void };
+            LDPS_OK
+        }
+        None => LDPS_ERR,
+    }
+}
+
+/// The message callback is variadic in C; we accept only the fixed
+/// arguments and print the raw format string — good enough for the
+/// diagnostics the LTO plugins emit, without unstable c_variadic.
+unsafe extern "C" fn cb_message(_level: c_int, fmt: *const c_char) -> c_int {
+    if !fmt.is_null() {
+        eprintln!(
+            "bald: lto plugin: {}",
+            unsafe { CStr::from_ptr(fmt) }.to_string_lossy()
+        );
+    }
+    LDPS_OK
+}
+
+#[derive(Default)]
+struct Hooks {
+    claim_file: usize,
+    all_symbols_read: usize,
+    cleanup: usize,
+}
+static HOOKS: Mutex<Hooks> = Mutex::new(Hooks {
+    claim_file: 0,
+    all_symbols_read: 0,
+    cleanup: 0,
+});
+
+// --- host API ------------------------------------------------------------------
+
+pub struct LtoPlugin {
+    _dl: *mut c_void,
+    /// CStrings the transfer vector points into; kept alive for the plugin.
+    _strings: Vec<CString>,
+    /// memfds backing claimed files (fds stay open for the plugin's use).
+    _fds: Vec<OwnedFd>,
+}
+
+impl LtoPlugin {
+    /// dlopen the plugin and run its onload with the transfer vector.
+    pub fn load(
+        path: &str,
+        options: &[String],
+        output_name: &str,
+        output_type: c_int,
+    ) -> Result<LtoPlugin> {
+        {
+            let mut guard = STATE.lock().unwrap();
+            if guard.is_some() {
+                bail!("only one LTO plugin instance is supported");
+            }
+            *guard = Some(State::default());
+        }
+        let cpath = CString::new(path)?;
+        let dl = unsafe { libc::dlopen(cpath.as_ptr(), libc::RTLD_NOW) };
+        if dl.is_null() {
+            bail!("cannot dlopen LTO plugin {path}");
+        }
+        let onload_name = CString::new("onload")?;
+        let onload = unsafe { libc::dlsym(dl, onload_name.as_ptr()) };
+        if onload.is_null() {
+            bail!("{path}: no onload entry point");
+        }
+
+        let mut strings: Vec<CString> = Vec::new();
+        let mut tv: Vec<LdPluginTv> = Vec::new();
+        let push_val = |tv: &mut Vec<LdPluginTv>, tag, v: c_int| {
+            tv.push(LdPluginTv { tag, value: v as usize });
+        };
+        let push_str = |tv: &mut Vec<LdPluginTv>, strings: &mut Vec<CString>, tag, s: &str| {
+            let c = CString::new(s).unwrap();
+            tv.push(LdPluginTv { tag, value: c.as_ptr() as usize });
+            strings.push(c);
+        };
+        let push_fn = |tv: &mut Vec<LdPluginTv>, tag, f: usize| {
+            tv.push(LdPluginTv { tag, value: f });
+        };
+
+        push_val(&mut tv, LDPT_API_VERSION, 1);
+        push_val(&mut tv, LDPT_GNU_LD_VERSION, 23900);
+        push_val(&mut tv, LDPT_LINKER_OUTPUT, output_type);
+        push_str(&mut tv, &mut strings, LDPT_OUTPUT_NAME, output_name);
+        for opt in options {
+            push_str(&mut tv, &mut strings, LDPT_OPTION, opt);
+        }
+        push_fn(&mut tv, LDPT_REGISTER_CLAIM_FILE_HOOK, cb_register_claim_file as *const () as usize);
+        push_fn(&mut tv, LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK, cb_register_all_symbols_read as *const () as usize);
+        push_fn(&mut tv, LDPT_REGISTER_CLEANUP_HOOK, cb_register_cleanup as *const () as usize);
+        push_fn(&mut tv, LDPT_ADD_SYMBOLS, cb_add_symbols as *const () as usize);
+        push_fn(&mut tv, LDPT_GET_SYMBOLS, cb_get_symbols as *const () as usize);
+        push_fn(&mut tv, LDPT_GET_SYMBOLS_V2, cb_get_symbols as *const () as usize);
+        push_fn(&mut tv, LDPT_ADD_INPUT_FILE, cb_add_input_file as *const () as usize);
+        push_fn(&mut tv, LDPT_ADD_INPUT_LIBRARY, cb_add_input_library as *const () as usize);
+        push_fn(&mut tv, LDPT_SET_EXTRA_LIBRARY_PATH, cb_set_extra_library_path as *const () as usize);
+        push_fn(&mut tv, LDPT_GET_VIEW, cb_get_view as *const () as usize);
+        push_fn(&mut tv, LDPT_MESSAGE, cb_message as *const () as usize);
+        tv.push(LdPluginTv { tag: LDPT_NULL, value: 0 });
+
+        let onload: unsafe extern "C" fn(*const LdPluginTv) -> c_int =
+            unsafe { std::mem::transmute(onload) };
+        let rc = unsafe { onload(tv.as_ptr()) };
+        if rc != LDPS_OK {
+            bail!("{path}: onload failed ({rc})");
+        }
+        if HOOKS.lock().unwrap().claim_file == 0 {
+            bail!("{path}: plugin registered no claim-file hook");
+        }
+        Ok(LtoPlugin {
+            _dl: dl,
+            _strings: strings,
+            _fds: Vec::new(),
+        })
+    }
+
+    /// Offer one file to the plugin. Returns the claim handle if claimed.
+    pub fn claim(&mut self, name: &str, data: &'static [u8]) -> Result<Option<usize>> {
+        let idx;
+        {
+            let mut guard = STATE.lock().unwrap();
+            let state = guard.as_mut().unwrap();
+            idx = state.syms.len();
+            state.syms.push(Vec::new());
+            state.views.push(data);
+            state.claiming = Some(idx);
+            state.claimed_current = false;
+        }
+        // A memfd gives the plugin a real fd + offset 0 view of the bytes
+        // (archive members have no standalone file to open).
+        let cname = CString::new("bald-lto-input")?;
+        let raw = unsafe { libc::memfd_create(cname.as_ptr(), 0) };
+        if raw < 0 {
+            bail!("memfd_create failed");
+        }
+        let fd: OwnedFd = unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) };
+        let mut written = 0usize;
+        while written < data.len() {
+            let n = unsafe {
+                libc::write(
+                    fd.as_raw_fd(),
+                    data[written..].as_ptr() as *const c_void,
+                    data.len() - written,
+                )
+            };
+            if n <= 0 {
+                bail!("writing LTO input to memfd failed");
+            }
+            written += n as usize;
+        }
+        unsafe { libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET) };
+
+        let cfile_name = CString::new(name)?;
+        let file = LdPluginInputFile {
+            name: cfile_name.as_ptr(),
+            fd: fd.as_raw_fd(),
+            offset: 0,
+            filesize: data.len() as i64,
+            handle: idx as *mut c_void,
+        };
+        let hook = HOOKS.lock().unwrap().claim_file;
+        let claim: unsafe extern "C" fn(*const LdPluginInputFile, *mut c_int) -> c_int =
+            unsafe { std::mem::transmute(hook) };
+        let mut claimed: c_int = 0;
+        let rc = unsafe { claim(&file, &mut claimed) };
+        if rc != LDPS_OK {
+            bail!("{name}: LTO plugin claim_file failed ({rc})");
+        }
+        self._fds.push(fd); // plugin may re-read it during compilation
+        let mut guard = STATE.lock().unwrap();
+        let state = guard.as_mut().unwrap();
+        state.claiming = None;
+        Ok((claimed != 0 && state.claimed_current).then_some(idx))
+    }
+
+    pub fn symbols(&self, handle: usize) -> Vec<PluginSym> {
+        STATE.lock().unwrap().as_ref().unwrap().syms[handle].clone()
+    }
+
+    /// Provide per-symbol resolutions and run the compilation. Returns the
+    /// generated object files and any pass-through libraries.
+    pub fn finish(
+        &mut self,
+        resolutions: Vec<(usize, Vec<c_int>)>,
+    ) -> Result<(Vec<PathBuf>, Vec<String>, Vec<PathBuf>)> {
+        {
+            let mut guard = STATE.lock().unwrap();
+            let state = guard.as_mut().unwrap();
+            // Index by handle: every offered file consumed a handle, but only
+            // claimed ones carry resolutions.
+            let mut by_handle = vec![Vec::new(); state.syms.len()];
+            for (h, res) in resolutions {
+                by_handle[h] = res;
+            }
+            state.resolutions = by_handle;
+        }
+        let hook = HOOKS.lock().unwrap().all_symbols_read;
+        if hook == 0 {
+            bail!("LTO plugin registered no all-symbols-read hook");
+        }
+        let all_read: unsafe extern "C" fn() -> c_int = unsafe { std::mem::transmute(hook) };
+        let rc = unsafe { all_read() };
+        if rc != LDPS_OK {
+            bail!("LTO plugin compilation failed ({rc})");
+        }
+        let guard = STATE.lock().unwrap();
+        let state = guard.as_ref().unwrap();
+        if state.added_files.is_empty() {
+            bail!("LTO plugin produced no object files");
+        }
+        Ok((
+            state.added_files.clone(),
+            state.added_libs.clone(),
+            state.extra_lib_paths.clone(),
+        ))
+    }
+
+    /// Let the plugin delete its temporary files. Call after the output is
+    /// fully written.
+    pub fn cleanup(&mut self) {
+        let hook = HOOKS.lock().unwrap().cleanup;
+        if hook != 0 {
+            let f: unsafe extern "C" fn() -> c_int = unsafe { std::mem::transmute(hook) };
+            unsafe { f() };
+        }
+        *STATE.lock().unwrap() = None;
+        *HOOKS.lock().unwrap() = Hooks::default();
+    }
+}
+
+// --- synthetic resolution objects ---------------------------------------------
+
+/// Build a minimal in-memory ELF object whose symbol table mirrors what the
+/// plugin reported for one claimed file, so the ordinary resolver can rank
+/// IR definitions against regular objects and DSOs. COMDAT-keyed
+/// definitions become weak: first-wins approximates prevailing-copy
+/// selection without duplicate-symbol errors.
+pub fn synthetic_object(syms: &[PluginSym]) -> Vec<u8> {
+    use bald_elf::*;
+    let mut strtab: Vec<u8> = vec![0];
+    let mut symtab: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
+    for s in syms {
+        let name_off = strtab.len() as u32;
+        strtab.extend_from_slice(&s.name);
+        strtab.push(0);
+        let weak = s.kind == LDPK_WEAKDEF || s.kind == LDPK_WEAKUNDEF || s.has_comdat;
+        let bind = if weak { STB_WEAK } else { STB_GLOBAL };
+        let (shndx, value, size) = match s.kind {
+            LDPK_DEF | LDPK_WEAKDEF => (1u16, 0u64, s.size),
+            LDPK_COMMON => (SHN_COMMON, 8, s.size.max(1)),
+            _ => (SHN_UNDEF, 0, 0),
+        };
+        symtab.push(Sym {
+            st_name: name_off,
+            st_info: (bind << 4) | STT_NOTYPE,
+            st_other: s.visibility,
+            st_shndx: shndx,
+            st_value: value,
+            st_size: size,
+        });
+    }
+
+    let shstrtab: &[u8] = b"\0.text\0.symtab\0.strtab\0.shstrtab\0";
+    let ehdr_size = 64usize;
+    let shnum = 5usize;
+    let shoff = ehdr_size;
+    let sym_off = shoff + shnum * 64;
+    let sym_bytes: &[u8] = bytemuck::cast_slice(&symtab);
+    let str_off = sym_off + sym_bytes.len();
+    let shstr_off = str_off + strtab.len();
+    let total = shstr_off + shstrtab.len();
+
+    let mut out = vec![0u8; total];
+    let mut ident = [0u8; 16];
+    ident[..4].copy_from_slice(&ELF_MAGIC);
+    ident[4] = ELFCLASS64;
+    ident[5] = ELFDATA2LSB;
+    ident[6] = EV_CURRENT;
+    let ehdr = Ehdr {
+        e_ident: ident,
+        e_type: ET_REL,
+        e_machine: EM_X86_64,
+        e_version: 1,
+        e_entry: 0,
+        e_phoff: 0,
+        e_shoff: shoff as u64,
+        e_flags: 0,
+        e_ehsize: 64,
+        e_phentsize: 0,
+        e_phnum: 0,
+        e_shentsize: 64,
+        e_shnum: shnum as u16,
+        e_shstrndx: 4,
+    };
+    out[..64].copy_from_slice(bytemuck::bytes_of(&ehdr));
+    let shdr = |name, ty, flags, off: usize, size: usize, link, info, entsize| Shdr {
+        sh_name: name,
+        sh_type: ty,
+        sh_flags: flags,
+        sh_addr: 0,
+        sh_offset: off as u64,
+        sh_size: size as u64,
+        sh_link: link,
+        sh_info: info,
+        sh_addralign: 1,
+        sh_entsize: entsize,
+    };
+    let shdrs = [
+        bytemuck::Zeroable::zeroed(),
+        shdr(1, SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 0, 0, 0, 0, 0),
+        shdr(7, SHT_SYMTAB, 0, sym_off, sym_bytes.len(), 3, 1, 24),
+        shdr(15, SHT_STRTAB, 0, str_off, strtab.len(), 0, 0, 0),
+        shdr(23, SHT_STRTAB, 0, shstr_off, shstrtab.len(), 0, 0, 0),
+    ];
+    out[shoff..shoff + 5 * 64].copy_from_slice(bytemuck::cast_slice(&shdrs));
+    out[sym_off..sym_off + sym_bytes.len()].copy_from_slice(sym_bytes);
+    out[str_off..str_off + strtab.len()].copy_from_slice(&strtab);
+    out[shstr_off..shstr_off + shstrtab.len()].copy_from_slice(shstrtab);
+    out
+}

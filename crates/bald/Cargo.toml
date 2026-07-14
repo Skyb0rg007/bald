@@ -19,6 +19,7 @@ bald-reloc = { path = "../bald-reloc" }
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-output = { path = "../bald-output" }
 bald-output-rel = { path = "../bald-output-rel" }
+bald-lto = { path = "../bald-lto" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-link = { path = "../bald-macho-link" }

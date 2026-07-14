@@ -407,7 +407,7 @@ pub enum LoadedFile {
 /// Unaligned symbol summary scan of a relocatable object. Only reads the
 /// fields the extraction fixpoint needs; full validation happens later in
 /// ObjectFile::parse for members that actually join the link.
-fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>> {
+pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>> {
     let rd_u16 = |off: usize| -> Result<u16> {
         data.get(off..off + 2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
@@ -495,7 +495,7 @@ fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>> {
 }
 
 /// A pre-parse input unit produced by path expansion.
-enum RawInput {
+pub enum RawInput {
     Object { name: String, data: &'static [u8] },
     /// An archive member. `force` (set under --whole-archive) pulls it into the
     /// link unconditionally, as if it had been named directly on the command
@@ -504,13 +504,73 @@ enum RawInput {
     Dso { path: PathBuf, data: &'static [u8], as_needed: bool },
 }
 
-/// Resolve -l names against the search path, mmap every input, expand
-/// archives into their members, and parse everything in parallel.
-pub fn load_all(
+impl RawInput {
+    /// Object-like units (candidates for LTO claiming) expose their bytes.
+    pub fn object_bytes(&self) -> Option<(&str, &'static [u8])> {
+        match self {
+            RawInput::Object { name, data } | RawInput::Member { name, data, .. } => {
+                Some((name, data))
+            }
+            RawInput::Dso { .. } => None,
+        }
+    }
+}
+
+/// Is this input LLVM/GCC LTO intermediate representation the plugin should
+/// claim? Raw bitcode, or an ELF object carrying `.gnu.lto_*` sections
+/// (slim or fat — the plugin prefers IR over any bundled machine code).
+pub fn is_lto_bytes(data: &[u8]) -> bool {
+    if is_bitcode(data) {
+        return true;
+    }
+    if data.len() < 64 || data[..4] != ELF_MAGIC {
+        return false;
+    }
+    // Unaligned walk to the section-header string table, then scan names.
+    // Every read is bounds-checked: this runs on unvalidated input before
+    // the real parse and must never panic on a malformed object.
+    let rd_u16 = |o: usize| data.get(o..o + 2).map(|b| u16::from_le_bytes(b.try_into().unwrap()));
+    let rd_u32 = |o: usize| data.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let rd_u64 = |o: usize| data.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+    let (Some(shoff), Some(shnum), Some(shstrndx)) =
+        (rd_u64(0x28).map(|v| v as usize), rd_u16(0x3c).map(|v| v as usize), rd_u16(0x3e).map(|v| v as usize))
+    else {
+        return false;
+    };
+    if shoff == 0 || shnum == 0 || shstrndx >= shnum {
+        return false;
+    }
+    if shnum.checked_mul(64).and_then(|n| shoff.checked_add(n)).is_none_or(|end| end > data.len()) {
+        return false;
+    }
+    let str_sh = shoff + shstrndx * 64;
+    let (Some(str_off), Some(str_size)) =
+        (rd_u64(str_sh + 24).map(|v| v as usize), rd_u64(str_sh + 32).map(|v| v as usize))
+    else {
+        return false;
+    };
+    let Some(shstr) = str_off.checked_add(str_size).and_then(|end| data.get(str_off..end)) else {
+        return false;
+    };
+    for i in 0..shnum {
+        let Some(name_off) = rd_u32(shoff + i * 64).map(|v| v as usize) else {
+            return false;
+        };
+        if shstr.get(name_off..).is_some_and(|s| s.starts_with(b".gnu.lto_")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Expand `-l` names and archives into a flat list of raw input units,
+/// preserving command-line order. Splitting this from the parse lets the
+/// driver interpose an LTO claim pass between expansion and parsing.
+pub fn expand_inputs(
     inputs: &[Input],
     lib_dirs: &[PathBuf],
     static_mode: bool,
-) -> Result<Vec<LoadedFile>> {
+) -> Result<Vec<RawInput>> {
     let paths: Vec<(PathBuf, bool, bool)> = inputs
         .iter()
         .map(|input| {
@@ -528,22 +588,18 @@ pub fn load_all(
             expand_path(path, lib_dirs, static_mode, *as_needed, *whole_archive, 0)
         })
         .collect::<Result<_>>()?;
+    Ok(groups.into_iter().flatten().collect())
+}
 
-    groups
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .into_par_iter()
+/// Parse expanded raw units into loaded files (parallel).
+pub fn materialize_raw(raw: Vec<RawInput>) -> Result<Vec<LoadedFile>> {
+    raw.into_par_iter()
         .map(|raw| match raw {
             RawInput::Object { name, data } => Ok(LoadedFile::Eager(parse_object(name, data)?)),
             RawInput::Member { name, data, force } => {
                 if force {
-                    // --whole-archive: include unconditionally, like a named
-                    // object — full parse now, always live.
                     Ok(LoadedFile::Eager(parse_object(name, data)?))
                 } else {
-                    // Cheap unaligned summary; full parse + realignment are
-                    // deferred until (unless) the member is extracted.
                     let syms = scan_lazy_symbols(&name, data)?;
                     Ok(LoadedFile::Lazy { name, data, syms })
                 }
@@ -556,6 +612,16 @@ pub fn load_all(
             }
         })
         .collect()
+}
+
+/// Resolve -l names against the search path, mmap every input, expand
+/// archives into their members, and parse everything in parallel.
+pub fn load_all(
+    inputs: &[Input],
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+) -> Result<Vec<LoadedFile>> {
+    materialize_raw(expand_inputs(inputs, lib_dirs, static_mode)?)
 }
 
 /// Fully parse an object, realigning archive-member bytes when the ar

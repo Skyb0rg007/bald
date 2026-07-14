@@ -28,6 +28,7 @@ dependencies = [
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-types",
+ "bald-lto",
  "bald-macho",
  "bald-macho-input",
  "bald-macho-link",
@@ -165,6 +166,16 @@ dependencies = [
  "bald-elf",
  "bald-version-script",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-lto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bytemuck",
+ "libc",
 ]
 
 [[package]]

@@ -114,6 +114,11 @@ pub struct Args {
     /// -r/--relocatable: merge inputs into one relocatable object instead of
     /// producing an executable image.
     pub relocatable: bool,
+    /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
+    /// or LLVM's LLVMgold.so). collect2 passes this on every link.
+    pub plugin: Option<String>,
+    /// -plugin-opt=<opt> arguments forwarded to the plugin verbatim.
+    pub plugin_opts: Vec<String>,
 }
 
 pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
@@ -153,6 +158,8 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
     let mut print_map = false;
     let mut max_page_size: Option<u64> = None;
     let mut relocatable = false;
+    let mut plugin: Option<String> = None;
+    let mut plugin_opts: Vec<String> = Vec::new();
 
     while let Some(arg) = argv.next() {
         let mut next = |flag: &str| -> Result<String> {
@@ -266,9 +273,10 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 let (n, v) = parse_defsym(&next(&arg)?)?;
                 defsyms.push((n, v));
             }
-            // Compiler drivers (collect2) pass these; all are no-ops for a
-            // static link. -plugin/--sysroot take a value argument.
-            "-plugin" | "--sysroot" => {
+            "-plugin" => plugin = Some(next("-plugin")?),
+            // Compiler drivers (collect2) pass these; --sysroot is a no-op
+            // for our search model.
+            "--sysroot" => {
                 next(&arg)?;
             }
             "-dynamic-linker" | "--dynamic-linker" => dynamic_linker = next(&arg)?,
@@ -288,8 +296,10 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             "--gc-sections" => gc_sections = true,
             "--no-gc-sections" => gc_sections = false,
             s if s.starts_with("--build-id=") => build_id = s != "--build-id=none",
-            s if s.starts_with("-plugin-opt=")
-                || s.starts_with("--sysroot=")
+            s if s.starts_with("-plugin-opt=") => {
+                plugin_opts.push(s["-plugin-opt=".len()..].to_string());
+            }
+            s if s.starts_with("--sysroot=")
                 || s.starts_with("--hash-style=")
                 || s.starts_with("-dynamic-linker=") => {}
             s if s.starts_with("-o") && s.len() > 2 => output = PathBuf::from(&s[2..]),
@@ -382,6 +392,8 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
         print_map,
         max_page_size,
         relocatable,
+        plugin,
+        plugin_opts,
     })
 }
 

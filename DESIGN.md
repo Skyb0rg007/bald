@@ -192,17 +192,27 @@ linker is expected to cover:
   objc symbol expansion): `-lfoo` finds `libfoo.tbd`, and linking records
   the stub's install-name — real macOS SDKs ship only stubs.
 
+### Fourth pass (2026-07, done)
+
+- **LTO** via the compiler's linker plugin (ld-plugin.h). bald dlopens
+  the plugin (`-plugin`, or auto-detected), offers every object to its
+  claim_file hook, answers get_symbols with resolutions computed from a
+  prevailing-copy + regular-object-preempts-IR policy, and splices the
+  machine-code objects the plugin's all_symbols_read produces back into
+  the link. Regular objects preempt IR; unreferenced IR-only symbols are
+  left visible (conservative — the plugin never drops a needed symbol).
+  `bald-lto` is the FFI host; `bald/src/lto.rs` the orchestration.
+- **COMDAT groups under -r** are re-emitted as SHT_GROUP sections.
+
 ### Deliberate limitations (roadmap order)
 
-1. **LTO plugin API** — host the compiler's linker plugin (ld-plugin.h:
-   claim_file/get_symbols/add_input_file handshake) instead of erroring
-   on slim-LTO inputs. The largest remaining item.
-2. **aarch64/riscv64** backends behind an `Arch` trait (the ELF side is
-   x86-64 only; Mach-O already handles arm64).
-3. **SHT_GROUP preservation under -r** — groups are deduplicated at
-   merge time instead of being carried into the output, so a later link
-   mixing the merged object with another definition of the same COMDAT
-   reports a duplicate instead of deduplicating.
+1. **aarch64/riscv64** backends behind an `Arch` trait (the ELF side is
+   x86-64 only; Mach-O already handles arm64). The largest remaining item.
+2. **LTO internalization**: IR-only symbols are kept visible rather than
+   marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
+   internalize them. Correct, just less aggressive than ld/gold.
+3. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
+   plugin can't fold, so bald rejects that combination.
 
 ## Performance techniques adopted from the references
 

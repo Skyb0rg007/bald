@@ -59,7 +59,11 @@ against `ld64.lld`.
   `-init`/`-fini`, `-Map`/`-M` link maps, `-z max-page-size`
 - **Real dynamic TLS in shared libraries** (DTPMOD64/DTPOFF64 tls_index
   entries, preserved `__tls_get_addr`) — dlopen-safe, no forced static TLS
-- **`-r`/`--relocatable`** merged objects and **`-static-pie`**
+- **`-r`/`--relocatable`** merged objects (COMDAT groups preserved) and
+  **`-static-pie`**
+- **LTO** via the compiler's linker plugin (ld-plugin.h): `-flto` builds
+  link through bald, which drives the plugin to recompile IR and splices
+  the result in (GCC's liblto_plugin / LLVM's LLVMgold)
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
