@@ -40,7 +40,7 @@ against `ld64.lld`.
 - Symbol versioning (verneed/.gnu.version), RELRO + BIND_NOW
   (`-z relro`/`-z now`, PT_GNU_RELRO), `--build-id`
 - IFUNC/IRELATIVE, --gc-sections, SHF_MERGE dedup, COMDAT, TLS,
-  .eh_frame rebuild + .eh_frame_hdr
+  .eh_frame rebuild + .eh_frame_hdr, `-E`/`--export-dynamic`
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O

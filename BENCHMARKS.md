@@ -81,7 +81,8 @@ so the win isn't confined to the static path.
 These runs are static ELF links so every linker does comparable work. bald
 now also does dynamic linking, PIE, shared libraries, symbol versioning,
 `.gnu.hash`, RELRO/BIND_NOW, `--gc-sections`, SHF_MERGE dedup, COMDAT,
-TLS, IFUNC, and Mach-O (arm64 + x86-64) — so it no longer carries a
-feature deficit against the competitors on the common paths. Workload 3
+TLS, IFUNC, `-E`/`--export-dynamic`, and Mach-O (arm64 + x86-64) — so it
+no longer carries a feature deficit against the competitors on the common
+paths. Workload 3
 above already exercises the full dynamic path; a Mach-O benchmark is worth
 adding once a comparable macOS toolchain is available here.
