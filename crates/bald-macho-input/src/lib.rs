@@ -385,3 +385,201 @@ pub fn parse_bytes(name: String, data: Vec<u8>) -> Result<MachoObject> {
         strtab_len,
     })
 }
+
+/// Does this file look like a TAPI text stub (.tbd)?
+pub fn is_tbd(data: &[u8]) -> bool {
+    let head = &data[..data.len().min(64)];
+    let Ok(s) = std::str::from_utf8(head) else {
+        return false;
+    };
+    s.trim_start().starts_with("--- !tapi-tbd")
+}
+
+/// Parse a TAPI text stub (.tbd v2–v4) into the same shape as a binary
+/// dylib: install name + exported symbol list. macOS SDKs ship these instead
+/// of dylib binaries. `arch` (e.g. "x86_64", "arm64") filters export entries
+/// to the target; None takes the union.
+///
+/// A .tbd may hold several YAML documents: the first is the library itself,
+/// the rest are inlined re-exported libraries whose symbols the parent
+/// provides — so symbols from every document count (ld64 semantics).
+pub fn parse_tbd(path: &Path, arch: Option<&str>) -> Result<MachoDylib> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading {}", path.display()))?;
+    parse_tbd_text(&text, arch)
+        .with_context(|| format!("{}: cannot parse text stub", path.display()))
+}
+
+fn parse_tbd_text(text: &str, arch: Option<&str>) -> Result<MachoDylib> {
+    // Flow sequences ([ a, b, ... ]) may span lines; join them so every
+    // key: value pair sits on one line.
+    let mut joined = String::with_capacity(text.len());
+    let mut depth = 0i32;
+    for c in text.chars() {
+        match c {
+            '[' => {
+                depth += 1;
+                joined.push(c);
+            }
+            ']' => {
+                depth = (depth - 1).max(0);
+                joined.push(c);
+            }
+            '\n' if depth > 0 => joined.push(' '),
+            _ => joined.push(c),
+        }
+    }
+
+    let unquote = |s: &str| -> String {
+        let s = s.trim();
+        s.strip_prefix('\'')
+            .and_then(|x| x.strip_suffix('\''))
+            .or_else(|| s.strip_prefix('"').and_then(|x| x.strip_suffix('"')))
+            .unwrap_or(s)
+            .to_string()
+    };
+    let list = |v: &str| -> Vec<String> {
+        let inner = v
+            .trim()
+            .strip_prefix('[')
+            .and_then(|x| x.strip_suffix(']'))
+            .unwrap_or(v);
+        inner
+            .split(',')
+            .map(unquote)
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    // v4 targets are "<arch>-<platform>"; v2/v3 archs are bare arch names.
+    let arch_matches = |entries: &[String]| -> bool {
+        match arch {
+            None => true,
+            Some(a) => entries
+                .iter()
+                .any(|t| t == a || t.split('-').next() == Some(a)),
+        }
+    };
+
+    let mut install_name: Option<String> = None;
+    let mut exports: Vec<Vec<u8>> = Vec::new();
+    let mut in_exports = false; // inside an exports:/reexports: block
+    let mut entry_live = true; // current "- targets/archs:" entry matches
+
+    for raw in joined.lines() {
+        let line = raw.trim_end();
+        if line.starts_with("---") {
+            in_exports = false; // new document; keep collecting symbols
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let top_level = !line.starts_with(' ') && !trimmed.starts_with('-');
+        if top_level {
+            in_exports = matches!(trimmed, "exports:" | "reexports:");
+            if let Some(v) = trimmed.strip_prefix("install-name:") {
+                if install_name.is_none() {
+                    install_name = Some(unquote(v));
+                }
+            }
+            continue;
+        }
+        if !in_exports {
+            continue;
+        }
+        // Inside an exports block: entries start with "- "; keys may sit on
+        // the same line as the dash.
+        let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+        let Some((key, value)) = body.split_once(':') else {
+            continue;
+        };
+        match key.trim() {
+            "targets" | "archs" => entry_live = arch_matches(&list(value)),
+            "symbols" | "weak-symbols" | "weak-def-symbols" | "thread-local-symbols"
+                if entry_live =>
+            {
+                exports.extend(list(value).into_iter().map(String::into_bytes));
+            }
+            "objc-classes" if entry_live => {
+                for n in list(value) {
+                    // v3+ lists bare class names; v2 already carries the
+                    // leading underscore — normalize.
+                    let n = n.strip_prefix('_').unwrap_or(&n).to_string();
+                    exports.push(format!("_OBJC_CLASS_$_{n}").into_bytes());
+                    exports.push(format!("_OBJC_METACLASS_$_{n}").into_bytes());
+                }
+            }
+            "objc-ivars" if entry_live => {
+                for n in list(value) {
+                    let n = n.strip_prefix('_').unwrap_or(&n).to_string();
+                    exports.push(format!("_OBJC_IVAR_$_{n}").into_bytes());
+                }
+            }
+            "objc-eh-types" if entry_live => {
+                for n in list(value) {
+                    let n = n.strip_prefix('_').unwrap_or(&n).to_string();
+                    exports.push(format!("_OBJC_EHTYPE_$_{n}").into_bytes());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let install_name =
+        install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
+    Ok(MachoDylib {
+        install_name,
+        exports,
+    })
+}
+
+#[cfg(test)]
+mod tbd_tests {
+    use super::parse_tbd_text;
+
+    #[test]
+    fn v4_multi_doc_with_arch_filter() {
+        let tbd = r#"--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/usr/lib/libSystem.B.dylib'
+current-version: 1319
+exports:
+  - targets:  [ x86_64-macos, arm64-macos ]
+    symbols:  [ _both, _also_both ]
+  - targets:  [ arm64-macos ]
+    symbols:  [ _arm_only ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/usr/lib/system/libsystem_c.dylib'
+exports:
+  - targets:  [ x86_64-macos, arm64-macos ]
+    symbols:  [ _printf,
+                _malloc ]
+...
+"#;
+        let d = parse_tbd_text(tbd, Some("x86_64")).unwrap();
+        assert_eq!(d.install_name, "/usr/lib/libSystem.B.dylib");
+        let has = |n: &str| d.exports.iter().any(|e| e == n.as_bytes());
+        assert!(has("_both") && has("_also_both"));
+        assert!(!has("_arm_only"), "arch filter failed");
+        assert!(has("_printf") && has("_malloc"), "inlined reexport lost");
+    }
+
+    #[test]
+    fn v3_archs_and_objc() {
+        let tbd = r#"--- !tapi-tbd-v3
+archs:           [ x86_64, arm64 ]
+install-name:    /usr/lib/libobjc.A.dylib
+exports:
+  - archs:        [ x86_64, arm64 ]
+    symbols:      [ _objc_msgSend ]
+    objc-classes: [ NSObject ]
+...
+"#;
+        let d = parse_tbd_text(tbd, Some("arm64")).unwrap();
+        assert_eq!(d.install_name, "/usr/lib/libobjc.A.dylib");
+        let has = |n: &str| d.exports.iter().any(|e| e == n.as_bytes());
+        assert!(has("_objc_msgSend"));
+        assert!(has("_OBJC_CLASS_$_NSObject") && has("_OBJC_METACLASS_$_NSObject"));
+    }
+}

@@ -184,16 +184,25 @@ linker is expected to cover:
 - **`-static-pie`**: ET_DYN with .dynamic + RELATIVE records and no
   PT_INTERP; `_DYNAMIC` defined for glibc's self-relocating rcrt1.
 
+### Third pass (2026-07, done)
+
+- **TLSDESC in shared libraries** stays dynamic: 16-byte descriptors
+  resolved lazily via R_X86_64_TLSDESC, no DF_STATIC_TLS.
+- **Mach-O `.tbd` text stubs** (TAPI v2–v4, multi-document, arch-filtered,
+  objc symbol expansion): `-lfoo` finds `libfoo.tbd`, and linking records
+  the stub's install-name — real macOS SDKs ship only stubs.
+
 ### Deliberate limitations (roadmap order)
 
-1. **LTO plugin API** — run IR through the compiler's linker plugin
-   (ld-plugin.h) instead of erroring on slim-LTO inputs.
-2. **aarch64/riscv64** backends behind an `Arch` trait.
-3. **Mach-O `.tbd` text stubs** — linking against real macOS SDKs.
-4. **TLSDESC dynamic records** (R_X86_64_TLSDESC) in shared libraries —
-   today TLSDESC relaxes to IE there (correct, but requires static TLS).
-5. **SHT_GROUP preservation under -r** — groups are deduplicated at
-   merge time instead of being carried into the output.
+1. **LTO plugin API** — host the compiler's linker plugin (ld-plugin.h:
+   claim_file/get_symbols/add_input_file handshake) instead of erroring
+   on slim-LTO inputs. The largest remaining item.
+2. **aarch64/riscv64** backends behind an `Arch` trait (the ELF side is
+   x86-64 only; Mach-O already handles arm64).
+3. **SHT_GROUP preservation under -r** — groups are deduplicated at
+   merge time instead of being carried into the output, so a later link
+   mixing the merged object with another definition of the same COMDAT
+   reports a duplicate instead of deduplicating.
 
 ## Performance techniques adopted from the references
 

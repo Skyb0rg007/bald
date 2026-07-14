@@ -217,13 +217,23 @@ fn first_input_is_macho(args: &args::Args) -> bool {
 }
 
 fn link_macho(args: &args::Args) -> Result<()> {
+    // Two passes: objects parse first so the target arch is known, then
+    // dylibs — binary or TAPI text stubs (.tbd), which are what macOS SDKs
+    // actually ship — with export lists filtered to that arch.
+    enum DylibKind {
+        Binary,
+        Tbd,
+    }
     let mut objects = Vec::new();
-    let mut dylibs = Vec::new();
+    let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind)> = Vec::new();
     let mut resolve_lib = |path: &std::path::Path| -> Result<()> {
         let data = std::fs::read(path)?;
-        match macho_input::filetype(&data) {
-            macho::MH_DYLIB => dylibs.push(macho_input::parse_dylib(path)?),
-            _ => objects.push(macho_input::parse(path)?),
+        if macho_input::is_tbd(&data) {
+            dylib_paths.push((path.to_path_buf(), DylibKind::Tbd));
+        } else if macho_input::filetype(&data) == macho::MH_DYLIB {
+            dylib_paths.push((path.to_path_buf(), DylibKind::Binary));
+        } else {
+            objects.push(macho_input::parse(path)?);
         }
         Ok(())
     };
@@ -231,10 +241,12 @@ fn link_macho(args: &args::Args) -> Result<()> {
         match &input.kind {
             args::InputKind::File(path) => resolve_lib(path)?,
             args::InputKind::Lib(name) => {
-                // -lfoo → find libfoo.dylib in the search path.
+                // -lfoo → libfoo.dylib, then libfoo.tbd, in the search path.
                 let found = args.lib_dirs.iter().find_map(|dir| {
-                    let p = dir.join(format!("lib{name}.dylib"));
-                    p.exists().then_some(p)
+                    ["dylib", "tbd"]
+                        .iter()
+                        .map(|ext| dir.join(format!("lib{name}.{ext}")))
+                        .find(|p| p.exists())
                 });
                 match found {
                     Some(p) => resolve_lib(&p)?,
@@ -242,6 +254,19 @@ fn link_macho(args: &args::Args) -> Result<()> {
                 }
             }
         }
+    }
+    let arch_name = objects.first().and_then(|o| {
+        macho_layout::Arch::from_cputype(o.cputype).map(|a| match a {
+            macho_layout::Arch::Arm64 => "arm64",
+            macho_layout::Arch::X86_64 => "x86_64",
+        })
+    });
+    let mut dylibs = Vec::new();
+    for (path, kind) in dylib_paths {
+        dylibs.push(match kind {
+            DylibKind::Binary => macho_input::parse_dylib(&path)?,
+            DylibKind::Tbd => macho_input::parse_tbd(&path, arch_name)?,
+        });
     }
     let opts = macho_layout::MachoOpts {
         kind: if args.shared {
