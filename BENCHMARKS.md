@@ -24,6 +24,25 @@ mold "+dfsg" package is several times slower and listed separately as
 | GNU ld         | 103.6 ms     | 214.8 ms     |
 | mold (apt)     | 140.4 ms     | 274.7 ms     |
 
+### Workload 3: dynamic PIE link against the system libc
+
+Each object is PIC and the program calls into libc; the link is a
+position-independent executable with the real crt objects, `-lc`, GOT/PLT,
+`.dynsym`/`.gnu.hash`, and dynamic relocations. Every output is executed.
+
+| Linker         | 500 objects | 1000 objects |
+|----------------|------------:|-------------:|
+| **bald**       | **11.1 ms** | **14.1 ms**  |
+| wild           | 14.9 ms     | 25.4 ms      |
+| gold           | 23.3 ms     | 41.6 ms      |
+| mold (source)  | 38.9 ms     | 69.1 ms      |
+| lld            | 55.7 ms     | 81.2 ms      |
+| GNU ld         | 52.9 ms     | 137.8 ms     |
+| mold (apt)     | 79.4 ms     | 146.4 ms     |
+
+bald leads the dynamic regime too — 1.3–1.8x over wild, ~2–3x over gold —
+so the win isn't confined to the static path.
+
 ### Workload 2: real musl libc.a static link (1342-member archive)
 
 | Linker         | time    |
@@ -63,5 +82,6 @@ These runs are static ELF links so every linker does comparable work. bald
 now also does dynamic linking, PIE, shared libraries, symbol versioning,
 `.gnu.hash`, RELRO/BIND_NOW, `--gc-sections`, SHF_MERGE dedup, COMDAT,
 TLS, IFUNC, and Mach-O (arm64 + x86-64) — so it no longer carries a
-feature deficit against the competitors on the common paths. Dynamic-link
-and Mach-O benchmarks are worth adding as separate workloads.
+feature deficit against the competitors on the common paths. Workload 3
+above already exercises the full dynamic path; a Mach-O benchmark is worth
+adding once a comparable macOS toolchain is available here.
