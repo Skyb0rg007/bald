@@ -114,6 +114,7 @@ pub fn bin_sections(
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
     let build_id = opts.build_id;
+    let relocatable = opts.relocatable;
     // Executable stack: forced by -z exec/noexecstack, else requested only if
     // an input's .note.GNU-stack section is marked executable. Default (and
     // the modern convention) is a non-executable stack.
@@ -156,7 +157,9 @@ pub fn bin_sections(
                 });
                 continue;
             }
-            if is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty()) {
+            if !relocatable
+                && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
+            {
                 merge_inputs.push((file_idx as u32, shndx as u32));
                 file_placements.push(Placement {
                     out_sec: MERGE_SEC,
@@ -175,8 +178,9 @@ pub fn bin_sections(
                 });
                 continue;
             }
-            if in_name == b".eh_frame"
-                || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
+            if !relocatable
+                && (in_name == b".eh_frame"
+                    || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.')))
             {
                 file_placements.push(Placement {
                     out_sec: EH_FRAME_SEC,
@@ -255,10 +259,13 @@ pub fn bin_sections(
 
     // --- Allocate common symbols in .bss.
     let mut common_offsets: Vec<(u32, u64)> = Vec::new(); // (global idx, offset in .bss)
-    let has_commons = resolution
-        .globals
-        .iter()
-        .any(|g| matches!(g.def, Definition::Common { .. }));
+    // -r keeps commons tentative (SHN_COMMON in the output symtab); the
+    // final link allocates them.
+    let has_commons = !relocatable
+        && resolution
+            .globals
+            .iter()
+            .any(|g| matches!(g.def, Definition::Common { .. }));
     if has_commons {
         let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
         for (gidx, g) in resolution.globals.iter().enumerate() {

@@ -1,0 +1,14 @@
+[package]
+name = "bald-output-rel"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+memmap2.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input = { path = "../bald-input" }
+bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-resolve = { path = "../bald-resolve" }

@@ -419,6 +419,9 @@ pub struct Options<'a> {
     pub fini: Option<&'a str>,
     /// -z max-page-size: loadable-segment alignment (default PAGE).
     pub page_size: u64,
+    /// -r: binning keeps sections verbatim (no SHF_MERGE dedup, no .eh_frame
+    /// rebuild, no common allocation) so relocations stay meaningful.
+    pub relocatable: bool,
 }
 
 

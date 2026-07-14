@@ -26,11 +26,13 @@ dependencies = [
  "bald-gc",
  "bald-input",
  "bald-layout",
+ "bald-layout-bin",
  "bald-layout-types",
  "bald-macho",
  "bald-macho-input",
  "bald-macho-link",
  "bald-output",
+ "bald-output-rel",
  "bald-reloc",
  "bald-resolve",
  "bald-sha256",
@@ -300,6 +302,20 @@ dependencies = [
  "bald-resolve",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-rel"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-bin",
+ "bald-layout-types",
+ "bald-resolve",
+ "bytemuck",
+ "memmap2",
 ]
 
 [[package]]

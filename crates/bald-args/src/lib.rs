@@ -111,6 +111,9 @@ pub struct Args {
     pub print_map: bool,
     /// -z max-page-size=N: loadable-segment alignment.
     pub max_page_size: Option<u64>,
+    /// -r/--relocatable: merge inputs into one relocatable object instead of
+    /// producing an executable image.
+    pub relocatable: bool,
 }
 
 pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
@@ -149,6 +152,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
     let mut map_file: Option<PathBuf> = None;
     let mut print_map = false;
     let mut max_page_size: Option<u64> = None;
+    let mut relocatable = false;
 
     while let Some(arg) = argv.next() {
         let mut next = |flag: &str| -> Result<String> {
@@ -253,6 +257,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             "-fini" | "--fini" => fini = Some(next(&arg)?),
             "-Map" | "--Map" => map_file = Some(PathBuf::from(next(&arg)?)),
             "-M" | "--print-map" => print_map = true,
+            "-r" | "--relocatable" | "-i" => relocatable = true,
             "--allow-multiple-definition" | "-z,muldefs" => allow_multiple_def = true,
             "--defsym" => {
                 let (n, v) = parse_defsym(&next(&arg)?)?;
@@ -373,6 +378,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
         map_file,
         print_map,
         max_page_size,
+        relocatable,
     })
 }
 

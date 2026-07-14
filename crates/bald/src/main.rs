@@ -66,14 +66,16 @@ fn link(args: &args::Args) -> Result<()> {
         &files,
         &dsos,
         &discarded,
-        args.shared,
+        // A relocatable link resolves like a shared library: undefined
+        // symbols are legitimate and stay undefined in the output.
+        args.shared || args.relocatable,
         &args.wrap,
         args.allow_multiple_def,
         &args.defsyms,
         &args.undefined,
         args.no_undefined,
     )?;
-    if args.gc_sections {
+    if args.gc_sections && !args.relocatable {
         bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
     }
     timer.phase("resolve");
@@ -105,7 +107,25 @@ fn link(args: &args::Args) -> Result<()> {
         init: args.init.as_deref(),
         fini: args.fini.as_deref(),
         page_size: args.max_page_size.unwrap_or(layout::PAGE),
+        relocatable: args.relocatable,
     };
+
+    // -r/--relocatable: merge into one ET_REL object — bin sections
+    // verbatim, keep the relocations, and stop before any address is
+    // assigned.
+    if args.relocatable {
+        if !dsos.is_empty() {
+            anyhow::bail!("shared libraries cannot appear in a relocatable (-r) link");
+        }
+        if args.shared || args.pie {
+            anyhow::bail!("-r cannot be combined with -shared or -pie");
+        }
+        let bin = bald_layout_bin::bin_sections(&files, &resolution, &discarded, &opts)?;
+        timer.phase("layout");
+        bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
+        timer.phase("write");
+        return Ok(());
+    }
     let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts)?;
     timer.phase("layout");
 
