@@ -1,0 +1,64 @@
+#!/bin/bash
+set -euo pipefail
+
+REF=/home/user/reference
+mkdir -p "$REF"
+
+# Run apt/install steps as root only if needed.
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+
+log() { echo "==> $*"; }
+
+# --- reference checkouts --------------------------------------------------
+[ -d "$REF/mold/.git" ] || git clone --depth 1 https://github.com/rui314/mold.git "$REF/mold"
+[ -d "$REF/wild/.git" ] || git clone --depth 1 https://github.com/davidlattimore/wild.git "$REF/wild"
+
+# --- hyperfine (benchmark driver) -----------------------------------------
+if command -v hyperfine >/dev/null 2>&1; then
+    log "hyperfine already installed ($(hyperfine --version))"
+else
+    log "installing hyperfine"
+    $SUDO apt-get update -qq
+    $SUDO apt-get install -y hyperfine
+fi
+
+# --- build mold (cmake/ninja, release) ------------------------------------
+if [ -x "$REF/mold/build/mold" ]; then
+    log "mold already built"
+else
+    log "building mold"
+    cmake -S "$REF/mold" -B "$REF/mold/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
+    cmake --build "$REF/mold/build" -j "$(nproc)"
+fi
+"$REF/mold/build/mold" --version | head -1
+
+# --- build wild (cargo, release) ------------------------------------------
+if [ -x "$REF/wild/target/release/wild" ]; then
+    log "wild already built"
+else
+    log "building wild"
+    ( cd "$REF/wild" && cargo build --release --bin wild )
+fi
+"$REF/wild/target/release/wild" --version | head -1
+
+# --- ld64.lld symlink (Mach-O flavor of LLD) ------------------------------
+# lld is a multiplexer selected by argv[0]; Ubuntu ships lld-NN but not the
+# ld64.lld alias, so the Mach-O differential test in tests/macho.rs
+# (dylib_is_consumable_by_ld64) silently skips without it. Symlink it so that
+# test runs. The ELF/binutils/clang/musl/static-glibc toolchains the rest of
+# the test suite and benchmarks use are already provided by the base image.
+if ! command -v ld64.lld >/dev/null 2>&1; then
+    LLD_BIN="$(command -v lld-18 || command -v lld || true)"
+    if [ -n "$LLD_BIN" ]; then
+        log "symlinking ld64.lld -> $LLD_BIN"
+        $SUDO ln -sf "$LLD_BIN" /usr/local/bin/ld64.lld
+        $SUDO ln -sf "$LLD_BIN" /usr/local/bin/ld64.lld-18
+    else
+        log "lld not found; Mach-O differential tests will skip"
+    fi
+fi
+command -v ld64.lld >/dev/null 2>&1 && ld64.lld --version | head -1 || true
+
+log "environment ready"
