@@ -193,7 +193,10 @@ pub fn build_dynamic_shape(
     // --- Classify imports: functions get canonical PLT entries; data with
     // direct references gets COPY relocations; GOT-only references get
     // GLOB_DAT slots the dynamic loader fills.
-    let mut dyn_info = if !shared && dsos.is_empty() {
+    // Dynamic machinery exists for shared libraries, executables linked
+    // against DSOs, and static PIE (which needs .dynamic + RELATIVE records
+    // for its self-relocating startup, but no interpreter).
+    let mut dyn_info = if !shared && !pie && dsos.is_empty() {
         None
     } else {
         let mut d = DynInfo {
@@ -664,8 +667,9 @@ pub fn build_dynamic_shape(
         // d.dynsyms already includes copies and exports (built from
         // dynsym_order); only the null entry and the copy aliases are extra.
         let nsym = (d.dynsyms.len() + d.copy_aliases.len()) as u64 + 1;
-        // Shared libraries have no interpreter.
-        if !shared {
+        // Shared libraries have no interpreter; neither does a static PIE
+        // (its rcrt startup self-relocates via _DYNAMIC).
+        if !shared && !dsos.is_empty() {
             d.interp_sec =
                 Some(outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS));
             outsecs[d.interp_sec.unwrap() as usize].size = interp.len() as u64 + 1;

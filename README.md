@@ -57,6 +57,9 @@ against `ld64.lld`.
   silent mislinks; fat LTO objects link via their machine code
 - `-u`/`--require-defined`, `--exclude-libs`, `-z defs`/`--no-undefined`,
   `-init`/`-fini`, `-Map`/`-M` link maps, `-z max-page-size`
+- **Real dynamic TLS in shared libraries** (DTPMOD64/DTPOFF64 tls_index
+  entries, preserved `__tls_get_addr`) — dlopen-safe, no forced static TLS
+- **`-r`/`--relocatable`** merged objects and **`-static-pie`**
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O

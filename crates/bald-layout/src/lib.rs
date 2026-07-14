@@ -93,9 +93,6 @@ pub fn compute(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
 ) -> Result<Layout> {
-    if opts.pie && !opts.shared && dsos.is_empty() {
-        bail!("static PIE is not supported yet (link against shared libraries or use -no-pie)");
-    }
     let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts)?;
     let shape = bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts)?;
     assign_addresses(files, resolution, bin, shape, opts)
@@ -203,8 +200,13 @@ fn assign_addresses(
         + build_id_sec.is_some() as u64 // PT_NOTE
         + gnu_property_sec.is_some() as u64 // PT_GNU_PROPERTY
         + (relro && dyn_info.is_some()) as u64 // PT_GNU_RELRO
-        // PT_PHDR + PT_DYNAMIC always; PT_INTERP only for executables.
-        + if dyn_info.is_some() { 2 + !shared as u64 } else { 0 };
+        // PT_PHDR + PT_DYNAMIC always; PT_INTERP only when a dynamic
+        // loader is actually involved (not for shared libraries or static
+        // PIE).
+        + match &dyn_info {
+            Some(d) => 2 + d.interp_sec.is_some() as u64,
+            None => 0,
+        };
 
     // --- Assign addresses. The ELF and program headers live at the start of
     // the first segment so the kernel maps them along with the first page.
@@ -426,6 +428,7 @@ fn assign_addresses(
                     b"__bss_start" => bss_start,
                     b"_end" | b"end" => image_end,
                     b"_GLOBAL_OFFSET_TABLE_" => got_addr,
+                    b"_DYNAMIC" => array_bounds(b".dynamic").0,
                     b"__init_array_start" => array_bounds(b".init_array").0,
                     b"__init_array_end" => array_bounds(b".init_array").1,
                     b"__fini_array_start" => array_bounds(b".fini_array").0,

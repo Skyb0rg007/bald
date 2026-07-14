@@ -171,16 +171,29 @@ linker is expected to cover:
   `-u`/`--require-defined`, `--exclude-libs`, `-z defs`, `-init`/`-fini`,
   `-Map`/`-M`, `-z max-page-size`, `-S` (strip debug, keep symtab).
 
+### Follow-up pass (2026-07, done)
+
+- **Real dynamic TLS in shared libraries**: GD/LD sequences are kept as
+  genuine `__tls_get_addr` calls against 16-byte tls_index GOT entries
+  (DTPMOD64/DTPOFF64); DF_STATIC_TLS only when compiler-chosen IE (or
+  relaxed TLSDESC) access remains, so GD/LD libraries stay dlopen-able
+  after the static TLS reserve is spent.
+- **`-r`/`--relocatable`**: merge inputs into one ET_REL — sections
+  verbatim, relocations rewritten (rebased offsets, remapped symbol
+  indices, adjusted section-symbol addends), undefined symbols kept.
+- **`-static-pie`**: ET_DYN with .dynamic + RELATIVE records and no
+  PT_INTERP; `_DYNAMIC` defined for glibc's self-relocating rcrt1.
+
 ### Deliberate limitations (roadmap order)
 
 1. **LTO plugin API** — run IR through the compiler's linker plugin
    (ld-plugin.h) instead of erroring on slim-LTO inputs.
-2. **Local-dynamic TLS in shared libraries** — needs DTPMOD64 records
-   and a preserved `__tls_get_addr` call; today it errors (GD/IE/DESC
-   forms work).
-3. **`-r`/`--relocatable`** output (kernel builds, glibc's own build).
-4. **aarch64/riscv64** backends behind an `Arch` trait.
-5. **Mach-O `.tbd` text stubs** — linking against real macOS SDKs.
+2. **aarch64/riscv64** backends behind an `Arch` trait.
+3. **Mach-O `.tbd` text stubs** — linking against real macOS SDKs.
+4. **TLSDESC dynamic records** (R_X86_64_TLSDESC) in shared libraries —
+   today TLSDESC relaxes to IE there (correct, but requires static TLS).
+5. **SHT_GROUP preservation under -r** — groups are deduplicated at
+   merge time instead of being carried into the output.
 
 ## Performance techniques adopted from the references
 

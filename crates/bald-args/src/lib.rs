@@ -217,6 +217,9 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 next(&arg)?;
             }
             "--enable-new-dtags" | "--disable-new-dtags" => {} // we always emit DT_RUNPATH
+            // Static PIE: no PT_INTERP is emitted anyway when no DSO is on
+            // the link line, so this is naturally satisfied.
+            "--no-dynamic-linker" => {}
             "-Bsymbolic" => bsymbolic = Bsymbolic::All,
             "-Bsymbolic-functions" => bsymbolic = Bsymbolic::Functions,
             "--no-undefined" | "-no-undefined" => no_undefined = true,
