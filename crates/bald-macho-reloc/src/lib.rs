@@ -1,0 +1,399 @@
+//! Mach-O relocation application for arm64 and x86-64, plus the
+//! address-resolution helpers the unwind and link crates share.
+
+use anyhow::{bail, Context, Result};
+use rustc_hash::FxHashMap;
+
+#[allow(unused_imports)]
+use bald_macho::*;
+#[allow(unused_imports)]
+use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_core::*;
+
+pub fn reloc_is_import(obj: &MachoObject, r: RelocationInfo, imports: &FxHashMap<Vec<u8>, i64>) -> bool {
+    import_ord(obj, r, imports).is_some()
+}
+
+/// The dylib ordinal for an extern relocation targeting an import, if any.
+pub fn import_ord(obj: &MachoObject, r: RelocationInfo, imports: &FxHashMap<Vec<u8>, i64>) -> Option<i64> {
+    if !r.is_extern() {
+        return None;
+    }
+    let sym = &obj.symbols[r.symbolnum() as usize];
+    if sym.is_defined_sect() {
+        return None;
+    }
+    imports.get(obj.sym_name(sym)).copied()
+}
+
+// Load-command sizes.
+/// Final linked address of a symbol defined in some object.
+pub fn final_addr(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    def: Def,
+) -> u64 {
+    match def {
+        Def::Section { obj, sect, value } => {
+            // A malformed object can point a "defined" symbol at a section that
+            // was never placed (e.g. an empty/dropped one); treat it as 0 rather
+            // than panicking.
+            let Some(pl) = placements.get(obj).and_then(|v| v.get(sect)).copied().flatten() else {
+                return 0;
+            };
+            let os = &out_secs[pl.out_sec];
+            let in_sec = &objects[obj].sections[sect];
+            os.addr + pl.offset + (value - in_sec.addr)
+        }
+        Def::Common { addr } => addr,
+    }
+}
+
+/// Address of an input section's origin in the output.
+pub fn section_out_addr(out_secs: &[OutSec], placements: &[Vec<Option<Placement>>], obj: usize, sect: usize) -> Option<u64> {
+    let pl = (*placements.get(obj)?.get(sect)?)?;
+    Some(out_secs[pl.out_sec].addr + pl.offset)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_relocs_arm64(
+    out: &mut [u8],
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    globals: &FxHashMap<Vec<u8>, Def>,
+    imports: &Imports,
+    oi: usize,
+    si: usize,
+    pl: Placement,
+) -> Result<()> {
+    let obj = &objects[oi];
+    let sec = &obj.sections[si];
+    let in_addr = sec.addr;
+    let out_base = out_secs[pl.out_sec].offset as u64 + pl.offset;
+    let out_addr = out_secs[pl.out_sec].addr + pl.offset;
+
+    // ARM64_RELOC_ADDEND carries an explicit addend for the *next* relocation.
+    let mut pending_addend: i64 = 0;
+
+    // Relocations are stored most-significant first; process in file order.
+    let relocs: Vec<RelocationInfo> = sec.relocs.iter().rev().copied().collect();
+    let mut idx = 0;
+    while idx < relocs.len() {
+        let r = relocs[idx];
+        let rtype = r.r_type();
+
+        if rtype == ARM64_RELOC_ADDEND {
+            pending_addend = r.symbolnum() as i64;
+            idx += 1;
+            continue;
+        }
+
+        // ARM64_RELOC_SUBTRACTOR is a pair: (SUBTRACTOR from, UNSIGNED to).
+        if rtype == ARM64_RELOC_SUBTRACTOR {
+            let r2 = *relocs
+                .get(idx + 1)
+                .context("ARM64_RELOC_SUBTRACTOR without its paired relocation")?;
+            let from = reloc_target(out_secs, placements, objects, globals, obj, r)?;
+            let to = reloc_target(out_secs, placements, objects, globals, obj, r2)?;
+            let field = (out_base as i64 + r.r_address as i64) as usize;
+            let value = to as i64 - from as i64 + pending_addend;
+            match r.field_width() {
+                8 => out[field..field + 8].copy_from_slice(&(value as u64).to_le_bytes()),
+                4 => out[field..field + 4].copy_from_slice(&(value as i32 as u32).to_le_bytes()),
+                w => bail!("{}: SUBTRACTOR width {w}", obj.name),
+            }
+            pending_addend = 0;
+            idx += 2;
+            continue;
+        }
+
+        // Dylib imports: a call goes through the symbol's stub, a GOT load
+        // through its GOT slot, and a bare 64-bit pointer is bound by dyld at
+        // load time (leave the field holding just the addend).
+        let import_name = if r.is_extern() {
+            let sym = &obj.symbols[r.symbolnum() as usize];
+            (!sym.is_defined_sect())
+                .then(|| obj.sym_name(sym))
+                .filter(|n| imports.names.contains(*n))
+        } else {
+            None
+        };
+        let import_target = match (import_name, rtype) {
+            (Some(n), ARM64_RELOC_BRANCH26) => Some(imports.stub[n]),
+            (
+                Some(n),
+                ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGEOFF12
+                | ARM64_RELOC_POINTER_TO_GOT,
+            ) => Some(imports.got[n]),
+            (Some(_), ARM64_RELOC_UNSIGNED) => {
+                // Bound by dyld; leave the field (dyld writes symbol + addend).
+                pending_addend = 0;
+                idx += 1;
+                continue;
+            }
+            _ => None,
+        };
+        // A TLVP reference resolves to the symbol's __thread_ptrs slot, then is
+        // applied exactly like the corresponding GOT page/pageoff form.
+        let tlv_target = if is_tlvp_reloc(Arch::Arm64, rtype) {
+            let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
+            imports.tlv.get(name).copied()
+        } else {
+            None
+        };
+
+        let target = match import_target.or(tlv_target) {
+            Some(t) => t,
+            None => reloc_target(out_secs, placements, objects, globals, obj, r)?,
+        };
+        let addend = pending_addend;
+        pending_addend = 0;
+        let field = (out_base as i64 + r.r_address as i64) as usize;
+        let p = out_addr + r.r_address as u64; // address of the field being patched
+        let s = (target as i64 + addend) as u64;
+
+        match rtype {
+            ARM64_RELOC_UNSIGNED => {
+                // Non-extern relocs carry an implicit addend in the field: the
+                // target section's in-object address must be rebased.
+                let implicit = if r.is_extern() {
+                    0
+                } else {
+                    read_field(out, field, r.field_width())
+                        .wrapping_sub(section_in_addr(objects, oi, r))
+                };
+                let v = s.wrapping_add(implicit);
+                write_field(out, field, r.field_width(), v);
+            }
+            ARM64_RELOC_BRANCH26 => {
+                let disp = s as i64 - p as i64;
+                if !(-(1 << 27)..(1 << 27)).contains(&disp) || disp & 3 != 0 {
+                    bail!("{}: BRANCH26 out of range", obj.name);
+                }
+                let imm = ((disp >> 2) & 0x03ff_ffff) as u32;
+                let insn = read32(out, field) & 0xfc00_0000;
+                write32(out, field, insn | imm);
+            }
+            ARM64_RELOC_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGE21 => {
+                let page_s = s & !0xfff;
+                let page_p = p & !0xfff;
+                let disp = page_s as i64 - page_p as i64;
+                let imm = (disp >> 12) as u32;
+                let immlo = (imm & 3) << 29;
+                let immhi = ((imm >> 2) & 0x7ffff) << 5;
+                let insn = read32(out, field) & 0x9f00_001f;
+                write32(out, field, insn | immlo | immhi);
+            }
+            ARM64_RELOC_PAGEOFF12
+            | ARM64_RELOC_GOT_LOAD_PAGEOFF12
+            | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => {
+                let off = (s & 0xfff) as u32;
+                let insn = read32(out, field);
+                // Scale for LDR/STR (bits 31-30 size, bit 26 V) if the encoded
+                // opcode is a load/store; otherwise it's an ADD immediate.
+                let is_ldst = (insn & 0x3b00_0000) == 0x3900_0000;
+                let scaled = if is_ldst {
+                    let size = insn >> 30;
+                    off >> size
+                } else {
+                    off
+                };
+                let insn = insn & !(0xfff << 10);
+                write32(out, field, insn | ((scaled & 0xfff) << 10));
+            }
+            ARM64_RELOC_POINTER_TO_GOT => {
+                // The value of the GOT slot itself: pc-relative 32-bit (used in
+                // exception/RTTI tables) or an absolute 64-bit pointer. `target`
+                // is already the GOT slot address for imports.
+                if r.pcrel() {
+                    let v = s as i64 - p as i64;
+                    check_i32(v).map_err(|_| {
+                        anyhow::anyhow!("{}: POINTER_TO_GOT out of range", obj.name)
+                    })?;
+                    write32(out, field, v as u32);
+                } else {
+                    write_field(out, field, 8, s);
+                }
+            }
+            other => bail!("{}: unsupported arm64 reloc type {other}", obj.name),
+        }
+        let _ = in_addr;
+        idx += 1;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_relocs_x86_64(
+    out: &mut [u8],
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    globals: &FxHashMap<Vec<u8>, Def>,
+    imports: &Imports,
+    oi: usize,
+    si: usize,
+    pl: Placement,
+) -> Result<()> {
+    let obj = &objects[oi];
+    let sec = &obj.sections[si];
+    let out_base = out_secs[pl.out_sec].offset as u64 + pl.offset;
+    let out_addr = out_secs[pl.out_sec].addr + pl.offset;
+    let relocs: Vec<RelocationInfo> = sec.relocs.iter().rev().copied().collect();
+
+    let mut idx = 0;
+    while idx < relocs.len() {
+        let r = relocs[idx];
+        let rtype = r.r_type();
+        let field = (out_base as i64 + r.r_address as i64) as usize;
+
+        // SUBTRACTOR pair (SUBTRACTOR from, then UNSIGNED to): to - from.
+        if rtype == X86_64_RELOC_SUBTRACTOR {
+            let r2 = *relocs
+                .get(idx + 1)
+                .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
+            let from = reloc_target(out_secs, placements, objects, globals, obj, r)?;
+            let to = reloc_target(out_secs, placements, objects, globals, obj, r2)?;
+            let w = r.field_width();
+            let addend = read_field(out, field, w) as i64;
+            let value = to as i64 - from as i64 + addend;
+            write_field(out, field, w, value as u64);
+            idx += 2;
+            continue;
+        }
+
+        // Imports: a call goes through a stub, a GOT load through a GOT slot,
+        // a bare pointer is bound by dyld (left for the bind).
+        let import_name = if r.is_extern() {
+            let sym = &obj.symbols[r.symbolnum() as usize];
+            (!sym.is_defined_sect())
+                .then(|| obj.sym_name(sym))
+                .filter(|n| imports.names.contains(*n))
+        } else {
+            None
+        };
+        let mut import_target = match (import_name, rtype) {
+            (Some(n), X86_64_RELOC_BRANCH) => Some(imports.stub[n]),
+            (Some(n), X86_64_RELOC_GOT_LOAD | X86_64_RELOC_GOT) => Some(imports.got[n]),
+            (Some(_), X86_64_RELOC_UNSIGNED) => {
+                idx += 1;
+                continue; // bound by dyld
+            }
+            _ => None,
+        };
+        // TLV reference resolves to the descriptor's __thread_ptrs slot.
+        if rtype == X86_64_RELOC_TLV {
+            let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
+            import_target = imports.tlv.get(name).copied();
+        }
+
+        match rtype {
+            X86_64_RELOC_UNSIGNED => {
+                let w = r.field_width();
+                let s = reloc_target(out_secs, placements, objects, globals, obj, r)?;
+                // Non-extern fields hold the target's in-object address; rebase.
+                let implicit = if r.is_extern() {
+                    read_field(out, field, w) // extern: addend is in the field
+                } else {
+                    read_field(out, field, w).wrapping_sub(section_in_addr(objects, oi, r))
+                };
+                write_field(out, field, w, s.wrapping_add(implicit));
+            }
+            X86_64_RELOC_BRANCH
+            | X86_64_RELOC_SIGNED
+            | X86_64_RELOC_SIGNED_1
+            | X86_64_RELOC_SIGNED_2
+            | X86_64_RELOC_SIGNED_4
+            | X86_64_RELOC_GOT
+            | X86_64_RELOC_GOT_LOAD
+            | X86_64_RELOC_TLV => {
+                // PC-relative 32-bit. The addend lives in the field; the program
+                // counter is the address just past the field plus any trailing
+                // immediate bytes (SIGNED_1/2/4).
+                let extra = match rtype {
+                    X86_64_RELOC_SIGNED_1 => 1i64,
+                    X86_64_RELOC_SIGNED_2 => 2,
+                    X86_64_RELOC_SIGNED_4 => 4,
+                    _ => 0,
+                };
+                let addend = read32(out, field) as i32 as i64;
+                let next_pc_out = out_addr as i64 + r.r_address as i64 + 4 + extra;
+                let value = if let Some(t) = import_target {
+                    t as i64 + addend - next_pc_out
+                } else if r.is_extern() {
+                    let s = reloc_target(out_secs, placements, objects, globals, obj, r)?;
+                    s as i64 + addend - next_pc_out
+                } else {
+                    // Non-extern: the field holds a relative displacement built
+                    // from in-object addresses; rebase both ends.
+                    let next_pc_in = sec.addr as i64 + r.r_address as i64 + 4 + extra;
+                    let target_in = addend + next_pc_in;
+                    let sec_base = section_in_addr(objects, oi, r) as i64;
+                    let sec_out =
+                        reloc_target(out_secs, placements, objects, globals, obj, r)? as i64;
+                    let target_out = sec_out + (target_in - sec_base);
+                    target_out - next_pc_out
+                };
+                check_i32(value).map_err(|_| {
+                    anyhow::anyhow!("{}: x86-64 pc-relative relocation out of range", obj.name)
+                })?;
+                write32(out, field, value as u32);
+            }
+            other => bail!("{}: unsupported x86-64 reloc type {other}", obj.name),
+        }
+        idx += 1;
+    }
+    Ok(())
+}
+
+/// In-object address of a non-extern reloc's referenced section.
+pub fn section_in_addr(objects: &[MachoObject], oi: usize, r: RelocationInfo) -> u64 {
+    if r.is_extern() {
+        return 0;
+    }
+    let sect = (r.symbolnum() as usize).saturating_sub(1);
+    objects[oi].sections.get(sect).map(|s| s.addr).unwrap_or(0)
+}
+
+/// Resolve a relocation's referenced symbol/section to a final address.
+pub fn reloc_target(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    globals: &FxHashMap<Vec<u8>, Def>,
+    obj: &MachoObject,
+    r: RelocationInfo,
+) -> Result<u64> {
+    let oi = objects.iter().position(|o| std::ptr::eq(o, obj)).unwrap();
+    if r.is_extern() {
+        let sym = &obj.symbols[r.symbolnum() as usize];
+        if sym.is_defined_sect() {
+            // Locally defined (possibly a private label): address within this
+            // object.
+            let def = Def::Section {
+                obj: oi,
+                sect: (sym.n_sect as usize).saturating_sub(1),
+                value: sym.n_value,
+            };
+            return Ok(final_addr(out_secs, placements, objects, def));
+        }
+        let name = obj.sym_name(sym);
+        match globals.get(name) {
+            Some(&def) => Ok(final_addr(out_secs, placements, objects, def)),
+            None => bail!(
+                "{}: undefined symbol {}",
+                obj.name,
+                String::from_utf8_lossy(name)
+            ),
+        }
+    } else {
+        // Non-extern: symbolnum is a 1-based section index in this object. The
+        // final target address is that section's output origin; the in-field
+        // value (minus the section's in-object base) supplies the offset.
+        let sect = (r.symbolnum() as usize).saturating_sub(1);
+        section_out_addr(out_secs, placements, oi, sect)
+            .ok_or_else(|| anyhow::anyhow!("{}: reloc to unplaced section", obj.name))
+    }
+}

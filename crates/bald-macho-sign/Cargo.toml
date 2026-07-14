@@ -1,0 +1,9 @@
+[package]
+name = "bald-macho-sign"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-sha256 = { path = "../bald-sha256" }

@@ -1,0 +1,11 @@
+[package]
+name = "bald-macho-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-macho-input = { path = "../bald-macho-input" }

@@ -1,0 +1,387 @@
+//! Parsing of Mach-O 64-bit relocatable object files (arm64 / x86-64).
+//!
+//! We read the whole object into memory and index its segments' sections,
+//! symbol table (nlist_64 + string table) and per-section relocation arrays.
+//! Mach-O objects carry a single anonymous `LC_SEGMENT_64` holding every
+//! section; we flatten that into one section list.
+
+use anyhow::{bail, Context, Result};
+use std::path::Path;
+
+use bald_macho::*;
+
+/// Read a fixed-size Pod struct at `off`, bounds-checked. A malformed object
+/// can point any load-command field anywhere, so every structured read from the
+/// file goes through here rather than a raw `data[off..off+N]` slice (which
+/// would panic on out-of-range input instead of erroring).
+fn read_at<T: bytemuck::Pod>(data: &[u8], off: usize, what: &str) -> Result<T> {
+    let end = off
+        .checked_add(std::mem::size_of::<T>())
+        .filter(|&e| e <= data.len())
+        .with_context(|| format!("{what}: read past end of Mach-O object"))?;
+    // pod_read_unaligned (not from_bytes): a malformed object can place a
+    // structure at any offset, and from_bytes panics on a misaligned slice.
+    Ok(bytemuck::pod_read_unaligned(&data[off..end]))
+}
+
+/// Validate that `count` records of `size` bytes starting at `off` fit in the
+/// file, returning the exclusive end offset. Guards both out-of-range reads and
+/// the `Vec::with_capacity` that would otherwise abort on a huge count.
+fn array_bounds(data: &[u8], off: usize, count: usize, size: usize, what: &str) -> Result<usize> {
+    count
+        .checked_mul(size)
+        .and_then(|n| off.checked_add(n))
+        .filter(|&e| e <= data.len())
+        .with_context(|| format!("{what}: array out of range in Mach-O object"))
+}
+
+pub struct MachoSection {
+    pub segname: String,
+    pub sectname: String,
+    /// Address assigned by the assembler within the object (used to resolve
+    /// section-relative symbol values and local relocation targets).
+    pub addr: u64,
+    pub size: u64,
+    /// File offset of the section's bytes (0 and no bytes for zerofill/bss).
+    pub offset: u32,
+    /// Alignment as a power-of-two exponent (e.g. 4 ⇒ 16-byte).
+    pub align_pow2: u32,
+    pub flags: u32,
+    pub relocs: Vec<RelocationInfo>,
+}
+
+impl MachoSection {
+    pub fn sect_type(&self) -> u32 {
+        self.flags & SECTION_TYPE
+    }
+    pub fn is_zerofill(&self) -> bool {
+        matches!(self.sect_type(), S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL)
+    }
+    #[allow(dead_code)] // part of the section API; used as the backend grows
+    pub fn is_code(&self) -> bool {
+        self.flags & S_ATTR_PURE_INSTRUCTIONS != 0
+    }
+}
+
+pub struct MachoObject {
+    pub name: String,
+    pub data: Vec<u8>,
+    pub cputype: i32,
+    pub sections: Vec<MachoSection>,
+    pub symbols: Vec<Nlist64>,
+    /// Symbol string table (the LC_SYMTAB stroff blob).
+    pub strtab_off: usize,
+    pub strtab_len: usize,
+}
+
+impl MachoObject {
+    pub fn sym_name(&self, sym: &Nlist64) -> &[u8] {
+        let base = self.strtab_off + sym.n_strx as usize;
+        if sym.n_strx == 0 || base >= self.strtab_off + self.strtab_len {
+            return b"";
+        }
+        let rest = &self.data[base..self.strtab_off + self.strtab_len];
+        let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    /// Raw bytes of a section (empty for zerofill).
+    pub fn section_bytes(&self, sec: &MachoSection) -> &[u8] {
+        if sec.is_zerofill() || sec.size == 0 {
+            return &[];
+        }
+        let start = sec.offset as usize;
+        &self.data[start..start + sec.size as usize]
+    }
+}
+
+/// Detect whether a byte slice begins with a 64-bit Mach-O magic.
+pub fn is_macho(data: &[u8]) -> bool {
+    data.len() >= 4
+        && u32::from_le_bytes([data[0], data[1], data[2], data[3]]) == MH_MAGIC_64
+}
+
+/// The Mach-O filetype of a byte slice (0 if not a 64-bit Mach-O).
+pub fn filetype(data: &[u8]) -> u32 {
+    if !is_macho(data) || data.len() < 32 {
+        return 0;
+    }
+    let hdr: MachHeader64 = *bytemuck::from_bytes(&data[..32]);
+    hdr.filetype
+}
+
+/// A shared library on the link line: its install name (recorded as an
+/// `LC_LOAD_DYLIB` dependency) and the set of symbols it exports.
+pub struct MachoDylib {
+    pub install_name: String,
+    pub exports: Vec<Vec<u8>>,
+}
+
+pub fn parse_dylib(path: &Path) -> Result<MachoDylib> {
+    let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let name = path.display().to_string();
+    if filetype(&data) != MH_DYLIB {
+        bail!("{name}: not a Mach-O dylib");
+    }
+    let hdr: MachHeader64 = *bytemuck::from_bytes(&data[..32]);
+    let mut install_name = name.clone();
+    let mut exports: Vec<Vec<u8>> = Vec::new();
+    let mut symtab: Option<(usize, usize, usize, usize)> = None; // symoff,nsyms,stroff,strsize
+
+    let mut off = 32usize;
+    for _ in 0..hdr.ncmds {
+        if off + 8 > data.len() {
+            bail!("{name}: truncated load commands");
+        }
+        let lc: LoadCommand = read_at(&data, off, "load command")?;
+        let cmdsize = lc.cmdsize as usize;
+        if cmdsize < 8 || off + cmdsize > data.len() {
+            bail!("{name}: bad load command size");
+        }
+        match lc.cmd {
+            LC_ID_DYLIB => {
+                let dc: DylibCommand = read_at(&data, off, "LC_ID_DYLIB")?;
+                let nstart = off + dc.name_off as usize;
+                if nstart >= off && nstart < off + cmdsize {
+                    let rest = &data[nstart..off + cmdsize];
+                    let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+                    install_name = String::from_utf8_lossy(&rest[..end]).into_owned();
+                }
+            }
+            LC_DYLD_INFO_ONLY | LC_DYLD_INFO => {
+                let di: DyldInfoCommand = read_at(&data, off, "LC_DYLD_INFO")?;
+                if di.export_size > 0 {
+                    let s = di.export_off as usize;
+                    let e = array_bounds(&data, s, di.export_size as usize, 1, "export trie")?;
+                    decode_export_trie(&data[s..e], &mut exports);
+                }
+            }
+            LC_SYMTAB => {
+                let st: SymtabCommand = read_at(&data, off, "LC_SYMTAB")?;
+                symtab = Some((
+                    st.symoff as usize,
+                    st.nsyms as usize,
+                    st.stroff as usize,
+                    st.strsize as usize,
+                ));
+            }
+            _ => {}
+        }
+        off += cmdsize;
+    }
+
+    // If the export trie was empty, fall back to external-defined symtab
+    // entries (e.g. a stripped-info dylib).
+    if let Some((symoff, nsyms, stroff, strsize)) = symtab.filter(|_| exports.is_empty()) {
+        array_bounds(&data, symoff, nsyms, 16, "dylib symbol table")?;
+        let strtab_end = array_bounds(&data, stroff, strsize, 1, "dylib string table")?;
+        for i in 0..nsyms {
+            let sym: Nlist64 = read_at(&data, symoff + i * 16, "dylib symbol")?;
+            if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
+                continue;
+            }
+            let base = stroff + sym.n_strx as usize;
+            if base >= strtab_end {
+                continue;
+            }
+            let rest = &data[base..strtab_end];
+            let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+            exports.push(rest[..end].to_vec());
+        }
+    }
+
+    Ok(MachoDylib { install_name, exports })
+}
+
+/// Walk an export trie, collecting the full exported symbol names.
+fn decode_export_trie(blob: &[u8], out: &mut Vec<Vec<u8>>) {
+    fn read_uleb(blob: &[u8], pos: &mut usize) -> u64 {
+        let mut v = 0u64;
+        let mut shift = 0;
+        while *pos < blob.len() {
+            let b = blob[*pos];
+            *pos += 1;
+            v |= ((b & 0x7f) as u64) << shift;
+            if b & 0x80 == 0 {
+                break;
+            }
+            shift += 7;
+        }
+        v
+    }
+    fn walk(
+        blob: &[u8],
+        node: usize,
+        prefix: &[u8],
+        out: &mut Vec<Vec<u8>>,
+        depth: u32,
+        budget: &mut u32,
+    ) {
+        // A malformed trie can have child offsets pointing backward, so bound
+        // both depth and total nodes visited — without the budget a high-fanout
+        // cyclic trie expands exponentially (a hang, not a crash).
+        if node >= blob.len() || depth > 4096 || *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let mut pos = node;
+        let term_size = read_uleb(blob, &mut pos) as usize;
+        let after_term = pos + term_size;
+        if term_size > 0 {
+            // A full name ends here (skip re-exports for now, which carry a
+            // different flags encoding; a plain export is enough for imports).
+            out.push(prefix.to_vec());
+        }
+        if after_term >= blob.len() {
+            return;
+        }
+        let mut p = after_term;
+        let child_count = blob[p];
+        p += 1;
+        for _ in 0..child_count {
+            // Edge substring (NUL-terminated), then child node offset (ULEB).
+            let start = p;
+            while p < blob.len() && blob[p] != 0 {
+                p += 1;
+            }
+            let edge = &blob[start..p];
+            p += 1; // skip NUL
+            let child = read_uleb(blob, &mut p) as usize;
+            let mut np = prefix.to_vec();
+            np.extend_from_slice(edge);
+            walk(blob, child, &np, out, depth + 1, budget);
+        }
+    }
+    // At most this many trie nodes are visited across the whole walk.
+    let mut budget = 1_000_000u32;
+    walk(blob, 0, &[], out, 0, &mut budget);
+}
+
+pub fn parse(path: &Path) -> Result<MachoObject> {
+    let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    parse_bytes(path.display().to_string(), data)
+}
+
+pub fn parse_bytes(name: String, data: Vec<u8>) -> Result<MachoObject> {
+    if !is_macho(&data) || data.len() < 32 {
+        bail!("{name}: not a 64-bit Mach-O object");
+    }
+    let hdr: MachHeader64 = *bytemuck::from_bytes(&data[..32]);
+    if hdr.filetype != MH_OBJECT {
+        bail!("{name}: not a Mach-O relocatable object (filetype {})", hdr.filetype);
+    }
+
+    let mut sections: Vec<MachoSection> = Vec::new();
+    let mut symbols: Vec<Nlist64> = Vec::new();
+    let mut strtab_off = 0usize;
+    let mut strtab_len = 0usize;
+
+    let mut off = 32usize; // past the header
+    for _ in 0..hdr.ncmds {
+        if off + 8 > data.len() {
+            bail!("{name}: truncated load commands");
+        }
+        let lc: LoadCommand = read_at(&data, off, "load command")?;
+        let cmdsize = lc.cmdsize as usize;
+        if cmdsize < 8 || off + cmdsize > data.len() {
+            bail!("{name}: bad load command size");
+        }
+        match lc.cmd {
+            LC_SEGMENT_64 => {
+                let seg: SegmentCommand64 = read_at(&data, off, "LC_SEGMENT_64")?;
+                let mut so = off + 72;
+                for _ in 0..seg.nsects {
+                    let sc: Section64 = read_at(&data, so, "Mach-O section header")?;
+                    let nreloc = sc.nreloc as usize;
+                    let ro = sc.reloff as usize;
+                    array_bounds(&data, ro, nreloc, 8, "relocations")?;
+                    let mut relocs = Vec::with_capacity(nreloc);
+                    for k in 0..nreloc {
+                        relocs.push(read_at::<RelocationInfo>(&data, ro + k * 8, "relocation")?);
+                    }
+                    // A non-zerofill section's bytes must lie within the file so
+                    // section_bytes() can slice them without a bounds check.
+                    let zerofill = matches!(
+                        sc.flags & SECTION_TYPE,
+                        S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL
+                    );
+                    if !zerofill && sc.size != 0 {
+                        array_bounds(&data, sc.offset as usize, sc.size as usize, 1, "section data")?;
+                    }
+                    sections.push(MachoSection {
+                        segname: name16(&sc.segname).to_string(),
+                        sectname: name16(&sc.sectname).to_string(),
+                        addr: sc.addr,
+                        size: sc.size,
+                        offset: sc.offset,
+                        // Clamp the alignment exponent: a bogus value (e.g. 63)
+                        // makes `1 << align` overflow the layout's align_up math.
+                        // 15 (32 KiB) is already beyond any real section.
+                        align_pow2: sc.align.min(15),
+                        flags: sc.flags,
+                        relocs,
+                    });
+                    so += 80;
+                }
+            }
+            LC_SYMTAB => {
+                let st: SymtabCommand = read_at(&data, off, "LC_SYMTAB")?;
+                let nsyms = st.nsyms as usize;
+                let sy = st.symoff as usize;
+                array_bounds(&data, sy, nsyms, 16, "symbol table")?;
+                symbols.reserve(nsyms);
+                for k in 0..nsyms {
+                    symbols.push(read_at::<Nlist64>(&data, sy + k * 16, "symbol")?);
+                }
+                strtab_off = st.stroff as usize;
+                strtab_len = st.strsize as usize;
+                // The string table must lie within the file; sym_name indexes it.
+                array_bounds(&data, strtab_off, strtab_len, 1, "string table")?;
+            }
+            _ => {}
+        }
+        off += cmdsize;
+    }
+
+    // Relocations are validated here, once both the symbol and section tables
+    // are known (their load commands can appear in either order): an extern
+    // relocation's symbolnum indexes `symbols`, a non-extern one names a
+    // 1-based section. The relocation-application fast paths index these
+    // without bounds checks, so a malformed object must be rejected now.
+    let nsyms = symbols.len() as u32;
+    let nsects = sections.len() as u32;
+    // A symbol defined in a section names it via n_sect (1-based); the layout
+    // indexes `sections`/`placements` by n_sect-1, so it must be in range.
+    for sym in &symbols {
+        if sym.is_defined_sect() && (sym.n_sect == 0 || sym.n_sect as u32 > nsects) {
+            bail!("{name}: symbol section number {} out of range", sym.n_sect);
+        }
+    }
+    for sec in &sections {
+        for r in &sec.relocs {
+            // r_address is the patch site's offset within this section; keeping
+            // it in range bounds the output write offset (out_base + r_address)
+            // the apply pass computes.
+            if (r.r_address as u64) >= sec.size {
+                bail!("{name}: relocation address {:#x} outside its section", r.r_address);
+            }
+            if r.is_extern() {
+                if r.symbolnum() >= nsyms {
+                    bail!("{name}: relocation symbol index {} out of range", r.symbolnum());
+                }
+            } else if r.symbolnum() > nsects {
+                bail!("{name}: relocation section index {} out of range", r.symbolnum());
+            }
+        }
+    }
+
+    Ok(MachoObject {
+        name,
+        data,
+        cputype: hdr.cputype,
+        sections,
+        symbols,
+        strtab_off,
+        strtab_len,
+    })
+}

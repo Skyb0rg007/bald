@@ -1,0 +1,267 @@
+//! Shared Mach-O linking model: target arch, output kinds, output
+//! sections and placements, import tables, stub emission, and the
+//! byte-level read/write helpers every Mach-O crate shares.
+
+use anyhow::{bail, Result};
+use rustc_hash::FxHashMap;
+
+#[allow(unused_imports)]
+use bald_macho::*;
+#[allow(unused_imports)]
+use bald_macho_input::{MachoDylib, MachoObject};
+
+pub const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
+pub const TEXT_BASE: u64 = 0x1_0000_0000;
+pub const SYMTAB_CMD_SIZE: u32 = 24;
+pub const DYSYMTAB_CMD_SIZE: u32 = 80;
+pub const BUILD_VERSION_CMD_SIZE: u32 = 24;
+pub const DYLD_INFO_CMD_SIZE: u32 = 48;
+pub const MAIN_CMD_SIZE: u32 = 24;
+pub const LINKEDIT_DATA_CMD_SIZE: u32 = 16;
+pub const ARM_THREAD_STATE64: u32 = 6;
+pub const ARM_THREAD_STATE64_COUNT: u32 = 68; // 34 u64 registers, counted in u32s
+pub const X86_THREAD_STATE64: u32 = 4;
+pub const X86_THREAD_STATE64_COUNT: u32 = 42; // 21 u64 registers, counted in u32s
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Arch {
+    Arm64,
+    X86_64,
+}
+
+impl Arch {
+    pub fn from_cputype(ct: i32) -> Option<Arch> {
+        match ct {
+            CPU_TYPE_ARM64 => Some(Arch::Arm64),
+            CPU_TYPE_X86_64 => Some(Arch::X86_64),
+            _ => None,
+        }
+    }
+    /// Page size for VM/file alignment (arm64 is 16 KiB, x86-64 is 4 KiB).
+    pub fn page(self) -> u64 {
+        match self {
+            Arch::Arm64 => 0x4000,
+            Arch::X86_64 => 0x1000,
+        }
+    }
+    pub fn cputype(self) -> i32 {
+        match self {
+            Arch::Arm64 => CPU_TYPE_ARM64,
+            Arch::X86_64 => CPU_TYPE_X86_64,
+        }
+    }
+    pub fn cpusubtype(self) -> i32 {
+        match self {
+            Arch::Arm64 => CPU_SUBTYPE_ARM64_ALL,
+            Arch::X86_64 => CPU_SUBTYPE_X86_64_ALL,
+        }
+    }
+    /// Size of one PLT-style stub entry.
+    pub fn stub_size(self) -> usize {
+        match self {
+            Arch::Arm64 => 12, // adrp + ldr + br
+            Arch::X86_64 => 6, // jmpq *GOT(%rip)
+        }
+    }
+}
+
+/// What kind of Mach-O image to produce.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OutputKind {
+    /// Self-contained static executable (LC_UNIXTHREAD, no dyld).
+    Executable,
+    /// Shared library (MH_DYLIB, base 0, LC_ID_DYLIB, exports + rebases).
+    Dylib,
+}
+
+pub struct MachoOpts<'a> {
+    pub kind: OutputKind,
+    pub entry: &'a str,
+    /// LC_ID_DYLIB install name for a dylib (defaults to the output path).
+    pub install_name: Option<&'a str>,
+}
+
+/// A merged output section (all input sections sharing a seg/sect name).
+pub struct OutSec {
+    pub segname: String,
+    pub sectname: String,
+    pub flags: u32,
+    pub align_pow2: u32,
+    pub size: u64,
+    pub addr: u64,
+    /// File offset of the section's bytes; 0 for zerofill.
+    pub offset: u32,
+    pub zerofill: bool,
+    /// section_64.reserved1/reserved2: for __stubs/__got these carry the
+    /// indirect-symbol-table start index and (stubs) the per-entry size.
+    pub reserved1: u32,
+    pub reserved2: u32,
+    /// (object index, input section index, offset within this out section).
+    pub parts: Vec<(usize, usize, u64)>,
+}
+
+/// Where an input section landed: output section index and byte offset.
+#[derive(Clone, Copy)]
+pub struct Placement {
+    pub out_sec: usize,
+    pub offset: u64,
+}
+
+/// A resolved global definition.
+#[derive(Clone, Copy)]
+pub enum Def {
+    /// Defined in an object's section: (object, input section, in-object value).
+    Section { obj: usize, sect: usize, value: u64 },
+    /// A common (tentative) symbol, allocated in __common at this final address.
+    Common { addr: u64 },
+}
+
+pub fn align_up(v: u64, align: u64) -> u64 {
+    if align <= 1 {
+        v
+    } else {
+        (v + align - 1) & !(align - 1)
+    }
+}
+
+/// Canonical output-section ordering: __TEXT first (code before const/cstring),
+/// then __DATA (initialized before zerofill). Everything else trails __DATA.
+pub fn seg_rank(seg: &str) -> u32 {
+    match seg {
+        "__TEXT" => 0,
+        "__DATA_CONST" => 1,
+        "__DATA" => 2,
+        _ => 3,
+    }
+}
+
+
+#[derive(Default)]
+pub struct Imports {
+    pub stub: FxHashMap<Vec<u8>, u64>,
+    pub got: FxHashMap<Vec<u8>, u64>,
+    pub names: rustc_hash::FxHashSet<Vec<u8>>,
+    /// TLV descriptor name → its __thread_ptrs slot address.
+    pub tlv: FxHashMap<Vec<u8>, u64>,
+}
+
+/// How an import is referenced: a call needs a stub, a GOT load needs a slot.
+pub enum ImportRef {
+    Call,
+    Got,
+}
+
+/// Does this relocation load a thread-local variable pointer (TLVP)?
+pub fn is_tlvp_reloc(arch: Arch, rtype: u8) -> bool {
+    match arch {
+        Arch::Arm64 => {
+            matches!(rtype, ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12)
+        }
+        Arch::X86_64 => rtype == X86_64_RELOC_TLV,
+    }
+}
+
+pub fn import_ref_kind(arch: Arch, rtype: u8) -> Option<ImportRef> {
+    match arch {
+        Arch::Arm64 => match rtype {
+            ARM64_RELOC_BRANCH26 => Some(ImportRef::Call),
+            ARM64_RELOC_GOT_LOAD_PAGE21
+            | ARM64_RELOC_GOT_LOAD_PAGEOFF12
+            | ARM64_RELOC_POINTER_TO_GOT => Some(ImportRef::Got),
+            _ => None,
+        },
+        Arch::X86_64 => match rtype {
+            X86_64_RELOC_BRANCH => Some(ImportRef::Call),
+            X86_64_RELOC_GOT_LOAD | X86_64_RELOC_GOT => Some(ImportRef::Got),
+            _ => None,
+        },
+    }
+}
+
+/// Write one PLT-style stub that jumps through the symbol's GOT slot.
+pub fn write_stub(out: &mut [u8], arch: Arch, field: usize, stub_addr: u64, slot_addr: u64) {
+    match arch {
+        Arch::Arm64 => {
+            // adrp x16, slot@page; ldr x16,[x16,slot@pageoff]; br x16.
+            let page_s = slot_addr & !0xfff;
+            let page_p = stub_addr & !0xfff;
+            let disp = page_s as i64 - page_p as i64;
+            let imm = (disp >> 12) as u32;
+            let immlo = (imm & 3) << 29;
+            let immhi = ((imm >> 2) & 0x7ffff) << 5;
+            write32(out, field, 0x9000_0010 | immlo | immhi);
+            let off12 = ((slot_addr & 0xfff) >> 3) as u32;
+            write32(out, field + 4, 0xf940_0210 | (off12 << 10));
+            write32(out, field + 8, 0xd61f_0200);
+        }
+        Arch::X86_64 => {
+            // jmpq *disp(%rip): ff 25 <rel32 to the GOT slot from end of insn>.
+            out[field] = 0xff;
+            out[field + 1] = 0x25;
+            let rel = slot_addr as i64 - (stub_addr as i64 + 6);
+            write32(out, field + 2, rel as u32);
+        }
+    }
+}
+
+pub fn align_u32(v: u32, a: u32) -> u32 {
+    (v + a - 1) & !(a - 1)
+}
+
+pub fn check_i32(v: i64) -> Result<()> {
+    if (i32::MIN as i64..=i32::MAX as i64).contains(&v) {
+        Ok(())
+    } else {
+        bail!("value {v} out of range for a 32-bit field")
+    }
+}
+
+/// Collect the internal absolute-pointer locations dyld must rebase: every
+/// 8-byte UNSIGNED relocation whose target is in-image (i.e. not an import,
+/// which is bound instead).
+#[allow(clippy::too_many_arguments)]
+pub fn put_load_dylib(out: &mut [u8], off: &mut usize, name: &str) {
+    let n = name.as_bytes();
+    let cmdsize = align_u32(24 + n.len() as u32 + 1, 8);
+    let dc = DylibCommand {
+        cmd: LC_LOAD_DYLIB,
+        cmdsize,
+        name_off: 24,
+        timestamp: 2,
+        current_version: 0x1_0000,
+        compatibility_version: 0x1_0000,
+    };
+    put(out, off, bytemuck::bytes_of(&dc));
+    put(out, off, n);
+    for _ in 0..(cmdsize as usize - 24 - n.len()) {
+        out[*off] = 0;
+        *off += 1;
+    }
+}
+
+/// Append `bytes` at `*off` in the output buffer, advancing the cursor.
+pub fn put(out: &mut [u8], off: &mut usize, bytes: &[u8]) {
+    out[*off..*off + bytes.len()].copy_from_slice(bytes);
+    *off += bytes.len();
+}
+
+pub fn read32(out: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes(out[off..off + 4].try_into().unwrap())
+}
+pub fn write32(out: &mut [u8], off: usize, v: u32) {
+    out[off..off + 4].copy_from_slice(&v.to_le_bytes());
+}
+pub fn read_field(out: &[u8], off: usize, width: usize) -> u64 {
+    match width {
+        8 => u64::from_le_bytes(out[off..off + 8].try_into().unwrap()),
+        4 => read32(out, off) as u64,
+        _ => 0,
+    }
+}
+pub fn write_field(out: &mut [u8], off: usize, width: usize, v: u64) {
+    match width {
+        8 => out[off..off + 8].copy_from_slice(&v.to_le_bytes()),
+        4 => write32(out, off, v as u32),
+        _ => {}
+    }
+}

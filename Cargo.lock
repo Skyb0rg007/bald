@@ -28,6 +28,8 @@ dependencies = [
  "bald-layout",
  "bald-layout-types",
  "bald-macho",
+ "bald-macho-input",
+ "bald-macho-link",
  "bald-output",
  "bald-reloc",
  "bald-resolve",
@@ -168,6 +170,92 @@ name = "bald-macho"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "bald-macho-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-input",
+ "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-dyld"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+]
+
+[[package]]
+name = "bald-macho-input"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-macho-link"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-dyld",
+ "bald-macho-input",
+ "bald-macho-reloc",
+ "bald-macho-sign",
+ "bald-macho-unwind",
+ "bald-macho-write",
+ "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-reloc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-input",
+ "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-sign"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-sha256",
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-macho-unwind"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+]
+
+[[package]]
+name = "bald-macho-write"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-input",
+ "bald-macho-reloc",
+ "bald-macho-unwind",
+ "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -1,0 +1,609 @@
+//! Mach-O output emission: __unwind_info conversion, the output
+//! symbol table, and the header/load-command writer.
+
+use anyhow::Result;
+use rustc_hash::FxHashMap;
+
+#[allow(unused_imports)]
+use bald_macho::*;
+#[allow(unused_imports)]
+use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_core::*;
+use bald_macho_reloc::*;
+
+pub fn resolve_cu_pointer(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    oi: usize,
+    cu_bytes: &[u8],
+    field_off: usize,
+    reloc_at: &FxHashMap<i64, RelocationInfo>,
+    base: u64,
+) -> Option<u64> {
+    let obj = &objects[oi];
+    let r = *reloc_at.get(&(field_off as i64))?;
+    let addr = if r.is_extern() {
+        let sym = &obj.symbols[r.symbolnum() as usize];
+        if sym.is_defined_sect() {
+            let def = Def::Section {
+                obj: oi,
+                sect: (sym.n_sect as usize).saturating_sub(1),
+                value: sym.n_value,
+            };
+            final_addr(out_secs, placements, objects, def)
+        } else {
+            // Extern to an import (e.g. a personality) — handled via the GOT,
+            // not here.
+            return None;
+        }
+    } else {
+        // Non-extern: the field holds the in-object address; rebase it into the
+        // referenced section's output location.
+        let field_val = u64::from_le_bytes(cu_bytes[field_off..field_off + 8].try_into().ok()?);
+        let sect = (r.symbolnum() as usize).saturating_sub(1);
+        let in_sec = obj.sections.get(sect)?;
+        let out = section_out_addr(out_secs, placements, oi, sect)?;
+        out + (field_val.wrapping_sub(in_sec.addr))
+    };
+    Some(addr - base)
+}
+
+/// Build and write the `__unwind_info` section from every object's
+/// `__compact_unwind` records.
+#[allow(clippy::too_many_arguments)]
+pub fn write_unwind_info(
+    out: &mut [u8],
+    unwind_sec: usize,
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    imports: &Imports,
+    pers_idx: &FxHashMap<Vec<u8>, usize>,
+    base: u64,
+) -> Result<()> {
+    use bald_macho_unwind::{encode, UnwindEntry};
+    // Personalities array: GOT-slot image offset per discovered personality,
+    // ordered by their assigned index.
+    let mut personalities = vec![0u32; pers_idx.len()];
+    for (name, &i) in pers_idx {
+        if let Some(&slot) = imports.got.get(name) {
+            personalities[i] = (slot - base) as u32;
+        }
+    }
+
+    let mut entries: Vec<UnwindEntry> = Vec::new();
+    let mut end_off = 0u32;
+    for (oi, obj) in objects.iter().enumerate() {
+        for sec in &obj.sections {
+            if sec.sectname != "__compact_unwind" {
+                continue;
+            }
+            let cu = obj.section_bytes(sec);
+            let reloc_at: FxHashMap<i64, RelocationInfo> =
+                sec.relocs.iter().map(|r| (r.r_address as i64, *r)).collect();
+            let n = (sec.size / 32) as usize;
+            for e in 0..n {
+                let bebase = e * 32;
+                let Some(func_off) = resolve_cu_pointer(
+                    out_secs, placements, objects, oi, cu, bebase, &reloc_at, base,
+                ) else {
+                    continue;
+                };
+                let length =
+                    u32::from_le_bytes(cu[bebase + 8..bebase + 12].try_into().unwrap());
+                let mut encoding =
+                    u32::from_le_bytes(cu[bebase + 12..bebase + 16].try_into().unwrap());
+                // Clear any linker-owned bits the compiler left; we set them.
+                encoding &= !(UNWIND_IS_NOT_FUNCTION_START
+                    | UNWIND_HAS_LSDA
+                    | UNWIND_PERSONALITY_MASK);
+                // Personality (field +16): set the 1-based index in the encoding.
+                if let Some(r) = reloc_at.get(&((bebase + 16) as i64)).filter(|r| r.is_extern()) {
+                    let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
+                    if let Some(&pi) = pers_idx.get(name) {
+                        encoding |= ((pi as u32) + 1) << UNWIND_PERSONALITY_SHIFT;
+                    }
+                }
+                // LSDA (field +24): image offset of the exception table.
+                let lsda_off = resolve_cu_pointer(
+                    out_secs,
+                    placements,
+                    objects,
+                    oi,
+                    cu,
+                    bebase + 24,
+                    &reloc_at,
+                    base,
+                )
+                .map(|v| v as u32);
+                if lsda_off.is_some() {
+                    encoding |= UNWIND_HAS_LSDA;
+                }
+                end_off = end_off.max(func_off as u32 + length);
+                entries.push(UnwindEntry {
+                    func_off: func_off as u32,
+                    encoding,
+                    lsda_off,
+                });
+            }
+        }
+    }
+    entries.sort_by_key(|e| e.func_off);
+    let blob = encode(&entries, &personalities, end_off);
+    let off = out_secs[unwind_sec].offset as usize;
+    out[off..off + blob.len()].copy_from_slice(&blob);
+    Ok(())
+}
+
+/// Is this extern relocation a reference to a dylib import?
+pub fn build_symtab(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    common_syms: &[(Vec<u8>, u64, u8)],
+    import_syms: &[Vec<u8>],
+    import_ordinal: &FxHashMap<Vec<u8>, i64>,
+) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32) {
+    let mut nlists = Vec::new();
+    let mut strtab = vec![0u8]; // index 0 is the empty string
+    let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(out_secs, out_sec) as u8 };
+    for (oi, obj) in objects.iter().enumerate() {
+        for sym in &obj.symbols {
+            if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
+                continue;
+            }
+            let sect = (sym.n_sect as usize).saturating_sub(1);
+            let Some(pl) = placements[oi].get(sect).copied().flatten() else {
+                continue;
+            };
+            let in_sec = &objects[oi].sections[sect];
+            let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
+            let name = obj.sym_name(sym);
+            let strx = strtab.len() as u32;
+            strtab.extend_from_slice(name);
+            strtab.push(0);
+            nlists.push(Nlist64 {
+                n_strx: strx,
+                n_type: N_SECT | N_EXT,
+                n_sect: n_sect_of(pl.out_sec),
+                n_desc: 0,
+                n_value: addr,
+            });
+        }
+    }
+    // Common (tentative) symbols, defined at their __common address.
+    for (name, addr, nsect) in common_syms {
+        let strx = strtab.len() as u32;
+        strtab.extend_from_slice(name);
+        strtab.push(0);
+        nlists.push(Nlist64 {
+            n_strx: strx,
+            n_type: N_SECT | N_EXT,
+            n_sect: *nsect,
+            n_desc: 0,
+            n_value: *addr,
+        });
+    }
+    let ndef = nlists.len() as u32;
+
+    // Undefined imports: N_UNDF | N_EXT, two-level namespace ordinal in the
+    // high byte of n_desc so dyld knows which dylib to bind from.
+    let mut import_index = FxHashMap::default();
+    for name in import_syms {
+        let strx = strtab.len() as u32;
+        strtab.extend_from_slice(name);
+        strtab.push(0);
+        // Two-level library ordinal in n_desc's high byte; flat/undefined
+        // imports use DYNAMIC_LOOKUP (0xfe) so dyld searches all images.
+        let ord = match import_ordinal.get(name).copied().unwrap_or(0) {
+            o if o >= 1 => o as u16,
+            _ => 0xfe, // DYNAMIC_LOOKUP_ORDINAL
+        };
+        import_index.insert(name.clone(), nlists.len() as u32);
+        nlists.push(Nlist64 {
+            n_strx: strx,
+            n_type: N_UNDF | N_EXT,
+            n_sect: 0,
+            n_desc: ord << 8, // SET_LIBRARY_ORDINAL
+            n_value: 0,
+        });
+    }
+    (nlists, strtab, import_index, ndef)
+}
+
+/// 1-based output section number in emission order (__TEXT sects, then others).
+pub fn out_sec_number(out_secs: &[OutSec], target: usize) -> usize {
+    let mut n = 0usize;
+    // __TEXT sections first, then the rest, matching write_header order.
+    for pass in [true, false] {
+        for (i, s) in out_secs.iter().enumerate() {
+            let is_text = s.segname == "__TEXT";
+            if is_text != pass {
+                continue;
+            }
+            n += 1;
+            if i == target {
+                return n;
+            }
+        }
+    }
+    0
+}
+
+// --- Field read/write helpers ----------------------------------------------
+
+/// Emit one LC_LOAD_DYLIB with the dependency's install name.
+pub struct CommandInputs<'a> {
+    pub dylib: bool,
+    pub dynamic_exe: bool,
+    pub install_name: &'a str,
+    pub dylib_names: Vec<String>,
+    pub sizeofcmds: u32,
+    pub text_vmsize: u64,
+    pub text_filesize: u64,
+    pub data_vmaddr: u64,
+    pub data_vmsize: u64,
+    pub data_fileoff: u64,
+    pub data_filesize: u64,
+    pub linkedit_fileoff: u64,
+    pub linkedit_vmaddr: u64,
+    pub linkedit_vmsize: u64,
+    pub linkedit_size: u64,
+    pub rebase_off: u32,
+    pub rebase_size: u32,
+    pub bind_off: u32,
+    pub bind_size: u32,
+    pub export_off: u32,
+    pub export_size: u32,
+    pub symoff: u32,
+    pub nsyms: u32,
+    pub ndef: u32,
+    pub nundef: u32,
+    pub indirect_off: u32,
+    pub nindirect: u32,
+    pub stroff: u32,
+    pub strsize: u32,
+    pub code_sig_off: u32,
+    pub code_sig_size: u32,
+    pub entry_addr: u64,
+    pub base: u64,
+    pub page: u64,
+    pub cputype: i32,
+    pub cpusubtype: i32,
+    pub arch: Arch,
+}
+
+pub fn write_header_and_commands(
+    out: &mut [u8],
+    c: &CommandInputs,
+    out_secs: &[OutSec],
+    text_out: &[usize],
+    data_out: &[usize],
+) {
+    // Every command set also ends with LC_CODE_SIGNATURE (+1).
+    let (filetype, flags, ncmds) = if c.dylib {
+        // TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, ID_DYLIB, BUILD,
+        // CODE_SIGNATURE, and one LC_LOAD_DYLIB per dependency. A dylib with
+        // no undefined symbols keeps MH_NOUNDEFS; imports clear it.
+        let flags = if c.nundef == 0 {
+            MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL
+        } else {
+            MH_DYLDLINK | MH_TWOLEVEL
+        };
+        (MH_DYLIB, flags, 9 + c.dylib_names.len() as u32)
+    } else if c.dynamic_exe {
+        // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
+        // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
+        (
+            MH_EXECUTE,
+            MH_DYLDLINK | MH_TWOLEVEL | MH_PIE,
+            10 + c.dylib_names.len() as u32 + 1,
+        )
+    } else {
+        // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
+        (MH_EXECUTE, MH_NOUNDEFS, 8u32 + 1)
+    };
+    let hdr = MachHeader64 {
+        magic: MH_MAGIC_64,
+        cputype: c.cputype,
+        cpusubtype: c.cpusubtype,
+        filetype,
+        ncmds,
+        sizeofcmds: c.sizeofcmds,
+        flags,
+        reserved: 0,
+    };
+    out[..32].copy_from_slice(bytemuck::bytes_of(&hdr));
+
+    let mut off = 32usize;
+
+    // __PAGEZERO (executables only).
+    if !c.dylib {
+        let pz = SegmentCommand64 {
+            cmd: LC_SEGMENT_64,
+            cmdsize: 72,
+            segname: to_name16("__PAGEZERO"),
+            vmaddr: 0,
+            vmsize: PAGEZERO_SIZE,
+            fileoff: 0,
+            filesize: 0,
+            maxprot: 0,
+            initprot: 0,
+            nsects: 0,
+            flags: 0,
+        };
+        put(out, &mut off, bytemuck::bytes_of(&pz));
+    }
+
+    // __TEXT (with sections).
+    write_segment_with_sects(
+        out,
+        &mut off,
+        "__TEXT",
+        c.base,
+        c.text_vmsize,
+        0,
+        c.text_filesize,
+        VM_PROT_READ | VM_PROT_EXECUTE,
+        VM_PROT_READ | VM_PROT_EXECUTE,
+        out_secs,
+        text_out,
+    );
+
+    // __DATA (with sections).
+    write_segment_with_sects(
+        out,
+        &mut off,
+        "__DATA",
+        c.data_vmaddr,
+        c.data_vmsize,
+        c.data_fileoff,
+        c.data_filesize,
+        VM_PROT_READ | VM_PROT_WRITE,
+        VM_PROT_READ | VM_PROT_WRITE,
+        out_secs,
+        data_out,
+    );
+
+    // __LINKEDIT.
+    let le = SegmentCommand64 {
+        cmd: LC_SEGMENT_64,
+        cmdsize: 72,
+        segname: to_name16("__LINKEDIT"),
+        vmaddr: c.linkedit_vmaddr,
+        vmsize: c.linkedit_vmsize.max(c.page),
+        fileoff: c.linkedit_fileoff,
+        filesize: c.linkedit_size,
+        maxprot: VM_PROT_READ,
+        initprot: VM_PROT_READ,
+        nsects: 0,
+        flags: 0,
+    };
+    put(out, &mut off, bytemuck::bytes_of(&le));
+
+    // LC_DYLD_INFO_ONLY: rebase (+ export for a dylib, + bind for an exe).
+    if c.dylib || c.dynamic_exe {
+        let di = DyldInfoCommand {
+            cmd: LC_DYLD_INFO_ONLY,
+            cmdsize: DYLD_INFO_CMD_SIZE,
+            rebase_off: if c.rebase_size > 0 { c.rebase_off } else { 0 },
+            rebase_size: c.rebase_size,
+            bind_off: if c.bind_size > 0 { c.bind_off } else { 0 },
+            bind_size: c.bind_size,
+            weak_bind_off: 0,
+            weak_bind_size: 0,
+            lazy_bind_off: 0,
+            lazy_bind_size: 0,
+            export_off: if c.export_size > 0 { c.export_off } else { 0 },
+            export_size: c.export_size,
+        };
+        put(out, &mut off, bytemuck::bytes_of(&di));
+    }
+
+    // LC_SYMTAB.
+    let st = SymtabCommand {
+        cmd: LC_SYMTAB,
+        cmdsize: SYMTAB_CMD_SIZE,
+        symoff: c.symoff,
+        nsyms: c.nsyms,
+        stroff: c.stroff,
+        strsize: c.strsize,
+    };
+    put(out, &mut off, bytemuck::bytes_of(&st));
+
+    // LC_DYSYMTAB: defined externals then undefined imports; the indirect
+    // symbol table backs __stubs/__got.
+    let dst = DysymtabCommand {
+        cmd: LC_DYSYMTAB,
+        cmdsize: DYSYMTAB_CMD_SIZE,
+        ilocalsym: 0,
+        nlocalsym: 0,
+        iextdefsym: 0,
+        nextdefsym: c.ndef,
+        iundefsym: c.ndef,
+        nundefsym: c.nundef,
+        tocoff: 0,
+        ntoc: 0,
+        modtaboff: 0,
+        nmodtab: 0,
+        extrefsymoff: 0,
+        nextrefsyms: 0,
+        indirectsymoff: if c.nindirect > 0 { c.indirect_off } else { 0 },
+        nindirectsyms: c.nindirect,
+        extreloff: 0,
+        nextrel: 0,
+        locreloff: 0,
+        nlocrel: 0,
+    };
+    put(out, &mut off, bytemuck::bytes_of(&dst));
+
+    // LC_ID_DYLIB (dylibs): the install name other images record as NEEDED.
+    if c.dylib {
+        let name = c.install_name.as_bytes();
+        let cmdsize = align_u32(24 + name.len() as u32 + 1, 8);
+        let idc = DylibCommand {
+            cmd: LC_ID_DYLIB,
+            cmdsize,
+            name_off: 24,
+            timestamp: 1,
+            current_version: 0x1_0000,       // 1.0.0
+            compatibility_version: 0x1_0000, // 1.0.0
+        };
+        put(out, &mut off, bytemuck::bytes_of(&idc));
+        put(out, &mut off, name);
+        // Pad the name to cmdsize with NULs.
+        let pad = cmdsize as usize - 24 - name.len();
+        for _ in 0..pad {
+            out[off] = 0;
+            off += 1;
+        }
+    }
+
+    // LC_LOAD_DYLIB per dependency (dylibs; dynamic executables emit theirs
+    // alongside the dyld/main commands below).
+    if c.dylib {
+        for dep in &c.dylib_names {
+            put_load_dylib(out, &mut off, dep);
+        }
+    }
+
+    // LC_BUILD_VERSION (macOS 11.0).
+    let bv = BuildVersionCommand {
+        cmd: LC_BUILD_VERSION,
+        cmdsize: BUILD_VERSION_CMD_SIZE,
+        platform: PLATFORM_MACOS,
+        minos: 11 << 16,
+        sdk: 11 << 16,
+        ntools: 0,
+    };
+    put(out, &mut off, bytemuck::bytes_of(&bv));
+
+    // Dynamic executable: dyld path, load dylibs, and the LC_MAIN entry.
+    if c.dynamic_exe {
+        // LC_LOAD_DYLINKER: /usr/lib/dyld.
+        const DYLD_PATH: &str = "/usr/lib/dyld";
+        let name = DYLD_PATH.as_bytes();
+        let cmdsize = align_u32(12 + name.len() as u32 + 1, 8);
+        let dl = DylinkerCommand {
+            cmd: LC_LOAD_DYLINKER,
+            cmdsize,
+            name_off: 12,
+        };
+        put(out, &mut off, bytemuck::bytes_of(&dl));
+        put(out, &mut off, name);
+        for _ in 0..(cmdsize as usize - 12 - name.len()) {
+            out[off] = 0;
+            off += 1;
+        }
+
+        // LC_MAIN: entry as a file offset from the __TEXT segment start.
+        let main = EntryPointCommand {
+            cmd: LC_MAIN,
+            cmdsize: MAIN_CMD_SIZE,
+            entryoff: c.entry_addr - c.base,
+            stacksize: 0,
+        };
+        put(out, &mut off, bytemuck::bytes_of(&main));
+
+        // LC_LOAD_DYLIB per dependency (ordinal = position in this list).
+        for dep in &c.dylib_names {
+            put_load_dylib(out, &mut off, dep);
+        }
+    }
+
+    // LC_UNIXTHREAD (static executables only): initial register state, pc.
+    if !c.dylib && !c.dynamic_exe {
+        let mut thread = Vec::new();
+        thread.extend_from_slice(&LC_UNIXTHREAD.to_le_bytes());
+        match c.arch {
+            Arch::Arm64 => {
+                let ts_size = 8 + 8 + ARM_THREAD_STATE64_COUNT * 4;
+                thread.extend_from_slice(&ts_size.to_le_bytes());
+                thread.extend_from_slice(&ARM_THREAD_STATE64.to_le_bytes());
+                thread.extend_from_slice(&ARM_THREAD_STATE64_COUNT.to_le_bytes());
+                // 34 u64: x0..x28, fp, lr, sp, pc, cpsr(+pad); pc is #32.
+                let mut regs = [0u64; 33];
+                regs[32] = c.entry_addr;
+                for r in regs {
+                    thread.extend_from_slice(&r.to_le_bytes());
+                }
+                thread.extend_from_slice(&0u32.to_le_bytes()); // cpsr
+                thread.extend_from_slice(&0u32.to_le_bytes()); // pad
+            }
+            Arch::X86_64 => {
+                let ts_size = 8 + 8 + X86_THREAD_STATE64_COUNT * 4;
+                thread.extend_from_slice(&ts_size.to_le_bytes());
+                thread.extend_from_slice(&X86_THREAD_STATE64.to_le_bytes());
+                thread.extend_from_slice(&X86_THREAD_STATE64_COUNT.to_le_bytes());
+                // 21 u64: rax..r15 (16), rip(16), rflags, cs, fs, gs; rip is #16.
+                let mut regs = [0u64; 21];
+                regs[16] = c.entry_addr;
+                for r in regs {
+                    thread.extend_from_slice(&r.to_le_bytes());
+                }
+            }
+        }
+        put(out, &mut off, &thread);
+    }
+
+    // LC_CODE_SIGNATURE (last): points at the ad-hoc signature in __LINKEDIT.
+    let cs = LinkeditDataCommand {
+        cmd: LC_CODE_SIGNATURE,
+        cmdsize: LINKEDIT_DATA_CMD_SIZE,
+        dataoff: c.code_sig_off,
+        datasize: c.code_sig_size,
+    };
+    put(out, &mut off, bytemuck::bytes_of(&cs));
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn write_segment_with_sects(
+    out: &mut [u8],
+    off: &mut usize,
+    name: &str,
+    vmaddr: u64,
+    vmsize: u64,
+    fileoff: u64,
+    filesize: u64,
+    maxprot: i32,
+    initprot: i32,
+    out_secs: &[OutSec],
+    members: &[usize],
+) {
+    let nsects = members.len() as u32;
+    let seg = SegmentCommand64 {
+        cmd: LC_SEGMENT_64,
+        cmdsize: 72 + 80 * nsects,
+        segname: to_name16(name),
+        vmaddr,
+        vmsize,
+        fileoff,
+        filesize,
+        maxprot,
+        initprot,
+        nsects,
+        flags: 0,
+    };
+    out[*off..*off + 72].copy_from_slice(bytemuck::bytes_of(&seg));
+    *off += 72;
+    for &i in members {
+        let os = &out_secs[i];
+        let sc = Section64 {
+            sectname: to_name16(&os.sectname),
+            segname: to_name16(&os.segname),
+            addr: os.addr,
+            size: os.size,
+            offset: if os.zerofill { 0 } else { os.offset },
+            align: os.align_pow2,
+            reloff: 0,
+            nreloc: 0,
+            flags: os.flags,
+            reserved1: os.reserved1, // indirect-symtab start for stubs/GOT
+            reserved2: os.reserved2, // stub entry size
+            reserved3: 0,
+        };
+        out[*off..*off + 80].copy_from_slice(bytemuck::bytes_of(&sc));
+        *off += 80;
+    }
+}

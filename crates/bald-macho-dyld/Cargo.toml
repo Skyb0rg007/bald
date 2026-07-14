@@ -1,0 +1,7 @@
+[package]
+name = "bald-macho-dyld"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho = { path = "../bald-macho" }

@@ -1,0 +1,905 @@
+//! The Mach-O link driver: lays out segments/sections, gathers
+//! imports, rebases, and bind records, and writes executables and
+//! dylibs.
+
+//! `__unwind_info` table. Dylibs may themselves import from other dylibs
+//! (two-level or flat load-time lookup). Thread-local variables are supported
+//! via a `__thread_ptrs` table and `__tlv_bootstrap` binds. Still to come:
+//! dyld chained fixups.
+
+use anyhow::{bail, Result};
+use rustc_hash::FxHashMap;
+use std::path::Path;
+
+use bald_macho::*;
+use bald_macho_dyld as macho_dyld;
+use bald_macho_dyld::{Bind, Export, Rebase};
+use bald_macho_input::{MachoDylib, MachoObject};
+
+
+/// Target architecture of the link (all inputs must agree).
+pub use bald_macho_core::*;
+use bald_macho_reloc::*;
+use bald_macho_write::*;
+
+pub fn link(
+    output: &Path,
+    opts: &MachoOpts,
+    objects: Vec<MachoObject>,
+    dylibs: Vec<MachoDylib>,
+) -> Result<()> {
+    let arch = objects
+        .first()
+        .and_then(|o| Arch::from_cputype(o.cputype))
+        .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
+    for o in &objects {
+        if Arch::from_cputype(o.cputype) != Some(arch) {
+            bail!("{}: mixed or unsupported architecture (cputype {:#x})", o.name, o.cputype);
+        }
+    }
+    let page = arch.page();
+    let stub_size = arch.stub_size();
+    let dylib = opts.kind == OutputKind::Dylib;
+    // An executable is "dynamic" (has a dyld dependency, LC_MAIN, binds) when
+    // it links against shared libraries; otherwise it's a static UNIXTHREAD
+    // image. A dylib always carries dyld metadata.
+    let dynamic_exe = !dylib && !dylibs.is_empty();
+    // PIE base 0 for a dylib; dynamic executables are PIE too (dyld slides
+    // them); a static executable loads at its fixed base.
+    let base = if dylib { 0 } else { TEXT_BASE };
+
+    // A dylib or a dynamic executable carries dyld metadata (imports, binds).
+    let has_dyld = dylib || dynamic_exe;
+
+    // Import map: exported symbol name -> 1-based dylib ordinal (its position
+    // in the LC_LOAD_DYLIB list). First dylib to export a name wins.
+    let mut import_ordinal: FxHashMap<Vec<u8>, i64> = FxHashMap::default();
+    for (di, dl) in dylibs.iter().enumerate() {
+        for name in &dl.exports {
+            import_ordinal.entry(name.clone()).or_insert((di + 1) as i64);
+        }
+    }
+    // The dylib ordinal to bind an undefined external against: the dylib that
+    // exports it, or — for a shared library — a flat load-time lookup. An
+    // executable must resolve every symbol, so unknown names are not imports.
+    let import_ord_of = |name: &[u8]| -> Option<i64> {
+        import_ordinal
+            .get(name)
+            .copied()
+            .or(if dylib { Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64) } else { None })
+    };
+
+    // --- Merge input sections into output sections. -------------------------
+    let mut out_secs: Vec<OutSec> = Vec::new();
+    let mut sec_index: FxHashMap<(String, String), usize> = FxHashMap::default();
+    // placements[obj][sect] = Placement
+    let mut placements: Vec<Vec<Option<Placement>>> = Vec::with_capacity(objects.len());
+
+    for (oi, obj) in objects.iter().enumerate() {
+        let mut pls = vec![None; obj.sections.len()];
+        for (si, sec) in obj.sections.iter().enumerate() {
+            // Skip the Mach-O unwind bookkeeping sections for v1.
+            if sec.segname == "__LD" || sec.sectname == "__compact_unwind" {
+                continue;
+            }
+            let key = (sec.segname.clone(), sec.sectname.clone());
+            let idx = *sec_index.entry(key).or_insert_with(|| {
+                out_secs.push(OutSec {
+                    segname: sec.segname.clone(),
+                    sectname: sec.sectname.clone(),
+                    flags: sec.flags,
+                    align_pow2: sec.align_pow2,
+                    size: 0,
+                    addr: 0,
+                    offset: 0,
+                    zerofill: sec.is_zerofill(),
+                    reserved1: 0,
+                    reserved2: 0,
+                    parts: Vec::new(),
+                });
+                out_secs.len() - 1
+            });
+            let os = &mut out_secs[idx];
+            os.align_pow2 = os.align_pow2.max(sec.align_pow2);
+            os.flags |= sec.flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS);
+            let align = 1u64 << sec.align_pow2;
+            os.size = align_up(os.size, align);
+            let off = os.size;
+            os.parts.push((oi, si, off));
+            os.size += sec.size;
+            pls[si] = Some(Placement {
+                out_sec: idx,
+                offset: off,
+            });
+        }
+        placements.push(pls);
+    }
+
+    // --- Resolve symbols. ---------------------------------------------------
+    // Global defined symbols (N_SECT | N_EXT) keyed by name; commons collected
+    // separately and placed into __DATA,__common as zerofill.
+    let mut globals: FxHashMap<Vec<u8>, Def> = FxHashMap::default();
+    for (oi, obj) in objects.iter().enumerate() {
+        for sym in &obj.symbols {
+            if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
+                continue;
+            }
+            let name = obj.sym_name(sym).to_vec();
+            let def = Def::Section {
+                obj: oi,
+                sect: (sym.n_sect as usize).saturating_sub(1),
+                value: sym.n_value,
+            };
+            // First strong definition wins; weak defs yield to strong.
+            match globals.get(&name) {
+                Some(_) if !sym.is_weak_def() => {
+                    // A second strong definition is a duplicate symbol.
+                    bail!(
+                        "duplicate symbol: {}",
+                        String::from_utf8_lossy(&name)
+                    );
+                }
+                Some(_) => {}
+                None => {
+                    globals.insert(name, def);
+                }
+            }
+        }
+    }
+
+    // Common (tentative) symbols: allocate one slot per name in __common,
+    // largest size and alignment across objects win.
+    let mut commons: FxHashMap<Vec<u8>, (u64, u32)> = FxHashMap::default();
+    for obj in &objects {
+        for sym in &obj.symbols {
+            if !sym.is_common() {
+                continue;
+            }
+            let name = obj.sym_name(sym).to_vec();
+            // A real definition overrides a tentative one.
+            if globals.contains_key(&name) {
+                continue;
+            }
+            let e = commons.entry(name).or_insert((0, 0));
+            e.0 = e.0.max(sym.n_value);
+            e.1 = e.1.max(sym.comm_align());
+        }
+    }
+
+    // --- Discover imports and synthesize __stubs / __got. -------------------
+    // For a dynamic executable, an undefined external that a dylib exports is
+    // an import. How it is referenced decides its machinery: a call needs a
+    // stub (which indirects through a GOT slot), a GOT_LOAD needs a GOT slot,
+    // and a bare 64-bit pointer is bound in place. Each stub target also gets
+    // a GOT slot (that is what the stub loads).
+    let mut stub_names: Vec<Vec<u8>> = Vec::new();
+    let mut stub_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut got_names: Vec<Vec<u8>> = Vec::new();
+    let mut got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    // Every referenced import (any ref kind), for the apply pass to recognize.
+    let mut import_all: rustc_hash::FxHashSet<Vec<u8>> = rustc_hash::FxHashSet::default();
+    let add_got = |name: &[u8], got_names: &mut Vec<Vec<u8>>, got_idx: &mut FxHashMap<Vec<u8>, usize>| {
+        if !got_idx.contains_key(name) {
+            got_idx.insert(name.to_vec(), got_names.len());
+            got_names.push(name.to_vec());
+        }
+    };
+    if has_dyld {
+        for obj in &objects {
+            for sec in &obj.sections {
+                for r in &sec.relocs {
+                    if !r.is_extern() {
+                        continue;
+                    }
+                    let sym = &obj.symbols[r.symbolnum() as usize];
+                    if sym.is_defined_sect() {
+                        continue;
+                    }
+                    let name = obj.sym_name(sym);
+                    if commons.contains_key(name) {
+                        continue; // a common is defined in __common, not imported
+                    }
+                    if import_ord_of(name).is_none() {
+                        continue;
+                    }
+                    import_all.insert(name.to_vec());
+                    match import_ref_kind(arch, r.r_type()) {
+                        Some(ImportRef::Call) => {
+                            if !stub_idx.contains_key(name) {
+                                stub_idx.insert(name.to_vec(), stub_names.len());
+                                stub_names.push(name.to_vec());
+                            }
+                            add_got(name, &mut got_names, &mut got_idx);
+                        }
+                        Some(ImportRef::Got) => {
+                            add_got(name, &mut got_names, &mut got_idx);
+                        }
+                        None => {} // UNSIGNED etc: bound directly in place
+                    }
+                }
+            }
+        }
+    }
+    // Compact-unwind personalities (e.g. ___gxx_personality_v0) are referenced
+    // through the GOT; discover them and assign a 1-based index. LSDAs are
+    // local sections, resolved later.
+    let mut pers_names: Vec<Vec<u8>> = Vec::new();
+    let mut pers_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut cu_entry_count = 0usize;
+    let mut cu_lsda_count = 0usize;
+    for obj in &objects {
+        for sec in &obj.sections {
+            if sec.sectname != "__compact_unwind" {
+                continue;
+            }
+            cu_entry_count += (sec.size / 32) as usize;
+            for r in &sec.relocs {
+                let within = (r.r_address as u64) % 32;
+                if within == 24 {
+                    cu_lsda_count += 1; // lsda field
+                } else if within == 16 && r.is_extern() {
+                    // personality field: a personality function referenced
+                    // through the GOT (imported, or flat for a dylib).
+                    let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
+                    if has_dyld && import_ord_of(name).is_some() && !pers_idx.contains_key(name) {
+                        pers_idx.insert(name.to_vec(), pers_names.len());
+                        pers_names.push(name.to_vec());
+                        add_got(name, &mut got_names, &mut got_idx);
+                    }
+                }
+            }
+        }
+    }
+    // Thread-local variable references (TLVP): each unique TLV descriptor a
+    // TLVP_LOAD reloc points at gets a slot in __DATA,__thread_ptrs holding
+    // the descriptor's address. dyld reads the slot, calls the descriptor's
+    // thunk, and returns the variable's per-thread address.
+    let mut tlvp_names: Vec<Vec<u8>> = Vec::new();
+    let mut tlvp_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    if has_dyld {
+        for obj in &objects {
+            for sec in &obj.sections {
+                for r in &sec.relocs {
+                    if r.is_extern() && is_tlvp_reloc(arch, r.r_type()) {
+                        let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
+                        if !tlvp_idx.contains_key(name) {
+                            tlvp_idx.insert(name.to_vec(), tlvp_names.len());
+                            tlvp_names.push(name.to_vec());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let tlvp_sec = (!tlvp_names.is_empty()).then(|| {
+        out_secs.push(OutSec {
+            segname: "__DATA".into(),
+            sectname: "__thread_ptrs".into(),
+            flags: S_THREAD_LOCAL_VARIABLE_POINTERS,
+            align_pow2: 3,
+            size: (tlvp_names.len() * 8) as u64,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        });
+        out_secs.len() - 1
+    });
+
+    let unwind_size = bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, pers_names.len());
+    let unwind_sec = (unwind_size > 0).then(|| {
+        out_secs.push(OutSec {
+            segname: "__TEXT".into(),
+            sectname: "__unwind_info".into(),
+            flags: S_REGULAR,
+            align_pow2: 2,
+            size: unwind_size as u64,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        });
+        out_secs.len() - 1
+    });
+
+    let stubs_sec = (!stub_names.is_empty()).then(|| {
+        out_secs.push(OutSec {
+            segname: "__TEXT".into(),
+            sectname: "__stubs".into(),
+            flags: S_SYMBOL_STUBS | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
+            align_pow2: 2,
+            size: (stub_names.len() * stub_size) as u64,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: stub_size as u32,
+            parts: Vec::new(),
+        });
+        out_secs.len() - 1
+    });
+    let got_sec = (!got_names.is_empty()).then(|| {
+        out_secs.push(OutSec {
+            segname: "__DATA".into(),
+            sectname: "__got".into(),
+            flags: S_NON_LAZY_SYMBOL_POINTERS,
+            align_pow2: 3,
+            size: (got_names.len() * 8) as u64,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        });
+        out_secs.len() - 1
+    });
+
+    // __DATA,__common (zerofill) for the tentative definitions. Assign each an
+    // aligned offset; addresses are resolved once the section has one.
+    let mut common_layout: Vec<(Vec<u8>, u64)> = Vec::new(); // (name, offset)
+    let common_sec = (!commons.is_empty()).then(|| {
+        let mut names: Vec<&Vec<u8>> = commons.keys().collect();
+        names.sort();
+        let mut size = 0u64;
+        let mut max_align = 3u32;
+        for name in names {
+            let (sz, al) = commons[name];
+            let align = 1u64 << al;
+            max_align = max_align.max(al);
+            size = align_up(size, align);
+            common_layout.push((name.clone(), size));
+            size += sz;
+        }
+        out_secs.push(OutSec {
+            segname: "__DATA".into(),
+            sectname: "__common".into(),
+            flags: S_ZEROFILL,
+            align_pow2: max_align,
+            size,
+            addr: 0,
+            offset: 0,
+            zerofill: true,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        });
+        out_secs.len() - 1
+    });
+
+    // Order output sections: by segment, then code/data/zerofill within.
+    let mut order: Vec<usize> = (0..out_secs.len()).collect();
+    order.sort_by_key(|&i| {
+        let s = &out_secs[i];
+        let is_code = s.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
+        (
+            seg_rank(&s.segname),
+            if is_code { 0u32 } else { 1 }, // code before const within __TEXT
+            if s.zerofill { 1u32 } else { 0 }, // zerofill last within a segment
+            s.sectname.clone(),
+        )
+    });
+
+    // --- Assign addresses. --------------------------------------------------
+    // __TEXT begins at the image base and holds the header + load commands at
+    // its front; sections follow. We size the load commands first (their sizes
+    // do not depend on addresses), so we know how far into __TEXT code starts.
+    let text_out: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|&i| out_secs[i].segname == "__TEXT")
+        .collect();
+    let data_out: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|&i| out_secs[i].segname != "__TEXT")
+        .collect();
+
+    // Load-command sizing. The set is fixed per output kind (their sizes do
+    // not depend on addresses), so we can size them before laying out.
+    let n_text_sects = text_out.len() as u32;
+    let n_data_sects = data_out.len() as u32;
+    let sizeof_seg = |nsects: u32| 72 + 80 * nsects;
+    let install_name = opts
+        .install_name
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| output.display().to_string());
+    let id_dylib_size = align_u32(24 + install_name.len() as u32 + 1, 8);
+    let unixthread_size = 8 + 8
+        + match arch {
+            Arch::Arm64 => ARM_THREAD_STATE64_COUNT,
+            Arch::X86_64 => X86_THREAD_STATE64_COUNT,
+        } * 4; // cmd + state header + registers
+    const DYLD_PATH: &str = "/usr/lib/dyld";
+    let dylinker_size = align_u32(12 + DYLD_PATH.len() as u32 + 1, 8);
+    let load_dylibs_size: u32 = dylibs
+        .iter()
+        .map(|d| align_u32(24 + d.install_name.len() as u32 + 1, 8))
+        .sum();
+    let mut sizeofcmds: u32 = sizeof_seg(n_text_sects)  // __TEXT
+        + sizeof_seg(n_data_sects)                      // __DATA
+        + sizeof_seg(0)                                 // __LINKEDIT
+        + SYMTAB_CMD_SIZE
+        + DYSYMTAB_CMD_SIZE
+        + BUILD_VERSION_CMD_SIZE
+        + LINKEDIT_DATA_CMD_SIZE; // LC_CODE_SIGNATURE (arm64 is always signed)
+    if dylib {
+        sizeofcmds += DYLD_INFO_CMD_SIZE + id_dylib_size + load_dylibs_size;
+    } else if dynamic_exe {
+        // __PAGEZERO, LC_DYLD_INFO, LC_LOAD_DYLINKER, LC_MAIN, LC_LOAD_DYLIB×n.
+        sizeofcmds += sizeof_seg(0)
+            + DYLD_INFO_CMD_SIZE
+            + dylinker_size
+            + MAIN_CMD_SIZE
+            + load_dylibs_size;
+    } else {
+        sizeofcmds += sizeof_seg(0) /* __PAGEZERO */ + unixthread_size;
+    }
+    let header_and_cmds = 32 + sizeofcmds as u64;
+
+    // __TEXT layout: sections begin after the header+commands.
+    let mut addr = base + header_and_cmds;
+    for &i in &text_out {
+        let align = 1u64 << out_secs[i].align_pow2;
+        addr = align_up(addr, align);
+        out_secs[i].addr = addr;
+        addr += out_secs[i].size;
+    }
+    let text_vmsize = align_up(addr - base, page);
+    let text_filesize = text_vmsize; // header+cmds+code all file-backed
+
+    // __DATA follows __TEXT on the next page.
+    let data_vmaddr = base + text_vmsize;
+    addr = data_vmaddr;
+    let mut data_filesz = 0u64;
+    for &i in &data_out {
+        let align = 1u64 << out_secs[i].align_pow2;
+        addr = align_up(addr, align);
+        out_secs[i].addr = addr;
+        if !out_secs[i].zerofill {
+            data_filesz = addr - data_vmaddr + out_secs[i].size;
+        }
+        addr += out_secs[i].size;
+    }
+    let data_vmsize = align_up(addr - data_vmaddr, page);
+    let data_filesize = align_up(data_filesz, page);
+
+    // File offsets: __TEXT at 0, __DATA right after, __LINKEDIT after __DATA.
+    for &i in &text_out {
+        out_secs[i].offset = (out_secs[i].addr - base) as u32;
+    }
+    let data_fileoff = text_filesize;
+    for &i in &data_out {
+        if out_secs[i].zerofill {
+            out_secs[i].offset = 0;
+        } else {
+            out_secs[i].offset = (data_fileoff + (out_secs[i].addr - data_vmaddr)) as u32;
+        }
+    }
+    let linkedit_fileoff = data_fileoff + data_filesize;
+
+    // --- Stub / GOT addresses and the import→address maps. -----------------
+    let stubs_addr = stubs_sec.map(|i| out_secs[i].addr).unwrap_or(0);
+    let got_addr = got_sec.map(|i| out_secs[i].addr).unwrap_or(0);
+    let mut imports = Imports::default();
+    for (n, name) in stub_names.iter().enumerate() {
+        imports
+            .stub
+            .insert(name.clone(), stubs_addr + (n * stub_size) as u64);
+    }
+    for (n, name) in got_names.iter().enumerate() {
+        imports.got.insert(name.clone(), got_addr + (n * 8) as u64);
+    }
+    let tlvp_addr = tlvp_sec.map(|i| out_secs[i].addr).unwrap_or(0);
+    for (n, name) in tlvp_names.iter().enumerate() {
+        imports.tlv.insert(name.clone(), tlvp_addr + (n * 8) as u64);
+    }
+    imports.names = import_all;
+
+    // Common symbols are now defined at their __common address. Record their
+    // (name, address, section number) for the symbol table / exports too.
+    let mut common_syms: Vec<(Vec<u8>, u64, u8)> = Vec::new();
+    if let Some(cs) = common_sec {
+        let base_addr = out_secs[cs].addr;
+        let nsect = out_sec_number(&out_secs, cs) as u8;
+        for (name, off) in &common_layout {
+            let addr = base_addr + off;
+            globals.insert(name.clone(), Def::Common { addr });
+            common_syms.push((name.clone(), addr, nsect));
+        }
+    }
+
+    // --- Resolve the entry symbol (executables only). ----------------------
+    let entry_addr = if dylib {
+        0
+    } else {
+        // Try `_<entry>`, then the Mach-O convention `_main`, then bare names.
+        let candidates = [
+            format!("_{}", opts.entry),
+            "_main".to_string(),
+            opts.entry.to_string(),
+            "main".to_string(),
+        ];
+        let entry_def = candidates
+            .iter()
+            .find_map(|c| globals.get(c.as_bytes()))
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("entry symbol `{}` (or _main) not found", opts.entry))?;
+        final_addr(&out_secs, &placements, &objects, entry_def)
+    };
+
+    // --- Build the output image. -------------------------------------------
+    // Backstop against a malformed object whose section sizes inflate the
+    // computed image past anything real: a huge value would either abort on a
+    // multi-terabyte allocation or stall for seconds zero-filling the buffer.
+    // 512 MiB is far beyond any debug-build link this linker targets, and small
+    // enough that the buffer allocation can never itself stall.
+    if linkedit_fileoff > (512u64 << 20) {
+        bail!("output image size {linkedit_fileoff} is implausibly large (malformed input?)");
+    }
+    let total_file = align_up(linkedit_fileoff, page);
+    let mut out = vec![0u8; total_file as usize];
+
+    // Copy section contents into place.
+    for os in &out_secs {
+        if os.zerofill {
+            continue;
+        }
+        for &(oi, si, off) in &os.parts {
+            let sec = &objects[oi].sections[si];
+            let bytes = objects[oi].section_bytes(sec);
+            let dst = os.offset as usize + off as usize;
+            out[dst..dst + bytes.len()].copy_from_slice(bytes);
+        }
+    }
+
+    // Emit stub entries (arm64: adrp x16, got@page; ldr x16, [x16, off]; br x16).
+    if let Some(si) = stubs_sec {
+        let base_off = out_secs[si].offset as u64;
+        for (n, name) in stub_names.iter().enumerate() {
+            let stub_at = stubs_addr + (n * stub_size) as u64;
+            let slot = imports.got[name];
+            let field = (base_off + (n * stub_size) as u64) as usize;
+            write_stub(&mut out, arch, field, stub_at, slot);
+        }
+    }
+
+    // Fill __thread_ptrs slots with their TLV descriptor addresses, and record
+    // the slot locations to rebase (they hold in-image pointers).
+    let mut tlvp_rebases: Vec<(u64, u64)> = Vec::new(); // (slot file offset, slot vmaddr)
+    if let Some(ti) = tlvp_sec {
+        let base_off = out_secs[ti].offset as u64;
+        let base_addr = out_secs[ti].addr;
+        for (n, name) in tlvp_names.iter().enumerate() {
+            let field = (base_off + (n * 8) as u64) as usize;
+            if let Some(&def) = globals.get(name) {
+                let addr = final_addr(&out_secs, &placements, &objects, def);
+                out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
+                tlvp_rebases.push((field as u64, base_addr + (n * 8) as u64));
+            }
+        }
+    }
+
+    // Apply relocations.
+    for (oi, obj) in objects.iter().enumerate() {
+        for (si, sec) in obj.sections.iter().enumerate() {
+            let Some(pl) = placements[oi][si] else {
+                continue;
+            };
+            if out_secs[pl.out_sec].zerofill || sec.relocs.is_empty() {
+                continue;
+            }
+            match arch {
+                Arch::Arm64 => apply_relocs_arm64(
+                    &mut out, &out_secs, &placements, &objects, &globals, &imports, oi, si, pl,
+                )?,
+                Arch::X86_64 => apply_relocs_x86_64(
+                    &mut out, &out_secs, &placements, &objects, &globals, &imports, oi, si, pl,
+                )?,
+            }
+        }
+    }
+
+    // Build __TEXT,__unwind_info from the objects' __compact_unwind records.
+    if let Some(ui) = unwind_sec {
+        write_unwind_info(
+            &mut out, ui, &out_secs, &placements, &objects, &imports, &pers_idx, base,
+        )?;
+    }
+
+    // --- __LINKEDIT: dyld metadata, then symbol/string/indirect tables. -----
+    // Segment index in emission order: a dylib has no __PAGEZERO.
+    let text_seg_idx = if dylib { 0u8 } else { 1 };
+    let data_seg_idx = text_seg_idx + 1;
+    // Ordinal for every referenced import (its dylib, or flat lookup).
+    let import_set: FxHashMap<Vec<u8>, i64> = imports
+        .names
+        .iter()
+        .map(|n| (n.clone(), import_ord_of(n).unwrap_or(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64)))
+        .collect();
+
+    let mut rebase_blob = Vec::new();
+    let mut bind_blob = Vec::new();
+    let mut export_blob = Vec::new();
+    // Ordered undefined imports for the symbol table (stubs, then GOT-only,
+    // then direct binds) so the indirect table can reference them by index.
+    let mut import_syms: Vec<Vec<u8>> = Vec::new();
+    let mut import_seen: FxHashMap<Vec<u8>, ()> = FxHashMap::default();
+    let push_import = |name: &[u8], v: &mut Vec<Vec<u8>>, seen: &mut FxHashMap<Vec<u8>, ()>| {
+        if seen.insert(name.to_vec(), ()).is_none() {
+            v.push(name.to_vec());
+        }
+    };
+
+    if dylib || dynamic_exe {
+        // Rebase internal absolute pointers (both dylibs and PIE executables).
+        let mut rebases = collect_rebases(
+            &out_secs, &placements, &objects, &import_set, text_seg_idx, data_seg_idx, base,
+            text_vmsize,
+        )?;
+        // __thread_ptrs slots hold in-image descriptor addresses too.
+        for &(_, slot_addr) in &tlvp_rebases {
+            rebases.push(Rebase { seg: data_seg_idx, seg_off: slot_addr - data_vmaddr });
+        }
+        rebase_blob = macho_dyld::encode_rebase(rebases);
+    }
+    if dylib {
+        // Export every defined external symbol (image-relative address).
+        let mut exports: Vec<Export> = Vec::new();
+        for (oi, obj) in objects.iter().enumerate() {
+            for sym in &obj.symbols {
+                if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() || sym.is_private_ext()
+                {
+                    continue;
+                }
+                let sect = (sym.n_sect as usize).saturating_sub(1);
+                let Some(pl) = placements[oi].get(sect).copied().flatten() else {
+                    continue;
+                };
+                let in_sec = &objects[oi].sections[sect];
+                let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
+                exports.push(Export {
+                    name: obj.sym_name(sym).to_vec(),
+                    addr: addr - base,
+                    weak: sym.is_weak_def(),
+                });
+            }
+        }
+        // Common symbols are exported too.
+        for (name, addr, _) in &common_syms {
+            exports.push(Export { name: name.clone(), addr: addr - base, weak: false });
+        }
+        export_blob = macho_dyld::encode_exports(exports);
+    }
+    if has_dyld {
+        // Binds: one per GOT slot, then direct 64-bit pointer imports. The GOT
+        // slots precede the direct binds so the indirect table matches.
+        let mut binds: Vec<Bind> = Vec::new();
+        for (n, name) in got_names.iter().enumerate() {
+            push_import(name, &mut import_syms, &mut import_seen);
+            binds.push(Bind {
+                seg: data_seg_idx,
+                seg_off: (got_addr + (n * 8) as u64) - data_vmaddr,
+                dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
+                name: name.clone(),
+                addend: 0,
+                weak: false,
+            });
+        }
+        for (di, direct) in
+            collect_direct_binds(&out_secs, &placements, &objects, &import_set, data_seg_idx, data_vmaddr)?
+                .into_iter()
+                .enumerate()
+        {
+            let _ = di;
+            push_import(&direct.name, &mut import_syms, &mut import_seen);
+            binds.push(direct);
+        }
+        bind_blob = macho_dyld::encode_bind(&binds);
+    }
+
+    // Symbol table: defined externals, then undefined imports (contiguous for
+    // the dysymtab index ranges). The indirect table references imports by
+    // their symtab index.
+    let (nlists, strtab, import_index, ndef) =
+        build_symtab(&out_secs, &placements, &objects, &common_syms, &import_syms, &import_set);
+    let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
+
+    // Indirect symbol table: __stubs entries (in stub order), then __got.
+    let mut indirect: Vec<u32> = Vec::new();
+    if stubs_sec.is_some() {
+        for name in &stub_names {
+            indirect.push(import_index[name]);
+        }
+    }
+    if got_sec.is_some() {
+        for name in &got_names {
+            indirect.push(import_index[name]);
+        }
+    }
+    let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);
+
+    // LINKEDIT layout: [rebase][bind][export][symtab][indirect][strtab].
+    let rebase_off = linkedit_fileoff as u32;
+    let bind_off = rebase_off + rebase_blob.len() as u32;
+    let export_off = bind_off + bind_blob.len() as u32;
+    let symoff = export_off + export_blob.len() as u32;
+    let indirect_off = symoff + symtab_bytes.len() as u32;
+    let stroff = indirect_off + indirect_bytes.len() as u32;
+    // The code signature sits last in __LINKEDIT, 16-byte aligned; it hashes
+    // every page of the file before it (codeLimit = its own offset).
+    let sig_ident = output
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("a.out")
+        .to_string();
+    let code_sig_off = align_u32(stroff + strtab.len() as u32, 16);
+    let n_slots = bald_macho_sign::n_code_slots(code_sig_off as u64);
+    let code_sig_size = bald_macho_sign::signature_size(&sig_ident, n_slots) as u32;
+    let linkedit_size = (code_sig_off + code_sig_size) as u64 - linkedit_fileoff;
+    let file_end = align_up(code_sig_off as u64 + code_sig_size as u64, page);
+    out.resize(file_end as usize, 0);
+    out[rebase_off as usize..][..rebase_blob.len()].copy_from_slice(&rebase_blob);
+    out[bind_off as usize..][..bind_blob.len()].copy_from_slice(&bind_blob);
+    out[export_off as usize..][..export_blob.len()].copy_from_slice(&export_blob);
+    out[symoff as usize..][..symtab_bytes.len()].copy_from_slice(symtab_bytes);
+    out[indirect_off as usize..][..indirect_bytes.len()].copy_from_slice(indirect_bytes);
+    out[stroff as usize..][..strtab.len()].copy_from_slice(&strtab);
+    let linkedit_vmaddr = data_vmaddr + data_vmsize;
+    let linkedit_vmsize = align_up(linkedit_size, page);
+
+    // Fill the synthetic sections' indirect-table start indices (reserved1).
+    let mut ind_cursor = 0u32;
+    if let Some(si) = stubs_sec {
+        out_secs[si].reserved1 = ind_cursor;
+        ind_cursor += stub_names.len() as u32;
+    }
+    if let Some(gi) = got_sec {
+        out_secs[gi].reserved1 = ind_cursor;
+    }
+
+    // --- Write header + load commands. -------------------------------------
+    let cmds = CommandInputs {
+        dylib,
+        dynamic_exe,
+        install_name: &install_name,
+        dylib_names: dylibs.iter().map(|d| d.install_name.clone()).collect(),
+        sizeofcmds,
+        text_vmsize,
+        text_filesize,
+        data_vmaddr,
+        data_vmsize,
+        data_fileoff,
+        data_filesize,
+        linkedit_fileoff,
+        linkedit_vmaddr,
+        linkedit_vmsize,
+        linkedit_size,
+        rebase_off,
+        rebase_size: rebase_blob.len() as u32,
+        bind_off,
+        bind_size: bind_blob.len() as u32,
+        export_off,
+        export_size: export_blob.len() as u32,
+        symoff,
+        nsyms: nlists.len() as u32,
+        ndef,
+        nundef: import_syms.len() as u32,
+        indirect_off,
+        nindirect: indirect.len() as u32,
+        stroff,
+        strsize: strtab.len() as u32,
+        code_sig_off,
+        code_sig_size,
+        entry_addr,
+        base,
+        page,
+        cputype: arch.cputype(),
+        cpusubtype: arch.cpusubtype(),
+        arch,
+    };
+    write_header_and_commands(&mut out, &cmds, &out_secs, &text_out, &data_out);
+
+    // Ad-hoc code signature: hashes the finished file up to code_sig_off.
+    let sig = bald_macho_sign::build(
+        &sig_ident,
+        &out[..code_sig_off as usize],
+        code_sig_off as u64,
+        0,             // exec segment file base (__TEXT starts at file offset 0)
+        text_filesize, // exec segment limit
+        !dylib,        // main binary flag for executables
+    );
+    out[code_sig_off as usize..][..sig.len()].copy_from_slice(&sig);
+
+    std::fs::write(output, &out)?;
+    Ok(())
+}
+
+/// Import resolution context: symbol name → its stub / GOT slot address, plus
+/// the set of all import names (to recognize direct 64-bit pointer imports,
+/// which have neither a stub nor a GOT slot).
+pub fn collect_rebases(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    imports: &FxHashMap<Vec<u8>, i64>,
+    text_seg_idx: u8,
+    data_seg_idx: u8,
+    base: u64,
+    text_vmsize: u64,
+) -> Result<Vec<Rebase>> {
+    let data_vmaddr = base + text_vmsize;
+    let mut rebases = Vec::new();
+    for (oi, obj) in objects.iter().enumerate() {
+        for (si, sec) in obj.sections.iter().enumerate() {
+            let Some(pl) = placements[oi][si] else { continue };
+            if out_secs[pl.out_sec].zerofill {
+                continue;
+            }
+            let out_addr = out_secs[pl.out_sec].addr + pl.offset;
+            for r in &sec.relocs {
+                if r.r_type() != ARM64_RELOC_UNSIGNED || r.field_width() != 8 {
+                    continue;
+                }
+                if reloc_is_import(obj, *r, imports) {
+                    continue; // bound, not rebased
+                }
+                let field_addr = out_addr + r.r_address as u64;
+                let (seg, seg_base) = if field_addr >= data_vmaddr {
+                    (data_seg_idx, data_vmaddr)
+                } else {
+                    (text_seg_idx, base)
+                };
+                rebases.push(Rebase {
+                    seg,
+                    seg_off: field_addr - seg_base,
+                });
+            }
+        }
+    }
+    Ok(rebases)
+}
+
+/// Collect direct 64-bit pointer imports (a UNSIGNED reloc to a dylib symbol):
+/// dyld binds the pointer in place. Returns one Bind per such location.
+pub fn collect_direct_binds(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    imports: &FxHashMap<Vec<u8>, i64>,
+    data_seg_idx: u8,
+    data_vmaddr: u64,
+) -> Result<Vec<Bind>> {
+    let mut binds = Vec::new();
+    for (oi, obj) in objects.iter().enumerate() {
+        for (si, sec) in obj.sections.iter().enumerate() {
+            let Some(pl) = placements[oi][si] else { continue };
+            if out_secs[pl.out_sec].zerofill {
+                continue;
+            }
+            let out_addr = out_secs[pl.out_sec].addr + pl.offset;
+            for r in &sec.relocs {
+                if r.r_type() != ARM64_RELOC_UNSIGNED || r.field_width() != 8 {
+                    continue;
+                }
+                let Some(ord) = import_ord(obj, *r, imports) else {
+                    continue;
+                };
+                let field_addr = out_addr + r.r_address as u64;
+                binds.push(Bind {
+                    seg: data_seg_idx,
+                    seg_off: field_addr - data_vmaddr,
+                    dylib_ordinal: ord,
+                    name: obj.sym_name(&obj.symbols[r.symbolnum() as usize]).to_vec(),
+                    addend: 0,
+                    weak: false,
+                });
+            }
+        }
+    }
+    Ok(binds)
+}
