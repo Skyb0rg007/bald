@@ -1,0 +1,271 @@
+mod archive;
+mod eh_frame;
+mod gc;
+mod input;
+mod layout;
+use bald_args as args;
+use bald_macho as macho;
+mod macho_dyld;
+mod macho_input;
+mod macho_layout;
+mod macho_sign;
+mod macho_unwind;
+mod output;
+mod resolve;
+mod subprocess;
+
+use anyhow::Result;
+use std::time::Instant;
+
+fn main() {
+    let parsed = match args::parse(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("bald: {e}");
+            std::process::exit(1);
+        }
+    };
+    // Fork before any threads exist: the parent returns to the build system
+    // the moment the output is written; teardown happens in the child.
+    let done_fd = if parsed.fork {
+        subprocess::fork_early_exit()
+    } else {
+        None
+    };
+    match link(&parsed) {
+        Ok(()) => {
+            if let Some(fd) = done_fd {
+                subprocess::notify_parent(fd);
+            }
+        }
+        Err(e) => {
+            eprintln!("bald: {e:#}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn link(args: &args::Args) -> Result<()> {
+    // Route Mach-O inputs to the Mach-O backend. We detect the format by
+    // peeking the magic of the first concrete input file.
+    if first_input_is_macho(args) {
+        return link_macho(args);
+    }
+
+    let mut timer = Timer::new(args.stats);
+
+    // Phase 1: mmap and parse all inputs in parallel (zero-copy). Archives
+    // expand into lazy members, all parsed up front.
+    let loaded = input::load_all(&args.inputs, &args.lib_dirs, args.static_mode)?;
+    timer.phase("parse");
+
+    // Phase 2: archive member extraction (reachability fixpoint over cheap
+    // symbol summaries), then full parse of extracted members only.
+    let live = resolve::select_live(&loaded, &args.undefined);
+    let (files, dsos) = input::materialize(loaded, &live)?;
+    // COMDAT dedup runs after archive extraction (only live files may own a
+    // group) but before resolution (discarded definitions must never enter
+    // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
+    // reported as duplicate-symbol errors).
+    let mut discarded = resolve::dedup_comdats(&files)?;
+    let mut resolution = resolve::resolve(
+        &files,
+        &dsos,
+        &discarded,
+        args.shared,
+        &args.wrap,
+        args.allow_multiple_def,
+        &args.defsyms,
+        &args.undefined,
+        args.no_undefined,
+    )?;
+    if args.gc_sections {
+        gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
+    }
+    timer.phase("resolve");
+
+    // Phase 3: relocation scan, output image layout, symbol value
+    // computation.
+    let rpath_joined = (!args.rpath.is_empty()).then(|| args.rpath.join(":"));
+    let opts = layout::Options {
+        entry: &args.entry,
+        interp: &args.dynamic_linker,
+        pie: args.pie,
+        execstack: args.execstack,
+        build_id: args.build_id,
+        relro: args.relro,
+        now: args.now,
+        shared: args.shared,
+        soname: args.soname.as_deref(),
+        export_dynamic: args.export_dynamic,
+        rpath: rpath_joined.as_deref(),
+        version_script: args.version_script.as_ref(),
+        output_basename: args
+            .output
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("a.out"),
+        strip_debug: args.strip_debug || args.strip_all,
+        bsymbolic: args.bsymbolic,
+        exclude_libs: &args.exclude_libs,
+        init: args.init.as_deref(),
+        fini: args.fini.as_deref(),
+        page_size: args.max_page_size.unwrap_or(layout::PAGE),
+    };
+    let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts)?;
+    timer.phase("layout");
+
+    if args.map_file.is_some() || args.print_map {
+        let map = render_map(&files, &resolution, &layout);
+        if let Some(path) = &args.map_file {
+            std::fs::write(path, &map)
+                .map_err(|e| anyhow::anyhow!("cannot write map file {}: {e}", path.display()))?;
+        }
+        if args.print_map {
+            print!("{map}");
+        }
+    }
+
+    // Phase 4: parallel copy + relocate into the output mmap.
+    output::write(&args.output, &files, &resolution, &layout, args.strip_all, &args.dynamic_linker)?;
+    timer.phase("write");
+
+    Ok(())
+}
+
+/// Render a link map (-Map/-M): output sections with their addresses and
+/// sizes, each input section's placement inside them, and the defined
+/// global symbols in address order.
+fn render_map(
+    files: &[input::ObjectFile],
+    resolution: &resolve::Resolution,
+    layout: &layout::Layout,
+) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
+    for &i in &layout.order {
+        let osec = &layout.outsecs[i as usize];
+        let name = String::from_utf8_lossy(osec.name);
+        let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
+        for (fi, obj) in files.iter().enumerate() {
+            for (shndx, p) in layout.placements[fi].iter().enumerate() {
+                if p.out_sec == i {
+                    let (size, _) = obj.section_geometry(shndx);
+                    let _ = writeln!(
+                        out,
+                        "    {:<20} {:>#18x} {:>#10x} {}",
+                        String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
+                        osec.addr + p.offset,
+                        size,
+                        obj.name,
+                    );
+                }
+            }
+        }
+    }
+    let mut symbols: Vec<(u64, &[u8])> = resolution
+        .globals
+        .iter()
+        .filter(|g| {
+            matches!(
+                g.def,
+                resolve::Definition::Section(_)
+                    | resolve::Definition::Common { .. }
+                    | resolve::Definition::Absolute(_)
+            )
+        })
+        .map(|g| (g.value, g.name))
+        .collect();
+    symbols.sort_unstable();
+    let _ = writeln!(out, "\n{:>18}  SYMBOL", "VMA");
+    for (value, name) in symbols {
+        let _ = writeln!(out, "{value:>#18x}  {}", String::from_utf8_lossy(name));
+    }
+    out
+}
+
+/// Peek the first concrete input file to see if it is a Mach-O object.
+fn first_input_is_macho(args: &args::Args) -> bool {
+    for input in &args.inputs {
+        if let args::InputKind::File(path) = &input.kind {
+            if let Ok(mut f) = std::fs::File::open(path) {
+                use std::io::Read;
+                let mut magic = [0u8; 4];
+                if f.read_exact(&mut magic).is_ok() {
+                    return macho_input::is_macho(&magic);
+                }
+            }
+            return false;
+        }
+    }
+    false
+}
+
+fn link_macho(args: &args::Args) -> Result<()> {
+    let mut objects = Vec::new();
+    let mut dylibs = Vec::new();
+    let mut resolve_lib = |path: &std::path::Path| -> Result<()> {
+        let data = std::fs::read(path)?;
+        match macho_input::filetype(&data) {
+            macho::MH_DYLIB => dylibs.push(macho_input::parse_dylib(path)?),
+            _ => objects.push(macho_input::parse(path)?),
+        }
+        Ok(())
+    };
+    for input in &args.inputs {
+        match &input.kind {
+            args::InputKind::File(path) => resolve_lib(path)?,
+            args::InputKind::Lib(name) => {
+                // -lfoo → find libfoo.dylib in the search path.
+                let found = args.lib_dirs.iter().find_map(|dir| {
+                    let p = dir.join(format!("lib{name}.dylib"));
+                    p.exists().then_some(p)
+                });
+                match found {
+                    Some(p) => resolve_lib(&p)?,
+                    None => anyhow::bail!("library -l{name} not found"),
+                }
+            }
+        }
+    }
+    let opts = macho_layout::MachoOpts {
+        kind: if args.shared {
+            macho_layout::OutputKind::Dylib
+        } else {
+            macho_layout::OutputKind::Executable
+        },
+        entry: &args.entry,
+        install_name: args.soname.as_deref(),
+    };
+    macho_layout::link(&args.output, &opts, objects, dylibs)
+}
+
+struct Timer {
+    enabled: bool,
+    start: Instant,
+    last: Instant,
+}
+
+impl Timer {
+    fn new(enabled: bool) -> Self {
+        let now = Instant::now();
+        Timer {
+            enabled,
+            start: now,
+            last: now,
+        }
+    }
+
+    fn phase(&mut self, name: &str) {
+        if self.enabled {
+            let now = Instant::now();
+            eprintln!(
+                "bald: {name:>8}: {:>8.3} ms (total {:.3} ms)",
+                now.duration_since(self.last).as_secs_f64() * 1e3,
+                now.duration_since(self.start).as_secs_f64() * 1e3,
+            );
+            self.last = now;
+        }
+    }
+}

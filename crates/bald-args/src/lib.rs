@@ -1,0 +1,611 @@
+//! Command-line argument parsing.
+//!
+//! We accept the subset of GNU ld's interface that compilers actually pass,
+//! ignoring flags that are no-ops for a static x86-64 link so that
+//! `cc -fuse-ld=bald`-style invocations have a chance of working as the
+//! feature set grows.
+
+use anyhow::{bail, Result};
+use std::path::PathBuf;
+
+/// A positional input: an object/archive path, or a -l library reference.
+/// Order is preserved — it determines symbol resolution precedence.
+pub enum InputKind {
+    File(PathBuf),
+    Lib(String),
+}
+
+pub struct Input {
+    pub kind: InputKind,
+    /// --as-needed was in effect: a resulting shared object is recorded as
+    /// DT_NEEDED only if the link actually binds to one of its symbols.
+    pub as_needed: bool,
+    /// --whole-archive was in effect: every member of a resulting archive is
+    /// pulled into the link unconditionally, not just on-demand.
+    pub whole_archive: bool,
+}
+
+/// How a shared library binds references to its own exported symbols.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Bsymbolic {
+    /// Default ELF semantics: exports are interposable (PLT/GOT-mediated).
+    Off,
+    /// -Bsymbolic-functions: function exports bind directly, data stays
+    /// interposable.
+    Functions,
+    /// -Bsymbolic: everything binds directly within the library.
+    All,
+}
+
+pub struct Args {
+    pub inputs: Vec<Input>,
+    pub lib_dirs: Vec<PathBuf>,
+    pub output: PathBuf,
+    pub entry: String,
+    /// Omit the output symbol table (-s; implies --strip-debug).
+    pub strip_all: bool,
+    /// Omit .debug_* sections but keep the symbol table (-S).
+    pub strip_debug: bool,
+    /// Print per-phase timing to stderr.
+    pub stats: bool,
+    /// Discard unreferenced sections.
+    pub gc_sections: bool,
+    /// Forbid shared objects; prefer .a in -l search.
+    pub static_mode: bool,
+    /// PT_INTERP contents for dynamic executables.
+    pub dynamic_linker: String,
+    /// Produce a position-independent executable (ET_DYN, base 0).
+    pub pie: bool,
+    /// Fork so the caller returns as soon as the output is written
+    /// (teardown happens in the orphaned child). On by default.
+    pub fork: bool,
+    /// Executable stack: Some(true/false) forces it; None auto-detects from
+    /// input .note.GNU-stack sections (default non-executable).
+    pub execstack: Option<bool>,
+    /// Emit a .note.gnu.build-id note (content hash of the output).
+    pub build_id: bool,
+    /// Place RELRO sections in a PT_GNU_RELRO segment (read-only after
+    /// relocation). On by default, like modern distro linkers.
+    pub relro: bool,
+    /// Resolve all relocations at load time (BIND_NOW); makes .got.plt RELRO
+    /// too (full RELRO).
+    pub now: bool,
+    /// Build a shared library (ET_DYN, no interpreter, exported dynsym,
+    /// undefined symbols permitted).
+    pub shared: bool,
+    /// DT_SONAME for a shared library (-soname / -h).
+    pub soname: Option<String>,
+    /// Colon-joined DT_RUNPATH loader search paths (-rpath / -R).
+    pub rpath: Vec<String>,
+    /// Export every defined global symbol into the dynamic symbol table of an
+    /// executable (-E / --export-dynamic), so a dlopen'd module or a DSO can
+    /// bind back to the main program. Always true for a shared library.
+    pub export_dynamic: bool,
+    /// Parsed --version-script: controls which defined globals are exported and
+    /// assigns them symbol versions.
+    pub version_script: Option<bald_version_script::VersionScript>,
+    /// --wrap symbols: an undefined reference to `sym` resolves to
+    /// `__wrap_sym`, and `__real_sym` resolves to `sym`.
+    pub wrap: Vec<String>,
+    /// --allow-multiple-definition: keep the first definition of a duplicated
+    /// strong symbol instead of erroring.
+    pub allow_multiple_def: bool,
+    /// --defsym name=value: inject an absolute defined symbol.
+    pub defsyms: Vec<(String, u64)>,
+    /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
+    pub bsymbolic: Bsymbolic,
+    /// -u/--undefined/--require-defined: enter these as strong undefined
+    /// references (forcing archive extraction; an unsatisfied one is an error).
+    pub undefined: Vec<String>,
+    /// --exclude-libs: archives whose symbols are not exported from a shared
+    /// library's dynsym ("ALL" covers every archive).
+    pub exclude_libs: Vec<String>,
+    /// -z defs / --no-undefined: forbid undefined symbols in -shared links.
+    pub no_undefined: bool,
+    /// -init/-fini: symbol whose address DT_INIT/DT_FINI carries.
+    pub init: Option<String>,
+    pub fini: Option<String>,
+    /// -Map <file>: write a link map.
+    pub map_file: Option<PathBuf>,
+    /// -M/--print-map: write the link map to stdout.
+    pub print_map: bool,
+    /// -z max-page-size=N: loadable-segment alignment.
+    pub max_page_size: Option<u64>,
+}
+
+pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
+    let mut inputs = Vec::new();
+    let mut lib_dirs = Vec::new();
+    let mut output = PathBuf::from("a.out");
+    let mut entry = String::from("_start");
+    let mut strip_all = false;
+    let mut strip_debug = false;
+    let mut stats = false;
+    let mut fork = true;
+    let mut gc_sections = false;
+    let mut static_mode = false;
+    let mut dynamic_linker = String::from("/lib64/ld-linux-x86-64.so.2");
+    let mut pie = false;
+    let mut execstack: Option<bool> = None;
+    let mut as_needed = false;
+    let mut whole_archive = false;
+    let mut build_id = false;
+    let mut relro = true;
+    let mut now = false;
+    let mut shared = false;
+    let mut soname: Option<String> = None;
+    let mut export_dynamic = false;
+    let mut rpath: Vec<String> = Vec::new();
+    let mut version_script: Option<bald_version_script::VersionScript> = None;
+    let mut wrap: Vec<String> = Vec::new();
+    let mut allow_multiple_def = false;
+    let mut defsyms: Vec<(String, u64)> = Vec::new();
+    let mut bsymbolic = Bsymbolic::Off;
+    let mut undefined: Vec<String> = Vec::new();
+    let mut exclude_libs: Vec<String> = Vec::new();
+    let mut no_undefined = false;
+    let mut init: Option<String> = None;
+    let mut fini: Option<String> = None;
+    let mut map_file: Option<PathBuf> = None;
+    let mut print_map = false;
+    let mut max_page_size: Option<u64> = None;
+
+    while let Some(arg) = argv.next() {
+        let mut next = |flag: &str| -> Result<String> {
+            argv.next()
+                .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
+        };
+        match arg.as_str() {
+            "-o" | "--output" => output = PathBuf::from(next("-o")?),
+            "-e" | "--entry" => entry = next("-e")?,
+            "-L" | "--library-path" => lib_dirs.push(PathBuf::from(next("-L")?)),
+            "-l" | "--library" => inputs.push(Input {
+                kind: InputKind::Lib(next("-l")?),
+                as_needed,
+                whole_archive,
+            }),
+            "--stats" => stats = true,
+            "-s" | "--strip-all" => strip_all = true,
+            "-S" | "--strip-debug" => strip_debug = true,
+            "--no-fork" => fork = false,
+            "-v" | "--version" | "-V" => {
+                println!("bald {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            "--help" => {
+                print_help();
+                std::process::exit(0);
+            }
+            "-static" | "--static" | "-Bstatic" | "-dn" => static_mode = true,
+            // --start-group/--end-group are no-ops: archive extraction is a
+            // reachability fixpoint, so circular archive dependencies resolve
+            // without grouping. The other flags are accepted so compiler
+            // drivers can invoke us.
+            "-pie" | "--pic-executable" => pie = true,
+            "-no-pie" | "--no-pie" => pie = false,
+            "-shared" | "--shared" | "-Bshareable" => shared = true,
+            // Mach-O spellings: -dylib builds a shared library; -install_name
+            // is its recorded id (the DT_SONAME analogue).
+            "-dylib" | "--dylib" => shared = true,
+            "-install_name" | "--install_name" | "-dylib_install_name" => {
+                soname = Some(next(&arg)?)
+            }
+            "-arch" => {
+                // Accept and ignore the target arch selector (we infer from the
+                // input objects); consume its value.
+                next(&arg)?;
+            }
+            "-platform_version" => {
+                // clang's Mach-O driver passes: -platform_version <plat> <min> <sdk>
+                next(&arg)?;
+                next(&arg)?;
+                next(&arg)?;
+            }
+            "-soname" | "-h" | "--soname" => soname = Some(next(&arg)?),
+            "-E" | "--export-dynamic" | "-export-dynamic" => export_dynamic = true,
+            "--no-export-dynamic" => export_dynamic = false,
+            "-rpath" | "--rpath" | "-R" => rpath.push(next(&arg)?),
+            "--version-script" => version_script = Some(load_version_script(&next(&arg)?)?),
+            "--wrap" => wrap.push(next(&arg)?),
+            // -rpath-link only affects link-time DSO resolution (not recorded in
+            // the output); our -L search already covers that, so consume + ignore.
+            "-rpath-link" | "--rpath-link" => {
+                next(&arg)?;
+            }
+            "--enable-new-dtags" | "--disable-new-dtags" => {} // we always emit DT_RUNPATH
+            "-Bsymbolic" => bsymbolic = Bsymbolic::All,
+            "-Bsymbolic-functions" => bsymbolic = Bsymbolic::Functions,
+            "--no-undefined" | "-no-undefined" => no_undefined = true,
+            "--build-id" => build_id = true,
+            "-nostdlib"
+            | "--start-group" | "--end-group" | "-(" | "-)" | "--eh-frame-hdr" => {}
+            "-m" => {
+                let emu = next("-m")?;
+                if emu != "elf_x86_64" {
+                    bail!("unsupported emulation {emu} (only elf_x86_64)");
+                }
+            }
+            "-z" => handle_z(
+                &next("-z")?,
+                &mut execstack,
+                &mut relro,
+                &mut now,
+                &mut no_undefined,
+                &mut allow_multiple_def,
+                &mut max_page_size,
+            )?,
+            // Glued -z form (`-znoexecstack`) some drivers emit.
+            s if s.starts_with("-z") && s.len() > 2 => handle_z(
+                &s[2..],
+                &mut execstack,
+                &mut relro,
+                &mut now,
+                &mut no_undefined,
+                &mut allow_multiple_def,
+                &mut max_page_size,
+            )?,
+            "-u" | "--undefined" | "--require-defined" => undefined.push(next(&arg)?),
+            "--exclude-libs" => {
+                let v = next(&arg)?;
+                exclude_libs.extend(v.split([',', ':']).map(str::to_string));
+            }
+            "-init" | "--init" => init = Some(next(&arg)?),
+            "-fini" | "--fini" => fini = Some(next(&arg)?),
+            "-Map" | "--Map" => map_file = Some(PathBuf::from(next(&arg)?)),
+            "-M" | "--print-map" => print_map = true,
+            "--allow-multiple-definition" | "-z,muldefs" => allow_multiple_def = true,
+            "--defsym" => {
+                let (n, v) = parse_defsym(&next(&arg)?)?;
+                defsyms.push((n, v));
+            }
+            // Compiler drivers (collect2) pass these; all are no-ops for a
+            // static link. -plugin/--sysroot take a value argument.
+            "-plugin" | "--sysroot" => {
+                next(&arg)?;
+            }
+            "-dynamic-linker" | "--dynamic-linker" => dynamic_linker = next(&arg)?,
+            "--as-needed" => as_needed = true,
+            "--no-as-needed" => as_needed = false,
+            "--whole-archive" => whole_archive = true,
+            "--no-whole-archive" => whole_archive = false,
+            "--push-state" | "--pop-state" | "--fix-cortex-a53-843419" | "-EL" => {}
+            // Accepted no-ops: warnings, common-symbol sorting, relaxation
+            // toggles, and the linker optimization level don't change the
+            // correctness of bald's output, only diagnostics or micro-layout.
+            "--warn-common" | "--no-warn-common" | "--warn-once"
+            | "--no-warn-mismatch" | "--no-warn-execstack" | "--sort-common"
+            | "--relax" | "--no-relax" | "--no-print-gc-sections"
+            | "--print-gc-sections" | "--no-add-needed" | "--no-copy-dt-needed-entries"
+            | "--warn-unresolved-symbols" | "--no-ld-generated-unwind-info" => {}
+            "--gc-sections" => gc_sections = true,
+            "--no-gc-sections" => gc_sections = false,
+            s if s.starts_with("--build-id=") => build_id = s != "--build-id=none",
+            s if s.starts_with("-plugin-opt=")
+                || s.starts_with("--sysroot=")
+                || s.starts_with("--hash-style=")
+                || s.starts_with("-dynamic-linker=") => {}
+            s if s.starts_with("-o") && s.len() > 2 => output = PathBuf::from(&s[2..]),
+            s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {
+                entry = s[2..].to_string();
+            }
+            s if s.starts_with("--entry=") => entry = s["--entry=".len()..].to_string(),
+            s if s.starts_with("--version-script=") => {
+                version_script = Some(load_version_script(&s["--version-script=".len()..])?)
+            }
+            s if s.starts_with("--wrap=") => wrap.push(s["--wrap=".len()..].to_string()),
+            s if s.starts_with("--undefined=") => {
+                undefined.push(s["--undefined=".len()..].to_string())
+            }
+            s if s.starts_with("--require-defined=") => {
+                undefined.push(s["--require-defined=".len()..].to_string())
+            }
+            s if s.starts_with("--exclude-libs=") => {
+                exclude_libs.extend(
+                    s["--exclude-libs=".len()..].split([',', ':']).map(str::to_string),
+                );
+            }
+            s if s.starts_with("-Map=") => map_file = Some(PathBuf::from(&s["-Map=".len()..])),
+            s if s.starts_with("-init=") => init = Some(s["-init=".len()..].to_string()),
+            s if s.starts_with("-fini=") => fini = Some(s["-fini=".len()..].to_string()),
+            s if s.starts_with("--defsym=") => {
+                let (n, v) = parse_defsym(&s["--defsym=".len()..])?;
+                defsyms.push((n, v));
+            }
+            // Linker -O level and debug-section compression don't affect output
+            // correctness for bald; accept and ignore.
+            s if s.len() == 3 && s.starts_with("-O") && s.as_bytes()[2].is_ascii_digit() => {}
+            s if s.starts_with("--compress-debug-sections") || s.starts_with("--sort-section") => {}
+            s if s.starts_with("-rpath=") => rpath.push(s["-rpath=".len()..].to_string()),
+            s if s.starts_with("--rpath=") => rpath.push(s["--rpath=".len()..].to_string()),
+            s if s.starts_with("-rpath-link=") || s.starts_with("--rpath-link=") => {}
+            s if s.starts_with("-soname=") => soname = Some(s["-soname=".len()..].to_string()),
+            s if s.starts_with("--soname=") => soname = Some(s["--soname=".len()..].to_string()),
+            s if s.starts_with("-h") && s.len() > 2 => soname = Some(s[2..].to_string()),
+            s if s.starts_with("-L") => lib_dirs.push(PathBuf::from(&s[2..])),
+            s if s.starts_with("-l") => inputs.push(Input {
+                kind: InputKind::Lib(s[2..].to_string()),
+                as_needed,
+                whole_archive,
+            }),
+            s if s.starts_with('-') => bail!("unknown flag: {s}"),
+            _ => inputs.push(Input {
+                kind: InputKind::File(PathBuf::from(arg)),
+                as_needed,
+                whole_archive,
+            }),
+        }
+    }
+
+    if inputs.is_empty() {
+        bail!("no input files");
+    }
+    Ok(Args {
+        inputs,
+        lib_dirs,
+        output,
+        entry,
+        strip_all,
+        strip_debug,
+        stats,
+        fork,
+        gc_sections,
+        static_mode,
+        dynamic_linker,
+        pie,
+        execstack,
+        build_id,
+        relro,
+        now,
+        shared,
+        soname,
+        rpath,
+        export_dynamic,
+        version_script,
+        wrap,
+        allow_multiple_def,
+        defsyms,
+        bsymbolic,
+        undefined,
+        exclude_libs,
+        no_undefined,
+        init,
+        fini,
+        map_file,
+        print_map,
+        max_page_size,
+    })
+}
+
+/// One -z keyword (spaced or glued form).
+fn handle_z(
+    kw: &str,
+    execstack: &mut Option<bool>,
+    relro: &mut bool,
+    now: &mut bool,
+    no_undefined: &mut bool,
+    allow_multiple_def: &mut bool,
+    max_page_size: &mut Option<u64>,
+) -> Result<()> {
+    match kw {
+        "execstack" => *execstack = Some(true),
+        "noexecstack" => *execstack = Some(false),
+        "relro" => *relro = true,
+        "norelro" => *relro = false,
+        "now" => *now = true,
+        "lazy" => *now = false,
+        "defs" => *no_undefined = true,
+        "undefs" => *no_undefined = false,
+        "muldefs" => *allow_multiple_def = true,
+        s if s.starts_with("max-page-size=") => {
+            let v = parse_u64(&s["max-page-size=".len()..])
+                .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
+            // Must divide the non-PIE base address (0x400000) so p_vaddr and
+            // p_offset stay congruent modulo the page size.
+            if !v.is_power_of_two() || !(0x1000..=0x40_0000).contains(&v) {
+                bail!("-z max-page-size={v:#x}: must be a power of two between 4KiB and 4MiB");
+            }
+            *max_page_size = Some(v);
+        }
+        _ => {} // other -z keywords: not yet meaningful, ignore
+    }
+    Ok(())
+}
+
+fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
+    if let Some(hex) = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16)
+    } else {
+        val.parse::<u64>()
+    }
+}
+
+/// Parse `--defsym name=value`. We support an absolute integer value (the
+/// common form, e.g. `sym=0x1000` or `sym=42`); symbol-alias forms are not
+/// supported and reported rather than silently mishandled.
+fn parse_defsym(s: &str) -> Result<(String, u64)> {
+    let (name, val) = s
+        .split_once('=')
+        .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
+    let val = val.trim();
+    let n = parse_u64(val).map_err(|_| {
+        anyhow::anyhow!("--defsym {name}={val}: only absolute integer values are supported")
+    })?;
+    Ok((name.trim().to_string(), n))
+}
+
+fn load_version_script(path: &str) -> Result<bald_version_script::VersionScript> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("cannot read version script {path}: {e}"))?;
+    bald_version_script::VersionScript::parse(&text)
+        .map_err(|e| anyhow::anyhow!("{path}: {e}"))
+}
+
+fn print_help() {
+    println!(
+        "bald — a fast ELF linker
+
+USAGE: bald [OPTIONS] <objects/archives>...
+
+OPTIONS:
+    -o <file>       Output path (default: a.out)
+    -e <symbol>     Entry point symbol (default: _start)
+    -L <dir>        Add a library search directory
+    -l <name>       Link lib<name>.a from the search path (-l:file for exact)
+    -s              Omit the symbol table and debug info
+    -S              Omit debug info, keep the symbol table
+    -E, --export-dynamic  Export defined globals from the executable's dynsym
+    -rpath <dir>    Add a DT_RUNPATH loader search path (repeatable)
+    -u <symbol>     Enter an undefined reference (forces archive extraction)
+    -Bsymbolic[-functions]  Bind a shared library's own references directly
+    -init/-fini <sym>  Symbol for DT_INIT/DT_FINI (default: section address)
+    -Map <file>, -M Write/print a link map
+    --whole-archive Force-include every member of following archives
+    --exclude-libs <libs|ALL>  Do not export symbols from these archives
+    --version-script <file>  Filter/version exported symbols (global/local)
+    --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
+    --defsym <s=v>  Define an absolute symbol s with value v
+    --allow-multiple-definition  Keep the first of duplicated symbols
+    --no-undefined, -z defs  Error on undefined symbols in -shared links
+    -z max-page-size=<n>  Loadable-segment alignment
+    --no-fork       Do not fork (fork hides teardown latency from the caller)
+    --stats         Print per-phase timing to stderr
+    -v, --version   Print version"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Parse from string slices, as if the program name were already skipped.
+    fn p(args: &[&str]) -> Result<Args> {
+        parse(args.iter().map(|s| s.to_string()))
+    }
+
+    fn paths(a: &Args) -> Vec<String> {
+        a.inputs
+            .iter()
+            .map(|i| match &i.kind {
+                InputKind::File(p) => format!("F:{}", p.display()),
+                InputKind::Lib(l) => format!("L:{l}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn no_inputs_is_an_error() {
+        assert!(p(&["-o", "out"]).is_err());
+    }
+
+    #[test]
+    fn output_forms() {
+        assert_eq!(p(&["-o", "x", "a.o"]).unwrap().output.display().to_string(), "x");
+        assert_eq!(p(&["--output", "x", "a.o"]).unwrap().output.display().to_string(), "x");
+        assert_eq!(p(&["-ox", "a.o"]).unwrap().output.display().to_string(), "x"); // glued
+    }
+
+    #[test]
+    fn entry_forms() {
+        assert_eq!(p(&["-e", "start", "a.o"]).unwrap().entry, "start");
+        assert_eq!(p(&["-estart", "a.o"]).unwrap().entry, "start"); // glued
+        assert_eq!(p(&["--entry=start", "a.o"]).unwrap().entry, "start");
+        assert_eq!(p(&["a.o"]).unwrap().entry, "_start"); // default
+    }
+
+    #[test]
+    fn lib_and_libpath_forms() {
+        let a = p(&["-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]).unwrap();
+        assert_eq!(a.lib_dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>(),
+                   vec!["/x", "/y"]);
+        assert_eq!(paths(&a), vec!["L:foo", "L:bar", "F:a.o"]); // order preserved
+    }
+
+    #[test]
+    fn output_kind_flags() {
+        assert!(p(&["-shared", "a.o"]).unwrap().shared);
+        assert!(p(&["-pie", "a.o"]).unwrap().pie);
+        assert!(!p(&["-pie", "-no-pie", "a.o"]).unwrap().pie); // last wins
+        assert!(p(&["-static", "a.o"]).unwrap().static_mode);
+        assert!(p(&["-s", "a.o"]).unwrap().strip_all);
+        assert!(p(&["--strip-all", "a.o"]).unwrap().strip_all);
+        assert!(p(&["-S", "a.o"]).unwrap().strip_debug);
+        assert!(!p(&["-S", "a.o"]).unwrap().strip_all); // -S keeps the symtab
+        assert!(p(&["a.o"]).unwrap().fork); // fork on by default
+        assert!(!p(&["--no-fork", "a.o"]).unwrap().fork);
+        assert!(p(&["--gc-sections", "a.o"]).unwrap().gc_sections);
+    }
+
+    #[test]
+    fn z_keywords_spaced_and_glued() {
+        assert!(p(&["-z", "now", "a.o"]).unwrap().now);
+        assert!(p(&["-znow", "a.o"]).unwrap().now); // glued form
+        assert_eq!(p(&["-z", "noexecstack", "a.o"]).unwrap().execstack, Some(false));
+        assert_eq!(p(&["-zexecstack", "a.o"]).unwrap().execstack, Some(true));
+        assert!(!p(&["-z", "norelro", "a.o"]).unwrap().relro);
+        assert!(p(&["a.o"]).unwrap().relro); // relro on by default
+        // Unknown -z keyword is accepted and ignored, not an error.
+        assert!(p(&["-z", "somethingelse", "a.o"]).is_ok());
+    }
+
+    #[test]
+    fn as_needed_is_positional() {
+        // Only inputs *after* --as-needed carry the flag; --no-as-needed resets.
+        let a = p(&["a.o", "--as-needed", "-lb", "--no-as-needed", "-lc"]).unwrap();
+        assert_eq!(a.inputs.len(), 3);
+        assert!(!a.inputs[0].as_needed); // a.o (before)
+        assert!(a.inputs[1].as_needed); //  -lb (in region)
+        assert!(!a.inputs[2].as_needed); // -lc (after reset)
+    }
+
+    #[test]
+    fn whole_archive_is_positional() {
+        let a = p(&["--whole-archive", "x.a", "--no-whole-archive", "y.a"]).unwrap();
+        assert!(a.inputs[0].whole_archive); // x.a bracketed
+        assert!(!a.inputs[1].whole_archive); // y.a after --no-whole-archive
+    }
+
+    #[test]
+    fn defsym_parsing() {
+        assert_eq!(p(&["--defsym=a=0x10", "o.o"]).unwrap().defsyms, vec![("a".into(), 0x10)]);
+        assert_eq!(p(&["--defsym", "b=42", "o.o"]).unwrap().defsyms, vec![("b".into(), 42)]);
+        assert!(p(&["--defsym=bad", "o.o"]).is_err()); // no '='
+        assert!(p(&["--defsym=x=notanumber", "o.o"]).is_err()); // alias form unsupported
+    }
+
+    #[test]
+    fn rpath_accumulates() {
+        assert_eq!(p(&["-rpath", "/a", "-rpath=/b", "-R", "/c", "o.o"]).unwrap().rpath,
+                   vec!["/a", "/b", "/c"]);
+    }
+
+    #[test]
+    fn wrap_and_export_and_muldefs() {
+        assert_eq!(p(&["--wrap=malloc", "--wrap", "free", "o.o"]).unwrap().wrap,
+                   vec!["malloc", "free"]);
+        assert!(p(&["-E", "o.o"]).unwrap().export_dynamic);
+        assert!(p(&["--export-dynamic", "o.o"]).unwrap().export_dynamic);
+        assert!(p(&["--allow-multiple-definition", "o.o"]).unwrap().allow_multiple_def);
+    }
+
+    #[test]
+    fn soname_forms() {
+        assert_eq!(p(&["-soname", "libx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so"));
+        assert_eq!(p(&["-h", "libx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so"));
+        assert_eq!(p(&["-hlibx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so")); // glued
+        assert_eq!(p(&["-soname=libx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so"));
+    }
+
+    #[test]
+    fn emulation_and_unknown_flags() {
+        assert!(p(&["-m", "elf_x86_64", "o.o"]).is_ok());
+        assert!(p(&["-m", "elf_i386", "o.o"]).is_err()); // unsupported target
+        assert!(p(&["--totally-unknown-flag", "o.o"]).is_err());
+        // Accepted no-ops don't error.
+        assert!(p(&["-O2", "--warn-common", "--sort-common", "-znoexecstack", "o.o"]).is_ok());
+    }
+
+    #[test]
+    fn version_script_missing_file_errors() {
+        assert!(p(&["--version-script=/no/such/file", "o.o"]).is_err());
+    }
+}

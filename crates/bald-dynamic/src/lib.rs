@@ -1,0 +1,224 @@
+//! Shared object (DSO) inputs: parse the dynamic symbol table and soname.
+//!
+//! A DSO contributes definitions to symbol resolution (at lower precedence
+//! than any regular definition) and a DT_NEEDED entry; nothing of its
+//! contents is copied into the output.
+
+use anyhow::{bail, Context, Result};
+use rustc_hash::FxHashMap;
+
+use bald_elf::*;
+
+#[derive(Clone, Copy)]
+pub struct DsoSym {
+    pub weak: bool,
+    pub sym_type: u8,
+    pub size: u64,
+    /// Address within the DSO — used to find aliases for COPY relocations.
+    pub value: u64,
+    /// Version name (e.g. b"GLIBC_2.14") this default definition carries, or
+    /// None if the symbol is unversioned. References must bind to this exact
+    /// version at runtime.
+    pub version: Option<&'static [u8]>,
+}
+
+pub struct SharedObject {
+    #[allow(dead_code)]
+    pub name: String,
+    pub soname: String,
+    pub defs: FxHashMap<&'static [u8], DsoSym>,
+    /// Loaded under --as-needed: only record DT_NEEDED if actually used.
+    pub as_needed: bool,
+}
+
+fn cast_slice<T: bytemuck::Pod>(
+    data: &'static [u8],
+    off: u64,
+    count: usize,
+    what: &str,
+) -> Result<&'static [T]> {
+    let start = off as usize;
+    let len = count
+        .checked_mul(std::mem::size_of::<T>())
+        .context("size overflow")?;
+    let end = start.checked_add(len).context("overflow")?;
+    if end > data.len() {
+        bail!("{what} out of bounds");
+    }
+    bytemuck::try_cast_slice(&data[start..end])
+        .map_err(|e| anyhow::anyhow!("{what}: bad cast: {e}"))
+}
+
+impl SharedObject {
+    pub fn parse(
+        name: String,
+        path: &std::path::Path,
+        data: &'static [u8],
+        as_needed: bool,
+    ) -> Result<Self> {
+        let ehdr: &Ehdr = &cast_slice(data, 0, 1, "ELF header")?[0];
+        if ehdr.e_machine != EM_X86_64 {
+            bail!("{name}: shared object is not x86-64");
+        }
+        let sections: &'static [Shdr] =
+            cast_slice(data, ehdr.e_shoff, ehdr.e_shnum as usize, "section headers")
+                .with_context(|| format!("{name}: bad section headers"))?;
+
+        let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
+        // Whether the currently-recorded def for a name came from a hidden
+        // (non-default) version entry.
+        let mut chosen_hidden: FxHashMap<&'static [u8], bool> = FxHashMap::default();
+        let mut soname: Option<String> = None;
+
+        // Locate the version sections first so dynsym parsing can attach the
+        // version name to each definition.
+        let verdef_names = parse_verdef(data, sections)?;
+        let versym: Option<&'static [u16]> = sections
+            .iter()
+            .find(|s| s.sh_type == SHT_GNU_VERSYM)
+            .map(|s| cast_slice(data, s.sh_offset, (s.sh_size / 2) as usize, "versym"))
+            .transpose()?;
+
+        for shdr in sections {
+            match shdr.sh_type {
+                SHT_DYNSYM => {
+                    let count = (shdr.sh_size / 24) as usize;
+                    let syms: &[Sym] = cast_slice(data, shdr.sh_offset, count, "dynsym")
+                        .with_context(|| format!("{name}: bad dynsym"))?;
+                    let strtab_hdr = sections
+                        .get(shdr.sh_link as usize)
+                        .with_context(|| format!("{name}: bad dynsym strtab link"))?;
+                    let start = strtab_hdr.sh_offset as usize;
+                    let strtab = start
+                        .checked_add(strtab_hdr.sh_size as usize)
+                        .and_then(|end| data.get(start..end))
+                        .with_context(|| format!("{name}: dynstr out of range"))?;
+                    for (i, sym) in syms.iter().enumerate().skip(1) {
+                        if sym.is_undef() || sym.binding() == STB_LOCAL {
+                            continue;
+                        }
+                        let nm = c_str(strtab, sym.st_name);
+                        if nm.is_empty() {
+                            continue;
+                        }
+                        // versym index: strip the hidden bit; a hidden entry
+                        // is a non-default (compat) version, not the default
+                        // this name should bind to. Index 0/1 = unversioned.
+                        let raw = versym.and_then(|v| v.get(i).copied()).unwrap_or(0);
+                        let hidden = raw & VERSYM_HIDDEN != 0;
+                        let vndx = raw & !VERSYM_HIDDEN;
+                        let version = if vndx > 1 {
+                            verdef_names.get(&vndx).copied()
+                        } else {
+                            None
+                        };
+                        let entry = DsoSym {
+                            weak: sym.binding() == STB_WEAK,
+                            sym_type: sym.sym_type(),
+                            size: sym.st_size,
+                            value: sym.st_value,
+                            version,
+                        };
+                        // Selection priority: a non-hidden (default) version
+                        // always beats a hidden (compat) one; among equal
+                        // hidden-ness, strong beats weak.
+                        let better = match (defs.get(nm), chosen_hidden.get(nm)) {
+                            (None, _) => true,
+                            (Some(cur), Some(&cur_hidden)) => {
+                                (cur_hidden && !hidden)
+                                    || (cur_hidden == hidden && cur.weak && !entry.weak)
+                            }
+                            _ => true,
+                        };
+                        if better {
+                            defs.insert(nm, entry);
+                            chosen_hidden.insert(nm, hidden);
+                        }
+                    }
+                }
+                SHT_DYNAMIC => {
+                    let count = (shdr.sh_size / 16) as usize;
+                    let dyns: &[Dyn] = cast_slice(data, shdr.sh_offset, count, ".dynamic")
+                        .with_context(|| format!("{name}: bad .dynamic"))?;
+                    let strtab_hdr = sections
+                        .get(shdr.sh_link as usize)
+                        .with_context(|| format!("{name}: bad .dynamic strtab link"))?;
+                    let ds = strtab_hdr.sh_offset as usize;
+                    let strtab = ds
+                        .checked_add(strtab_hdr.sh_size as usize)
+                        .and_then(|e| data.get(ds..e))
+                        .with_context(|| format!("{name}: .dynamic strtab out of range"))?;
+                    for d in dyns {
+                        if d.d_tag == DT_SONAME {
+                            soname = Some(
+                                String::from_utf8_lossy(c_str(strtab, d.d_val as u32))
+                                    .into_owned(),
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let soname = soname.unwrap_or_else(|| {
+            path.file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| name.clone())
+        });
+        Ok(SharedObject {
+            name,
+            soname,
+            defs,
+            as_needed,
+        })
+    }
+}
+
+/// Parse a DSO's .gnu.version_d into a map from version index to version
+/// name. The first Verdaux of each Verdef holds the name; index 1 is the
+/// library's own base version (treated as unversioned).
+fn parse_verdef(
+    data: &'static [u8],
+    sections: &'static [Shdr],
+) -> Result<FxHashMap<u16, &'static [u8]>> {
+    let mut names = FxHashMap::default();
+    let Some(vd_hdr) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERDEF) else {
+        return Ok(names);
+    };
+    let strtab_hdr = sections
+        .get(vd_hdr.sh_link as usize)
+        .context("bad verdef strtab link")?;
+    let vstart = strtab_hdr.sh_offset as usize;
+    let strtab = vstart
+        .checked_add(strtab_hdr.sh_size as usize)
+        .and_then(|e| data.get(vstart..e))
+        .context("verdef strtab out of range")?;
+    let base = vd_hdr.sh_offset as usize;
+    let end = base
+        .checked_add(vd_hdr.sh_size as usize)
+        .filter(|&e| e <= data.len())
+        .context("verdef section out of range")?;
+    let mut pos = base;
+    // Bounded by section size; vd_next==0 terminates.
+    while pos + std::mem::size_of::<Verdef>() <= end {
+        let vd: &Verdef = &cast_slice(data, pos as u64, 1, "verdef")?[0];
+        let aux_off = pos + vd.vd_aux as usize;
+        if aux_off + std::mem::size_of::<Verdaux>() <= data.len() {
+            let aux: &Verdaux = &cast_slice(data, aux_off as u64, 1, "verdaux")?[0];
+            names.insert(vd.vd_ndx, c_str(strtab, aux.vda_name));
+        }
+        if vd.vd_next == 0 {
+            break;
+        }
+        pos += vd.vd_next as usize;
+    }
+    Ok(names)
+}
+
+fn c_str(strtab: &[u8], off: u32) -> &[u8] {
+    let off = off as usize;
+    let rest = strtab.get(off..).unwrap_or(b"");
+    let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+    &rest[..end]
+}

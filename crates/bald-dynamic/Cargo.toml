@@ -1,0 +1,10 @@
+[package]
+name = "bald-dynamic"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bytemuck.workspace = true
+bald-elf = { path = "../bald-elf" }

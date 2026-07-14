@@ -1,0 +1,6 @@
+[package]
+name = "bald-sha256"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

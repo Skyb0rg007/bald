@@ -1,0 +1,383 @@
+//! Parsing and matching for GNU ld version scripts (`--version-script`).
+//!
+//! We support the grammar compilers and real libraries actually use: one or
+//! more version nodes, each optionally named, each with `global:` and `local:`
+//! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
+//! `extern "C++" { ... }` blocks and symbol demangling are not supported.
+
+/// A symbol-name pattern from a `global:`/`local:` list.
+#[derive(Debug, Clone)]
+pub enum Pattern {
+    /// A literal name, matched exactly (the common case).
+    Exact(String),
+    /// A glob with `*`/`?`/`[...]`; `*` alone catches everything.
+    Glob(String),
+}
+
+impl Pattern {
+    fn parse(s: &str) -> Pattern {
+        if s.bytes().any(|b| matches!(b, b'*' | b'?' | b'[')) {
+            Pattern::Glob(s.to_string())
+        } else {
+            Pattern::Exact(s.to_string())
+        }
+    }
+    fn matches(&self, name: &[u8]) -> bool {
+        match self {
+            Pattern::Exact(s) => s.as_bytes() == name,
+            Pattern::Glob(g) => glob_match(g.as_bytes(), name),
+        }
+    }
+}
+
+/// One version node: `NAME { global: ...; local: ...; } PARENT;`
+#[derive(Debug, Clone, Default)]
+pub struct VersionNode {
+    /// Node name; `None` for an anonymous `{ ... };` node.
+    pub name: Option<String>,
+    /// Parent version name (`} PARENT;`), if any.
+    pub parent: Option<String>,
+    pub globals: Vec<Pattern>,
+    pub locals: Vec<Pattern>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VersionScript {
+    pub nodes: Vec<VersionNode>,
+}
+
+impl VersionScript {
+    pub fn parse(text: &str) -> Result<VersionScript, String> {
+        let toks = tokenize(text);
+        let mut p = Parser { toks: &toks, pos: 0 };
+        let mut nodes = Vec::new();
+        while p.peek().is_some() {
+            nodes.push(p.node()?);
+        }
+        if nodes.is_empty() {
+            return Err("empty version script".into());
+        }
+        Ok(VersionScript { nodes })
+    }
+
+    /// Does this script name at least one version (i.e. need verdef records)?
+    pub fn has_named_version(&self) -> bool {
+        self.nodes.iter().any(|n| n.name.is_some())
+    }
+
+    /// Resolve a defined global's fate: `Some(node_index)` if the symbol is
+    /// exported (bound to that node's version), `None` if it is local/hidden.
+    /// Precedence follows ld: an exact `global:` match wins over any wildcard;
+    /// then exact `local:`; then the most specific wildcard; a `global: *` and
+    /// `local: *` are the catch-alls.
+    pub fn classify(&self, name: &[u8]) -> Option<usize> {
+        // Exact matches first, across all nodes, global beating local.
+        for (i, n) in self.nodes.iter().enumerate() {
+            if n.globals.iter().any(|p| is_exact(p) && p.matches(name)) {
+                return Some(i);
+            }
+        }
+        for n in &self.nodes {
+            if n.locals.iter().any(|p| is_exact(p) && p.matches(name)) {
+                return None;
+            }
+        }
+        // Then wildcards. A `global:` wildcard exports (into that node); a
+        // `local:` wildcard hides. If both match, the more specific (longer,
+        // non-`*`) pattern wins; ties favor local, matching ld's "local: *"
+        // default-hide idiom.
+        let mut best: Option<(usize, isize)> = None; // (node, specificity) for global
+        let mut local_spec: isize = -1;
+        for (i, n) in self.nodes.iter().enumerate() {
+            for p in &n.globals {
+                if let Pattern::Glob(g) = p
+                    && p.matches(name)
+                {
+                    let s = glob_specificity(g);
+                    if best.is_none_or(|(_, bs)| s > bs) {
+                        best = Some((i, s));
+                    }
+                }
+            }
+            for p in &n.locals {
+                if let Pattern::Glob(g) = p
+                    && p.matches(name)
+                {
+                    local_spec = local_spec.max(glob_specificity(g));
+                }
+            }
+        }
+        match best {
+            Some((i, gs)) if gs > local_spec => Some(i),
+            _ if local_spec >= 0 => None,
+            // Matched nothing: default is to export (ld keeps unmatched globals
+            // visible unless a `local: *` says otherwise).
+            Some((i, _)) => Some(i),
+            None => Some(usize::MAX), // exported, but no specific node → base version
+        }
+    }
+}
+
+fn is_exact(p: &Pattern) -> bool {
+    matches!(p, Pattern::Exact(_))
+}
+
+/// Rough specificity: number of non-wildcard bytes. `*` scores 0.
+fn glob_specificity(g: &str) -> isize {
+    g.bytes().filter(|b| !matches!(b, b'*' | b'?' | b'[' | b']')).count() as isize
+}
+
+/// Shell-style glob match supporting `*`, `?`, and `[...]` classes.
+fn glob_match(pat: &[u8], s: &[u8]) -> bool {
+    // Iterative backtracking matcher (handles `*` without recursion blowups).
+    let (mut pi, mut si) = (0usize, 0usize);
+    let (mut star_p, mut star_s): (Option<usize>, usize) = (None, 0);
+    while si < s.len() {
+        if pi < pat.len() && (pat[pi] == b'?' || pat[pi] == s[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < pat.len() && pat[pi] == b'[' {
+            if let Some((matched, next)) = match_class(&pat[pi..], s[si]) {
+                if matched {
+                    pi += next;
+                    si += 1;
+                } else if let Some(sp) = star_p {
+                    pi = sp + 1;
+                    star_s += 1;
+                    si = star_s;
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        } else if pi < pat.len() && pat[pi] == b'*' {
+            star_p = Some(pi);
+            star_s = si;
+            pi += 1;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_s += 1;
+            si = star_s;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == b'*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+/// Match a `[...]` class at the front of `pat` against byte `c`. Returns
+/// `(matched, bytes_consumed)` or None if the class is malformed.
+fn match_class(pat: &[u8], c: u8) -> Option<(bool, usize)> {
+    debug_assert_eq!(pat[0], b'[');
+    let mut i = 1;
+    let negate = pat.get(i) == Some(&b'!') || pat.get(i) == Some(&b'^');
+    if negate {
+        i += 1;
+    }
+    let mut matched = false;
+    let start = i;
+    while i < pat.len() && (pat[i] != b']' || i == start) {
+        if i + 2 < pat.len() && pat[i + 1] == b'-' && pat[i + 2] != b']' {
+            if pat[i] <= c && c <= pat[i + 2] {
+                matched = true;
+            }
+            i += 3;
+        } else {
+            if pat[i] == c {
+                matched = true;
+            }
+            i += 1;
+        }
+    }
+    if i >= pat.len() {
+        return None; // unterminated class
+    }
+    Some((matched ^ negate, i + 1))
+}
+
+// --- tokenizer + recursive-descent parser -------------------------------
+
+#[derive(Debug, PartialEq)]
+enum Tok {
+    LBrace,
+    RBrace,
+    Semi,
+    Colon,
+    Word(String),
+}
+
+fn tokenize(text: &str) -> Vec<Tok> {
+    let b = text.as_bytes();
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b' ' | b'\t' | b'\r' | b'\n' => i += 1,
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i += 2;
+            }
+            b'{' => {
+                toks.push(Tok::LBrace);
+                i += 1;
+            }
+            b'}' => {
+                toks.push(Tok::RBrace);
+                i += 1;
+            }
+            b';' => {
+                toks.push(Tok::Semi);
+                i += 1;
+            }
+            b':' => {
+                toks.push(Tok::Colon);
+                i += 1;
+            }
+            _ => {
+                let start = i;
+                while i < b.len() && !matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | b'{' | b'}' | b';' | b':') {
+                    i += 1;
+                }
+                toks.push(Tok::Word(String::from_utf8_lossy(&b[start..i]).into_owned()));
+            }
+        }
+    }
+    toks
+}
+
+struct Parser<'a> {
+    toks: &'a [Tok],
+    pos: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.pos)
+    }
+    fn next(&mut self) -> Option<&Tok> {
+        let t = self.toks.get(self.pos);
+        self.pos += 1;
+        t
+    }
+
+    fn node(&mut self) -> Result<VersionNode, String> {
+        let mut node = VersionNode::default();
+        // Optional node name before the brace.
+        if let Some(Tok::Word(w)) = self.peek() {
+            node.name = Some(w.clone());
+            self.pos += 1;
+        }
+        match self.next() {
+            Some(Tok::LBrace) => {}
+            _ => return Err("expected '{' in version script".into()),
+        }
+        // Default visibility bucket when no `global:`/`local:` label appears.
+        let mut current_global = true;
+        loop {
+            match self.peek() {
+                Some(Tok::RBrace) => {
+                    self.pos += 1;
+                    break;
+                }
+                Some(Tok::Word(w)) => {
+                    // `global:` / `local:` labels are a Word followed by Colon.
+                    if self.toks.get(self.pos + 1) == Some(&Tok::Colon)
+                        && (w == "global" || w == "local")
+                    {
+                        current_global = w == "global";
+                        self.pos += 2; // word + colon
+                        continue;
+                    }
+                    let pat = Pattern::parse(w);
+                    if current_global {
+                        node.globals.push(pat);
+                    } else {
+                        node.locals.push(pat);
+                    }
+                    self.pos += 1;
+                    // optional trailing semicolon
+                    if self.peek() == Some(&Tok::Semi) {
+                        self.pos += 1;
+                    }
+                }
+                Some(Tok::Semi) => {
+                    self.pos += 1;
+                }
+                _ => return Err("unexpected token in version node body".into()),
+            }
+        }
+        // Optional parent version name, then the terminating ';'.
+        if let Some(Tok::Word(w)) = self.peek() {
+            node.parent = Some(w.clone());
+            self.pos += 1;
+        }
+        if self.peek() == Some(&Tok::Semi) {
+            self.pos += 1;
+        }
+        Ok(node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hide_internals() {
+        let vs = VersionScript::parse("LIBV_1.0 { global: public_api; foo_*; local: *; };").unwrap();
+        assert!(vs.has_named_version());
+        assert_eq!(vs.classify(b"public_api"), Some(0));
+        assert_eq!(vs.classify(b"foo_bar"), Some(0)); // glob global
+        assert_eq!(vs.classify(b"internal_helper"), None); // local: *
+    }
+
+    #[test]
+    fn anonymous_node() {
+        let vs = VersionScript::parse("{ global: a; b; local: *; };").unwrap();
+        assert!(!vs.has_named_version());
+        assert_eq!(vs.classify(b"a"), Some(0));
+        assert_eq!(vs.classify(b"zzz"), None);
+    }
+
+    #[test]
+    fn exact_beats_local_wildcard() {
+        let vs = VersionScript::parse("V { global: keep; local: *; };").unwrap();
+        assert_eq!(vs.classify(b"keep"), Some(0));
+        assert_eq!(vs.classify(b"drop"), None);
+    }
+
+    #[test]
+    fn glob_matching() {
+        assert!(glob_match(b"*", b"anything"));
+        assert!(glob_match(b"foo_*", b"foo_bar"));
+        assert!(!glob_match(b"foo_*", b"bar_foo"));
+        assert!(glob_match(b"a?c", b"abc"));
+        assert!(glob_match(b"[a-c]x", b"bx"));
+        assert!(!glob_match(b"[a-c]x", b"dx"));
+        assert!(glob_match(b"_ZN*", b"_ZN3fooEv"));
+    }
+
+    #[test]
+    fn two_nodes_with_parent() {
+        let vs = VersionScript::parse(
+            "V1 { global: a; local: *; }; V2 { global: b; } V1;",
+        )
+        .unwrap();
+        assert_eq!(vs.nodes.len(), 2);
+        assert_eq!(vs.classify(b"a"), Some(0));
+        assert_eq!(vs.classify(b"b"), Some(1));
+        assert_eq!(vs.nodes[1].parent.as_deref(), Some("V1"));
+    }
+}

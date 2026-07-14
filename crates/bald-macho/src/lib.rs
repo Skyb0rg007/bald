@@ -1,0 +1,452 @@
+//! Mach-O 64-bit format constants and on-disk structures (arm64 / x86-64).
+//!
+//! Everything here is a plain, `#[repr(C)]` Pod so the parser can cast mmap'd
+//! bytes with bytemuck and the writer can emit structs directly. Field layout
+//! and sizes match `<mach-o/loader.h>` and `<mach-o/nlist.h>`; sizes are
+//! asserted in the tests at the bottom of this module.
+//!
+//! This is a reference table of the format's constants; some are not yet
+//! consumed by the (growing) Mach-O backend.
+#![allow(dead_code)]
+
+use bytemuck::{Pod, Zeroable};
+
+// --- Magic and CPU types ---------------------------------------------------
+
+pub const MH_MAGIC_64: u32 = 0xfeed_facf;
+
+pub const CPU_ARCH_ABI64: i32 = 0x0100_0000;
+pub const CPU_TYPE_X86_64: i32 = 0x0100_0007; // CPU_ARCH_ABI64 | 7
+pub const CPU_TYPE_ARM64: i32 = 0x0100_000c; // CPU_ARCH_ABI64 | 12
+pub const CPU_SUBTYPE_X86_64_ALL: i32 = 3;
+pub const CPU_SUBTYPE_ARM64_ALL: i32 = 0;
+
+// --- File types ------------------------------------------------------------
+
+pub const MH_OBJECT: u32 = 0x1;
+pub const MH_EXECUTE: u32 = 0x2;
+pub const MH_DYLIB: u32 = 0x6;
+
+// --- Header flags ----------------------------------------------------------
+
+pub const MH_NOUNDEFS: u32 = 0x1;
+pub const MH_DYLDLINK: u32 = 0x4;
+pub const MH_TWOLEVEL: u32 = 0x80;
+pub const MH_PIE: u32 = 0x0020_0000;
+
+// --- Load commands ---------------------------------------------------------
+
+pub const LC_REQ_DYLD: u32 = 0x8000_0000;
+pub const LC_SEGMENT_64: u32 = 0x19;
+pub const LC_SYMTAB: u32 = 0x2;
+pub const LC_DYSYMTAB: u32 = 0xb;
+pub const LC_LOAD_DYLIB: u32 = 0xc;
+pub const LC_LOAD_DYLINKER: u32 = 0xe;
+pub const LC_UNIXTHREAD: u32 = 0x5;
+pub const LC_MAIN: u32 = 0x28 | LC_REQ_DYLD;
+pub const LC_DYLD_INFO: u32 = 0x22;
+pub const LC_DYLD_INFO_ONLY: u32 = 0x22 | LC_REQ_DYLD;
+pub const LC_BUILD_VERSION: u32 = 0x32;
+pub const LC_FUNCTION_STARTS: u32 = 0x26;
+pub const LC_DATA_IN_CODE: u32 = 0x29;
+pub const LC_CODE_SIGNATURE: u32 = 0x1d;
+pub const LC_SOURCE_VERSION: u32 = 0x2a;
+pub const LC_DYLD_CHAINED_FIXUPS: u32 = 0x34 | LC_REQ_DYLD;
+pub const LC_DYLD_EXPORTS_TRIE: u32 = 0x33 | LC_REQ_DYLD;
+
+// --- VM protection ---------------------------------------------------------
+
+pub const VM_PROT_READ: i32 = 0x1;
+pub const VM_PROT_WRITE: i32 = 0x2;
+pub const VM_PROT_EXECUTE: i32 = 0x4;
+
+// --- Platforms (LC_BUILD_VERSION) ------------------------------------------
+
+pub const PLATFORM_MACOS: u32 = 1;
+
+// --- Section types and attributes (section_64.flags) -----------------------
+
+pub const SECTION_TYPE: u32 = 0x0000_00ff;
+pub const S_REGULAR: u32 = 0x0;
+pub const S_ZEROFILL: u32 = 0x1;
+pub const S_CSTRING_LITERALS: u32 = 0x2;
+pub const S_NON_LAZY_SYMBOL_POINTERS: u32 = 0x6;
+pub const S_LAZY_SYMBOL_POINTERS: u32 = 0x7;
+pub const S_SYMBOL_STUBS: u32 = 0x8;
+pub const S_MOD_INIT_FUNC_POINTERS: u32 = 0x9;
+pub const S_THREAD_LOCAL_REGULAR: u32 = 0x11;
+pub const S_THREAD_LOCAL_ZEROFILL: u32 = 0x12;
+pub const S_THREAD_LOCAL_VARIABLES: u32 = 0x13;
+pub const S_THREAD_LOCAL_VARIABLE_POINTERS: u32 = 0x14;
+pub const S_ATTR_PURE_INSTRUCTIONS: u32 = 0x8000_0000;
+pub const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x0000_0400;
+
+// --- nlist n_type ----------------------------------------------------------
+
+pub const N_STAB: u8 = 0xe0;
+pub const N_PEXT: u8 = 0x10;
+pub const N_TYPE: u8 = 0x0e;
+pub const N_EXT: u8 = 0x01;
+
+pub const N_UNDF: u8 = 0x0;
+pub const N_ABS: u8 = 0x2;
+pub const N_SECT: u8 = 0xe;
+pub const N_INDR: u8 = 0xa;
+
+/// n_desc reference/weak bits.
+pub const N_WEAK_REF: u16 = 0x0040;
+pub const N_WEAK_DEF: u16 = 0x0080;
+
+// --- arm64 relocation types (relocation_info.r_type) -----------------------
+
+pub const ARM64_RELOC_UNSIGNED: u8 = 0;
+pub const ARM64_RELOC_SUBTRACTOR: u8 = 1;
+pub const ARM64_RELOC_BRANCH26: u8 = 2;
+pub const ARM64_RELOC_PAGE21: u8 = 3;
+pub const ARM64_RELOC_PAGEOFF12: u8 = 4;
+pub const ARM64_RELOC_GOT_LOAD_PAGE21: u8 = 5;
+pub const ARM64_RELOC_GOT_LOAD_PAGEOFF12: u8 = 6;
+pub const ARM64_RELOC_POINTER_TO_GOT: u8 = 7;
+pub const ARM64_RELOC_TLVP_LOAD_PAGE21: u8 = 8;
+pub const ARM64_RELOC_TLVP_LOAD_PAGEOFF12: u8 = 9;
+pub const ARM64_RELOC_ADDEND: u8 = 10;
+
+// --- x86-64 relocation types -----------------------------------------------
+
+pub const X86_64_RELOC_UNSIGNED: u8 = 0;
+pub const X86_64_RELOC_SIGNED: u8 = 1;
+pub const X86_64_RELOC_BRANCH: u8 = 2;
+pub const X86_64_RELOC_GOT_LOAD: u8 = 3;
+pub const X86_64_RELOC_GOT: u8 = 4;
+pub const X86_64_RELOC_SUBTRACTOR: u8 = 5;
+pub const X86_64_RELOC_SIGNED_1: u8 = 6;
+pub const X86_64_RELOC_SIGNED_2: u8 = 7;
+pub const X86_64_RELOC_SIGNED_4: u8 = 8;
+pub const X86_64_RELOC_TLV: u8 = 9;
+
+pub const LC_ID_DYLIB: u32 = 0xd;
+pub const LC_UUID: u32 = 0x1b;
+
+// --- Rebase opcodes (LC_DYLD_INFO rebase stream) ---------------------------
+
+pub const REBASE_TYPE_POINTER: u8 = 1;
+pub const REBASE_OPCODE_MASK: u8 = 0xf0;
+pub const REBASE_IMMEDIATE_MASK: u8 = 0x0f;
+pub const REBASE_OPCODE_DONE: u8 = 0x00;
+pub const REBASE_OPCODE_SET_TYPE_IMM: u8 = 0x10;
+pub const REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x20;
+pub const REBASE_OPCODE_ADD_ADDR_ULEB: u8 = 0x30;
+pub const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
+pub const REBASE_OPCODE_DO_REBASE_ULEB_TIMES: u8 = 0x60;
+
+// --- Bind opcodes (LC_DYLD_INFO bind stream) -------------------------------
+
+pub const BIND_TYPE_POINTER: u8 = 1;
+pub const BIND_SPECIAL_DYLIB_FLAT_LOOKUP: i8 = -2;
+pub const BIND_OPCODE_DONE: u8 = 0x00;
+pub const BIND_OPCODE_SET_DYLIB_ORDINAL_IMM: u8 = 0x10;
+pub const BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: u8 = 0x20;
+pub const BIND_OPCODE_SET_DYLIB_SPECIAL_IMM: u8 = 0x30;
+pub const BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM: u8 = 0x40;
+pub const BIND_OPCODE_SET_TYPE_IMM: u8 = 0x50;
+pub const BIND_OPCODE_SET_ADDEND_SLEB: u8 = 0x60;
+pub const BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x70;
+pub const BIND_OPCODE_ADD_ADDR_ULEB: u8 = 0x80;
+pub const BIND_OPCODE_DO_BIND: u8 = 0x90;
+
+// --- Code signing ----------------------------------------------------------
+
+pub const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xfade_0cc0;
+pub const CSMAGIC_CODEDIRECTORY: u32 = 0xfade_0c02;
+pub const CSSLOT_CODEDIRECTORY: u32 = 0;
+pub const CS_ADHOC: u32 = 0x0000_0002;
+pub const CS_LINKER_SIGNED: u32 = 0x0002_0000;
+pub const CS_HASHTYPE_SHA256: u8 = 2;
+pub const CS_EXECSEG_MAIN_BINARY: u64 = 0x1;
+pub const CS_PAGE_SIZE_LOG2: u8 = 12; // 4 KiB hashing pages
+pub const CODEDIRECTORY_VERSION: u32 = 0x0002_0400;
+
+// --- Compact unwind encoding ------------------------------------------------
+
+/// High bits the linker owns in a compact-unwind encoding word.
+pub const UNWIND_IS_NOT_FUNCTION_START: u32 = 0x8000_0000;
+pub const UNWIND_HAS_LSDA: u32 = 0x4000_0000;
+pub const UNWIND_PERSONALITY_MASK: u32 = 0x3000_0000; // bits 28-29 (index 1..3)
+pub const UNWIND_PERSONALITY_SHIFT: u32 = 28;
+
+pub const UNWIND_SECOND_LEVEL_REGULAR: u32 = 2;
+pub const UNWIND_SECOND_LEVEL_COMPRESSED: u32 = 3;
+
+// --- Export trie flags -----------------------------------------------------
+
+pub const EXPORT_SYMBOL_FLAGS_KIND_REGULAR: u64 = 0x00;
+pub const EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION: u64 = 0x04;
+
+// --- Structures ------------------------------------------------------------
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct MachHeader64 {
+    pub magic: u32,
+    pub cputype: i32,
+    pub cpusubtype: i32,
+    pub filetype: u32,
+    pub ncmds: u32,
+    pub sizeofcmds: u32,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// Common prefix of every load command.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct LoadCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct SegmentCommand64 {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    pub segname: [u8; 16],
+    pub vmaddr: u64,
+    pub vmsize: u64,
+    pub fileoff: u64,
+    pub filesize: u64,
+    pub maxprot: i32,
+    pub initprot: i32,
+    pub nsects: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct Section64 {
+    pub sectname: [u8; 16],
+    pub segname: [u8; 16],
+    pub addr: u64,
+    pub size: u64,
+    pub offset: u32,
+    pub align: u32,
+    pub reloff: u32,
+    pub nreloc: u32,
+    pub flags: u32,
+    pub reserved1: u32,
+    pub reserved2: u32,
+    pub reserved3: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct SymtabCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    pub symoff: u32,
+    pub nsyms: u32,
+    pub stroff: u32,
+    pub strsize: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct DysymtabCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    pub ilocalsym: u32,
+    pub nlocalsym: u32,
+    pub iextdefsym: u32,
+    pub nextdefsym: u32,
+    pub iundefsym: u32,
+    pub nundefsym: u32,
+    pub tocoff: u32,
+    pub ntoc: u32,
+    pub modtaboff: u32,
+    pub nmodtab: u32,
+    pub extrefsymoff: u32,
+    pub nextrefsyms: u32,
+    pub indirectsymoff: u32,
+    pub nindirectsyms: u32,
+    pub extreloff: u32,
+    pub nextrel: u32,
+    pub locreloff: u32,
+    pub nlocrel: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct EntryPointCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    pub entryoff: u64,
+    pub stacksize: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct DylibCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    /// Offset of the name string from the start of this load command.
+    pub name_off: u32,
+    pub timestamp: u32,
+    pub current_version: u32,
+    pub compatibility_version: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct DylinkerCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    pub name_off: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct BuildVersionCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    pub platform: u32,
+    pub minos: u32,
+    pub sdk: u32,
+    pub ntools: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct LinkeditDataCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    pub dataoff: u32,
+    pub datasize: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct DyldInfoCommand {
+    pub cmd: u32,
+    pub cmdsize: u32,
+    pub rebase_off: u32,
+    pub rebase_size: u32,
+    pub bind_off: u32,
+    pub bind_size: u32,
+    pub weak_bind_off: u32,
+    pub weak_bind_size: u32,
+    pub lazy_bind_off: u32,
+    pub lazy_bind_size: u32,
+    pub export_off: u32,
+    pub export_size: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct Nlist64 {
+    pub n_strx: u32,
+    pub n_type: u8,
+    pub n_sect: u8,
+    pub n_desc: u16,
+    pub n_value: u64,
+}
+
+impl Nlist64 {
+    pub fn is_ext(&self) -> bool {
+        self.n_type & N_EXT != 0
+    }
+    pub fn is_stab(&self) -> bool {
+        self.n_type & N_STAB != 0
+    }
+    pub fn n_type_field(&self) -> u8 {
+        self.n_type & N_TYPE
+    }
+    pub fn is_undef(&self) -> bool {
+        self.n_type_field() == N_UNDF && self.n_sect == 0 && self.n_value == 0
+    }
+    /// A common (tentative) definition: undefined-typed but with a nonzero
+    /// n_value giving its size. Allocated in __common at link time.
+    pub fn is_common(&self) -> bool {
+        self.is_ext() && self.n_type_field() == N_UNDF && self.n_sect == 0 && self.n_value != 0
+    }
+    /// Alignment (as a power-of-two exponent) of a common symbol, from n_desc.
+    pub fn comm_align(&self) -> u32 {
+        ((self.n_desc >> 8) & 0x0f) as u32
+    }
+    pub fn is_defined_sect(&self) -> bool {
+        self.n_type_field() == N_SECT
+    }
+    pub fn is_weak_def(&self) -> bool {
+        self.n_desc & N_WEAK_DEF != 0
+    }
+    pub fn is_private_ext(&self) -> bool {
+        self.n_type & N_PEXT != 0
+    }
+}
+
+/// A relocation entry. The second word packs a C bitfield; on the
+/// little-endian targets we support, the fields sit at fixed bit offsets.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct RelocationInfo {
+    pub r_address: i32,
+    pub r_info: u32,
+}
+
+impl RelocationInfo {
+    pub fn symbolnum(&self) -> u32 {
+        self.r_info & 0x00ff_ffff
+    }
+    pub fn pcrel(&self) -> bool {
+        (self.r_info >> 24) & 1 != 0
+    }
+    /// Byte width of the field: 0→1, 1→2, 2→4, 3→8.
+    pub fn length(&self) -> u8 {
+        ((self.r_info >> 25) & 3) as u8
+    }
+    pub fn is_extern(&self) -> bool {
+        (self.r_info >> 27) & 1 != 0
+    }
+    pub fn r_type(&self) -> u8 {
+        ((self.r_info >> 28) & 0xf) as u8
+    }
+    pub fn field_width(&self) -> usize {
+        1 << self.length()
+    }
+}
+
+/// Read a fixed-size 16-byte segment/section name into a &str (trimmed at NUL).
+pub fn name16(bytes: &[u8; 16]) -> &str {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(16);
+    std::str::from_utf8(&bytes[..end]).unwrap_or("")
+}
+
+/// Pack a name into a fixed 16-byte field (truncating if necessary).
+pub fn to_name16(s: &str) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    let b = s.as_bytes();
+    let n = b.len().min(16);
+    out[..n].copy_from_slice(&b[..n]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn struct_sizes_match_abi() {
+        assert_eq!(size_of::<MachHeader64>(), 32);
+        assert_eq!(size_of::<SegmentCommand64>(), 72);
+        assert_eq!(size_of::<Section64>(), 80);
+        assert_eq!(size_of::<SymtabCommand>(), 24);
+        assert_eq!(size_of::<DysymtabCommand>(), 80);
+        assert_eq!(size_of::<EntryPointCommand>(), 24);
+        assert_eq!(size_of::<DylibCommand>(), 24);
+        assert_eq!(size_of::<BuildVersionCommand>(), 24);
+        assert_eq!(size_of::<LinkeditDataCommand>(), 16);
+        assert_eq!(size_of::<DyldInfoCommand>(), 48);
+        assert_eq!(size_of::<Nlist64>(), 16);
+        assert_eq!(size_of::<RelocationInfo>(), 8);
+    }
+}

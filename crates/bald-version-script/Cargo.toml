@@ -1,0 +1,6 @@
+[package]
+name = "bald-version-script"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

@@ -1,0 +1,384 @@
+//! Zero-copy ELF64 little-endian definitions.
+//!
+//! Input files are mmapped and these `Pod` structs are cast directly onto the
+//! mapped bytes — no parsing into intermediate representations, no copies.
+
+#![allow(dead_code)]
+
+use bytemuck::{Pod, Zeroable};
+
+pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
+pub const ELFCLASS64: u8 = 2;
+pub const ELFDATA2LSB: u8 = 1;
+pub const EV_CURRENT: u8 = 1;
+
+pub const ET_REL: u16 = 1;
+pub const ET_EXEC: u16 = 2;
+
+pub const EM_X86_64: u16 = 62;
+
+// Section types
+pub const SHT_NULL: u32 = 0;
+pub const SHT_PROGBITS: u32 = 1;
+pub const SHT_SYMTAB: u32 = 2;
+pub const SHT_STRTAB: u32 = 3;
+pub const SHT_RELA: u32 = 4;
+pub const SHT_NOBITS: u32 = 8;
+pub const SHT_NOTE: u32 = 7;
+pub const SHT_GROUP: u32 = 17;
+pub const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
+
+// Section flags
+pub const SHF_WRITE: u64 = 1 << 0;
+pub const SHF_ALLOC: u64 = 1 << 1;
+pub const SHF_EXECINSTR: u64 = 1 << 2;
+pub const SHF_MERGE: u64 = 1 << 4;
+pub const SHF_STRINGS: u64 = 1 << 5;
+pub const SHF_INFO_LINK: u64 = 1 << 6;
+pub const SHF_GROUP: u64 = 1 << 9;
+pub const SHF_TLS: u64 = 1 << 10;
+pub const SHF_COMPRESSED: u64 = 1 << 11;
+
+// Compression header (Elf64_Chdr) ch_type values.
+pub const ELFCOMPRESS_ZLIB: u32 = 1;
+pub const ELFCOMPRESS_ZSTD: u32 = 2;
+
+// Section group flags
+pub const GRP_COMDAT: u32 = 1;
+
+// Special section indexes
+pub const SHN_UNDEF: u16 = 0;
+pub const SHN_LORESERVE: u16 = 0xff00;
+pub const SHN_ABS: u16 = 0xfff1;
+pub const SHN_COMMON: u16 = 0xfff2;
+pub const SHN_XINDEX: u16 = 0xffff;
+
+// Symbol binding
+pub const STB_LOCAL: u8 = 0;
+pub const STB_GLOBAL: u8 = 1;
+pub const STB_WEAK: u8 = 2;
+
+// Symbol types
+pub const STT_NOTYPE: u8 = 0;
+pub const STT_OBJECT: u8 = 1;
+pub const STT_FUNC: u8 = 2;
+pub const STT_SECTION: u8 = 3;
+pub const STT_FILE: u8 = 4;
+pub const STT_COMMON: u8 = 5;
+pub const STT_TLS: u8 = 6;
+pub const STT_GNU_IFUNC: u8 = 10;
+
+// Dynamic section types
+pub const SHT_HASH: u32 = 5;
+pub const SHT_DYNAMIC: u32 = 6;
+pub const SHT_DYNSYM: u32 = 11;
+pub const SHT_GNU_HASH: u32 = 0x6fff_fff6;
+pub const SHT_GNU_VERDEF: u32 = 0x6fff_fffd;
+pub const SHT_GNU_VERNEED: u32 = 0x6fff_fffe;
+pub const SHT_GNU_VERSYM: u32 = 0x6fff_ffff;
+
+// Version index sentinels for .gnu.version entries.
+pub const VER_NDX_LOCAL: u16 = 0;
+pub const VER_NDX_GLOBAL: u16 = 1;
+pub const VERSYM_HIDDEN: u16 = 0x8000;
+pub const VER_FLG_BASE: u16 = 1;
+pub const DT_VERDEF: i64 = 0x6fff_fffc;
+pub const DT_VERDEFNUM: i64 = 0x6fff_fffd;
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Verdef {
+    pub vd_version: u16,
+    pub vd_flags: u16,
+    pub vd_ndx: u16,
+    pub vd_cnt: u16,
+    pub vd_hash: u32,
+    pub vd_aux: u32,
+    pub vd_next: u32,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Verdaux {
+    pub vda_name: u32,
+    pub vda_next: u32,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Verneed {
+    pub vn_version: u16,
+    pub vn_cnt: u16,
+    pub vn_file: u32,
+    pub vn_aux: u32,
+    pub vn_next: u32,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Vernaux {
+    pub vna_hash: u32,
+    pub vna_flags: u16,
+    pub vna_other: u16,
+    pub vna_name: u32,
+    pub vna_next: u32,
+}
+
+// Dynamic tags
+pub const DT_NULL: i64 = 0;
+pub const DT_NEEDED: i64 = 1;
+pub const DT_PLTRELSZ: i64 = 2;
+pub const DT_PLTGOT: i64 = 3;
+pub const DT_HASH: i64 = 4;
+pub const DT_STRTAB: i64 = 5;
+pub const DT_SYMTAB: i64 = 6;
+pub const DT_RELA: i64 = 7;
+pub const DT_RELASZ: i64 = 8;
+pub const DT_RELAENT: i64 = 9;
+pub const DT_STRSZ: i64 = 10;
+pub const DT_SYMENT: i64 = 11;
+pub const DT_INIT: i64 = 12;
+pub const DT_FINI: i64 = 13;
+pub const DT_SONAME: i64 = 14;
+pub const DT_RUNPATH: i64 = 29;
+pub const DT_INIT_ARRAY: i64 = 25;
+pub const DT_FINI_ARRAY: i64 = 26;
+pub const DT_INIT_ARRAYSZ: i64 = 27;
+pub const DT_FINI_ARRAYSZ: i64 = 28;
+pub const DT_PLTREL: i64 = 20;
+pub const DT_DEBUG: i64 = 21;
+pub const DT_JMPREL: i64 = 23;
+pub const DT_FLAGS: i64 = 30;
+pub const DT_GNU_HASH: i64 = 0x6fff_fef5;
+pub const DT_VERSYM: i64 = 0x6fff_fff0;
+pub const DT_VERNEED: i64 = 0x6fff_fffe;
+pub const DT_VERNEEDNUM: i64 = 0x6fff_ffff;
+pub const DT_FLAGS_1: i64 = 0x6fff_fffb;
+pub const DF_SYMBOLIC: u64 = 0x2;
+pub const DF_BIND_NOW: u64 = 0x8;
+pub const DF_STATIC_TLS: u64 = 0x10;
+pub const DF_1_PIE: u64 = 0x0800_0000;
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Dyn {
+    pub d_tag: i64,
+    pub d_val: u64,
+}
+
+// Program header types
+pub const PT_LOAD: u32 = 1;
+pub const PT_DYNAMIC: u32 = 2;
+pub const PT_INTERP: u32 = 3;
+pub const PT_PHDR: u32 = 6;
+pub const PT_TLS: u32 = 7;
+pub const PT_NOTE: u32 = 4;
+pub const NT_GNU_BUILD_ID: u32 = 3;
+pub const PT_GNU_EH_FRAME: u32 = 0x6474_e550;
+pub const PT_GNU_STACK: u32 = 0x6474_e551;
+pub const PT_GNU_RELRO: u32 = 0x6474_e552;
+pub const PT_GNU_PROPERTY: u32 = 0x6474_e553;
+
+// .note.gnu.property program properties.
+pub const NT_GNU_PROPERTY_TYPE_0: u32 = 5;
+pub const GNU_PROPERTY_UINT32_AND_LO: u32 = 0xb000_0000;
+pub const GNU_PROPERTY_UINT32_AND_HI: u32 = 0xb000_7fff;
+pub const GNU_PROPERTY_UINT32_OR_LO: u32 = 0xb000_8000;
+pub const GNU_PROPERTY_UINT32_OR_HI: u32 = 0xb000_ffff;
+/// x86 processor-specific AND properties (GNU_PROPERTY_X86_FEATURE_1_AND =
+/// 0xc0000002 carries the CET bits: IBT, SHSTK).
+pub const GNU_PROPERTY_X86_AND_LO: u32 = 0xc000_0000;
+pub const GNU_PROPERTY_X86_AND_HI: u32 = 0xc000_7fff;
+/// x86 NEEDED (0xc0008000..) and USED (0xc0010000..) properties both merge
+/// with OR.
+pub const GNU_PROPERTY_X86_OR_LO: u32 = 0xc000_8000;
+pub const GNU_PROPERTY_X86_OR_HI: u32 = 0xc001_ffff;
+
+// Program header flags
+pub const PF_X: u32 = 1 << 0;
+pub const PF_W: u32 = 1 << 1;
+pub const PF_R: u32 = 1 << 2;
+
+// x86-64 relocation types
+pub const R_X86_64_NONE: u32 = 0;
+pub const R_X86_64_64: u32 = 1;
+pub const R_X86_64_PC32: u32 = 2;
+pub const R_X86_64_GOT32: u32 = 3;
+pub const R_X86_64_PLT32: u32 = 4;
+pub const R_X86_64_COPY: u32 = 5;
+pub const R_X86_64_GLOB_DAT: u32 = 6;
+pub const R_X86_64_JUMP_SLOT: u32 = 7;
+pub const R_X86_64_GOTPCREL: u32 = 9;
+pub const R_X86_64_DTPOFF64: u32 = 17;
+pub const R_X86_64_TPOFF64: u32 = 18;
+pub const R_X86_64_TLSGD: u32 = 19;
+pub const R_X86_64_TLSLD: u32 = 20;
+pub const R_X86_64_DTPOFF32: u32 = 21;
+pub const R_X86_64_GOTTPOFF: u32 = 22;
+pub const R_X86_64_TPOFF32: u32 = 23;
+pub const R_X86_64_GOTPC32_TLSDESC: u32 = 34;
+pub const R_X86_64_TLSDESC_CALL: u32 = 35;
+pub const R_X86_64_32: u32 = 10;
+pub const R_X86_64_32S: u32 = 11;
+pub const R_X86_64_16: u32 = 12;
+pub const R_X86_64_PC16: u32 = 13;
+pub const R_X86_64_8: u32 = 14;
+pub const R_X86_64_PC8: u32 = 15;
+pub const R_X86_64_PC64: u32 = 24;
+pub const R_X86_64_RELATIVE: u32 = 8;
+pub const R_X86_64_IRELATIVE: u32 = 37;
+pub const R_X86_64_GOTPC32: u32 = 26;
+pub const R_X86_64_GOTPCRELX: u32 = 41;
+pub const R_X86_64_REX_GOTPCRELX: u32 = 42;
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Ehdr {
+    pub e_ident: [u8; 16],
+    pub e_type: u16,
+    pub e_machine: u16,
+    pub e_version: u32,
+    pub e_entry: u64,
+    pub e_phoff: u64,
+    pub e_shoff: u64,
+    pub e_flags: u32,
+    pub e_ehsize: u16,
+    pub e_phentsize: u16,
+    pub e_phnum: u16,
+    pub e_shentsize: u16,
+    pub e_shnum: u16,
+    pub e_shstrndx: u16,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Shdr {
+    pub sh_name: u32,
+    pub sh_type: u32,
+    pub sh_flags: u64,
+    pub sh_addr: u64,
+    pub sh_offset: u64,
+    pub sh_size: u64,
+    pub sh_link: u32,
+    pub sh_info: u32,
+    pub sh_addralign: u64,
+    pub sh_entsize: u64,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Sym {
+    pub st_name: u32,
+    pub st_info: u8,
+    pub st_other: u8,
+    pub st_shndx: u16,
+    pub st_value: u64,
+    pub st_size: u64,
+}
+
+impl Sym {
+    #[inline]
+    pub fn binding(&self) -> u8 {
+        self.st_info >> 4
+    }
+    #[inline]
+    pub fn sym_type(&self) -> u8 {
+        self.st_info & 0xf
+    }
+    #[inline]
+    pub fn is_undef(&self) -> bool {
+        self.st_shndx == SHN_UNDEF
+    }
+    #[inline]
+    pub fn is_common(&self) -> bool {
+        self.st_shndx == SHN_COMMON
+    }
+    #[inline]
+    pub fn is_abs(&self) -> bool {
+        self.st_shndx == SHN_ABS
+    }
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Rela {
+    pub r_offset: u64,
+    pub r_info: u64,
+    pub r_addend: i64,
+}
+
+impl Rela {
+    #[inline]
+    pub fn sym(&self) -> u32 {
+        (self.r_info >> 32) as u32
+    }
+    #[inline]
+    pub fn rtype(&self) -> u32 {
+        self.r_info as u32
+    }
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Phdr {
+    pub p_type: u32,
+    pub p_flags: u32,
+    pub p_offset: u64,
+    pub p_vaddr: u64,
+    pub p_paddr: u64,
+    pub p_filesz: u64,
+    pub p_memsz: u64,
+    pub p_align: u64,
+}
+
+/// Classic SysV ELF hash (used by .hash buckets and Vernaux version hashes).
+pub fn elf_hash(name: &[u8]) -> u32 {
+    let mut h: u32 = 0;
+    for &b in name {
+        h = (h << 4).wrapping_add(b as u32);
+        let g = h & 0xf000_0000;
+        h ^= g >> 24;
+        h &= !g;
+    }
+    h
+}
+
+/// GNU hash (djb2 variant), used by .gnu.hash buckets, bloom filter, chains.
+pub fn gnu_hash(name: &[u8]) -> u32 {
+    let mut h: u32 = 5381;
+    for &b in name {
+        h = h.wrapping_mul(33).wrapping_add(b as u32);
+    }
+    h
+}
+
+pub fn rtype_name(rtype: u32) -> String {
+    match rtype {
+        R_X86_64_NONE => "R_X86_64_NONE".into(),
+        R_X86_64_64 => "R_X86_64_64".into(),
+        R_X86_64_PC32 => "R_X86_64_PC32".into(),
+        R_X86_64_GOT32 => "R_X86_64_GOT32".into(),
+        R_X86_64_PLT32 => "R_X86_64_PLT32".into(),
+        R_X86_64_GOTPCREL => "R_X86_64_GOTPCREL".into(),
+        R_X86_64_32 => "R_X86_64_32".into(),
+        R_X86_64_32S => "R_X86_64_32S".into(),
+        R_X86_64_16 => "R_X86_64_16".into(),
+        R_X86_64_PC16 => "R_X86_64_PC16".into(),
+        R_X86_64_8 => "R_X86_64_8".into(),
+        R_X86_64_PC8 => "R_X86_64_PC8".into(),
+        R_X86_64_PC64 => "R_X86_64_PC64".into(),
+        R_X86_64_GOTPC32 => "R_X86_64_GOTPC32".into(),
+        R_X86_64_GOTPCRELX => "R_X86_64_GOTPCRELX".into(),
+        R_X86_64_REX_GOTPCRELX => "R_X86_64_REX_GOTPCRELX".into(),
+        R_X86_64_DTPOFF64 => "R_X86_64_DTPOFF64".into(),
+        R_X86_64_TPOFF64 => "R_X86_64_TPOFF64".into(),
+        R_X86_64_TLSGD => "R_X86_64_TLSGD".into(),
+        R_X86_64_TLSLD => "R_X86_64_TLSLD".into(),
+        R_X86_64_DTPOFF32 => "R_X86_64_DTPOFF32".into(),
+        R_X86_64_GOTTPOFF => "R_X86_64_GOTTPOFF".into(),
+        R_X86_64_TPOFF32 => "R_X86_64_TPOFF32".into(),
+        R_X86_64_GOTPC32_TLSDESC => "R_X86_64_GOTPC32_TLSDESC".into(),
+        R_X86_64_TLSDESC_CALL => "R_X86_64_TLSDESC_CALL".into(),
+        n => format!("R_X86_64_<{n}>"),
+    }
+}

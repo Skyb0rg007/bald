@@ -19,6 +19,12 @@ name = "bald"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-macho",
+ "bald-sha256",
+ "bald-version-script",
  "bytemuck",
  "libc",
  "memmap2",
@@ -28,6 +34,46 @@ dependencies = [
  "ruzstd",
  "tempfile",
 ]
+
+[[package]]
+name = "bald-args"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-dynamic"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-macho"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-sha256"
+version = "0.1.0"
+
+[[package]]
+name = "bald-version-script"
+version = "0.1.0"
 
 [[package]]
 name = "bitflags"
