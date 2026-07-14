@@ -17,6 +17,7 @@ bald-layout = { path = "../bald-layout" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc = { path = "../bald-reloc" }
 bald-eh-frame = { path = "../bald-eh-frame" }
+bald-output = { path = "../bald-output" }
 anyhow.workspace = true
 bytemuck.workspace = true
 libc.workspace = true

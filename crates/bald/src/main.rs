@@ -7,7 +7,7 @@ mod macho_input;
 mod macho_layout;
 mod macho_sign;
 mod macho_unwind;
-mod output;
+use bald_output as output;
 use bald_resolve as resolve;
 mod subprocess;
 

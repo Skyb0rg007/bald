@@ -28,6 +28,7 @@ dependencies = [
  "bald-layout",
  "bald-layout-types",
  "bald-macho",
+ "bald-output",
  "bald-reloc",
  "bald-resolve",
  "bald-sha256",
@@ -167,6 +168,50 @@ name = "bald-macho"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "bald-output"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-output-apply",
+ "bald-output-dyn",
+ "bald-resolve",
+ "bytemuck",
+ "memmap2",
+ "rayon",
+]
+
+[[package]]
+name = "bald-output-apply"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-eh-frame",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-reloc",
+ "bald-resolve",
+]
+
+[[package]]
+name = "bald-output-dyn"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-output-apply",
+ "bald-reloc",
+ "bald-resolve",
+ "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]

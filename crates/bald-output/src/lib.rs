@@ -1,0 +1,655 @@
+//! Output file writing: fused parallel copy + relocate.
+//!
+//! The output file is mmapped at its final size, then split into disjoint
+//! `&mut [u8]` slices — one per input section — which rayon fills in
+//! parallel. Relocations are applied while the copied bytes are still hot in
+//! cache (mold's design doc calls this "effectively zero-cost", and both mold
+//! and wild do it this way).
+
+use anyhow::{bail, Context, Result};
+use memmap2::MmapMut;
+use rayon::prelude::*;
+use std::fs::OpenOptions;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+
+use bald_elf::*;
+use bald_input::ObjectFile;
+use bald_layout_types::{
+    GotTarget, Layout, DROPPED, EHDR_SIZE, EH_FRAME_SEC, MERGE_SEC, PHDR_SIZE,
+    SHDR_SIZE,
+};
+use bald_output_apply::{apply_relocations, write32, write64, write_eh_frame, Job};
+use bald_output_dyn::write_dynamic;
+use bald_resolve::Resolution;
+pub fn write(
+    path: &Path,
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    layout: &Layout,
+    strip: bool,
+    interp_path: &str,
+) -> Result<()> {
+    // Section header table: null + output sections + .symtab/.strtab/.shstrtab.
+    let mut shstrtab: Vec<u8> = vec![0];
+    let mut name_offsets = Vec::with_capacity(layout.outsecs.len());
+    for &i in &layout.order {
+        let osec = &layout.outsecs[i as usize];
+        name_offsets.push(shstrtab.len() as u32);
+        shstrtab.extend_from_slice(osec.name);
+        shstrtab.push(0);
+    }
+    let symtab_name = shstrtab.len() as u32;
+    shstrtab.extend_from_slice(b".symtab\0");
+    let strtab_name = shstrtab.len() as u32;
+    shstrtab.extend_from_slice(b".strtab\0");
+    let shstrtab_name = shstrtab.len() as u32;
+    shstrtab.extend_from_slice(b".shstrtab\0");
+
+    let (symtab, strtab, first_global) = if strip {
+        (Vec::new(), Vec::new(), 0)
+    } else {
+        build_symtab(files, resolution, layout)
+    };
+    let symtab_bytes: &[u8] = bytemuck::cast_slice(&symtab);
+
+    let symtab_off = align_up(layout.file_data_end, 8);
+    let strtab_off = symtab_off + symtab_bytes.len() as u64;
+    let shstrtab_off = strtab_off + strtab.len() as u64;
+    let shoff = align_up(shstrtab_off + shstrtab.len() as u64, 8);
+    let shnum = layout.order.len() as u64 + 4;
+    let total_size = shoff + shnum * SHDR_SIZE;
+
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o755)
+        .open(path)
+        .with_context(|| format!("cannot create output file {}", path.display()))?;
+    file.set_len(total_size)?;
+    let mut map = unsafe { MmapMut::map_mut(&file) }
+        .with_context(|| format!("cannot mmap output file {}", path.display()))?;
+    let out: &mut [u8] = &mut map;
+
+    // --- Collect copy jobs (one per non-empty PROGBITS input section).
+    let mut jobs: Vec<Job> = Vec::new();
+    for (file_idx, obj) in files.iter().enumerate() {
+        for (shndx, shdr) in obj.sections.iter().enumerate() {
+            let p = &layout.placements[file_idx][shndx];
+            if p.out_sec == DROPPED
+                || p.out_sec == EH_FRAME_SEC
+                || p.out_sec == MERGE_SEC
+                || shdr.sh_type == SHT_NOBITS
+                || shdr.sh_size == 0
+            {
+                continue;
+            }
+            let osec = &layout.outsecs[p.out_sec as usize];
+            if osec.is_nobits() {
+                continue;
+            }
+            jobs.push(Job {
+                file: file_idx as u32,
+                shndx: shndx as u32,
+                out_off: osec.offset + p.offset,
+                size: obj.section_geometry(shndx).0,
+                addr: osec.addr + p.offset,
+            });
+        }
+    }
+    jobs.sort_unstable_by_key(|j| j.out_off);
+
+    // Split the output buffer into one disjoint slice per job. Fresh mmap
+    // pages are zero, so padding gaps need no explicit fill.
+    let mut slices: Vec<&mut [u8]> = Vec::with_capacity(jobs.len());
+    let mut rest = &mut out[..];
+    let mut consumed = 0u64;
+    for job in &jobs {
+        if job.out_off < consumed {
+            bail!("internal error: overlapping output ranges");
+        }
+        let (_, r) = rest.split_at_mut((job.out_off - consumed) as usize);
+        let (s, r) = r.split_at_mut(job.size as usize);
+        slices.push(s);
+        rest = r;
+        consumed = job.out_off + job.size;
+    }
+
+    // --- Parallel copy + relocate.
+    jobs.par_iter()
+        .zip(slices.into_par_iter())
+        .try_for_each(|(job, dst)| -> Result<()> {
+            let obj = &files[job.file as usize];
+            let shndx = job.shndx as usize;
+            dst.copy_from_slice(obj.section_bytes(shndx)?);
+            apply_relocations(job, dst, obj, resolution, layout)
+        })?;
+
+    // --- GOT contents (absolute addresses; no dynamic relocations in a
+    // static executable).
+    if let Some(got_sec) = layout.got_sec {
+        let osec = &layout.outsecs[got_sec as usize];
+        for (i, key) in layout.got.keys.iter().enumerate() {
+            // Loader-filled tp_offset slots stay zero: every one in a shared
+            // library (the module's TP offset is a load-time fact) and the
+            // imported-thread-local ones in executables (TPOFF64).
+            let loader_filled = key.tp_offset
+                && (layout.shared
+                    || matches!(key.target, GotTarget::Global(gidx) if matches!(
+                        resolution.globals[gidx as usize].def,
+                        bald_resolve::Definition::Dynamic { .. }
+                    )));
+            if loader_filled {
+                continue;
+            }
+            let value = match key.target {
+                GotTarget::Global(gidx) => resolution.globals[gidx as usize].value,
+                GotTarget::Local(f, s) => layout.values[f as usize][s as usize],
+            };
+            // Local GOTTPOFF slots hold the TP-relative offset, not the address.
+            let value = if key.tp_offset {
+                value.wrapping_sub(layout.tp_addr)
+            } else {
+                value
+            };
+            let off = (osec.offset + i as u64 * 8) as usize;
+            out[off..off + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    // --- Deduplicated SHF_MERGE fragments. Duplicate fragments overwrite
+    // identical bytes at identical offsets, so no coordination is needed.
+    for ((file_idx, shndx), fm) in &layout.merge {
+        let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
+        let osec = &layout.outsecs[fm.outsec as usize];
+        for &(in_off, out_off, len) in &fm.frags {
+            let dst = (osec.offset + out_off as u64) as usize;
+            out[dst..dst + len as usize]
+                .copy_from_slice(&data[in_off as usize..(in_off + len) as usize]);
+        }
+    }
+
+    // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
+    // contents. The IRELATIVE records go in .rela.iplt for a static link
+    // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
+    // the latter is emitted in write_dynamic.
+    if let (Some(iplt_sec), Some(igot_sec)) = (layout.iplt_sec, layout.igot_sec) {
+        let iplt = &layout.outsecs[iplt_sec as usize];
+        let igot = &layout.outsecs[igot_sec as usize];
+        for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
+            let stub_addr = iplt.addr + i as u64 * 16;
+            let slot_addr = igot.addr + i as u64 * 8;
+            let stub = (iplt.offset + i as u64 * 16) as usize;
+            // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
+            out[stub] = 0xff;
+            out[stub + 1] = 0x25;
+            write32(out, stub + 2, (slot_addr as i64 - (stub_addr as i64 + 6)) as u32);
+            out[stub + 6..stub + 16].fill(0x90);
+            // Slot starts as the resolver address (harmless before startup
+            // processing; required content arrives via IRELATIVE).
+            write64(out, (igot.offset + i as u64 * 8) as usize, resolver);
+            if let Some(rela_sec) = layout.rela_iplt_sec {
+                let rela = &layout.outsecs[rela_sec as usize];
+                let r = Rela {
+                    r_offset: slot_addr,
+                    r_info: R_X86_64_IRELATIVE as u64,
+                    r_addend: resolver as i64,
+                };
+                let off = (rela.offset + i as u64 * 24) as usize;
+                out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+            }
+        }
+    }
+
+    // --- Dynamic executable machinery.
+    write_dynamic(out, files, resolution, layout, interp_path)?;
+
+    // --- Rebuilt .eh_frame fragments and the .eh_frame_hdr search table.
+    write_eh_frame(out, files, layout)?;
+
+    // --- Merged .note.gnu.property contents.
+    if let Some(gp) = layout.gnu_property_sec {
+        let o = layout.outsecs[gp as usize].offset as usize;
+        write32(out, o, 4); // namesz "GNU\0"
+        write32(out, o + 4, layout.gnu_properties.len() as u32 * 16); // descsz
+        write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
+        out[o + 12..o + 16].copy_from_slice(b"GNU\0");
+        for (i, &(pr_type, value)) in layout.gnu_properties.iter().enumerate() {
+            let p = o + 16 + i * 16;
+            write32(out, p, pr_type);
+            write32(out, p + 4, 4); // pr_datasz
+            write32(out, p + 8, value); // + 4 bytes of pad to 8
+        }
+    }
+
+    // --- Build-ID note header (descriptor filled after the file is complete).
+    if let Some(bi) = layout.build_id_sec {
+        let o = layout.outsecs[bi as usize].offset as usize;
+        write32(out, o, 4); // namesz "GNU\0"
+        write32(out, o + 4, bald_layout_types::BUILD_ID_LEN as u32); // descsz
+        write32(out, o + 8, NT_GNU_BUILD_ID); // type
+        out[o + 12..o + 16].copy_from_slice(b"GNU\0");
+    }
+
+    // --- ELF header.
+    let mut ident = [0u8; 16];
+    ident[..4].copy_from_slice(&ELF_MAGIC);
+    ident[4] = ELFCLASS64;
+    ident[5] = ELFDATA2LSB;
+    ident[6] = EV_CURRENT;
+    let ehdr = Ehdr {
+        e_ident: ident,
+        // PIE executables are ET_DYN so the loader relocates them (and ASLR
+        // applies); non-PIE stays ET_EXEC.
+        e_type: if layout.pie { 3 } else { ET_EXEC },
+        e_machine: EM_X86_64,
+        e_version: 1,
+        e_entry: layout.entry_addr,
+        e_phoff: EHDR_SIZE,
+        e_shoff: shoff,
+        e_flags: 0,
+        e_ehsize: EHDR_SIZE as u16,
+        e_phentsize: PHDR_SIZE as u16,
+        e_phnum: layout.phnum as u16,
+        e_shentsize: SHDR_SIZE as u16,
+        e_shnum: shnum as u16,
+        e_shstrndx: (shnum - 1) as u16,
+    };
+    out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
+
+    // --- Program headers. PT_PHDR and PT_INTERP must precede the LOADs.
+    let mut phdrs: Vec<Phdr> = Vec::with_capacity(layout.phnum as usize);
+    if let Some(d) = &layout.dynamic {
+        phdrs.push(Phdr {
+            p_type: PT_PHDR,
+            p_flags: PF_R,
+            p_offset: EHDR_SIZE,
+            p_vaddr: layout.base + EHDR_SIZE,
+            p_paddr: layout.base + EHDR_SIZE,
+            p_filesz: layout.phnum * PHDR_SIZE,
+            p_memsz: layout.phnum * PHDR_SIZE,
+            p_align: 8,
+        });
+        if let Some(is) = d.interp_sec {
+            let interp = &layout.outsecs[is as usize];
+            phdrs.push(Phdr {
+                p_type: PT_INTERP,
+                p_flags: PF_R,
+                p_offset: interp.offset,
+                p_vaddr: interp.addr,
+                p_paddr: interp.addr,
+                p_filesz: interp.size,
+                p_memsz: interp.size,
+                p_align: 1,
+            });
+        }
+    }
+    phdrs.extend(layout.segments.iter().map(|seg| Phdr {
+        p_type: PT_LOAD,
+        p_flags: seg.flags,
+        p_offset: seg.offset,
+        p_vaddr: seg.vaddr,
+        p_paddr: seg.vaddr,
+        p_filesz: seg.filesz,
+        p_memsz: seg.memsz,
+        p_align: layout.page,
+    }));
+    if layout.relro_size > 0 {
+        phdrs.push(Phdr {
+            p_type: PT_GNU_RELRO,
+            p_flags: PF_R,
+            p_offset: layout.relro_addr - layout.base,
+            p_vaddr: layout.relro_addr,
+            p_paddr: layout.relro_addr,
+            p_filesz: layout.relro_size,
+            p_memsz: layout.relro_size,
+            p_align: 1,
+        });
+    }
+    if let Some(d) = &layout.dynamic {
+        let dynsec = &layout.outsecs[d.dynamic_sec as usize];
+        phdrs.push(Phdr {
+            p_type: PT_DYNAMIC,
+            p_flags: PF_R | PF_W,
+            p_offset: dynsec.offset,
+            p_vaddr: dynsec.addr,
+            p_paddr: dynsec.addr,
+            p_filesz: dynsec.size,
+            p_memsz: dynsec.size,
+            p_align: 8,
+        });
+    }
+    if let Some(gp) = layout.gnu_property_sec {
+        let note = &layout.outsecs[gp as usize];
+        phdrs.push(Phdr {
+            p_type: PT_GNU_PROPERTY,
+            p_flags: PF_R,
+            p_offset: note.offset,
+            p_vaddr: note.addr,
+            p_paddr: note.addr,
+            p_filesz: note.size,
+            p_memsz: note.size,
+            p_align: 8,
+        });
+    }
+    if let Some(bi) = layout.build_id_sec {
+        let note = &layout.outsecs[bi as usize];
+        phdrs.push(Phdr {
+            p_type: PT_NOTE,
+            p_flags: PF_R,
+            p_offset: note.offset,
+            p_vaddr: note.addr,
+            p_paddr: note.addr,
+            p_filesz: note.size,
+            p_memsz: note.size,
+            p_align: 4,
+        });
+    }
+    if let Some(hdr_sec) = layout.eh_hdr_sec {
+        let hdr = &layout.outsecs[hdr_sec as usize];
+        phdrs.push(Phdr {
+            p_type: PT_GNU_EH_FRAME,
+            p_flags: PF_R,
+            p_offset: hdr.offset,
+            p_vaddr: hdr.addr,
+            p_paddr: hdr.addr,
+            p_filesz: hdr.size,
+            p_memsz: hdr.size,
+            p_align: 4,
+        });
+    }
+    if let Some(tls) = &layout.tls {
+        phdrs.push(Phdr {
+            p_type: PT_TLS,
+            p_flags: PF_R,
+            p_offset: tls.offset,
+            p_vaddr: tls.vaddr,
+            p_paddr: tls.vaddr,
+            p_filesz: tls.filesz,
+            p_memsz: tls.memsz,
+            p_align: tls.align,
+        });
+    }
+    phdrs.push(Phdr {
+        p_type: PT_GNU_STACK,
+        p_flags: PF_R | PF_W | if layout.stack_exec { PF_X } else { 0 },
+        p_offset: 0,
+        p_vaddr: 0,
+        p_paddr: 0,
+        p_filesz: 0,
+        p_memsz: 0,
+        p_align: 0,
+    });
+    let phdr_bytes: &[u8] = bytemuck::cast_slice(&phdrs);
+    out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()].copy_from_slice(phdr_bytes);
+
+    // --- Symbol table, string tables, section header table.
+    out[symtab_off as usize..symtab_off as usize + symtab_bytes.len()]
+        .copy_from_slice(symtab_bytes);
+    out[strtab_off as usize..strtab_off as usize + strtab.len()].copy_from_slice(&strtab);
+    out[shstrtab_off as usize..shstrtab_off as usize + shstrtab.len()]
+        .copy_from_slice(&shstrtab);
+
+    // Section metadata readers (readelf, gdb) expect: dynsym/rela link to
+    // their string/symbol tables with the right entry sizes.
+    let shdr_index = |name: &[u8]| -> u32 {
+        layout
+            .order
+            .iter()
+            .position(|&i| layout.outsecs[i as usize].name == name)
+            .map(|p| (p + 1) as u32)
+            .unwrap_or(0)
+    };
+    let dynsym_shndx = shdr_index(b".dynsym");
+    let dynstr_shndx = shdr_index(b".dynstr");
+
+    let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
+    for (k, &i) in layout.order.iter().enumerate() {
+        let osec = &layout.outsecs[i as usize];
+        let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
+            SHT_DYNSYM => (dynstr_shndx, 1, 24),
+            SHT_RELA => (dynsym_shndx, 0, 24),
+            SHT_HASH => (dynsym_shndx, 0, 4),
+            SHT_GNU_HASH => (dynsym_shndx, 0, 0),
+            SHT_DYNAMIC => (dynstr_shndx, 0, 16),
+            SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
+            // sh_info = number of Verneed entries.
+            SHT_GNU_VERNEED => (
+                dynstr_shndx,
+                layout.dynamic.as_ref().map_or(0, |d| d.verneeds.len() as u32),
+                0,
+            ),
+            // sh_info = number of Verdef entries.
+            SHT_GNU_VERDEF => (
+                dynstr_shndx,
+                layout.dynamic.as_ref().map_or(0, |d| d.verdefs.len() as u32),
+                0,
+            ),
+            _ => (0, 0, 0),
+        };
+        shdrs.push(Shdr {
+            sh_name: name_offsets[k],
+            sh_type: osec.sh_type,
+            sh_flags: osec.flags,
+            sh_addr: osec.addr,
+            sh_offset: osec.offset,
+            sh_size: osec.size,
+            sh_link,
+            sh_info,
+            sh_addralign: osec.align,
+            sh_entsize,
+        });
+    }
+    let strtab_shndx = layout.order.len() as u32 + 2;
+    shdrs.push(Shdr {
+        sh_name: symtab_name,
+        sh_type: SHT_SYMTAB,
+        sh_flags: 0,
+        sh_addr: 0,
+        sh_offset: symtab_off,
+        sh_size: symtab_bytes.len() as u64,
+        sh_link: strtab_shndx,
+        sh_info: first_global,
+        sh_addralign: 8,
+        sh_entsize: std::mem::size_of::<Sym>() as u64,
+    });
+    shdrs.push(Shdr {
+        sh_name: strtab_name,
+        sh_type: SHT_STRTAB,
+        sh_flags: 0,
+        sh_addr: 0,
+        sh_offset: strtab_off,
+        sh_size: strtab.len() as u64,
+        sh_link: 0,
+        sh_info: 0,
+        sh_addralign: 1,
+        sh_entsize: 0,
+    });
+    shdrs.push(Shdr {
+        sh_name: shstrtab_name,
+        sh_type: SHT_STRTAB,
+        sh_flags: 0,
+        sh_addr: 0,
+        sh_offset: shstrtab_off,
+        sh_size: shstrtab.len() as u64,
+        sh_link: 0,
+        sh_info: 0,
+        sh_addralign: 1,
+        sh_entsize: 0,
+    });
+    let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
+    out[shoff as usize..shoff as usize + shdr_bytes.len()].copy_from_slice(shdr_bytes);
+
+    // --- Build-ID: hash the finished output (descriptor region still zero)
+    // and write the digest into the note. Must be the last write.
+    if let Some(bi) = layout.build_id_sec {
+        let desc = layout.outsecs[bi as usize].offset as usize + 16;
+        let digest = build_id_digest(out);
+        out[desc..desc + bald_layout_types::BUILD_ID_LEN].copy_from_slice(&digest);
+    }
+
+    // No msync: the page cache is coherent for any subsequent reader, and
+    // the kernel writes dirty pages back on its own. An explicit flush would
+    // serialize on disk I/O for no correctness benefit.
+    Ok(())
+}
+
+/// Non-cryptographic 160-bit content hash for the build-id. It need only be a
+/// stable, well-distributed identifier — debuginfo tools copy the note
+/// verbatim, so uniqueness (not cryptographic strength) is what matters. The
+
+fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
+    let mut h: [u64; 3] = [
+        0x243F_6A88_85A3_08D3,
+        0x1319_8A2E_0370_7344,
+        0xA409_3822_299F_31D0,
+    ];
+    for &b in data {
+        for lane in h.iter_mut() {
+            *lane ^= b as u64;
+            *lane = lane.wrapping_mul(0x0000_0100_0000_01B3); // FNV prime
+            *lane ^= *lane >> 32;
+        }
+    }
+    // Final avalanche (splitmix64 finalizer) per lane.
+    for lane in h.iter_mut() {
+        *lane = (*lane ^ (*lane >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        *lane = (*lane ^ (*lane >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        *lane ^= *lane >> 31;
+    }
+    let mut out = [0u8; bald_layout_types::BUILD_ID_LEN];
+    let bytes: [u8; 24] = {
+        let mut b = [0u8; 24];
+        b[0..8].copy_from_slice(&h[0].to_le_bytes());
+        b[8..16].copy_from_slice(&h[1].to_le_bytes());
+        b[16..24].copy_from_slice(&h[2].to_le_bytes());
+        b
+    };
+    out.copy_from_slice(&bytes[..bald_layout_types::BUILD_ID_LEN]);
+    out
+}
+
+fn align_up(v: u64, align: u64) -> u64 {
+    (v + align - 1) & !(align - 1)
+}
+
+/// Build the output .symtab/.strtab: named locals from every input, then
+/// defined globals, with output section indices. This is what makes nm, gdb,
+
+fn build_symtab(
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    layout: &Layout,
+) -> (Vec<Sym>, Vec<u8>, u32) {
+    use bald_resolve::Definition;
+
+    // Output section index (in the section header table) per outsec.
+    let mut sec_shndx = vec![0u16; layout.outsecs.len()];
+    for (pos, &i) in layout.order.iter().enumerate() {
+        sec_shndx[i as usize] = (pos + 1) as u16;
+    }
+    let tls_vaddr = layout.tls.map(|t| t.vaddr).unwrap_or(0);
+    let bss_shndx = layout
+        .outsecs
+        .iter()
+        .position(|s| s.name == b".bss")
+        .map(|i| sec_shndx[i])
+        .unwrap_or(SHN_ABS);
+
+    let mut syms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
+    let mut strtab: Vec<u8> = vec![0];
+    let add_name = |strtab: &mut Vec<u8>, name: &[u8]| -> u32 {
+        let off = strtab.len() as u32;
+        strtab.extend_from_slice(name);
+        strtab.push(0);
+        off
+    };
+
+    for (file_idx, obj) in files.iter().enumerate() {
+        for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
+            let ty = sym.sym_type();
+            if ty == STT_FILE || ty == STT_SECTION || sym.is_undef() {
+                continue;
+            }
+            let name = obj.sym_name(sym);
+            if name.is_empty() {
+                continue;
+            }
+            let shndx = if sym.is_abs() {
+                SHN_ABS
+            } else {
+                let Some(p) = layout.placements[file_idx].get(sym.st_shndx as usize) else {
+                    continue;
+                };
+                if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+                    continue;
+                }
+                if p.out_sec == MERGE_SEC {
+                    let fm = &layout.merge[&(file_idx as u32, sym.st_shndx as u32)];
+                    sec_shndx[fm.outsec as usize]
+                } else {
+                    sec_shndx[p.out_sec as usize]
+                }
+            };
+            let value = layout.values[file_idx][i];
+            syms.push(Sym {
+                st_name: add_name(&mut strtab, name),
+                st_info: sym.st_info,
+                st_other: 0,
+                st_shndx: shndx,
+                st_value: if ty == STT_TLS { value - tls_vaddr } else { value },
+                st_size: sym.st_size,
+            });
+        }
+    }
+    let first_global = syms.len() as u32;
+
+    for g in &resolution.globals {
+        let (st_info, shndx, size, value) = match g.def {
+            Definition::Section(r) => {
+                let obj = &files[r.file as usize];
+                let sym = &obj.symbols[r.sym as usize];
+                let shndx = if sym.is_abs() {
+                    SHN_ABS
+                } else {
+                    let p = &layout.placements[r.file as usize][sym.st_shndx as usize];
+                    if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+                        continue;
+                    }
+                    if p.out_sec == MERGE_SEC {
+                        let fm = &layout.merge[&(r.file, sym.st_shndx as u32)];
+                        sec_shndx[fm.outsec as usize]
+                    } else {
+                        sec_shndx[p.out_sec as usize]
+                    }
+                };
+                let value = if sym.sym_type() == STT_TLS {
+                    g.value - tls_vaddr
+                } else {
+                    g.value
+                };
+                (sym.st_info, shndx, sym.st_size, value)
+            }
+            Definition::Common { size, .. } => {
+                ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
+            }
+            Definition::LinkerDefined => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value),
+            Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
+            // Imports live in .dynsym; keep the static symtab local-only.
+            Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
+                continue;
+            }
+        };
+        syms.push(Sym {
+            st_name: add_name(&mut strtab, g.name),
+            st_info,
+            st_other: 0,
+            st_shndx: shndx,
+            st_value: value,
+            st_size: size,
+        });
+    }
+    (syms, strtab, first_global)
+}

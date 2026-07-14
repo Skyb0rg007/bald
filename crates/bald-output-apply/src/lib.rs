@@ -1,0 +1,492 @@
+//! The fused-relocation half of output writing: apply_relocations runs
+//! inside each parallel copy job, and the rebuilt .eh_frame fragments are
+//! copied and fixed up here too. Byte-level write helpers live here so the
+//! dynamic-table writer shares one definition.
+
+use anyhow::{bail, Context, Result};
+
+use bald_elf::*;
+use bald_input::ObjectFile;
+use bald_layout_types::{Layout, DEFERRED_VALUE, MERGE_SEC};
+use bald_reloc::{classify_gotpcrel, got_key, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form, GotUse, LdForm};
+use bald_resolve::Resolution;
+
+pub struct Job {
+    pub file: u32,
+    pub shndx: u32,
+    /// Absolute file offset in the output.
+    pub out_off: u64,
+    pub size: u64,
+    /// Virtual address of this input section's placement.
+    pub addr: u64,
+}
+
+pub fn apply_relocations(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    layout: &Layout,
+) -> Result<()> {
+    let shndx = job.shndx as usize;
+    let relas = obj.relas_for(shndx)?;
+    let values = &layout.values[job.file as usize];
+    // Relaxation decisions must look at pristine input bytes (matching the
+    // scan pass), not output bytes that other relocations may have touched.
+    let src = obj.section_bytes(shndx)?;
+    let tp = layout.tp_addr as i64;
+    // DTP (what __tls_get_addr would return for offset 0) is the start of
+    // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
+    let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
+
+    let mut i = 0;
+    while i < relas.len() {
+        let rela = &relas[i];
+        i += 1;
+        let off = rela.r_offset as usize;
+        let rtype = rela.rtype();
+        if rtype == R_X86_64_NONE {
+            continue;
+        }
+        let sym_idx = rela.sym() as usize;
+        if sym_idx >= obj.symbols.len() {
+            bail!("{}: relocation references bad symbol index {sym_idx}", obj.name);
+        }
+        if values[sym_idx] == DEFERRED_VALUE {
+            bail!(
+                "{}: undefined symbol {} (reference survived TLS relaxation)",
+                obj.name,
+                String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx]))
+            );
+        }
+        let mut s = values[sym_idx] as i64;
+        let mut a = rela.r_addend;
+        // Section-symbol references into SHF_MERGE sections: the addend
+        // selects a fragment whose output position is independent of its
+        // neighbors, so S+A must be mapped as a unit. (Named symbols in
+        // merge sections identify their fragment via st_value and are
+        // already mapped in the precomputed value table; gas preserves them
+        // for exactly this reason.)
+        {
+            let sym = &obj.symbols[sym_idx];
+            if sym.sym_type() == STT_SECTION
+                && sym.st_shndx < SHN_LORESERVE
+                && layout.placements[job.file as usize][sym.st_shndx as usize].out_sec
+                    == MERGE_SEC
+            {
+                let fm = &layout.merge[&(job.file, sym.st_shndx as u32)];
+                let in_off = sym.st_value.wrapping_add(a as u64);
+                s = fm
+                    .map_addr(&layout.outsecs, in_off)
+                    .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?
+                    as i64;
+                a = 0;
+            }
+        }
+        let p = (job.addr + rela.r_offset) as i64;
+
+        let err_ctx = |what: &str| -> anyhow::Error {
+            anyhow::anyhow!(
+                "{}: relocation {} against `{}` {}",
+                obj.name,
+                rtype_name(rtype),
+                String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx])),
+                what
+            )
+        };
+        if off + reloc_width(rtype) > dst.len() {
+            return Err(err_ctx("has out-of-bounds offset"));
+        }
+
+        match rtype {
+            R_X86_64_64 => write64(dst, off, (s + a) as u64),
+            R_X86_64_PC64 => write64(dst, off, (s + a - p) as u64),
+            R_X86_64_32 => {
+                let v = s + a;
+                if v as u64 > u32::MAX as u64 {
+                    return Err(err_ctx("out of range for R_X86_64_32"));
+                }
+                write32(dst, off, v as u32);
+            }
+            R_X86_64_32S => {
+                let v = s + a;
+                check_i32(v).map_err(|_| err_ctx("out of range for R_X86_64_32S"))?;
+                write32(dst, off, v as u32);
+            }
+            R_X86_64_PC32 | R_X86_64_PLT32 => {
+                // With no shared libraries a PLT is unnecessary: calls go
+                // straight to the definition. In a shared library, a call to
+                // a preemptible export routes through its PLT entry so the
+                // loader can interpose it. (Imports already carry their
+                // canonical PLT address as their value.)
+                let mut sv = s;
+                if let Some(d) = &layout.dynamic
+                    && d.shared
+                    && sym_idx >= obj.first_global
+                {
+                    let gidx = resolution.file_globals[job.file as usize]
+                        [sym_idx - obj.first_global];
+                    if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
+                        sv = d.plt_addr(&layout.outsecs, gidx) as i64;
+                    }
+                }
+                let v = sv + a - p;
+                check_i32(v).map_err(|_| err_ctx("out of range (target too far)"))?;
+                write32(dst, off, v as u32);
+            }
+            R_X86_64_16 => {
+                let v = s + a;
+                if v as u64 > u16::MAX as u64 {
+                    return Err(err_ctx("out of range for R_X86_64_16"));
+                }
+                dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
+            }
+            R_X86_64_PC16 => {
+                let v = s + a - p;
+                if v < i16::MIN as i64 || v > i16::MAX as i64 {
+                    return Err(err_ctx("out of range for R_X86_64_PC16"));
+                }
+                dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
+            }
+            R_X86_64_8 => {
+                let v = s + a;
+                if v as u64 > u8::MAX as u64 {
+                    return Err(err_ctx("out of range for R_X86_64_8"));
+                }
+                dst[off] = v as u8;
+            }
+            R_X86_64_PC8 => {
+                let v = s + a - p;
+                if v < i8::MIN as i64 || v > i8::MAX as i64 {
+                    return Err(err_ctx("out of range for R_X86_64_PC8"));
+                }
+                dst[off] = v as i8 as u8;
+            }
+            R_X86_64_GOTPC32 => {
+                let v = layout.got_addr as i64 + a - p;
+                check_i32(v).map_err(|_| err_ctx("out of range for R_X86_64_GOTPC32"))?;
+                write32(dst, off, v as u32);
+            }
+            R_X86_64_TPOFF32 => {
+                let v = s + a - tp;
+                check_i32(v).map_err(|_| err_ctx("TP offset out of range"))?;
+                write32(dst, off, v as u32);
+            }
+            R_X86_64_TPOFF64 => write64(dst, off, (s + a - tp) as u64),
+            R_X86_64_DTPOFF32 => {
+                let v = s + a - dtp;
+                check_i32(v).map_err(|_| err_ctx("DTP offset out of range"))?;
+                write32(dst, off, v as u32);
+            }
+            R_X86_64_DTPOFF64 => write64(dst, off, (s + a - dtp) as u64),
+            R_X86_64_GOTTPOFF => {
+                let key = got_key(job.file, obj, resolution, rela.sym(), true)?;
+                let slot = layout.got.slots[&key];
+                let got_entry = layout.got_addr + slot as u64 * 8;
+                let v = got_entry as i64 + a - p;
+                check_i32(v).map_err(|_| err_ctx("GOT out of range"))?;
+                write32(dst, off, v as u32);
+            }
+            R_X86_64_TLSGD => {
+                if !tlsgd_relaxable(src, rela.r_offset) {
+                    return Err(err_ctx("internal error: unrelaxable TLSGD at apply time"));
+                }
+                // IE whenever the TP offset is a load-time fact: imported
+                // thread-locals, and everything in a shared library (whose
+                // own block offset the loader assigns).
+                let use_ie = layout.shared
+                    || (sym_idx >= obj.first_global
+                        && matches!(
+                            resolution.globals[resolution.file_globals[job.file as usize]
+                                [sym_idx - obj.first_global]
+                                as usize]
+                                .def,
+                            bald_resolve::Definition::Dynamic { .. }
+                        ));
+                if use_ie {
+                    // Relax GD → IE (thread-local imported from a DSO):
+                    //   lea x@tlsgd(%rip),%rdi; call __tls_get_addr
+                    // becomes
+                    //   mov %fs:0,%rax; add x@gottpoff(%rip),%rax
+                    // where the GOT slot holds the loader-supplied TP offset.
+                    const IE: [u8; 12] = [
+                        0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, // mov %fs:0, %rax
+                        0x48, 0x03, 0x05, // add imm32(%rip), %rax
+                    ];
+                    dst[off - 4..off + 8].copy_from_slice(&IE);
+                    let key = got_key(job.file, obj, resolution, rela.sym(), true)?;
+                    let slot = layout.got.slots[&key];
+                    let got_entry = layout.got_addr + slot as u64 * 8;
+                    // RIP-relative from the end of the 16-byte block (off+12).
+                    let v = got_entry as i64 - (p + 12);
+                    check_i32(v).map_err(|_| err_ctx("GOT TP offset out of range"))?;
+                    write32(dst, off + 8, v as u32);
+                } else {
+                    // Relax GD → LE (thread-local defined in this executable):
+                    //   mov %fs:0,%rax; add $x@tpoff,%rax
+                    const LE: [u8; 12] = [
+                        0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, // mov %fs:0, %rax
+                        0x48, 0x81, 0xc0, // add $imm32, %rax
+                    ];
+                    dst[off - 4..off + 8].copy_from_slice(&LE);
+                    let v = s - tp;
+                    check_i32(v).map_err(|_| err_ctx("TP offset out of range"))?;
+                    write32(dst, off + 8, v as u32);
+                }
+                i += 1; // the __tls_get_addr call reloc is consumed
+            }
+            R_X86_64_TLSLD => {
+                // Relax LD → LE: materialize the TLS block base in %rax
+                // (what __tls_get_addr(offset 0) would return).
+                let tls_size = (tp - dtp) as u32;
+                match tlsld_form(src, rela.r_offset) {
+                    Some(LdForm::Direct) => {
+                        const LE: [u8; 8] = [
+                            0x31, 0xc0, // xor %eax, %eax
+                            0x64, 0x48, 0x8b, 0x00, // mov %fs:(%rax), %rax
+                            0x48, 0x2d, // sub $imm32, %rax
+                        ];
+                        dst[off - 3..off + 5].copy_from_slice(&LE);
+                        write32(dst, off + 5, tls_size);
+                    }
+                    Some(LdForm::Indirect) => {
+                        const LE: [u8; 9] = [
+                            0x48, 0x31, 0xc0, // xor %rax, %rax
+                            0x64, 0x48, 0x8b, 0x00, // mov %fs:(%rax), %rax
+                            0x48, 0x2d, // sub $imm32, %rax
+                        ];
+                        dst[off - 3..off + 6].copy_from_slice(&LE);
+                        write32(dst, off + 6, tls_size);
+                    }
+                    None => {
+                        return Err(err_ctx("internal error: unrelaxable TLSLD at apply time"));
+                    }
+                }
+                i += 1; // the __tls_get_addr call reloc is consumed
+            }
+            R_X86_64_GOTPC32_TLSDESC => {
+                if !tlsdesc_relaxable(src, rela.r_offset) {
+                    return Err(err_ctx("internal error: unrelaxable TLSDESC at apply time"));
+                }
+                let use_ie = layout.shared
+                    || (sym_idx >= obj.first_global
+                        && matches!(
+                            resolution.globals[resolution.file_globals[job.file as usize]
+                                [sym_idx - obj.first_global]
+                                as usize]
+                                .def,
+                            bald_resolve::Definition::Dynamic { .. }
+                        ));
+                if use_ie {
+                    // Relax DESC → IE: lea x@tlsdesc(%rip),%rax becomes
+                    // mov x@gottpoff(%rip),%rax; the slot holds the
+                    // loader-supplied TP offset (TPOFF64).
+                    dst[off - 3..off].copy_from_slice(&[0x48, 0x8b, 0x05]);
+                    let key = got_key(job.file, obj, resolution, rela.sym(), true)?;
+                    let slot = layout.got.slots[&key];
+                    let got_entry = layout.got_addr + slot as u64 * 8;
+                    let v = got_entry as i64 + a - p;
+                    check_i32(v).map_err(|_| err_ctx("GOT TP offset out of range"))?;
+                    write32(dst, off, v as u32);
+                } else {
+                    // Relax DESC → LE: mov $x@tpoff, %rax.
+                    dst[off - 3..off].copy_from_slice(&[0x48, 0xc7, 0xc0]);
+                    let v = s - tp;
+                    check_i32(v).map_err(|_| err_ctx("TP offset out of range"))?;
+                    write32(dst, off, v as u32);
+                }
+            }
+            R_X86_64_TLSDESC_CALL => {
+                // The descriptor call collapses to a 2-byte nop: %rax already
+                // holds the TP offset after the relaxed sequence above.
+                dst[off] = 0x66;
+                dst[off + 1] = 0x90;
+            }
+            R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => {
+                // Must mirror the scan pass: only relaxable targets (concrete
+                // link-time address) may become lea/direct; imports and
+                // undefined-weak symbols keep the GOT slot.
+                let use_kind = if bald_reloc::gotpcrel_relaxable(
+                    job.file,
+                    obj,
+                    resolution,
+                    layout.dynamic.as_ref().map(|d| &d.preemptible),
+                    rela.sym(),
+                ) {
+                    classify_gotpcrel(rtype, src, rela.r_offset, a)
+                } else {
+                    GotUse::Slot
+                };
+                match use_kind {
+                    GotUse::RelaxMovToLea => {
+                        dst[off - 2] = 0x8d;
+                        let v = s + a - p;
+                        check_i32(v).map_err(|_| err_ctx("out of range after GOT relaxation"))?;
+                        write32(dst, off, v as u32);
+                    }
+                    GotUse::RelaxCallToDirect => {
+                        dst[off - 2] = 0x67; // addr32 prefix keeps the length at 6 bytes
+                        dst[off - 1] = 0xe8;
+                        let v = s + a - p;
+                        check_i32(v).map_err(|_| err_ctx("out of range after GOT relaxation"))?;
+                        write32(dst, off, v as u32);
+                    }
+                    GotUse::Slot => {
+                        let key = got_key(job.file, obj, resolution, rela.sym(), false)?;
+                        let slot = layout.got.slots[&key];
+                        let got_entry = layout.got_addr + slot as u64 * 8;
+                        let v = got_entry as i64 + a - p;
+                        check_i32(v).map_err(|_| err_ctx("GOT out of range"))?;
+                        write32(dst, off, v as u32);
+                    }
+                }
+            }
+            other => {
+                bail!("{}: unsupported relocation {}", obj.name, rtype_name(other));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn write_eh_frame(out: &mut [u8], files: &[ObjectFile], layout: &Layout) -> Result<()> {
+    let Some(eh_sec) = layout.eh_sec else {
+        return Ok(());
+    };
+    let osec = &layout.outsecs[eh_sec as usize];
+    let mut fde_table: Vec<(i64, i64)> = Vec::with_capacity(layout.eh.fde_count);
+
+    for frag in &layout.eh.frags {
+        let obj = &files[frag.file as usize];
+        let bytes = bald_eh_frame::frag_bytes(files, frag)?;
+        let dst_off = (osec.offset + frag.out_off) as usize;
+        let frag_addr = osec.addr + frag.out_off;
+        out[dst_off..dst_off + bytes.len()].copy_from_slice(bytes);
+
+        let values = &layout.values[frag.file as usize];
+        for rela in bald_eh_frame::relas_for_frag(obj, frag)? {
+            // A malformed object can present relocations whose r_offset falls
+            // outside this fragment (relas_for_frag's range narrowing assumes a
+            // sorted table); compute the in-fragment position defensively and
+            // skip anything that would write out of bounds.
+            let rel = match rela.r_offset.checked_sub(frag.in_off as u64) {
+                Some(r) if (r as usize) + reloc_width(rela.rtype()) <= bytes.len() => r as usize,
+                _ => bail!("{}: .eh_frame relocation offset out of range", obj.name),
+            };
+            let field = dst_off + rel;
+            let s = values[rela.sym() as usize] as i64;
+            let a = rela.r_addend;
+            let p = (frag_addr + rel as u64) as i64;
+            match rela.rtype() {
+                R_X86_64_64 => write64(out, field, (s + a) as u64),
+                R_X86_64_PC64 => write64(out, field, (s + a - p) as u64),
+                R_X86_64_PC32 | R_X86_64_PLT32 => {
+                    let v = s + a - p;
+                    check_i32(v).map_err(|_| {
+                        anyhow::anyhow!("{}: .eh_frame relocation out of range", obj.name)
+                    })?;
+                    write32(out, field, v as u32);
+                }
+                R_X86_64_32 => write32(out, field, (s + a) as u32),
+                R_X86_64_32S => {
+                    let v = s + a;
+                    check_i32(v).map_err(|_| {
+                        anyhow::anyhow!("{}: .eh_frame relocation out of range", obj.name)
+                    })?;
+                    write32(out, field, v as u32);
+                }
+                other => bail!(
+                    "{}: unsupported relocation {} in .eh_frame",
+                    obj.name,
+                    rtype_name(other)
+                ),
+            }
+        }
+
+        if let bald_eh_frame::FragKind::Fde { cie, pc_enc } = frag.kind {
+            // Rewrite the CIE pointer: distance from this field back to the
+            // (possibly deduplicated, relocated) owning CIE.
+            let cie_addr = osec.addr + layout.eh.frags[cie as usize].out_off;
+            let delta = (frag_addr + 4) - cie_addr;
+            write32(out, dst_off + 4, delta as u32);
+
+            let pc = bald_eh_frame::decode_pc_begin(
+                &out[dst_off + 8..dst_off + bytes.len()],
+                pc_enc,
+                frag_addr + 8,
+            )
+            .with_context(|| format!("{}: bad FDE", obj.name))?;
+            fde_table.push((pc as i64, frag_addr as i64));
+        }
+    }
+
+    // .eh_frame_hdr: version 1; eh_frame_ptr as pcrel sdata4; fde_count as
+    // udata4; table entries as datarel (hdr-relative) sdata4 pairs.
+    let hdr = &layout.outsecs[layout.eh_hdr_sec.unwrap() as usize];
+    let h = hdr.offset as usize;
+    out[h] = 1;
+    out[h + 1] = 0x1b; // DW_EH_PE_pcrel | sdata4
+    out[h + 2] = 0x03; // DW_EH_PE_udata4
+    out[h + 3] = 0x3b; // DW_EH_PE_datarel | sdata4
+    write32(out, h + 4, (osec.addr as i64 - (hdr.addr as i64 + 4)) as u32);
+    write32(out, h + 8, fde_table.len() as u32);
+    fde_table.sort_unstable();
+    let hdr_addr = hdr.addr as i64;
+    for (i, (pc, fde)) in fde_table.iter().enumerate() {
+        write32(out, h + 12 + i * 8, (pc - hdr_addr) as u32);
+        write32(out, h + 16 + i * 8, (fde - hdr_addr) as u32);
+    }
+    Ok(())
+}
+
+pub fn reloc_width(rtype: u32) -> usize {
+    match rtype {
+        // Must match the write width the apply pass uses for each type: the
+        // bounds check in apply_relocations reserves reloc_width(rtype) bytes,
+        // so any 8-byte writer (including the 64-bit TLS offsets) must report 8
+        // or a relocation near a section's end writes out of bounds.
+        R_X86_64_64 | R_X86_64_PC64 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF64 => 8,
+        // The 2-byte `call *(%rax)` rewrite; a call at a section's very end
+        // must not be rejected by the 4-byte default.
+        R_X86_64_TLSDESC_CALL => 2,
+        R_X86_64_16 | R_X86_64_PC16 => 2,
+        R_X86_64_8 | R_X86_64_PC8 => 1,
+        _ => 4,
+    }
+}
+
+#[inline]
+pub fn write32(dst: &mut [u8], off: usize, v: u32) {
+    dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+#[inline]
+pub fn write64(dst: &mut [u8], off: usize, v: u64) {
+    dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+}
+
+#[inline]
+pub fn check_i32(v: i64) -> std::result::Result<(), ()> {
+    if v < i32::MIN as i64 || v > i32::MAX as i64 {
+        Err(())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reloc_width;
+    use bald_elf::*;
+
+    #[test]
+    fn reloc_width_matches_8byte_writers() {
+        // Every relocation type whose apply arm calls write64 must report width
+        // 8, or the bounds check in apply_relocations under-reserves and an
+        // 8-byte write near a section's end goes out of bounds. Keep this list
+        // in sync with the write64 call sites in apply_relocations.
+        for rt in [R_X86_64_64, R_X86_64_PC64, R_X86_64_TPOFF64, R_X86_64_DTPOFF64] {
+            assert_eq!(reloc_width(rt), 8, "reloc {rt} writes 8 bytes but width says otherwise");
+        }
+    }
+}
