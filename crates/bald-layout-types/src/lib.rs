@@ -436,6 +436,22 @@ pub struct OutSecs {
 }
 
 impl OutSecs {
+    /// A section that must stay its own output section (COMDAT group members
+    /// under -r): never merged by name, SHF_GROUP retained.
+    pub fn add_unique(&mut self, name: &'static [u8], flags: u64, sh_type: u32) -> u32 {
+        self.secs.push(OutputSection {
+            name,
+            flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_GROUP),
+            sh_type,
+            align: 1,
+            size: 0,
+            addr: 0,
+            offset: 0,
+            rank: 0,
+        });
+        (self.secs.len() - 1) as u32
+    }
+
     pub fn get_sec(&mut self, name: &'static [u8], flags: u64, sh_type: u32) -> u32 {
         *self.by_name.entry(name).or_insert_with(|| {
             self.secs.push(OutputSection {

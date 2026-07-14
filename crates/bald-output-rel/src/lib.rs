@@ -30,15 +30,40 @@ pub fn write(
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
 
-    // --- Section header slots: null, content sections, .note.GNU-stack,
-    // then one .rela.X per relocated section, then symtab/strtab/shstrtab.
-    // shndx_of[i] = header index of output section i.
+    // Surviving COMDAT groups are re-emitted (SHT_GROUP before their member
+    // sections, per convention) so a later link still deduplicates against
+    // other objects. Count them first: they shift every header index.
+    let surviving_group: Vec<Vec<u32>> = files
+        .iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            obj.group_sections
+                .iter()
+                .copied()
+                .filter(|&gsec| {
+                    obj.group_content(gsec as usize).is_ok_and(|c| {
+                        c.first().is_some_and(|&f| f & GRP_COMDAT != 0)
+                            && c[1..].iter().any(|&m| {
+                                placements[fi]
+                                    .get(m as usize)
+                                    .is_some_and(|p| p.out_sec != DROPPED)
+                            })
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    let n_groups: usize = surviving_group.iter().map(Vec::len).sum();
+
+    // --- Section header slots: null, SHT_GROUP sections, content sections,
+    // .note.GNU-stack, then one .rela.X per relocated section, then
+    // symtab/strtab/shstrtab. shndx_of[i] = header index of output section i.
     let n_content = outsecs.len();
     let mut shndx_of = Vec::with_capacity(n_content);
     for i in 0..n_content {
-        shndx_of.push((i + 1) as u16);
+        shndx_of.push((n_groups + i + 1) as u16);
     }
-    let _stack_note_shndx = (n_content + 1) as u16;
+    let _stack_note_shndx = (n_groups + n_content + 1) as u16;
 
     // --- Symbol table. Order: null, one STT_SECTION per output section,
     // named locals, then globals (sh_info = first global).
@@ -148,6 +173,46 @@ pub fn write(
         });
     }
 
+    // --- Group records: signature symbol + member header indices. The
+    // members' relocation sections join their group (a later link that
+    // discards a duplicate group must discard those too); their header
+    // indices are assigned below once the rela tables exist.
+    struct OutGroup {
+        sig_sym: u32,
+        members: Vec<u32>,
+        /// outsec indices whose .rela section (if any) also joins.
+        rela_members: Vec<usize>,
+    }
+    let mut groups: Vec<OutGroup> = Vec::new();
+    for (fi, obj) in files.iter().enumerate() {
+        for &gsec in &surviving_group[fi] {
+            let content = obj.group_content(gsec as usize)?;
+            let mut members = Vec::new();
+            let mut rela_members = Vec::new();
+            for &m in &content[1..] {
+                let Some(p) = placements[fi].get(m as usize) else {
+                    continue;
+                };
+                if p.out_sec == DROPPED {
+                    continue;
+                }
+                members.push(shndx_of[p.out_sec as usize] as u32);
+                rela_members.push(p.out_sec as usize);
+            }
+            let si = obj.sections[gsec as usize].sh_info as usize;
+            let sig_sym = if si >= obj.first_global {
+                global_map[resolution.file_globals[fi][si - obj.first_global] as usize]
+            } else {
+                local_map[fi].get(si).copied().unwrap_or(0)
+            };
+            groups.push(OutGroup {
+                sig_sym,
+                members,
+                rela_members,
+            });
+        }
+    }
+
     // --- Rewrite relocations into per-output-section tables.
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
     for (fi, obj) in files.iter().enumerate() {
@@ -169,23 +234,27 @@ pub fn write(
                         }
                         let tp = &placements[fi][sym.st_shndx as usize];
                         if tp.out_sec == DROPPED {
-                            bail!(
-                                "{}: relocation against discarded section {}",
-                                obj.name,
-                                String::from_utf8_lossy(
-                                    obj.section_name(&obj.sections[sym.st_shndx as usize])
-                                )
-                            );
+                            // Reference into a discarded COMDAT copy (its
+                            // .eh_frame FDE, debug info): neutralize, as GNU
+                            // ld does — the surviving copy carries its own.
+                            out_relas[p.out_sec as usize].push(Rela {
+                                r_offset: p.offset + rela.r_offset,
+                                r_info: R_X86_64_NONE as u64,
+                                r_addend: 0,
+                            });
+                            continue;
                         }
                         (section_sym(tp.out_sec), tp.offset as i64)
                     } else {
                         let mapped = local_map[fi][si];
                         if mapped == 0 {
-                            bail!(
-                                "{}: relocation against discarded local symbol {}",
-                                obj.name,
-                                String::from_utf8_lossy(obj.sym_name(sym))
-                            );
+                            // Local defined in a discarded COMDAT copy.
+                            out_relas[p.out_sec as usize].push(Rela {
+                                r_offset: p.offset + rela.r_offset,
+                                r_info: R_X86_64_NONE as u64,
+                                r_addend: 0,
+                            });
+                            continue;
                         }
                         (mapped, 0)
                     }
@@ -212,6 +281,8 @@ pub fn write(
     }
     let stack_note_name = shstrtab.len() as u32;
     shstrtab.extend_from_slice(b".note.GNU-stack\0");
+    let group_name = shstrtab.len() as u32;
+    shstrtab.extend_from_slice(b".group\0");
     let mut rela_name_off = Vec::with_capacity(n_content);
     for (i, osec) in outsecs.iter().enumerate() {
         if out_relas[i].is_empty() {
@@ -247,14 +318,43 @@ pub fn write(
         rela_off.push(off);
         off += (relas.len() * std::mem::size_of::<Rela>()) as u64;
     }
+    // Assign header indices to the non-empty rela tables, then complete
+    // each group's member list with its sections' rela headers.
+    let first_rela_shndx = (1 + n_groups + n_content + 1) as u32;
+    let mut rela_shndx_of: Vec<Option<u32>> = vec![None; n_content];
+    {
+        let mut next = first_rela_shndx;
+        for (i, relas) in out_relas.iter().enumerate() {
+            if !relas.is_empty() {
+                rela_shndx_of[i] = Some(next);
+                next += 1;
+            }
+        }
+    }
+    let groups: Vec<(u32, Vec<u32>)> = groups
+        .into_iter()
+        .map(|g| {
+            let mut members = g.members;
+            members.extend(g.rela_members.iter().filter_map(|&i| rela_shndx_of[i]));
+            (g.sig_sym, members)
+        })
+        .collect();
+    // Group contents: one GRP_COMDAT word + one per member.
+    let mut group_off = Vec::with_capacity(groups.len());
+    off = align_up(off, 4);
+    for (_, members) in &groups {
+        group_off.push(off);
+        off += 4 + members.len() as u64 * 4;
+    }
     let symtab_off = align_up(off, 8);
     let symtab_size = (syms.len() * std::mem::size_of::<Sym>()) as u64;
     let strtab_off = symtab_off + symtab_size;
     let shstrtab_off = strtab_off + strtab.len() as u64;
     let shoff = align_up(shstrtab_off + shstrtab.len() as u64, 8);
-    // null + contents + stack note + rela tables + symtab + strtab + shstrtab
+    // null + groups + contents + stack note + rela tables + symtab + strtab
+    // + shstrtab
     let n_rela_secs = out_relas.iter().filter(|r| !r.is_empty()).count();
-    let shnum = 1 + n_content + 1 + n_rela_secs + 3;
+    let shnum = 1 + n_groups + n_content + 1 + n_rela_secs + 3;
     let total = shoff + (shnum as u64) * SHDR_SIZE;
 
     let file = std::fs::OpenOptions::new()
@@ -304,6 +404,15 @@ pub fn write(
         let o = rela_off[i] as usize;
         out[o..o + bytes.len()].copy_from_slice(bytes);
     }
+    for ((_, members), &goff) in groups.iter().zip(&group_off) {
+        let mut o = goff as usize;
+        out[o..o + 4].copy_from_slice(&GRP_COMDAT.to_le_bytes());
+        o += 4;
+        for &m in members {
+            out[o..o + 4].copy_from_slice(&m.to_le_bytes());
+            o += 4;
+        }
+    }
     let sym_bytes: &[u8] = bytemuck::cast_slice(&syms);
     out[symtab_off as usize..symtab_off as usize + sym_bytes.len()].copy_from_slice(sym_bytes);
     out[strtab_off as usize..strtab_off as usize + strtab.len()].copy_from_slice(&strtab);
@@ -337,11 +446,25 @@ pub fn write(
     // Section headers.
     let symtab_shndx = (shnum - 3) as u32;
     let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
+    for ((sig_sym, members), &goff) in groups.iter().zip(&group_off) {
+        shdrs.push(Shdr {
+            sh_name: group_name,
+            sh_type: SHT_GROUP,
+            sh_flags: 0,
+            sh_addr: 0,
+            sh_offset: goff,
+            sh_size: 4 + members.len() as u64 * 4,
+            sh_link: symtab_shndx,
+            sh_info: *sig_sym,
+            sh_addralign: 4,
+            sh_entsize: 4,
+        });
+    }
     for (i, osec) in outsecs.iter().enumerate() {
         shdrs.push(Shdr {
             sh_name: sec_name_off[i],
             sh_type: osec.sh_type,
-            sh_flags: osec.flags & !SHF_GROUP,
+            sh_flags: osec.flags,
             sh_addr: 0,
             sh_offset: sec_off[i],
             sh_size: osec.size,

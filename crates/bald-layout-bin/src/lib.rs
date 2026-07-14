@@ -136,6 +136,28 @@ pub fn bin_sections(
     for (file_idx, obj) in files.iter().enumerate() {
         let mut file_placements = Vec::with_capacity(obj.sections.len());
         let comdat_mask = discarded[file_idx].as_deref();
+        // Under -r, members of surviving COMDAT groups must remain whole
+        // sections so the re-emitted SHT_GROUP can reference them; bin them
+        // into their own (unmerged) output sections.
+        let mut group_member = vec![false; obj.sections.len()];
+        if relocatable {
+            for &gsec in &obj.group_sections {
+                let content = obj.group_content(gsec as usize)?;
+                if content.first().is_none_or(|&f| f & GRP_COMDAT == 0) {
+                    continue;
+                }
+                let survives = !content[1..]
+                    .iter()
+                    .any(|&m| comdat_mask.is_some_and(|msk| msk[m as usize]));
+                if survives {
+                    for &m in &content[1..] {
+                        if (m as usize) < group_member.len() {
+                            group_member[m as usize] = true;
+                        }
+                    }
+                }
+            }
+        }
         for (shndx, shdr) in obj.sections.iter().enumerate() {
             // Legacy -gz=zlib-gnu sections decompress at parse; their output
             // section carries the modern name (.zdebug_info → .debug_info),
@@ -189,7 +211,11 @@ pub fn bin_sections(
                 continue;
             }
             let name = output_name(in_name);
-            let idx = outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type);
+            let idx = if group_member[shndx] {
+                outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
+            } else {
+                outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type)
+            };
             let osec = &mut outsecs[idx as usize];
             // Merge flags; a NOBITS output section becomes PROGBITS if any
             // contributor has file contents.
