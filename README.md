@@ -18,12 +18,17 @@ for C++ exceptions, and an ad-hoc `LC_CODE_SIGNATURE` (required to run on
 arm64). Verified structurally with the LLVM binutils and differentially
 against `ld64.lld`.
 
-**Windows PE/COFF** support is in progress (x86-64). Phase 1 reads COFF
-objects and writes a loadable PE32+ executable: section merging into
-`.text`/`.rdata`/`.data`, symbol resolution, the AMD64 relocations
-(REL32/ADDR64/ADDR32NB), and `.reloc` base relocations for ASLR — verified
-structurally with `llvm-readobj` and differentially against `lld-link`.
-Imports/DLLs, COMDAT, SEH and exports are the next phases.
+**Windows PE/COFF** support is in progress (x86-64). It reads COFF objects
+and import libraries and writes a loadable PE32+ executable: section
+merging into `.text`/`.rdata`/`.data`, symbol resolution, the AMD64
+relocations (REL32/ADDR64/ADDR32NB), and `.reloc` base relocations for
+ASLR. Programs that call the Windows API link against import libraries
+(`.lib`): bald parses their short-import records and synthesizes the import
+directory, ILT/IAT and hint/name table (`.idata`), resolving `__imp_`
+references to IAT slots and bare imports to jump thunks — byte-identical to
+`lld-link` on the cases tested. Verified structurally with `llvm-readobj`
+and differentially against `lld-link`. COMDAT dedup, static-archive
+extraction, SEH and exports/DLL output are the next steps.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap

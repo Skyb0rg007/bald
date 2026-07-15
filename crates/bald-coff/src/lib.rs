@@ -317,3 +317,138 @@ pub fn is_coff(data: &[u8]) -> bool {
             IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
         )
 }
+
+pub const ARCHIVE_MAGIC: &[u8] = b"!<arch>\n";
+
+/// Is this a `ar` archive (a static library or an import library)?
+pub fn is_archive(data: &[u8]) -> bool {
+    data.starts_with(ARCHIVE_MAGIC)
+}
+
+// Short-import "Type" field: low 2 bits = import type, next 3 = name type.
+pub const IMPORT_TYPE_CODE: u16 = 0;
+pub const IMPORT_TYPE_DATA: u16 = 1;
+pub const IMPORT_TYPE_CONST: u16 = 2;
+pub const IMPORT_NAME_ORDINAL: u16 = 0;
+pub const IMPORT_NAME_NAME: u16 = 1;
+pub const IMPORT_NAME_NOPREFIX: u16 = 2;
+pub const IMPORT_NAME_UNDECORATE: u16 = 3;
+
+/// A "short import" record from an import library: the DLL and symbol an
+/// `__imp_<name>` reference binds to.
+#[derive(Clone, Debug)]
+pub struct ShortImport {
+    pub dll: String,
+    pub name: String,
+    pub import_type: u16,
+    pub name_type: u16,
+    pub ordinal_or_hint: u16,
+}
+
+/// One archive member's classification.
+pub enum Member<'a> {
+    /// A regular COFF object (bytes borrowed from the archive).
+    Coff(&'a [u8]),
+    /// A short-import record.
+    Import(ShortImport),
+    /// A linker/symbol-index or long-name member — not a real input.
+    Meta,
+}
+
+/// A parsed `ar` archive: its members and a symbol → member-offset index for
+/// lazy extraction (the first linker member).
+pub struct Archive<'a> {
+    pub members: Vec<(u64, Member<'a>)>, // (header file offset, member)
+    /// symbol name -> member header file offset (from the first linker member).
+    pub index: Vec<(Vec<u8>, u64)>,
+}
+
+impl<'a> Archive<'a> {
+    pub fn parse(data: &'a [u8]) -> Result<Archive<'a>> {
+        if !is_archive(data) {
+            bail!("not an archive");
+        }
+        let mut members = Vec::new();
+        let mut index = Vec::new();
+        let mut off = ARCHIVE_MAGIC.len();
+        let mut linker_member_seen = 0u32;
+        while off + 60 <= data.len() {
+            let hdr = &data[off..off + 60];
+            let name = std::str::from_utf8(&hdr[0..16]).unwrap_or("").trim_end();
+            let size: usize = std::str::from_utf8(&hdr[48..58])
+                .unwrap_or("")
+                .trim()
+                .parse()
+                .unwrap_or(0);
+            let body_off = off + 60;
+            let body = data.get(body_off..body_off + size).unwrap_or(&[]);
+            let member = if name == "/" || name.is_empty() {
+                // The first "/" is the symbol index (System V / MS first
+                // linker member): u32 BE count, count BE offsets, then names.
+                if linker_member_seen == 0 {
+                    parse_first_linker_member(body, &mut index);
+                }
+                linker_member_seen += 1;
+                Member::Meta
+            } else if name == "//" {
+                Member::Meta // long-name string table
+            } else if body.len() >= 4
+                && u16::from_le_bytes([body[0], body[1]]) == 0
+                && u16::from_le_bytes([body[2], body[3]]) == 0xFFFF
+            {
+                Member::Import(parse_short_import(body)?)
+            } else {
+                Member::Coff(body)
+            };
+            members.push((off as u64, member));
+            off = body_off + size + (size & 1); // members are 2-byte aligned
+        }
+        Ok(Archive { members, index })
+    }
+}
+
+/// First linker member: `u32 BE nsyms`, then `nsyms × u32 BE` member offsets,
+/// then `nsyms` NUL-terminated symbol names.
+fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) {
+    if body.len() < 4 {
+        return;
+    }
+    let n = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
+    let offsets_start = 4;
+    let names_start = offsets_start + n * 4;
+    if names_start > body.len() {
+        return;
+    }
+    let mut name_cur = names_start;
+    for i in 0..n {
+        let o = offsets_start + i * 4;
+        let moff = u32::from_be_bytes([body[o], body[o + 1], body[o + 2], body[o + 3]]) as u64;
+        let end = body[name_cur..]
+            .iter()
+            .position(|&c| c == 0)
+            .map(|p| name_cur + p)
+            .unwrap_or(body.len());
+        index.push((body[name_cur..end].to_vec(), moff));
+        name_cur = end + 1;
+    }
+}
+
+fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
+    if body.len() < 20 {
+        bail!("short import member too small");
+    }
+    let size_of_data = u32::from_le_bytes([body[12], body[13], body[14], body[15]]) as usize;
+    let ordinal_or_hint = u16::from_le_bytes([body[16], body[17]]);
+    let type_field = u16::from_le_bytes([body[18], body[19]]);
+    let rest = &body[20..(20 + size_of_data).min(body.len())];
+    let mut it = rest.split(|&c| c == 0);
+    let name = String::from_utf8_lossy(it.next().unwrap_or(&[])).into_owned();
+    let dll = String::from_utf8_lossy(it.next().unwrap_or(&[])).into_owned();
+    Ok(ShortImport {
+        dll,
+        name,
+        import_type: type_field & 0x3,
+        name_type: (type_field >> 2) & 0x7,
+        ordinal_or_hint,
+    })
+}

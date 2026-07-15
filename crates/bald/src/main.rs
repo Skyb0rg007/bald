@@ -283,23 +283,56 @@ fn first_input_is_coff(args: &args::Args) -> bool {
 /// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
 /// driver's default `_start` is remapped to the usual PE CRT entry.
 fn link_pe(args: &args::Args) -> Result<()> {
-    let paths: Vec<std::path::PathBuf> = args
-        .inputs
-        .iter()
-        .filter_map(|i| match &i.kind {
-            args::InputKind::File(p) => Some(p.clone()),
-            _ => None,
-        })
-        .collect();
+    // Resolve inputs to concrete file paths: plain object/library files, and
+    // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    for input in &args.inputs {
+        match &input.kind {
+            args::InputKind::File(p) => paths.push(p.clone()),
+            args::InputKind::Lib(name) => {
+                let found = args.lib_dirs.iter().find_map(|d| {
+                    for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
+                        let p = d.join(&cand);
+                        if p.exists() {
+                            return Some(p);
+                        }
+                    }
+                    None
+                });
+                match found {
+                    Some(p) => paths.push(p),
+                    None => anyhow::bail!("cannot find -l{name}"),
+                }
+            }
+        }
+    }
+
+    // Read every input; archives contribute their short-import records (and,
+    // later, lazily-extracted COFF members). Object bytes are kept alive so the
+    // zero-copy CoffObject views can borrow them.
     let datas: Vec<Vec<u8>> = paths.iter().map(std::fs::read).collect::<std::io::Result<_>>()?;
-    let objects: Vec<coff::CoffObject> = paths
+    let mut imports: Vec<coff::ShortImport> = Vec::new();
+    let mut object_slots: Vec<usize> = Vec::new();
+    for (i, d) in datas.iter().enumerate() {
+        if coff::is_archive(d) {
+            let ar = coff::Archive::parse(d)?;
+            for (_, m) in &ar.members {
+                if let coff::Member::Import(si) = m {
+                    imports.push(si.clone());
+                }
+            }
+        } else if coff::is_coff(d) {
+            object_slots.push(i);
+        }
+    }
+    let objects: Vec<coff::CoffObject> = object_slots
         .iter()
-        .zip(&datas)
-        .map(|(p, d)| coff::CoffObject::parse(p.display().to_string(), d))
+        .map(|&i| coff::CoffObject::parse(paths[i].display().to_string(), &datas[i]))
         .collect::<Result<_>>()?;
+
     let entry = if args.entry == "_start" { "mainCRTStartup".to_string() } else { args.entry.clone() };
     let opts = pe::PeOptions { entry, ..Default::default() };
-    let bytes = pe::link(&objects, &opts)?;
+    let bytes = pe::link(&objects, &imports, &opts)?;
     std::fs::write(&args.output, &bytes)?;
     Ok(())
 }
