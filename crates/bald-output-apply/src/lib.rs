@@ -13,6 +13,7 @@ use bald_reloc::{
     classify_gotpcrel, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form, GotUse,
     LdForm,
 };
+mod aarch64;
 use bald_resolve::Resolution;
 
 pub struct Job {
@@ -98,6 +99,14 @@ pub fn apply_relocations(
                 what
             )
         };
+
+        // aarch64 relocations use their own instruction-field encodings and
+        // bounds checking; the x86-64 match below never sees them.
+        if layout.arch == Arch::Aarch64 {
+            aarch64::apply(dst, off, rtype, s, a, p, &err_ctx)?;
+            continue;
+        }
+
         if off + reloc_width(rtype) > dst.len() {
             return Err(err_ctx("has out-of-bounds offset"));
         }

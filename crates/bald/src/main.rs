@@ -86,8 +86,26 @@ fn link(args: &args::Args) -> Result<()> {
 
     // Phase 3: relocation scan, output image layout, symbol value
     // computation.
+    // Target architecture: inferred from the first object, and required to
+    // match across all inputs (no cross-arch links).
+    let arch = files
+        .iter()
+        .find_map(|f| bald_elf::Arch::from_machine(f.e_machine))
+        .unwrap_or(bald_elf::Arch::X86_64);
+    if let Some(bad) = files
+        .iter()
+        .find(|f| bald_elf::Arch::from_machine(f.e_machine) != Some(arch))
+    {
+        anyhow::bail!(
+            "{}: object machine {} does not match the link's architecture {:?}",
+            bad.name,
+            bad.e_machine,
+            arch
+        );
+    }
     let rpath_joined = (!args.rpath.is_empty()).then(|| args.rpath.join(":"));
     let opts = layout::Options {
+        arch,
         entry: &args.entry,
         interp: &args.dynamic_linker,
         pie: args.pie,
@@ -110,7 +128,7 @@ fn link(args: &args::Args) -> Result<()> {
         exclude_libs: &args.exclude_libs,
         init: args.init.as_deref(),
         fini: args.fini.as_deref(),
-        page_size: args.max_page_size.unwrap_or(layout::PAGE),
+        page_size: args.max_page_size.unwrap_or_else(|| arch.default_max_page_size()),
         relocatable: args.relocatable,
     };
 

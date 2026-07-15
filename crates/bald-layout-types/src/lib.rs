@@ -294,6 +294,8 @@ pub struct TlsInfo {
 }
 
 pub struct Layout {
+    /// Target architecture (drives relocation application and e_machine).
+    pub arch: Arch,
     pub outsecs: Vec<OutputSection>,
     /// Output sections in address order (indices into `outsecs`).
     pub order: Vec<u32>,
@@ -391,6 +393,8 @@ pub fn align_up(v: u64, align: u64) -> u64 {
 
 /// Output-shaping options passed to layout (mostly derived from CLI flags).
 pub struct Options<'a> {
+    /// Target architecture, inferred from the input objects.
+    pub arch: Arch,
     pub entry: &'a str,
     pub interp: &'a str,
     pub pie: bool,

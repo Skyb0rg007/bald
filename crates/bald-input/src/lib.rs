@@ -84,6 +84,8 @@ fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
 pub struct ObjectFile {
     pub name: String,
     pub data: &'static [u8],
+    /// Target machine of this object (EM_X86_64 / EM_AARCH64).
+    pub e_machine: u16,
     pub sections: &'static [Shdr],
     pub shstrtab: &'static [u8],
     pub symbols: &'static [Sym],
@@ -117,8 +119,8 @@ impl ObjectFile {
         if ehdr.e_type != ET_REL {
             bail!("{name}: not a relocatable object file (e_type={})", ehdr.e_type);
         }
-        if ehdr.e_machine != EM_X86_64 {
-            bail!("{name}: unsupported machine {} (only x86-64)", ehdr.e_machine);
+        if Arch::from_machine(ehdr.e_machine).is_none() {
+            bail!("{name}: unsupported machine {} (only x86-64 and aarch64)", ehdr.e_machine);
         }
 
         // e_shnum == 0 means the real count is in section 0's sh_size.
@@ -237,6 +239,7 @@ impl ObjectFile {
         Ok(ObjectFile {
             name,
             data,
+            e_machine: ehdr.e_machine,
             sections,
             shstrtab,
             symbols,

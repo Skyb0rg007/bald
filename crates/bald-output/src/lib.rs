@@ -266,7 +266,7 @@ pub fn write(
         // PIE executables are ET_DYN so the loader relocates them (and ASLR
         // applies); non-PIE stays ET_EXEC.
         e_type: if layout.pie { 3 } else { ET_EXEC },
-        e_machine: EM_X86_64,
+        e_machine: layout.arch.e_machine(),
         e_version: 1,
         e_entry: layout.entry_addr,
         e_phoff: EHDR_SIZE,

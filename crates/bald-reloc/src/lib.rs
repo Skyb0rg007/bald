@@ -144,6 +144,53 @@ fn ifunc_target(
     }
 }
 
+/// aarch64 phase-1 scan: a static link needs no GOT/PLT/imports, so this
+/// only validates that every relocation is in the implemented static set,
+/// rejecting the dynamic/GOT/TLS forms with a clear "not yet" message.
+fn scan_file_aarch64(
+    obj: &ObjectFile,
+    placements: &[Placement],
+    outsecs: &[OutputSection],
+) -> Result<ScanResult> {
+    for (shndx, placement) in placements.iter().enumerate() {
+        if placement.out_sec == DROPPED
+            || placement.out_sec == MERGE_SEC
+            || placement.out_sec == EH_FRAME_SEC
+        {
+            continue;
+        }
+        // Non-alloc sections (debug info) resolve to link-time values only;
+        // their relocations are applied but never create GOT/dynamic needs.
+        let _ = outsecs;
+        for rela in obj.relas_for(shndx)? {
+            match rela.rtype() {
+                R_AARCH64_NONE
+                | R_AARCH64_ABS64 | R_AARCH64_ABS32 | R_AARCH64_ABS16
+                | R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16
+                | R_AARCH64_ADR_PREL_LO21
+                | R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC
+                | R_AARCH64_ADD_ABS_LO12_NC
+                | R_AARCH64_LDST8_ABS_LO12_NC | R_AARCH64_LDST16_ABS_LO12_NC
+                | R_AARCH64_LDST32_ABS_LO12_NC | R_AARCH64_LDST64_ABS_LO12_NC
+                | R_AARCH64_LDST128_ABS_LO12_NC
+                | R_AARCH64_JUMP26 | R_AARCH64_CALL26
+                | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14
+                | R_AARCH64_MOVW_UABS_G0 | R_AARCH64_MOVW_UABS_G0_NC
+                | R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC
+                | R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC
+                | R_AARCH64_MOVW_UABS_G3 => {}
+                other => bail!(
+                    "{}: aarch64 relocation type {} is not yet supported \
+                     (GOT/PLT/TLS/dynamic forms arrive in a later phase)",
+                    obj.name,
+                    other
+                ),
+            }
+        }
+    }
+    Ok((Vec::new(), Vec::new(), Vec::new()))
+}
+
 /// Per-file relocation scan: validate relocation types, validate TLS
 /// sequences we will relax, and collect GOT and IPLT needs.
 /// Does this global's resolved value slide with the image base? Decides
@@ -270,7 +317,9 @@ pub fn interposable_gidx(
     interposable.then_some(gidx)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn scan_file(
+    arch: Arch,
     file_idx: u32,
     obj: &ObjectFile,
     files: &[ObjectFile],
@@ -281,6 +330,9 @@ pub fn scan_file(
     pie: bool,
     shared: bool,
 ) -> Result<ScanResult> {
+    if arch == Arch::Aarch64 {
+        return scan_file_aarch64(obj, placements, outsecs);
+    }
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();

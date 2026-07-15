@@ -205,10 +205,27 @@ linker is expected to cover:
   `bald-lto` is the FFI host; `bald/src/lto.rs` the orchestration.
 - **COMDAT groups under -r** are re-emitted as SHT_GROUP sections.
 
+### aarch64 ELF (in progress, multi-session)
+
+Phase 1 (done): an `Arch` abstraction (`bald-elf::Arch`) threaded through
+parse → layout → reloc → output, aarch64 object parsing (EM_AARCH64), and
+the static relocation set — ABS64/32/16, PREL64/32/16, ADR_PREL_LO21,
+ADR_PREL_PG_HI21(+_NC), ADD_ABS_LO12_NC, LDST{8,16,32,64,128}_ABS_LO12_NC,
+CALL26, JUMP26, CONDBR19, TSTBR14, MOVW_UABS_G0-3 — so bald links static
+aarch64 executables. Validated structurally and by decoding each
+relocation's result back out and checking it against the target symbol's
+address (no qemu here to execute). 64 KiB default max-page-size.
+
+Later phases: dynamic linking (aarch64 PLT/GOT, .dynamic, RELATIVE/
+GLOB_DAT/JUMP_SLOT), GOT-relative code (ADR_GOT_PAGE/LD64_GOT_LO12_NC),
+TLS (variant 1: TPREL/TLSDESC/traditional), IFUNC, and range-extension
+veneers for branches beyond ±128 MB.
+
 ### Deliberate limitations (roadmap order)
 
-1. **aarch64/riscv64** backends behind an `Arch` trait (the ELF side is
-   x86-64 only; Mach-O already handles arm64). The largest remaining item.
+1. **aarch64 ELF dynamic/TLS phases** — see above; static executables
+   work today, dynamic linking is the next major slice.
+2. **riscv64** backend behind the same `Arch` abstraction.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
    internalize them. Correct, just less aggressive than ld/gold.

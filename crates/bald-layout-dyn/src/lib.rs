@@ -142,6 +142,7 @@ pub fn build_dynamic_shape(
         .enumerate()
         .map(|(file_idx, obj)| {
             scan_file(
+                opts.arch,
                 file_idx as u32,
                 obj,
                 files,

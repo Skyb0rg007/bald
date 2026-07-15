@@ -106,6 +106,7 @@ fn assign_addresses(
     opts: &Options,
 ) -> Result<Layout> {
     let Options {
+        arch,
         entry,
         pie,
         relro,
@@ -517,6 +518,7 @@ fn assign_addresses(
     };
 
     Ok(Layout {
+        arch,
         outsecs,
         order,
         placements,

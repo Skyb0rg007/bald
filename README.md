@@ -65,6 +65,10 @@ against `ld64.lld`.
   link through bald, which drives the plugin to recompile IR and splices
   the result in (GCC's liblto_plugin / LLVM's LLVMgold)
 
+Early **aarch64 ELF** support links static executables (an `Arch`
+abstraction with the full static relocation set); dynamic linking and TLS
+for aarch64 are in progress across sessions.
+
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
 support is the next major target).
