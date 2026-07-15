@@ -204,11 +204,23 @@ pub fn write(
             let stub_addr = iplt.addr + i as u64 * 16;
             let slot_addr = igot.addr + i as u64 * 8;
             let stub = (iplt.offset + i as u64 * 16) as usize;
-            // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
-            out[stub] = 0xff;
-            out[stub + 1] = 0x25;
-            write32(out, stub + 2, (slot_addr as i64 - (stub_addr as i64 + 6)) as u32);
-            out[stub + 6..stub + 16].fill(0x90);
+            if layout.arch == Arch::Aarch64 {
+                // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
+                // add x16, x16, #:lo12:slot; br x17.
+                let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
+                let immlo = (page as u32) & 0x3;
+                let immhi = ((page as u32) >> 2) & 0x7_ffff;
+                write32(out, stub, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+                write32(out, stub + 4, 0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10)); // ldr x17,[x16,#lo12]
+                write32(out, stub + 8, 0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10)); // add x16,x16,#lo12
+                write32(out, stub + 12, 0xd61f_0220); // br x17
+            } else {
+                // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
+                out[stub] = 0xff;
+                out[stub + 1] = 0x25;
+                write32(out, stub + 2, (slot_addr as i64 - (stub_addr as i64 + 6)) as u32);
+                out[stub + 6..stub + 16].fill(0x90);
+            }
             // Slot starts as the resolver address (harmless before startup
             // processing; required content arrives via IRELATIVE).
             write64(out, (igot.offset + i as u64 * 8) as usize, resolver);
@@ -216,7 +228,7 @@ pub fn write(
                 let rela = &layout.outsecs[rela_sec as usize];
                 let r = Rela {
                     r_offset: slot_addr,
-                    r_info: R_X86_64_IRELATIVE as u64,
+                    r_info: layout.arch.r_irelative() as u64,
                     r_addend: resolver as i64,
                 };
                 let off = (rela.offset + i as u64 * 24) as usize;

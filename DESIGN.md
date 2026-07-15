@@ -251,14 +251,25 @@ imported thread-local, or to local-exec (movz/movk the constant offset,
 ADD/CALL → nop) otherwise. The relaxations are byte-identical to ld.lld
 and the kept-descriptor relocations match it record-for-record.
 
-Later phases: IFUNC (IRELATIVE) and range-extension veneers for branches
-beyond ±128 MB.
+Phase 3c (done): IFUNC. STT_GNU_IFUNC references resolve to a canonical
+16-byte .iplt stub (adrp x16 / ldr x17 / add x16 / br x17) whose .igot
+slot the resolver fills at startup via R_AARCH64_IRELATIVE
+(`Arch::r_irelative`) — in .rela.iplt for a static link (crt-processed,
+bracketed by __rela_iplt_start/end) or .rela.dyn for a PIE (ld.so). The
+IPLT/IGOT plumbing, symbol-value assignment, and resolver capture are
+arch-neutral; only the stub encoding and the IRELATIVE type are
+per-arch. Validated by decoding the stub against the .igot slot the
+IRELATIVE record fills and confirming the addend is the resolver.
+
+Later phases: range-extension veneers for branches beyond ±128 MB.
 
 ### Deliberate limitations (roadmap order)
 
-1. **aarch64 ELF IFUNC + veneers** — see above; static, -fpic, PIE,
-   dynamic linking against DSOs, and the full TLS complement (local-exec,
-   initial-exec, and general-dynamic/TLSDESC) work today.
+1. **aarch64 ELF long-branch veneers** — see above; static, -fpic, PIE,
+   dynamic linking against DSOs, the full TLS complement (local-exec,
+   initial-exec, and general-dynamic/TLSDESC), and IFUNC work today. A
+   CALL26/JUMP26 whose target lands beyond ±128 MB is diagnosed rather
+   than bridged with a synthesized veneer.
 2. **riscv64** backend behind the same `Arch` abstraction.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully

@@ -151,6 +151,7 @@ fn ifunc_target(
 fn scan_file_aarch64(
     file_idx: u32,
     obj: &ObjectFile,
+    files: &[ObjectFile],
     resolution: &Resolution,
     placements: &[Placement],
     outsecs: &[OutputSection],
@@ -158,6 +159,7 @@ fn scan_file_aarch64(
     shared: bool,
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
+    let mut itargets = Vec::new();
     let mut imports = Vec::new();
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == DROPPED
@@ -170,6 +172,11 @@ fn scan_file_aarch64(
         // their relocations are applied but never create GOT/dynamic needs.
         let _ = outsecs;
         for rela in obj.relas_for(shndx)? {
+            // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
+            // .iplt stub whose .igot slot the resolver fills (IRELATIVE).
+            if let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym()) {
+                itargets.push(t);
+            }
             // A reference to a symbol defined in a shared object becomes an
             // import: a call routes through the PLT (JUMP_SLOT), a GOT load
             // through a GLOB_DAT slot.
@@ -280,7 +287,7 @@ fn scan_file_aarch64(
             }
         }
     }
-    Ok((keys, Vec::new(), imports))
+    Ok((keys, itargets, imports))
 }
 
 /// Per-file relocation scan: validate relocation types, validate TLS
@@ -424,7 +431,7 @@ pub fn scan_file(
 ) -> Result<ScanResult> {
     if arch == Arch::Aarch64 {
         return scan_file_aarch64(
-            file_idx, obj, resolution, placements, outsecs, preemptible, shared,
+            file_idx, obj, files, resolution, placements, outsecs, preemptible, shared,
         );
     }
     let mut keys = Vec::new();

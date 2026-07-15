@@ -71,8 +71,9 @@ builds shared objects (`-shared`), and handles the full TLS complement
 (variant 1): local-exec and initial-exec (TP-relative offsets patched
 inline or loaded from GOT slots, TLS_TPREL64 for imports) plus
 general-dynamic via TLSDESC (kept as loader-resolved descriptors in
-shared objects, relaxed to LE/IE in executables). IFUNC and long-branch
-veneers for aarch64 are the remaining phases.
+shared objects, relaxed to LE/IE in executables). IFUNC works too
+(aarch64 .iplt stubs + IRELATIVE, static and PIE). Long-branch veneers
+for calls beyond ±128 MB are the remaining phase.
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
