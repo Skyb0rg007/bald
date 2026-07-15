@@ -379,6 +379,19 @@ incorrect output.
    correct, just not minimal.
 2. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
    plugin can't fold, so bald rejects that combination.
+3. **`--defsym sym=other`**: only the absolute-integer form (`sym=0x1000`)
+   is supported; a symbol-to-symbol alias is rejected rather than resolved.
+4. **`--build-id` style is ignored**: bald always emits a 20-byte
+   content-hash descriptor. `sha1`/`md5`/`uuid` differ only in length (still
+   a valid, unique note) and `--build-id=0x<hex>` (an explicit, reproducible
+   descriptor) is not honored — the content hash is emitted instead.
+
+The above are surfaced by the real-world validation pass; they are recorded
+here as the linker's known gaps (everything else in the validated surface —
+C/C++/Rust, LTO through both plugins, shared libraries, TLS, IFUNC, symbol
+versioning incl. `.symver`, large code model, protected visibility,
+constructor-priority ordering, custom load addresses, profiling — links and
+runs, and is accepted by valgrind and gdb).
 
 ## Performance techniques adopted from the references
 
