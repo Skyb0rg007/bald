@@ -14,6 +14,7 @@ use bald_resolve::{Definition, Resolution};
 
 pub use bald_layout_types::*;
 
+mod relax;
 mod veneer;
 
 /// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
@@ -95,9 +96,13 @@ pub fn compute(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
 ) -> Result<Layout> {
-    // Fast path: lay out once, with no range-extension thunks. The vast
-    // majority of links (and every x86-64 link) end here.
-    let layout = build(files, dsos, resolution, discarded, opts, None)?;
+    // Fast path: lay out once, with no relaxation or range-extension thunks.
+    // The vast majority of links (and every x86-64 link) end here.
+    let empty = Deletions::default();
+    let layout = build(files, dsos, resolution, discarded, opts, None, &empty)?;
+    if opts.arch == Arch::Riscv64 {
+        return relax_layout(files, dsos, resolution, discarded, opts, layout);
+    }
     if opts.arch != Arch::Aarch64 {
         return Ok(layout);
     }
@@ -121,7 +126,7 @@ pub fn compute(
     // at most one round per branch; the cap is a backstop.
     for _ in 0..64 {
         let islands = veneer::Islands { text, positions: &positions, counts: &counts };
-        let mut layout = build(files, dsos, resolution, discarded, opts, Some(&islands))?;
+        let mut layout = build(files, dsos, resolution, discarded, opts, Some(&islands), &empty)?;
         let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
         if r.counts.iter().zip(&counts).all(|(routed, built)| routed <= built) {
             veneer::finalize(&mut layout, text, &positions, &counts, &r)?;
@@ -134,6 +139,43 @@ pub fn compute(
     bail!("aarch64 range-extension thunk layout did not converge")
 }
 
+/// riscv64: relax the layout by deleting now-unnecessary instruction bytes,
+/// re-laying-out until the deletion set stops growing. Monotonic (relaxation
+/// only removes bytes, which can only enable more), so it converges quickly;
+/// the fast path already produced a correct unrelaxed layout, returned as-is
+/// when nothing relaxes.
+fn relax_layout(
+    files: &[ObjectFile],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &mut Resolution,
+    discarded: &[Option<Vec<bool>>],
+    opts: &Options,
+    unrelaxed: Layout,
+) -> Result<Layout> {
+    let mut dels = relax::plan(files, &unrelaxed)?;
+    if dels.is_empty() {
+        return Ok(unrelaxed);
+    }
+    let mut prev_total = usize::MAX;
+    for _ in 0..16 {
+        let layout = build(files, dsos, resolution, discarded, opts, None, &dels)?;
+        let next = relax::plan(files, &layout)?;
+        let total: usize = next.map.values().map(|v| v.len()).sum();
+        if next.map == dels.map {
+            return Ok(layout);
+        }
+        // Guard against a pathological oscillation (should never happen —
+        // deletions grow monotonically).
+        if total == prev_total && total == dels.map.values().map(|v| v.len()).sum::<usize>() {
+            return Ok(layout);
+        }
+        prev_total = total;
+        dels = next;
+    }
+    // Converged-enough: rebuild once more with the final set.
+    build(files, dsos, resolution, discarded, opts, None, &dels)
+}
+
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
 /// given per-boundary slot counts (present only while resolving out-of-range
 /// branches; the fast path passes None and adds nothing).
@@ -144,13 +186,14 @@ fn build(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     islands: Option<&veneer::Islands>,
+    deletions: &Deletions,
 ) -> Result<Layout> {
-    let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts)?;
+    let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions)?;
     if let Some(isl) = islands {
         isl.apply(&mut bin);
     }
     let shape = bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts)?;
-    assign_addresses(files, resolution, bin, shape, opts)
+    assign_addresses(files, resolution, bin, shape, opts, deletions)
 }
 
 fn assign_addresses(
@@ -159,6 +202,7 @@ fn assign_addresses(
     bin: Bin,
     shape: DynShape,
     opts: &Options,
+    deletions: &Deletions,
 ) -> Result<Layout> {
     let Options {
         arch,
@@ -454,7 +498,7 @@ fn assign_addresses(
                     continue;
                 }
                 g.value =
-                    section_sym_value(obj, r.file, sym, &placements[r.file as usize], &outsecs, &merge)
+                    section_sym_value(obj, r.file, sym, &placements[r.file as usize], &outsecs, &merge, deletions)
                     .with_context(|| {
                         format!(
                             "resolving symbol {} in {}",
@@ -536,6 +580,7 @@ fn assign_addresses(
                             &placements[file_idx],
                             &outsecs,
                             &merge,
+                            deletions,
                         )
                         .unwrap_or(0);
                     if sym.sym_type() == STT_GNU_IFUNC
@@ -572,6 +617,7 @@ fn assign_addresses(
                 &placements[file as usize],
                 &outsecs,
                 &merge,
+                deletions,
             )
         })
         .collect::<Result<_>>()?;
@@ -624,11 +670,13 @@ fn assign_addresses(
         relro_size,
         shared,
         is_pie_exe: pie && !shared,
+        deletions: deletions.clone(),
         veneers: Vec::new(),
         veneer_route: FxHashMap::default(),
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn section_sym_value(
     obj: &ObjectFile,
     file_idx: u32,
@@ -636,6 +684,7 @@ fn section_sym_value(
     placements: &[Placement],
     outsecs: &[OutputSection],
     merge: &FxHashMap<(u32, u32), FragMap>,
+    deletions: &Deletions,
 ) -> Result<u64> {
     if sym.is_abs() {
         return Ok(sym.st_value);
@@ -656,6 +705,8 @@ fn section_sym_value(
         );
     }
     let osec = &outsecs[p.out_sec as usize];
-    Ok(osec.addr + p.offset + sym.st_value)
+    // A symbol's position within a relaxed section moves down by the bytes
+    // deleted before it (identity for every non-relaxed section).
+    Ok(osec.addr + p.offset + deletions.remap(file_idx, shndx as u32, sym.st_value))
 }
 

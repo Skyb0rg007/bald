@@ -150,7 +150,10 @@ fn link(args: &args::Args) -> Result<()> {
         if args.shared || args.pie {
             anyhow::bail!("-r cannot be combined with -shared or -pie");
         }
-        let bin = bald_layout_bin::bin_sections(&files, &resolution, &discarded, &opts)?;
+        // -r keeps relocations, so nothing is relaxed.
+        let bin = bald_layout_bin::bin_sections(
+            &files, &resolution, &discarded, &opts, &Default::default(),
+        )?;
         timer.phase("layout");
         bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
         timer.phase("write");

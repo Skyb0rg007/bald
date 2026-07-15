@@ -32,6 +32,70 @@ pub struct Placement {
     pub offset: u64,
 }
 
+/// riscv64 linker relaxation removes instruction bytes from sections (an
+/// `auipc+jalr` call collapses to `jal`, a `lui+addi` pair to a
+/// gp-relative `addi`, and R_RISCV_ALIGN padding shrinks to the minimum).
+/// This records, per input section, the byte ranges deleted — sorted, non
+/// overlapping — so every symbol value, relocation offset, and copied byte
+/// downstream maps through the same view. Empty for every non-relaxed
+/// section (and every x86-64/aarch64 link), where all maps are the identity.
+#[derive(Default, Clone)]
+pub struct Deletions {
+    /// (file, shndx) → sorted (start offset, byte count) deletions.
+    pub map: FxHashMap<(u32, u32), Vec<(u32, u32)>>,
+}
+
+impl Deletions {
+    /// Output offset of an input byte at `off`: subtract every deletion that
+    /// ends at or before it. Bytes inside a deleted range never survive to be
+    /// referenced (deletions cover only removed instruction tails).
+    pub fn remap(&self, file: u32, shndx: u32, off: u64) -> u64 {
+        let mut d = 0u64;
+        if let Some(v) = self.map.get(&(file, shndx)) {
+            for &(o, c) in v {
+                if o as u64 + c as u64 <= off {
+                    d += c as u64;
+                } else {
+                    break;
+                }
+            }
+        }
+        off - d
+    }
+    /// Total bytes removed from a section (its output size shrinks by this).
+    pub fn total(&self, file: u32, shndx: u32) -> u64 {
+        self.map
+            .get(&(file, shndx))
+            .map(|v| v.iter().map(|&(_, c)| c as u64).sum())
+            .unwrap_or(0)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+    /// Whether a deletion begins exactly at `off` — used to tell whether a
+    /// call's `jalr` was removed (i.e. the call relaxed to `jal`).
+    pub fn deleted_at(&self, file: u32, shndx: u32, off: u64) -> bool {
+        self.map
+            .get(&(file, shndx))
+            .is_some_and(|v| v.iter().any(|&(o, _)| o as u64 == off))
+    }
+    /// A section's relaxed byte image: `input` with every deleted range
+    /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.
+    pub fn relaxed<'a>(&self, file: u32, shndx: u32, input: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        let Some(dels) = self.map.get(&(file, shndx)) else {
+            return std::borrow::Cow::Borrowed(input);
+        };
+        let mut out = Vec::with_capacity(input.len());
+        let mut pos = 0usize;
+        for &(o, c) in dels {
+            out.extend_from_slice(&input[pos..o as usize]);
+            pos = (o + c) as usize;
+        }
+        out.extend_from_slice(&input[pos..]);
+        std::borrow::Cow::Owned(out)
+    }
+}
+
 pub struct OutputSection {
     pub name: &'static [u8],
     pub flags: u64,
@@ -359,6 +423,9 @@ pub struct Layout {
     pub shared: bool,
     /// DF_1_PIE should be set: a position-independent *executable*, not a lib.
     pub is_pie_exe: bool,
+    /// riscv64 relaxation deletions, applied when copying section bytes and
+    /// when mapping symbol values / relocation offsets. Empty otherwise.
+    pub deletions: Deletions,
     /// aarch64 range-extension thunks: (veneer address, ultimate target). The
     /// writer emits an adrp/add/br stub at each address; empty unless a
     /// CALL26/JUMP26 target lands beyond the ±128 MB branch range.

@@ -468,9 +468,10 @@ fn dynamic_link_against_shared_library() {
     let plt = objdump(&exe, ".plt");
     assert!(plt.contains("auipc\tt2") && plt.contains("jr\tt3"), "malformed PLT0:\n{plt}");
 
-    // run() calls foo through its PLT entry: the jalr resolves to <.plt+…>.
+    // run() calls foo through its PLT entry — relaxation turns the auipc+jalr
+    // into a single `jal` to <.plt+…>, so accept either form.
     let run = objdump(&exe, "run");
-    assert!(run.lines().any(|l| l.contains("jalr") && l.contains("<.plt")),
+    assert!(run.lines().any(|l| (l.contains("jal\t") || l.contains("jalr")) && l.contains("<.plt")),
         "run does not call foo@plt:\n{run}");
 
     // The JUMP_SLOT's symbol value is foo's canonical PLT entry — an address

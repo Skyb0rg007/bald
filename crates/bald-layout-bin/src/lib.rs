@@ -110,6 +110,7 @@ pub fn bin_sections(
     resolution: &Resolution,
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
+    deletions: &Deletions,
 ) -> Result<Bin> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
@@ -236,6 +237,9 @@ pub fn bin_sections(
                 osec.sh_type = shdr.sh_type;
             }
             let (sec_size, align) = obj.section_geometry(shndx);
+            // riscv relaxation removes bytes from this section; its output is
+            // that much shorter (zero for every non-relaxed section).
+            let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
             if !align.is_power_of_two() {
                 bail!("{}: section alignment {} is not a power of two", obj.name, align);
             }

@@ -94,7 +94,9 @@ pub fn write(
                 file: file_idx as u32,
                 shndx: shndx as u32,
                 out_off: osec.offset + p.offset,
-                size: obj.section_geometry(shndx).0,
+                // riscv relaxation shrinks the copied span (0 elsewhere).
+                size: obj.section_geometry(shndx).0
+                    - layout.deletions.total(file_idx as u32, shndx as u32),
                 addr: osec.addr + p.offset,
             });
         }
@@ -123,7 +125,9 @@ pub fn write(
         .try_for_each(|(job, dst)| -> Result<()> {
             let obj = &files[job.file as usize];
             let shndx = job.shndx as usize;
-            dst.copy_from_slice(obj.section_bytes(shndx)?);
+            // Relaxed sections copy their compacted image (deleted instruction
+            // bytes removed); every other section copies verbatim.
+            dst.copy_from_slice(&layout.deletions.relaxed(job.file, shndx as u32, obj.section_bytes(shndx)?));
             apply_relocations(job, dst, obj, resolution, layout)
         })?;
 
