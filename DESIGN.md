@@ -265,28 +265,30 @@ Phase 3d (done): range-extension veneers. A CALL26/JUMP26 reaches only
 ±128 MB; when a call's target lands farther, the linker inserts a veneer
 (`adrp x16, target; add x16, x16, #:lo12:target; br x16`) within branch
 range and redirects the call to it — one stub bridges the rest (±4 GB).
-Two pools sit at the executable segment's boundaries (a low pool leading
-it, a high pool trailing it); every call site reaches one as long as the
-executable text spans at most twice the branch range (~256 MB), beyond
-which a single pair of pools cannot cover every site and the link is
-diagnosed rather than mislinked (distributed thunks would lift that
-bound). Pool sizes feed back into the addresses, so the layout is
-recomputed until the veneer set stabilizes — monotonic growth, so it
-converges. The fast path (no out-of-range branch, every x86-64 link) lays
-out exactly once and adds nothing.
+Thunks are grouped into *islands* distributed through `.text`, each
+opened at an input-section boundary (never inside a function — nothing
+falls through a section boundary, so an embedded stub is only ever
+reached by the branches redirected to it, exactly as mold and lld place
+them). A boundary sits at every function, so each island holds only the
+handful of veneers for branches nearest it and every site has one within
+reach — arbitrarily large `.text` is handled. Only a single input section
+larger than the branch range (no real function is 128 MB) leaves an
+interior branch unreachable, and that is diagnosed rather than mislinked.
+Island sizes feed back into the addresses they depend on, so the layout
+is recomputed until the veneer set stabilizes; sizes grow monotonically
+(elementwise max across rounds), which guarantees convergence. The fast
+path — no out-of-range branch, every x86-64 link and virtually every
+aarch64 one — lays out exactly once and adds nothing.
 
 With this, the aarch64 ELF backend links static, -fpic, and PIE
 executables; shared objects; dynamically against DSOs; the full TLS
 complement (local-exec, initial-exec, general-dynamic/TLSDESC); IFUNC;
-and over-range calls — the same feature surface as the x86-64 backend.
+and over-range calls at any code size — the same feature surface as the
+x86-64 backend.
 
 ### Deliberate limitations (roadmap order)
 
-1. **aarch64 executable text beyond ~256 MB** — the two boundary veneer
-   pools cover call sites within twice the ±128 MB branch range;
-   distributed thunk islands (to lift that to arbitrary text sizes) are a
-   later phase. Such a link is diagnosed, never mislinked.
-2. **riscv64** backend behind the same `Arch` abstraction.
+1. **riscv64** backend behind the same `Arch` abstraction.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
    internalize them. Correct, just less aggressive than ld/gold.

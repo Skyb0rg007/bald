@@ -72,7 +72,8 @@ objects (`-shared`), handles the full TLS complement (variant 1:
 local-exec and initial-exec with TP-relative offsets, plus
 general-dynamic via TLSDESC — kept as loader-resolved descriptors in
 shared objects, relaxed to LE/IE in executables), IFUNC (.iplt stubs +
-IRELATIVE), and range-extension veneers for calls beyond ±128 MB.
+IRELATIVE), and range-extension veneers for calls beyond ±128 MB (thunk
+islands distributed through .text, so `.text` of any size links).
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
