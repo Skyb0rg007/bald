@@ -131,8 +131,18 @@ never enter the symbol table).
 Parsed and rebuilt, not concatenated: CIEs dedup by content + resolved
 relocations, FDEs of COMDAT-discarded functions are dropped, and
 `.eh_frame_hdr` (sorted binary-search table) is emitted with
-PT_GNU_EH_FRAME. Validated by libgcc's production unwinder walking a
-real stack through our tables.
+PT_GNU_EH_FRAME. The CFI relocations inside the frames are applied
+arch-aware (x86-64 PC32/ABS; aarch64 PREL32/ABS64; riscv64 ADD/SUB/SET
+label differences), so the table is correct on every target. C++
+exceptions unwind and catch on x86-64, aarch64, and riscv64 alike — the
+latter two require the `DW.ref.*` typeinfo/personality slots GCC emits in
+writable data to carry symbolic dynamic relocations (a PIE executable, not
+only a shared library, needs `R_AARCH64_ABS64`/`R_X86_64_64` against the
+libstdc++ import there), and riscv64 additionally needs
+`R_RISCV_SET_ULEB128`/`R_RISCV_SUB_ULEB128` for the ULEB128 call-site
+tables in `.gcc_except_table`. Validated by libgcc's production unwinder
+walking a real stack through our tables, under qemu-user for the cross
+targets.
 
 ### Output .symtab (done)
 
@@ -365,10 +375,12 @@ still resolve after the shift.
 
 Not yet relaxed: GP-relative pairs (`lui/auipc + addi/load` → a single
 gp-relative access) and TLS local-exec. Both are marginal — GP relaxation
-needs `__global_pointer$` defined and the symbol inside the ±2 KB window
+would need the target inside the ±2 KB window around `__global_pointer$`
 (even ld.lld rarely fires it), and TLS-LE saves one instruction per
-access. Their absence only means occasionally-larger output, never
-incorrect output.
+access. `__global_pointer$` itself *is* defined (at `.sdata`/`.data` +
+0x800, matching GNU ld), so the crt's `gp` setup links; only the
+instruction-folding relaxation is skipped. Their absence only means
+occasionally-larger output, never incorrect output.
 
 ### Deliberate limitations (roadmap order)
 

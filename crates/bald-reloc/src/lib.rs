@@ -368,6 +368,7 @@ fn scan_file_riscv64(
                 | R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64
                 | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64
                 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32
+                | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
                 | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {}
                 other => bail!(
                     "{}: riscv64 relocation type {} is not yet supported \

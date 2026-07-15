@@ -467,11 +467,15 @@ pub fn write_dynamic(
             out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
             off += 24;
         }
-        // Symbolic R_X86_64_64 (shared library): a 64-bit data pointer to an
-        // imported symbol. The loader resolves the symbol and writes S+A; we
-        // keep the addend in the field's r_addend. Mirrors layout's
-        // symbolic_count pass exactly.
-        if layout.shared {
+        // Symbolic R_X86_64_64: a 64-bit data pointer to an imported (or
+        // preemptible) symbol. The loader resolves the symbol and writes S+A;
+        // we keep the addend in the field's r_addend. Emitted for shared
+        // libraries and for dynamic executables whose writable sections hold
+        // such a pointer (e.g. the `DW.ref.*` C++ exception slots pointing at
+        // libstdc++). `base_relative_target` covers the copy/canonical cases,
+        // which take a RELATIVE reloc instead — so the guard keeps the two
+        // paths disjoint. Mirrors layout's symbolic_count pass exactly.
+        if d.rela_dyn_sec.is_some() {
             for (fi, obj) in files.iter().enumerate() {
                 for (shndx, pl) in layout.placements[fi].iter().enumerate() {
                     if pl.out_sec == DROPPED
@@ -495,6 +499,16 @@ pub fn write_dynamic(
                         ) else {
                             continue;
                         };
+                        if bald_reloc::base_relative_target(
+                            files,
+                            fi as u32,
+                            obj,
+                            resolution,
+                            Some(d),
+                            rela.sym(),
+                        ) {
+                            continue;
+                        }
                         let at = osec.addr + pl.offset + rela.r_offset;
                         let r = Rela {
                             r_offset: at,

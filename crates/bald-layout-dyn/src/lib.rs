@@ -659,10 +659,17 @@ pub fn build_dynamic_shape(
             }
         }
     }
-    // Symbolic R_X86_64_64 relocations against imports (shared library data
-    // pointers to external symbols); one per reference, mirrored in the apply.
+    // Symbolic R_X86_64_64 relocations against imports: a 64-bit data pointer
+    // to an external (or preemptible) symbol that cannot be baked in. A shared
+    // library needs these for every such reference; a dynamic executable needs
+    // them too when the reference sits in a writable section and the target is
+    // neither copy-relocated nor given a canonical PLT address (e.g. the
+    // `DW.ref.*` slots GCC emits for C++ exception typeinfo/personality, which
+    // point at libstdc++ symbols). `base_relative_target` is true exactly for
+    // the copy/canonical cases (they get a RELATIVE reloc instead), so the two
+    // paths stay mutually exclusive. One per reference, mirrored in the apply.
     let mut symbolic_count: u64 = 0;
-    if shared {
+    if dyn_info.is_some() {
         for (fi, obj) in files.iter().enumerate() {
             for (shndx, pl) in placements[fi].iter().enumerate() {
                 if pl.out_sec == DROPPED
@@ -676,6 +683,14 @@ pub fn build_dynamic_shape(
                     if rela.rtype() == opts.arch.r_abs64()
                         && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
                             .is_some()
+                        && !base_relative_target(
+                            files,
+                            fi as u32,
+                            obj,
+                            resolution,
+                            dyn_info.as_ref(),
+                            rela.sym(),
+                        )
                     {
                         symbolic_count += 1;
                     }

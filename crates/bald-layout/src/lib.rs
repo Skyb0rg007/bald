@@ -562,6 +562,19 @@ fn assign_addresses(
                     b"__bss_start" => bss_start,
                     b"_end" | b"end" => image_end,
                     b"_GLOBAL_OFFSET_TABLE_" => got_addr,
+                    // riscv64 GP anchor. GNU ld sets __global_pointer$ to
+                    // __SDATA_BEGIN__ + 0x800 — the start of the small-data
+                    // region (.sdata, else .data, else the bss anchor) offset
+                    // by half a signed-12-bit range so gp+/-2KiB covers it.
+                    // bald does not relax gp-relative accesses, so the precise
+                    // value is not load-bearing; the crt startup only needs the
+                    // symbol defined to initialise gp.
+                    b"__global_pointer$" => by_name
+                        .get(b".sdata".as_slice())
+                        .or_else(|| by_name.get(b".data".as_slice()))
+                        .map(|&i| outsecs[i as usize].addr)
+                        .unwrap_or(bss_start)
+                        .wrapping_add(0x800),
                     b"_DYNAMIC" => array_bounds(b".dynamic").0,
                     b"__init_array_start" => array_bounds(b".init_array").0,
                     b"__init_array_end" => array_bounds(b".init_array").1,
