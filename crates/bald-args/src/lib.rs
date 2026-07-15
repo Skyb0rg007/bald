@@ -23,6 +23,11 @@ pub struct Input {
     /// --whole-archive was in effect: every member of a resulting archive is
     /// pulled into the link unconditionally, not just on-demand.
     pub whole_archive: bool,
+    /// -Bstatic (a.k.a. -dn/-non_shared) was in effect: resolve this -l against
+    /// lib<name>.a only, ignoring any lib<name>.so. Positional, toggled off by
+    /// -Bdynamic. Compiler drivers (notably rustc) bracket their static rlibs
+    /// this way while leaving system libraries dynamic.
+    pub link_static: bool,
 }
 
 /// How a shared library binds references to its own exported symbols.
@@ -137,6 +142,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
     let mut execstack: Option<bool> = None;
     let mut as_needed = false;
     let mut whole_archive = false;
+    let mut link_static = false;
     let mut build_id = false;
     let mut relro = true;
     let mut now = false;
@@ -174,6 +180,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 kind: InputKind::Lib(next("-l")?),
                 as_needed,
                 whole_archive,
+                link_static,
             }),
             "--stats" => stats = true,
             "-s" | "--strip-all" => strip_all = true,
@@ -187,7 +194,12 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 print_help();
                 std::process::exit(0);
             }
-            "-static" | "--static" | "-Bstatic" | "-dn" => static_mode = true,
+            "-static" | "--static" => static_mode = true,
+            // Positional library-search toggles (GNU ld / Solaris ld spellings).
+            // Unlike -static these don't force the whole link static — they only
+            // steer subsequent -l between lib<name>.a and lib<name>.so.
+            "-Bstatic" | "-dn" | "-non_shared" => link_static = true,
+            "-Bdynamic" | "-dy" | "-call_shared" => link_static = false,
             // --start-group/--end-group are no-ops: archive extraction is a
             // reachability fixpoint, so circular archive dependencies resolve
             // without grouping. The other flags are accepted so compiler
@@ -344,12 +356,14 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 kind: InputKind::Lib(s[2..].to_string()),
                 as_needed,
                 whole_archive,
+                link_static,
             }),
             s if s.starts_with('-') => bail!("unknown flag: {s}"),
             _ => inputs.push(Input {
                 kind: InputKind::File(PathBuf::from(arg)),
                 as_needed,
                 whole_archive,
+                link_static,
             }),
         }
     }
@@ -481,6 +495,7 @@ OPTIONS:
     -init/-fini <sym>  Symbol for DT_INIT/DT_FINI (default: section address)
     -Map <file>, -M Write/print a link map
     --whole-archive Force-include every member of following archives
+    -Bstatic/-Bdynamic  Search following -l for .a-only / .so (positional)
     --exclude-libs <libs|ALL>  Do not export symbols from these archives
     --version-script <file>  Filter/version exported symbols (global/local)
     --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
@@ -583,6 +598,24 @@ mod tests {
         let a = p(&["--whole-archive", "x.a", "--no-whole-archive", "y.a"]).unwrap();
         assert!(a.inputs[0].whole_archive); // x.a bracketed
         assert!(!a.inputs[1].whole_archive); // y.a after --no-whole-archive
+    }
+
+    #[test]
+    fn bstatic_bdynamic_is_positional() {
+        // How rustc brackets its static rlibs while leaving system libs dynamic.
+        let a = p(&["-Bstatic", "-lfoo", "-Bdynamic", "-lc", "-ldl"]).unwrap();
+        assert!(a.inputs[0].link_static); // -lfoo inside -Bstatic
+        assert!(!a.inputs[1].link_static); // -lc after -Bdynamic
+        assert!(!a.inputs[2].link_static); // -ldl still dynamic
+        // -Bstatic is positional, NOT the global -static: a .so must still link.
+        assert!(!a.static_mode);
+        // -dn/-dy are the classic aliases.
+        let b = p(&["-dn", "-lx", "-dy", "-ly"]).unwrap();
+        assert!(b.inputs[0].link_static);
+        assert!(!b.inputs[1].link_static);
+        // -static remains the global mode and marks every -l static.
+        let c = p(&["-static", "-lz"]).unwrap();
+        assert!(c.static_mode);
     }
 
     #[test]

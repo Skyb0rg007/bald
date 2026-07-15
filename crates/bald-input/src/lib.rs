@@ -580,9 +580,13 @@ pub fn expand_inputs(
     let paths: Vec<(PathBuf, bool, bool)> = inputs
         .iter()
         .map(|input| {
+            // A -l resolves static-only under the global -static or a positional
+            // -Bstatic region; a directly-named file is taken as given.
             let p = match &input.kind {
                 InputKind::File(p) => p.clone(),
-                InputKind::Lib(name) => find_library(name, lib_dirs, static_mode)?,
+                InputKind::Lib(name) => {
+                    find_library(name, lib_dirs, static_mode || input.link_static)?
+                }
             };
             Ok((p, input.as_needed, input.whole_archive))
         })
