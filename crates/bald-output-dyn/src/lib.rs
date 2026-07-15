@@ -108,10 +108,19 @@ pub fn write_dynamic(
                 ((STB_WEAK << 4) | STT_NOTYPE, SHN_UNDEF, 0, 0)
             }
         };
+        // Preserve the defining symbol's visibility (STV_DEFAULT vs
+        // STV_PROTECTED) so a protected export stays non-interposable in the
+        // output; imports and synthetic symbols are plain default.
+        let st_other = match g.def {
+            bald_resolve::Definition::Section(r) => {
+                files[r.file as usize].symbols[r.sym as usize].st_other & 0x3
+            }
+            _ => 0,
+        };
         dynsyms.push(Sym {
             st_name: d.name_off[&gidx],
             st_info,
-            st_other: 0,
+            st_other,
             st_shndx: shndx,
             st_value: value,
             st_size: size,

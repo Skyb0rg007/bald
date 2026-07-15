@@ -91,7 +91,7 @@ pub fn build_dynamic_shape(
     let mut explicit_ver: FxHashMap<u32, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic {
         for (gidx, g) in resolution.globals.iter().enumerate() {
-            let default_vis = match g.def {
+            let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
                     // --exclude-libs: definitions pulled from the named
@@ -99,8 +99,10 @@ pub fn build_dynamic_shape(
                     if excluded_from_exports(&obj.name, exclude_libs) {
                         continue;
                     }
-                    let sym = &obj.symbols[r.sym as usize];
-                    sym.st_other & 0x3 == 0 // STV_DEFAULT
+                    // STV_DEFAULT (0) and STV_PROTECTED (3) are both exported;
+                    // protected additionally binds non-interposably (below).
+                    // STV_HIDDEN (2) / STV_INTERNAL (1) stay module-internal.
+                    matches!(obj.symbols[r.sym as usize].st_other & 0x3, 0 | 3)
                 }
                 Definition::Common { .. } => true,
                 // Linker-defined symbols (_GLOBAL_OFFSET_TABLE_, _end, …)
@@ -108,7 +110,7 @@ pub fn build_dynamic_shape(
                 // shared library's exported dynsym.
                 _ => false,
             };
-            if !default_vis {
+            if !exported_vis {
                 continue;
             }
             // A `.symver` name (foo@VER / foo@@VER) exports under its base name;
@@ -153,13 +155,17 @@ pub fn build_dynamic_shape(
                     ),
                     _ => false,
                 };
-                let is_ifunc = match resolution.globals[gidx as usize].def {
-                    Definition::Section(r) => files[r.file as usize].symbols[r.sym as usize]
-                        .sym_type()
-                        == STT_GNU_IFUNC,
-                    _ => false,
+                let (is_ifunc, is_protected) = match resolution.globals[gidx as usize].def {
+                    Definition::Section(r) => {
+                        let s = &files[r.file as usize].symbols[r.sym as usize];
+                        (s.sym_type() == STT_GNU_IFUNC, s.st_other & 0x3 == 3)
+                    }
+                    _ => (false, false),
                 };
+                // Protected symbols cannot be interposed, so they bind directly
+                // within the module — never preemptible.
                 !is_ifunc
+                    && !is_protected
                     && !(bsymbolic == bald_args::Bsymbolic::Functions && is_func)
             })
             .collect()
