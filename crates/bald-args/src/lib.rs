@@ -30,6 +30,52 @@ pub struct Input {
     pub link_static: bool,
 }
 
+/// The .note.gnu.build-id descriptor to emit.
+#[derive(Clone, PartialEq, Debug)]
+pub enum BuildId {
+    /// A content hash of the output, this many bytes (sha1 => 20, md5/uuid
+    /// => 16). bald's hash is non-cryptographic — a build-id need only be a
+    /// stable, well-distributed identifier — so the style just sets the length.
+    Hash(usize),
+    /// An explicit descriptor supplied as `--build-id=0x<hex>`, emitted
+    /// verbatim (for reproducible builds that pin the id).
+    Hex(Vec<u8>),
+}
+
+impl BuildId {
+    /// Descriptor length in bytes.
+    pub fn len(&self) -> usize {
+        match self {
+            BuildId::Hash(n) => *n,
+            BuildId::Hex(b) => b.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Parse the argument of `--build-id=<style>`.
+fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
+    Ok(match style {
+        "none" => None,
+        "md5" | "uuid" => Some(BuildId::Hash(16)),
+        s if s.starts_with("0x") || s.starts_with("0X") => {
+            let hex = &s[2..];
+            if hex.is_empty() || hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                bail!("--build-id={s}: expected an even-length hex string");
+            }
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            Some(BuildId::Hex(bytes))
+        }
+        // sha1 / fast / tree / anything else: a 20-byte content hash.
+        _ => Some(BuildId::Hash(20)),
+    })
+}
+
 /// How a shared library binds references to its own exported symbols.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Bsymbolic {
@@ -67,8 +113,9 @@ pub struct Args {
     /// Executable stack: Some(true/false) forces it; None auto-detects from
     /// input .note.GNU-stack sections (default non-executable).
     pub execstack: Option<bool>,
-    /// Emit a .note.gnu.build-id note (content hash of the output).
-    pub build_id: bool,
+    /// Emit a .note.gnu.build-id note. `None` disables it; the style selects
+    /// the descriptor (a content hash of N bytes, or an explicit value).
+    pub build_id: Option<BuildId>,
     /// Place RELRO sections in a PT_GNU_RELRO segment (read-only after
     /// relocation). On by default, like modern distro linkers.
     pub relro: bool,
@@ -147,7 +194,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
     let mut as_needed = false;
     let mut whole_archive = false;
     let mut link_static = false;
-    let mut build_id = false;
+    let mut build_id: Option<BuildId> = None;
     let mut relro = true;
     let mut now = false;
     let mut shared = false;
@@ -248,7 +295,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             "-Bsymbolic" => bsymbolic = Bsymbolic::All,
             "-Bsymbolic-functions" => bsymbolic = Bsymbolic::Functions,
             "--no-undefined" | "-no-undefined" => no_undefined = true,
-            "--build-id" => build_id = true,
+            "--build-id" => build_id = Some(BuildId::Hash(20)),
             "-nostdlib"
             | "--start-group" | "--end-group" | "-(" | "-)" | "--eh-frame-hdr" => {}
             "-m" => {
@@ -313,7 +360,9 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             | "--warn-unresolved-symbols" | "--no-ld-generated-unwind-info" => {}
             "--gc-sections" => gc_sections = true,
             "--no-gc-sections" => gc_sections = false,
-            s if s.starts_with("--build-id=") => build_id = s != "--build-id=none",
+            s if s.starts_with("--build-id=") => {
+                build_id = parse_build_id(&s["--build-id=".len()..])?
+            }
             s if s.starts_with("-plugin-opt=") => {
                 plugin_opts.push(s["-plugin-opt=".len()..].to_string());
             }

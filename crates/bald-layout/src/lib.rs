@@ -687,6 +687,7 @@ fn assign_addresses(
         entry_addr,
         stack_exec,
         build_id_sec,
+        build_id: opts.build_id.clone(),
         gnu_property_sec,
         gnu_properties,
         relro_addr,

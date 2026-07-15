@@ -294,8 +294,9 @@ pub fn write(
     // --- Build-ID note header (descriptor filled after the file is complete).
     if let Some(bi) = layout.build_id_sec {
         let o = layout.outsecs[bi as usize].offset as usize;
+        let len = layout.build_id.as_ref().map_or(0, |b| b.len());
         write32(out, o, 4); // namesz "GNU\0"
-        write32(out, o + 4, bald_layout_types::BUILD_ID_LEN as u32); // descsz
+        write32(out, o + 4, len as u32); // descsz
         write32(out, o + 8, NT_GNU_BUILD_ID); // type
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
     }
@@ -553,8 +554,19 @@ pub fn write(
     // and write the digest into the note. Must be the last write.
     if let Some(bi) = layout.build_id_sec {
         let desc = layout.outsecs[bi as usize].offset as usize + 16;
-        let digest = build_id_digest(out);
-        out[desc..desc + bald_layout_types::BUILD_ID_LEN].copy_from_slice(&digest);
+        match &layout.build_id {
+            // An explicit id is emitted verbatim; a hash id is a content hash
+            // of the finished output, truncated to the style's length.
+            Some(bald_args::BuildId::Hex(bytes)) => {
+                out[desc..desc + bytes.len()].copy_from_slice(bytes);
+            }
+            Some(bald_args::BuildId::Hash(n)) => {
+                let digest = build_id_digest(out);
+                let n = (*n).min(bald_layout_types::BUILD_ID_LEN);
+                out[desc..desc + n].copy_from_slice(&digest[..n]);
+            }
+            None => {}
+        }
     }
 
     // No msync: the page cache is coherent for any subsequent reader, and

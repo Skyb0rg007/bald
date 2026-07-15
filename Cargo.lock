@@ -276,6 +276,7 @@ name = "bald-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args",
  "bald-elf",
  "bald-input",
  "bald-layout-types",

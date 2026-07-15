@@ -128,7 +128,7 @@ pub fn bin_sections(
 ) -> Result<Bin> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
-    let build_id = opts.build_id;
+    let build_id = opts.build_id.clone();
     let relocatable = opts.relocatable;
     // Executable stack: forced by -z exec/noexecstack, else requested only if
     // an input's .note.GNU-stack section is marked executable. Default (and
@@ -417,12 +417,13 @@ pub fn bin_sections(
 
     // --- Build-ID note: fixed-size synthetic note whose descriptor is
     // filled with a content hash after the output is written.
-    let build_id_sec = if build_id {
+    let build_id_sec = if let Some(bid) = &build_id {
         let s = outsecs.get_sec(b".note.gnu.build-id", SHF_ALLOC, SHT_NOTE);
         let osec = &mut outsecs[s as usize];
         osec.align = 4;
-        // namesz(4) descsz(4) type(4) + "GNU\0"(4) + 20-byte id.
-        osec.size = 16 + BUILD_ID_LEN as u64;
+        // namesz(4) descsz(4) type(4) + "GNU\0"(4) + the descriptor, whose
+        // reserved space is 4-byte aligned per the ELF note format.
+        osec.size = 16 + align_up(bid.len() as u64, 4);
         Some(s)
     } else {
         None

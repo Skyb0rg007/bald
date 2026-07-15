@@ -119,7 +119,7 @@ fn link(args: &args::Args) -> Result<()> {
         interp: &args.dynamic_linker,
         pie: args.pie,
         execstack: args.execstack,
-        build_id: args.build_id,
+        build_id: args.build_id.clone(),
         relro: args.relro,
         now: args.now,
         shared: args.shared,

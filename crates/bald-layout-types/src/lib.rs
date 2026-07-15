@@ -413,6 +413,8 @@ pub struct Layout {
     pub stack_exec: bool,
     /// .note.gnu.build-id section, if --build-id was requested.
     pub build_id_sec: Option<u32>,
+    /// The build-id descriptor to write into that section (kind + length).
+    pub build_id: Option<bald_args::BuildId>,
     /// Merged .note.gnu.property section and its (pr_type, value) contents.
     pub gnu_property_sec: Option<u32>,
     pub gnu_properties: Vec<(u32, u32)>,
@@ -482,7 +484,7 @@ pub struct Options<'a> {
     pub interp: &'a str,
     pub pie: bool,
     pub execstack: Option<bool>,
-    pub build_id: bool,
+    pub build_id: Option<bald_args::BuildId>,
     pub relro: bool,
     pub now: bool,
     pub shared: bool,
