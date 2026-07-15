@@ -76,6 +76,26 @@ pub const IMAGE_REL_AMD64_REL32_5: u16 = 0x0009;
 pub const IMAGE_REL_AMD64_SECTION: u16 = 0x000A;
 pub const IMAGE_REL_AMD64_SECREL: u16 = 0x000B;
 
+// --- ARM64 relocation types ------------------------------------------------
+pub const IMAGE_REL_ARM64_ABSOLUTE: u16 = 0x0000;
+pub const IMAGE_REL_ARM64_ADDR32: u16 = 0x0001; // 32-bit VA
+pub const IMAGE_REL_ARM64_ADDR32NB: u16 = 0x0002; // 32-bit RVA
+pub const IMAGE_REL_ARM64_BRANCH26: u16 = 0x0003; // B/BL ±128 MB
+pub const IMAGE_REL_ARM64_PAGEBASE_REL21: u16 = 0x0004; // ADRP page
+pub const IMAGE_REL_ARM64_REL21: u16 = 0x0005; // ADR
+pub const IMAGE_REL_ARM64_PAGEOFFSET_12A: u16 = 0x0006; // ADD/SUB imm12
+pub const IMAGE_REL_ARM64_PAGEOFFSET_12L: u16 = 0x0007; // LDR/STR imm12
+pub const IMAGE_REL_ARM64_SECREL: u16 = 0x0008;
+pub const IMAGE_REL_ARM64_SECREL_LOW12A: u16 = 0x0009;
+pub const IMAGE_REL_ARM64_SECREL_HIGH12A: u16 = 0x000A;
+pub const IMAGE_REL_ARM64_SECREL_LOW12L: u16 = 0x000B;
+pub const IMAGE_REL_ARM64_TOKEN: u16 = 0x000C;
+pub const IMAGE_REL_ARM64_SECTION: u16 = 0x000D;
+pub const IMAGE_REL_ARM64_ADDR64: u16 = 0x000E; // 64-bit VA
+pub const IMAGE_REL_ARM64_BRANCH19: u16 = 0x000F; // B.cond
+pub const IMAGE_REL_ARM64_BRANCH14: u16 = 0x0010; // TBZ/TBNZ
+pub const IMAGE_REL_ARM64_REL32: u16 = 0x0011;
+
 /// COFF file header — 20 bytes, naturally sized (no interior padding).
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]

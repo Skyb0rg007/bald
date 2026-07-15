@@ -399,7 +399,12 @@ fn link_pe(args: &args::Args) -> Result<()> {
         }
         _ => pe::SUBSYSTEM_CONSOLE,
     };
-    let opts = pe::PeOptions { entry, dll, dll_name, subsystem, ..Default::default() };
+    // Target machine comes from the objects (x86-64 or ARM64).
+    let machine = objects
+        .first()
+        .map(|o| o.header.machine)
+        .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
+    let opts = pe::PeOptions { entry, dll, dll_name, subsystem, machine, ..Default::default() };
     let bytes = pe::link(&objects, &imports, &opts)?;
     std::fs::write(&args.output, &bytes)?;
     Ok(())
