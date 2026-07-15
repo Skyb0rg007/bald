@@ -230,7 +230,7 @@ fn assign_addresses(
         ..
     } = *opts;
     let pic = pie || shared;
-    let base: u64 = if pic { 0 } else { BASE_ADDR };
+    let base: u64 = if pic { 0 } else { opts.image_base.unwrap_or(BASE_ADDR) };
     let page = page_size.max(PAGE);
     let Bin {
         outsecs,

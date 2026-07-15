@@ -116,6 +116,8 @@ pub struct Args {
     pub print_map: bool,
     /// -z max-page-size=N: loadable-segment alignment.
     pub max_page_size: Option<u64>,
+    /// -Ttext-segment=<addr>: load address of the first segment (non-PIE).
+    pub image_base: Option<u64>,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
     /// producing an executable image.
     pub relocatable: bool,
@@ -163,6 +165,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
     let mut map_file: Option<PathBuf> = None;
     let mut print_map = false;
     let mut max_page_size: Option<u64> = None;
+    let mut image_base: Option<u64> = None;
     let mut relocatable = false;
     let mut plugin: Option<String> = None;
     let mut plugin_opts: Vec<String> = Vec::new();
@@ -349,6 +352,18 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("--rpath=") => rpath.push(s["--rpath=".len()..].to_string()),
             s if s.starts_with("-rpath-link=") || s.starts_with("--rpath-link=") => {}
             s if s.starts_with("-soname=") => soname = Some(s["-soname=".len()..].to_string()),
+            // -Ttext-segment=<addr> / -Ttext-segment <addr>: set the load
+            // address of the first (text) segment for a non-PIE image.
+            "-Ttext-segment" => {
+                image_base = Some(parse_u64(&next("-Ttext-segment")?).map_err(|_| {
+                    anyhow::anyhow!("invalid address for -Ttext-segment")
+                })?)
+            }
+            s if s.starts_with("-Ttext-segment=") => {
+                image_base = Some(parse_u64(&s["-Ttext-segment=".len()..]).map_err(|_| {
+                    anyhow::anyhow!("invalid address for -Ttext-segment")
+                })?)
+            }
             s if s.starts_with("--soname=") => soname = Some(s["--soname=".len()..].to_string()),
             s if s.starts_with("-h") && s.len() > 2 => soname = Some(s[2..].to_string()),
             s if s.starts_with("-L") => lib_dirs.push(PathBuf::from(&s[2..])),
@@ -405,6 +420,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
         map_file,
         print_map,
         max_page_size,
+        image_base,
         relocatable,
         plugin,
         plugin_opts,
@@ -503,6 +519,7 @@ OPTIONS:
     --allow-multiple-definition  Keep the first of duplicated symbols
     --no-undefined, -z defs  Error on undefined symbols in -shared links
     -z max-page-size=<n>  Loadable-segment alignment
+    -Ttext-segment=<addr>  Load address of the first segment (non-PIE)
     --no-fork       Do not fork (fork hides teardown latency from the caller)
     --stats         Print per-phase timing to stderr
     -v, --version   Print version"

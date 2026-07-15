@@ -512,6 +512,9 @@ pub struct Options<'a> {
     /// -r: binning keeps sections verbatim (no SHF_MERGE dedup, no .eh_frame
     /// rebuild, no common allocation) so relocations stay meaningful.
     pub relocatable: bool,
+    /// -Ttext-segment=<addr>: the load address of the first (text) segment for
+    /// a non-PIE link, overriding the default 0x400000. Ignored for PIC output.
+    pub image_base: Option<u64>,
 }
 
 

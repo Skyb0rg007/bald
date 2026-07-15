@@ -138,6 +138,7 @@ fn link(args: &args::Args) -> Result<()> {
         fini: args.fini.as_deref(),
         page_size: args.max_page_size.unwrap_or_else(|| arch.default_max_page_size()),
         relocatable: args.relocatable,
+        image_base: args.image_base,
     };
 
     // -r/--relocatable: merge into one ET_REL object — bin sections
