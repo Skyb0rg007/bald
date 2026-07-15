@@ -297,13 +297,16 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             "--no-undefined" | "-no-undefined" => no_undefined = true,
             "--build-id" => build_id = Some(BuildId::Hash(20)),
             "-nostdlib"
-            | "--start-group" | "--end-group" | "-(" | "-)" | "--eh-frame-hdr" => {}
-            "-m" => {
-                let emu = next("-m")?;
-                if emu != "elf_x86_64" {
-                    bail!("unsupported emulation {emu} (only elf_x86_64)");
-                }
-            }
+            | "--start-group" | "--end-group" | "-(" | "-)" | "--eh-frame-hdr"
+            // -X/--discard-locals and -x/--discard-all prune compiler-temporary
+            // local symbols from the output symtab; accepted, not yet acted on.
+            | "-X" | "--discard-locals" | "-discard-locals"
+            | "-x" | "--discard-all" | "-discard-all" => {}
+            // Linker emulation. bald infers the target from the input objects,
+            // so -m is only checked against the arches it supports (in either
+            // the `-m <emu>` or joined `-m<emu>` spelling).
+            "-m" => check_emulation(&next("-m")?)?,
+            s if s.starts_with("-m") && s.len() > 2 => check_emulation(&s[2..])?,
             "-z" => handle_z(
                 &next("-z")?,
                 &mut execstack,
@@ -513,6 +516,14 @@ fn handle_z(
         _ => {} // other -z keywords: not yet meaningful, ignore
     }
     Ok(())
+}
+
+/// Accept a linker emulation name for one of bald's supported targets.
+fn check_emulation(emu: &str) -> Result<()> {
+    match emu {
+        "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" => Ok(()),
+        other => bail!("unsupported emulation {other} (x86-64, aarch64, riscv64)"),
+    }
 }
 
 fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
