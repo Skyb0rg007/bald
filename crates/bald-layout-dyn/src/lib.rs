@@ -791,7 +791,7 @@ pub fn build_dynamic_shape(
             );
             let o = &mut outsecs[s as usize];
             o.align = 8;
-            o.size = (3 + n) * 8; // reserved: &.dynamic, link_map, resolver
+            o.size = (opts.arch.got_plt_reserved() + n) * 8;
             d.got_plt_sec = Some(s);
         }
         // Locate init/fini sections so the loader can run

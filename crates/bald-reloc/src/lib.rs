@@ -290,16 +290,19 @@ fn scan_file_aarch64(
     Ok((keys, itargets, imports))
 }
 
-/// riscv64 phase-1 scan: a static link needs no GOT/PLT/imports, so this only
-/// validates that every relocation is in the implemented set. Dynamic/GOT/TLS
-/// forms are rejected with a clear "not yet" message.
+/// riscv64 relocation scan: collect GOT slots and imports, and validate that
+/// every relocation type is one bald implements. Mirrors scan_file_aarch64.
 fn scan_file_riscv64(
     file_idx: u32,
     obj: &ObjectFile,
+    files: &[ObjectFile],
     resolution: &Resolution,
     placements: &[Placement],
+    outsecs: &[OutputSection],
 ) -> Result<ScanResult> {
-    let _ = (file_idx, resolution);
+    let mut keys = Vec::new();
+    let mut itargets = Vec::new();
+    let mut imports = Vec::new();
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == DROPPED
             || placement.out_sec == MERGE_SEC
@@ -307,8 +310,37 @@ fn scan_file_riscv64(
         {
             continue;
         }
+        // Non-alloc sections (debug info) resolve to link-time values only;
+        // they never create GOT slots or dynamic relocations.
+        let alloc = outsecs[placement.out_sec as usize].flags & SHF_ALLOC != 0;
         for rela in obj.relas_for(shndx)? {
+            if let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym()) {
+                itargets.push(t);
+            }
+            let dso = dynamic_gidx(file_idx, obj, resolution, rela.sym());
             match rela.rtype() {
+                // A 64-bit data pointer to a DSO import: a symbolic dynamic
+                // relocation (loader binds it; process-wide pointer equality).
+                R_RISCV_64 if alloc && dso.is_some() => {
+                    imports.push((dso.unwrap(), ImportKind::AbsRef));
+                }
+                // GOT-relative address load: the code reads the symbol's
+                // address from a GOT slot (auipc to the slot's page, then a
+                // load). Locally defined → the writer stores the address (or a
+                // RELATIVE reloc in a PIE); imported → a symbolic R_RISCV_64.
+                R_RISCV_GOT_HI20 if alloc => {
+                    keys.push(GotEntry::Addr(got_target(file_idx, obj, resolution, rela.sym())?));
+                    if let Some(gidx) = dso {
+                        imports.push((gidx, ImportKind::Got));
+                    }
+                }
+                // A call to an imported function routes through its PLT entry
+                // (JUMP_SLOT); a call to a local target stays direct.
+                R_RISCV_CALL_PLT | R_RISCV_CALL if alloc => {
+                    if let Some(gidx) = dso {
+                        imports.push((gidx, ImportKind::PltCall));
+                    }
+                }
                 R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
                 | R_RISCV_32 | R_RISCV_64 | R_RISCV_32_PCREL
                 | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S
@@ -321,14 +353,14 @@ fn scan_file_riscv64(
                 | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {}
                 other => bail!(
                     "{}: riscv64 relocation type {} is not yet supported \
-                     (GOT/PLT/TLS-dynamic forms arrive in a later phase)",
+                     (TLS-dynamic forms arrive in a later phase)",
                     obj.name,
                     other
                 ),
             }
         }
     }
-    Ok((Vec::new(), Vec::new(), Vec::new()))
+    Ok((keys, itargets, imports))
 }
 
 /// Per-file relocation scan: validate relocation types, validate TLS
@@ -476,7 +508,9 @@ pub fn scan_file(
         );
     }
     if arch == Arch::Riscv64 {
-        return scan_file_riscv64(file_idx, obj, resolution, placements);
+        return scan_file_riscv64(
+            file_idx, obj, files, resolution, placements, outsecs,
+        );
     }
     let mut keys = Vec::new();
     let mut itargets = Vec::new();

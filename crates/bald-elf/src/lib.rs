@@ -126,6 +126,15 @@ impl Arch {
             Arch::Aarch64 | Arch::Riscv64 => 32,
         }
     }
+    /// Number of reserved leading .got.plt entries. x86-64/aarch64 reserve 3
+    /// (&_DYNAMIC, link_map, resolver); riscv64 reserves 2 (resolver,
+    /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
+    pub fn got_plt_reserved(self) -> u64 {
+        match self {
+            Arch::X86_64 | Arch::Aarch64 => 3,
+            Arch::Riscv64 => 2,
+        }
+    }
 }
 
 // Section types

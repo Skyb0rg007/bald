@@ -305,13 +305,24 @@ executables (medlow and medany). Validated structurally and by decoding
 each relocation's result against the target symbol's address (no qemu
 here to execute).
 
-Later phases: GOT-relative code + PLT/dynamic linking, PIE, TLS
-(GD/IE/LE), IFUNC, and — eventually — linker relaxation.
+Phase 2 (done): GOT-relative code (GOT_HI20 + the paired PCREL_LO12 load),
+PLT + dynamic linking against shared libraries (riscv PLT — a 32-byte
+PLT0 resolver trampoline plus 16-byte auipc/ld/jalr stubs, JUMP_SLOT, and
+`.got.plt` reserving two loader-filled words rather than three), PIE
+executables (R_RISCV_RELATIVE), symbolic GOT/data relocations (riscv has
+no GLOB_DAT — an imported GOT slot or 64-bit data pointer is a symbolic
+R_RISCV_64), and shared-library output (`-shared`). The reserved
+`.got.plt` count is arch-parameterized (`Arch::got_plt_reserved`); the
+rest of the dynamic machinery is arch-neutral. The PLT0/entry encodings
+are byte-identical to ld.lld and the JUMP_SLOT/RELATIVE records match it.
+
+Later phases: TLS (GD/IE/LE), IFUNC, and — eventually — linker
+relaxation.
 
 ### Deliberate limitations (roadmap order)
 
-1. **riscv64 dynamic/PIE/TLS/relaxation** — see above; static executables
-   (medlow and medany) work today.
+1. **riscv64 TLS/IFUNC/relaxation** — see above; static executables,
+   dynamic linking against DSOs, PIE, and shared objects work today.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
    internalize them. Correct, just less aggressive than ld/gold.

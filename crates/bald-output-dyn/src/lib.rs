@@ -192,11 +192,16 @@ pub fn write_dynamic(
         let plt = sec(plt_sec);
         let gp = sec(gp_sec);
         let rp = sec(rp_sec);
-        // .got.plt[0] = &.dynamic (loader convention); [1], [2] loader-filled.
-        write64(out, gp.offset as usize, sec(d.dynamic_sec).addr);
-        if layout.arch == Arch::Aarch64 {
+        if layout.arch == Arch::Riscv64 {
+            // riscv .got.plt[0]/[1] are loader-filled (resolver, link_map),
+            // left zero here; entry slots begin at [2].
+            write_plt_riscv64(out, d, plt, gp, rp, layout);
+        } else if layout.arch == Arch::Aarch64 {
+            // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.
+            write64(out, gp.offset as usize, sec(d.dynamic_sec).addr);
             write_plt_aarch64(out, d, plt, gp, rp, layout);
         } else {
+            write64(out, gp.offset as usize, sec(d.dynamic_sec).addr);
             // PLT0: push .got.plt[1]; jmp *.got.plt[2]; pad
             let p0 = plt.offset as usize;
             out[p0] = 0xff;
@@ -713,6 +718,58 @@ fn write_plt_aarch64(
         write32(out, e + 12, 0xd61f_0220); // br x17
         // Lazy slot: initially points at PLT0 so the first call resolves.
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let off = (rp.offset + i as u64 * 24) as usize;
+        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+    }
+}
+
+/// Write the riscv64 PLT: a 32-byte PLT0 resolver trampoline plus 16-byte
+/// entries, matching ld.lld. Each entry loads its .got.plt slot (via an
+/// auipc/ld pair) and jumps; the slot starts pointing at PLT0 so the first
+/// call resolves lazily. .got.plt reserves two loader-filled words ([0]
+/// resolver, [1] link_map); entry slots begin at [2].
+fn write_plt_riscv64(
+    out: &mut [u8],
+    d: &bald_layout_types::DynInfo,
+    plt: &bald_layout_types::OutputSection,
+    gp: &bald_layout_types::OutputSection,
+    rp: &bald_layout_types::OutputSection,
+    layout: &Layout,
+) {
+    // High 20 bits of `v` (auipc), with the +0x800 low-part carry.
+    let hi20 = |insn: u32, v: i64| (insn & 0xfff) | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12;
+    // Low 12 bits of `v` into an I-type immediate (ld/addi).
+    let lo12 = |insn: u32, v: i64| (insn & 0x000f_ffff) | ((v as u32 & 0xfff) << 20);
+
+    // PLT0: derive &.got.plt PC-relatively from the first instruction.
+    let p0 = plt.offset as usize;
+    let v = gp.addr as i64 - plt.addr as i64;
+    write32(out, p0, hi20(0x0000_0397, v)); // auipc t2, %pcrel_hi(.got.plt)
+    write32(out, p0 + 4, 0x41c3_0333); // sub t1, t1, t3
+    write32(out, p0 + 8, lo12(0x0003_be03, v)); // ld t3, %pcrel_lo(.got.plt)(t2)
+    write32(out, p0 + 12, 0xfd43_0313); // addi t1, t1, -44
+    write32(out, p0 + 16, lo12(0x0003_8293, v)); // addi t0, t2, %pcrel_lo(.got.plt)
+    write32(out, p0 + 20, 0x0013_5313); // srli t1, t1, 1
+    write32(out, p0 + 24, 0x0082_b283); // ld t0, 8(t0)
+    write32(out, p0 + 28, 0x000e_0067); // jr t3
+
+    let reserved = layout.arch.got_plt_reserved();
+    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+        let entry_addr = plt.addr + 32 + i as u64 * 16;
+        let slot_addr = gp.addr + (reserved + i as u64) * 8;
+        let e = (plt.offset + 32 + i as u64 * 16) as usize;
+        let v = slot_addr as i64 - entry_addr as i64;
+        write32(out, e, hi20(0x0000_0e17, v)); // auipc t3, %pcrel_hi(slot)
+        write32(out, e + 4, lo12(0x000e_3e03, v)); // ld t3, %pcrel_lo(slot)(t3)
+        write32(out, e + 8, 0x000e_0367); // jalr t1, t3
+        write32(out, e + 12, 0x0000_0013); // nop
+        // Lazy slot: initially PLT0, so the first call resolves.
+        write64(out, (gp.offset + (reserved + i as u64) * 8) as usize, plt.addr);
         let r = Rela {
             r_offset: slot_addr,
             r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,

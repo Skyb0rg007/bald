@@ -237,3 +237,139 @@ fn line_addr(l: &str) -> Option<u64> {
     let colon = t.find(':')?;
     u64::from_str_radix(&t[..colon], 16).ok()
 }
+
+/// Compile a -fpic rv64gc object (GOT-relative + CALL_PLT).
+fn cc_pic(t: &R, name: &str, src: &str) -> PathBuf {
+    let s = t.path(name);
+    std::fs::write(&s, src).unwrap();
+    let o = s.with_extension("o");
+    let out = Command::new("clang")
+        .args(["-target", "riscv64-linux-gnu", "-march=rv64gc", "-O1", "-fpic",
+               "-ffreestanding", "-fno-asynchronous-unwind-tables", "-c"])
+        .arg(&s).arg("-o").arg(&o).output().unwrap();
+    assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
+    o
+}
+
+fn lld_available() -> bool {
+    Command::new("ld.lld").arg("--version").output().is_ok()
+}
+
+#[test]
+fn pie_emits_relative_relocs() {
+    // A PIE (ET_DYN, base 0) bakes link-time addresses into R_RISCV_64 data
+    // pointers; the loader slides them via R_RISCV_RELATIVE records whose
+    // addend is the link-time address. Verify the type and that the addends
+    // include the pointed-to symbols.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let a = cc_pic(&t, "pa.c", r#"
+extern int target(int);
+int (*gptr)(int) = target;
+static long arr[4] = {1,2,3,4};
+long *arrptr = arr;
+int call_it(int x){ return gptr(x) + (int)*arrptr; }
+"#);
+    let b = cc_pic(&t, "pb.c",
+        "int call_it(int);\nint target(int x){ return x+1; }\nvoid _start(void){ int r=call_it(5);\n register long a7 asm(\"a7\")=93,a0 asm(\"a0\")=r; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0)); }\n");
+    let exe = t.path("pie.elf");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-pie", "-e", "_start", "-o"]).arg(&exe).arg(&a).arg(&b).output().unwrap();
+    assert!(out.status.success(), "bald -pie failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let h = Command::new("readelf").arg("-h").arg(&exe).output().unwrap();
+    assert!(String::from_utf8_lossy(&h.stdout).contains("DYN"), "PIE must be ET_DYN");
+    let r = Command::new("readelf").args(["-rW"]).arg(&exe).output().unwrap();
+    let rtext = String::from_utf8_lossy(&r.stdout);
+    assert!(rtext.contains("R_RISCV_RELATIVE"), "no RELATIVE records:\n{rtext}");
+    let addends: Vec<u64> = rtext.lines().filter(|l| l.contains("R_RISCV_RELATIVE"))
+        .filter_map(|l| u64::from_str_radix(l.split_whitespace().last().unwrap(), 16).ok()).collect();
+    assert!(addends.contains(&sym_addr(&exe, "target")), "no RELATIVE addend for target: {addends:?}");
+    assert!(addends.contains(&sym_addr(&exe, "arr")), "no RELATIVE addend for arr: {addends:?}");
+}
+
+#[test]
+fn dynamic_link_against_shared_library() {
+    // Link a rv64 PIE against a shared library: a call to an imported function
+    // routes through a PLT entry (JUMP_SLOT), and a read of imported data goes
+    // through a GOT slot filled by a symbolic R_RISCV_64. Validate the PLT
+    // encoding, the relocations, and that the call/GOT-load target the right
+    // slots.
+    if !tools() || !lld_available() {
+        eprintln!("skipping: tools/lld unavailable");
+        return;
+    }
+    let t = R::new();
+    // Build the DSO with lld (bald building rv64 .so is exercised separately).
+    let libo = cc_pic(&t, "lib.c", "int foo(int x){ return x*7; }\nint foo_data = 123;\n");
+    let so = t.path("libfoo.so");
+    assert!(Command::new("ld.lld").args(["-m","elf64lriscv","-shared","-o"]).arg(&so).arg(&libo)
+        .args(["-soname","libfoo.so"]).output().unwrap().status.success());
+    let cli = cc_pic(&t, "client.c",
+        "extern int foo(int);\nextern int foo_data;\nint run(int x){ return foo(x) + foo_data; }\nvoid _start(void){ int r=run(3); register long a7 asm(\"a7\")=93,a0 asm(\"a0\")=r; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0)); }\n");
+    let exe = t.path("client.elf");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-pie", "-e", "_start", "-o"]).arg(&exe).arg(&cli).arg(&so).output().unwrap();
+    assert!(out.status.success(), "bald DSO link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let d = Command::new("readelf").args(["-dW"]).arg(&exe).output().unwrap();
+    assert!(String::from_utf8_lossy(&d.stdout).contains("libfoo.so"), "no DT_NEEDED");
+
+    let r = Command::new("readelf").args(["-rW"]).arg(&exe).output().unwrap();
+    let rtext = String::from_utf8_lossy(&r.stdout);
+    assert!(rtext.contains("R_RISCV_JUMP_SLOT") && rtext.contains("foo"), "no JUMP_SLOT:\n{rtext}");
+    assert!(rtext.contains("R_RISCV_64") && rtext.contains("foo_data"), "no symbolic GOT reloc:\n{rtext}");
+
+    // PLT0 begins with `auipc t2, …` and ends with `jr t3`.
+    let plt = objdump(&exe, ".plt");
+    assert!(plt.contains("auipc\tt2") && plt.contains("jr\tt3"), "malformed PLT0:\n{plt}");
+
+    // run() calls foo through its PLT entry: the jalr resolves to <.plt+…>.
+    let run = objdump(&exe, "run");
+    assert!(run.lines().any(|l| l.contains("jalr") && l.contains("<.plt")),
+        "run does not call foo@plt:\n{run}");
+
+    // The JUMP_SLOT's symbol value is foo's canonical PLT entry — an address
+    // inside .plt (past PLT0).
+    let js_val = rtext.lines().find(|l| l.contains("JUMP_SLOT"))
+        .map(|l| u64::from_str_radix(l.split_whitespace().nth(3).unwrap(), 16).unwrap()).unwrap();
+    let s = Command::new("readelf").args(["-SW"]).arg(&exe).output().unwrap();
+    let stext = String::from_utf8_lossy(&s.stdout);
+    let pline = stext.lines()
+        .find(|l| l.split_whitespace().any(|c| c == ".plt") && l.contains("PROGBITS"))
+        .expect("no .plt section");
+    let pcols: Vec<&str> = pline.split_whitespace().collect();
+    let ppos = pcols.iter().position(|c| *c == "PROGBITS").unwrap();
+    let plt_addr = u64::from_str_radix(pcols[ppos + 1], 16).unwrap();
+    let plt_size = u64::from_str_radix(pcols[ppos + 3], 16).unwrap();
+    assert!(js_val >= plt_addr + 32 && js_val < plt_addr + plt_size,
+        "JUMP_SLOT value {js_val:#x} not a PLT entry in [{plt_addr:#x}+32, +{plt_size:#x})");
+}
+
+#[test]
+fn shared_library_output() {
+    // bald builds a rv64 shared object: ET_DYN with a SONAME and its
+    // default-visibility globals exported in the dynamic symbol table.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = cc_pic(&t, "mylib.c",
+        "static int counter = 10;\nint bump(int d){ counter += d; return counter; }\nint get_counter(void){ return counter; }\n");
+    let so = t.path("mylib.so");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork","-shared","-o"]).arg(&so).args(["-soname","mylib.so"]).arg(&o).output().unwrap();
+    assert!(out.status.success(), "bald -shared failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let h = Command::new("readelf").args(["-hd","-W"]).arg(&so).output().unwrap();
+    let text = String::from_utf8_lossy(&h.stdout);
+    assert!(text.contains("DYN"), "not ET_DYN:\n{text}");
+    assert!(text.contains("mylib.so"), "no SONAME:\n{text}");
+    let dsyms = Command::new("llvm-nm").arg("-D").arg(&so).output().unwrap();
+    let dtext = String::from_utf8_lossy(&dsyms.stdout);
+    assert!(dtext.contains("bump") && dtext.contains("get_counter"), "exports missing:\n{dtext}");
+}
