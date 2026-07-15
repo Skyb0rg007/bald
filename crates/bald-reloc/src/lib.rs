@@ -341,6 +341,24 @@ fn scan_file_riscv64(
                         imports.push((gidx, ImportKind::PltCall));
                     }
                 }
+                // TLS initial-exec: a GOT slot holds the symbol's TP-relative
+                // offset — a link-time constant for a module-local
+                // thread-local, or a loader-filled TLS_TPREL64 for an import.
+                R_RISCV_TLS_GOT_HI20 if alloc => {
+                    keys.push(GotEntry::TpOff(got_target(file_idx, obj, resolution, rela.sym())?));
+                    if let Some(gidx) = dso {
+                        imports.push((gidx, ImportKind::Tls));
+                    }
+                }
+                // TLS general-dynamic: a 16-byte tls_index GOT entry
+                // (DTPMOD64/DTPREL64) plus a __tls_get_addr call. bald does not
+                // relax riscv TLS, so the sequence is kept as emitted.
+                R_RISCV_TLS_GD_HI20 if alloc => {
+                    keys.push(GotEntry::TlsIndex(got_target(file_idx, obj, resolution, rela.sym())?));
+                    if let Some(gidx) = dso {
+                        imports.push((gidx, ImportKind::Tls));
+                    }
+                }
                 R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
                 | R_RISCV_32 | R_RISCV_64 | R_RISCV_32_PCREL
                 | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S

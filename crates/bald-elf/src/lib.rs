@@ -118,6 +118,23 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLSDESC,
         }
     }
+    /// Dynamic relocation writing the module id half of a general-dynamic
+    /// tls_index GOT entry.
+    pub fn r_dtpmod(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_DTPMOD64,
+            Arch::Aarch64 => R_AARCH64_TLS_DTPMOD64,
+            Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
+        }
+    }
+    /// Dynamic relocation writing the in-block-offset half of a tls_index.
+    pub fn r_dtpoff(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_DTPOFF64,
+            Arch::Aarch64 => R_AARCH64_TLS_DTPREL64,
+            Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
+        }
+    }
     /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes on
     /// all three. x86-64's PLT0 is 16 bytes; aarch64's and riscv64's are 32.
     pub fn plt0_size(self) -> u64 {
@@ -404,6 +421,8 @@ pub const R_AARCH64_COPY: u32 = 1024;
 pub const R_AARCH64_GLOB_DAT: u32 = 1025;
 pub const R_AARCH64_JUMP_SLOT: u32 = 1026;
 pub const R_AARCH64_RELATIVE: u32 = 1027;
+pub const R_AARCH64_TLS_DTPMOD64: u32 = 1028;
+pub const R_AARCH64_TLS_DTPREL64: u32 = 1029;
 pub const R_AARCH64_TLS_TPREL64: u32 = 1030;
 pub const R_AARCH64_TLSDESC: u32 = 1031;
 pub const R_AARCH64_IRELATIVE: u32 = 1032;

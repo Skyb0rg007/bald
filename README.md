@@ -81,9 +81,10 @@ JUMP_SLOT, symbolic R_RISCV_64), and builds shared objects (`-shared`):
 the RV64GC relocation set — HI20/LO12 and PCREL_HI20/LO12 addressing (with
 the auipc-label indirection), GOT_HI20, CALL_PLT auipc+jalr pairs,
 BRANCH/JAL and their compressed forms, R_RISCV_RELATIVE, ADD/SUB/SET data
-relocations, and local-exec TLS. Linker relaxation is not yet performed
-(correct, just occasionally larger). Dynamic TLS and IFUNC are the
-remaining phases.
+relocations, the full TLS complement (local-exec, initial-exec, and
+general-dynamic via __tls_get_addr + tls_index), and IFUNC (.iplt stubs +
+IRELATIVE). Linker relaxation is not yet performed — always correct, just
+occasionally a couple of instructions larger than a relaxing linker's.
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O

@@ -312,15 +312,17 @@ pub fn write_dynamic(
                         }
                     }
                     GotEntry::TlsIndex(t) => {
+                        let (dtpmod, dtpoff) =
+                            (layout.arch.r_dtpmod() as u64, layout.arch.r_dtpoff() as u64);
                         if let Some(idx) = dynsym_of(t) {
                             emit(&mut off, Rela {
                                 r_offset: at,
-                                r_info: ((idx as u64) << 32) | R_X86_64_DTPMOD64 as u64,
+                                r_info: ((idx as u64) << 32) | dtpmod,
                                 r_addend: 0,
                             });
                             emit(&mut off, Rela {
                                 r_offset: at + 8,
-                                r_info: ((idx as u64) << 32) | R_X86_64_DTPOFF64 as u64,
+                                r_info: ((idx as u64) << 32) | dtpoff,
                                 r_addend: 0,
                             });
                         } else {
@@ -329,7 +331,7 @@ pub fn write_dynamic(
                             // module id needs the loader.
                             emit(&mut off, Rela {
                                 r_offset: at,
-                                r_info: R_X86_64_DTPMOD64 as u64,
+                                r_info: dtpmod,
                                 r_addend: 0,
                             });
                         }
@@ -337,7 +339,7 @@ pub fn write_dynamic(
                     GotEntry::TlsLdIndex => {
                         emit(&mut off, Rela {
                             r_offset: at,
-                            r_info: R_X86_64_DTPMOD64 as u64,
+                            r_info: layout.arch.r_dtpmod() as u64,
                             r_addend: 0,
                         });
                     }

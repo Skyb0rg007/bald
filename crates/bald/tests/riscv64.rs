@@ -238,6 +238,147 @@ fn line_addr(l: &str) -> Option<u64> {
     u64::from_str_radix(&t[..colon], 16).ok()
 }
 
+/// Compile with an explicit TLS model.
+fn cc_tls(t: &R, name: &str, src: &str, model: &str, pic: &str) -> PathBuf {
+    let s = t.path(name);
+    std::fs::write(&s, src).unwrap();
+    let o = s.with_extension("o");
+    let out = Command::new("clang")
+        .args(["-target", "riscv64-linux-gnu", "-march=rv64gc", pic,
+               &format!("-ftls-model={model}"),
+               "-O1", "-ffreestanding", "-fno-asynchronous-unwind-tables", "-c"])
+        .arg(&s).arg("-o").arg(&o).output().unwrap();
+    assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
+    o
+}
+
+const TLS_SRC: &str = r#"
+static __thread int a = 11;
+static __thread long b = 2200;
+int get_a(void){ return a; }
+long get_b(void){ return b; }
+void _start(void){ a+=get_a(); b+=(int)get_b(); for(;;); }
+"#;
+
+#[test]
+fn tls_local_exec_resolves() {
+    // Static thread-locals use local-exec: the TP-relative offset (riscv tp
+    // points at the TLS block start, so it equals the block offset) is split
+    // into lui(%tprel_hi)/lw(%tprel_lo). Decode the pair and confirm it equals
+    // the symbol's block offset (llvm-nm reports TLS symbols by block offset).
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = cc_tls(&t, "le.c", TLS_SRC, "local-exec", "-fno-pic");
+    let (exe, out) = t.link("le.elf", "_start", &[&o]);
+    assert!(out.status.success(), "bald TLS-LE link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    for (func, sym) in [("get_a", "a"), ("get_b", "b")] {
+        let dis = objdump(&exe, func);
+        let lui = dis.lines().find_map(|l| l.contains("\tlui\t").then(|| line_addr(l))).flatten()
+            .expect("lui in TLS-LE");
+        let ld = dis.lines().find_map(|l| {
+            (l.contains("\tlw\t") || l.contains("\tld\t")).then(|| line_addr(l)).flatten()
+        }).expect("load in TLS-LE");
+        let tprel = hi_part(insn_at(&exe, lui)) + lo_i(insn_at(&exe, ld));
+        assert_eq!(tprel as u64, sym_addr(&exe, sym), "wrong TP offset for {sym}");
+    }
+}
+
+#[test]
+fn tls_initial_exec_got_slot() {
+    // Initial-exec loads the TP-relative offset from a GOT slot
+    // (TLS_GOT_HI20 + PCREL_LO12 load). For a module-local thread-local in an
+    // executable it is a link-time constant: decode the auipc/ld pair, read
+    // the slot, confirm it equals the symbol's block offset.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = cc_tls(&t, "ie.c", TLS_SRC, "initial-exec", "-fpic");
+    let (exe, out) = t.link("ie.elf", "_start", &[&o]);
+    assert!(out.status.success(), "bald TLS-IE link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let dis = objdump(&exe, "get_a");
+    let auipc = dis.lines().find_map(|l| l.contains("\tauipc\t").then(|| line_addr(l))).flatten()
+        .expect("auipc in TLS-IE");
+    let ld = dis.lines().find_map(|l| {
+        (l.contains("\tld\t") && line_addr(l).is_some_and(|a| a == auipc + 4))
+            .then(|| line_addr(l)).flatten()
+    }).expect("ld after auipc");
+    let slot_va = (auipc as i64 + hi_part(insn_at(&exe, auipc)) + lo_i(insn_at(&exe, ld))) as u64;
+    let slot = u64::from_le_bytes(read_at_va(&exe, slot_va, 8).try_into().unwrap());
+    assert_eq!(slot, sym_addr(&exe, "a"), "GOT TP-offset slot != a's block offset");
+}
+
+#[test]
+fn tls_global_dynamic_kept_in_shared_library() {
+    // General-dynamic (clang's default -fpic model): a 16-byte tls_index GOT
+    // entry the loader fills via R_RISCV_TLS_DTPMOD64, plus a call to
+    // __tls_get_addr. bald does not relax riscv TLS, so a shared object keeps
+    // the sequence. Verify the DTPMOD64 records and the __tls_get_addr import.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = cc_tls(&t, "gd.c", TLS_SRC, "global-dynamic", "-fpic");
+    let so = t.path("gd.so");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-shared", "-o"]).arg(&so).args(["-soname", "gd.so"]).arg(&o).output().unwrap();
+    assert!(out.status.success(), "bald -shared GD failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let r = Command::new("readelf").args(["-rW"]).arg(&so).output().unwrap();
+    let rtext = String::from_utf8_lossy(&r.stdout);
+    assert_eq!(rtext.matches("R_RISCV_TLS_DTPMOD64").count(), 2, "expected two tls_index modules:\n{rtext}");
+    let d = Command::new("llvm-nm").arg("-D").arg(&so).output().unwrap();
+    assert!(String::from_utf8_lossy(&d.stdout).contains("__tls_get_addr"),
+        "no __tls_get_addr import");
+}
+
+const IFUNC_SRC: &str = r#"
+static int real(int x){ return x + 100; }
+static int (*resolve(void))(int) { return real; }
+int myfn(int) __attribute__((ifunc("resolve")));
+int caller(int x){ return myfn(x); }
+int (*fp)(int) = myfn;
+void _start(void){ int r = caller(5);
+    register long a7 asm("a7")=93, a0 asm("a0")=r; asm volatile("ecall"::"r"(a7),"r"(a0)); }
+"#;
+
+#[test]
+fn ifunc_iplt_and_irelative() {
+    // An STT_GNU_IFUNC reference resolves to a canonical .iplt stub whose
+    // .igot slot the resolver fills via R_RISCV_IRELATIVE. Verify the addend
+    // is the resolver, the stub is myfn's address, and &myfn is that stub.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = t.cc("if.c", IFUNC_SRC, "medlow");
+    let (exe, out) = t.link("if.elf", "_start", &[&o]);
+    assert!(out.status.success(), "bald IFUNC link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let r = Command::new("readelf").args(["-rW"]).arg(&exe).output().unwrap();
+    let rtext = String::from_utf8_lossy(&r.stdout);
+    let irel = rtext.lines().find(|l| l.contains("R_RISCV_IRELATIVE")).expect("no IRELATIVE");
+    let addend = u64::from_str_radix(irel.split_whitespace().last().unwrap(), 16).unwrap();
+    assert_eq!(addend, sym_addr(&exe, "resolve"), "IRELATIVE addend != resolver");
+
+    // &myfn (the ifunc's address) is its canonical .iplt stub.
+    let myfn = sym_addr(&exe, "myfn");
+    let fp = u64::from_le_bytes(read_at_va(&exe, sym_addr(&exe, "fp"), 8).try_into().unwrap());
+    assert_eq!(fp, myfn, "fp does not hold the canonical ifunc stub");
+    // The stub decodes as auipc/ld/jalr loading the .igot slot the IRELATIVE
+    // fills.
+    let stub = objdump(&exe, ".iplt");
+    assert!(stub.contains("auipc\tt3") && stub.contains("jalr\tt1"), "malformed .iplt stub:\n{stub}");
+}
+
 /// Compile a -fpic rv64gc object (GOT-relative + CALL_PLT).
 fn cc_pic(t: &R, name: &str, src: &str) -> PathBuf {
     let s = t.path(name);

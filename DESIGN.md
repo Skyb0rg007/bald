@@ -316,13 +316,32 @@ R_RISCV_64), and shared-library output (`-shared`). The reserved
 rest of the dynamic machinery is arch-neutral. The PLT0/entry encodings
 are byte-identical to ld.lld and the JUMP_SLOT/RELATIVE records match it.
 
-Later phases: TLS (GD/IE/LE), IFUNC, and — eventually — linker
-relaxation.
+Phase 3 (done): TLS and IFUNC. riscv points tp at the start of the TLS
+block, so a variable's TP-relative offset equals its block offset.
+Local-exec (TPREL_HI20/LO12) splits that constant into lui/lw. Initial-
+exec (TLS_GOT_HI20) loads it from a GOT slot — a link-time constant for a
+module-local thread-local, a loader-filled TLS_TPREL64 for an import.
+General-dynamic (TLS_GD_HI20) keeps a 16-byte tls_index GOT entry the
+loader fills via TLS_DTPMOD64/TLS_DTPREL64, plus the __tls_get_addr call
+(bald does not relax riscv TLS, so the sequence stays as emitted — a
+shared object keeps it, dlopen-safe). The tls_index dynamic-reloc types
+are arch-parameterized (`Arch::r_dtpmod`/`r_dtpoff`). IFUNC references
+resolve to a canonical .iplt stub (auipc/ld/jalr, the same shape as a PLT
+entry) whose .igot slot the resolver fills via R_RISCV_IRELATIVE. Both
+validated by decoding against the target — TP offsets against block
+offsets, the IRELATIVE addend against the resolver.
+
+Later: linker relaxation (the riscv-specific size optimization —
+correctness is unaffected without it).
 
 ### Deliberate limitations (roadmap order)
 
-1. **riscv64 TLS/IFUNC/relaxation** — see above; static executables,
-   dynamic linking against DSOs, PIE, and shared objects work today.
+1. **riscv64 linker relaxation** — see above; static/PIE executables,
+   dynamic linking against DSOs, shared objects, the full TLS complement
+   (local-exec, initial-exec, general-dynamic), and IFUNC work today.
+   bald never relaxes riscv sequences (auipc+addi pairs, GP-relative
+   loads), so its riscv output is occasionally a couple of instructions
+   larger than a relaxing linker's — always correct, just not minimal.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
    internalize them. Correct, just less aggressive than ld/gold.

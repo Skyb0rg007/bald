@@ -204,7 +204,16 @@ pub fn write(
             let stub_addr = iplt.addr + i as u64 * 16;
             let slot_addr = igot.addr + i as u64 * 8;
             let stub = (iplt.offset + i as u64 * 16) as usize;
-            if layout.arch == Arch::Aarch64 {
+            if layout.arch == Arch::Riscv64 {
+                // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
+                // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
+                // loading the resolver-filled .igot slot.
+                let v = slot_addr as i64 - stub_addr as i64;
+                write32(out, stub, 0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12);
+                write32(out, stub + 4, 0x000e_3e03 | ((v as u32 & 0xfff) << 20));
+                write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
+                write32(out, stub + 12, 0x0000_0013); // nop
+            } else if layout.arch == Arch::Aarch64 {
                 // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
                 // add x16, x16, #:lo12:slot; br x17.
                 let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
