@@ -761,6 +761,11 @@ mod tests {
         assert_eq!(p(&["-h", "libx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so"));
         assert_eq!(p(&["-hlibx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so")); // glued
         assert_eq!(p(&["-soname=libx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so"));
+        // The glued `-h<soname>` rule must NOT swallow -hash-style=<style>
+        // (the GCC driver passes the single-dash form): a shared library's
+        // DT_SONAME would otherwise be corrupted to "ash-style=gnu".
+        assert_eq!(p(&["-hash-style=gnu", "o.o"]).unwrap().soname, None);
+        assert_eq!(p(&["--hash-style=both", "o.o"]).unwrap().soname, None);
     }
 
     #[test]
@@ -768,8 +773,14 @@ mod tests {
         assert!(p(&["-m", "elf_x86_64", "o.o"]).is_ok());
         assert!(p(&["-m", "elf_i386", "o.o"]).is_err()); // unsupported target
         assert!(p(&["--totally-unknown-flag", "o.o"]).is_err());
-        // Accepted no-ops don't error.
+        // Cross-target emulations the GCC driver passes, in the joined `-m<emu>`
+        // spelling it uses — aarch64 and riscv64 must be accepted, not just x86.
+        assert!(p(&["-maarch64linux", "o.o"]).is_ok());
+        assert!(p(&["-melf64lriscv", "o.o"]).is_ok());
+        assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
+        // Accepted no-ops don't error, including -X/-x (discard locals/all).
         assert!(p(&["-O2", "--warn-common", "--sort-common", "-znoexecstack", "o.o"]).is_ok());
+        assert!(p(&["-X", "-x", "--discard-locals", "--discard-all", "o.o"]).is_ok());
     }
 
     #[test]
