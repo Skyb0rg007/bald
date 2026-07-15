@@ -74,6 +74,13 @@ fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
                 40
             } else {
                 match name {
+                    // The RELRO sections must stay contiguous and lead the
+                    // writable segment: the RELRO region spans from the first
+                    // to the last of them, so a stray one after .got.plt/.data
+                    // (e.g. .preinit_array landing in the default bucket) would
+                    // drag .got.plt into RELRO and, under lazy binding, make the
+                    // loader's first PLT write fault on a now-read-only page.
+                    b".preinit_array" => 29,
                     b".init_array" => 30,
                     b".fini_array" => 31,
                     b".dynamic" => 32,
@@ -230,7 +237,11 @@ fn assign_addresses(
         ..
     } = *opts;
     let pic = pie || shared;
-    let base: u64 = if pic { 0 } else { opts.image_base.unwrap_or(BASE_ADDR) };
+    // Default load address for a fixed-position (non-PIC) image. GNU ld uses a
+    // per-target default; riscv64 links non-PIE executables at 0x10000, not the
+    // 0x400000 used by x86-64/aarch64. An explicit -Ttext-segment overrides.
+    let default_base = if opts.arch == Arch::Riscv64 { 0x1_0000 } else { BASE_ADDR };
+    let base: u64 = if pic { 0 } else { opts.image_base.unwrap_or(default_base) };
     let page = page_size.max(PAGE);
     let Bin {
         outsecs,
