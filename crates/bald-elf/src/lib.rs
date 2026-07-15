@@ -293,6 +293,16 @@ pub const R_AARCH64_LDST16_ABS_LO12_NC: u32 = 284;
 pub const R_AARCH64_LDST32_ABS_LO12_NC: u32 = 285;
 pub const R_AARCH64_LDST64_ABS_LO12_NC: u32 = 286;
 pub const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
+// GOT-relative (position-independent code loads addresses from the GOT).
+pub const R_AARCH64_ADR_GOT_PAGE: u32 = 311;
+pub const R_AARCH64_LD64_GOT_LO12_NC: u32 = 312;
+// Dynamic relocation types (loader-applied).
+pub const R_AARCH64_COPY: u32 = 1024;
+pub const R_AARCH64_GLOB_DAT: u32 = 1025;
+pub const R_AARCH64_JUMP_SLOT: u32 = 1026;
+pub const R_AARCH64_RELATIVE: u32 = 1027;
+pub const R_AARCH64_TLS_TPREL64: u32 = 1030;
+pub const R_AARCH64_IRELATIVE: u32 = 1032;
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]

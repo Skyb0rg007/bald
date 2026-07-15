@@ -148,10 +148,13 @@ fn ifunc_target(
 /// only validates that every relocation is in the implemented static set,
 /// rejecting the dynamic/GOT/TLS forms with a clear "not yet" message.
 fn scan_file_aarch64(
+    file_idx: u32,
     obj: &ObjectFile,
+    resolution: &Resolution,
     placements: &[Placement],
     outsecs: &[OutputSection],
 ) -> Result<ScanResult> {
+    let mut keys = Vec::new();
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == DROPPED
             || placement.out_sec == MERGE_SEC
@@ -179,16 +182,27 @@ fn scan_file_aarch64(
                 | R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC
                 | R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC
                 | R_AARCH64_MOVW_UABS_G3 => {}
+                // GOT-relative: the code loads the symbol's address from a
+                // GOT slot. Allocate the slot (one per target); in a static
+                // link it holds the absolute address, filled by the writer.
+                R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
+                    keys.push(GotEntry::Addr(got_target(
+                        file_idx,
+                        obj,
+                        resolution,
+                        rela.sym(),
+                    )?));
+                }
                 other => bail!(
                     "{}: aarch64 relocation type {} is not yet supported \
-                     (GOT/PLT/TLS/dynamic forms arrive in a later phase)",
+                     (PLT/TLS/dynamic forms arrive in a later phase)",
                     obj.name,
                     other
                 ),
             }
         }
     }
-    Ok((Vec::new(), Vec::new(), Vec::new()))
+    Ok((keys, Vec::new(), Vec::new()))
 }
 
 /// Per-file relocation scan: validate relocation types, validate TLS
@@ -331,7 +345,7 @@ pub fn scan_file(
     shared: bool,
 ) -> Result<ScanResult> {
     if arch == Arch::Aarch64 {
-        return scan_file_aarch64(obj, placements, outsecs);
+        return scan_file_aarch64(file_idx, obj, resolution, placements, outsecs);
     }
     let mut keys = Vec::new();
     let mut itargets = Vec::new();

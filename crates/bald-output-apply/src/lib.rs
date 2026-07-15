@@ -103,7 +103,15 @@ pub fn apply_relocations(
         // aarch64 relocations use their own instruction-field encodings and
         // bounds checking; the x86-64 match below never sees them.
         if layout.arch == Arch::Aarch64 {
-            aarch64::apply(dst, off, rtype, s, a, p, &err_ctx)?;
+            // GOT-relative forms reference the GOT slot's address, not the
+            // symbol's; look it up (allocated during the scan).
+            let got_slot = matches!(rtype, R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC)
+                .then(|| -> Result<u64> {
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    Ok(layout.got_addr + layout.got.offset_of(GotEntry::Addr(t)))
+                })
+                .transpose()?;
+            aarch64::apply(dst, off, rtype, s, a, p, got_slot, &err_ctx)?;
             continue;
         }
 
