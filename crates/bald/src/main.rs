@@ -76,6 +76,7 @@ fn link(args: &args::Args) -> Result<()> {
         &args.wrap,
         args.allow_multiple_def,
         &args.defsyms,
+        &args.defsym_aliases,
         &args.undefined,
         args.no_undefined,
     )?;

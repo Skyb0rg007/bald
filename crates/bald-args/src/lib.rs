@@ -97,6 +97,8 @@ pub struct Args {
     pub allow_multiple_def: bool,
     /// --defsym name=value: inject an absolute defined symbol.
     pub defsyms: Vec<(String, u64)>,
+    /// --defsym name=other: define `name` as an alias of symbol `other`.
+    pub defsym_aliases: Vec<(String, String)>,
     /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
     pub bsymbolic: Bsymbolic,
     /// -u/--undefined/--require-defined: enter these as strong undefined
@@ -156,6 +158,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
     let mut wrap: Vec<String> = Vec::new();
     let mut allow_multiple_def = false;
     let mut defsyms: Vec<(String, u64)> = Vec::new();
+    let mut defsym_aliases: Vec<(String, String)> = Vec::new();
     let mut bsymbolic = Bsymbolic::Off;
     let mut undefined: Vec<String> = Vec::new();
     let mut exclude_libs: Vec<String> = Vec::new();
@@ -284,10 +287,10 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             "-M" | "--print-map" => print_map = true,
             "-r" | "--relocatable" | "-i" => relocatable = true,
             "--allow-multiple-definition" | "-z,muldefs" => allow_multiple_def = true,
-            "--defsym" => {
-                let (n, v) = parse_defsym(&next(&arg)?)?;
-                defsyms.push((n, v));
-            }
+            "--defsym" => match parse_defsym(&next(&arg)?)? {
+                (n, DefsymRhs::Abs(v)) => defsyms.push((n, v)),
+                (n, DefsymRhs::Alias(a)) => defsym_aliases.push((n, a)),
+            },
             "-plugin" => plugin = Some(next("-plugin")?),
             // Compiler drivers (collect2) pass these; --sysroot is a no-op
             // for our search model.
@@ -340,10 +343,10 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("-Map=") => map_file = Some(PathBuf::from(&s["-Map=".len()..])),
             s if s.starts_with("-init=") => init = Some(s["-init=".len()..].to_string()),
             s if s.starts_with("-fini=") => fini = Some(s["-fini=".len()..].to_string()),
-            s if s.starts_with("--defsym=") => {
-                let (n, v) = parse_defsym(&s["--defsym=".len()..])?;
-                defsyms.push((n, v));
-            }
+            s if s.starts_with("--defsym=") => match parse_defsym(&s["--defsym=".len()..])? {
+                (n, DefsymRhs::Abs(v)) => defsyms.push((n, v)),
+                (n, DefsymRhs::Alias(a)) => defsym_aliases.push((n, a)),
+            },
             // Linker -O level and debug-section compression don't affect output
             // correctness for bald; accept and ignore.
             s if s.len() == 3 && s.starts_with("-O") && s.as_bytes()[2].is_ascii_digit() => {}
@@ -411,6 +414,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
         wrap,
         allow_multiple_def,
         defsyms,
+        defsym_aliases,
         bsymbolic,
         undefined,
         exclude_libs,
@@ -473,15 +477,37 @@ fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
 /// Parse `--defsym name=value`. We support an absolute integer value (the
 /// common form, e.g. `sym=0x1000` or `sym=42`); symbol-alias forms are not
 /// supported and reported rather than silently mishandled.
-fn parse_defsym(s: &str) -> Result<(String, u64)> {
+/// The right-hand side of a `--defsym name=<rhs>`: either an absolute integer
+/// or the name of another symbol to alias.
+enum DefsymRhs {
+    Abs(u64),
+    Alias(String),
+}
+
+fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
     let (name, val) = s
         .split_once('=')
         .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
     let val = val.trim();
-    let n = parse_u64(val).map_err(|_| {
-        anyhow::anyhow!("--defsym {name}={val}: only absolute integer values are supported")
-    })?;
-    Ok((name.trim().to_string(), n))
+    let rhs = match parse_u64(val) {
+        Ok(n) => DefsymRhs::Abs(n),
+        // A bare identifier is a symbol alias (name=other). Arithmetic
+        // expressions (name=other+4, etc.) are not supported and are rejected
+        // rather than silently mishandled.
+        Err(_) => {
+            let ident = !val.is_empty()
+                && val
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
+            if !ident {
+                anyhow::bail!(
+                    "--defsym {name}={val}: only an integer or a symbol name is supported"
+                );
+            }
+            DefsymRhs::Alias(val.to_string())
+        }
+    };
+    Ok((name.trim().to_string(), rhs))
 }
 
 fn load_version_script(path: &str) -> Result<bald_version_script::VersionScript> {
@@ -515,7 +541,7 @@ OPTIONS:
     --exclude-libs <libs|ALL>  Do not export symbols from these archives
     --version-script <file>  Filter/version exported symbols (global/local)
     --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
-    --defsym <s=v>  Define an absolute symbol s with value v
+    --defsym <s=v>  Define symbol s (absolute integer, or an alias of another symbol)
     --allow-multiple-definition  Keep the first of duplicated symbols
     --no-undefined, -z defs  Error on undefined symbols in -shared links
     -z max-page-size=<n>  Loadable-segment alignment
@@ -640,7 +666,13 @@ mod tests {
         assert_eq!(p(&["--defsym=a=0x10", "o.o"]).unwrap().defsyms, vec![("a".into(), 0x10)]);
         assert_eq!(p(&["--defsym", "b=42", "o.o"]).unwrap().defsyms, vec![("b".into(), 42)]);
         assert!(p(&["--defsym=bad", "o.o"]).is_err()); // no '='
-        assert!(p(&["--defsym=x=notanumber", "o.o"]).is_err()); // alias form unsupported
+        // A bare identifier RHS is a symbol alias, not an error.
+        assert_eq!(
+            p(&["--defsym=x=other_sym", "o.o"]).unwrap().defsym_aliases,
+            vec![("x".into(), "other_sym".into())]
+        );
+        // Arithmetic expressions are still unsupported.
+        assert!(p(&["--defsym=x=other+4", "o.o"]).is_err());
     }
 
     #[test]
