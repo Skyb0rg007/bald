@@ -31,9 +31,13 @@ functions / vtables / templates, with associative `.pdata`/`.xdata`), and
 **static archives** are extracted lazily by a reachability fixpoint — only
 referenced members are pulled. Executable padding is int3-filled. The
 output is byte-identical to `lld-link` on the cases tested (imports, COMDAT
-dedup, static-lib extraction). Verified structurally with `llvm-readobj`
-and differentially against `lld-link`. SEH (`.pdata`/`.xdata` unwind
-registration), TLS, and exports/DLL output are the next steps.
+dedup, static-lib extraction). The **exception directory** (`.pdata`) is
+registered and sorted so SEH / C++ unwinding works, and **DLLs** build with
+`-shared`: `/EXPORT:` directives from `.drectve` (i.e.
+`__declspec(dllexport)`) are gathered into a synthesized export table
+(`.edata`) with the IMAGE_FILE_DLL flag. Verified structurally with
+`llvm-readobj` and differentially against `lld-link`. TLS directory and
+subsystem selection are the remaining pieces.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap

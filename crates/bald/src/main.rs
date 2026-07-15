@@ -383,8 +383,17 @@ fn link_pe(args: &args::Args) -> Result<()> {
         }
     }
 
-    let entry = if args.entry == "_start" { "mainCRTStartup".to_string() } else { args.entry.clone() };
-    let opts = pe::PeOptions { entry, ..Default::default() };
+    // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
+    // have no entry point; an executable defaults to the CRT entry.
+    let dll = args.shared;
+    let default_entry = if dll { "_DllMainCRTStartup" } else { "mainCRTStartup" };
+    let entry = if args.entry == "_start" { default_entry.to_string() } else { args.entry.clone() };
+    let dll_name = args
+        .output
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "a.dll".to_string());
+    let opts = pe::PeOptions { entry, dll, dll_name, ..Default::default() };
     let bytes = pe::link(&objects, &imports, &opts)?;
     std::fs::write(&args.output, &bytes)?;
     Ok(())
