@@ -17,6 +17,27 @@ use bald_reloc::{
 };
 use bald_resolve::{Definition, Resolution};
 
+/// Split a possibly-versioned symbol name produced by `.symver`. GNU as
+/// encodes the version directly in the name: `foo@VER` is a non-default
+/// binding (matched only by an explicit version request), `foo@@VER` is the
+/// default (what an unversioned reference binds to). Returns the base name and,
+/// when versioned, `(version, is_default)`. The base name is what goes in
+/// .dynsym / .gnu.hash and what a version-script pattern matches; the version
+/// drives the .gnu.version (versym) index.
+fn split_symver(name: &[u8]) -> (&[u8], Option<(&[u8], bool)>) {
+    match name.iter().position(|&b| b == b'@') {
+        Some(at) => {
+            let base = &name[..at];
+            let rest = &name[at + 1..];
+            match rest.split_first() {
+                Some((b'@', ver)) => (base, Some((ver, true))),
+                _ => (base, Some((rest, false))),
+            }
+        }
+        None => (name, None),
+    }
+}
+
 /// Everything phase 2 decides.
 pub struct DynShape {
     pub got: GotTable,
@@ -65,6 +86,9 @@ pub fn build_dynamic_shape(
     // `local:` patterns hide symbols) and versions what remains.
     let mut exports: Vec<u32> = Vec::new();
     let mut export_node: FxHashMap<u32, usize> = FxHashMap::default();
+    // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
+    // Their versym comes from this version, not the version-script node.
+    let mut explicit_ver: FxHashMap<u32, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic {
         for (gidx, g) in resolution.globals.iter().enumerate() {
             let default_vis = match g.def {
@@ -87,15 +111,25 @@ pub fn build_dynamic_shape(
             if !default_vis {
                 continue;
             }
+            // A `.symver` name (foo@VER / foo@@VER) exports under its base name;
+            // version scripts match the base too. The explicit version, if any,
+            // overrides the node-derived versym below.
+            let (base, symver) = split_symver(g.name);
             if let Some(vs) = version_script {
                 // classify → Some(node) exports (with that node's version);
                 // None means a `local:` pattern hid the symbol.
-                if let Some(node) = vs.classify(g.name) {
+                if let Some(node) = vs.classify(base) {
                     export_node.insert(gidx as u32, node);
                     exports.push(gidx as u32);
+                    if let Some((ver, default)) = symver {
+                        explicit_ver.insert(gidx as u32, (ver.to_vec(), default));
+                    }
                 }
             } else {
                 exports.push(gidx as u32);
+                if let Some((ver, default)) = symver {
+                    explicit_ver.insert(gidx as u32, (ver.to_vec(), default));
+                }
             }
         }
     }
@@ -315,6 +349,8 @@ pub fn build_dynamic_shape(
         // carries, consumed when the versym array is built below.
         let mut export_ver: FxHashMap<u32, u16> = FxHashMap::default();
         let mut node_ndx: Vec<u16> = Vec::new();
+        // Version name -> versym index, for resolving explicit .symver versions.
+        let mut ver_by_name: FxHashMap<Vec<u8>, u16> = FxHashMap::default();
         if let Some(vs) = version_script {
             if vs.has_named_version() {
                 // Base version (index 1): identifies this object; named after
@@ -340,6 +376,7 @@ pub fn build_dynamic_shape(
                             d.dynstr.extend_from_slice(n.as_bytes());
                             d.dynstr.push(0);
                             name_offs.insert(n.as_str(), off);
+                            ver_by_name.insert(n.clone().into_bytes(), next);
                             node_ndx.push(next);
                             next += 1;
                         }
@@ -377,6 +414,15 @@ pub fn build_dynamic_shape(
                 export_ver.insert(gidx, v);
             }
         }
+        // An explicit `.symver` version wins over the node-derived one. A
+        // non-default (single-@) binding sets VERSYM_HIDDEN so the loader only
+        // matches it on an explicit version request; the default (@@) stays
+        // visible and satisfies unversioned references.
+        for (&gidx, (ver, default)) in &explicit_ver {
+            if let Some(&idx) = ver_by_name.get(ver) {
+                export_ver.insert(gidx, if *default { idx } else { idx | VERSYM_HIDDEN });
+            }
+        }
         // dynsym: undefined imports first (plt, glob_dat, tls), then the
         // symbols we define and export (copies). This keeps every exported
         // symbol contiguous at the tail, which .gnu.hash requires (its symbol
@@ -408,8 +454,10 @@ pub fn build_dynamic_shape(
             d.dynsyms.push(gidx);
             let off = d.dynstr.len() as u32;
             d.name_off.insert(gidx, off);
-            d.dynstr
-                .extend_from_slice(resolution.globals[gidx as usize].name);
+            // .dynsym carries the base name; any .symver version lives in the
+            // parallel .gnu.version (versym) entry, not the string.
+            let base = split_symver(resolution.globals[gidx as usize].name).0;
+            d.dynstr.extend_from_slice(base);
             d.dynstr.push(0);
         }
         // DT_NEEDED: every explicitly-listed DSO, plus any --as-needed DSO

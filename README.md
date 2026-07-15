@@ -40,7 +40,10 @@ against `ld64.lld`.
   `-Bsymbolic-functions` (DF_SYMBOLIC) to bind directly, weak imports
   bound to 0, transitive DT_NEEDED, TLS via IE relaxation + TPOFF64
   (DF_STATIC_TLS)
-- Symbol versioning (verneed/.gnu.version), RELRO + BIND_NOW
+- Symbol versioning: verneed/.gnu.version imports, **`.symver` versioned
+  definitions** (default `@@` and non-default `@` bindings, exported under
+  the base name with correct versym/verdef; clients bind the default or
+  request a specific version), RELRO + BIND_NOW
   (`-z relro`/`-z now`, PT_GNU_RELRO), `--build-id`
 - IFUNC/IRELATIVE, --gc-sections, SHF_MERGE dedup, COMDAT, TLS
   (traditional + TLSDESC/`-mtls-dialect=gnu2`, relaxed to LE/IE),

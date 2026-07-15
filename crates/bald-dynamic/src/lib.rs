@@ -134,6 +134,17 @@ impl SharedObject {
                             defs.insert(nm, entry);
                             chosen_hidden.insert(nm, hidden);
                         }
+                        // Also index under the explicit versioned name
+                        // (`base@version`) so a client that requests a specific
+                        // version via `.symver` — including a non-default one
+                        // the base-name entry above would hide — resolves to it.
+                        if let Some(v) = version {
+                            let mut key = nm.to_vec();
+                            key.push(b'@');
+                            key.extend_from_slice(v);
+                            let key: &'static [u8] = Box::leak(key.into_boxed_slice());
+                            defs.entry(key).or_insert(entry);
+                        }
                     }
                 }
                 SHT_DYNAMIC => {
