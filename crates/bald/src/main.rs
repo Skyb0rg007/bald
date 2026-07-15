@@ -393,7 +393,13 @@ fn link_pe(args: &args::Args) -> Result<()> {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "a.dll".to_string());
-    let opts = pe::PeOptions { entry, dll, dll_name, ..Default::default() };
+    let subsystem = match args.subsystem.as_deref() {
+        Some(s) if s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui") => {
+            pe::SUBSYSTEM_GUI
+        }
+        _ => pe::SUBSYSTEM_CONSOLE,
+    };
+    let opts = pe::PeOptions { entry, dll, dll_name, subsystem, ..Default::default() };
     let bytes = pe::link(&objects, &imports, &opts)?;
     std::fs::write(&args.output, &bytes)?;
     Ok(())

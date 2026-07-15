@@ -35,9 +35,12 @@ dedup, static-lib extraction). The **exception directory** (`.pdata`) is
 registered and sorted so SEH / C++ unwinding works, and **DLLs** build with
 `-shared`: `/EXPORT:` directives from `.drectve` (i.e.
 `__declspec(dllexport)`) are gathered into a synthesized export table
-(`.edata`) with the IMAGE_FILE_DLL flag. Verified structurally with
-`llvm-readobj` and differentially against `lld-link`. TLS directory and
-subsystem selection are the remaining pieces.
+(`.edata`) with the IMAGE_FILE_DLL flag. The TLS data directory is wired to
+`_tls_used` when present (for `__declspec(thread)` data), and
+`--subsystem console|windows` selects the subsystem. Verified structurally
+with `llvm-readobj` and differentially against `lld-link`. A real
+CRT-linked C++ program (exceptions, TLS) is the next milestone, once a
+Windows CRT is available to link against.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap

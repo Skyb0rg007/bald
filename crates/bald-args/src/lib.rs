@@ -167,6 +167,8 @@ pub struct Args {
     pub max_page_size: Option<u64>,
     /// -Ttext-segment=<addr>: load address of the first segment (non-PIE).
     pub image_base: Option<u64>,
+    /// --subsystem <name>: Windows PE subsystem (console/windows/...).
+    pub subsystem: Option<String>,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
     /// producing an executable image.
     pub relocatable: bool,
@@ -216,6 +218,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
     let mut print_map = false;
     let mut max_page_size: Option<u64> = None;
     let mut image_base: Option<u64> = None;
+    let mut subsystem: Option<String> = None;
     let mut relocatable = false;
     let mut plugin: Option<String> = None;
     let mut plugin_opts: Vec<String> = Vec::new();
@@ -424,6 +427,11 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                     anyhow::anyhow!("invalid address for -Ttext-segment")
                 })?)
             }
+            // --subsystem <name>[:ver] selects the Windows PE subsystem.
+            "--subsystem" => subsystem = Some(next("--subsystem")?),
+            s if s.starts_with("--subsystem=") => {
+                subsystem = Some(s["--subsystem=".len()..].to_string())
+            }
             s if s.starts_with("--soname=") => soname = Some(s["--soname=".len()..].to_string()),
             s if s.starts_with("-h") && s.len() > 2 => soname = Some(s[2..].to_string()),
             s if s.starts_with("-L") => lib_dirs.push(PathBuf::from(&s[2..])),
@@ -482,6 +490,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
         print_map,
         max_page_size,
         image_base,
+        subsystem,
         relocatable,
         plugin,
         plugin_opts,
@@ -786,5 +795,12 @@ mod tests {
     #[test]
     fn version_script_missing_file_errors() {
         assert!(p(&["--version-script=/no/such/file", "o.o"]).is_err());
+    }
+
+    #[test]
+    fn subsystem_forms() {
+        assert_eq!(p(&["--subsystem", "windows", "o.o"]).unwrap().subsystem.as_deref(), Some("windows"));
+        assert_eq!(p(&["--subsystem=console", "o.o"]).unwrap().subsystem.as_deref(), Some("console"));
+        assert_eq!(p(&["o.o"]).unwrap().subsystem, None);
     }
 }
