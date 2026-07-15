@@ -50,6 +50,9 @@ pub const LDPK_WEAKUNDEF: u8 = 4;
 // Resolutions (ld_plugin_symbol.resolution).
 pub const LDPR_UNDEF: c_int = 1;
 pub const LDPR_PREVAILING_DEF: c_int = 2;
+/// Prevailing definition referenced only by other IR — the plugin owns it and
+/// may internalize or dead-strip it if optimization makes it unreachable.
+pub const LDPR_PREVAILING_DEF_IRONLY: c_int = 3;
 pub const LDPR_PREEMPTED_REG: c_int = 4;
 pub const LDPR_PREEMPTED_IR: c_int = 5;
 pub const LDPR_RESOLVED_IR: c_int = 6;

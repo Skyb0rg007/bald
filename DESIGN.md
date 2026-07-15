@@ -211,7 +211,13 @@ linker is expected to cover:
   keeps the GCC-only `lto-wrapper`/`-fresolution`/`COLLECT_GCC` synthesis
   out of LLVMgold's path (it parses plugin options as LLVM cl flags and
   rejects unknown ones). `clang -O2 -flto` cross-module inlines and links a
-  running executable through bald.
+  running executable through bald. IR pulled from a **static archive** is
+  extracted to a real temp file so gcc's lto-wrapper (which re-opens inputs
+  by name) can recompile it, and a prevailing IR definition referenced only
+  by other IR is marked `LDPR_PREVAILING_DEF_IRONLY` so the plugin
+  **dead-strips** it when unreachable — without which dead code dragged from
+  an archive keeps dangling references and the link fails. Whole real
+  projects (e.g. GNU grep) build with `-flto` through bald.
 - **COMDAT groups under -r** are re-emitted as SHT_GROUP sections.
 
 ### aarch64 ELF (feature-complete, multi-session)
@@ -371,10 +377,7 @@ incorrect output.
    and TLS-LE relaxations do not, so bald's riscv output is occasionally a
    couple of instructions larger than a fully-relaxing linker's — always
    correct, just not minimal.
-2. **LTO internalization**: IR-only symbols are kept visible rather than
-   marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
-   internalize them. Correct, just less aggressive than ld/gold.
-3. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
+2. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
    plugin can't fold, so bald rejects that combination.
 
 ## Performance techniques adopted from the references
