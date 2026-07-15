@@ -103,15 +103,21 @@ pub fn apply_relocations(
         // aarch64 relocations use their own instruction-field encodings and
         // bounds checking; the x86-64 match below never sees them.
         if layout.arch == Arch::Aarch64 {
-            // GOT-relative forms reference the GOT slot's address, not the
-            // symbol's; look it up (allocated during the scan).
-            let got_slot = matches!(rtype, R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC)
-                .then(|| -> Result<u64> {
+            // GOT-relative forms reference a GOT slot's address, not the
+            // symbol's; look it up (allocated during the scan). Address loads
+            // use an Addr slot; TLS initial-exec loads a TpOff slot.
+            let got_slot = match rtype {
+                R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
                     let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    Ok(layout.got_addr + layout.got.offset_of(GotEntry::Addr(t)))
-                })
-                .transpose()?;
-            aarch64::apply(dst, off, rtype, s, a, p, got_slot, &err_ctx)?;
+                    Some(layout.got_addr + layout.got.offset_of(GotEntry::Addr(t)))
+                }
+                R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
+                }
+                _ => None,
+            };
+            aarch64::apply(dst, off, rtype, s, a, p, tp, got_slot, &err_ctx)?;
             continue;
         }
 

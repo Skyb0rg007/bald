@@ -86,6 +86,14 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
         }
     }
+    /// Dynamic relocation writing a symbol's thread-pointer-relative offset
+    /// into a GOT slot (initial-exec against an imported thread-local).
+    pub fn r_tpoff64(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_TPOFF64,
+            Arch::Aarch64 => R_AARCH64_TLS_TPREL64,
+        }
+    }
     /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes
     /// on both. x86-64's PLT0 is 16 bytes; aarch64's is 32.
     pub fn plt0_size(self) -> u64 {
@@ -343,6 +351,14 @@ pub const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
 // GOT-relative (position-independent code loads addresses from the GOT).
 pub const R_AARCH64_ADR_GOT_PAGE: u32 = 311;
 pub const R_AARCH64_LD64_GOT_LO12_NC: u32 = 312;
+// TLS initial-exec: load the symbol's TP-relative offset from a GOT slot.
+pub const R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21: u32 = 541;
+pub const R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC: u32 = 542;
+// TLS local-exec: the TP-relative offset is a link-time constant patched
+// directly into ADD immediates (hi/lo 12-bit halves).
+pub const R_AARCH64_TLSLE_ADD_TPREL_HI12: u32 = 549;
+pub const R_AARCH64_TLSLE_ADD_TPREL_LO12: u32 = 550;
+pub const R_AARCH64_TLSLE_ADD_TPREL_LO12_NC: u32 = 551;
 // Dynamic relocation types (loader-applied).
 pub const R_AARCH64_COPY: u32 = 1024;
 pub const R_AARCH64_GLOB_DAT: u32 = 1025;

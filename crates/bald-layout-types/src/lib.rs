@@ -9,6 +9,9 @@ use bald_elf::*;
 
 pub const BASE_ADDR: u64 = 0x40_0000;
 pub const PAGE: u64 = 0x1000;
+/// aarch64 variant-1 TLS reserves a two-word thread control block between
+/// the thread pointer and the first static TLS block.
+pub const TCB_SIZE_AARCH64: u64 = 16;
 pub const EHDR_SIZE: u64 = 64;
 pub const PHDR_SIZE: u64 = 56;
 pub const SHDR_SIZE: u64 = 64;

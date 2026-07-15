@@ -227,13 +227,26 @@ machinery is arch-neutral. Validated structurally and by decoding the
 PLT/GOT against the JUMP_SLOT/GLOB_DAT relocations; the PLT0 encoding
 matches ld.lld.
 
-Later phases: TLS (variant 1: TPREL/TLSDESC/traditional), IFUNC
-(IRELATIVE), and range-extension veneers for branches beyond ±128 MB.
+Phase 3a (done): TLS local-exec and initial-exec. aarch64 is TLS
+variant 1 — the thread pointer sits a fixed two-word (16-byte) TCB below
+the static TLS block, so TPREL(x) = x - (block_start - align_up(16,
+align)); `bald-layout` computes `tp_addr` per-ABI-variant. Local-exec
+(TLSLE_ADD_TPREL_HI12/LO12(_NC)) patches the link-time TP offset straight
+into ADD immediates; initial-exec (TLSIE_ADR_GOTTPREL_PAGE21/
+LD64_GOTTPREL_LO12_NC) loads it from a GOT slot — a link-time constant
+for a module-local thread-local, or a loader-filled symbolic
+R_AARCH64_TLS_TPREL64 (`Arch::r_tpoff64`) when imported from a DSO or
+exported from a shared object. Local-exec output is byte-identical to
+ld.lld; the GOT-slot and dynamic-reloc forms match it record-for-record.
+
+Later phases: general-dynamic / TLSDESC TLS, IFUNC (IRELATIVE), and
+range-extension veneers for branches beyond ±128 MB.
 
 ### Deliberate limitations (roadmap order)
 
-1. **aarch64 ELF TLS + IFUNC + veneers** — see above; static, -fpic,
-   PIE, and dynamic linking against DSOs work today.
+1. **aarch64 ELF general-dynamic TLS + IFUNC + veneers** — see above;
+   static, -fpic, PIE, dynamic linking against DSOs, and local-exec /
+   initial-exec TLS work today.
 2. **riscv64** backend behind the same `Arch` abstraction.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully

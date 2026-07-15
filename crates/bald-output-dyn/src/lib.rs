@@ -291,16 +291,17 @@ pub fn write_dynamic(
                 let at = layout.got_addr + goff;
                 match entry {
                     GotEntry::TpOff(t) => {
+                        let tpoff = layout.arch.r_tpoff64() as u64;
                         if let Some(idx) = dynsym_of(t) {
                             emit(&mut off, Rela {
                                 r_offset: at,
-                                r_info: ((idx as u64) << 32) | R_X86_64_TPOFF64 as u64,
+                                r_info: ((idx as u64) << 32) | tpoff,
                                 r_addend: 0,
                             });
                         } else if layout.shared {
                             emit(&mut off, Rela {
                                 r_offset: at,
-                                r_info: R_X86_64_TPOFF64 as u64,
+                                r_info: tpoff,
                                 r_addend: target_value(t).wrapping_sub(tls_base) as i64,
                             });
                         }

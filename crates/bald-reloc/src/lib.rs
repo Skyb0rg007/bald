@@ -190,7 +190,27 @@ fn scan_file_aarch64(
                 | R_AARCH64_MOVW_UABS_G0 | R_AARCH64_MOVW_UABS_G0_NC
                 | R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC
                 | R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC
-                | R_AARCH64_MOVW_UABS_G3 => {}
+                | R_AARCH64_MOVW_UABS_G3
+                // TLS local-exec: the TP-relative offset is patched directly
+                // into the instruction at link time; nothing more is needed.
+                | R_AARCH64_TLSLE_ADD_TPREL_HI12
+                | R_AARCH64_TLSLE_ADD_TPREL_LO12
+                | R_AARCH64_TLSLE_ADD_TPREL_LO12_NC => {}
+                // TLS initial-exec: a GOT slot holds the TP-relative offset.
+                // For a module-local thread-local it is a link-time constant;
+                // an imported one needs a TLS_TPREL64 dynamic relocation.
+                R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+                | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
+                    keys.push(GotEntry::TpOff(got_target(
+                        file_idx,
+                        obj,
+                        resolution,
+                        rela.sym(),
+                    )?));
+                    if let Some(gidx) = dso {
+                        imports.push((gidx, ImportKind::Tls));
+                    }
+                }
                 // A direct call to an imported function routes through its
                 // PLT entry; a call to a locally defined target stays direct.
                 R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
