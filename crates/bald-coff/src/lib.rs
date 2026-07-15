@@ -1,0 +1,319 @@
+//! Zero-copy COFF (Windows object) definitions and reader.
+//!
+//! Input `.obj` files are mmapped and the fixed-layout headers are cast
+//! directly onto the bytes as `Pod`. The two packed records COFF defines —
+//! the 18-byte symbol and the 10-byte relocation, neither naturally aligned —
+//! are read field-by-field instead of cast, so no `repr(packed)` references
+//! are ever formed.
+
+#![allow(dead_code)]
+
+use anyhow::{bail, Context, Result};
+use bytemuck::{Pod, Zeroable};
+
+// --- Machine types ---------------------------------------------------------
+pub const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+pub const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
+
+// --- Section characteristics (flags) --------------------------------------
+pub const IMAGE_SCN_CNT_CODE: u32 = 0x0000_0020;
+pub const IMAGE_SCN_CNT_INITIALIZED_DATA: u32 = 0x0000_0040;
+pub const IMAGE_SCN_CNT_UNINITIALIZED_DATA: u32 = 0x0000_0080;
+pub const IMAGE_SCN_LNK_COMDAT: u32 = 0x0000_1000;
+pub const IMAGE_SCN_LNK_REMOVE: u32 = 0x0000_0800;
+pub const IMAGE_SCN_LNK_INFO: u32 = 0x0000_0200;
+pub const IMAGE_SCN_ALIGN_MASK: u32 = 0x00F0_0000;
+pub const IMAGE_SCN_ALIGN_1BYTES: u32 = 0x0010_0000;
+pub const IMAGE_SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
+pub const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+pub const IMAGE_SCN_MEM_READ: u32 = 0x4000_0000;
+pub const IMAGE_SCN_MEM_WRITE: u32 = 0x8000_0000;
+
+/// Decode the ALIGN_*BYTES nibble in the section characteristics to a byte
+/// alignment. 0 means "unspecified"; COFF's default is 16 for code, but we
+/// treat a missing value as 1 and let the writer raise per-section minimums.
+pub fn align_of_characteristics(ch: u32) -> u64 {
+    let nibble = (ch & IMAGE_SCN_ALIGN_MASK) >> 20;
+    if nibble == 0 {
+        1
+    } else {
+        1u64 << (nibble - 1)
+    }
+}
+
+// --- Symbol storage classes -----------------------------------------------
+pub const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
+pub const IMAGE_SYM_CLASS_STATIC: u8 = 3;
+pub const IMAGE_SYM_CLASS_LABEL: u8 = 6;
+pub const IMAGE_SYM_CLASS_FUNCTION: u8 = 101;
+pub const IMAGE_SYM_CLASS_FILE: u8 = 103;
+pub const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
+
+// --- Special section numbers (stored as i16) ------------------------------
+pub const IMAGE_SYM_UNDEFINED: i16 = 0;
+pub const IMAGE_SYM_ABSOLUTE: i16 = -1;
+pub const IMAGE_SYM_DEBUG: i16 = -2;
+
+// --- COMDAT selection (in the aux section-definition record) ---------------
+pub const IMAGE_COMDAT_SELECT_NODUPLICATES: u8 = 1;
+pub const IMAGE_COMDAT_SELECT_ANY: u8 = 2;
+pub const IMAGE_COMDAT_SELECT_SAME_SIZE: u8 = 3;
+pub const IMAGE_COMDAT_SELECT_EXACT_MATCH: u8 = 4;
+pub const IMAGE_COMDAT_SELECT_ASSOCIATIVE: u8 = 5;
+pub const IMAGE_COMDAT_SELECT_LARGEST: u8 = 6;
+
+// --- x86-64 relocation types ----------------------------------------------
+pub const IMAGE_REL_AMD64_ABSOLUTE: u16 = 0x0000;
+pub const IMAGE_REL_AMD64_ADDR64: u16 = 0x0001; // 64-bit VA
+pub const IMAGE_REL_AMD64_ADDR32: u16 = 0x0002; // 32-bit VA
+pub const IMAGE_REL_AMD64_ADDR32NB: u16 = 0x0003; // 32-bit RVA (image-relative)
+pub const IMAGE_REL_AMD64_REL32: u16 = 0x0004; // PC-relative, disp from next insn
+pub const IMAGE_REL_AMD64_REL32_1: u16 = 0x0005; // PC-rel, -1
+pub const IMAGE_REL_AMD64_REL32_2: u16 = 0x0006;
+pub const IMAGE_REL_AMD64_REL32_3: u16 = 0x0007;
+pub const IMAGE_REL_AMD64_REL32_4: u16 = 0x0008;
+pub const IMAGE_REL_AMD64_REL32_5: u16 = 0x0009;
+pub const IMAGE_REL_AMD64_SECTION: u16 = 0x000A;
+pub const IMAGE_REL_AMD64_SECREL: u16 = 0x000B;
+
+/// COFF file header — 20 bytes, naturally sized (no interior padding).
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct FileHeader {
+    pub machine: u16,
+    pub number_of_sections: u16,
+    pub time_date_stamp: u32,
+    pub pointer_to_symbol_table: u32,
+    pub number_of_symbols: u32,
+    pub size_of_optional_header: u16,
+    pub characteristics: u16,
+}
+
+/// Section header — 40 bytes, naturally sized.
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct SectionHeader {
+    pub name: [u8; 8],
+    pub virtual_size: u32,
+    pub virtual_address: u32,
+    pub size_of_raw_data: u32,
+    pub pointer_to_raw_data: u32,
+    pub pointer_to_relocations: u32,
+    pub pointer_to_line_numbers: u32,
+    pub number_of_relocations: u16,
+    pub number_of_line_numbers: u16,
+    pub characteristics: u32,
+}
+
+pub const SYMBOL_SIZE: usize = 18;
+pub const RELOC_SIZE: usize = 10;
+
+/// One COFF relocation, decoded from its 10 packed bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct Reloc {
+    pub virtual_address: u32,
+    pub symbol_index: u32,
+    pub rtype: u16,
+}
+
+/// One COFF symbol-table entry, decoded from its 18 packed bytes. Aux records
+/// that follow are exposed as raw byte slices via `Symbol::aux`.
+#[derive(Clone, Copy, Debug)]
+pub struct Symbol {
+    /// Either an inline 8-byte name (`Inline`) or a string-table offset.
+    pub name_raw: [u8; 8],
+    pub value: u32,
+    pub section_number: i16,
+    pub sym_type: u16,
+    pub storage_class: u8,
+    pub aux_count: u8,
+}
+
+impl Symbol {
+    fn from_bytes(b: &[u8]) -> Symbol {
+        let g32 = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        Symbol {
+            name_raw: b[0..8].try_into().unwrap(),
+            value: g32(8),
+            section_number: i16::from_le_bytes([b[12], b[13]]),
+            sym_type: u16::from_le_bytes([b[14], b[15]]),
+            storage_class: b[16],
+            aux_count: b[17],
+        }
+    }
+
+    /// Is this an undefined (external, section 0) reference?
+    pub fn is_undefined(&self) -> bool {
+        self.section_number == IMAGE_SYM_UNDEFINED
+            && self.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+    }
+
+    /// Common-block size for an undefined external whose value is non-zero
+    /// (COFF encodes tentative definitions this way), else None.
+    pub fn common_size(&self) -> Option<u32> {
+        (self.section_number == IMAGE_SYM_UNDEFINED
+            && self.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+            && self.value != 0)
+            .then_some(self.value)
+    }
+}
+
+/// A parsed COFF object: borrowed views over the mmapped file.
+pub struct CoffObject<'a> {
+    pub name: String,
+    pub data: &'a [u8],
+    pub header: FileHeader,
+    pub sections: Vec<SectionHeader>,
+    pub symbols: Vec<Symbol>,
+    /// Aux records for symbol `i` live at `aux[i]` (empty when aux_count == 0).
+    pub aux: Vec<Vec<[u8; SYMBOL_SIZE]>>,
+    string_table_off: usize,
+}
+
+impl<'a> CoffObject<'a> {
+    pub fn parse(name: impl Into<String>, data: &'a [u8]) -> Result<CoffObject<'a>> {
+        let name = name.into();
+        if data.len() < std::mem::size_of::<FileHeader>() {
+            bail!("{name}: too small for a COFF header");
+        }
+        let header: FileHeader = *bytemuck::from_bytes(&data[..20]);
+        if !matches!(
+            header.machine,
+            IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
+        ) {
+            bail!("{name}: unsupported COFF machine {:#06x}", header.machine);
+        }
+        // Section headers follow the (optional-header-less for objects) file
+        // header immediately.
+        let sec_off = 20 + header.size_of_optional_header as usize;
+        let nsec = header.number_of_sections as usize;
+        let mut sections = Vec::with_capacity(nsec);
+        for i in 0..nsec {
+            let o = sec_off + i * 40;
+            let sh: SectionHeader = *bytemuck::from_bytes(
+                data.get(o..o + 40)
+                    .with_context(|| format!("{name}: truncated section header {i}"))?,
+            );
+            sections.push(sh);
+        }
+        // Symbol table + the string table immediately after it.
+        let symtab = header.pointer_to_symbol_table as usize;
+        let nsym = header.number_of_symbols as usize;
+        let string_table_off = symtab + nsym * SYMBOL_SIZE;
+        let mut symbols = Vec::with_capacity(nsym);
+        let mut aux: Vec<Vec<[u8; SYMBOL_SIZE]>> = Vec::with_capacity(nsym);
+        let mut i = 0;
+        while i < nsym {
+            let o = symtab + i * SYMBOL_SIZE;
+            let raw = data
+                .get(o..o + SYMBOL_SIZE)
+                .with_context(|| format!("{name}: truncated symbol {i}"))?;
+            let sym = Symbol::from_bytes(raw);
+            let naux = sym.aux_count as usize;
+            let mut auxes = Vec::with_capacity(naux);
+            for a in 0..naux {
+                let ao = symtab + (i + 1 + a) * SYMBOL_SIZE;
+                let ar: [u8; SYMBOL_SIZE] = data
+                    .get(ao..ao + SYMBOL_SIZE)
+                    .with_context(|| format!("{name}: truncated aux record for symbol {i}"))?
+                    .try_into()
+                    .unwrap();
+                auxes.push(ar);
+            }
+            symbols.push(sym);
+            aux.push(auxes);
+            // Aux slots are kept parallel to the primary symbol: push empty
+            // placeholders so indices line up with the raw symbol table.
+            for _ in 0..naux {
+                symbols.push(Symbol::from_bytes(&[0u8; SYMBOL_SIZE]));
+                aux.push(Vec::new());
+            }
+            i += 1 + naux;
+        }
+        Ok(CoffObject {
+            name,
+            data,
+            header,
+            sections,
+            symbols,
+            aux,
+            string_table_off,
+        })
+    }
+
+    /// Resolve a symbol's name: inline 8 bytes (NUL-padded) or, when the first
+    /// four bytes are zero, an offset into the string table. Inline names are
+    /// borrowed from the symbol itself, so the result is tied to `sym`.
+    pub fn symbol_name<'s>(&'s self, sym: &'s Symbol) -> &'s [u8] {
+        let raw = &sym.name_raw;
+        if raw[0] == 0 && raw[1] == 0 && raw[2] == 0 && raw[3] == 0 {
+            let off = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as usize;
+            self.string_at(self.string_table_off + off)
+        } else {
+            let end = raw.iter().position(|&c| c == 0).unwrap_or(8);
+            &raw[..end]
+        }
+    }
+
+    /// A section's name (same encoding: inline, or `/<decimal>` string offset).
+    pub fn section_name<'s>(&'s self, sh: &'s SectionHeader) -> &'s [u8] {
+        if sh.name[0] == b'/' {
+            // "/<decimal offset>" into the string table (long section names).
+            let s = &sh.name[1..];
+            let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+            if let Ok(txt) = std::str::from_utf8(&s[..end]) {
+                if let Ok(off) = txt.parse::<usize>() {
+                    return self.string_at(self.string_table_off + off);
+                }
+            }
+        }
+        let end = sh.name.iter().position(|&c| c == 0).unwrap_or(8);
+        &sh.name[..end]
+    }
+
+    fn string_at(&self, off: usize) -> &'a [u8] {
+        let s = &self.data[off.min(self.data.len())..];
+        let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+        &s[..end]
+    }
+
+    /// The raw bytes of a section's contents (empty for .bss / uninitialized).
+    pub fn section_data(&self, sh: &SectionHeader) -> &'a [u8] {
+        if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
+            || sh.pointer_to_raw_data == 0
+        {
+            return &[];
+        }
+        let o = sh.pointer_to_raw_data as usize;
+        let n = sh.size_of_raw_data as usize;
+        self.data.get(o..o + n).unwrap_or(&[])
+    }
+
+    /// Decode a section's relocation table.
+    pub fn relocs(&self, sh: &SectionHeader) -> Vec<Reloc> {
+        let mut v = Vec::with_capacity(sh.number_of_relocations as usize);
+        let base = sh.pointer_to_relocations as usize;
+        for i in 0..sh.number_of_relocations as usize {
+            let o = base + i * RELOC_SIZE;
+            let Some(b) = self.data.get(o..o + RELOC_SIZE) else {
+                break;
+            };
+            v.push(Reloc {
+                virtual_address: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                symbol_index: u32::from_le_bytes([b[4], b[5], b[6], b[7]]),
+                rtype: u16::from_le_bytes([b[8], b[9]]),
+            });
+        }
+        v
+    }
+}
+
+/// A quick magic check: COFF objects begin with a known machine word. (Import
+/// libraries and archives are detected separately, before this.)
+pub fn is_coff(data: &[u8]) -> bool {
+    data.len() >= 20
+        && matches!(
+            u16::from_le_bytes([data[0], data[1]]),
+            IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
+        )
+}

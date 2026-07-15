@@ -20,6 +20,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args",
+ "bald-coff",
  "bald-dynamic",
  "bald-eh-frame",
  "bald-elf",
@@ -34,6 +35,7 @@ dependencies = [
  "bald-macho-link",
  "bald-output",
  "bald-output-rel",
+ "bald-pe-write",
  "bald-reloc",
  "bald-resolve",
  "bald-sha256",
@@ -54,6 +56,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-version-script",
+]
+
+[[package]]
+name = "bald-coff"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -329,6 +340,16 @@ dependencies = [
  "bald-resolve",
  "bytemuck",
  "memmap2",
+]
+
+[[package]]
+name = "bald-pe-write"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]

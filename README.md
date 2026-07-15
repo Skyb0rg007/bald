@@ -18,6 +18,13 @@ for C++ exceptions, and an ad-hoc `LC_CODE_SIGNATURE` (required to run on
 arm64). Verified structurally with the LLVM binutils and differentially
 against `ld64.lld`.
 
+**Windows PE/COFF** support is in progress (x86-64). Phase 1 reads COFF
+objects and writes a loadable PE32+ executable: section merging into
+`.text`/`.rdata`/`.data`, symbol resolution, the AMD64 relocations
+(REL32/ADDR64/ADDR32NB), and `.reloc` base relocations for ASLR — verified
+structurally with `llvm-readobj` and differentially against `lld-link`.
+Imports/DLLs, COMDAT, SEH and exports are the next phases.
+
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap
 - GOTPCREL relaxation (psABI `mov`→`lea`, `call *`→direct) with real GOT

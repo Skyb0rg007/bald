@@ -1,0 +1,9 @@
+[package]
+name = "bald-coff"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+anyhow.workspace = true
+rustc-hash.workspace = true

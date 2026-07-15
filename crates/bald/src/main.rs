@@ -1,9 +1,11 @@
 use bald_input as input;
 use bald_layout as layout;
 use bald_args as args;
+use bald_coff as coff;
 use bald_macho as macho;
 use bald_macho_input as macho_input;
 use bald_macho_link as macho_layout;
+use bald_pe_write as pe;
 use bald_output as output;
 use bald_resolve as resolve;
 mod lto;
@@ -45,6 +47,11 @@ fn link(args: &args::Args) -> Result<()> {
     // peeking the magic of the first concrete input file.
     if first_input_is_macho(args) {
         return link_macho(args);
+    }
+    // Route COFF inputs to the Windows PE backend (Phase 1: freestanding
+    // objects → PE32+ executable).
+    if first_input_is_coff(args) {
+        return link_pe(args);
     }
 
     let mut timer = Timer::new(args.stats);
@@ -254,6 +261,47 @@ fn first_input_is_macho(args: &args::Args) -> bool {
         }
     }
     false
+}
+
+fn first_input_is_coff(args: &args::Args) -> bool {
+    for input in &args.inputs {
+        if let args::InputKind::File(path) = &input.kind {
+            if let Ok(mut f) = std::fs::File::open(path) {
+                use std::io::Read;
+                let mut magic = [0u8; 20];
+                if f.read_exact(&mut magic).is_ok() {
+                    return coff::is_coff(&magic);
+                }
+            }
+            return false;
+        }
+    }
+    false
+}
+
+/// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
+/// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
+/// driver's default `_start` is remapped to the usual PE CRT entry.
+fn link_pe(args: &args::Args) -> Result<()> {
+    let paths: Vec<std::path::PathBuf> = args
+        .inputs
+        .iter()
+        .filter_map(|i| match &i.kind {
+            args::InputKind::File(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect();
+    let datas: Vec<Vec<u8>> = paths.iter().map(std::fs::read).collect::<std::io::Result<_>>()?;
+    let objects: Vec<coff::CoffObject> = paths
+        .iter()
+        .zip(&datas)
+        .map(|(p, d)| coff::CoffObject::parse(p.display().to_string(), d))
+        .collect::<Result<_>>()?;
+    let entry = if args.entry == "_start" { "mainCRTStartup".to_string() } else { args.entry.clone() };
+    let opts = pe::PeOptions { entry, ..Default::default() };
+    let bytes = pe::link(&objects, &opts)?;
+    std::fs::write(&args.output, &bytes)?;
+    Ok(())
 }
 
 fn link_macho(args: &args::Args) -> Result<()> {

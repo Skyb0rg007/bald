@@ -686,7 +686,7 @@ pub fn scan_file(
                     // A shared library resolves calls through a PLT and data
                     // pointers through a symbolic relocation; an executable
                     // uses a canonical PLT / COPY for both.
-                    (R_X86_64_PLT32 | R_X86_64_PLTOFF64) if shared => {
+                    R_X86_64_PLT32 | R_X86_64_PLTOFF64 if shared => {
                         imports.push((gidx, ImportKind::PltCall))
                     }
                     R_X86_64_64 if shared => imports.push((gidx, ImportKind::AbsRef)),

@@ -8,6 +8,8 @@ bald-elf = { path = "../bald-elf" }
 bald-sha256 = { path = "../bald-sha256" }
 bald-version-script = { path = "../bald-version-script" }
 bald-macho = { path = "../bald-macho" }
+bald-coff = { path = "../bald-coff" }
+bald-pe-write = { path = "../bald-pe-write" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-args = { path = "../bald-args" }
 bald-input = { path = "../bald-input" }
