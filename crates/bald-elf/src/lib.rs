@@ -367,6 +367,11 @@ pub const R_X86_64_PC64: u32 = 24;
 pub const R_X86_64_RELATIVE: u32 = 8;
 pub const R_X86_64_IRELATIVE: u32 = 37;
 pub const R_X86_64_GOTPC32: u32 = 26;
+// Large code model (-mcmodel=large): 64-bit GOT-relative forms.
+pub const R_X86_64_GOTOFF64: u32 = 25; // S + A - GOT
+pub const R_X86_64_GOT64: u32 = 27; // G + A (64-bit GOT slot offset)
+pub const R_X86_64_GOTPC64: u32 = 29; // GOT + A - P
+pub const R_X86_64_PLTOFF64: u32 = 31; // L + A - GOT
 pub const R_X86_64_GOTPCRELX: u32 = 41;
 pub const R_X86_64_REX_GOTPCRELX: u32 = 42;
 
@@ -612,6 +617,10 @@ pub fn rtype_name(rtype: u32) -> String {
         R_X86_64_PC8 => "R_X86_64_PC8".into(),
         R_X86_64_PC64 => "R_X86_64_PC64".into(),
         R_X86_64_GOTPC32 => "R_X86_64_GOTPC32".into(),
+        R_X86_64_GOTOFF64 => "R_X86_64_GOTOFF64".into(),
+        R_X86_64_GOT64 => "R_X86_64_GOT64".into(),
+        R_X86_64_GOTPC64 => "R_X86_64_GOTPC64".into(),
+        R_X86_64_PLTOFF64 => "R_X86_64_PLTOFF64".into(),
         R_X86_64_GOTPCRELX => "R_X86_64_GOTPCRELX".into(),
         R_X86_64_REX_GOTPCRELX => "R_X86_64_REX_GOTPCRELX".into(),
         R_X86_64_DTPOFF64 => "R_X86_64_DTPOFF64".into(),

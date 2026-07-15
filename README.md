@@ -21,7 +21,8 @@ against `ld64.lld`.
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap
 - GOTPCREL relaxation (psABI `mov`→`lea`, `call *`→direct) with real GOT
-  fallback
+  fallback; large code model (`-mcmodel=large`) via the 64-bit GOT-relative
+  relocations (GOTPC64/GOTOFF64/GOT64/PLTOFF64)
 - Archives (GNU + thin) with lazy extraction via a reachability fixpoint —
   circular archive deps link without `--start-group`
 - `-L`/`-l` library search

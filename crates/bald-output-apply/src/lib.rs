@@ -234,6 +234,31 @@ pub fn apply_relocations(
                 check_i32(v).map_err(|_| err_ctx("out of range for R_X86_64_GOTPC32"))?;
                 write32(dst, off, v as u32);
             }
+            // Large code model (-mcmodel=large): 64-bit GOT-relative forms, no
+            // range check (that is the whole point of the large model).
+            R_X86_64_GOTPC64 => write64(dst, off, (layout.got_addr as i64 + a - p) as u64),
+            R_X86_64_GOTOFF64 => write64(dst, off, (s + a - layout.got_addr as i64) as u64),
+            R_X86_64_GOT64 => {
+                let t = got_target(job.file, obj, resolution, rela.sym())?;
+                let slot = layout.got.offset_of(GotEntry::Addr(t));
+                write64(dst, off, (slot as i64 + a) as u64);
+            }
+            R_X86_64_PLTOFF64 => {
+                // L + A - GOT. L is the PLT entry; a preemptible export in a
+                // shared library routes through its PLT, otherwise the symbol's
+                // own address (imports already carry their canonical PLT value).
+                let mut sv = s;
+                if let Some(d) = &layout.dynamic
+                    && d.shared
+                    && sym_idx >= obj.first_global
+                {
+                    let gidx = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
+                    if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
+                        sv = d.plt_addr(&layout.outsecs, gidx) as i64;
+                    }
+                }
+                write64(dst, off, (sv + a - layout.got_addr as i64) as u64);
+            }
             R_X86_64_TPOFF32 => {
                 let v = s + a - tp;
                 check_i32(v).map_err(|_| err_ctx("TP offset out of range"))?;

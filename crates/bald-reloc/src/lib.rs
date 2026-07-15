@@ -621,9 +621,14 @@ pub fn scan_file(
                 interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
             {
                 match rela.rtype() {
-                    R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX => {
+                    R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX
+                    | R_X86_64_GOT64 => {
                         imports.push((gidx, ImportKind::Got));
                     }
+                    // GOTOFF64 is inherently module-local (an offset from the
+                    // GOT base to the symbol in this module), so it binds
+                    // directly to the local definition — no interposition.
+                    R_X86_64_GOTOFF64 => {}
                     // Imported thread-locals: initial-exec. GOTTPOFF is
                     // already IE; TLSGD (general-dynamic) and TLSDESC relax
                     // to IE since a startup DSO's TLS block gets a static TP
@@ -655,7 +660,9 @@ pub fn scan_file(
                     // A shared library resolves calls through a PLT and data
                     // pointers through a symbolic relocation; an executable
                     // uses a canonical PLT / COPY for both.
-                    R_X86_64_PLT32 if shared => imports.push((gidx, ImportKind::PltCall)),
+                    (R_X86_64_PLT32 | R_X86_64_PLTOFF64) if shared => {
+                        imports.push((gidx, ImportKind::PltCall))
+                    }
                     R_X86_64_64 if shared => imports.push((gidx, ImportKind::AbsRef)),
                     _ => imports.push((gidx, ImportKind::Direct)),
                 }
@@ -681,10 +688,20 @@ pub fn scan_file(
                 | R_X86_64_PC8
                 | R_X86_64_PC64
                 | R_X86_64_GOTPC32
+                // Large code model: GOTPC64 computes the GOT base, GOTOFF64 a
+                // GOT-relative symbol offset, PLTOFF64 a GOT-relative PLT entry
+                // offset — none need a GOT slot of their own.
+                | R_X86_64_GOTPC64
+                | R_X86_64_GOTOFF64
+                | R_X86_64_PLTOFF64
                 | R_X86_64_TPOFF32
                 | R_X86_64_TPOFF64
                 | R_X86_64_DTPOFF32
                 | R_X86_64_DTPOFF64 => {}
+                // Large-model 64-bit GOT slot reference: needs a GOT entry.
+                R_X86_64_GOT64 => {
+                    keys.push(GotEntry::Addr(got_target(file_idx, obj, resolution, rela.sym())?));
+                }
                 rt @ (R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX) => {
                     // Keep the GOT slot unless the target is relaxable: imports
                     // (loader-filled), preemptible exports, and undefined-weak
