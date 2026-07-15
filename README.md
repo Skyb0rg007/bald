@@ -75,6 +75,14 @@ shared objects, relaxed to LE/IE in executables), IFUNC (.iplt stubs +
 IRELATIVE), and range-extension veneers for calls beyond ±128 MB (thunk
 islands distributed through .text, so `.text` of any size links).
 
+**riscv64 ELF** links static executables (both the medlow and medany code
+models): the RV64GC static relocation set — HI20/LO12 and PCREL_HI20/LO12
+addressing (with the auipc-label indirection), CALL_PLT auipc+jalr pairs,
+BRANCH/JAL and their compressed forms, ADD/SUB/SET data relocations, and
+local-exec TLS. Linker relaxation is not yet performed (correct, just
+occasionally larger). GOT/PLT dynamic linking, PIE, dynamic TLS, and
+IFUNC are the remaining phases.
+
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
 support is the next major target).

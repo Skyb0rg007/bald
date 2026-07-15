@@ -103,9 +103,17 @@ fn link(args: &args::Args) -> Result<()> {
             arch
         );
     }
+    // Processor-specific header flags (riscv64 float-ABI + RVC) come from the
+    // objects; take the first matching one. x86-64/aarch64 use 0.
+    let e_flags = files
+        .iter()
+        .find(|f| f.e_machine == arch.e_machine())
+        .map(|f| f.e_flags)
+        .unwrap_or(0);
     let rpath_joined = (!args.rpath.is_empty()).then(|| args.rpath.join(":"));
     let opts = layout::Options {
         arch,
+        e_flags,
         entry: &args.entry,
         interp: &args.dynamic_linker,
         pie: args.pie,

@@ -14,6 +14,7 @@ use bald_reloc::{
     LdForm,
 };
 mod aarch64;
+mod riscv64;
 use bald_resolve::Resolution;
 
 pub struct Job {
@@ -33,6 +34,11 @@ pub fn apply_relocations(
     resolution: &Resolution,
     layout: &Layout,
 ) -> Result<()> {
+    // riscv64 processes a section as a unit (its PC-relative low parts must
+    // look up the paired high part), so it takes an entirely separate path.
+    if layout.arch == Arch::Riscv64 {
+        return riscv64::apply_section(job, dst, obj, resolution, layout);
+    }
     let shndx = job.shndx as usize;
     let relas = obj.relas_for(shndx)?;
     let values = &layout.values[job.file as usize];

@@ -303,7 +303,7 @@ pub fn write(
         e_entry: layout.entry_addr,
         e_phoff: EHDR_SIZE,
         e_shoff: shoff,
-        e_flags: 0,
+        e_flags: layout.e_flags,
         e_ehsize: EHDR_SIZE as u16,
         e_phentsize: PHDR_SIZE as u16,
         e_phnum: layout.phnum as u16,

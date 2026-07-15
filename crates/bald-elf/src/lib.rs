@@ -17,12 +17,14 @@ pub const ET_EXEC: u16 = 2;
 
 pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
+pub const EM_RISCV: u16 = 243;
 
 /// Target architecture of the link, inferred from the input objects.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Arch {
     X86_64,
     Aarch64,
+    Riscv64,
 }
 
 impl Arch {
@@ -30,6 +32,7 @@ impl Arch {
         match m {
             EM_X86_64 => Some(Arch::X86_64),
             EM_AARCH64 => Some(Arch::Aarch64),
+            EM_RISCV => Some(Arch::Riscv64),
             _ => None,
         }
     }
@@ -37,13 +40,15 @@ impl Arch {
         match self {
             Arch::X86_64 => EM_X86_64,
             Arch::Aarch64 => EM_AARCH64,
+            Arch::Riscv64 => EM_RISCV,
         }
     }
     /// Default maximum page size (segment alignment). aarch64 images use
-    /// 64 KiB so they load on kernels with any of the 4/16/64 KiB page sizes.
+    /// 64 KiB so they load on kernels with any of the 4/16/64 KiB page sizes;
+    /// riscv64 uses 4 KiB like x86-64.
     pub fn default_max_page_size(self) -> u64 {
         match self {
-            Arch::X86_64 => 0x1000,
+            Arch::X86_64 | Arch::Riscv64 => 0x1000,
             Arch::Aarch64 => 0x1_0000,
         }
     }
@@ -54,36 +59,44 @@ impl Arch {
         match self {
             Arch::X86_64 => R_X86_64_RELATIVE,
             Arch::Aarch64 => R_AARCH64_RELATIVE,
+            Arch::Riscv64 => R_RISCV_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_GLOB_DAT,
             Arch::Aarch64 => R_AARCH64_GLOB_DAT,
+            // riscv64 has no GLOB_DAT: a GOT entry for an imported symbol is
+            // filled by a symbolic R_RISCV_64 dynamic relocation.
+            Arch::Riscv64 => R_RISCV_64,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_JUMP_SLOT,
             Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
+            Arch::Riscv64 => R_RISCV_JUMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_64,
             Arch::Aarch64 => R_AARCH64_ABS64,
+            Arch::Riscv64 => R_RISCV_64,
         }
     }
     pub fn r_copy(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_COPY,
             Arch::Aarch64 => R_AARCH64_COPY,
+            Arch::Riscv64 => R_RISCV_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_IRELATIVE,
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
+            Arch::Riscv64 => R_RISCV_IRELATIVE,
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -92,22 +105,25 @@ impl Arch {
         match self {
             Arch::X86_64 => R_X86_64_TPOFF64,
             Arch::Aarch64 => R_AARCH64_TLS_TPREL64,
+            Arch::Riscv64 => R_RISCV_TLS_TPREL64,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
-    /// installs a resolver returning the TP-relative offset).
+    /// installs a resolver returning the TP-relative offset). riscv64 has no
+    /// TLSDESC in the base ABI; this is unused there.
     pub fn r_tlsdesc(self) -> u32 {
         match self {
             Arch::X86_64 => R_X86_64_TLSDESC,
             Arch::Aarch64 => R_AARCH64_TLSDESC,
+            Arch::Riscv64 => R_RISCV_TLSDESC,
         }
     }
-    /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes
-    /// on both. x86-64's PLT0 is 16 bytes; aarch64's is 32.
+    /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes on
+    /// all three. x86-64's PLT0 is 16 bytes; aarch64's and riscv64's are 32.
     pub fn plt0_size(self) -> u64 {
         match self {
             Arch::X86_64 => 16,
-            Arch::Aarch64 => 32,
+            Arch::Aarch64 | Arch::Riscv64 => 32,
         }
     }
 }
@@ -382,6 +398,54 @@ pub const R_AARCH64_RELATIVE: u32 = 1027;
 pub const R_AARCH64_TLS_TPREL64: u32 = 1030;
 pub const R_AARCH64_TLSDESC: u32 = 1031;
 pub const R_AARCH64_IRELATIVE: u32 = 1032;
+
+// riscv64 relocations (github.com/riscv-non-isa/riscv-elf-psabi-doc).
+pub const R_RISCV_NONE: u32 = 0;
+pub const R_RISCV_32: u32 = 1;
+pub const R_RISCV_64: u32 = 2;
+pub const R_RISCV_RELATIVE: u32 = 3;
+pub const R_RISCV_COPY: u32 = 4;
+pub const R_RISCV_JUMP_SLOT: u32 = 5;
+pub const R_RISCV_TLS_DTPMOD64: u32 = 7;
+pub const R_RISCV_TLS_DTPREL64: u32 = 9;
+pub const R_RISCV_TLS_TPREL64: u32 = 11;
+pub const R_RISCV_TLSDESC: u32 = 12;
+pub const R_RISCV_BRANCH: u32 = 16;
+pub const R_RISCV_JAL: u32 = 17;
+pub const R_RISCV_CALL: u32 = 18;
+pub const R_RISCV_CALL_PLT: u32 = 19;
+pub const R_RISCV_GOT_HI20: u32 = 20;
+pub const R_RISCV_TLS_GOT_HI20: u32 = 21;
+pub const R_RISCV_TLS_GD_HI20: u32 = 22;
+pub const R_RISCV_PCREL_HI20: u32 = 23;
+pub const R_RISCV_PCREL_LO12_I: u32 = 24;
+pub const R_RISCV_PCREL_LO12_S: u32 = 25;
+pub const R_RISCV_HI20: u32 = 26;
+pub const R_RISCV_LO12_I: u32 = 27;
+pub const R_RISCV_LO12_S: u32 = 28;
+pub const R_RISCV_TPREL_HI20: u32 = 29;
+pub const R_RISCV_TPREL_LO12_I: u32 = 30;
+pub const R_RISCV_TPREL_LO12_S: u32 = 31;
+pub const R_RISCV_TPREL_ADD: u32 = 32;
+pub const R_RISCV_ADD8: u32 = 33;
+pub const R_RISCV_ADD16: u32 = 34;
+pub const R_RISCV_ADD32: u32 = 35;
+pub const R_RISCV_ADD64: u32 = 36;
+pub const R_RISCV_SUB8: u32 = 37;
+pub const R_RISCV_SUB16: u32 = 38;
+pub const R_RISCV_SUB32: u32 = 39;
+pub const R_RISCV_SUB64: u32 = 40;
+pub const R_RISCV_ALIGN: u32 = 43;
+pub const R_RISCV_RVC_BRANCH: u32 = 44;
+pub const R_RISCV_RVC_JUMP: u32 = 45;
+pub const R_RISCV_RELAX: u32 = 51;
+pub const R_RISCV_SUB6: u32 = 52;
+pub const R_RISCV_SET6: u32 = 53;
+pub const R_RISCV_SET8: u32 = 54;
+pub const R_RISCV_SET16: u32 = 55;
+pub const R_RISCV_SET32: u32 = 56;
+pub const R_RISCV_32_PCREL: u32 = 57;
+pub const R_RISCV_IRELATIVE: u32 = 58;
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]

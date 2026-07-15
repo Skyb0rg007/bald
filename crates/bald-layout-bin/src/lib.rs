@@ -133,6 +133,10 @@ pub fn bin_sections(
     let mut placements: Vec<Vec<Placement>> = Vec::with_capacity(files.len());
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     let mut property_inputs: Vec<(u32, u32)> = Vec::new();
+    // .riscv.attributes is a structured blob, not raw bytes: concatenating
+    // several would be invalid. Keep the first and drop the rest (objects in
+    // one link share an ISA); a full attribute merge is future work.
+    let mut riscv_attrs_kept = false;
     for (file_idx, obj) in files.iter().enumerate() {
         let mut file_placements = Vec::with_capacity(obj.sections.len());
         let comdat_mask = discarded[file_idx].as_deref();
@@ -199,6 +203,14 @@ pub fn bin_sections(
                     offset: 0,
                 });
                 continue;
+            }
+            if in_name == b".riscv.attributes" {
+                if riscv_attrs_kept {
+                    file_placements.push(Placement { out_sec: DROPPED, offset: 0 });
+                    continue;
+                }
+                riscv_attrs_kept = true;
+                // Fall through: place this first copy verbatim.
             }
             if !relocatable
                 && (in_name == b".eh_frame"

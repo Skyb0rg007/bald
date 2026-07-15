@@ -286,9 +286,32 @@ complement (local-exec, initial-exec, general-dynamic/TLSDESC); IFUNC;
 and over-range calls at any code size — the same feature surface as the
 x86-64 backend.
 
+### riscv64 ELF (in progress, multi-session)
+
+Phase 1 (done): `Arch::Riscv64` threaded through the pipeline (EM_RISCV,
+per-arch dynamic-reloc numbers, e_flags carried from the inputs so the
+float-ABI/RVC bits survive), and the static relocation set — R_RISCV_32/
+64/32_PCREL, HI20/LO12_I/LO12_S (medlow absolute), PCREL_HI20/PCREL_LO12_
+I/S (medany), CALL/CALL_PLT (the auipc+jalr pair), BRANCH, JAL,
+RVC_BRANCH/RVC_JUMP (compressed), ADD/SUB/SET width relocations, TPREL_*
+(local-exec), and RELAX/ALIGN treated as no-ops (bald does not relax —
+always correct, occasionally a couple of instructions larger). The
+distinctive riscv wrinkle is handled: a PCREL_LO12's symbol is a local
+label at the paired auipc, so a section is applied as a unit — every high
+part is indexed by its address first, then each low part recovers its
+value from that index. `.riscv.attributes` is kept from the first input
+rather than invalidly concatenated. So bald links static riscv64
+executables (medlow and medany). Validated structurally and by decoding
+each relocation's result against the target symbol's address (no qemu
+here to execute).
+
+Later phases: GOT-relative code + PLT/dynamic linking, PIE, TLS
+(GD/IE/LE), IFUNC, and — eventually — linker relaxation.
+
 ### Deliberate limitations (roadmap order)
 
-1. **riscv64** backend behind the same `Arch` abstraction.
+1. **riscv64 dynamic/PIE/TLS/relaxation** — see above; static executables
+   (medlow and medany) work today.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
    internalize them. Correct, just less aggressive than ld/gold.

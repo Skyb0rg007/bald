@@ -301,6 +301,8 @@ pub struct TlsInfo {
 pub struct Layout {
     /// Target architecture (drives relocation application and e_machine).
     pub arch: Arch,
+    /// Processor-specific ELF header flags to emit (riscv64 float-ABI/RVC).
+    pub e_flags: u32,
     pub outsecs: Vec<OutputSection>,
     /// Output sections in address order (indices into `outsecs`).
     pub order: Vec<u32>,
@@ -407,6 +409,8 @@ pub fn align_up(v: u64, align: u64) -> u64 {
 pub struct Options<'a> {
     /// Target architecture, inferred from the input objects.
     pub arch: Arch,
+    /// Processor-specific ELF header flags, taken from the input objects.
+    pub e_flags: u32,
     pub entry: &'a str,
     pub interp: &'a str,
     pub pie: bool,

@@ -290,6 +290,47 @@ fn scan_file_aarch64(
     Ok((keys, itargets, imports))
 }
 
+/// riscv64 phase-1 scan: a static link needs no GOT/PLT/imports, so this only
+/// validates that every relocation is in the implemented set. Dynamic/GOT/TLS
+/// forms are rejected with a clear "not yet" message.
+fn scan_file_riscv64(
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    placements: &[Placement],
+) -> Result<ScanResult> {
+    let _ = (file_idx, resolution);
+    for (shndx, placement) in placements.iter().enumerate() {
+        if placement.out_sec == DROPPED
+            || placement.out_sec == MERGE_SEC
+            || placement.out_sec == EH_FRAME_SEC
+        {
+            continue;
+        }
+        for rela in obj.relas_for(shndx)? {
+            match rela.rtype() {
+                R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
+                | R_RISCV_32 | R_RISCV_64 | R_RISCV_32_PCREL
+                | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S
+                | R_RISCV_PCREL_HI20 | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S
+                | R_RISCV_CALL | R_RISCV_CALL_PLT | R_RISCV_BRANCH | R_RISCV_JAL
+                | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP
+                | R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64
+                | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64
+                | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32
+                | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {}
+                other => bail!(
+                    "{}: riscv64 relocation type {} is not yet supported \
+                     (GOT/PLT/TLS-dynamic forms arrive in a later phase)",
+                    obj.name,
+                    other
+                ),
+            }
+        }
+    }
+    Ok((Vec::new(), Vec::new(), Vec::new()))
+}
+
 /// Per-file relocation scan: validate relocation types, validate TLS
 /// sequences we will relax, and collect GOT and IPLT needs.
 /// Does this global's resolved value slide with the image base? Decides
@@ -433,6 +474,9 @@ pub fn scan_file(
         return scan_file_aarch64(
             file_idx, obj, files, resolution, placements, outsecs, preemptible, shared,
         );
+    }
+    if arch == Arch::Riscv64 {
+        return scan_file_riscv64(file_idx, obj, resolution, placements);
     }
     let mut keys = Vec::new();
     let mut itargets = Vec::new();

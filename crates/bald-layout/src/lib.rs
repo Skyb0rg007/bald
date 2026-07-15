@@ -393,12 +393,14 @@ fn assign_addresses(
     // puts TP at the end of the TLS block, so variables sit below it at
     // negative offsets: TP = align_up(block_end, align). aarch64 (variant 1)
     // puts TP before the block with a fixed two-word (16-byte) TCB reserved
-    // in between, so variables sit above it: TP = block_start -
-    // align_up(16, align). Either way TPREL(x) = x - tp_addr.
+    // in between: TP = block_start - align_up(16, align). riscv64 points TP
+    // directly at the start of the TLS block (its TCB sits at negative
+    // offsets): TP = block_start. Either way TPREL(x) = x - tp_addr.
     let tp_addr = tls
         .map(|t| match arch {
             Arch::Aarch64 => t.vaddr - align_up(TCB_SIZE_AARCH64, t.align),
             Arch::X86_64 => align_up(t.vaddr + t.memsz, t.align),
+            Arch::Riscv64 => t.vaddr,
         })
         .unwrap_or(0);
 
@@ -583,6 +585,7 @@ fn assign_addresses(
 
     Ok(Layout {
         arch,
+        e_flags: opts.e_flags,
         outsecs,
         order,
         placements,

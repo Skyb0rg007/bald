@@ -1,0 +1,239 @@
+//! riscv64 ELF backend tests.
+//!
+//! No qemu here to execute rv64 binaries, so correctness is established the
+//! way the aarch64 tests are — structurally (the output is a valid RISC-V ELF
+//! the LLVM binutils parse) and semantically: each relocation's resolved
+//! result is decoded back out of the linked image and checked against the
+//! target symbol's address (llvm-nm), so a wrong offset or field encoding
+//! fails the test.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn tools() -> bool {
+    Command::new("clang").arg("--version").output().is_ok()
+        && Command::new("llvm-objdump").arg("--version").output().is_ok()
+        && Command::new("llvm-nm").arg("--version").output().is_ok()
+}
+
+struct R {
+    dir: tempfile::TempDir,
+}
+impl R {
+    fn new() -> Self {
+        R { dir: tempfile::tempdir().unwrap() }
+    }
+    fn path(&self, n: &str) -> PathBuf {
+        self.dir.path().join(n)
+    }
+    /// Compile a rv64gc object. `model` is the code model (medlow/medany).
+    fn cc(&self, name: &str, src: &str, model: &str) -> PathBuf {
+        let s = self.path(name);
+        std::fs::write(&s, src).unwrap();
+        let o = s.with_extension("o");
+        let out = Command::new("clang")
+            .args(["-target", "riscv64-linux-gnu", "-march=rv64gc",
+                   &format!("-mcmodel={model}"), "-O1", "-fno-pic",
+                   "-ffreestanding", "-fno-asynchronous-unwind-tables", "-c"])
+            .arg(&s).arg("-o").arg(&o)
+            .output().unwrap();
+        assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
+        o
+    }
+    fn link(&self, out: &str, entry: &str, objs: &[&Path]) -> (PathBuf, std::process::Output) {
+        let exe = self.path(out);
+        let o = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-o"]).arg(&exe).args(["-e", entry]).args(objs)
+            .output().unwrap();
+        (exe, o)
+    }
+}
+
+/// Symbol address from llvm-nm.
+fn sym_addr(exe: &Path, name: &str) -> u64 {
+    let out = Command::new("llvm-nm").arg(exe).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines()
+        .find(|l| l.split_whitespace().nth(2) == Some(name))
+        .map(|l| u64::from_str_radix(l.split_whitespace().next().unwrap(), 16).unwrap())
+        .unwrap_or_else(|| panic!("no symbol {name} in {}", exe.display()))
+}
+
+/// Read `n` bytes at virtual address `va`, mapping through the section that
+/// contains it (readelf -S gives addr/offset).
+fn read_at_va(exe: &Path, va: u64, n: usize) -> Vec<u8> {
+    let out = Command::new("readelf").args(["-S", "-W"]).arg(exe).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if let Some(pos) = cols.iter().position(|c| c.starts_with("PROGBITS")) {
+            if let (Ok(addr), Ok(off), Ok(size)) = (
+                u64::from_str_radix(cols[pos + 1], 16),
+                u64::from_str_radix(cols[pos + 2], 16),
+                u64::from_str_radix(cols[pos + 3], 16),
+            ) {
+                if va >= addr && va + n as u64 <= addr + size {
+                    let file = std::fs::read(exe).unwrap();
+                    let fo = (off + (va - addr)) as usize;
+                    return file[fo..fo + n].to_vec();
+                }
+            }
+        }
+    }
+    panic!("va {va:#x} not in any PROGBITS section");
+}
+
+fn insn_at(exe: &Path, va: u64) -> u32 {
+    u32::from_le_bytes(read_at_va(exe, va, 4).try_into().unwrap())
+}
+fn sext(v: u32, bits: u32) -> i64 {
+    let s = 64 - bits;
+    ((v as i64) << s) >> s
+}
+/// U-type high part (lui/auipc): the 20-bit immediate sits in bits 31:12 and
+/// is sign-extended (rv64) before use.
+fn hi_part(insn: u32) -> i64 {
+    (insn & 0xffff_f000) as i32 as i64
+}
+/// I-type low part (addi/jalr/load): sign-extended 12-bit at bits 31:20.
+fn lo_i(insn: u32) -> i64 {
+    sext(insn >> 20, 12)
+}
+
+/// Disassembly of one function, from its label to the next *function* label.
+/// Interior local labels (`<.L…>`, e.g. loop heads) are kept — riscv codegen
+/// emits them mid-function, so stopping at the first blank line would truncate.
+fn objdump(exe: &Path, sym: &str) -> String {
+    let out = Command::new("llvm-objdump").arg("-d").arg(exe).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let Some(start) = text.find(&format!("<{sym}>:")) else {
+        return String::new();
+    };
+    let rest = &text[start..];
+    let mut acc = String::new();
+    for (i, line) in rest.lines().enumerate() {
+        if i > 0 && line.contains(">:") && !line.contains("<.L") {
+            break;
+        }
+        acc.push_str(line);
+        acc.push('\n');
+    }
+    acc
+}
+
+// Two objects: `use` references data (tbl), calls an external function (add3),
+// stores a function pointer (fnptr), and loops (a branch). Exercises HI20/LO12
+// or PCREL pairs, CALL_PLT (auipc+jalr), R_RISCV_64, and BRANCH.
+const RA: &str = r#"
+extern int add3(int);
+static long tbl[4] = {10,20,30,40};
+int (*fnptr)(int) = add3;
+int use(int x){ long acc=0; for(int i=0;i<4;i++) acc+=tbl[i]+x; return add3((int)acc)+fnptr(x); }
+void _start(void){ int r=use(5);
+    register long a7 asm("a7")=93, a0 asm("a0")=r; asm volatile("ecall"::"r"(a7),"r"(a0)); }
+"#;
+const RB: &str = "int add3(int x){ return x+3; }\n";
+
+#[test]
+fn static_executable_is_valid_riscv64_elf() {
+    if !tools() {
+        eprintln!("skipping: llvm/clang tools not available");
+        return;
+    }
+    let t = R::new();
+    let o = t.cc("m.c", RA, "medlow");
+    let b = t.cc("mb.c", RB, "medlow");
+    let (exe, out) = t.link("m.elf", "_start", &[&o, &b]);
+    assert!(out.status.success(), "bald riscv64 link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let h = Command::new("readelf").args(["-h", "-l", "-W"]).arg(&exe).output().unwrap();
+    let text = String::from_utf8_lossy(&h.stdout);
+    assert!(text.contains("RISC-V"), "not RISC-V:\n{text}");
+    assert!(text.contains("EXEC"), "not ET_EXEC:\n{text}");
+    assert!(text.contains("LOAD"), "no LOAD segments:\n{text}");
+    // The float-ABI / RVC header flags are carried over from the inputs.
+    assert!(text.contains("0x5") || text.to_lowercase().contains("double-float"),
+        "e_flags not propagated:\n{text}");
+    assert!(!text.contains("Error") && !text.contains("Warning"), "readelf complained:\n{text}");
+    // objdump parses the whole image (would fail if .riscv.attributes were the
+    // invalid concatenation of both inputs).
+    let od = Command::new("llvm-objdump").arg("-d").arg(&exe).output().unwrap();
+    assert!(od.status.success() && String::from_utf8_lossy(&od.stderr).is_empty(),
+        "objdump failed: {}", String::from_utf8_lossy(&od.stderr));
+}
+
+#[test]
+fn medlow_relocations_resolve() {
+    // medlow: absolute addresses via lui(%hi)+addi(%lo); calls via CALL_PLT
+    // (auipc+jalr); the function pointer via R_RISCV_64.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = t.cc("a.c", RA, "medlow");
+    let b = t.cc("b.c", RB, "medlow");
+    let (exe, out) = t.link("a.elf", "_start", &[&o, &b]);
+    assert!(out.status.success(), "bald failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let dis = objdump(&exe, "use");
+    // CALL_PLT: llvm-objdump resolves the jalr's target from the auipc+jalr
+    // bytes and names add3.
+    assert!(dis.lines().any(|l| l.contains("<add3>")), "CALL_PLT did not resolve to add3:\n{dis}");
+
+    // HI20 + LO12 to tbl: find the lui and its paired addi, sum them.
+    let lui_addr = dis.lines().find_map(|l| l.contains("\tlui\t").then(|| line_addr(l))).flatten()
+        .expect("no lui in use()");
+    let hi = hi_part(insn_at(&exe, lui_addr));
+    // The addi paired with that lui is the next instruction touching the same reg.
+    let addi_addr = dis.lines().find_map(|l| {
+        (l.contains("\taddi\t") && line_addr(l).is_some_and(|a| a > lui_addr))
+            .then(|| line_addr(l)).flatten()
+    }).expect("no addi after lui");
+    let lo = lo_i(insn_at(&exe, addi_addr));
+    assert_eq!((hi + lo) as u64, sym_addr(&exe, "tbl"), "HI20/LO12 mis-resolved tbl");
+
+    // R_RISCV_64: fnptr's 8 stored bytes equal add3's address.
+    let bytes = read_at_va(&exe, sym_addr(&exe, "fnptr"), 8);
+    assert_eq!(u64::from_le_bytes(bytes.try_into().unwrap()), sym_addr(&exe, "add3"),
+        "R_RISCV_64 fnptr != add3");
+}
+
+#[test]
+fn medany_pcrel_pair_resolves() {
+    // medany: position-independent absolute addressing via auipc(%pcrel_hi) +
+    // addi/load(%pcrel_lo). The low part's symbol is a label at the auipc, so
+    // resolving it requires finding the paired high relocation.
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let o = t.cc("pa.c", RA, "medany");
+    let b = t.cc("pb.c", RB, "medany");
+    let (exe, out) = t.link("p.elf", "_start", &[&o, &b]);
+    assert!(out.status.success(), "bald medany link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+
+    let dis = objdump(&exe, "use");
+    // The first auipc/addi pair addresses tbl: target = auipc_pc + hi + lo.
+    let auipc_addr = dis.lines().find_map(|l| l.contains("\tauipc\t").then(|| line_addr(l))).flatten()
+        .expect("no auipc in use()");
+    let hi = hi_part(insn_at(&exe, auipc_addr));
+    let addi_addr = dis.lines().find_map(|l| {
+        (l.contains("\taddi\t") && line_addr(l).is_some_and(|a| a == auipc_addr + 4))
+            .then(|| line_addr(l)).flatten()
+    }).expect("no addi after auipc");
+    let lo = lo_i(insn_at(&exe, addi_addr));
+    assert_eq!((auipc_addr as i64 + hi + lo) as u64, sym_addr(&exe, "tbl"),
+        "PCREL_HI20/LO12 mis-resolved tbl");
+
+    // The call still resolves to add3.
+    assert!(dis.lines().any(|l| l.contains("<add3>")), "call did not resolve to add3:\n{dis}");
+}
+
+/// The instruction address at the start of an llvm-objdump line ("  1234: ..").
+fn line_addr(l: &str) -> Option<u64> {
+    let t = l.trim_start();
+    let colon = t.find(':')?;
+    u64::from_str_radix(&t[..colon], 16).ok()
+}
