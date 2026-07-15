@@ -264,9 +264,13 @@ fn scan_file_aarch64(
                     }
                 }
                 // GOT-relative: the code loads the symbol's address from a
-                // GOT slot. For a locally defined target the writer stores the
-                // absolute address (or a RELATIVE reloc in a PIE); for an
-                // import, a GLOB_DAT slot the loader fills.
+                // GOT slot. For a locally defined non-preemptible target the
+                // writer stores the absolute address (or a RELATIVE reloc in a
+                // PIE); for an import *or a preemptible export of this shared
+                // library* (e.g. a vague-linkage vtable), a GLOB_DAT slot the
+                // loader fills — so the address can be interposed and stays
+                // consistent process-wide. Keyed on interposable_gidx, not just
+                // DSO imports, or the vtable's GOT slot goes unrelocated.
                 R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
                     keys.push(GotEntry::Addr(got_target(
                         file_idx,
@@ -274,7 +278,9 @@ fn scan_file_aarch64(
                         resolution,
                         rela.sym(),
                     )?));
-                    if let Some(gidx) = dso {
+                    if let Some(gidx) =
+                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+                    {
                         imports.push((gidx, ImportKind::Got));
                     }
                 }
@@ -299,6 +305,7 @@ fn scan_file_riscv64(
     resolution: &Resolution,
     placements: &[Placement],
     outsecs: &[OutputSection],
+    preemptible: &FxHashSet<u32>,
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
@@ -326,11 +333,17 @@ fn scan_file_riscv64(
                 }
                 // GOT-relative address load: the code reads the symbol's
                 // address from a GOT slot (auipc to the slot's page, then a
-                // load). Locally defined → the writer stores the address (or a
-                // RELATIVE reloc in a PIE); imported → a symbolic R_RISCV_64.
+                // load). A locally defined non-preemptible target → the writer
+                // stores the address (or a RELATIVE reloc in a PIE); an import
+                // *or a preemptible export of this shared library* (e.g. a
+                // vague-linkage vtable) → a GLOB_DAT slot the loader fills, so
+                // interposition works and the address stays process-wide
+                // consistent. Keyed on interposable_gidx, not just DSO imports.
                 R_RISCV_GOT_HI20 if alloc => {
                     keys.push(GotEntry::Addr(got_target(file_idx, obj, resolution, rela.sym())?));
-                    if let Some(gidx) = dso {
+                    if let Some(gidx) =
+                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+                    {
                         imports.push((gidx, ImportKind::Got));
                     }
                 }
@@ -528,7 +541,7 @@ pub fn scan_file(
     }
     if arch == Arch::Riscv64 {
         return scan_file_riscv64(
-            file_idx, obj, files, resolution, placements, outsecs,
+            file_idx, obj, files, resolution, placements, outsecs, preemptible,
         );
     }
     let mut keys = Vec::new();
