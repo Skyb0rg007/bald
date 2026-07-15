@@ -25,10 +25,15 @@ relocations (REL32/ADDR64/ADDR32NB), and `.reloc` base relocations for
 ASLR. Programs that call the Windows API link against import libraries
 (`.lib`): bald parses their short-import records and synthesizes the import
 directory, ILT/IAT and hint/name table (`.idata`), resolving `__imp_`
-references to IAT slots and bare imports to jump thunks — byte-identical to
-`lld-link` on the cases tested. Verified structurally with `llvm-readobj`
-and differentially against `lld-link`. COMDAT dedup, static-archive
-extraction, SEH and exports/DLL output are the next steps.
+references to IAT slots and bare imports to jump thunks. Multi-object links
+resolve across objects, **COMDAT** sections are deduplicated (inline
+functions / vtables / templates, with associative `.pdata`/`.xdata`), and
+**static archives** are extracted lazily by a reachability fixpoint — only
+referenced members are pulled. Executable padding is int3-filled. The
+output is byte-identical to `lld-link` on the cases tested (imports, COMDAT
+dedup, static-lib extraction). Verified structurally with `llvm-readobj`
+and differentially against `lld-link`. SEH (`.pdata`/`.xdata` unwind
+registration), TLS, and exports/DLL output are the next steps.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap

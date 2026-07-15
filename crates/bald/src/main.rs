@@ -307,28 +307,81 @@ fn link_pe(args: &args::Args) -> Result<()> {
         }
     }
 
-    // Read every input; archives contribute their short-import records (and,
-    // later, lazily-extracted COFF members). Object bytes are kept alive so the
-    // zero-copy CoffObject views can borrow them.
+    // Read every input. Object bytes are kept alive so the zero-copy
+    // CoffObject views can borrow them. Command-line objects are eager;
+    // archives contribute short-import records and lazily-extracted COFF
+    // members (a reachability fixpoint over the undefined-symbol set).
     let datas: Vec<Vec<u8>> = paths.iter().map(std::fs::read).collect::<std::io::Result<_>>()?;
     let mut imports: Vec<coff::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
+    // Archive symbol index: name → (data index, member header offset). First
+    // definer wins. And member bytes by (data index, offset).
+    let mut ar_index: rustc_hash::FxHashMap<Vec<u8>, (usize, u64)> = Default::default();
+    let mut ar_member: rustc_hash::FxHashMap<(usize, u64), &[u8]> = Default::default();
     for (i, d) in datas.iter().enumerate() {
         if coff::is_archive(d) {
             let ar = coff::Archive::parse(d)?;
-            for (_, m) in &ar.members {
-                if let coff::Member::Import(si) = m {
-                    imports.push(si.clone());
+            for (name, off) in &ar.index {
+                ar_index.entry(name.clone()).or_insert((i, *off));
+            }
+            for (off, m) in &ar.members {
+                match m {
+                    coff::Member::Import(si) => imports.push(si.clone()),
+                    coff::Member::Coff(bytes) => {
+                        ar_member.insert((i, *off), bytes);
+                    }
+                    coff::Member::Meta => {}
                 }
             }
         } else if coff::is_coff(d) {
             object_slots.push(i);
         }
     }
-    let objects: Vec<coff::CoffObject> = object_slots
+
+    // Parse the eager objects and seed defined/undefined symbol sets.
+    let mut objects: Vec<coff::CoffObject> = object_slots
         .iter()
         .map(|&i| coff::CoffObject::parse(paths[i].display().to_string(), &datas[i]))
         .collect::<Result<_>>()?;
+    let mut defined: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
+    let mut queue: Vec<Vec<u8>> = Vec::new();
+    let scan = |o: &coff::CoffObject,
+                defined: &mut rustc_hash::FxHashSet<Vec<u8>>,
+                queue: &mut Vec<Vec<u8>>| {
+        for s in &o.symbols {
+            if s.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL {
+                if s.section_number > 0 {
+                    defined.insert(o.symbol_name(s).to_vec());
+                } else if s.section_number == coff::IMAGE_SYM_UNDEFINED && s.common_size().is_none() {
+                    queue.push(o.symbol_name(s).to_vec());
+                }
+            }
+        }
+    };
+    for o in &objects {
+        scan(o, &mut defined, &mut queue);
+    }
+
+    // Reachability fixpoint: pull the archive member that first defines each
+    // still-undefined symbol; a pulled member adds its own defs and undefs.
+    let mut pulled: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
+    while let Some(sym) = queue.pop() {
+        if defined.contains(&sym) {
+            continue;
+        }
+        if let Some(&loc) = ar_index.get(&sym) {
+            if !pulled.insert(loc) {
+                continue;
+            }
+            if let Some(&bytes) = ar_member.get(&loc) {
+                let o = coff::CoffObject::parse(format!("{}(member)", paths[loc.0].display()), bytes)?;
+                scan(&o, &mut defined, &mut queue);
+                objects.push(o);
+            }
+            // A short-import member needs no object; its __imp_/thunk symbols
+            // are served from `imports`.
+        }
+    }
 
     let entry = if args.entry == "_start" { "mainCRTStartup".to_string() } else { args.entry.clone() };
     let opts = pe::PeOptions { entry, ..Default::default() };
