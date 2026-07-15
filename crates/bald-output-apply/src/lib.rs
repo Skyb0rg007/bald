@@ -141,7 +141,17 @@ pub fn apply_relocations(
                 }
                 _ => None,
             };
-            aarch64::apply(dst, off, rtype, s, a, p, tp, layout.shared, got_slot, &err_ctx)?;
+            // A CALL26/JUMP26 whose target is beyond ±128 MB is redirected to
+            // a range-extension veneer within reach; the veneer then branches
+            // the rest of the way (see bald-layout::veneer).
+            let (mut bs, mut ba) = (s, a);
+            if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
+                && let Some(&v) = layout.veneer_route.get(&(p as u64))
+            {
+                bs = v as i64;
+                ba = 0;
+            }
+            aarch64::apply(dst, off, rtype, bs, ba, p, tp, layout.shared, got_slot, &err_ctx)?;
             continue;
         }
 

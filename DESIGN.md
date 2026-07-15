@@ -205,7 +205,7 @@ linker is expected to cover:
   `bald-lto` is the FFI host; `bald/src/lto.rs` the orchestration.
 - **COMDAT groups under -r** are re-emitted as SHT_GROUP sections.
 
-### aarch64 ELF (in progress, multi-session)
+### aarch64 ELF (feature-complete, multi-session)
 
 Phase 1 (done): an `Arch` abstraction (`bald-elf::Arch`) threaded through
 parse → layout → reloc → output, aarch64 object parsing (EM_AARCH64), and
@@ -261,15 +261,31 @@ arch-neutral; only the stub encoding and the IRELATIVE type are
 per-arch. Validated by decoding the stub against the .igot slot the
 IRELATIVE record fills and confirming the addend is the resolver.
 
-Later phases: range-extension veneers for branches beyond ±128 MB.
+Phase 3d (done): range-extension veneers. A CALL26/JUMP26 reaches only
+±128 MB; when a call's target lands farther, the linker inserts a veneer
+(`adrp x16, target; add x16, x16, #:lo12:target; br x16`) within branch
+range and redirects the call to it — one stub bridges the rest (±4 GB).
+Two pools sit at the executable segment's boundaries (a low pool leading
+it, a high pool trailing it); every call site reaches one as long as the
+executable text spans at most twice the branch range (~256 MB), beyond
+which a single pair of pools cannot cover every site and the link is
+diagnosed rather than mislinked (distributed thunks would lift that
+bound). Pool sizes feed back into the addresses, so the layout is
+recomputed until the veneer set stabilizes — monotonic growth, so it
+converges. The fast path (no out-of-range branch, every x86-64 link) lays
+out exactly once and adds nothing.
+
+With this, the aarch64 ELF backend links static, -fpic, and PIE
+executables; shared objects; dynamically against DSOs; the full TLS
+complement (local-exec, initial-exec, general-dynamic/TLSDESC); IFUNC;
+and over-range calls — the same feature surface as the x86-64 backend.
 
 ### Deliberate limitations (roadmap order)
 
-1. **aarch64 ELF long-branch veneers** — see above; static, -fpic, PIE,
-   dynamic linking against DSOs, the full TLS complement (local-exec,
-   initial-exec, and general-dynamic/TLSDESC), and IFUNC work today. A
-   CALL26/JUMP26 whose target lands beyond ±128 MB is diagnosed rather
-   than bridged with a synthesized veneer.
+1. **aarch64 executable text beyond ~256 MB** — the two boundary veneer
+   pools cover call sites within twice the ±128 MB branch range;
+   distributed thunk islands (to lift that to arbitrary text sizes) are a
+   later phase. Such a link is diagnosed, never mislinked.
 2. **riscv64** backend behind the same `Arch` abstraction.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully

@@ -237,6 +237,26 @@ pub fn write(
         }
     }
 
+    // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
+    // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
+    // the applier redirected here; the stub bridges the remaining distance
+    // (up to ±4 GB). The file offset of each veneer address is found through
+    // its (executable) output section.
+    for &(addr, target) in &layout.veneers {
+        let Some(sec) = layout.outsecs.iter().find(|s| addr >= s.addr && addr < s.addr + s.size)
+        else {
+            continue;
+        };
+        let o = (sec.offset + (addr - sec.addr)) as usize;
+        let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
+        let immlo = (page as u32) & 0x3;
+        let immhi = ((page as u32) >> 2) & 0x7_ffff;
+        write32(out, o, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+        write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
+        write32(out, o + 8, 0xd61f_0200); // br x16
+        write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
+    }
+
     // --- Dynamic executable machinery.
     write_dynamic(out, files, resolution, layout, interp_path)?;
 

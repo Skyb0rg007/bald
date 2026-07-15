@@ -14,6 +14,9 @@ use bald_resolve::{Definition, Resolution};
 
 pub use bald_layout_types::*;
 
+mod veneer;
+use veneer::{VENEER_HI, VENEER_LO};
+
 /// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
 /// Non-alloc sections (debug info) sort after everything loadable — the
 /// segment builder and address assigner rely on their being a strict suffix.
@@ -41,10 +44,14 @@ fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
             _ => 9,
         },
         (false, true) => match name {
+            // The low veneer pool leads the executable segment, the high pool
+            // trails it: a branch reaches whichever pool lies within range.
+            VENEER_LO => 19,
             b".init" => 20,
             b".plt" => 21,
             b".text" => 22,
             b".fini" => 26,
+            VENEER_HI => 27,
             _ => 24,
         },
         (true, _) => {
@@ -93,7 +100,55 @@ pub fn compute(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
 ) -> Result<Layout> {
+    // Fast path: lay out once, with no range-extension thunks. The vast
+    // majority of links (and every x86-64 link) end here.
+    let layout = build(files, dsos, resolution, discarded, opts, None)?;
+    if opts.arch != Arch::Aarch64 {
+        return Ok(layout);
+    }
+    let range = veneer::range_limit();
+    if veneer::scan(files, &layout, range)?.is_empty() {
+        return Ok(layout);
+    }
+
+    // Some CALL26/JUMP26 lands beyond ±128 MB: insert veneer pools and grow
+    // them until the routing stabilizes. Pools only ever gain slots, so this
+    // converges; the bound guards against a pathological non-convergence.
+    let (mut n_lo, mut n_hi) = (0usize, 0usize);
+    for _ in 0..24 {
+        let mut layout = build(files, dsos, resolution, discarded, opts, Some((n_lo, n_hi)))?;
+        let lo_sec = veneer::pool_index(&layout, VENEER_LO).unwrap();
+        let hi_sec = veneer::pool_index(&layout, VENEER_HI).unwrap();
+        let plan = veneer::plan(files, &layout, range, lo_sec, hi_sec)?;
+        if plan.lo_targets.len() == n_lo && plan.hi_targets.len() == n_hi {
+            veneer::finalize(&mut layout, lo_sec, hi_sec, &plan);
+            return Ok(layout);
+        }
+        n_lo = plan.lo_targets.len();
+        n_hi = plan.hi_targets.len();
+    }
+    bail!("aarch64 range-extension thunk layout did not converge")
+}
+
+/// One full layout pass. `pools` injects the two aarch64 veneer sections at
+/// the given slot counts (present only while resolving out-of-range branches).
+fn build(
+    files: &[ObjectFile],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &mut Resolution,
+    discarded: &[Option<Vec<bool>>],
+    opts: &Options,
+    pools: Option<(usize, usize)>,
+) -> Result<Layout> {
     let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts)?;
+    if let Some((n_lo, n_hi)) = pools {
+        for (name, n) in [(VENEER_LO, n_lo), (VENEER_HI, n_hi)] {
+            let idx = bin.outsecs.add_unique(name, SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+            let s = &mut bin.outsecs.secs[idx as usize];
+            s.align = 4;
+            s.size = n as u64 * veneer::VENEER_SIZE;
+        }
+    }
     let shape = bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts)?;
     assign_addresses(files, resolution, bin, shape, opts)
 }
@@ -566,6 +621,8 @@ fn assign_addresses(
         relro_size,
         shared,
         is_pie_exe: pie && !shared,
+        veneers: Vec::new(),
+        veneer_route: FxHashMap::default(),
     })
 }
 

@@ -357,6 +357,13 @@ pub struct Layout {
     pub shared: bool,
     /// DF_1_PIE should be set: a position-independent *executable*, not a lib.
     pub is_pie_exe: bool,
+    /// aarch64 range-extension thunks: (veneer address, ultimate target). The
+    /// writer emits an adrp/add/br stub at each address; empty unless a
+    /// CALL26/JUMP26 target lands beyond the ±128 MB branch range.
+    pub veneers: Vec<(u64, u64)>,
+    /// Redirect map for out-of-range branches: branch-site address → the
+    /// veneer address the CALL26/JUMP26 should target instead of the symbol.
+    pub veneer_route: FxHashMap<u64, u64>,
 }
 
 /// Sentinel for Definition::DeferredUndef symbol values: any relocation that

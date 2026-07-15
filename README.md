@@ -65,15 +65,14 @@ against `ld64.lld`.
   link through bald, which drives the plugin to recompile IR and splices
   the result in (GCC's liblto_plugin / LLVM's LLVMgold)
 
-**aarch64 ELF** links static, -fpic, and PIE executables, dynamically
-against shared libraries (aarch64 PLT/GOT, JUMP_SLOT/GLOB_DAT/RELATIVE),
-builds shared objects (`-shared`), and handles the full TLS complement
-(variant 1): local-exec and initial-exec (TP-relative offsets patched
-inline or loaded from GOT slots, TLS_TPREL64 for imports) plus
-general-dynamic via TLSDESC (kept as loader-resolved descriptors in
-shared objects, relaxed to LE/IE in executables). IFUNC works too
-(aarch64 .iplt stubs + IRELATIVE, static and PIE). Long-branch veneers
-for calls beyond ±128 MB are the remaining phase.
+**aarch64 ELF** is feature-complete to the same surface as x86-64: it
+links static, -fpic, and PIE executables, dynamically against shared
+libraries (aarch64 PLT/GOT, JUMP_SLOT/GLOB_DAT/RELATIVE), builds shared
+objects (`-shared`), handles the full TLS complement (variant 1:
+local-exec and initial-exec with TP-relative offsets, plus
+general-dynamic via TLSDESC — kept as loader-resolved descriptors in
+shared objects, relaxed to LE/IE in executables), IFUNC (.iplt stubs +
+IRELATIVE), and range-extension veneers for calls beyond ±128 MB.
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
