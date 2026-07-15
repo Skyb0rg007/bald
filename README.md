@@ -65,9 +65,10 @@ against `ld64.lld`.
   link through bald, which drives the plugin to recompile IR and splices
   the result in (GCC's liblto_plugin / LLVM's LLVMgold)
 
-Early **aarch64 ELF** support links static executables (an `Arch`
-abstraction with the full static relocation set); dynamic linking and TLS
-for aarch64 are in progress across sessions.
+**aarch64 ELF** links static, -fpic, and PIE executables, dynamically
+against shared libraries (aarch64 PLT/GOT, JUMP_SLOT/GLOB_DAT/RELATIVE),
+and builds shared objects (`-shared`). TLS, IFUNC, and long-branch
+veneers for aarch64 are the remaining phases.
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O

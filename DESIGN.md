@@ -216,15 +216,24 @@ aarch64 executables. Validated structurally and by decoding each
 relocation's result back out and checking it against the target symbol's
 address (no qemu here to execute). 64 KiB default max-page-size.
 
-Later phases: dynamic linking (aarch64 PLT/GOT, .dynamic, RELATIVE/
-GLOB_DAT/JUMP_SLOT), GOT-relative code (ADR_GOT_PAGE/LD64_GOT_LO12_NC),
-TLS (variant 1: TPREL/TLSDESC/traditional), IFUNC, and range-extension
-veneers for branches beyond ±128 MB.
+Phase 2 (done): GOT-relative code (ADR_GOT_PAGE/LD64_GOT_LO12_NC), PIE
+executables (R_AARCH64_RELATIVE), dynamic linking against shared
+libraries (aarch64 PLT — 32-byte PLT0 + 16-byte stubs — JUMP_SLOT/
+GLOB_DAT, DT_NEEDED), and shared-library output (-shared, ET_DYN with a
+SONAME and exported dynsym). Dynamic relocation type numbers and the PLT
+geometry are arch-parameterized (`Arch::r_relative`/`r_glob_dat`/
+`r_jump_slot`/`plt0_size`, `DynInfo.arch`); the rest of the dynamic
+machinery is arch-neutral. Validated structurally and by decoding the
+PLT/GOT against the JUMP_SLOT/GLOB_DAT relocations; the PLT0 encoding
+matches ld.lld.
+
+Later phases: TLS (variant 1: TPREL/TLSDESC/traditional), IFUNC
+(IRELATIVE), and range-extension veneers for branches beyond ±128 MB.
 
 ### Deliberate limitations (roadmap order)
 
-1. **aarch64 ELF dynamic/TLS phases** — see above; static executables
-   work today, dynamic linking is the next major slice.
+1. **aarch64 ELF TLS + IFUNC + veneers** — see above; static, -fpic,
+   PIE, and dynamic linking against DSOs work today.
 2. **riscv64** backend behind the same `Arch` abstraction.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
