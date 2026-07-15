@@ -371,6 +371,11 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             }
             s if s.starts_with("--sysroot=")
                 || s.starts_with("--hash-style=")
+                // Single-dash spelling (what the GCC driver actually passes).
+                // bald always emits both .hash and .gnu.hash, so the requested
+                // style is a no-op — but it must be matched here, before the
+                // `-h<soname>` prefix rule below would swallow it as a soname.
+                || s.starts_with("-hash-style=")
                 || s.starts_with("-dynamic-linker=") => {}
             s if s.starts_with("-o") && s.len() > 2 => output = PathBuf::from(&s[2..]),
             s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {
