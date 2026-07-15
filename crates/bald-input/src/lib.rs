@@ -633,6 +633,16 @@ pub fn load_all(
 /// Fully parse an object, realigning archive-member bytes when the ar
 /// format's 2-byte alignment breaks our zero-copy Pod casts.
 pub fn parse_object(name: String, data: &'static [u8]) -> Result<ObjectFile> {
+    // Bitcode reaching here means LTO didn't consume it: no plugin was found,
+    // or the plugin declined it. Report that clearly rather than failing the
+    // ELF parse with a cryptic magic-mismatch error.
+    if is_bitcode(data) {
+        bail!(
+            "{name}: LLVM bitcode (LTO) object, but no linker plugin claimed it. \
+             Pass -plugin <LLVMgold.so|liblto_plugin.so>, or recompile without \
+             -flto / with -ffat-lto-objects"
+        );
+    }
     let data = if (data.as_ptr() as usize).is_multiple_of(8) {
         data
     } else {
@@ -712,11 +722,14 @@ fn expand_path(
                 as_needed,
             }])
         }
-        Kind::Bitcode => bail!(
-            "{}: LLVM bitcode (LTO) object. bald does not run LTO; \
-             recompile without -flto, or with -ffat-lto-objects",
-            path.display()
-        ),
+        // Slim LLVM/GCC bitcode: defer, don't reject. It must reach `lto::run`
+        // so the linker plugin can claim it and hand back machine code. Only if
+        // no plugin claims it does `parse_object` reject it (below). Fat LTO
+        // objects are ELF and already classify as `Kind::Object`.
+        Kind::Bitcode => Ok(vec![RawInput::Object {
+            name: path.display().to_string(),
+            data,
+        }]),
         Kind::Unknown => {
             // glibc ships tiny ld scripts as .a stubs, e.g.
             // libm.a = "GROUP(libm-2.39.a libmvec.a)". Support the

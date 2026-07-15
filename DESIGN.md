@@ -203,6 +203,15 @@ linker is expected to cover:
   the link. Regular objects preempt IR; unreferenced IR-only symbols are
   left visible (conservative — the plugin never drops a needed symbol).
   `bald-lto` is the FFI host; `bald/src/lto.rs` the orchestration.
+  Both LTO front-ends work end-to-end: GCC's `liblto_plugin` (slim LTO
+  objects are ELF-wrapped `.gnu.lto_*`) and LLVM's `LLVMgold` for **raw
+  bitcode** — clang's default `-flto` emits a bare `BC\xc0\xde` file, so
+  bald defers those to the plugin instead of rejecting them, registers the
+  `get_input_file`/`release_input_file` callbacks LLVMgold demands, and
+  keeps the GCC-only `lto-wrapper`/`-fresolution`/`COLLECT_GCC` synthesis
+  out of LLVMgold's path (it parses plugin options as LLVM cl flags and
+  rejects unknown ones). `clang -O2 -flto` cross-module inlines and links a
+  running executable through bald.
 - **COMDAT groups under -r** are re-emitted as SHT_GROUP sections.
 
 ### aarch64 ELF (feature-complete, multi-session)

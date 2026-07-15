@@ -30,6 +30,8 @@ const LDPT_REGISTER_CLEANUP_HOOK: c_int = 7;
 const LDPT_ADD_SYMBOLS: c_int = 8;
 const LDPT_GET_SYMBOLS: c_int = 9;
 const LDPT_ADD_INPUT_FILE: c_int = 10;
+const LDPT_GET_INPUT_FILE: c_int = 12;
+const LDPT_RELEASE_INPUT_FILE: c_int = 13;
 const LDPT_MESSAGE: c_int = 11;
 const LDPT_ADD_INPUT_LIBRARY: c_int = 14;
 const LDPT_OUTPUT_NAME: c_int = 15;
@@ -111,6 +113,11 @@ struct State {
     syms: Vec<Vec<PluginSym>>,
     /// Per claimed handle: file contents for get_view.
     views: Vec<&'static [u8]>,
+    /// Per claimed handle: name / backing fd / size, for get_input_file.
+    /// (LLVMgold demands that callback and re-opens the IR through it.)
+    input_names: Vec<CString>,
+    input_fds: Vec<c_int>,
+    input_sizes: Vec<i64>,
     /// Filled by the host before all_symbols_read: LDPR_* per (handle, sym).
     resolutions: Vec<Vec<c_int>>,
     added_files: Vec<PathBuf>,
@@ -239,6 +246,43 @@ unsafe extern "C" fn cb_set_extra_library_path(path: *const c_char) -> c_int {
     }
 }
 
+/// Hand the plugin a real fd + name + size for a claimed handle. LLVMgold
+/// requires this callback to be registered (it fails onload otherwise) and
+/// re-reads the IR through it during codegen. The fd is the memfd from
+/// `claim`, rewound to the start.
+unsafe extern "C" fn cb_get_input_file(
+    handle: *const c_void,
+    file: *mut LdPluginInputFile,
+) -> c_int {
+    let idx = handle as usize;
+    let guard = STATE.lock().unwrap();
+    let Some(state) = guard.as_ref() else {
+        return LDPS_ERR;
+    };
+    let (Some(name), Some(&fd), Some(&size)) = (
+        state.input_names.get(idx),
+        state.input_fds.get(idx),
+        state.input_sizes.get(idx),
+    ) else {
+        return LDPS_ERR;
+    };
+    unsafe {
+        libc::lseek(fd, 0, libc::SEEK_SET);
+        (*file).name = name.as_ptr();
+        (*file).fd = fd;
+        (*file).offset = 0;
+        (*file).filesize = size;
+        (*file).handle = idx as *mut c_void;
+    }
+    LDPS_OK
+}
+
+/// Counterpart to get_input_file. We keep the fd open for the plugin's whole
+/// lifetime, so there is nothing to release per call.
+unsafe extern "C" fn cb_release_input_file(_handle: *const c_void) -> c_int {
+    LDPS_OK
+}
+
 unsafe extern "C" fn cb_get_view(handle: *mut c_void, viewp: *mut *const c_void) -> c_int {
     let idx = handle as usize;
     let guard = STATE.lock().unwrap();
@@ -343,6 +387,8 @@ impl LtoPlugin {
         push_fn(&mut tv, LDPT_GET_SYMBOLS, cb_get_symbols as *const () as usize);
         push_fn(&mut tv, LDPT_GET_SYMBOLS_V2, cb_get_symbols as *const () as usize);
         push_fn(&mut tv, LDPT_ADD_INPUT_FILE, cb_add_input_file as *const () as usize);
+        push_fn(&mut tv, LDPT_GET_INPUT_FILE, cb_get_input_file as *const () as usize);
+        push_fn(&mut tv, LDPT_RELEASE_INPUT_FILE, cb_release_input_file as *const () as usize);
         push_fn(&mut tv, LDPT_ADD_INPUT_LIBRARY, cb_add_input_library as *const () as usize);
         push_fn(&mut tv, LDPT_SET_EXTRA_LIBRARY_PATH, cb_set_extra_library_path as *const () as usize);
         push_fn(&mut tv, LDPT_GET_VIEW, cb_get_view as *const () as usize);
@@ -409,6 +455,15 @@ impl LtoPlugin {
             filesize: data.len() as i64,
             handle: idx as *mut c_void,
         };
+        // Record the name/fd/size for get_input_file, which the plugin may
+        // call from inside claim_file — so publish it before invoking the hook.
+        {
+            let mut guard = STATE.lock().unwrap();
+            let state = guard.as_mut().unwrap();
+            state.input_names.push(cfile_name);
+            state.input_fds.push(fd.as_raw_fd());
+            state.input_sizes.push(data.len() as i64);
+        }
         let hook = HOOKS.lock().unwrap().claim_file;
         let claim: unsafe extern "C" fn(*const LdPluginInputFile, *mut c_int) -> c_int =
             unsafe { std::mem::transmute(hook) };
