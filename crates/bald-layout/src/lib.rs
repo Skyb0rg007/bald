@@ -475,6 +475,13 @@ fn assign_addresses(
         .get(b".bss".as_slice())
         .map(|&i| outsecs[i as usize].addr)
         .unwrap_or(file_backed_end);
+    // End of the executable region, for the traditional etext/_etext/__etext.
+    let exec_end = outsecs
+        .iter()
+        .filter(|s| s.flags & SHF_EXECINSTR != 0)
+        .map(|s| s.addr + s.size)
+        .max()
+        .unwrap_or(base);
     let array_bounds = |name: &[u8]| -> (u64, u64) {
         by_name
             .get(name)
@@ -551,6 +558,7 @@ fn assign_addresses(
                 g.value = match g.name {
                     b"__ehdr_start" | b"__executable_start" => base,
                     b"_edata" | b"edata" => file_backed_end,
+                    b"etext" | b"_etext" | b"__etext" => exec_end,
                     b"__bss_start" => bss_start,
                     b"_end" | b"end" => image_end,
                     b"_GLOBAL_OFFSET_TABLE_" => got_addr,
