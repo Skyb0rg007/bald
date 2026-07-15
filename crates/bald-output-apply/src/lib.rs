@@ -147,10 +147,26 @@ pub fn apply_relocations(
                 }
                 _ => None,
             };
+            // A call to a preemptible export of this shared library routes
+            // through that symbol's PLT entry so the loader can bind (and
+            // interpose) it — matching the CALL26 scan decision and the x86-64
+            // apply. (Imports already carry their canonical PLT address as
+            // their value.)
+            let (mut bs, mut ba) = (s, a);
+            if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
+                && let Some(d) = &layout.dynamic
+                && d.shared
+                && sym_idx >= obj.first_global
+            {
+                let gidx = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
+                if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
+                    bs = d.plt_addr(&layout.outsecs, gidx) as i64;
+                    ba = 0;
+                }
+            }
             // A CALL26/JUMP26 whose target is beyond ±128 MB is redirected to
             // a range-extension veneer within reach; the veneer then branches
             // the rest of the way (see bald-layout::veneer).
-            let (mut bs, mut ba) = (s, a);
             if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
                 && let Some(&v) = layout.veneer_route.get(&(p as u64))
             {

@@ -256,10 +256,16 @@ fn scan_file_aarch64(
                 R_AARCH64_TLSDESC_LD64_LO12
                 | R_AARCH64_TLSDESC_ADD_LO12
                 | R_AARCH64_TLSDESC_CALL => {}
-                // A direct call to an imported function routes through its
-                // PLT entry; a call to a locally defined target stays direct.
+                // A call to an imported function — or, in a shared library, to
+                // a preemptible export of this library — routes through a PLT
+                // entry so the loader can bind (and interpose) it; a call to a
+                // non-preemptible local target stays direct. Keyed on
+                // interposable_gidx so intra-DSO calls to exported functions
+                // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
-                    if let Some(gidx) = dso {
+                    if let Some(gidx) =
+                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+                    {
                         imports.push((gidx, ImportKind::PltCall));
                     }
                 }
@@ -347,10 +353,16 @@ fn scan_file_riscv64(
                         imports.push((gidx, ImportKind::Got));
                     }
                 }
-                // A call to an imported function routes through its PLT entry
-                // (JUMP_SLOT); a call to a local target stays direct.
+                // A call to an imported function — or, in a shared library, to
+                // a preemptible export of this library — routes through a PLT
+                // entry (JUMP_SLOT) so the loader can bind and interpose it; a
+                // call to a non-preemptible local target stays direct. Keyed on
+                // interposable_gidx so intra-DSO calls to exported functions
+                // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_RISCV_CALL_PLT | R_RISCV_CALL if alloc => {
-                    if let Some(gidx) = dso {
+                    if let Some(gidx) =
+                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
+                    {
                         imports.push((gidx, ImportKind::PltCall));
                     }
                 }
