@@ -586,7 +586,7 @@ pub fn build_dynamic_shape(
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
-                    if rela.rtype() == R_X86_64_64
+                    if rela.rtype() == opts.arch.r_abs64()
                         && base_relative_target(
                             files,
                             fi as u32,
@@ -616,7 +616,7 @@ pub fn build_dynamic_shape(
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
-                    if rela.rtype() == R_X86_64_64
+                    if rela.rtype() == opts.arch.r_abs64()
                         && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
                             .is_some()
                     {

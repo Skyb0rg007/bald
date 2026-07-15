@@ -219,7 +219,7 @@ pub fn write_dynamic(
             write64(out, (gp.offset + (3 + i as u64) * 8) as usize, entry_addr + 6);
             let r = Rela {
                 r_offset: slot_addr,
-                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | R_X86_64_JUMP_SLOT as u64,
+                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
                 r_addend: 0,
             };
             let off = (rp.offset + i as u64 * 24) as usize;
@@ -241,7 +241,7 @@ pub fn write_dynamic(
             })?;
             let r = Rela {
                 r_offset: layout.got_addr + slot,
-                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | R_X86_64_GLOB_DAT as u64,
+                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_glob_dat() as u64,
                 r_addend: 0,
             };
             out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -250,7 +250,7 @@ pub fn write_dynamic(
         for &(gidx, addr) in &d.copies {
             let r = Rela {
                 r_offset: addr,
-                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | R_X86_64_COPY as u64,
+                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_copy() as u64,
                 r_addend: 0,
             };
             out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -356,7 +356,7 @@ pub fn write_dynamic(
             let mut emit_relative = |off: &mut usize, at: u64, value: u64| {
                 let r = Rela {
                     r_offset: at,
-                    r_info: R_X86_64_RELATIVE as u64,
+                    r_info: layout.arch.r_relative() as u64,
                     r_addend: value as i64,
                 };
                 out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -374,7 +374,7 @@ pub fn write_dynamic(
                     }
                     let osec = &layout.outsecs[pl.out_sec as usize];
                     for rela in obj.relas_for(shndx)? {
-                        if rela.rtype() == R_X86_64_64
+                        if rela.rtype() == layout.arch.r_abs64()
                             && bald_reloc::base_relative_target(
                                 files,
                                 fi as u32,
@@ -440,7 +440,7 @@ pub fn write_dynamic(
             let igot = &layout.outsecs[layout.igot_sec.unwrap() as usize];
             let r = Rela {
                 r_offset: igot.addr + i as u64 * 8,
-                r_info: R_X86_64_IRELATIVE as u64,
+                r_info: layout.arch.r_irelative() as u64,
                 r_addend: resolver as i64,
             };
             out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -462,7 +462,7 @@ pub fn write_dynamic(
                     }
                     let osec = &layout.outsecs[pl.out_sec as usize];
                     for rela in obj.relas_for(shndx)? {
-                        if rela.rtype() != R_X86_64_64 {
+                        if rela.rtype() != layout.arch.r_abs64() {
                             continue;
                         }
                         let Some(gidx) = bald_reloc::interposable_gidx(
@@ -477,7 +477,7 @@ pub fn write_dynamic(
                         let at = osec.addr + pl.offset + rela.r_offset;
                         let r = Rela {
                             r_offset: at,
-                            r_info: ((d.dynsym_map[&gidx] as u64) << 32) | R_X86_64_64 as u64,
+                            r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_abs64() as u64,
                             r_addend: rela.r_addend,
                         };
                         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));

@@ -47,6 +47,45 @@ impl Arch {
             Arch::Aarch64 => 0x1_0000,
         }
     }
+
+    // Dynamic relocation type numbers, per architecture. The link-time
+    // machinery is otherwise arch-neutral; only these values differ.
+    pub fn r_relative(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_RELATIVE,
+            Arch::Aarch64 => R_AARCH64_RELATIVE,
+        }
+    }
+    pub fn r_glob_dat(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_GLOB_DAT,
+            Arch::Aarch64 => R_AARCH64_GLOB_DAT,
+        }
+    }
+    pub fn r_jump_slot(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_JUMP_SLOT,
+            Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
+        }
+    }
+    pub fn r_abs64(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_64,
+            Arch::Aarch64 => R_AARCH64_ABS64,
+        }
+    }
+    pub fn r_copy(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_COPY,
+            Arch::Aarch64 => R_AARCH64_COPY,
+        }
+    }
+    pub fn r_irelative(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_IRELATIVE,
+            Arch::Aarch64 => R_AARCH64_IRELATIVE,
+        }
+    }
 }
 
 // Section types
