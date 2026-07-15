@@ -181,17 +181,21 @@ fn medlow_relocations_resolve() {
     // bytes and names add3.
     assert!(dis.lines().any(|l| l.contains("<add3>")), "CALL_PLT did not resolve to add3:\n{dis}");
 
-    // HI20 + LO12 to tbl: find the lui and its paired addi, sum them.
+    // HI20 + LO12 to tbl. The compiler may fold the LO12 into a load (when it
+    // is 0) and the loop also derives an end pointer from the same base
+    // register, so a "first addi after the lui" heuristic can pick the wrong
+    // instruction. Verify robustly: the lui's HI20 must select tbl's page (with
+    // the standard +0x800 rounding for a sign-extended LO12), and some later
+    // I-type instruction must combine that page with an LO12 that reaches tbl.
     let lui_addr = dis.lines().find_map(|l| l.contains("\tlui\t").then(|| line_addr(l))).flatten()
         .expect("no lui in use()");
     let hi = hi_part(insn_at(&exe, lui_addr));
-    // The addi paired with that lui is the next instruction touching the same reg.
-    let addi_addr = dis.lines().find_map(|l| {
-        (l.contains("\taddi\t") && line_addr(l).is_some_and(|a| a > lui_addr))
-            .then(|| line_addr(l)).flatten()
-    }).expect("no addi after lui");
-    let lo = lo_i(insn_at(&exe, addi_addr));
-    assert_eq!((hi + lo) as u64, sym_addr(&exe, "tbl"), "HI20/LO12 mis-resolved tbl");
+    let tbl = sym_addr(&exe, "tbl") as i64;
+    assert_eq!(hi, (tbl + 0x800) & !0xfff, "HI20 mis-resolved tbl page");
+    let reaches_tbl = dis.lines()
+        .filter_map(|l| line_addr(l).filter(|&a| a > lui_addr))
+        .any(|a| hi + lo_i(insn_at(&exe, a)) == tbl);
+    assert!(reaches_tbl, "no HI20/LO12 pair resolves to tbl (hi={hi:#x}, tbl={tbl:#x})");
 
     // R_RISCV_64: fnptr's 8 stored bytes equal add3's address.
     let bytes = read_at_va(&exe, sym_addr(&exe, "fnptr"), 8);

@@ -28,20 +28,35 @@ fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
     let x = flags & SHF_EXECINSTR != 0;
     match (w, x) {
         (false, false) => match name {
+            // Loader metadata: read early by the dynamic loader, kept in the
+            // first R segment alongside the ELF and program headers, before
+            // .text (ranks 3–14).
             b".interp" => 3,
             n if n.starts_with(b".note") => 4,
             b".hash" => 5,
             b".gnu.hash" => 5,
             b".dynsym" => 6,
             b".dynstr" => 7,
-            b".rodata" => 8,
-            b".gcc_except_table" => 10,
-            b".eh_frame_hdr" => 11,
-            b".eh_frame" => 12,
+            n if n.starts_with(b".gnu.version") => 8,
             b".rela.dyn" => 13,
             b".rela.plt" => 13,
+            b".relr.dyn" => 13,
             b".got" => 14,
-            _ => 9,
+            // Read-only *program* data: placed in its own R segment AFTER
+            // .text (ranks 27–29, between .fini=26 and .init_array=30), which
+            // is the conventional linker layout. Merging .rodata into the
+            // leading metadata run (before .text) is legal but confuses debug
+            // tooling — valgrind reports "Can't make sense of .rodata section
+            // mapping" because it can't match .rodata to a post-text R segment.
+            b".gcc_except_table" => 28,
+            b".eh_frame_hdr" => 29,
+            b".eh_frame" => 29,
+            n if n == b".rodata" || n.starts_with(b".rodata.") => 27,
+            n if n.starts_with(b".gcc_except_table") => 28,
+            // Any other read-only alloc section is program data, not loader
+            // metadata: place it in the post-text R segment too (matching GNU
+            // ld's orphan placement) rather than before .text.
+            _ => 27,
         },
         (false, true) => match name {
             b".init" => 20,
