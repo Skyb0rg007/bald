@@ -57,8 +57,8 @@ impl SharedObject {
         as_needed: bool,
     ) -> Result<Self> {
         let ehdr: &Ehdr = &cast_slice(data, 0, 1, "ELF header")?[0];
-        if ehdr.e_machine != EM_X86_64 {
-            bail!("{name}: shared object is not x86-64");
+        if Arch::from_machine(ehdr.e_machine).is_none() {
+            bail!("{name}: shared object has unsupported machine {}", ehdr.e_machine);
         }
         let sections: &'static [Shdr] =
             cast_slice(data, ehdr.e_shoff, ehdr.e_shnum as usize, "section headers")

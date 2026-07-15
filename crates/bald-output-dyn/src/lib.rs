@@ -192,38 +192,42 @@ pub fn write_dynamic(
         let plt = sec(plt_sec);
         let gp = sec(gp_sec);
         let rp = sec(rp_sec);
-        // PLT0: push .got.plt[1]; jmp *.got.plt[2]; pad
-        let p0 = plt.offset as usize;
-        out[p0] = 0xff;
-        out[p0 + 1] = 0x35;
-        write32(out, p0 + 2, (gp.addr as i64 + 8 - (plt.addr as i64 + 6)) as u32);
-        out[p0 + 6] = 0xff;
-        out[p0 + 7] = 0x25;
-        write32(out, p0 + 8, (gp.addr as i64 + 16 - (plt.addr as i64 + 12)) as u32);
-        out[p0 + 12..p0 + 16].fill(0x90);
         // .got.plt[0] = &.dynamic (loader convention); [1], [2] loader-filled.
         write64(out, gp.offset as usize, sec(d.dynamic_sec).addr);
-        for (i, &gidx) in d.plt_syms.iter().enumerate() {
-            let entry_addr = plt.addr + (1 + i as u64) * 16;
-            let slot_addr = gp.addr + (3 + i as u64) * 8;
-            let e = (plt.offset + (1 + i as u64) * 16) as usize;
-            // jmp *slot(%rip); push $i; jmp PLT0
-            out[e] = 0xff;
-            out[e + 1] = 0x25;
-            write32(out, e + 2, (slot_addr as i64 - (entry_addr as i64 + 6)) as u32);
-            out[e + 6] = 0x68;
-            write32(out, e + 7, i as u32);
-            out[e + 11] = 0xe9;
-            write32(out, e + 12, (plt.addr as i64 - (entry_addr as i64 + 16)) as u32);
-            // Lazy slot: points at the push, so first call resolves.
-            write64(out, (gp.offset + (3 + i as u64) * 8) as usize, entry_addr + 6);
-            let r = Rela {
-                r_offset: slot_addr,
-                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
-                r_addend: 0,
-            };
-            let off = (rp.offset + i as u64 * 24) as usize;
-            out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+        if layout.arch == Arch::Aarch64 {
+            write_plt_aarch64(out, d, plt, gp, rp, layout);
+        } else {
+            // PLT0: push .got.plt[1]; jmp *.got.plt[2]; pad
+            let p0 = plt.offset as usize;
+            out[p0] = 0xff;
+            out[p0 + 1] = 0x35;
+            write32(out, p0 + 2, (gp.addr as i64 + 8 - (plt.addr as i64 + 6)) as u32);
+            out[p0 + 6] = 0xff;
+            out[p0 + 7] = 0x25;
+            write32(out, p0 + 8, (gp.addr as i64 + 16 - (plt.addr as i64 + 12)) as u32);
+            out[p0 + 12..p0 + 16].fill(0x90);
+            for (i, &gidx) in d.plt_syms.iter().enumerate() {
+                let entry_addr = plt.addr + (1 + i as u64) * 16;
+                let slot_addr = gp.addr + (3 + i as u64) * 8;
+                let e = (plt.offset + (1 + i as u64) * 16) as usize;
+                // jmp *slot(%rip); push $i; jmp PLT0
+                out[e] = 0xff;
+                out[e + 1] = 0x25;
+                write32(out, e + 2, (slot_addr as i64 - (entry_addr as i64 + 6)) as u32);
+                out[e + 6] = 0x68;
+                write32(out, e + 7, i as u32);
+                out[e + 11] = 0xe9;
+                write32(out, e + 12, (plt.addr as i64 - (entry_addr as i64 + 16)) as u32);
+                // Lazy slot: points at the push, so first call resolves.
+                write64(out, (gp.offset + (3 + i as u64) * 8) as usize, entry_addr + 6);
+                let r = Rela {
+                    r_offset: slot_addr,
+                    r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
+                    r_addend: 0,
+                };
+                let off = (rp.offset + i as u64 * 24) as usize;
+                out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+            }
         }
     }
 
@@ -655,4 +659,65 @@ pub fn write_dynamic(
     let bytes: &[u8] = bytemuck::cast_slice(&dyns);
     out[dynsec.offset as usize..dynsec.offset as usize + bytes.len()].copy_from_slice(bytes);
     Ok(())
+}
+
+/// Write the aarch64 PLT: a 32-byte PLT0 resolver trampoline plus a 16-byte
+/// stub per import, each loading its function's address from a .got.plt slot
+/// and branching. The slots get JUMP_SLOT relocations; in lazy mode they
+/// start pointing at PLT0 so the first call resolves through the loader.
+fn write_plt_aarch64(
+    out: &mut [u8],
+    d: &bald_layout_types::DynInfo,
+    plt: &bald_layout_types::OutputSection,
+    gp: &bald_layout_types::OutputSection,
+    rp: &bald_layout_types::OutputSection,
+    layout: &Layout,
+) {
+    // ADRP immediate: page delta >>12, split immlo(30:29)/immhi(23:5).
+    let adrp = |rd: u32, from: u64, to: u64| -> u32 {
+        let v = ((to as i64 & !0xfff) - (from as i64 & !0xfff)) >> 12;
+        let immlo = (v as u32) & 0x3;
+        let immhi = ((v as u32) >> 2) & 0x7_ffff;
+        0x9000_0000 | rd | (immlo << 29) | (immhi << 5)
+    };
+    // LDR (unsigned imm, 64-bit): imm scaled by 8 at bits 21:10.
+    let ldr = |rt: u32, rn: u32, off: u64| -> u32 {
+        0xf940_0000 | rt | (rn << 5) | ((((off & 0xfff) >> 3) as u32) << 10)
+    };
+    // ADD (imm): 12-bit immediate at bits 21:10.
+    let add = |rd: u32, rn: u32, off: u64| -> u32 {
+        0x9100_0000 | rd | (rn << 5) | (((off & 0xfff) as u32) << 10)
+    };
+
+    // PLT0 targets .got.plt[2] (the loader-filled resolver).
+    let p0 = plt.offset as usize;
+    let got2 = gp.addr + 2 * 8;
+    let a0 = plt.addr;
+    write32(out, p0, 0xa9bf_7bf0); // stp x16, x30, [sp, #-16]!
+    write32(out, p0 + 4, adrp(16, a0 + 4, got2));
+    write32(out, p0 + 8, ldr(17, 16, got2));
+    write32(out, p0 + 12, add(16, 16, got2));
+    write32(out, p0 + 16, 0xd61f_0220); // br x17
+    for k in 0..3 {
+        write32(out, p0 + 20 + k * 4, 0xd503_201f); // nop
+    }
+
+    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+        let entry_addr = plt.addr + 32 + i as u64 * 16;
+        let slot_addr = gp.addr + (3 + i as u64) * 8;
+        let e = (plt.offset + 32 + i as u64 * 16) as usize;
+        write32(out, e, adrp(16, entry_addr, slot_addr));
+        write32(out, e + 4, ldr(17, 16, slot_addr));
+        write32(out, e + 8, add(16, 16, slot_addr));
+        write32(out, e + 12, 0xd61f_0220); // br x17
+        // Lazy slot: initially points at PLT0 so the first call resolves.
+        write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let off = (rp.offset + i as u64 * 24) as usize;
+        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+    }
 }

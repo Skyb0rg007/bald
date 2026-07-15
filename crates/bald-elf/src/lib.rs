@@ -86,6 +86,14 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
         }
     }
+    /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes
+    /// on both. x86-64's PLT0 is 16 bytes; aarch64's is 32.
+    pub fn plt0_size(self) -> u64 {
+        match self {
+            Arch::X86_64 => 16,
+            Arch::Aarch64 => 32,
+        }
+    }
 }
 
 // Section types

@@ -173,6 +173,8 @@ pub enum ImportKind {
 /// blobs, and the synthetic section ids. Present iff DSOs are on the link
 /// line.
 pub struct DynInfo {
+    /// Target architecture (PLT encoding, dynamic reloc types).
+    pub arch: Arch,
     /// Building a shared library (affects preemption: an import's address is
     /// never baked in as a canonical-PLT/COPY value; it is left to a symbolic
     /// dynamic relocation for pointer equality across the process).
@@ -274,7 +276,7 @@ impl DynInfo {
     /// PLT entry address for a gidx (entry 0 is PLT0).
     pub fn plt_addr(&self, outsecs: &[OutputSection], gidx: u32) -> u64 {
         let sec = &outsecs[self.plt_sec.unwrap() as usize];
-        sec.addr + (1 + self.plt_map[&gidx] as u64) * PLT_ENTRY_SIZE
+        sec.addr + self.arch.plt0_size() + self.plt_map[&gidx] as u64 * PLT_ENTRY_SIZE
     }
     /// .got.plt slot address for PLT entry i (3 reserved slots first).
     #[allow(dead_code)]

@@ -201,6 +201,7 @@ pub fn build_dynamic_shape(
         None
     } else {
         let mut d = DynInfo {
+            arch: opts.arch,
             shared,
             preemptible: preemptible.clone(),
             dt_flags: 0,
@@ -288,9 +289,11 @@ pub fn build_dynamic_shape(
                 } else if f.abs_ref && is_import {
                     d.abs_imports.push(gidx);
                 }
-            } else if f.direct {
+            } else if f.direct || f.plt_call {
                 // Executable: canonical PLT for functions, COPY for data.
-                if sym_type == STT_OBJECT {
+                // (On x86-64 a call is R_X86_64_PLT32 → Direct; on aarch64 a
+                // CALL26 → PltCall. Data references are always Direct.)
+                if sym_type == STT_OBJECT && f.direct {
                     if size == 0 {
                         bail!(
                             "cannot copy-relocate zero-sized object {} from a shared library",
@@ -780,7 +783,7 @@ pub fn build_dynamic_shape(
             );
             let o = &mut outsecs[s as usize];
             o.align = 16;
-            o.size = (n + 1) * PLT_ENTRY_SIZE; // + PLT0
+            o.size = opts.arch.plt0_size() + n * PLT_ENTRY_SIZE; // + PLT0
             d.plt_sec = Some(s);
             let s = outsecs.get_sec(b".got.plt",
                 SHF_ALLOC | SHF_WRITE,

@@ -155,6 +155,7 @@ fn scan_file_aarch64(
     outsecs: &[OutputSection],
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
+    let mut imports = Vec::new();
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == DROPPED
             || placement.out_sec == MERGE_SEC
@@ -166,7 +167,16 @@ fn scan_file_aarch64(
         // their relocations are applied but never create GOT/dynamic needs.
         let _ = outsecs;
         for rela in obj.relas_for(shndx)? {
+            // A reference to a symbol defined in a shared object becomes an
+            // import: a call routes through the PLT (JUMP_SLOT), a GOT load
+            // through a GLOB_DAT slot.
+            let dso = dynamic_gidx(file_idx, obj, resolution, rela.sym());
             match rela.rtype() {
+                // ABS64 against a DSO import: a symbolic dynamic relocation
+                // (loader binds it; process-wide pointer equality).
+                R_AARCH64_ABS64 if dso.is_some() => {
+                    imports.push((dso.unwrap(), ImportKind::AbsRef));
+                }
                 R_AARCH64_NONE
                 | R_AARCH64_ABS64 | R_AARCH64_ABS32 | R_AARCH64_ABS16
                 | R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16
@@ -176,15 +186,22 @@ fn scan_file_aarch64(
                 | R_AARCH64_LDST8_ABS_LO12_NC | R_AARCH64_LDST16_ABS_LO12_NC
                 | R_AARCH64_LDST32_ABS_LO12_NC | R_AARCH64_LDST64_ABS_LO12_NC
                 | R_AARCH64_LDST128_ABS_LO12_NC
-                | R_AARCH64_JUMP26 | R_AARCH64_CALL26
                 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14
                 | R_AARCH64_MOVW_UABS_G0 | R_AARCH64_MOVW_UABS_G0_NC
                 | R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC
                 | R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC
                 | R_AARCH64_MOVW_UABS_G3 => {}
+                // A direct call to an imported function routes through its
+                // PLT entry; a call to a locally defined target stays direct.
+                R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
+                    if let Some(gidx) = dso {
+                        imports.push((gidx, ImportKind::PltCall));
+                    }
+                }
                 // GOT-relative: the code loads the symbol's address from a
-                // GOT slot. Allocate the slot (one per target); in a static
-                // link it holds the absolute address, filled by the writer.
+                // GOT slot. For a locally defined target the writer stores the
+                // absolute address (or a RELATIVE reloc in a PIE); for an
+                // import, a GLOB_DAT slot the loader fills.
                 R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
                     keys.push(GotEntry::Addr(got_target(
                         file_idx,
@@ -192,17 +209,20 @@ fn scan_file_aarch64(
                         resolution,
                         rela.sym(),
                     )?));
+                    if let Some(gidx) = dso {
+                        imports.push((gidx, ImportKind::Got));
+                    }
                 }
                 other => bail!(
                     "{}: aarch64 relocation type {} is not yet supported \
-                     (PLT/TLS/dynamic forms arrive in a later phase)",
+                     (TLS/IFUNC forms arrive in a later phase)",
                     obj.name,
                     other
                 ),
             }
         }
     }
-    Ok((keys, Vec::new(), Vec::new()))
+    Ok((keys, Vec::new(), imports))
 }
 
 /// Per-file relocation scan: validate relocation types, validate TLS
