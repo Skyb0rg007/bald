@@ -83,8 +83,11 @@ the auipc-label indirection), GOT_HI20, CALL_PLT auipc+jalr pairs,
 BRANCH/JAL and their compressed forms, R_RISCV_RELATIVE, ADD/SUB/SET data
 relocations, the full TLS complement (local-exec, initial-exec, and
 general-dynamic via __tls_get_addr + tls_index), and IFUNC (.iplt stubs +
-IRELATIVE). Linker relaxation is not yet performed — always correct, just
-occasionally a couple of instructions larger than a relaxing linker's.
+IRELATIVE). Linker **call relaxation** collapses `auipc+jalr` call pairs
+to a single `jal` (with R_RISCV_ALIGN padding fix-up) when in range — a
+relaxed `.text` matches ld.lld's size byte-for-byte. The marginal
+GP-relative and TLS-local-exec relaxations are not yet performed, so
+output is occasionally a couple of instructions larger — always correct.
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O

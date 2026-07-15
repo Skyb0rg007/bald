@@ -331,17 +331,37 @@ entry) whose .igot slot the resolver fills via R_RISCV_IRELATIVE. Both
 validated by decoding against the target — TP offsets against block
 offsets, the IRELATIVE addend against the resolver.
 
-Later: linker relaxation (the riscv-specific size optimization —
-correctness is unaffected without it).
+Phase 4 (call relaxation done): linker relaxation removes now-redundant
+instruction bytes once addresses are known. The byte-deletion
+infrastructure (`Deletions` in bald-layout-types) records the removed
+ranges per input section; every downstream consumer maps through it —
+symbol values and relocation offsets via `remap`, the copied image via
+`relaxed`, section sizes via `total` — and it is the identity for every
+non-relaxed section, so x86-64/aarch64 and unrelaxed riscv links are
+untouched. Call relaxation (R_RISCV_CALL/CALL_PLT with a paired
+R_RISCV_RELAX) collapses `auipc+jalr` to a single `jal` when the target
+is within ±1 MB, and R_RISCV_ALIGN padding shrinks to the minimum the
+now-closer boundary needs (required for correctness once bytes move — an
+over-aligned function stays aligned). The plan is recomputed and the
+layout rebuilt until the deletion set stops growing; deletions only ever
+grow, so it converges. A relaxed program's .text is byte-for-byte the
+same size as ld.lld's, every jal target resolves, and data references
+still resolve after the shift.
+
+Not yet relaxed: GP-relative pairs (`lui/auipc + addi/load` → a single
+gp-relative access) and TLS local-exec. Both are marginal — GP relaxation
+needs `__global_pointer$` defined and the symbol inside the ±2 KB window
+(even ld.lld rarely fires it), and TLS-LE saves one instruction per
+access. Their absence only means occasionally-larger output, never
+incorrect output.
 
 ### Deliberate limitations (roadmap order)
 
-1. **riscv64 linker relaxation** — see above; static/PIE executables,
-   dynamic linking against DSOs, shared objects, the full TLS complement
-   (local-exec, initial-exec, general-dynamic), and IFUNC work today.
-   bald never relaxes riscv sequences (auipc+addi pairs, GP-relative
-   loads), so its riscv output is occasionally a couple of instructions
-   larger than a relaxing linker's — always correct, just not minimal.
+1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
+   dominant case — every function call) works; the marginal GP-relative
+   and TLS-LE relaxations do not, so bald's riscv output is occasionally a
+   couple of instructions larger than a fully-relaxing linker's — always
+   correct, just not minimal.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully
    internalize them. Correct, just less aggressive than ld/gold.
