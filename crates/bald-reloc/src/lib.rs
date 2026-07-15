@@ -147,12 +147,15 @@ fn ifunc_target(
 /// aarch64 phase-1 scan: a static link needs no GOT/PLT/imports, so this
 /// only validates that every relocation is in the implemented static set,
 /// rejecting the dynamic/GOT/TLS forms with a clear "not yet" message.
+#[allow(clippy::too_many_arguments)]
 fn scan_file_aarch64(
     file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
     placements: &[Placement],
     outsecs: &[OutputSection],
+    preemptible: &FxHashSet<u32>,
+    shared: bool,
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
     let mut imports = Vec::new();
@@ -211,6 +214,41 @@ fn scan_file_aarch64(
                         imports.push((gidx, ImportKind::Tls));
                     }
                 }
+                // TLS general-dynamic via TLSDESC (clang's default for -fpic).
+                // A shared library keeps the 16-byte descriptor the loader
+                // resolves via R_AARCH64_TLSDESC. An executable relaxes the
+                // sequence: to initial-exec (a TP-offset GOT slot) for an
+                // imported thread-local, or to local-exec (no GOT) otherwise.
+                // Anchor the GOT need on ADR_PAGE21; the paired relocations
+                // reference the same slot and dedup to it.
+                R_AARCH64_TLSDESC_ADR_PAGE21 => {
+                    let interposable =
+                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym());
+                    if shared {
+                        keys.push(GotEntry::TlsDesc(got_target(
+                            file_idx,
+                            obj,
+                            resolution,
+                            rela.sym(),
+                        )?));
+                    } else if interposable.is_some() {
+                        keys.push(GotEntry::TpOff(got_target(
+                            file_idx,
+                            obj,
+                            resolution,
+                            rela.sym(),
+                        )?));
+                    }
+                    // An imported or preemptible thread-local needs a dynsym
+                    // entry in either mode: symbolic R_AARCH64_TLSDESC in a
+                    // library, or R_AARCH64_TLS_TPREL64 in an executable.
+                    if let Some(gidx) = interposable {
+                        imports.push((gidx, ImportKind::Tls));
+                    }
+                }
+                R_AARCH64_TLSDESC_LD64_LO12
+                | R_AARCH64_TLSDESC_ADD_LO12
+                | R_AARCH64_TLSDESC_CALL => {}
                 // A direct call to an imported function routes through its
                 // PLT entry; a call to a locally defined target stays direct.
                 R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
@@ -385,7 +423,9 @@ pub fn scan_file(
     shared: bool,
 ) -> Result<ScanResult> {
     if arch == Arch::Aarch64 {
-        return scan_file_aarch64(file_idx, obj, resolution, placements, outsecs);
+        return scan_file_aarch64(
+            file_idx, obj, resolution, placements, outsecs, preemptible, shared,
+        );
     }
     let mut keys = Vec::new();
     let mut itargets = Vec::new();

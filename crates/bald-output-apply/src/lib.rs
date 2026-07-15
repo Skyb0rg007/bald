@@ -105,7 +105,10 @@ pub fn apply_relocations(
         if layout.arch == Arch::Aarch64 {
             // GOT-relative forms reference a GOT slot's address, not the
             // symbol's; look it up (allocated during the scan). Address loads
-            // use an Addr slot; TLS initial-exec loads a TpOff slot.
+            // use an Addr slot, TLS initial-exec a TpOff slot, and a kept
+            // TLSDESC descriptor a 16-byte TlsDesc slot. When an executable
+            // relaxes TLSDESC → IE the slot is a TpOff; a relax → LE needs no
+            // slot (the offset is baked into the instruction).
             let got_slot = match rtype {
                 R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
                     let t = got_target(job.file, obj, resolution, rela.sym())?;
@@ -115,9 +118,30 @@ pub fn apply_relocations(
                     let t = got_target(job.file, obj, resolution, rela.sym())?;
                     Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
                 }
+                R_AARCH64_TLSDESC_ADR_PAGE21
+                | R_AARCH64_TLSDESC_LD64_LO12
+                | R_AARCH64_TLSDESC_ADD_LO12
+                | R_AARCH64_TLSDESC_CALL => {
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    let empty = rustc_hash::FxHashSet::default();
+                    let preempt = layout
+                        .dynamic
+                        .as_ref()
+                        .map(|d| &d.preemptible)
+                        .unwrap_or(&empty);
+                    if layout.shared {
+                        Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(t)))
+                    } else if bald_reloc::interposable_gidx(job.file, obj, resolution, preempt, rela.sym())
+                        .is_some()
+                    {
+                        Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             };
-            aarch64::apply(dst, off, rtype, s, a, p, tp, got_slot, &err_ctx)?;
+            aarch64::apply(dst, off, rtype, s, a, p, tp, layout.shared, got_slot, &err_ctx)?;
             continue;
         }
 

@@ -94,6 +94,14 @@ impl Arch {
             Arch::Aarch64 => R_AARCH64_TLS_TPREL64,
         }
     }
+    /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
+    /// installs a resolver returning the TP-relative offset).
+    pub fn r_tlsdesc(self) -> u32 {
+        match self {
+            Arch::X86_64 => R_X86_64_TLSDESC,
+            Arch::Aarch64 => R_AARCH64_TLSDESC,
+        }
+    }
     /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes
     /// on both. x86-64's PLT0 is 16 bytes; aarch64's is 32.
     pub fn plt0_size(self) -> u64 {
@@ -359,12 +367,20 @@ pub const R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC: u32 = 542;
 pub const R_AARCH64_TLSLE_ADD_TPREL_HI12: u32 = 549;
 pub const R_AARCH64_TLSLE_ADD_TPREL_LO12: u32 = 550;
 pub const R_AARCH64_TLSLE_ADD_TPREL_LO12_NC: u32 = 551;
+// TLS general-dynamic via TLSDESC: an adrp/ldr/add/blr sequence that loads
+// a 16-byte descriptor's address, kept in shared objects and relaxed to
+// initial- or local-exec in executables.
+pub const R_AARCH64_TLSDESC_ADR_PAGE21: u32 = 562;
+pub const R_AARCH64_TLSDESC_LD64_LO12: u32 = 563;
+pub const R_AARCH64_TLSDESC_ADD_LO12: u32 = 564;
+pub const R_AARCH64_TLSDESC_CALL: u32 = 569;
 // Dynamic relocation types (loader-applied).
 pub const R_AARCH64_COPY: u32 = 1024;
 pub const R_AARCH64_GLOB_DAT: u32 = 1025;
 pub const R_AARCH64_JUMP_SLOT: u32 = 1026;
 pub const R_AARCH64_RELATIVE: u32 = 1027;
 pub const R_AARCH64_TLS_TPREL64: u32 = 1030;
+pub const R_AARCH64_TLSDESC: u32 = 1031;
 pub const R_AARCH64_IRELATIVE: u32 = 1032;
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

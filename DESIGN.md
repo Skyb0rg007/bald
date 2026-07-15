@@ -239,14 +239,26 @@ R_AARCH64_TLS_TPREL64 (`Arch::r_tpoff64`) when imported from a DSO or
 exported from a shared object. Local-exec output is byte-identical to
 ld.lld; the GOT-slot and dynamic-reloc forms match it record-for-record.
 
-Later phases: general-dynamic / TLSDESC TLS, IFUNC (IRELATIVE), and
-range-extension veneers for branches beyond ±128 MB.
+Phase 3b (done): general-dynamic TLS via TLSDESC (clang's default for
+-fpic). A shared object keeps the four-instruction descriptor sequence
+(adrp/ldr/add/blr) pointing at a 16-byte GOT descriptor the loader
+resolves via R_AARCH64_TLSDESC (`Arch::r_tlsdesc`) — module-local
+thread-locals carry their block offset as the addend, imported ones bind
+to a dynsym symbol, so the library stays dlopen-able with no
+DF_STATIC_TLS. An executable relaxes the sequence in place: to
+initial-exec (adrp/ldr from a TP-offset GOT slot, ADD/CALL → nop) for an
+imported thread-local, or to local-exec (movz/movk the constant offset,
+ADD/CALL → nop) otherwise. The relaxations are byte-identical to ld.lld
+and the kept-descriptor relocations match it record-for-record.
+
+Later phases: IFUNC (IRELATIVE) and range-extension veneers for branches
+beyond ±128 MB.
 
 ### Deliberate limitations (roadmap order)
 
-1. **aarch64 ELF general-dynamic TLS + IFUNC + veneers** — see above;
-   static, -fpic, PIE, dynamic linking against DSOs, and local-exec /
-   initial-exec TLS work today.
+1. **aarch64 ELF IFUNC + veneers** — see above; static, -fpic, PIE,
+   dynamic linking against DSOs, and the full TLS complement (local-exec,
+   initial-exec, and general-dynamic/TLSDESC) work today.
 2. **riscv64** backend behind the same `Arch` abstraction.
 2. **LTO internalization**: IR-only symbols are kept visible rather than
    marked LDPR_PREVAILING_DEF_IRONLY, so the plugin can't drop or fully

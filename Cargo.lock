@@ -298,6 +298,7 @@ dependencies = [
  "bald-layout-types",
  "bald-reloc",
  "bald-resolve",
+ "rustc-hash",
 ]
 
 [[package]]

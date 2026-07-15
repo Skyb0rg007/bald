@@ -346,7 +346,7 @@ pub fn write_dynamic(
                         };
                         emit(&mut off, Rela {
                             r_offset: at,
-                            r_info: sym | R_X86_64_TLSDESC as u64,
+                            r_info: sym | layout.arch.r_tlsdesc() as u64,
                             r_addend: addend,
                         });
                     }

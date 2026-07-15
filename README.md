@@ -67,10 +67,12 @@ against `ld64.lld`.
 
 **aarch64 ELF** links static, -fpic, and PIE executables, dynamically
 against shared libraries (aarch64 PLT/GOT, JUMP_SLOT/GLOB_DAT/RELATIVE),
-builds shared objects (`-shared`), and handles local-exec/initial-exec
-TLS (variant 1, TP-relative offsets patched inline or via GOT slots with
-TLS_TPREL64 for imports). General-dynamic/TLSDESC TLS, IFUNC, and
-long-branch veneers for aarch64 are the remaining phases.
+builds shared objects (`-shared`), and handles the full TLS complement
+(variant 1): local-exec and initial-exec (TP-relative offsets patched
+inline or loaded from GOT slots, TLS_TPREL64 for imports) plus
+general-dynamic via TLSDESC (kept as loader-resolved descriptors in
+shared objects, relaxed to LE/IE in executables). IFUNC and long-branch
+veneers for aarch64 are the remaining phases.
 
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O

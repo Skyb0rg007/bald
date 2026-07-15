@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-input = { path = "../bald-input" }
