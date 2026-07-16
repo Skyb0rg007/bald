@@ -328,6 +328,12 @@ pub fn bin_sections(
     // output offsets are deterministic.
     let mut merge: FxHashMap<(u32, u32), FragMap> = FxHashMap::default();
     {
+        // NB: the dedup tables are grown incrementally rather than pre-sized.
+        // Pre-reserving to the (unknown) distinct-fragment count removes ~15M
+        // instructions of rehashing on a ripgrep link's .debug_str, but the
+        // large sparse allocation that requires measured *slower* on the wall
+        // clock — incremental growth keeps the table hot in cache, which beats
+        // the rehashing it avoids. Instruction count is misleading here.
         let mut dedup: FxHashMap<u32, FxHashMap<&'static [u8], u32>> = FxHashMap::default();
         for &(file_idx, shndx) in &merge_inputs {
             let obj = &files[file_idx as usize];
@@ -345,22 +351,31 @@ pub fn bin_sections(
             let osec = &mut outsecs[idx as usize];
 
             let mut frags = Vec::new();
-            let mut pos = 0usize;
-            while pos < data.len() {
-                let len = if strings {
-                    // Validated by is_mergeable: data ends with NUL.
-                    data[pos..].iter().position(|&b| b == 0).unwrap() + 1
-                } else {
-                    entsize
-                };
-                let frag = &data[pos..pos + len];
+            let mut intern = |frag: &'static [u8], start: usize, len: usize| {
                 let out = *table.entry(frag).or_insert_with(|| {
                     let o = align_up(osec.size, align);
                     osec.size = o + len as u64;
                     o as u32
                 });
-                frags.push((pos as u32, out, len as u32));
-                pos += len;
+                frags.push((start as u32, out, len as u32));
+            };
+            if strings {
+                // The section is a run of NUL-terminated strings (is_mergeable
+                // validated the trailing NUL). One SIMD-accelerated pass over
+                // the buffer finds every terminator; the previous per-string
+                // byte-at-a-time scan cost ~50M instructions on a ripgrep link's
+                // .debug_str (a hand-rolled SWAR word scan measured slower).
+                let mut start = 0usize;
+                for nul in memchr::memchr_iter(0, data) {
+                    intern(&data[start..=nul], start, nul + 1 - start);
+                    start = nul + 1;
+                }
+            } else {
+                let mut pos = 0usize;
+                while pos + entsize <= data.len() {
+                    intern(&data[pos..pos + entsize], pos, entsize);
+                    pos += entsize;
+                }
             }
             merge.insert((file_idx, shndx), FragMap { outsec: idx, frags });
         }
