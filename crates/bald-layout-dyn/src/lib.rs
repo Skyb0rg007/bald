@@ -175,6 +175,12 @@ pub fn build_dynamic_shape(
 
     // --- Scan relocations: decide which symbols need GOT slots, and reject
     // unsupported relocation types before spending time on layout.
+    // IFUNC references are rare (glibc, a few crypto libraries); most links
+    // define none. When there are none, scan_file's per-relocation ifunc probe
+    // is pure overhead, so settle it once here and let the scan skip it.
+    let has_ifuncs = files
+        .par_iter()
+        .any(|obj| obj.symbols.iter().any(|s| s.sym_type() == STT_GNU_IFUNC));
     // The scan is parallel per file; per-file GOT demands are merged
     // sequentially so slot order is deterministic.
     let per_file_got: Vec<ScanResult> = files
@@ -192,6 +198,7 @@ pub fn build_dynamic_shape(
                 &preemptible,
                 pic,
                 shared,
+                has_ifuncs,
             )
         })
         .collect::<Result<_>>()?;
