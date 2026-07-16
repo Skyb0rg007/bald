@@ -202,6 +202,19 @@ impl GotTable {
     pub fn offset_of(&self, entry: GotEntry) -> u64 {
         self.offsets[&entry]
     }
+    /// Per-global byte offset of each global's `Addr` slot, indexed by global
+    /// index (`u32::MAX` where a global has no `Addr` slot). Built once from
+    /// the entry list so the apply pass can skip the per-relocation hash lookup
+    /// for the common GOTPCREL-slot case.
+    pub fn global_addr_offsets(&self, num_globals: usize) -> Vec<u32> {
+        let mut v = vec![u32::MAX; num_globals];
+        for (entry, off) in &self.entries {
+            if let GotEntry::Addr(GotTarget::Global(g)) = entry {
+                v[*g as usize] = *off as u32;
+            }
+        }
+        v
+    }
 }
 
 /// IFUNC canonical-address table: every referenced STT_GNU_IFUNC symbol gets
@@ -386,6 +399,11 @@ pub struct Layout {
     pub got: GotTable,
     pub got_sec: Option<u32>,
     pub got_addr: u64,
+    /// Per-global byte offset of each global's `Addr` GOT slot (or `u32::MAX`
+    /// when it has none), indexed by global index. Lets the apply pass resolve
+    /// the common GOTPCREL-slot case with a single indexed load instead of
+    /// re-hashing a `GotEntry` per relocation.
+    pub got_addr_off_global: Vec<u32>,
     pub eh: EhFrames,
     pub eh_sec: Option<u32>,
     pub eh_hdr_sec: Option<u32>,

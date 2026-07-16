@@ -43,6 +43,30 @@ fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow
     )
 }
 
+/// Byte offset within `.got` of a symbol's `Addr` slot — the target of a plain
+/// GOTPCREL/GOT64 indirection. Globals (the overwhelming majority) resolve
+/// through the precomputed gidx-indexed table with a single load; locals fall
+/// back to the `GotEntry` hash. Equivalent to
+/// `offset_of(Addr(got_target(..)))`, which the fallback preserves exactly.
+#[inline]
+fn got_addr_offset(
+    file: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    layout: &Layout,
+    sym_idx: usize,
+) -> Result<u64> {
+    if sym_idx >= obj.first_global {
+        let gidx = resolution.file_globals[file as usize][sym_idx - obj.first_global];
+        let off = layout.got_addr_off_global[gidx as usize];
+        if off != u32::MAX {
+            return Ok(off as u64);
+        }
+    }
+    let t = got_target(file, obj, resolution, sym_idx as u32)?;
+    Ok(layout.got.offset_of(GotEntry::Addr(t)))
+}
+
 pub fn apply_relocations(
     job: &Job,
     dst: &mut [u8],
@@ -264,8 +288,7 @@ pub fn apply_relocations(
             R_X86_64_GOTPC64 => write64(dst, off, (layout.got_addr as i64 + a - p) as u64),
             R_X86_64_GOTOFF64 => write64(dst, off, (s + a - layout.got_addr as i64) as u64),
             R_X86_64_GOT64 => {
-                let t = got_target(job.file, obj, resolution, rela.sym())?;
-                let slot = layout.got.offset_of(GotEntry::Addr(t));
+                let slot = got_addr_offset(job.file, obj, resolution, layout, sym_idx)?;
                 write64(dst, off, (slot as i64 + a) as u64);
             }
             R_X86_64_PLTOFF64 => {
@@ -478,9 +501,8 @@ pub fn apply_relocations(
                         write32(dst, off, v as u32);
                     }
                     GotUse::Slot => {
-                        let t = got_target(job.file, obj, resolution, rela.sym())?;
-                        let got_entry =
-                            layout.got_addr + layout.got.offset_of(GotEntry::Addr(t));
+                        let got_entry = layout.got_addr
+                            + got_addr_offset(job.file, obj, resolution, layout, sym_idx)?;
                         let v = got_entry as i64 + a - p;
                         check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
                         write32(dst, off, v as u32);
