@@ -267,7 +267,10 @@ impl ObjectFile {
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed
     /// sections yield their decompressed content).
     pub fn section_bytes(&self, idx: usize) -> Result<&'static [u8]> {
-        if let Some(&(bytes, _)) = self.decompressed.get(&(idx as u32)) {
+        // Most objects have no SHF_COMPRESSED sections; skip the map lookup.
+        if !self.decompressed.is_empty()
+            && let Some(&(bytes, _)) = self.decompressed.get(&(idx as u32))
+        {
             return Ok(bytes);
         }
         section_data(self.data, self.sections, idx, &self.name)
@@ -276,13 +279,13 @@ impl ObjectFile {
     /// Output-relevant (size, alignment) of section `idx`: the decompressed
     /// geometry for SHF_COMPRESSED sections, the header's otherwise.
     pub fn section_geometry(&self, idx: usize) -> (u64, u64) {
-        match self.decompressed.get(&(idx as u32)) {
-            Some(&(bytes, align)) => (bytes.len() as u64, align.max(1)),
-            None => {
-                let shdr = &self.sections[idx];
-                (shdr.sh_size, shdr.sh_addralign.max(1))
-            }
+        if !self.decompressed.is_empty()
+            && let Some(&(bytes, align)) = self.decompressed.get(&(idx as u32))
+        {
+            return (bytes.len() as u64, align.max(1));
         }
+        let shdr = &self.sections[idx];
+        (shdr.sh_size, shdr.sh_addralign.max(1))
     }
 
     /// Contents of a SHT_GROUP section: [flags, member section indices...].

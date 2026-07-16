@@ -50,6 +50,10 @@ impl Deletions {
     /// ends at or before it. Bytes inside a deleted range never survive to be
     /// referenced (deletions cover only removed instruction tails).
     pub fn remap(&self, file: u32, shndx: u32, off: u64) -> u64 {
+        // No relaxation (every x86-64/aarch64 link): identity, no map lookup.
+        if self.map.is_empty() {
+            return off;
+        }
         let mut d = 0u64;
         if let Some(v) = self.map.get(&(file, shndx)) {
             for &(o, c) in v {
@@ -64,6 +68,9 @@ impl Deletions {
     }
     /// Total bytes removed from a section (its output size shrinks by this).
     pub fn total(&self, file: u32, shndx: u32) -> u64 {
+        if self.map.is_empty() {
+            return 0;
+        }
         self.map
             .get(&(file, shndx))
             .map(|v| v.iter().map(|&(_, c)| c as u64).sum())
@@ -82,6 +89,9 @@ impl Deletions {
     /// A section's relaxed byte image: `input` with every deleted range
     /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.
     pub fn relaxed<'a>(&self, file: u32, shndx: u32, input: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        if self.map.is_empty() {
+            return std::borrow::Cow::Borrowed(input);
+        }
         let Some(dels) = self.map.get(&(file, shndx)) else {
             return std::borrow::Cow::Borrowed(input);
         };
