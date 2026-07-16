@@ -611,13 +611,25 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
     // otherwise be a serial per-byte loop — the dominant cost of a --build-id
     // link. The chunk index seeds each chunk so order and length both matter.
     const CHUNK: usize = 1 << 20;
-    let mix = |h: &mut [u64; 3], v: u64| {
-        for lane in h.iter_mut() {
-            *lane ^= v;
-            *lane = lane.wrapping_mul(PRIME);
-            *lane ^= *lane >> 29;
-        }
+    // Per-lane mix. Each 8-byte word feeds exactly one lane (round-robin), so
+    // the three lanes are independent hash streams over interleaved words —
+    // one multiply per word instead of three, at the same 160-bit output width
+    // and distribution. Order and length still matter (words stay ordered
+    // within a lane; the length is folded in below).
+    let mix1 = |h: u64, v: u64| -> u64 {
+        let h = (h ^ v).wrapping_mul(PRIME);
+        h ^ (h >> 29)
     };
+    // Combine the mix of the final short tail (0..8 bytes) into a lane.
+    let tail = |h: u64, rem: &[u8]| -> u64 {
+        if rem.is_empty() {
+            return h;
+        }
+        let mut buf = [0u8; 8];
+        buf[..rem.len()].copy_from_slice(rem);
+        mix1(h, u64::from_le_bytes(buf))
+    };
+    let rd = |w: &[u8]| u64::from_le_bytes(w.try_into().unwrap());
     let partials: Vec<[u64; 3]> = data
         .par_chunks(CHUNK)
         .enumerate()
@@ -627,16 +639,22 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
                 0x1319_8A2E_0370_7344,
                 0xA409_3822_299F_31D0,
             ];
-            let mut words = chunk.chunks_exact(8);
-            for w in &mut words {
-                mix(&mut h, u64::from_le_bytes(w.try_into().unwrap()));
+            let mut triples = chunk.chunks_exact(24);
+            for t in &mut triples {
+                h[0] = mix1(h[0], rd(&t[0..8]));
+                h[1] = mix1(h[1], rd(&t[8..16]));
+                h[2] = mix1(h[2], rd(&t[16..24]));
             }
-            let rem = words.remainder();
-            if !rem.is_empty() {
-                let mut buf = [0u8; 8];
-                buf[..rem.len()].copy_from_slice(rem);
-                mix(&mut h, u64::from_le_bytes(buf));
+            // 0..24 trailing bytes: whole words round-robin, then the short tail.
+            let rem = triples.remainder();
+            let mut lane = 0;
+            let mut off = 0;
+            while off + 8 <= rem.len() {
+                h[lane] = mix1(h[lane], rd(&rem[off..off + 8]));
+                off += 8;
+                lane += 1;
             }
+            h[lane] = tail(h[lane], &rem[off..]);
             h
         })
         .collect();
@@ -653,7 +671,9 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
             h[lane] ^= h[lane] >> 32;
         }
     }
-    mix(&mut h, data.len() as u64);
+    for lane in h.iter_mut() {
+        *lane = mix1(*lane, data.len() as u64);
+    }
     // Final avalanche (splitmix64 finalizer) per lane.
     for lane in h.iter_mut() {
         *lane = (*lane ^ (*lane >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
