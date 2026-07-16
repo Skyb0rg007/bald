@@ -517,7 +517,11 @@ fn assign_addresses(
         let bss_addr = outsecs[*by_name.get(b".bss".as_slice()).unwrap() as usize].addr;
         resolution.globals[*gidx as usize].value = bss_addr + offset;
     }
-    for (gidx, g) in resolution.globals.iter_mut().enumerate() {
+    // Each global's value depends only on read-only shared state (placements,
+    // outsecs, merge, iplt, dyn_info) and writes only its own slot, so this
+    // scatters across cores. On large links (100k+ globals) it is a serial
+    // hotspot otherwise.
+    resolution.globals.par_iter_mut().enumerate().try_for_each(|(gidx, g)| -> Result<()> {
         match g.def {
             Definition::Section(r) => {
                 let obj = &files[r.file as usize];
@@ -528,7 +532,7 @@ fn assign_addresses(
                     && placements[r.file as usize][sym.st_shndx as usize].out_sec == DROPPED
                 {
                     g.value = 0;
-                    continue;
+                    return Ok(());
                 }
                 g.value =
                     section_sym_value(obj, r.file, sym, &placements[r.file as usize], &outsecs, &merge, deletions)
@@ -602,7 +606,8 @@ fn assign_addresses(
                 };
             }
         }
-    }
+        Ok(())
+    })?;
 
     // --- Precompute every symbol's value per file (parallel). The relocation
     // loop then never touches a hash map: locals are computed from placements,
