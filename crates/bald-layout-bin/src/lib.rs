@@ -30,14 +30,7 @@ pub struct Bin {
 /// Anything unusual falls back to plain copying — never wrong, just larger.
 fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
     let f = shdr.sh_flags;
-    // Non-alloc SHF_MERGE sections are merged too — most importantly the
-    // debug string tables (.debug_str, .debug_line_str), which are large
-    // (often the single biggest section) and highly redundant across objects.
-    // References into them are STT_SECTION relocations whose addend picks the
-    // fragment, mapped by the same path as alloc merge sections; a non-alloc
-    // merged section simply has address 0, so the mapped result is the string's
-    // output offset — exactly what a DW_FORM_strp reference needs.
-    if f & SHF_MERGE == 0 || f & (SHF_WRITE | SHF_TLS) != 0 {
+    if f & SHF_MERGE == 0 || f & SHF_ALLOC == 0 || f & (SHF_WRITE | SHF_TLS) != 0 {
         return false;
     }
     // A mergeable section may legitimately carry relocations: GCC puts
