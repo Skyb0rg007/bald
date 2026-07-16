@@ -108,8 +108,15 @@ fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
         return true;
     }
     // Non-alloc: marker and intermediate-representation sections carry
-    // linker-input metadata, not output content.
-    if name == b".note.GNU-stack" || name.starts_with(b".gnu.lto_") {
+    // linker-input metadata, not output content. `.llvmbc`/`.llvmcmd` are
+    // LLVM's embedded bitcode and command line (rustc emits them into every
+    // rlib for potential LTO); a final link drops them, as lld/mold/wild do —
+    // otherwise they bloat the output by megabytes (e.g. ~7 MiB on ripgrep).
+    if name == b".note.GNU-stack"
+        || name.starts_with(b".gnu.lto_")
+        || name == b".llvmbc"
+        || name == b".llvmcmd"
+    {
         return false;
     }
     if strip_debug && (name.starts_with(b".debug_") || name.starts_with(b".zdebug_")) {
