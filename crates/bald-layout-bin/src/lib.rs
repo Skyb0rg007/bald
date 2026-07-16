@@ -30,7 +30,13 @@ pub struct Bin {
 /// Anything unusual falls back to plain copying — never wrong, just larger.
 fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
     let f = shdr.sh_flags;
-    if f & SHF_MERGE == 0 || f & SHF_ALLOC == 0 || f & (SHF_WRITE | SHF_TLS) != 0 {
+    // Non-alloc mergeable sections count too: `.debug_str` / `.debug_line_str`
+    // (and `.comment`) are SHF_MERGE|SHF_STRINGS but unallocated, and carry
+    // heavy cross-object string duplication — deduping them roughly halves the
+    // debug-string output. The fragment machinery is offset-based (a non-alloc
+    // output section has base address 0, so `map_addr` yields the in-section
+    // offset a `DW_FORM_strp` relocation needs), so it works unchanged here.
+    if f & SHF_MERGE == 0 || f & (SHF_WRITE | SHF_TLS) != 0 {
         return false;
     }
     // A mergeable section may legitimately carry relocations: GCC puts
