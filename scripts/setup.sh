@@ -14,14 +14,37 @@ log() { echo "==> $*"; }
 [ -d "$REF/mold/.git" ] || git clone --depth 1 https://github.com/rui314/mold.git "$REF/mold"
 [ -d "$REF/wild/.git" ] || git clone --depth 1 https://github.com/davidlattimore/wild.git "$REF/wild"
 
-# --- hyperfine (benchmark driver) -----------------------------------------
-if command -v hyperfine >/dev/null 2>&1; then
-    log "hyperfine already installed ($(hyperfine --version))"
-else
-    log "installing hyperfine"
+# --- apt packages ---------------------------------------------------------
+# Everything the test suite and benchmarks need beyond the base image:
+#   hyperfine        benchmark driver (scripts/bench*.sh)
+#   mingw-w64        Windows CRT + headers/import libs, so the PE backend can
+#                    link a real CRT program (tests/pe.rs end-to-end test)
+#   wine64 / wine    runs the linked PE executables under the same test
+#   musl-tools       musl-gcc + libc.a for the static-archive benchmark
+#                    workload (scripts/bench-vs-all.sh Workload 2)
+# aarch64 Windows objects are produced by clang (already in the base image)
+# targeting aarch64-pc-windows, so no aarch64 mingw cross-gcc is needed.
+APT_PKGS=(hyperfine mingw-w64 musl-tools)
+# Wine's package name differs across releases; prefer wine64, fall back to wine.
+command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
+
+MISSING_APT=()
+for pkg in "${APT_PKGS[@]}"; do
+    dpkg -s "$pkg" >/dev/null 2>&1 || MISSING_APT+=("$pkg")
+done
+if [ "${#MISSING_APT[@]}" -gt 0 ]; then
+    log "installing apt packages: ${MISSING_APT[*]}"
     $SUDO apt-get update -qq
-    $SUDO apt-get install -y hyperfine
+    # wine64 may be unavailable on some releases; fall back to plain wine.
+    $SUDO apt-get install -y "${MISSING_APT[@]}" \
+        || { MISSING_APT=("${MISSING_APT[@]/wine64/wine}"); \
+             $SUDO apt-get install -y "${MISSING_APT[@]}"; }
+else
+    log "apt packages already present: ${APT_PKGS[*]}"
 fi
+command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
+    && x86_64-w64-mingw32-gcc --version | head -1 || log "mingw-w64 not found"
+command -v wine >/dev/null 2>&1 && wine --version 2>/dev/null | head -1 || true
 
 # --- build mold (cmake/ninja, release) ------------------------------------
 if [ -x "$REF/mold/build/mold" ]; then

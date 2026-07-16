@@ -622,10 +622,18 @@ fn assign_addresses(
                     let gidx = resolution.file_globals[file_idx][i - obj.first_global];
                     vals[i] = resolution.globals[gidx as usize].value;
                 } else if !sym.is_undef() {
-                    // Locals in dropped sections keep value 0; relocations
-                    // against them only occur from sections we also dropped.
-                    vals[i] =
-                        section_sym_value(
+                    // Locals in dropped or eh-frame sections keep value 0;
+                    // relocations against them only occur from sections we also
+                    // dropped. Checking this cheaply here matters: with
+                    // --gc-sections most local symbols land in dropped sections,
+                    // and letting section_sym_value take its error path for each
+                    // would build tens of thousands of throwaway format! strings.
+                    let dropped = sym.st_shndx < SHN_LORESERVE
+                        && placements[file_idx]
+                            .get(sym.st_shndx as usize)
+                            .is_some_and(|p| p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC);
+                    if !dropped {
+                        vals[i] = section_sym_value(
                             obj,
                             file_idx as u32,
                             sym,
@@ -635,12 +643,13 @@ fn assign_addresses(
                             deletions,
                         )
                         .unwrap_or(0);
-                    if sym.sym_type() == STT_GNU_IFUNC
-                        && let Some(&slot) = iplt
-                            .slots
-                            .get(&GotTarget::Local(file_idx as u32, i as u32))
-                    {
-                        vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                        if sym.sym_type() == STT_GNU_IFUNC
+                            && let Some(&slot) = iplt
+                                .slots
+                                .get(&GotTarget::Local(file_idx as u32, i as u32))
+                        {
+                            vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                        }
                     }
                 }
             }
