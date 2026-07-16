@@ -150,6 +150,7 @@ dependencies = [
  "bald-layout-types",
  "bald-resolve",
  "memchr",
+ "rayon",
  "rustc-hash",
 ]
 

@@ -4,6 +4,7 @@
 //! every later phase keys on.
 
 use anyhow::{bail, Result};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
@@ -328,54 +329,66 @@ pub fn bin_sections(
     // output offsets are deterministic.
     let mut merge: FxHashMap<(u32, u32), FragMap> = FxHashMap::default();
     {
-        // NB: the dedup tables are grown incrementally rather than pre-sized.
-        // Pre-reserving to the (unknown) distinct-fragment count removes ~15M
-        // instructions of rehashing on a ripgrep link's .debug_str, but the
-        // large sparse allocation that requires measured *slower* on the wall
-        // clock — incremental growth keeps the table hot in cache, which beats
-        // the rehashing it avoids. Instruction count is misleading here.
+        // Phase 1 (parallel): split each mergeable section into fragment
+        // boundaries. This is the scan-heavy half (SIMD NUL search over ~12 MB
+        // of .debug_str on a ripgrep link) and every section is independent, so
+        // it fans out across cores. Only boundaries are produced here; the
+        // order-dependent dedup stays serial below.
+        let boundaries: Vec<Vec<(u32, u32)>> = merge_inputs
+            .par_iter()
+            .map(|&(file_idx, shndx)| -> Result<Vec<(u32, u32)>> {
+                let obj = &files[file_idx as usize];
+                let shdr = &obj.sections[shndx as usize];
+                let data = obj.section_bytes(shndx as usize)?;
+                let mut v = Vec::new();
+                if shdr.sh_flags & SHF_STRINGS != 0 {
+                    // is_mergeable validated the trailing NUL; one SIMD pass
+                    // finds every terminator (a byte-at-a-time or hand-rolled
+                    // SWAR scan both measured slower).
+                    let mut start = 0usize;
+                    for nul in memchr::memchr_iter(0, data) {
+                        v.push((start as u32, (nul + 1 - start) as u32));
+                        start = nul + 1;
+                    }
+                } else {
+                    let entsize = (shdr.sh_entsize as usize).max(1);
+                    let mut pos = 0usize;
+                    while pos + entsize <= data.len() {
+                        v.push((pos as u32, entsize as u32));
+                        pos += entsize;
+                    }
+                }
+                Ok(v)
+            })
+            .collect::<Result<_>>()?;
+
+        // Phase 2 (serial): keep one copy of each distinct fragment and assign
+        // output offsets. Sequential and in command-line order, so offsets are
+        // deterministic — identical to a fully serial dedup. The tables grow
+        // incrementally rather than pre-sized: reserving to the (unknown)
+        // distinct-fragment count removes ~15M instructions of rehashing but the
+        // large sparse allocation measured slower on the wall clock (incremental
+        // growth stays hot in cache).
         let mut dedup: FxHashMap<u32, FxHashMap<&'static [u8], u32>> = FxHashMap::default();
-        for &(file_idx, shndx) in &merge_inputs {
+        for (si, &(file_idx, shndx)) in merge_inputs.iter().enumerate() {
             let obj = &files[file_idx as usize];
             let shdr = &obj.sections[shndx as usize];
             let data = obj.section_bytes(shndx as usize)?;
-            let idx = outsecs.get_sec(obj.section_name(shdr),
-                shdr.sh_flags,
-                shdr.sh_type,
-            );
+            let idx = outsecs.get_sec(obj.section_name(shdr), shdr.sh_flags, shdr.sh_type);
             let align = shdr.sh_addralign.max(1);
             outsecs[idx as usize].align = outsecs[idx as usize].align.max(align);
-            let strings = shdr.sh_flags & SHF_STRINGS != 0;
-            let entsize = shdr.sh_entsize as usize;
             let table = dedup.entry(idx).or_default();
             let osec = &mut outsecs[idx as usize];
 
-            let mut frags = Vec::new();
-            let mut intern = |frag: &'static [u8], start: usize, len: usize| {
+            let mut frags = Vec::with_capacity(boundaries[si].len());
+            for &(in_off, len) in &boundaries[si] {
+                let frag = &data[in_off as usize..in_off as usize + len as usize];
                 let out = *table.entry(frag).or_insert_with(|| {
                     let o = align_up(osec.size, align);
                     osec.size = o + len as u64;
                     o as u32
                 });
-                frags.push((start as u32, out, len as u32));
-            };
-            if strings {
-                // The section is a run of NUL-terminated strings (is_mergeable
-                // validated the trailing NUL). One SIMD-accelerated pass over
-                // the buffer finds every terminator; the previous per-string
-                // byte-at-a-time scan cost ~50M instructions on a ripgrep link's
-                // .debug_str (a hand-rolled SWAR word scan measured slower).
-                let mut start = 0usize;
-                for nul in memchr::memchr_iter(0, data) {
-                    intern(&data[start..=nul], start, nul + 1 - start);
-                    start = nul + 1;
-                }
-            } else {
-                let mut pos = 0usize;
-                while pos + entsize <= data.len() {
-                    intern(&data[pos..pos + entsize], pos, entsize);
-                    pos += entsize;
-                }
+                frags.push((in_off, out, len));
             }
             merge.insert((file_idx, shndx), FragMap { outsec: idx, frags });
         }
