@@ -104,6 +104,7 @@ dependencies = [
  "bald-elf",
  "bald-input",
  "bald-resolve",
+ "rayon",
 ]
 
 [[package]]
