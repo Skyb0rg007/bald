@@ -87,7 +87,25 @@ fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
 
 #[inline]
 fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
-    haystack.iter().position(|&b| b == needle)
+    // Word-at-a-time (SWAR) scan: symbol-name null-termination lookups run over
+    // long mangled Rust names, so checking eight bytes per step instead of one
+    // is a large win on the string-table hot paths. The classic zero-in-word
+    // trick locates the first matching byte within a word.
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let broadcast = (needle as u64).wrapping_mul(ONES);
+    let mut i = 0;
+    while i + 8 <= haystack.len() {
+        // XOR makes matching bytes zero; the mask then has 0x80 in each byte
+        // position that was zero (i.e. equal to `needle`).
+        let w = u64::from_le_bytes(haystack[i..i + 8].try_into().unwrap()) ^ broadcast;
+        let mask = w.wrapping_sub(ONES) & !w & HIGH;
+        if mask != 0 {
+            return Some(i + (mask.trailing_zeros() / 8) as usize);
+        }
+        i += 8;
+    }
+    haystack[i..].iter().position(|&b| b == needle).map(|p| i + p)
 }
 
 /// A parsed relocatable object file. All slices point into the leaked mmap.
