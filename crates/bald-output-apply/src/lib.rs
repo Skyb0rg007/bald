@@ -82,7 +82,9 @@ pub fn apply_relocations(
     let shndx = job.shndx as usize;
     let relas = obj.relas_for(shndx)?;
     let values = &layout.values[job.file as usize];
-    let merge_sym = &layout.merge_sym[job.file as usize];
+    // Resliced to `values.len()` (equal by construction) so the shared
+    // `sym_idx < values.len()` guard also elides this table's bounds check.
+    let merge_sym = &layout.merge_sym[job.file as usize][..values.len()];
     // Relaxation decisions must look at pristine input bytes (matching the
     // scan pass), not output bytes that other relocations may have touched.
     let src = obj.section_bytes(shndx)?;
@@ -101,7 +103,10 @@ pub fn apply_relocations(
             continue;
         }
         let sym_idx = rela.sym() as usize;
-        if sym_idx >= obj.symbols.len() {
+        // Guard against `values.len()` (== `obj.symbols.len()` by construction):
+        // this bound directly dominates the hot `values[sym_idx]` load below, so
+        // the compiler can elide that load's own bounds check.
+        if sym_idx >= values.len() {
             bail!("{}: relocation references bad symbol index {sym_idx}", obj.name);
         }
         if values[sym_idx] == DEFERRED_VALUE {
@@ -130,7 +135,7 @@ pub fn apply_relocations(
                 as i64;
             a = 0;
         }
-        let p = (job.addr + rela.r_offset) as i64;
+        let p = (job.addr + off as u64) as i64;
 
         // aarch64 relocations use their own instruction-field encodings and
         // bounds checking; the x86-64 match below never sees them.
