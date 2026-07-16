@@ -528,7 +528,7 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
             let st_shndx = rd_u16(off + 6)?;
             let nm = {
                 let rest = strtab.get(st_name..).unwrap_or(b"");
-                let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+                let end = memchr(0, rest).unwrap_or(rest.len());
                 &rest[..end]
             };
             let binding = st_info >> 4;
