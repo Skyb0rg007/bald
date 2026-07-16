@@ -616,10 +616,11 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
     // one multiply per word instead of three, at the same 160-bit output width
     // and distribution. Order and length still matter (words stay ordered
     // within a lane; the length is folded in below).
-    let mix1 = |h: u64, v: u64| -> u64 {
-        let h = (h ^ v).wrapping_mul(PRIME);
-        h ^ (h >> 29)
-    };
+    // FNV-1a step per 8-byte word. Per-word diffusion beyond the multiply is
+    // unnecessary: each lane's stream is avalanched once at the end (splitmix64
+    // finalizer below), which is what gives the digest its distribution — the
+    // inner loop only needs to fold every word in so any change propagates.
+    let mix1 = |h: u64, v: u64| -> u64 { (h ^ v).wrapping_mul(PRIME) };
     // Combine the mix of the final short tail (0..8 bytes) into a lane.
     let tail = |h: u64, rem: &[u8]| -> u64 {
         if rem.is_empty() {
