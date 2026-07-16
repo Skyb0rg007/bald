@@ -88,10 +88,11 @@ fn link(args: &args::Args) -> Result<()> {
         &args.undefined,
         args.no_undefined,
     )?;
+    timer.phase("resolve");
     if args.gc_sections && !args.relocatable {
         bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
     }
-    timer.phase("resolve");
+    timer.phase("gc");
 
     // Phase 3: relocation scan, output image layout, symbol value
     // computation.
