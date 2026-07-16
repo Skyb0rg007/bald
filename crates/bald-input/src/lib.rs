@@ -120,6 +120,15 @@ fn aligned_slice<T: bytemuck::Pod>(
     }
 }
 
+/// The string-table bytes from `offset` onward, *not* NUL-terminated. For
+/// prefix tests (`.starts_with`) that only inspect the first few bytes, this
+/// skips the SIMD NUL scan `c_str` would run over the whole name — worth it
+/// when checking every section name (LTO / .zdebug_ probes) across every file.
+#[inline]
+fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
+    strtab.get(offset as usize..).unwrap_or(&[])
+}
+
 fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     let offset = offset as usize;
     if offset >= strtab.len() {
@@ -264,7 +273,7 @@ impl ObjectFile {
         // and link fine via their machine-code sections.)
         if sections
             .iter()
-            .any(|s| c_str(shstrtab, s.sh_name).starts_with(b".gnu.lto_"))
+            .any(|s| name_at(shstrtab, s.sh_name).starts_with(b".gnu.lto_"))
             && symbols.iter().any(|s| c_str(strtab, s.st_name) == b"__gnu_lto_slim")
         {
             bail!(
@@ -307,7 +316,7 @@ impl ObjectFile {
         // sees the uncompressed content the relocations were computed against.
         let mut decompressed = rustc_hash::FxHashMap::default();
         for (i, shdr) in sections.iter().enumerate() {
-            let is_zdebug = c_str(shstrtab, shdr.sh_name).starts_with(b".zdebug_");
+            let is_zdebug = name_at(shstrtab, shdr.sh_name).starts_with(b".zdebug_");
             if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
                 continue;
             }
