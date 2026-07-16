@@ -60,6 +60,24 @@ pub fn write(
     let shnum = layout.order.len() as u64 + 4;
     let total_size = shoff + shnum * SHDR_SIZE;
 
+    // If a populated binary already exists at `path` (the common case on a
+    // rebuild, and every benchmark iteration), opening it with O_TRUNC would
+    // stall this thread while the kernel synchronously frees every resident
+    // page — ≈8 ms for a 33 MB output on tmpfs. Instead rename the old file
+    // aside and drop it on a helper thread, so we proceed on a fresh empty
+    // inode immediately (mold uses the same trick). The helper is joined at
+    // the end of the write, by which point it has long since finished.
+    let mut reaper: Option<std::thread::JoinHandle<()>> = None;
+    if std::fs::symlink_metadata(path).map(|m| m.is_file()).unwrap_or(false) {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(format!(".bald-old-{}", std::process::id()));
+        let tmp = std::path::PathBuf::from(tmp);
+        if std::fs::rename(path, &tmp).is_ok() {
+            reaper = Some(std::thread::spawn(move || {
+                let _ = std::fs::remove_file(&tmp);
+            }));
+        }
+    }
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -567,6 +585,12 @@ pub fn write(
             }
             None => {}
         }
+    }
+
+    // Reap the old output now that our real work is done; its page-freeing
+    // ran concurrently and is a no-op to wait on here.
+    if let Some(h) = reaper {
+        let _ = h.join();
     }
 
     // No msync: the page cache is coherent for any subsequent reader, and
