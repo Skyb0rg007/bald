@@ -146,6 +146,29 @@ impl ObjectFile {
         let sections: &'static [Shdr] = aligned_slice::<Shdr>(data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section header table"))?;
 
+        // Every section that carries file content (all but NOBITS/NULL) must
+        // lie within the file. A malformed sh_size/sh_offset — e.g. a section
+        // claiming 0xffff_ffff_ffff_ffff bytes in a tiny object — would
+        // otherwise flow into layout as a section size and overrun the output
+        // image (panicking in the write-phase slice split). NOBITS occupies no
+        // file bytes, so its sh_size is a memory size and is left unchecked.
+        for (i, shdr) in sections.iter().enumerate() {
+            if shdr.sh_type == SHT_NULL || shdr.sh_type == SHT_NOBITS {
+                continue;
+            }
+            let fits = (shdr.sh_offset as usize)
+                .checked_add(shdr.sh_size as usize)
+                .is_some_and(|end| end <= data.len());
+            if !fits {
+                bail!(
+                    "{name}: section {i} extends past the file (offset {}, size {}, file size {})",
+                    shdr.sh_offset,
+                    shdr.sh_size,
+                    data.len()
+                );
+            }
+        }
+
         let shstrndx = if ehdr.e_shstrndx == SHN_XINDEX {
             sections.first().map(|s| s.sh_link as usize).unwrap_or(0)
         } else {
