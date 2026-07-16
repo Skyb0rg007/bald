@@ -580,18 +580,56 @@ pub fn write(
 /// verbatim, so uniqueness (not cryptographic strength) is what matters. The
 
 fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
+    const PRIME: u64 = 0x0000_0100_0000_01B3; // FNV prime
+    // Hash 1 MiB chunks in parallel over 8-byte words (not byte-at-a-time):
+    // the digest need only be a deterministic, well-distributed content id, so
+    // a chunked tree hash is fine and the whole output (tens of MB) would
+    // otherwise be a serial per-byte loop — the dominant cost of a --build-id
+    // link. The chunk index seeds each chunk so order and length both matter.
+    const CHUNK: usize = 1 << 20;
+    let mix = |h: &mut [u64; 3], v: u64| {
+        for lane in h.iter_mut() {
+            *lane ^= v;
+            *lane = lane.wrapping_mul(PRIME);
+            *lane ^= *lane >> 29;
+        }
+    };
+    let partials: Vec<[u64; 3]> = data
+        .par_chunks(CHUNK)
+        .enumerate()
+        .map(|(ci, chunk)| {
+            let mut h: [u64; 3] = [
+                0x243F_6A88_85A3_08D3 ^ (ci as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                0x1319_8A2E_0370_7344,
+                0xA409_3822_299F_31D0,
+            ];
+            let mut words = chunk.chunks_exact(8);
+            for w in &mut words {
+                mix(&mut h, u64::from_le_bytes(w.try_into().unwrap()));
+            }
+            let rem = words.remainder();
+            if !rem.is_empty() {
+                let mut buf = [0u8; 8];
+                buf[..rem.len()].copy_from_slice(rem);
+                mix(&mut h, u64::from_le_bytes(buf));
+            }
+            h
+        })
+        .collect();
+    // Fold the per-chunk hashes (in order) and the total length into one.
     let mut h: [u64; 3] = [
         0x243F_6A88_85A3_08D3,
         0x1319_8A2E_0370_7344,
         0xA409_3822_299F_31D0,
     ];
-    for &b in data {
-        for lane in h.iter_mut() {
-            *lane ^= b as u64;
-            *lane = lane.wrapping_mul(0x0000_0100_0000_01B3); // FNV prime
-            *lane ^= *lane >> 32;
+    for p in &partials {
+        for lane in 0..3 {
+            h[lane] ^= p[lane];
+            h[lane] = h[lane].wrapping_mul(PRIME);
+            h[lane] ^= h[lane] >> 32;
         }
     }
+    mix(&mut h, data.len() as u64);
     // Final avalanche (splitmix64 finalizer) per lane.
     for lane in h.iter_mut() {
         *lane = (*lane ^ (*lane >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
