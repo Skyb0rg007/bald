@@ -627,49 +627,22 @@ pub fn build_dynamic_shape(
         Some(d)
     };
 
-    // --- Count R_X86_64_RELATIVE dynamic relocations the loader will need to
-    // slide the image (PIE only). This shares its predicates (base_relative_*)
-    // with the apply pass in output.rs, so counting and emission agree
-    // exactly — a mismatch would corrupt .rela.dyn.
+    // --- Count, in one pass over the absolute-64 data relocations, the two
+    // kinds of dynamic reloc they can turn into:
+    //   * an image-slide RELATIVE reloc when the target is base-relative
+    //     (PIE/PIC only — the loader adds the load bias); and
+    //   * a symbolic reloc when the target is instead an interposable import
+    //     (dynamic output only) — a 64-bit data pointer to an external or
+    //     preemptible symbol that cannot be baked in, e.g. the `DW.ref.*` slots
+    //     GCC emits for C++ typeinfo/personality.
+    // The two are mutually exclusive by base-relativeness, and both share the
+    // section filter and the r_abs64 gate, so a single scan replaces what were
+    // two full passes over every relocation, each recomputing
+    // base_relative_target. Predicates match the apply pass exactly so counting
+    // and emission agree — a mismatch would corrupt .rela.dyn.
     let mut relative_count: u64 = 0;
-    if pic {
-        for (fi, obj) in files.iter().enumerate() {
-            for (shndx, pl) in placements[fi].iter().enumerate() {
-                if pl.out_sec == DROPPED
-                    || pl.out_sec == EH_FRAME_SEC
-                    || pl.out_sec == MERGE_SEC
-                    || outsecs[pl.out_sec as usize].flags & SHF_ALLOC == 0
-                {
-                    continue;
-                }
-                for rela in obj.relas_for(shndx)? {
-                    if rela.rtype() == opts.arch.r_abs64()
-                        && base_relative_target(
-                            files,
-                            fi as u32,
-                            obj,
-                            resolution,
-                            dyn_info.as_ref(),
-                            rela.sym(),
-                        )
-                    {
-                        relative_count += 1;
-                    }
-                }
-            }
-        }
-    }
-    // Symbolic R_X86_64_64 relocations against imports: a 64-bit data pointer
-    // to an external (or preemptible) symbol that cannot be baked in. A shared
-    // library needs these for every such reference; a dynamic executable needs
-    // them too when the reference sits in a writable section and the target is
-    // neither copy-relocated nor given a canonical PLT address (e.g. the
-    // `DW.ref.*` slots GCC emits for C++ exception typeinfo/personality, which
-    // point at libstdc++ symbols). `base_relative_target` is true exactly for
-    // the copy/canonical cases (they get a RELATIVE reloc instead), so the two
-    // paths stay mutually exclusive. One per reference, mirrored in the apply.
     let mut symbolic_count: u64 = 0;
-    if dyn_info.is_some() {
+    if pic || dyn_info.is_some() {
         for (fi, obj) in files.iter().enumerate() {
             for (shndx, pl) in placements[fi].iter().enumerate() {
                 if pl.out_sec == DROPPED
@@ -680,17 +653,23 @@ pub fn build_dynamic_shape(
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
-                    if rela.rtype() == opts.arch.r_abs64()
+                    if rela.rtype() != opts.arch.r_abs64() {
+                        continue;
+                    }
+                    let base_rel = base_relative_target(
+                        files,
+                        fi as u32,
+                        obj,
+                        resolution,
+                        dyn_info.as_ref(),
+                        rela.sym(),
+                    );
+                    if pic && base_rel {
+                        relative_count += 1;
+                    } else if dyn_info.is_some()
+                        && !base_rel
                         && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
                             .is_some()
-                        && !base_relative_target(
-                            files,
-                            fi as u32,
-                            obj,
-                            resolution,
-                            dyn_info.as_ref(),
-                            rela.sym(),
-                        )
                     {
                         symbolic_count += 1;
                     }
