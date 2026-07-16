@@ -18,15 +18,62 @@ use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 use bald_args::{Input, InputKind};
 use bald_elf::*;
 
+/// A thread-local bump arena handing out leaked, 8-byte-aligned byte ranges.
+/// Archive members are only 2-byte aligned, so each object's small structural
+/// tables (headers/symbols/relocations) must be copied to a naturally-aligned
+/// buffer before we can `Pod`-cast them. A busy link copies ~10k such tables;
+/// giving each its own `Vec::leak` meant ~10k allocator round-trips. Bumping
+/// from a few large leaked blocks instead keeps the copy volume identical while
+/// collapsing the allocation count to a handful per thread. Parsing runs under
+/// rayon, so the arena is thread-local; blocks are never freed (a linker leaks
+/// intentionally — see the module docs).
+struct AlignArena {
+    /// The unused tail of the current block. Shrinks as ranges are handed out;
+    /// backed by leaked memory, so every subslice is legitimately `'static`.
+    free: &'static mut [u8],
+}
+
+impl AlignArena {
+    /// Default block size. Large enough that a whole object's tables usually
+    /// fit in one block, small enough that per-thread tail waste is trivial.
+    const BLOCK: usize = 256 * 1024;
+
+    const fn new() -> Self {
+        AlignArena { free: &mut [] }
+    }
+
+    /// Reserve `len` bytes, 8-byte aligned and zero-filled. The returned slice
+    /// is exactly `len` bytes; any padding up to the 8-byte bump boundary stays
+    /// within the block and zeroed.
+    fn alloc(&mut self, len: usize) -> &'static mut [u8] {
+        let need = len.div_ceil(8) * 8;
+        if need > self.free.len() {
+            let block_bytes = need.max(Self::BLOCK);
+            // Allocate as `u64` to guarantee 8-byte alignment; zeroed once here.
+            let words: &'static mut [u64] = Vec::leak(vec![0u64; block_bytes / 8]);
+            self.free = bytemuck::cast_slice_mut(words);
+        }
+        let block = std::mem::take(&mut self.free);
+        let (head, tail) = block.split_at_mut(need);
+        self.free = tail;
+        &mut head[..len]
+    }
+}
+
+thread_local! {
+    static ALIGN_ARENA: std::cell::RefCell<AlignArena> =
+        const { std::cell::RefCell::new(AlignArena::new()) };
+}
+
 /// Copy bytes into a leaked 8-byte-aligned buffer. Used for archive members,
 /// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
 /// need natural alignment. Members that happen to be aligned skip this.
 pub fn aligned_static_copy(data: &[u8]) -> &'static [u8] {
-    let words = data.len().div_ceil(8);
-    let buf: &'static mut [u64] = Vec::leak(vec![0u64; words]);
-    let bytes: &'static mut [u8] = bytemuck::cast_slice_mut(buf);
-    bytes[..data.len()].copy_from_slice(data);
-    &bytes[..data.len()]
+    ALIGN_ARENA.with(|a| {
+        let buf = a.borrow_mut().alloc(data.len());
+        buf.copy_from_slice(data);
+        &*buf
+    })
 }
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
