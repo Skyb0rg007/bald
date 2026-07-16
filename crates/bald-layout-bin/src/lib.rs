@@ -205,7 +205,12 @@ pub fn bin_sections(
                 });
                 continue;
             }
+            // Gate on the SHF_MERGE flag before fetching the section bytes and
+            // relocations: is_mergeable needs them, but only ~1% of sections
+            // are mergeable, and `&&` short-circuits, so the other 99% skip the
+            // section_bytes hashmap lookup and the relas_for slice build.
             if !relocatable
+                && shdr.sh_flags & SHF_MERGE != 0
                 && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
             {
                 merge_inputs.push((file_idx as u32, shndx as u32));
