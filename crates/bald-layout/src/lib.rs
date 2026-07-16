@@ -517,7 +517,11 @@ fn assign_addresses(
         let bss_addr = outsecs[*by_name.get(b".bss".as_slice()).unwrap() as usize].addr;
         resolution.globals[*gidx as usize].value = bss_addr + offset;
     }
-    for (gidx, g) in resolution.globals.iter_mut().enumerate() {
+    // Each global's value depends only on read-only shared state (placements,
+    // outsecs, merge, iplt, dyn_info) and writes only its own slot, so this
+    // scatters across cores. On large links (100k+ globals) it is a serial
+    // hotspot otherwise.
+    resolution.globals.par_iter_mut().enumerate().try_for_each(|(gidx, g)| -> Result<()> {
         match g.def {
             Definition::Section(r) => {
                 let obj = &files[r.file as usize];
@@ -528,7 +532,7 @@ fn assign_addresses(
                     && placements[r.file as usize][sym.st_shndx as usize].out_sec == DROPPED
                 {
                     g.value = 0;
-                    continue;
+                    return Ok(());
                 }
                 g.value =
                     section_sym_value(obj, r.file, sym, &placements[r.file as usize], &outsecs, &merge, deletions)
@@ -602,25 +606,46 @@ fn assign_addresses(
                 };
             }
         }
-    }
+        Ok(())
+    })?;
 
     // --- Precompute every symbol's value per file (parallel). The relocation
     // loop then never touches a hash map: locals are computed from placements,
     // globals are a single indexed load.
-    let values: Vec<Vec<u64>> = files
+    // Alongside each value, precompute whether the symbol is a section symbol
+    // pointing into a SHF_MERGE output section. The apply pass tests this for
+    // every relocation (section-relative relocations dominate), and the direct
+    // form is three loads including a nested `placements` index; a per-symbol
+    // flag collapses it to one. The addend still selects the fragment at apply
+    // time, so only the *predicate* is precomputed here, not the value.
+    let (values, merge_sym): (Vec<Vec<u64>>, Vec<Vec<bool>>) = files
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
             let mut vals = vec![0u64; obj.symbols.len()];
+            let mut mflags = vec![false; obj.symbols.len()];
             for (i, sym) in obj.symbols.iter().enumerate() {
+                mflags[i] = sym.sym_type() == STT_SECTION
+                    && sym.st_shndx < SHN_LORESERVE
+                    && placements[file_idx]
+                        .get(sym.st_shndx as usize)
+                        .is_some_and(|p| p.out_sec == MERGE_SEC);
                 if i >= obj.first_global {
                     let gidx = resolution.file_globals[file_idx][i - obj.first_global];
                     vals[i] = resolution.globals[gidx as usize].value;
                 } else if !sym.is_undef() {
-                    // Locals in dropped sections keep value 0; relocations
-                    // against them only occur from sections we also dropped.
-                    vals[i] =
-                        section_sym_value(
+                    // Locals in dropped or eh-frame sections keep value 0;
+                    // relocations against them only occur from sections we also
+                    // dropped. Checking this cheaply here matters: with
+                    // --gc-sections most local symbols land in dropped sections,
+                    // and letting section_sym_value take its error path for each
+                    // would build tens of thousands of throwaway format! strings.
+                    let dropped = sym.st_shndx < SHN_LORESERVE
+                        && placements[file_idx]
+                            .get(sym.st_shndx as usize)
+                            .is_some_and(|p| p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC);
+                    if !dropped {
+                        vals[i] = section_sym_value(
                             obj,
                             file_idx as u32,
                             sym,
@@ -630,18 +655,19 @@ fn assign_addresses(
                             deletions,
                         )
                         .unwrap_or(0);
-                    if sym.sym_type() == STT_GNU_IFUNC
-                        && let Some(&slot) = iplt
-                            .slots
-                            .get(&GotTarget::Local(file_idx as u32, i as u32))
-                    {
-                        vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                        if sym.sym_type() == STT_GNU_IFUNC
+                            && let Some(&slot) = iplt
+                                .slots
+                                .get(&GotTarget::Local(file_idx as u32, i as u32))
+                        {
+                            vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                        }
                     }
                 }
             }
-            vals
+            (vals, mflags)
         })
-        .collect();
+        .unzip();
 
     // Raw resolver addresses for the IRELATIVE records (the canonical
     // values above point at the stubs, deliberately).
@@ -676,6 +702,11 @@ fn assign_addresses(
         None => bail!("entry symbol {entry} is not defined"),
     };
 
+    // Flatten the GOT's per-global `Addr` offsets into a gidx-indexed table so
+    // the apply pass resolves the common GOTPCREL-slot case with an indexed
+    // load rather than re-hashing a `GotEntry` per relocation.
+    let got_addr_off_global = got.global_addr_offsets(resolution.globals.len());
+
     Ok(Layout {
         arch,
         e_flags: opts.e_flags,
@@ -686,6 +717,7 @@ fn assign_addresses(
         got,
         got_sec,
         got_addr,
+        got_addr_off_global,
         eh,
         eh_sec,
         eh_hdr_sec,
@@ -708,6 +740,7 @@ fn assign_addresses(
         file_data_end,
         phnum,
         values,
+        merge_sym,
         entry_addr,
         stack_exec,
         build_id_sec,

@@ -93,6 +93,10 @@ impl SharedObject {
                         .checked_add(strtab_hdr.sh_size as usize)
                         .and_then(|end| data.get(start..end))
                         .with_context(|| format!("{name}: dynstr out of range"))?;
+                    // Pre-size to the dynsym count (libc etc. export thousands
+                    // of symbols) so the maps don't grow-and-rehash repeatedly.
+                    defs.reserve(count);
+                    chosen_hidden.reserve(count);
                     for (i, sym) in syms.iter().enumerate().skip(1) {
                         if sym.is_undef() || sym.binding() == STB_LOCAL {
                             continue;

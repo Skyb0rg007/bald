@@ -50,6 +50,10 @@ impl Deletions {
     /// ends at or before it. Bytes inside a deleted range never survive to be
     /// referenced (deletions cover only removed instruction tails).
     pub fn remap(&self, file: u32, shndx: u32, off: u64) -> u64 {
+        // No relaxation (every x86-64/aarch64 link): identity, no map lookup.
+        if self.map.is_empty() {
+            return off;
+        }
         let mut d = 0u64;
         if let Some(v) = self.map.get(&(file, shndx)) {
             for &(o, c) in v {
@@ -64,6 +68,9 @@ impl Deletions {
     }
     /// Total bytes removed from a section (its output size shrinks by this).
     pub fn total(&self, file: u32, shndx: u32) -> u64 {
+        if self.map.is_empty() {
+            return 0;
+        }
         self.map
             .get(&(file, shndx))
             .map(|v| v.iter().map(|&(_, c)| c as u64).sum())
@@ -82,6 +89,9 @@ impl Deletions {
     /// A section's relaxed byte image: `input` with every deleted range
     /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.
     pub fn relaxed<'a>(&self, file: u32, shndx: u32, input: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        if self.map.is_empty() {
+            return std::borrow::Cow::Borrowed(input);
+        }
         let Some(dels) = self.map.get(&(file, shndx)) else {
             return std::borrow::Cow::Borrowed(input);
         };
@@ -191,6 +201,19 @@ impl GotTable {
     /// entry: the scan and apply passes must agree exactly.
     pub fn offset_of(&self, entry: GotEntry) -> u64 {
         self.offsets[&entry]
+    }
+    /// Per-global byte offset of each global's `Addr` slot, indexed by global
+    /// index (`u32::MAX` where a global has no `Addr` slot). Built once from
+    /// the entry list so the apply pass can skip the per-relocation hash lookup
+    /// for the common GOTPCREL-slot case.
+    pub fn global_addr_offsets(&self, num_globals: usize) -> Vec<u32> {
+        let mut v = vec![u32::MAX; num_globals];
+        for (entry, off) in &self.entries {
+            if let GotEntry::Addr(GotTarget::Global(g)) = entry {
+                v[*g as usize] = *off as u32;
+            }
+        }
+        v
     }
 }
 
@@ -376,6 +399,11 @@ pub struct Layout {
     pub got: GotTable,
     pub got_sec: Option<u32>,
     pub got_addr: u64,
+    /// Per-global byte offset of each global's `Addr` GOT slot (or `u32::MAX`
+    /// when it has none), indexed by global index. Lets the apply pass resolve
+    /// the common GOTPCREL-slot case with a single indexed load instead of
+    /// re-hashing a `GotEntry` per relocation.
+    pub got_addr_off_global: Vec<u32>,
     pub eh: EhFrames,
     pub eh_sec: Option<u32>,
     pub eh_hdr_sec: Option<u32>,
@@ -408,6 +436,10 @@ pub struct Layout {
     pub phnum: u64,
     /// Fully resolved symbol values for every file: values[file][sym_idx].
     pub values: Vec<Vec<u64>>,
+    /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
+    /// SHF_MERGE output section, so the apply pass must remap S+A through the
+    /// fragment table. Precomputed to keep that per-relocation test to one load.
+    pub merge_sym: Vec<Vec<bool>>,
     pub entry_addr: u64,
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,

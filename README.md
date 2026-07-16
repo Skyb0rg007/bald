@@ -58,7 +58,14 @@ link against.
 - COMDAT group deduplication (C++ vague linkage)
 - Weak / common / duplicate / undefined symbol semantics with batch
   diagnostics
-- ~3.5–4× faster than GNU ld on the (small, synthetic) starter benchmark
+- **Performance** (linking a real program — a release ripgrep, ~110 MB of
+  input, `--gc-sections -z now`, output on tmpfs; `scripts/bench-real.sh`):
+  on par with **mold**, ahead of **lld** (~1.6×), **gold** (~3×) and **bfd**
+  (~6×), and within ~1.3–1.7× of **wild** (the current fastest). Resolution,
+  layout, gc, symbol-table and build-id work are all rayon-parallel;
+  `--stats` prints per-phase wall times. The remaining gap to wild is the
+  output write (a smaller image via `.debug_str` merge, and a lower-overhead
+  I/O path) — tracked as the next work.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,

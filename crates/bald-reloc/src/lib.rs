@@ -157,6 +157,7 @@ fn scan_file_aarch64(
     outsecs: &[OutputSection],
     preemptible: &FxHashSet<u32>,
     shared: bool,
+    has_ifuncs: bool,
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
@@ -174,7 +175,9 @@ fn scan_file_aarch64(
         for rela in obj.relas_for(shndx)? {
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
             // .iplt stub whose .igot slot the resolver fills (IRELATIVE).
-            if let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym()) {
+            if has_ifuncs
+                && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
+            {
                 itargets.push(t);
             }
             // A reference to a symbol defined in a shared object becomes an
@@ -312,6 +315,7 @@ fn scan_file_riscv64(
     placements: &[Placement],
     outsecs: &[OutputSection],
     preemptible: &FxHashSet<u32>,
+    has_ifuncs: bool,
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
@@ -327,7 +331,9 @@ fn scan_file_riscv64(
         // they never create GOT slots or dynamic relocations.
         let alloc = outsecs[placement.out_sec as usize].flags & SHF_ALLOC != 0;
         for rela in obj.relas_for(shndx)? {
-            if let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym()) {
+            if has_ifuncs
+                && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
+            {
                 itargets.push(t);
             }
             let dso = dynamic_gidx(file_idx, obj, resolution, rela.sym());
@@ -545,15 +551,16 @@ pub fn scan_file(
     preemptible: &FxHashSet<u32>,
     pie: bool,
     shared: bool,
+    has_ifuncs: bool,
 ) -> Result<ScanResult> {
     if arch == Arch::Aarch64 {
         return scan_file_aarch64(
-            file_idx, obj, files, resolution, placements, outsecs, preemptible, shared,
+            file_idx, obj, files, resolution, placements, outsecs, preemptible, shared, has_ifuncs,
         );
     }
     if arch == Arch::Riscv64 {
         return scan_file_riscv64(
-            file_idx, obj, files, resolution, placements, outsecs, preemptible,
+            file_idx, obj, files, resolution, placements, outsecs, preemptible, has_ifuncs,
         );
     }
     let mut keys = Vec::new();
@@ -622,7 +629,9 @@ pub fn scan_file(
         while i < relas.len() {
             let rela = &relas[i];
             i += 1;
-            if let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym()) {
+            if has_ifuncs
+                && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
+            {
                 itargets.push(t);
             }
             // Absolute 32-bit relocations cannot be made position-independent

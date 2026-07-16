@@ -18,15 +18,62 @@ use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 use bald_args::{Input, InputKind};
 use bald_elf::*;
 
+/// A thread-local bump arena handing out leaked, 8-byte-aligned byte ranges.
+/// Archive members are only 2-byte aligned, so each object's small structural
+/// tables (headers/symbols/relocations) must be copied to a naturally-aligned
+/// buffer before we can `Pod`-cast them. A busy link copies ~10k such tables;
+/// giving each its own `Vec::leak` meant ~10k allocator round-trips. Bumping
+/// from a few large leaked blocks instead keeps the copy volume identical while
+/// collapsing the allocation count to a handful per thread. Parsing runs under
+/// rayon, so the arena is thread-local; blocks are never freed (a linker leaks
+/// intentionally — see the module docs).
+struct AlignArena {
+    /// The unused tail of the current block. Shrinks as ranges are handed out;
+    /// backed by leaked memory, so every subslice is legitimately `'static`.
+    free: &'static mut [u8],
+}
+
+impl AlignArena {
+    /// Default block size. Large enough that a whole object's tables usually
+    /// fit in one block, small enough that per-thread tail waste is trivial.
+    const BLOCK: usize = 256 * 1024;
+
+    const fn new() -> Self {
+        AlignArena { free: &mut [] }
+    }
+
+    /// Reserve `len` bytes, 8-byte aligned and zero-filled. The returned slice
+    /// is exactly `len` bytes; any padding up to the 8-byte bump boundary stays
+    /// within the block and zeroed.
+    fn alloc(&mut self, len: usize) -> &'static mut [u8] {
+        let need = len.div_ceil(8) * 8;
+        if need > self.free.len() {
+            let block_bytes = need.max(Self::BLOCK);
+            // Allocate as `u64` to guarantee 8-byte alignment; zeroed once here.
+            let words: &'static mut [u64] = Vec::leak(vec![0u64; block_bytes / 8]);
+            self.free = bytemuck::cast_slice_mut(words);
+        }
+        let block = std::mem::take(&mut self.free);
+        let (head, tail) = block.split_at_mut(need);
+        self.free = tail;
+        &mut head[..len]
+    }
+}
+
+thread_local! {
+    static ALIGN_ARENA: std::cell::RefCell<AlignArena> =
+        const { std::cell::RefCell::new(AlignArena::new()) };
+}
+
 /// Copy bytes into a leaked 8-byte-aligned buffer. Used for archive members,
 /// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
 /// need natural alignment. Members that happen to be aligned skip this.
 pub fn aligned_static_copy(data: &[u8]) -> &'static [u8] {
-    let words = data.len().div_ceil(8);
-    let buf: &'static mut [u64] = Vec::leak(vec![0u64; words]);
-    let bytes: &'static mut [u8] = bytemuck::cast_slice_mut(buf);
-    bytes[..data.len()].copy_from_slice(data);
-    &bytes[..data.len()]
+    ALIGN_ARENA.with(|a| {
+        let buf = a.borrow_mut().alloc(data.len());
+        buf.copy_from_slice(data);
+        &*buf
+    })
 }
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
@@ -44,23 +91,33 @@ pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     Ok(Box::leak(Box::new(mmap)))
 }
 
-/// Cast a byte range of `data` to a slice of `T`, validating bounds and alignment.
-fn slice_at<'a, T: bytemuck::Pod>(
-    data: &'a [u8],
+/// Cast a byte range of `data` to a slice of `T`, validating bounds. Never
+/// fails on alignment: if the range is already naturally aligned (the common
+/// case, and always so for command-line objects and aligned archive members)
+/// it borrows in place; otherwise it copies just this table into a leaked
+/// 8-byte-aligned buffer. This lets a 2-byte-aligned archive member keep its
+/// bulk section *content* borrowed from the original mmap while only its small
+/// structural tables (headers/symbols/relocations) are copied — replacing the
+/// old whole-member copy, which duplicated megabytes of alignment-agnostic
+/// debug bytes for nothing.
+fn aligned_slice<T: bytemuck::Pod>(
+    data: &'static [u8],
     offset: u64,
     count: usize,
     what: &str,
-) -> Result<&'a [T]> {
+) -> Result<&'static [T]> {
     let offset = offset as usize;
-    let len = count
-        .checked_mul(size_of::<T>())
-        .context("size overflow")?;
+    let len = count.checked_mul(size_of::<T>()).context("size overflow")?;
     let end = offset.checked_add(len).context("offset overflow")?;
     if end > data.len() {
         bail!("{what} out of bounds (offset {offset}, len {len}, file size {})", data.len());
     }
-    bytemuck::try_cast_slice(&data[offset..end])
-        .map_err(|e| anyhow::anyhow!("{what}: misaligned or invalid cast: {e}"))
+    let bytes = &data[offset..end];
+    match bytemuck::try_cast_slice(bytes) {
+        Ok(s) => Ok(s),
+        // Misaligned: copy this range into an aligned buffer and cast that.
+        Err(_) => Ok(bytemuck::cast_slice(aligned_static_copy(bytes))),
+    }
 }
 
 fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
@@ -77,7 +134,10 @@ fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
 
 #[inline]
 fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
-    haystack.iter().position(|&b| b == needle)
+    // Symbol-name NUL-termination lookups run over long mangled Rust names all
+    // over the link, so use the SIMD-accelerated `memchr` crate (AVX2/SSE2 with
+    // runtime detection) rather than a byte- or word-at-a-time scan.
+    memchr::memchr(needle, haystack)
 }
 
 /// A parsed relocatable object file. All slices point into the leaked mmap.
@@ -94,8 +154,11 @@ pub struct ObjectFile {
     pub strtab: &'static [u8],
     /// Index of the first global symbol in `symbols` (sh_info of .symtab).
     pub first_global: usize,
-    /// For each section index, the index of the SHT_RELA section targeting it.
-    pub rela_map: Vec<u32>,
+    /// For each section index, the relocations targeting it (empty if none).
+    /// Precomputed at parse so the hot relocation path is a plain index, and
+    /// so a 2-aligned member's rela tables are aligned once rather than
+    /// re-cast on every access.
+    relas: Vec<&'static [Rela]>,
     /// Indices of SHT_GROUP sections (COMDAT candidates).
     pub group_sections: Vec<u32>,
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
@@ -104,14 +167,12 @@ pub struct ObjectFile {
     pub decompressed: rustc_hash::FxHashMap<u32, (&'static [u8], u64)>,
 }
 
-pub const NO_RELA: u32 = u32::MAX;
-
 impl ObjectFile {
     pub fn parse(name: String, data: &'static [u8]) -> Result<Self> {
         if data.len() < size_of::<Ehdr>() {
             bail!("{name}: file too small to be an ELF file");
         }
-        let ehdr: &Ehdr = &slice_at(data, 0, 1, "ELF header")?[0];
+        let ehdr: &Ehdr = &aligned_slice::<Ehdr>(data, 0, 1, "ELF header")?[0];
         if ehdr.e_ident[..4] != ELF_MAGIC {
             bail!("{name}: not an ELF file");
         }
@@ -127,13 +188,36 @@ impl ObjectFile {
 
         // e_shnum == 0 means the real count is in section 0's sh_size.
         let shnum = if ehdr.e_shnum == 0 && ehdr.e_shoff != 0 {
-            let first: &[Shdr] = slice_at(data, ehdr.e_shoff, 1, "section header 0")?;
+            let first: &[Shdr] = aligned_slice::<Shdr>(data, ehdr.e_shoff, 1, "section header 0")?;
             first[0].sh_size as usize
         } else {
             ehdr.e_shnum as usize
         };
-        let sections: &'static [Shdr] = slice_at(data, ehdr.e_shoff, shnum, "section headers")
+        let sections: &'static [Shdr] = aligned_slice::<Shdr>(data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section header table"))?;
+
+        // Every section that carries file content (all but NOBITS/NULL) must
+        // lie within the file. A malformed sh_size/sh_offset — e.g. a section
+        // claiming 0xffff_ffff_ffff_ffff bytes in a tiny object — would
+        // otherwise flow into layout as a section size and overrun the output
+        // image (panicking in the write-phase slice split). NOBITS occupies no
+        // file bytes, so its sh_size is a memory size and is left unchecked.
+        for (i, shdr) in sections.iter().enumerate() {
+            if shdr.sh_type == SHT_NULL || shdr.sh_type == SHT_NOBITS {
+                continue;
+            }
+            let fits = (shdr.sh_offset as usize)
+                .checked_add(shdr.sh_size as usize)
+                .is_some_and(|end| end <= data.len());
+            if !fits {
+                bail!(
+                    "{name}: section {i} extends past the file (offset {}, size {}, file size {})",
+                    shdr.sh_offset,
+                    shdr.sh_size,
+                    data.len()
+                );
+            }
+        }
 
         let shstrndx = if ehdr.e_shstrndx == SHN_XINDEX {
             sections.first().map(|s| s.sh_link as usize).unwrap_or(0)
@@ -149,7 +233,7 @@ impl ObjectFile {
         for shdr in sections {
             if shdr.sh_type == SHT_SYMTAB {
                 let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
-                symbols = slice_at(data, shdr.sh_offset, count, "symbol table")
+                symbols = aligned_slice::<Sym>(data, shdr.sh_offset, count, "symbol table")
                     .with_context(|| format!("{name}: bad symbol table"))?;
                 // sh_info is the index of the first global symbol; a malformed
                 // object can set it past the table, so clamp it. Every consumer
@@ -194,15 +278,15 @@ impl ObjectFile {
         // symbol index up front so the downstream fast paths (which index
         // `symbols`/`values` by `rela.sym()` without bounds checks, for speed)
         // can never be driven out of bounds by a malformed object.
-        let mut rela_map = vec![NO_RELA; shnum];
+        let mut relas: Vec<&'static [Rela]> = vec![&[]; shnum];
         let mut group_sections = Vec::new();
         let nsyms = symbols.len() as u32;
         for (i, shdr) in sections.iter().enumerate() {
             if shdr.sh_type == SHT_RELA {
                 let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
-                let relas: &[Rela] = slice_at(data, shdr.sh_offset, count, "relocations")
+                let secrelas: &'static [Rela] = aligned_slice::<Rela>(data, shdr.sh_offset, count, "relocations")
                     .with_context(|| format!("{name}: bad relocation section"))?;
-                if let Some(bad) = relas.iter().find(|r| r.sym() >= nsyms) {
+                if let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms) {
                     bail!(
                         "{name}: relocation references symbol {} but the table has {}",
                         bad.sym(),
@@ -211,7 +295,7 @@ impl ObjectFile {
                 }
                 let target = shdr.sh_info as usize;
                 if target < shnum {
-                    rela_map[target] = i as u32;
+                    relas[target] = secrelas;
                 }
             } else if shdr.sh_type == SHT_GROUP {
                 group_sections.push(i as u32);
@@ -248,7 +332,7 @@ impl ObjectFile {
             symbols,
             strtab,
             first_global,
-            rela_map,
+            relas,
             group_sections,
             decompressed,
         })
@@ -267,7 +351,10 @@ impl ObjectFile {
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed
     /// sections yield their decompressed content).
     pub fn section_bytes(&self, idx: usize) -> Result<&'static [u8]> {
-        if let Some(&(bytes, _)) = self.decompressed.get(&(idx as u32)) {
+        // Most objects have no SHF_COMPRESSED sections; skip the map lookup.
+        if !self.decompressed.is_empty()
+            && let Some(&(bytes, _)) = self.decompressed.get(&(idx as u32))
+        {
             return Ok(bytes);
         }
         section_data(self.data, self.sections, idx, &self.name)
@@ -276,33 +363,27 @@ impl ObjectFile {
     /// Output-relevant (size, alignment) of section `idx`: the decompressed
     /// geometry for SHF_COMPRESSED sections, the header's otherwise.
     pub fn section_geometry(&self, idx: usize) -> (u64, u64) {
-        match self.decompressed.get(&(idx as u32)) {
-            Some(&(bytes, align)) => (bytes.len() as u64, align.max(1)),
-            None => {
-                let shdr = &self.sections[idx];
-                (shdr.sh_size, shdr.sh_addralign.max(1))
-            }
+        if !self.decompressed.is_empty()
+            && let Some(&(bytes, align)) = self.decompressed.get(&(idx as u32))
+        {
+            return (bytes.len() as u64, align.max(1));
         }
+        let shdr = &self.sections[idx];
+        (shdr.sh_size, shdr.sh_addralign.max(1))
     }
 
     /// Contents of a SHT_GROUP section: [flags, member section indices...].
     pub fn group_content(&self, idx: usize) -> Result<&'static [u32]> {
         let shdr = &self.sections[idx];
         let count = (shdr.sh_size / 4) as usize;
-        slice_at(self.data, shdr.sh_offset, count, "section group")
+        aligned_slice::<u32>(self.data, shdr.sh_offset, count, "section group")
             .with_context(|| format!("{}: bad section group", self.name))
     }
 
-    /// Relocations targeting section `idx`, if any.
+    /// Relocations targeting section `idx`, if any. Precomputed at parse, so
+    /// this is a plain slice index (and already aligned for 2-aligned members).
     pub fn relas_for(&self, idx: usize) -> Result<&'static [Rela]> {
-        let rela_idx = self.rela_map[idx];
-        if rela_idx == NO_RELA {
-            return Ok(&[]);
-        }
-        let shdr = &self.sections[rela_idx as usize];
-        let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
-        slice_at(self.data, shdr.sh_offset, count, "relocations")
-            .with_context(|| format!("{}: bad relocation section", self.name))
+        Ok(self.relas.get(idx).copied().unwrap_or(&[]))
     }
 }
 
@@ -479,7 +560,7 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
             let st_shndx = rd_u16(off + 6)?;
             let nm = {
                 let rest = strtab.get(st_name..).unwrap_or(b"");
-                let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+                let end = memchr(0, rest).unwrap_or(rest.len());
                 &rest[..end]
             };
             let binding = st_info >> 4;
@@ -647,11 +728,9 @@ pub fn parse_object(name: String, data: &'static [u8]) -> Result<ObjectFile> {
              -flto / with -ffat-lto-objects"
         );
     }
-    let data = if (data.as_ptr() as usize).is_multiple_of(8) {
-        data
-    } else {
-        aligned_static_copy(data)
-    };
+    // No whole-member copy for 2-aligned archive members: parse borrows the
+    // bulk section content in place and aligns only the small structural
+    // tables (headers/symbols/relocations) via `aligned_slice`.
     ObjectFile::parse(name.clone(), data).with_context(|| format!("failed to parse {name}"))
 }
 

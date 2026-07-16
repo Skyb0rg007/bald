@@ -60,6 +60,24 @@ pub fn write(
     let shnum = layout.order.len() as u64 + 4;
     let total_size = shoff + shnum * SHDR_SIZE;
 
+    // If a populated binary already exists at `path` (the common case on a
+    // rebuild, and every benchmark iteration), opening it with O_TRUNC would
+    // stall this thread while the kernel synchronously frees every resident
+    // page — ≈8 ms for a 33 MB output on tmpfs. Instead rename the old file
+    // aside and drop it on a helper thread, so we proceed on a fresh empty
+    // inode immediately (mold uses the same trick). The helper is joined at
+    // the end of the write, by which point it has long since finished.
+    let mut reaper: Option<std::thread::JoinHandle<()>> = None;
+    if std::fs::symlink_metadata(path).map(|m| m.is_file()).unwrap_or(false) {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(format!(".bald-old-{}", std::process::id()));
+        let tmp = std::path::PathBuf::from(tmp);
+        if std::fs::rename(path, &tmp).is_ok() {
+            reaper = Some(std::thread::spawn(move || {
+                let _ = std::fs::remove_file(&tmp);
+            }));
+        }
+    }
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -569,6 +587,12 @@ pub fn write(
         }
     }
 
+    // Reap the old output now that our real work is done; its page-freeing
+    // ran concurrently and is a no-op to wait on here.
+    if let Some(h) = reaper {
+        let _ = h.join();
+    }
+
     // No msync: the page cache is coherent for any subsequent reader, and
     // the kernel writes dirty pages back on its own. An explicit flush would
     // serialize on disk I/O for no correctness benefit.
@@ -580,17 +604,76 @@ pub fn write(
 /// verbatim, so uniqueness (not cryptographic strength) is what matters. The
 
 fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
+    const PRIME: u64 = 0x0000_0100_0000_01B3; // FNV prime
+    // Hash 1 MiB chunks in parallel over 8-byte words (not byte-at-a-time):
+    // the digest need only be a deterministic, well-distributed content id, so
+    // a chunked tree hash is fine and the whole output (tens of MB) would
+    // otherwise be a serial per-byte loop — the dominant cost of a --build-id
+    // link. The chunk index seeds each chunk so order and length both matter.
+    const CHUNK: usize = 1 << 20;
+    // Per-lane mix. Each 8-byte word feeds exactly one lane (round-robin), so
+    // the three lanes are independent hash streams over interleaved words —
+    // one multiply per word instead of three, at the same 160-bit output width
+    // and distribution. Order and length still matter (words stay ordered
+    // within a lane; the length is folded in below).
+    // FNV-1a step per 8-byte word. Per-word diffusion beyond the multiply is
+    // unnecessary: each lane's stream is avalanched once at the end (splitmix64
+    // finalizer below), which is what gives the digest its distribution — the
+    // inner loop only needs to fold every word in so any change propagates.
+    let mix1 = |h: u64, v: u64| -> u64 { (h ^ v).wrapping_mul(PRIME) };
+    // Combine the mix of the final short tail (0..8 bytes) into a lane.
+    let tail = |h: u64, rem: &[u8]| -> u64 {
+        if rem.is_empty() {
+            return h;
+        }
+        let mut buf = [0u8; 8];
+        buf[..rem.len()].copy_from_slice(rem);
+        mix1(h, u64::from_le_bytes(buf))
+    };
+    let rd = |w: &[u8]| u64::from_le_bytes(w.try_into().unwrap());
+    let partials: Vec<[u64; 3]> = data
+        .par_chunks(CHUNK)
+        .enumerate()
+        .map(|(ci, chunk)| {
+            let mut h: [u64; 3] = [
+                0x243F_6A88_85A3_08D3 ^ (ci as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                0x1319_8A2E_0370_7344,
+                0xA409_3822_299F_31D0,
+            ];
+            let mut triples = chunk.chunks_exact(24);
+            for t in &mut triples {
+                h[0] = mix1(h[0], rd(&t[0..8]));
+                h[1] = mix1(h[1], rd(&t[8..16]));
+                h[2] = mix1(h[2], rd(&t[16..24]));
+            }
+            // 0..24 trailing bytes: whole words round-robin, then the short tail.
+            let rem = triples.remainder();
+            let mut lane = 0;
+            let mut off = 0;
+            while off + 8 <= rem.len() {
+                h[lane] = mix1(h[lane], rd(&rem[off..off + 8]));
+                off += 8;
+                lane += 1;
+            }
+            h[lane] = tail(h[lane], &rem[off..]);
+            h
+        })
+        .collect();
+    // Fold the per-chunk hashes (in order) and the total length into one.
     let mut h: [u64; 3] = [
         0x243F_6A88_85A3_08D3,
         0x1319_8A2E_0370_7344,
         0xA409_3822_299F_31D0,
     ];
-    for &b in data {
-        for lane in h.iter_mut() {
-            *lane ^= b as u64;
-            *lane = lane.wrapping_mul(0x0000_0100_0000_01B3); // FNV prime
-            *lane ^= *lane >> 32;
+    for p in &partials {
+        for lane in 0..3 {
+            h[lane] ^= p[lane];
+            h[lane] = h[lane].wrapping_mul(PRIME);
+            h[lane] ^= h[lane] >> 32;
         }
+    }
+    for lane in h.iter_mut() {
+        *lane = mix1(*lane, data.len() as u64);
     }
     // Final avalanche (splitmix64 finalizer) per lane.
     for lane in h.iter_mut() {
@@ -637,98 +720,136 @@ fn build_symtab(
         .map(|i| sec_shndx[i])
         .unwrap_or(SHN_ABS);
 
-    let mut syms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
-    let mut strtab: Vec<u8> = vec![0];
-    let add_name = |strtab: &mut Vec<u8>, name: &[u8]| -> u32 {
-        let off = strtab.len() as u32;
-        strtab.extend_from_slice(name);
-        strtab.push(0);
-        off
-    };
+    // Each emitted symbol is computed independently and carries its (static)
+    // name; the small st_name string-table offset is assigned in the serial
+    // concatenation below. The heavy per-symbol work (section-index lookups,
+    // TLS/value math over 100k+ symbols) parallelizes; only the cheap name
+    // append stays serial, so the assembled bytes are identical to a serial
+    // build (names are appended in the same file-then-global order).
+    let sec_shndx = &sec_shndx;
 
-    for (file_idx, obj) in files.iter().enumerate() {
-        for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
-            let ty = sym.sym_type();
-            if ty == STT_FILE || ty == STT_SECTION || sym.is_undef() {
-                continue;
-            }
-            let name = obj.sym_name(sym);
-            if name.is_empty() {
-                continue;
-            }
-            let shndx = if sym.is_abs() {
-                SHN_ABS
-            } else {
-                let Some(p) = layout.placements[file_idx].get(sym.st_shndx as usize) else {
-                    continue;
-                };
-                if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+    // Named locals from every input, in file order.
+    let local_chunks: Vec<Vec<(Sym, &'static [u8])>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(file_idx, obj)| {
+            let mut out: Vec<(Sym, &'static [u8])> = Vec::new();
+            for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
+                let ty = sym.sym_type();
+                if ty == STT_FILE || ty == STT_SECTION || sym.is_undef() {
                     continue;
                 }
-                if p.out_sec == MERGE_SEC {
-                    let fm = &layout.merge[&(file_idx as u32, sym.st_shndx as u32)];
-                    sec_shndx[fm.outsec as usize]
-                } else {
-                    sec_shndx[p.out_sec as usize]
+                let name = obj.sym_name(sym);
+                if name.is_empty() {
+                    continue;
                 }
-            };
-            let value = layout.values[file_idx][i];
-            syms.push(Sym {
-                st_name: add_name(&mut strtab, name),
-                st_info: sym.st_info,
-                st_other: 0,
-                st_shndx: shndx,
-                st_value: if ty == STT_TLS { value - tls_vaddr } else { value },
-                st_size: sym.st_size,
-            });
-        }
-    }
-    let first_global = syms.len() as u32;
-
-    for g in &resolution.globals {
-        let (st_info, shndx, size, value) = match g.def {
-            Definition::Section(r) => {
-                let obj = &files[r.file as usize];
-                let sym = &obj.symbols[r.sym as usize];
                 let shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
-                    let p = &layout.placements[r.file as usize][sym.st_shndx as usize];
+                    let Some(p) = layout.placements[file_idx].get(sym.st_shndx as usize) else {
+                        continue;
+                    };
                     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                         continue;
                     }
                     if p.out_sec == MERGE_SEC {
-                        let fm = &layout.merge[&(r.file, sym.st_shndx as u32)];
+                        let fm = &layout.merge[&(file_idx as u32, sym.st_shndx as u32)];
                         sec_shndx[fm.outsec as usize]
                     } else {
                         sec_shndx[p.out_sec as usize]
                     }
                 };
-                let value = if sym.sym_type() == STT_TLS {
-                    g.value - tls_vaddr
-                } else {
-                    g.value
-                };
-                (sym.st_info, shndx, sym.st_size, value)
+                let value = layout.values[file_idx][i];
+                out.push((
+                    Sym {
+                        st_name: 0,
+                        st_info: sym.st_info,
+                        st_other: 0,
+                        st_shndx: shndx,
+                        st_value: if ty == STT_TLS { value - tls_vaddr } else { value },
+                        st_size: sym.st_size,
+                    },
+                    name,
+                ));
             }
-            Definition::Common { size, .. } => {
-                ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
-            }
-            Definition::LinkerDefined => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value),
-            Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
-            // Imports live in .dynsym; keep the static symtab local-only.
-            Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
-                continue;
-            }
-        };
-        syms.push(Sym {
-            st_name: add_name(&mut strtab, g.name),
-            st_info,
-            st_other: 0,
-            st_shndx: shndx,
-            st_value: value,
-            st_size: size,
-        });
+            out
+        })
+        .collect();
+
+    // Defined globals, in resolution order.
+    let global_syms: Vec<(Sym, &'static [u8])> = resolution
+        .globals
+        .par_iter()
+        .filter_map(|g| {
+            let (st_info, shndx, size, value) = match g.def {
+                Definition::Section(r) => {
+                    let obj = &files[r.file as usize];
+                    let sym = &obj.symbols[r.sym as usize];
+                    let shndx = if sym.is_abs() {
+                        SHN_ABS
+                    } else {
+                        let p = &layout.placements[r.file as usize][sym.st_shndx as usize];
+                        if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+                            return None;
+                        }
+                        if p.out_sec == MERGE_SEC {
+                            let fm = &layout.merge[&(r.file, sym.st_shndx as u32)];
+                            sec_shndx[fm.outsec as usize]
+                        } else {
+                            sec_shndx[p.out_sec as usize]
+                        }
+                    };
+                    let value = if sym.sym_type() == STT_TLS {
+                        g.value - tls_vaddr
+                    } else {
+                        g.value
+                    };
+                    (sym.st_info, shndx, sym.st_size, value)
+                }
+                Definition::Common { size, .. } => {
+                    ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
+                }
+                Definition::LinkerDefined => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value),
+                Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
+                // Imports live in .dynsym; keep the static symtab local-only.
+                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
+                    return None;
+                }
+            };
+            Some((
+                Sym {
+                    st_name: 0,
+                    st_info,
+                    st_other: 0,
+                    st_shndx: shndx,
+                    st_value: value,
+                    st_size: size,
+                },
+                g.name,
+            ))
+        })
+        .collect();
+
+    // Serial assembly: [null sym] + locals + globals, appending each name to
+    // the string table and recording its offset. Only cheap byte copies here.
+    let total: usize = 1 + local_chunks.iter().map(|c| c.len()).sum::<usize>() + global_syms.len();
+    let mut syms: Vec<Sym> = Vec::with_capacity(total);
+    syms.push(bytemuck::Zeroable::zeroed());
+    let mut strtab: Vec<u8> = vec![0];
+    let push = |syms: &mut Vec<Sym>, strtab: &mut Vec<u8>, mut s: Sym, name: &[u8]| {
+        s.st_name = strtab.len() as u32;
+        strtab.extend_from_slice(name);
+        strtab.push(0);
+        syms.push(s);
+    };
+    for chunk in local_chunks {
+        for (s, name) in chunk {
+            push(&mut syms, &mut strtab, s, name);
+        }
+    }
+    let first_global = syms.len() as u32;
+    for (s, name) in global_syms {
+        push(&mut syms, &mut strtab, s, name);
     }
     (syms, strtab, first_global)
 }

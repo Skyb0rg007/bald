@@ -108,8 +108,15 @@ fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
         return true;
     }
     // Non-alloc: marker and intermediate-representation sections carry
-    // linker-input metadata, not output content.
-    if name == b".note.GNU-stack" || name.starts_with(b".gnu.lto_") {
+    // linker-input metadata, not output content. `.llvmbc`/`.llvmcmd` are
+    // LLVM's embedded bitcode and command line (rustc emits them into every
+    // rlib for potential LTO); a final link drops them, as lld/mold/wild do —
+    // otherwise they bloat the output by megabytes (e.g. ~7 MiB on ripgrep).
+    if name == b".note.GNU-stack"
+        || name.starts_with(b".gnu.lto_")
+        || name == b".llvmbc"
+        || name == b".llvmcmd"
+    {
         return false;
     }
     if strip_debug && (name.starts_with(b".debug_") || name.starts_with(b".zdebug_")) {
@@ -198,7 +205,12 @@ pub fn bin_sections(
                 });
                 continue;
             }
+            // Gate on the SHF_MERGE flag before fetching the section bytes and
+            // relocations: is_mergeable needs them, but only ~1% of sections
+            // are mergeable, and `&&` short-circuits, so the other 99% skip the
+            // section_bytes hashmap lookup and the relas_for slice build.
             if !relocatable
+                && shdr.sh_flags & SHF_MERGE != 0
                 && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
             {
                 merge_inputs.push((file_idx as u32, shndx as u32));
