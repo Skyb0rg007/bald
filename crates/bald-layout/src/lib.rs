@@ -612,12 +612,24 @@ fn assign_addresses(
     // --- Precompute every symbol's value per file (parallel). The relocation
     // loop then never touches a hash map: locals are computed from placements,
     // globals are a single indexed load.
-    let values: Vec<Vec<u64>> = files
+    // Alongside each value, precompute whether the symbol is a section symbol
+    // pointing into a SHF_MERGE output section. The apply pass tests this for
+    // every relocation (section-relative relocations dominate), and the direct
+    // form is three loads including a nested `placements` index; a per-symbol
+    // flag collapses it to one. The addend still selects the fragment at apply
+    // time, so only the *predicate* is precomputed here, not the value.
+    let (values, merge_sym): (Vec<Vec<u64>>, Vec<Vec<bool>>) = files
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
             let mut vals = vec![0u64; obj.symbols.len()];
+            let mut mflags = vec![false; obj.symbols.len()];
             for (i, sym) in obj.symbols.iter().enumerate() {
+                mflags[i] = sym.sym_type() == STT_SECTION
+                    && sym.st_shndx < SHN_LORESERVE
+                    && placements[file_idx]
+                        .get(sym.st_shndx as usize)
+                        .is_some_and(|p| p.out_sec == MERGE_SEC);
                 if i >= obj.first_global {
                     let gidx = resolution.file_globals[file_idx][i - obj.first_global];
                     vals[i] = resolution.globals[gidx as usize].value;
@@ -653,9 +665,9 @@ fn assign_addresses(
                     }
                 }
             }
-            vals
+            (vals, mflags)
         })
-        .collect();
+        .unzip();
 
     // Raw resolver addresses for the IRELATIVE records (the canonical
     // values above point at the stubs, deliberately).
@@ -728,6 +740,7 @@ fn assign_addresses(
         file_data_end,
         phnum,
         values,
+        merge_sym,
         entry_addr,
         stack_exec,
         build_id_sec,

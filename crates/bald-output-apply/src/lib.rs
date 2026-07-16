@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 
 use bald_elf::*;
 use bald_input::ObjectFile;
-use bald_layout_types::{Layout, DEFERRED_VALUE, MERGE_SEC};
+use bald_layout_types::{Layout, DEFERRED_VALUE};
 use bald_layout_types::GotEntry;
 use bald_reloc::{
     classify_gotpcrel, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form, GotUse,
@@ -82,6 +82,7 @@ pub fn apply_relocations(
     let shndx = job.shndx as usize;
     let relas = obj.relas_for(shndx)?;
     let values = &layout.values[job.file as usize];
+    let merge_sym = &layout.merge_sym[job.file as usize];
     // Relaxation decisions must look at pristine input bytes (matching the
     // scan pass), not output bytes that other relocations may have touched.
     let src = obj.section_bytes(shndx)?;
@@ -117,22 +118,17 @@ pub fn apply_relocations(
         // neighbors, so S+A must be mapped as a unit. (Named symbols in
         // merge sections identify their fragment via st_value and are
         // already mapped in the precomputed value table; gas preserves them
-        // for exactly this reason.)
-        {
+        // for exactly this reason.) The predicate is precomputed per symbol
+        // (`merge_sym`) so this common-case test is a single indexed load.
+        if merge_sym[sym_idx] {
             let sym = &obj.symbols[sym_idx];
-            if sym.sym_type() == STT_SECTION
-                && sym.st_shndx < SHN_LORESERVE
-                && layout.placements[job.file as usize][sym.st_shndx as usize].out_sec
-                    == MERGE_SEC
-            {
-                let fm = &layout.merge[&(job.file, sym.st_shndx as u32)];
-                let in_off = sym.st_value.wrapping_add(a as u64);
-                s = fm
-                    .map_addr(&layout.outsecs, in_off)
-                    .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?
-                    as i64;
-                a = 0;
-            }
+            let fm = &layout.merge[&(job.file, sym.st_shndx as u32)];
+            let in_off = sym.st_value.wrapping_add(a as u64);
+            s = fm
+                .map_addr(&layout.outsecs, in_off)
+                .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?
+                as i64;
+            a = 0;
         }
         let p = (job.addr + rela.r_offset) as i64;
 

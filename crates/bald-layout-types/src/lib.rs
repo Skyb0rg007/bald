@@ -436,6 +436,10 @@ pub struct Layout {
     pub phnum: u64,
     /// Fully resolved symbol values for every file: values[file][sym_idx].
     pub values: Vec<Vec<u64>>,
+    /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
+    /// SHF_MERGE output section, so the apply pass must remap S+A through the
+    /// fragment table. Precomputed to keep that per-relocation test to one load.
+    pub merge_sym: Vec<Vec<bool>>,
     pub entry_addr: u64,
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,
