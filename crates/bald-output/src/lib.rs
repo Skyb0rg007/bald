@@ -637,98 +637,136 @@ fn build_symtab(
         .map(|i| sec_shndx[i])
         .unwrap_or(SHN_ABS);
 
-    let mut syms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
-    let mut strtab: Vec<u8> = vec![0];
-    let add_name = |strtab: &mut Vec<u8>, name: &[u8]| -> u32 {
-        let off = strtab.len() as u32;
-        strtab.extend_from_slice(name);
-        strtab.push(0);
-        off
-    };
+    // Each emitted symbol is computed independently and carries its (static)
+    // name; the small st_name string-table offset is assigned in the serial
+    // concatenation below. The heavy per-symbol work (section-index lookups,
+    // TLS/value math over 100k+ symbols) parallelizes; only the cheap name
+    // append stays serial, so the assembled bytes are identical to a serial
+    // build (names are appended in the same file-then-global order).
+    let sec_shndx = &sec_shndx;
 
-    for (file_idx, obj) in files.iter().enumerate() {
-        for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
-            let ty = sym.sym_type();
-            if ty == STT_FILE || ty == STT_SECTION || sym.is_undef() {
-                continue;
-            }
-            let name = obj.sym_name(sym);
-            if name.is_empty() {
-                continue;
-            }
-            let shndx = if sym.is_abs() {
-                SHN_ABS
-            } else {
-                let Some(p) = layout.placements[file_idx].get(sym.st_shndx as usize) else {
-                    continue;
-                };
-                if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+    // Named locals from every input, in file order.
+    let local_chunks: Vec<Vec<(Sym, &'static [u8])>> = files
+        .par_iter()
+        .enumerate()
+        .map(|(file_idx, obj)| {
+            let mut out: Vec<(Sym, &'static [u8])> = Vec::new();
+            for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
+                let ty = sym.sym_type();
+                if ty == STT_FILE || ty == STT_SECTION || sym.is_undef() {
                     continue;
                 }
-                if p.out_sec == MERGE_SEC {
-                    let fm = &layout.merge[&(file_idx as u32, sym.st_shndx as u32)];
-                    sec_shndx[fm.outsec as usize]
-                } else {
-                    sec_shndx[p.out_sec as usize]
+                let name = obj.sym_name(sym);
+                if name.is_empty() {
+                    continue;
                 }
-            };
-            let value = layout.values[file_idx][i];
-            syms.push(Sym {
-                st_name: add_name(&mut strtab, name),
-                st_info: sym.st_info,
-                st_other: 0,
-                st_shndx: shndx,
-                st_value: if ty == STT_TLS { value - tls_vaddr } else { value },
-                st_size: sym.st_size,
-            });
-        }
-    }
-    let first_global = syms.len() as u32;
-
-    for g in &resolution.globals {
-        let (st_info, shndx, size, value) = match g.def {
-            Definition::Section(r) => {
-                let obj = &files[r.file as usize];
-                let sym = &obj.symbols[r.sym as usize];
                 let shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
-                    let p = &layout.placements[r.file as usize][sym.st_shndx as usize];
+                    let Some(p) = layout.placements[file_idx].get(sym.st_shndx as usize) else {
+                        continue;
+                    };
                     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                         continue;
                     }
                     if p.out_sec == MERGE_SEC {
-                        let fm = &layout.merge[&(r.file, sym.st_shndx as u32)];
+                        let fm = &layout.merge[&(file_idx as u32, sym.st_shndx as u32)];
                         sec_shndx[fm.outsec as usize]
                     } else {
                         sec_shndx[p.out_sec as usize]
                     }
                 };
-                let value = if sym.sym_type() == STT_TLS {
-                    g.value - tls_vaddr
-                } else {
-                    g.value
-                };
-                (sym.st_info, shndx, sym.st_size, value)
+                let value = layout.values[file_idx][i];
+                out.push((
+                    Sym {
+                        st_name: 0,
+                        st_info: sym.st_info,
+                        st_other: 0,
+                        st_shndx: shndx,
+                        st_value: if ty == STT_TLS { value - tls_vaddr } else { value },
+                        st_size: sym.st_size,
+                    },
+                    name,
+                ));
             }
-            Definition::Common { size, .. } => {
-                ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
-            }
-            Definition::LinkerDefined => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value),
-            Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
-            // Imports live in .dynsym; keep the static symtab local-only.
-            Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
-                continue;
-            }
-        };
-        syms.push(Sym {
-            st_name: add_name(&mut strtab, g.name),
-            st_info,
-            st_other: 0,
-            st_shndx: shndx,
-            st_value: value,
-            st_size: size,
-        });
+            out
+        })
+        .collect();
+
+    // Defined globals, in resolution order.
+    let global_syms: Vec<(Sym, &'static [u8])> = resolution
+        .globals
+        .par_iter()
+        .filter_map(|g| {
+            let (st_info, shndx, size, value) = match g.def {
+                Definition::Section(r) => {
+                    let obj = &files[r.file as usize];
+                    let sym = &obj.symbols[r.sym as usize];
+                    let shndx = if sym.is_abs() {
+                        SHN_ABS
+                    } else {
+                        let p = &layout.placements[r.file as usize][sym.st_shndx as usize];
+                        if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+                            return None;
+                        }
+                        if p.out_sec == MERGE_SEC {
+                            let fm = &layout.merge[&(r.file, sym.st_shndx as u32)];
+                            sec_shndx[fm.outsec as usize]
+                        } else {
+                            sec_shndx[p.out_sec as usize]
+                        }
+                    };
+                    let value = if sym.sym_type() == STT_TLS {
+                        g.value - tls_vaddr
+                    } else {
+                        g.value
+                    };
+                    (sym.st_info, shndx, sym.st_size, value)
+                }
+                Definition::Common { size, .. } => {
+                    ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
+                }
+                Definition::LinkerDefined => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value),
+                Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
+                // Imports live in .dynsym; keep the static symtab local-only.
+                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
+                    return None;
+                }
+            };
+            Some((
+                Sym {
+                    st_name: 0,
+                    st_info,
+                    st_other: 0,
+                    st_shndx: shndx,
+                    st_value: value,
+                    st_size: size,
+                },
+                g.name,
+            ))
+        })
+        .collect();
+
+    // Serial assembly: [null sym] + locals + globals, appending each name to
+    // the string table and recording its offset. Only cheap byte copies here.
+    let total: usize = 1 + local_chunks.iter().map(|c| c.len()).sum::<usize>() + global_syms.len();
+    let mut syms: Vec<Sym> = Vec::with_capacity(total);
+    syms.push(bytemuck::Zeroable::zeroed());
+    let mut strtab: Vec<u8> = vec![0];
+    let push = |syms: &mut Vec<Sym>, strtab: &mut Vec<u8>, mut s: Sym, name: &[u8]| {
+        s.st_name = strtab.len() as u32;
+        strtab.extend_from_slice(name);
+        strtab.push(0);
+        syms.push(s);
+    };
+    for chunk in local_chunks {
+        for (s, name) in chunk {
+            push(&mut syms, &mut strtab, s, name);
+        }
+    }
+    let first_global = syms.len() as u32;
+    for (s, name) in global_syms {
+        push(&mut syms, &mut strtab, s, name);
     }
     (syms, strtab, first_global)
 }
