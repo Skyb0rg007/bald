@@ -486,13 +486,24 @@ pub struct FragMap {
 
 impl FragMap {
     /// Map an input-section offset to its absolute output address.
+    #[inline]
     pub fn map_addr(&self, outsecs: &[OutputSection], in_off: u64) -> Result<u64> {
+        Ok(outsecs[self.outsec as usize].addr + self.map_offset(in_off)?)
+    }
+
+    /// Map an input-section offset to its byte offset within the output
+    /// section (i.e. `map_addr` without the section base). Callers that resolve
+    /// many references into one merge section — the apply pass, once per
+    /// relocation — look the base up once and add it, keeping this out of the
+    /// hot path.
+    #[inline]
+    pub fn map_offset(&self, in_off: u64) -> Result<u64> {
         let i = self.frags.partition_point(|&(start, _, _)| (start as u64) <= in_off);
         if i > 0 {
             let (start, out, len) = self.frags[i - 1];
             let delta = in_off - start as u64;
             if delta < len as u64 {
-                return Ok(outsecs[self.outsec as usize].addr + out as u64 + delta);
+                return Ok(out as u64 + delta);
             }
         }
         bail!("reference to offset {in_off} does not fall inside any merge fragment");
