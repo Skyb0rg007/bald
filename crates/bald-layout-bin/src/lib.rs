@@ -3,9 +3,12 @@
 //! property notes, and reserve the build-id note. Produces the placements
 //! every later phase keys on.
 
+use std::hash::Hasher;
+
 use anyhow::{bail, Result};
+use hashbrown::HashTable;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 
 use bald_elf::*;
 use bald_input::ObjectFile;
@@ -329,17 +332,23 @@ pub fn bin_sections(
     // output offsets are deterministic.
     let mut merge: FxHashMap<(u32, u32), FragMap> = FxHashMap::default();
     {
-        // Phase 1 (parallel): split each mergeable section into fragment
-        // boundaries. This is the scan-heavy half (SIMD NUL search over ~12 MB
-        // of .debug_str on a ripgrep link) and every section is independent, so
-        // it fans out across cores. Only boundaries are produced here; the
-        // order-dependent dedup stays serial below.
-        let boundaries: Vec<Vec<(u32, u32)>> = merge_inputs
+        // Phase 1 (parallel): split each mergeable section into fragments and
+        // hash each one. This is the heavy half — SIMD NUL search plus hashing
+        // over ~12 MB of .debug_str on a ripgrep link — and every section is
+        // independent, so it fans out across cores. The order-dependent dedup
+        // that assigns output offsets stays serial below; carrying the hash out
+        // of phase 1 keeps that serial phase from re-hashing.
+        let scanned: Vec<Vec<(u32, u32, u64)>> = merge_inputs
             .par_iter()
-            .map(|&(file_idx, shndx)| -> Result<Vec<(u32, u32)>> {
+            .map(|&(file_idx, shndx)| -> Result<Vec<(u32, u32, u64)>> {
                 let obj = &files[file_idx as usize];
                 let shdr = &obj.sections[shndx as usize];
                 let data = obj.section_bytes(shndx as usize)?;
+                let hash = |b: &[u8]| {
+                    let mut h = FxHasher::default();
+                    h.write(b);
+                    h.finish()
+                };
                 let mut v = Vec::new();
                 if shdr.sh_flags & SHF_STRINGS != 0 {
                     // is_mergeable validated the trailing NUL; one SIMD pass
@@ -347,14 +356,14 @@ pub fn bin_sections(
                     // SWAR scan both measured slower).
                     let mut start = 0usize;
                     for nul in memchr::memchr_iter(0, data) {
-                        v.push((start as u32, (nul + 1 - start) as u32));
+                        v.push((start as u32, (nul + 1 - start) as u32, hash(&data[start..=nul])));
                         start = nul + 1;
                     }
                 } else {
                     let entsize = (shdr.sh_entsize as usize).max(1);
                     let mut pos = 0usize;
                     while pos + entsize <= data.len() {
-                        v.push((pos as u32, entsize as u32));
+                        v.push((pos as u32, entsize as u32, hash(&data[pos..pos + entsize])));
                         pos += entsize;
                     }
                 }
@@ -364,12 +373,13 @@ pub fn bin_sections(
 
         // Phase 2 (serial): keep one copy of each distinct fragment and assign
         // output offsets. Sequential and in command-line order, so offsets are
-        // deterministic — identical to a fully serial dedup. The tables grow
-        // incrementally rather than pre-sized: reserving to the (unknown)
-        // distinct-fragment count removes ~15M instructions of rehashing but the
-        // large sparse allocation measured slower on the wall clock (incremental
-        // growth stays hot in cache).
-        let mut dedup: FxHashMap<u32, FxHashMap<&'static [u8], u32>> = FxHashMap::default();
+        // deterministic — identical to a fully serial dedup. The tables key on
+        // the phase-1 hash via `HashTable`; storing that hash in each entry lets
+        // growth re-slot without re-hashing, so no hashing happens here at all.
+        // (They grow incrementally rather than pre-sized: reserving to the
+        // unknown distinct count removes rehashing instructions but its large
+        // sparse allocation measured slower on the wall clock.)
+        let mut dedup: FxHashMap<u32, HashTable<(u64, &'static [u8], u32)>> = FxHashMap::default();
         for (si, &(file_idx, shndx)) in merge_inputs.iter().enumerate() {
             let obj = &files[file_idx as usize];
             let shdr = &obj.sections[shndx as usize];
@@ -380,14 +390,18 @@ pub fn bin_sections(
             let table = dedup.entry(idx).or_default();
             let osec = &mut outsecs[idx as usize];
 
-            let mut frags = Vec::with_capacity(boundaries[si].len());
-            for &(in_off, len) in &boundaries[si] {
+            let mut frags = Vec::with_capacity(scanned[si].len());
+            for &(in_off, len, h) in &scanned[si] {
                 let frag = &data[in_off as usize..in_off as usize + len as usize];
-                let out = *table.entry(frag).or_insert_with(|| {
-                    let o = align_up(osec.size, align);
-                    osec.size = o + len as u64;
-                    o as u32
-                });
+                let out = match table.entry(h, |e| e.1 == frag, |e| e.0) {
+                    hashbrown::hash_table::Entry::Occupied(o) => o.get().2,
+                    hashbrown::hash_table::Entry::Vacant(vac) => {
+                        let o = align_up(osec.size, align) as u32;
+                        osec.size = o as u64 + len as u64;
+                        vac.insert((h, frag, o));
+                        o
+                    }
+                };
                 frags.push((in_off, out, len));
             }
             merge.insert((file_idx, shndx), FragMap { outsec: idx, frags });
