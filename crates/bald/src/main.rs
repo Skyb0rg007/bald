@@ -67,6 +67,7 @@ fn link(args: &args::Args) -> Result<()> {
     // Phase 2: archive member extraction (reachability fixpoint over cheap
     // symbol summaries), then full parse of extracted members only.
     let live = resolve::select_live(&loaded, &args.undefined);
+    timer.phase("extract");
     let (files, dsos) = input::materialize(loaded, &live)?;
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
