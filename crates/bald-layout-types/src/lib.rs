@@ -60,6 +60,17 @@ impl SectionDels {
         }
         SectionDels { dels, cum }
     }
+
+    /// Output offset of the input byte at `off` within this section. Binary
+    /// searches the deletions ending at/before `off` and reads the prefix sum.
+    /// Use this in a per-relocation loop after resolving the section once, to
+    /// avoid repeating the `(file, shndx)` map lookup that `Deletions::remap`
+    /// does on every call.
+    #[inline]
+    pub fn remap(&self, off: u64) -> u64 {
+        let k = self.dels.partition_point(|&(o, c)| o as u64 + c as u64 <= off);
+        off - self.cum[k] as u64
+    }
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -79,12 +90,17 @@ impl Deletions {
         if self.map.is_empty() {
             return off;
         }
-        if let Some(sd) = self.map.get(&(file, shndx)) {
-            let k = sd.dels.partition_point(|&(o, c)| o as u64 + c as u64 <= off);
-            off - sd.cum[k] as u64
-        } else {
-            off
+        match self.map.get(&(file, shndx)) {
+            Some(sd) => sd.remap(off),
+            None => off,
         }
+    }
+    /// This section's deletions, or `None` when it has none (including every
+    /// non-relaxed link). Resolve once, then call `SectionDels::remap` per
+    /// relocation to skip the repeated map lookup.
+    #[inline]
+    pub fn section(&self, file: u32, shndx: u32) -> Option<&SectionDels> {
+        self.map.get(&(file, shndx))
     }
     /// Total bytes removed from a section (its output size shrinks by this).
     pub fn total(&self, file: u32, shndx: u32) -> u64 {
