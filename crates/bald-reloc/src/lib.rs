@@ -315,12 +315,20 @@ fn scan_file_riscv64(
         // they never create GOT slots or dynamic relocations.
         let alloc = outsecs[placement.out_sec as usize].flags & SHF_ALLOC != 0;
         for rela in obj.relas_for(shndx)? {
+            // Resolve the global index once and reuse it across the dynamic /
+            // interposable / GOT-target classifications, as scan_file_aarch64
+            // does (parse validated rela.sym() < symbols.len()).
+            let si = rela.sym() as usize;
+            let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
+                .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
             if has_ifuncs
                 && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
             {
                 itargets.push(t);
             }
-            let dso = dynamic_gidx(file_idx, obj, resolution, rela.sym());
+            let dso = gidx.filter(|&g| {
+                matches!(resolution.globals[g as usize].def, Definition::Dynamic { .. })
+            });
             match rela.rtype() {
                 // A 64-bit data pointer to a DSO import: a symbolic dynamic
                 // relocation (loader binds it; process-wide pointer equality).
@@ -336,11 +344,9 @@ fn scan_file_riscv64(
                 // interposition works and the address stays process-wide
                 // consistent. Keyed on interposable_gidx, not just DSO imports.
                 R_RISCV_GOT_HI20 if alloc => {
-                    keys.push(GotEntry::Addr(got_target(file_idx, obj, resolution, rela.sym())?));
-                    if let Some(gidx) =
-                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
-                    {
-                        imports.push((gidx, ImportKind::Got));
+                    keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
+                    if let Some(g) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+                        imports.push((g, ImportKind::Got));
                     }
                 }
                 // A call to an imported function — or, in a shared library, to
@@ -350,28 +356,26 @@ fn scan_file_riscv64(
                 // interposable_gidx so intra-DSO calls to exported functions
                 // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_RISCV_CALL_PLT | R_RISCV_CALL if alloc => {
-                    if let Some(gidx) =
-                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
-                    {
-                        imports.push((gidx, ImportKind::PltCall));
+                    if let Some(g) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+                        imports.push((g, ImportKind::PltCall));
                     }
                 }
                 // TLS initial-exec: a GOT slot holds the symbol's TP-relative
                 // offset — a link-time constant for a module-local
                 // thread-local, or a loader-filled TLS_TPREL64 for an import.
                 R_RISCV_TLS_GOT_HI20 if alloc => {
-                    keys.push(GotEntry::TpOff(got_target(file_idx, obj, resolution, rela.sym())?));
-                    if let Some(gidx) = dso {
-                        imports.push((gidx, ImportKind::Tls));
+                    keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
+                    if let Some(g) = dso {
+                        imports.push((g, ImportKind::Tls));
                     }
                 }
                 // TLS general-dynamic: a 16-byte tls_index GOT entry
                 // (DTPMOD64/DTPREL64) plus a __tls_get_addr call. bald does not
                 // relax riscv TLS, so the sequence is kept as emitted.
                 R_RISCV_TLS_GD_HI20 if alloc => {
-                    keys.push(GotEntry::TlsIndex(got_target(file_idx, obj, resolution, rela.sym())?));
-                    if let Some(gidx) = dso {
-                        imports.push((gidx, ImportKind::Tls));
+                    keys.push(GotEntry::TlsIndex(target_of(gidx, file_idx, rela.sym())));
+                    if let Some(g) = dso {
+                        imports.push((g, ImportKind::Tls));
                     }
                 }
                 R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
