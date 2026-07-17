@@ -20,6 +20,10 @@ pub struct DsoSym {
     /// None if the symbol is unversioned. References must bind to this exact
     /// version at runtime.
     pub version: Option<&'static [u8]>,
+    /// Whether this definition came from a hidden (non-default, compat) version
+    /// entry. Kept only to arbitrate between duplicate exports of a name during
+    /// parse; not meaningful to downstream consumers.
+    hidden: bool,
 }
 
 pub struct SharedObject {
@@ -65,9 +69,6 @@ impl SharedObject {
                 .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
-        // Whether the currently-recorded def for a name came from a hidden
-        // (non-default) version entry.
-        let mut chosen_hidden: FxHashMap<&'static [u8], bool> = FxHashMap::default();
         let mut soname: Option<String> = None;
 
         // Locate the version sections first so dynsym parsing can attach the
@@ -99,7 +100,6 @@ impl SharedObject {
                     // — nearly all of glibc — so it needs room for ~2x count, or
                     // it rehashes once the versioned keys push it past `count`.
                     defs.reserve(2 * count);
-                    chosen_hidden.reserve(count);
                     for (i, sym) in syms.iter().enumerate().skip(1) {
                         if sym.is_undef() || sym.binding() == STB_LOCAL {
                             continue;
@@ -125,21 +125,22 @@ impl SharedObject {
                             size: sym.st_size,
                             value: sym.st_value,
                             version,
+                            hidden,
                         };
                         // Selection priority: a non-hidden (default) version
                         // always beats a hidden (compat) one; among equal
-                        // hidden-ness, strong beats weak.
-                        let better = match (defs.get(nm), chosen_hidden.get(nm)) {
-                            (None, _) => true,
-                            (Some(cur), Some(&cur_hidden)) => {
-                                (cur_hidden && !hidden)
-                                    || (cur_hidden == hidden && cur.weak && !entry.weak)
+                        // hidden-ness, strong beats weak. The chosen def's own
+                        // `hidden` flag records which case it came from, so one
+                        // map suffices.
+                        let better = match defs.get(nm) {
+                            None => true,
+                            Some(cur) => {
+                                (cur.hidden && !hidden)
+                                    || (cur.hidden == hidden && cur.weak && !entry.weak)
                             }
-                            _ => true,
                         };
                         if better {
                             defs.insert(nm, entry);
-                            chosen_hidden.insert(nm, hidden);
                         }
                         // Also index under the explicit versioned name
                         // (`base@version`) so a client that requests a specific
