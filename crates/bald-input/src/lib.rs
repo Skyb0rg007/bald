@@ -509,11 +509,6 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
             .with_context(|| format!("{name}: truncated"))
     };
-    let rd_u32 = |off: usize| -> Result<u32> {
-        data.get(off..off + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-            .with_context(|| format!("{name}: truncated"))
-    };
     let rd_u64 = |off: usize| -> Result<u64> {
         data.get(off..off + 8)
             .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
@@ -532,16 +527,26 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
     let shoff = rd_u64(0x28)? as usize;
     let shnum = rd_u16(0x3c)? as usize;
 
+    // Bound the section-header table once so each 64-byte header can be read
+    // as a fixed-size array without per-field bounds checks (see the symbol
+    // loop below for the same idea).
+    let sh_bytes = shnum
+        .checked_mul(64)
+        .and_then(|n| shoff.checked_add(n))
+        .and_then(|end| data.get(shoff..end))
+        .with_context(|| format!("{name}: section headers out of bounds"))?;
+    let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
+
     // Find the symbol table section header (unaligned walk).
     let mut syms = Vec::new();
     for i in 0..shnum {
-        let sh = shoff + i * 64;
-        if rd_u32(sh + 4)? != SHT_SYMTAB {
+        let sh = shdr(i);
+        if u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) != SHT_SYMTAB {
             continue;
         }
-        let sym_off = rd_u64(sh + 24)? as usize;
-        let sym_count = (rd_u64(sh + 32)? / 24) as usize;
-        let first_global = rd_u32(sh + 44)? as usize;
+        let sym_off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
+        let sym_count = (u64::from_le_bytes(sh[32..40].try_into().unwrap()) / 24) as usize;
+        let first_global = u32::from_le_bytes(sh[44..48].try_into().unwrap()) as usize;
         // The whole symbol table must fit in the member, or a malformed
         // sh_size would drive `reserve` (below) into a multi-terabyte
         // allocation that aborts the process instead of erroring.
@@ -552,10 +557,13 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
         {
             bail!("{name}: symbol table out of bounds");
         }
-        let strtab_idx = rd_u32(sh + 40)? as usize;
-        let str_sh = shoff + strtab_idx * 64;
-        let str_off = rd_u64(str_sh + 24)? as usize;
-        let str_size = rd_u64(str_sh + 32)? as usize;
+        let strtab_idx = u32::from_le_bytes([sh[40], sh[41], sh[42], sh[43]]) as usize;
+        if strtab_idx >= shnum {
+            bail!("{name}: symbol table string-table index out of range");
+        }
+        let ssh = shdr(strtab_idx);
+        let str_off = u64::from_le_bytes(ssh[24..32].try_into().unwrap()) as usize;
+        let str_size = u64::from_le_bytes(ssh[32..40].try_into().unwrap()) as usize;
         let strtab = str_off
             .checked_add(str_size)
             .and_then(|end| data.get(str_off..end))
