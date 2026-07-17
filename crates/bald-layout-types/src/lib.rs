@@ -39,32 +39,52 @@ pub struct Placement {
 /// overlapping — so every symbol value, relocation offset, and copied byte
 /// downstream maps through the same view. Empty for every non-relaxed
 /// section (and every x86-64/aarch64 link), where all maps are the identity.
-#[derive(Default, Clone)]
+/// A section's deletions: sorted `(start offset, byte count)` ranges, plus a
+/// prefix sum `cum` where `cum[k]` is the total bytes deleted by `dels[..k]`.
+/// The prefix sum lets `remap` binary-search instead of scanning every deletion
+/// on every relocation (a large relaxed section has thousands of both).
+#[derive(Clone, PartialEq, Eq)]
+pub struct SectionDels {
+    pub dels: Vec<(u32, u32)>,
+    cum: Vec<u32>,
+}
+
+impl SectionDels {
+    pub fn new(dels: Vec<(u32, u32)>) -> Self {
+        let mut cum = Vec::with_capacity(dels.len() + 1);
+        let mut acc = 0u32;
+        cum.push(0);
+        for &(_, c) in &dels {
+            acc += c;
+            cum.push(acc);
+        }
+        SectionDels { dels, cum }
+    }
+}
+
+#[derive(Default, Clone, PartialEq)]
 pub struct Deletions {
-    /// (file, shndx) → sorted (start offset, byte count) deletions.
-    pub map: FxHashMap<(u32, u32), Vec<(u32, u32)>>,
+    /// (file, shndx) → this section's deletions.
+    pub map: FxHashMap<(u32, u32), SectionDels>,
 }
 
 impl Deletions {
     /// Output offset of an input byte at `off`: subtract every deletion that
     /// ends at or before it. Bytes inside a deleted range never survive to be
-    /// referenced (deletions cover only removed instruction tails).
+    /// referenced (deletions cover only removed instruction tails). Deletions
+    /// are sorted and non-overlapping, so `o + c` is monotonic — binary-search
+    /// the count of deletions ending at/before `off` and read the prefix sum.
     pub fn remap(&self, file: u32, shndx: u32, off: u64) -> u64 {
         // No relaxation (every x86-64/aarch64 link): identity, no map lookup.
         if self.map.is_empty() {
             return off;
         }
-        let mut d = 0u64;
-        if let Some(v) = self.map.get(&(file, shndx)) {
-            for &(o, c) in v {
-                if o as u64 + c as u64 <= off {
-                    d += c as u64;
-                } else {
-                    break;
-                }
-            }
+        if let Some(sd) = self.map.get(&(file, shndx)) {
+            let k = sd.dels.partition_point(|&(o, c)| o as u64 + c as u64 <= off);
+            off - sd.cum[k] as u64
+        } else {
+            off
         }
-        off - d
     }
     /// Total bytes removed from a section (its output size shrinks by this).
     pub fn total(&self, file: u32, shndx: u32) -> u64 {
@@ -73,7 +93,7 @@ impl Deletions {
         }
         self.map
             .get(&(file, shndx))
-            .map(|v| v.iter().map(|&(_, c)| c as u64).sum())
+            .map(|sd| *sd.cum.last().unwrap_or(&0) as u64)
             .unwrap_or(0)
     }
     pub fn is_empty(&self) -> bool {
@@ -84,7 +104,7 @@ impl Deletions {
     pub fn deleted_at(&self, file: u32, shndx: u32, off: u64) -> bool {
         self.map
             .get(&(file, shndx))
-            .is_some_and(|v| v.iter().any(|&(o, _)| o as u64 == off))
+            .is_some_and(|sd| sd.dels.binary_search_by_key(&(off as u32), |&(o, _)| o).is_ok())
     }
     /// A section's relaxed byte image: `input` with every deleted range
     /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.
@@ -92,12 +112,12 @@ impl Deletions {
         if self.map.is_empty() {
             return std::borrow::Cow::Borrowed(input);
         }
-        let Some(dels) = self.map.get(&(file, shndx)) else {
+        let Some(sd) = self.map.get(&(file, shndx)) else {
             return std::borrow::Cow::Borrowed(input);
         };
         let mut out = Vec::with_capacity(input.len());
         let mut pos = 0usize;
-        for &(o, c) in dels {
+        for &(o, c) in &sd.dels {
             out.extend_from_slice(&input[pos..o as usize]);
             pos = (o + c) as usize;
         }

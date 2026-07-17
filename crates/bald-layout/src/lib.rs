@@ -182,13 +182,13 @@ fn relax_layout(
     for _ in 0..16 {
         let layout = build(files, dsos, resolution, discarded, opts, None, &dels)?;
         let next = relax::plan(files, &layout)?;
-        let total: usize = next.map.values().map(|v| v.len()).sum();
+        let total: usize = next.map.values().map(|v| v.dels.len()).sum();
         if next.map == dels.map {
             return Ok(layout);
         }
         // Guard against a pathological oscillation (should never happen —
         // deletions grow monotonically).
-        if total == prev_total && total == dels.map.values().map(|v| v.len()).sum::<usize>() {
+        if total == prev_total && total == dels.map.values().map(|v| v.dels.len()).sum::<usize>() {
             return Ok(layout);
         }
         prev_total = total;
