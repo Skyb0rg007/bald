@@ -95,7 +95,10 @@ impl SharedObject {
                         .with_context(|| format!("{name}: dynstr out of range"))?;
                     // Pre-size to the dynsym count (libc etc. export thousands
                     // of symbols) so the maps don't grow-and-rehash repeatedly.
-                    defs.reserve(count);
+                    // `defs` also holds a "base@version" key per versioned symbol
+                    // — nearly all of glibc — so it needs room for ~2x count, or
+                    // it rehashes once the versioned keys push it past `count`.
+                    defs.reserve(2 * count);
                     chosen_hidden.reserve(count);
                     for (i, sym) in syms.iter().enumerate().skip(1) {
                         if sym.is_undef() || sym.binding() == STB_LOCAL {
