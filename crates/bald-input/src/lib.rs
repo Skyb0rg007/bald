@@ -561,12 +561,19 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
             .and_then(|end| data.get(str_off..end))
             .with_context(|| format!("{name}: bad strtab"))?;
 
+        // The symbol table is now known to lie within `data`, so slice it once
+        // and read fields out of fixed-size arrays. `chunks_exact(24)` yields
+        // exactly-24-byte slices; the `&[u8; 24]` cast turns every field access
+        // below into a compile-time-checked array index, eliding the per-field
+        // slice bounds checks the byte-at-offset reads incurred. This loop runs
+        // over the globals of every archive member, so the saving compounds.
+        let symtab = &data[sym_off..sym_off + sym_count * 24];
         syms.reserve(sym_count.saturating_sub(first_global));
-        for s in first_global..sym_count {
-            let off = sym_off + s * 24;
-            let st_name = rd_u32(off)? as usize;
-            let st_info = *data.get(off + 4).context("truncated symbol")?;
-            let st_shndx = rd_u16(off + 6)?;
+        for e in symtab.chunks_exact(24).skip(first_global) {
+            let e: &[u8; 24] = e.try_into().unwrap();
+            let st_name = u32::from_le_bytes([e[0], e[1], e[2], e[3]]) as usize;
+            let st_info = e[4];
+            let st_shndx = u16::from_le_bytes([e[6], e[7]]);
             let nm = {
                 let rest = strtab.get(st_name..).unwrap_or(b"");
                 let end = memchr(0, rest).unwrap_or(rest.len());
