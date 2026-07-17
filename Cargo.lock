@@ -270,6 +270,7 @@ dependencies = [
  "bald-macho",
  "bald-sha256",
  "bytemuck",
+ "rayon",
 ]
 
 [[package]]
