@@ -100,6 +100,11 @@ impl SharedObject {
                     // — nearly all of glibc — so it needs room for ~2x count, or
                     // it rehashes once the versioned keys push it past `count`.
                     defs.reserve(2 * count);
+                    // Versioned symbols are indexed under a second "base@version"
+                    // key. Rather than leak each key separately (thousands of
+                    // tiny allocations for glibc), collect them and pack every
+                    // key into one buffer below.
+                    let mut versioned: Vec<(&'static [u8], &'static [u8], DsoSym)> = Vec::new();
                     for (i, sym) in syms.iter().enumerate().skip(1) {
                         if sym.is_undef() || sym.binding() == STB_LOCAL {
                             continue;
@@ -142,22 +147,31 @@ impl SharedObject {
                         if better {
                             defs.insert(nm, entry);
                         }
-                        // Also index under the explicit versioned name
-                        // (`base@version`) so a client that requests a specific
-                        // version via `.symver` — including a non-default one
-                        // the base-name entry above would hide — resolves to it.
+                        // Defer the explicit versioned name (`base@version`),
+                        // which lets a client request a specific version via
+                        // `.symver` — including a non-default one the base-name
+                        // entry above would hide.
                         if let Some(v) = version {
-                            // Build `base@version` in a single exactly-sized
-                            // allocation. Nearly every glibc symbol is versioned,
-                            // so the old to_vec()+push()+extend()+into_boxed_slice
-                            // — up to four reallocations each — dominated the link.
-                            let mut key = Vec::with_capacity(nm.len() + 1 + v.len());
-                            key.extend_from_slice(nm);
-                            key.push(b'@');
-                            key.extend_from_slice(v);
-                            let key: &'static [u8] = Box::leak(key.into_boxed_slice());
-                            defs.entry(key).or_insert(entry);
+                            versioned.push((nm, v, entry));
                         }
+                    }
+                    // Pack every `base@version` key into one leaked buffer and
+                    // index the deferred entries, first-of-a-key winning (matching
+                    // the previous entry().or_insert order).
+                    let total: usize =
+                        versioned.iter().map(|(nm, v, _)| nm.len() + 1 + v.len()).sum();
+                    let mut buf: Vec<u8> = Vec::with_capacity(total);
+                    for (nm, v, _) in &versioned {
+                        buf.extend_from_slice(nm);
+                        buf.push(b'@');
+                        buf.extend_from_slice(v);
+                    }
+                    let buf: &'static [u8] = Vec::leak(buf);
+                    let mut off = 0;
+                    for (nm, v, entry) in &versioned {
+                        let end = off + nm.len() + 1 + v.len();
+                        defs.entry(&buf[off..end]).or_insert(*entry);
+                        off = end;
                     }
                 }
                 SHT_DYNAMIC => {
