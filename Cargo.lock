@@ -394,6 +394,9 @@ version = "0.1.0"
 [[package]]
 name = "bald-version-script"
 version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
 
 [[package]]
 name = "bitflags"

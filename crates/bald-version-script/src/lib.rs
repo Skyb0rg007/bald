@@ -5,6 +5,8 @@
 //! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
 //! `extern "C++" { ... }` blocks and symbol demangling are not supported.
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 /// A symbol-name pattern from a `global:`/`local:` list.
 #[derive(Debug, Clone)]
 pub enum Pattern {
@@ -44,6 +46,13 @@ pub struct VersionNode {
 #[derive(Debug, Clone, Default)]
 pub struct VersionScript {
     pub nodes: Vec<VersionNode>,
+    /// Exact `global:` name → first node index that lists it. Lets `classify`
+    /// answer the common exact-match case with one hash lookup instead of
+    /// scanning every node's pattern list (real scripts export hundreds to
+    /// thousands of names explicitly).
+    exact_global: FxHashMap<Vec<u8>, usize>,
+    /// Exact `local:` names (hidden). Same purpose for the local phase.
+    exact_local: FxHashSet<Vec<u8>>,
 }
 
 impl VersionScript {
@@ -57,7 +66,23 @@ impl VersionScript {
         if nodes.is_empty() {
             return Err("empty version script".into());
         }
-        Ok(VersionScript { nodes })
+        // Index the exact (literal) patterns for O(1) lookup in `classify`.
+        // First node wins for a global, matching the ordered scan it replaces.
+        let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+        let mut exact_local: FxHashSet<Vec<u8>> = FxHashSet::default();
+        for (i, n) in nodes.iter().enumerate() {
+            for p in &n.globals {
+                if let Pattern::Exact(s) = p {
+                    exact_global.entry(s.clone().into_bytes()).or_insert(i);
+                }
+            }
+            for p in &n.locals {
+                if let Pattern::Exact(s) = p {
+                    exact_local.insert(s.clone().into_bytes());
+                }
+            }
+        }
+        Ok(VersionScript { nodes, exact_global, exact_local })
     }
 
     /// Does this script name at least one version (i.e. need verdef records)?
@@ -71,16 +96,13 @@ impl VersionScript {
     /// then exact `local:`; then the most specific wildcard; a `global: *` and
     /// `local: *` are the catch-alls.
     pub fn classify(&self, name: &[u8]) -> Option<usize> {
-        // Exact matches first, across all nodes, global beating local.
-        for (i, n) in self.nodes.iter().enumerate() {
-            if n.globals.iter().any(|p| is_exact(p) && p.matches(name)) {
-                return Some(i);
-            }
+        // Exact matches first, across all nodes, global beating local. Answered
+        // by the precomputed indexes (was a scan over every node's patterns).
+        if let Some(&i) = self.exact_global.get(name) {
+            return Some(i);
         }
-        for n in &self.nodes {
-            if n.locals.iter().any(|p| is_exact(p) && p.matches(name)) {
-                return None;
-            }
+        if self.exact_local.contains(name) {
+            return None;
         }
         // Then wildcards. A `global:` wildcard exports (into that node); a
         // `local:` wildcard hides. If both match, the more specific (longer,
@@ -116,10 +138,6 @@ impl VersionScript {
             None => Some(usize::MAX), // exported, but no specific node → base version
         }
     }
-}
-
-fn is_exact(p: &Pattern) -> bool {
-    matches!(p, Pattern::Exact(_))
 }
 
 /// Rough specificity: number of non-wildcard bytes. `*` scores 0.
