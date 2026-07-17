@@ -93,6 +93,7 @@ pub fn apply_relocations(
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
 
+    let mut last_merge: Option<(u32, &bald_layout_types::FragMap, u64)> = None;
     let mut i = 0;
     while i < relas.len() {
         let rela = &relas[i];
@@ -127,12 +128,24 @@ pub fn apply_relocations(
         // (`merge_sym`) so this common-case test is a single indexed load.
         if merge_sym[sym_idx] {
             let sym = &obj.symbols[sym_idx];
-            let fm = &layout.merge[&(job.file, sym.st_shndx as u32)];
+            let shndx = sym.st_shndx as u32;
+            // Merge references in one section overwhelmingly target the same
+            // merge section (e.g. .debug_str), so cache the last FragMap and its
+            // output-section base instead of re-hashing `(file, shndx)` and
+            // reloading the base address on every one.
+            let (fm, base) = match last_merge {
+                Some((s, fm, base)) if s == shndx => (fm, base),
+                _ => {
+                    let fm = &layout.merge[&(job.file, shndx)];
+                    let base = layout.outsecs[fm.outsec as usize].addr;
+                    last_merge = Some((shndx, fm, base));
+                    (fm, base)
+                }
+            };
             let in_off = sym.st_value.wrapping_add(a as u64);
-            s = fm
-                .map_addr(&layout.outsecs, in_off)
-                .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?
-                as i64;
+            s = (base
+                + fm.map_offset(in_off)
+                    .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?) as i64;
             a = 0;
         }
         let p = (job.addr + off as u64) as i64;

@@ -46,6 +46,22 @@ command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
     && x86_64-w64-mingw32-gcc --version | head -1 || log "mingw-w64 not found"
 command -v wine >/dev/null 2>&1 && wine --version 2>/dev/null | head -1 || true
 
+# --- Rust aarch64 cross target --------------------------------------------
+# Lets the crates be built for aarch64 and run under qemu, which is how the
+# ARMv8-crypto SHA-256 path in bald-sha256 is validated without ARM hardware:
+#   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+#   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
+#   QEMU_CPU=max \
+#   cargo test -p bald-sha256 --target aarch64-unknown-linux-gnu
+# QEMU_CPU=max makes the emulated CPU advertise `sha2` so the crypto path (not
+# the scalar fallback) is exercised. qemu-aarch64-static and the
+# aarch64-linux-gnu cross-linker are already in the base image.
+if command -v rustup >/dev/null 2>&1; then
+    rustup target add aarch64-unknown-linux-gnu >/dev/null 2>&1 \
+        && log "rust target aarch64-unknown-linux-gnu ready" \
+        || log "could not add rust target aarch64-unknown-linux-gnu"
+fi
+
 # --- build mold (cmake/ninja, release) ------------------------------------
 if [ -x "$REF/mold/build/mold" ]; then
     log "mold already built"

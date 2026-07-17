@@ -120,6 +120,15 @@ fn aligned_slice<T: bytemuck::Pod>(
     }
 }
 
+/// The string-table bytes from `offset` onward, *not* NUL-terminated. For
+/// prefix tests (`.starts_with`) that only inspect the first few bytes, this
+/// skips the SIMD NUL scan `c_str` would run over the whole name — worth it
+/// when checking every section name (LTO / .zdebug_ probes) across every file.
+#[inline]
+fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
+    strtab.get(offset as usize..).unwrap_or(&[])
+}
+
 fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     let offset = offset as usize;
     if offset >= strtab.len() {
@@ -264,7 +273,7 @@ impl ObjectFile {
         // and link fine via their machine-code sections.)
         if sections
             .iter()
-            .any(|s| c_str(shstrtab, s.sh_name).starts_with(b".gnu.lto_"))
+            .any(|s| name_at(shstrtab, s.sh_name).starts_with(b".gnu.lto_"))
             && symbols.iter().any(|s| c_str(strtab, s.st_name) == b"__gnu_lto_slim")
         {
             bail!(
@@ -307,7 +316,7 @@ impl ObjectFile {
         // sees the uncompressed content the relocations were computed against.
         let mut decompressed = rustc_hash::FxHashMap::default();
         for (i, shdr) in sections.iter().enumerate() {
-            let is_zdebug = c_str(shstrtab, shdr.sh_name).starts_with(b".zdebug_");
+            let is_zdebug = name_at(shstrtab, shdr.sh_name).starts_with(b".zdebug_");
             if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
                 continue;
             }
@@ -500,11 +509,6 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
             .with_context(|| format!("{name}: truncated"))
     };
-    let rd_u32 = |off: usize| -> Result<u32> {
-        data.get(off..off + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-            .with_context(|| format!("{name}: truncated"))
-    };
     let rd_u64 = |off: usize| -> Result<u64> {
         data.get(off..off + 8)
             .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
@@ -523,16 +527,26 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
     let shoff = rd_u64(0x28)? as usize;
     let shnum = rd_u16(0x3c)? as usize;
 
+    // Bound the section-header table once so each 64-byte header can be read
+    // as a fixed-size array without per-field bounds checks (see the symbol
+    // loop below for the same idea).
+    let sh_bytes = shnum
+        .checked_mul(64)
+        .and_then(|n| shoff.checked_add(n))
+        .and_then(|end| data.get(shoff..end))
+        .with_context(|| format!("{name}: section headers out of bounds"))?;
+    let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
+
     // Find the symbol table section header (unaligned walk).
     let mut syms = Vec::new();
     for i in 0..shnum {
-        let sh = shoff + i * 64;
-        if rd_u32(sh + 4)? != SHT_SYMTAB {
+        let sh = shdr(i);
+        if u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) != SHT_SYMTAB {
             continue;
         }
-        let sym_off = rd_u64(sh + 24)? as usize;
-        let sym_count = (rd_u64(sh + 32)? / 24) as usize;
-        let first_global = rd_u32(sh + 44)? as usize;
+        let sym_off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
+        let sym_count = (u64::from_le_bytes(sh[32..40].try_into().unwrap()) / 24) as usize;
+        let first_global = u32::from_le_bytes(sh[44..48].try_into().unwrap()) as usize;
         // The whole symbol table must fit in the member, or a malformed
         // sh_size would drive `reserve` (below) into a multi-terabyte
         // allocation that aborts the process instead of erroring.
@@ -543,21 +557,31 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
         {
             bail!("{name}: symbol table out of bounds");
         }
-        let strtab_idx = rd_u32(sh + 40)? as usize;
-        let str_sh = shoff + strtab_idx * 64;
-        let str_off = rd_u64(str_sh + 24)? as usize;
-        let str_size = rd_u64(str_sh + 32)? as usize;
+        let strtab_idx = u32::from_le_bytes([sh[40], sh[41], sh[42], sh[43]]) as usize;
+        if strtab_idx >= shnum {
+            bail!("{name}: symbol table string-table index out of range");
+        }
+        let ssh = shdr(strtab_idx);
+        let str_off = u64::from_le_bytes(ssh[24..32].try_into().unwrap()) as usize;
+        let str_size = u64::from_le_bytes(ssh[32..40].try_into().unwrap()) as usize;
         let strtab = str_off
             .checked_add(str_size)
             .and_then(|end| data.get(str_off..end))
             .with_context(|| format!("{name}: bad strtab"))?;
 
+        // The symbol table is now known to lie within `data`, so slice it once
+        // and read fields out of fixed-size arrays. `chunks_exact(24)` yields
+        // exactly-24-byte slices; the `&[u8; 24]` cast turns every field access
+        // below into a compile-time-checked array index, eliding the per-field
+        // slice bounds checks the byte-at-offset reads incurred. This loop runs
+        // over the globals of every archive member, so the saving compounds.
+        let symtab = &data[sym_off..sym_off + sym_count * 24];
         syms.reserve(sym_count.saturating_sub(first_global));
-        for s in first_global..sym_count {
-            let off = sym_off + s * 24;
-            let st_name = rd_u32(off)? as usize;
-            let st_info = *data.get(off + 4).context("truncated symbol")?;
-            let st_shndx = rd_u16(off + 6)?;
+        for e in symtab.chunks_exact(24).skip(first_global) {
+            let e: &[u8; 24] = e.try_into().unwrap();
+            let st_name = u32::from_le_bytes([e[0], e[1], e[2], e[3]]) as usize;
+            let st_info = e[4];
+            let st_shndx = u16::from_le_bytes([e[6], e[7]]);
             let nm = {
                 let rest = strtab.get(st_name..).unwrap_or(b"");
                 let end = memchr(0, rest).unwrap_or(rest.len());

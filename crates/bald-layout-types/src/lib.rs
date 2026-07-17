@@ -39,32 +39,68 @@ pub struct Placement {
 /// overlapping — so every symbol value, relocation offset, and copied byte
 /// downstream maps through the same view. Empty for every non-relaxed
 /// section (and every x86-64/aarch64 link), where all maps are the identity.
-#[derive(Default, Clone)]
+/// A section's deletions: sorted `(start offset, byte count)` ranges, plus a
+/// prefix sum `cum` where `cum[k]` is the total bytes deleted by `dels[..k]`.
+/// The prefix sum lets `remap` binary-search instead of scanning every deletion
+/// on every relocation (a large relaxed section has thousands of both).
+#[derive(Clone, PartialEq, Eq)]
+pub struct SectionDels {
+    pub dels: Vec<(u32, u32)>,
+    cum: Vec<u32>,
+}
+
+impl SectionDels {
+    pub fn new(dels: Vec<(u32, u32)>) -> Self {
+        let mut cum = Vec::with_capacity(dels.len() + 1);
+        let mut acc = 0u32;
+        cum.push(0);
+        for &(_, c) in &dels {
+            acc += c;
+            cum.push(acc);
+        }
+        SectionDels { dels, cum }
+    }
+
+    /// Output offset of the input byte at `off` within this section. Binary
+    /// searches the deletions ending at/before `off` and reads the prefix sum.
+    /// Use this in a per-relocation loop after resolving the section once, to
+    /// avoid repeating the `(file, shndx)` map lookup that `Deletions::remap`
+    /// does on every call.
+    #[inline]
+    pub fn remap(&self, off: u64) -> u64 {
+        let k = self.dels.partition_point(|&(o, c)| o as u64 + c as u64 <= off);
+        off - self.cum[k] as u64
+    }
+}
+
+#[derive(Default, Clone, PartialEq)]
 pub struct Deletions {
-    /// (file, shndx) → sorted (start offset, byte count) deletions.
-    pub map: FxHashMap<(u32, u32), Vec<(u32, u32)>>,
+    /// (file, shndx) → this section's deletions.
+    pub map: FxHashMap<(u32, u32), SectionDels>,
 }
 
 impl Deletions {
     /// Output offset of an input byte at `off`: subtract every deletion that
     /// ends at or before it. Bytes inside a deleted range never survive to be
-    /// referenced (deletions cover only removed instruction tails).
+    /// referenced (deletions cover only removed instruction tails). Deletions
+    /// are sorted and non-overlapping, so `o + c` is monotonic — binary-search
+    /// the count of deletions ending at/before `off` and read the prefix sum.
     pub fn remap(&self, file: u32, shndx: u32, off: u64) -> u64 {
         // No relaxation (every x86-64/aarch64 link): identity, no map lookup.
         if self.map.is_empty() {
             return off;
         }
-        let mut d = 0u64;
-        if let Some(v) = self.map.get(&(file, shndx)) {
-            for &(o, c) in v {
-                if o as u64 + c as u64 <= off {
-                    d += c as u64;
-                } else {
-                    break;
-                }
-            }
+        match self.map.get(&(file, shndx)) {
+            Some(sd) => sd.remap(off),
+            None => off,
         }
-        off - d
+    }
+    /// This section's deletions, or `None` when it has none (including every
+    /// non-relaxed link). Resolve once, then call `SectionDels::remap` per
+    /// relocation to skip the repeated map lookup.
+    #[inline]
+    pub fn section(&self, file: u32, shndx: u32) -> Option<&SectionDels> {
+        self.map.get(&(file, shndx))
     }
     /// Total bytes removed from a section (its output size shrinks by this).
     pub fn total(&self, file: u32, shndx: u32) -> u64 {
@@ -73,7 +109,7 @@ impl Deletions {
         }
         self.map
             .get(&(file, shndx))
-            .map(|v| v.iter().map(|&(_, c)| c as u64).sum())
+            .map(|sd| *sd.cum.last().unwrap_or(&0) as u64)
             .unwrap_or(0)
     }
     pub fn is_empty(&self) -> bool {
@@ -84,7 +120,7 @@ impl Deletions {
     pub fn deleted_at(&self, file: u32, shndx: u32, off: u64) -> bool {
         self.map
             .get(&(file, shndx))
-            .is_some_and(|v| v.iter().any(|&(o, _)| o as u64 == off))
+            .is_some_and(|sd| sd.dels.binary_search_by_key(&(off as u32), |&(o, _)| o).is_ok())
     }
     /// A section's relaxed byte image: `input` with every deleted range
     /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.
@@ -92,12 +128,12 @@ impl Deletions {
         if self.map.is_empty() {
             return std::borrow::Cow::Borrowed(input);
         }
-        let Some(dels) = self.map.get(&(file, shndx)) else {
+        let Some(sd) = self.map.get(&(file, shndx)) else {
             return std::borrow::Cow::Borrowed(input);
         };
         let mut out = Vec::with_capacity(input.len());
         let mut pos = 0usize;
-        for &(o, c) in dels {
+        for &(o, c) in &sd.dels {
             out.extend_from_slice(&input[pos..o as usize]);
             pos = (o + c) as usize;
         }
@@ -486,13 +522,24 @@ pub struct FragMap {
 
 impl FragMap {
     /// Map an input-section offset to its absolute output address.
+    #[inline]
     pub fn map_addr(&self, outsecs: &[OutputSection], in_off: u64) -> Result<u64> {
+        Ok(outsecs[self.outsec as usize].addr + self.map_offset(in_off)?)
+    }
+
+    /// Map an input-section offset to its byte offset within the output
+    /// section (i.e. `map_addr` without the section base). Callers that resolve
+    /// many references into one merge section — the apply pass, once per
+    /// relocation — look the base up once and add it, keeping this out of the
+    /// hot path.
+    #[inline]
+    pub fn map_offset(&self, in_off: u64) -> Result<u64> {
         let i = self.frags.partition_point(|&(start, _, _)| (start as u64) <= in_off);
         if i > 0 {
             let (start, out, len) = self.frags[i - 1];
             let delta = in_off - start as u64;
             if delta < len as u64 {
-                return Ok(outsecs[self.outsec as usize].addr + out as u64 + delta);
+                return Ok(out as u64 + delta);
             }
         }
         bail!("reference to offset {in_off} does not fall inside any merge fragment");

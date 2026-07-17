@@ -7,6 +7,7 @@
 
 use bald_macho::*;
 use bald_sha256::sha256;
+use rayon::prelude::*;
 
 /// Fixed CodeDirectory header size for version 0x20400.
 const CD_HEADER: usize = 88;
@@ -70,12 +71,19 @@ pub fn build(
     // Identifier string.
     cd.extend_from_slice(ident.as_bytes());
     cd.push(0);
-    // Per-page code hashes.
+    // Per-page code hashes. The pages are independent and hashing dominates a
+    // Mach-O link, so compute them in parallel, then append in slot order.
     let page = 1usize << CS_PAGE_SIZE_LOG2;
-    for i in 0..n_slots {
-        let start = i * page;
-        let end = ((i + 1) * page).min(code_limit as usize);
-        cd.extend_from_slice(&sha256(&file[start..end]));
+    let hashes: Vec<[u8; 32]> = (0..n_slots)
+        .into_par_iter()
+        .map(|i| {
+            let start = i * page;
+            let end = ((i + 1) * page).min(code_limit as usize);
+            sha256(&file[start..end])
+        })
+        .collect();
+    for h in &hashes {
+        cd.extend_from_slice(h);
     }
     debug_assert_eq!(cd.len(), cd_len);
 

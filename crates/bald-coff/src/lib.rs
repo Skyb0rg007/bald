@@ -185,8 +185,9 @@ pub struct CoffObject<'a> {
     pub header: FileHeader,
     pub sections: Vec<SectionHeader>,
     pub symbols: Vec<Symbol>,
-    /// Aux records for symbol `i` live at `aux[i]` (empty when aux_count == 0).
-    pub aux: Vec<Vec<[u8; SYMBOL_SIZE]>>,
+    /// The first aux record for symbol `i` (`None` when aux_count == 0). Only
+    /// the first is consumed (COMDAT selection), so we don't retain the rest.
+    pub aux: Vec<Option<[u8; SYMBOL_SIZE]>>,
     string_table_off: usize,
 }
 
@@ -221,7 +222,10 @@ impl<'a> CoffObject<'a> {
         let nsym = header.number_of_symbols as usize;
         let string_table_off = symtab + nsym * SYMBOL_SIZE;
         let mut symbols = Vec::with_capacity(nsym);
-        let mut aux: Vec<Vec<[u8; SYMBOL_SIZE]>> = Vec::with_capacity(nsym);
+        // Only the first aux record of a symbol is ever consumed (COMDAT
+        // selection), so keep it inline rather than a heap Vec per symbol —
+        // a COMDAT-heavy object has thousands of section symbols with aux.
+        let mut aux: Vec<Option<[u8; SYMBOL_SIZE]>> = Vec::with_capacity(nsym);
         let mut i = 0;
         while i < nsym {
             let o = symtab + i * SYMBOL_SIZE;
@@ -230,7 +234,9 @@ impl<'a> CoffObject<'a> {
                 .with_context(|| format!("{name}: truncated symbol {i}"))?;
             let sym = Symbol::from_bytes(raw);
             let naux = sym.aux_count as usize;
-            let mut auxes = Vec::with_capacity(naux);
+            // Validate every aux record's bounds (a malformed count must not
+            // slip through), but retain only the first.
+            let mut first_aux = None;
             for a in 0..naux {
                 let ao = symtab + (i + 1 + a) * SYMBOL_SIZE;
                 let ar: [u8; SYMBOL_SIZE] = data
@@ -238,15 +244,17 @@ impl<'a> CoffObject<'a> {
                     .with_context(|| format!("{name}: truncated aux record for symbol {i}"))?
                     .try_into()
                     .unwrap();
-                auxes.push(ar);
+                if a == 0 {
+                    first_aux = Some(ar);
+                }
             }
             symbols.push(sym);
-            aux.push(auxes);
+            aux.push(first_aux);
             // Aux slots are kept parallel to the primary symbol: push empty
             // placeholders so indices line up with the raw symbol table.
             for _ in 0..naux {
                 symbols.push(Symbol::from_bytes(&[0u8; SYMBOL_SIZE]));
-                aux.push(Vec::new());
+                aux.push(None);
             }
             i += 1 + naux;
         }
