@@ -173,6 +173,13 @@ fn scan_file_aarch64(
         // their relocations are applied but never create GOT/dynamic needs.
         let _ = outsecs;
         for rela in obj.relas_for(shndx)? {
+            // Resolve this relocation's global index once — parse already
+            // validated rela.sym() < symbols.len() — then reuse it across the
+            // dynamic / interposable / GOT-target classifications below, instead
+            // of each wrapper recomputing it. Mirrors the fused x86 scan.
+            let si = rela.sym() as usize;
+            let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
+                .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
             // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
             // .iplt stub whose .igot slot the resolver fills (IRELATIVE).
             if has_ifuncs
@@ -183,7 +190,9 @@ fn scan_file_aarch64(
             // A reference to a symbol defined in a shared object becomes an
             // import: a call routes through the PLT (JUMP_SLOT), a GOT load
             // through a GLOB_DAT slot.
-            let dso = dynamic_gidx(file_idx, obj, resolution, rela.sym());
+            let dso = gidx.filter(|&g| {
+                matches!(resolution.globals[g as usize].def, Definition::Dynamic { .. })
+            });
             match rela.rtype() {
                 // ABS64 against a DSO import: a symbolic dynamic relocation
                 // (loader binds it; process-wide pointer equality).
@@ -214,14 +223,9 @@ fn scan_file_aarch64(
                 // an imported one needs a TLS_TPREL64 dynamic relocation.
                 R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
                 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
-                    keys.push(GotEntry::TpOff(got_target(
-                        file_idx,
-                        obj,
-                        resolution,
-                        rela.sym(),
-                    )?));
-                    if let Some(gidx) = dso {
-                        imports.push((gidx, ImportKind::Tls));
+                    keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
+                    if let Some(g) = dso {
+                        imports.push((g, ImportKind::Tls));
                     }
                 }
                 // TLS general-dynamic via TLSDESC (clang's default for -fpic).
@@ -232,28 +236,17 @@ fn scan_file_aarch64(
                 // Anchor the GOT need on ADR_PAGE21; the paired relocations
                 // reference the same slot and dedup to it.
                 R_AARCH64_TLSDESC_ADR_PAGE21 => {
-                    let interposable =
-                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym());
+                    let interposable = gidx.filter(|&g| is_interposable(resolution, preemptible, g));
                     if shared {
-                        keys.push(GotEntry::TlsDesc(got_target(
-                            file_idx,
-                            obj,
-                            resolution,
-                            rela.sym(),
-                        )?));
+                        keys.push(GotEntry::TlsDesc(target_of(gidx, file_idx, rela.sym())));
                     } else if interposable.is_some() {
-                        keys.push(GotEntry::TpOff(got_target(
-                            file_idx,
-                            obj,
-                            resolution,
-                            rela.sym(),
-                        )?));
+                        keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
                     }
                     // An imported or preemptible thread-local needs a dynsym
                     // entry in either mode: symbolic R_AARCH64_TLSDESC in a
                     // library, or R_AARCH64_TLS_TPREL64 in an executable.
-                    if let Some(gidx) = interposable {
-                        imports.push((gidx, ImportKind::Tls));
+                    if let Some(g) = interposable {
+                        imports.push((g, ImportKind::Tls));
                     }
                 }
                 R_AARCH64_TLSDESC_LD64_LO12
@@ -266,10 +259,8 @@ fn scan_file_aarch64(
                 // interposable_gidx so intra-DSO calls to exported functions
                 // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
-                    if let Some(gidx) =
-                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
-                    {
-                        imports.push((gidx, ImportKind::PltCall));
+                    if let Some(g) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+                        imports.push((g, ImportKind::PltCall));
                     }
                 }
                 // GOT-relative: the code loads the symbol's address from a
@@ -281,16 +272,9 @@ fn scan_file_aarch64(
                 // consistent process-wide. Keyed on interposable_gidx, not just
                 // DSO imports, or the vtable's GOT slot goes unrelocated.
                 R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
-                    keys.push(GotEntry::Addr(got_target(
-                        file_idx,
-                        obj,
-                        resolution,
-                        rela.sym(),
-                    )?));
-                    if let Some(gidx) =
-                        interposable_gidx(file_idx, obj, resolution, preemptible, rela.sym())
-                    {
-                        imports.push((gidx, ImportKind::Got));
+                    keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
+                    if let Some(g) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+                        imports.push((g, ImportKind::Got));
                     }
                 }
                 other => bail!(
