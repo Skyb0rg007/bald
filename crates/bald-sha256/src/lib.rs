@@ -106,10 +106,10 @@ fn sha256_scalar(msg: &[u8]) -> [u8; 32] {
     out
 }
 
-/// SHA-256 digest of `msg`. Uses the x86 SHA extensions (SHA-NI) when the host
-/// CPU has them — code signing hashes every page of a Mach-O output, so this is
-/// the dominant cost of a Mach-O link — and falls back to the portable scalar
-/// path everywhere else.
+/// SHA-256 digest of `msg`. Uses hardware SHA instructions when the host CPU
+/// has them — x86 SHA-NI or the ARMv8 crypto extensions — and falls back to the
+/// portable scalar path everywhere else. Code signing hashes every page of a
+/// Mach-O output, so this is the dominant cost of a Mach-O link.
 pub fn sha256(msg: &[u8]) -> [u8; 32] {
     #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     {
@@ -119,6 +119,13 @@ pub fn sha256(msg: &[u8]) -> [u8; 32] {
         {
             // SAFETY: the required features are all confirmed present above.
             return unsafe { sha256_shani(msg) };
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if std::arch::is_aarch64_feature_detected!("sha2") {
+            // SAFETY: the `sha2` feature is confirmed present above.
+            return unsafe { sha256_arm(msg) };
         }
     }
     sha256_scalar(msg)
@@ -229,6 +236,92 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     let mut h = [0u32; 8];
     _mm_storeu_si128(h.as_mut_ptr() as *mut __m128i, abcd);
     _mm_storeu_si128(h.as_mut_ptr().add(4) as *mut __m128i, efgh);
+    let mut out = [0u8; 32];
+    for (i, v) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
+    }
+    out
+}
+
+/// SHA-256 via the ARMv8 crypto extensions. `sha256h`/`sha256h2` advance the
+/// state four rounds at a time; `sha256su0`/`sha256su1` build the message
+/// schedule. State is `{a,b,c,d}` / `{e,f,g,h}` directly. Groups 0..12 schedule
+/// the next words (su0/su1); the last four just run the rounds. Padding matches
+/// the scalar path.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "sha2,neon")]
+// The whole body is SHA/NEON intrinsics; the caller guarantees the features.
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
+    use std::arch::aarch64::*;
+
+    let mut state0 = vld1q_u32(H0.as_ptr()); // a b c d
+    let mut state1 = vld1q_u32(H0.as_ptr().add(4)); // e f g h
+
+    let block = |state0: &mut uint32x4_t, state1: &mut uint32x4_t, p: *const u8| {
+        let abcd = *state0;
+        let efgh = *state1;
+        // Load each 16-byte lane and byte-swap to big-endian words.
+        let mut m = [
+            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p))),
+            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(16)))),
+            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(32)))),
+            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(48)))),
+        ];
+        // Two round-constant buffers, consumed two groups after being produced.
+        let mut tmp = [
+            vaddq_u32(m[0], vld1q_u32(K.as_ptr())),
+            vaddq_u32(m[1], vld1q_u32(K.as_ptr().add(4))),
+        ];
+        for g in 0..16usize {
+            let t = tmp[g & 1];
+            // Groups 0..12 schedule the words used four groups later.
+            if g < 12 {
+                let cur = g & 3;
+                m[cur] = vsha256su0q_u32(m[cur], m[(cur + 1) & 3]);
+                let save = *state0;
+                *state0 = vsha256hq_u32(*state0, *state1, t);
+                *state1 = vsha256h2q_u32(*state1, save, t);
+                m[cur] = vsha256su1q_u32(m[cur], m[(cur + 2) & 3], m[(cur + 3) & 3]);
+            } else {
+                let save = *state0;
+                *state0 = vsha256hq_u32(*state0, *state1, t);
+                *state1 = vsha256h2q_u32(*state1, save, t);
+            }
+            // Prepare the constant buffer for the group two ahead (until then).
+            if g < 14 {
+                let cur = g & 3;
+                tmp[g & 1] = vaddq_u32(m[(cur + 2) & 3], vld1q_u32(K.as_ptr().add((g + 2) * 4)));
+            }
+        }
+        *state0 = vaddq_u32(*state0, abcd);
+        *state1 = vaddq_u32(*state1, efgh);
+    };
+
+    let full = msg.len() & !63;
+    let mut off = 0;
+    while off < full {
+        block(&mut state0, &mut state1, msg.as_ptr().add(off));
+        off += 64;
+    }
+    // Tail + padding in a stack buffer (see the scalar path).
+    let rem = &msg[full..];
+    let mut tail = [0u8; 128];
+    tail[..rem.len()].copy_from_slice(rem);
+    tail[rem.len()] = 0x80;
+    let blocks = if rem.len() >= 56 { 2 } else { 1 };
+    let total = blocks * 64;
+    let bitlen = (msg.len() as u64).wrapping_mul(8);
+    tail[total - 8..total].copy_from_slice(&bitlen.to_be_bytes());
+    let mut t = 0;
+    while t < total {
+        block(&mut state0, &mut state1, tail.as_ptr().add(t));
+        t += 64;
+    }
+
+    let mut h = [0u32; 8];
+    vst1q_u32(h.as_mut_ptr(), state0);
+    vst1q_u32(h.as_mut_ptr().add(4), state1);
     let mut out = [0u8; 32];
     for (i, v) in h.iter().enumerate() {
         out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
