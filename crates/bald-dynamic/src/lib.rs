@@ -143,7 +143,12 @@ impl SharedObject {
                         // version via `.symver` — including a non-default one
                         // the base-name entry above would hide — resolves to it.
                         if let Some(v) = version {
-                            let mut key = nm.to_vec();
+                            // Build `base@version` in a single exactly-sized
+                            // allocation. Nearly every glibc symbol is versioned,
+                            // so the old to_vec()+push()+extend()+into_boxed_slice
+                            // — up to four reallocations each — dominated the link.
+                            let mut key = Vec::with_capacity(nm.len() + 1 + v.len());
+                            key.extend_from_slice(nm);
                             key.push(b'@');
                             key.extend_from_slice(v);
                             let key: &'static [u8] = Box::leak(key.into_boxed_slice());
