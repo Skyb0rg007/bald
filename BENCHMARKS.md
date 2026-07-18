@@ -575,6 +575,35 @@ The residual gap is phase-barrier idling, and the honest fix — merging
 adjacent parallel phases so workers never drain between them — remains
 the recorded next step.
 
+## Update — 2026-07-18 (eighteenth round): draining the phase barriers
+
+The recorded structural item — keep workers busy through serial stretches
+— landed as two `rayon::join`s at the points the utilization stats
+flagged, both chosen because the serial side reads nothing the parallel
+side writes:
+
+- **gc**: the parallel FDE-edge precompute now runs concurrently with the
+  serial relocation-edge mark (the mark only consults FDE edges in the
+  fixpoint rounds after its initial drain). The live-set fixpoint is
+  order-independent, so the result is bit-identical.
+- **binning**: the merge-section scan (the heavy half of SHF_MERGE dedup
+  — NUL search + hashing over every mergeable byte) now runs concurrently
+  with the serial chunk fold. Merge inputs are known the moment
+  classification finishes, and the fold reads none of the scan's output.
+  The scan moved to a named function (`scan_merge_sections`) shared by
+  the parallel and serial classify paths.
+
+Byte-identical outputs on all four workloads, suite green. W5 wall:
+~−1.2 ms, and for the first time **bald ties wild** — 100 interleaved
+runs: bald median 17.91 ms, wild 17.93 (wild keeps a slightly better
+best-case: min 15.7 vs 16.5); mold 22.9. On the day this workload was
+created, bald lost it by 24%.
+
+Remaining overlap candidates, smaller and noted for later: symtab
+collect vs the serial jobs build in write (~0.2 ms), and resolve's
+per-shard phase-2 against phase-1's tail (needs a per-shard readiness
+latch — real machinery for ~0.3 ms).
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

@@ -33,6 +33,140 @@ pub struct Bin {
     pub has_eh_frame: bool,
 }
 
+/// Dedup shard count and selector (high hash bits): fragments partition by
+/// content, so the merge layout that falls out is deterministic.
+const NSH: usize = 8;
+
+#[inline]
+fn shard_of(h: u64) -> usize {
+    (h >> 57) as usize & (NSH - 1)
+}
+
+/// One scanned fragment: its hash, original index within the section
+/// (offset maps are built in original order), and byte range.
+#[derive(Clone, Copy)]
+struct FragScan {
+    h: u64,
+    fi: u32,
+    in_off: u32,
+    len: u32,
+}
+
+/// One merge section's scan result: fragments counting-sorted by shard
+/// (stable), plus the shard boundary offsets.
+type ScanSec = (&'static [FragScan], &'static [u32; NSH + 1]);
+
+/// Stable counting sort of one section's fragments into NSH shard groups.
+fn bucket_by_shard(v: &'static mut [FragScan]) -> ScanSec {
+    let mut counts = [0u32; NSH];
+    for e in v.iter() {
+        counts[shard_of(e.h)] += 1;
+    }
+    let mut offsets = [0u32; NSH + 1];
+    for sh in 0..NSH {
+        offsets[sh + 1] = offsets[sh] + counts[sh];
+    }
+    let sorted = bald_input::arena_slice(
+        v.len(),
+        FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+    );
+    let mut cursor = offsets;
+    for &e in v.iter() {
+        let sh = shard_of(e.h);
+        sorted[cursor[sh] as usize] = e;
+        cursor[sh] += 1;
+    }
+    (&*sorted, &*bald_input::arena_box(offsets))
+}
+
+/// Phase 1 of SHF_MERGE dedup (parallel): split each mergeable section into
+/// fragments (NUL-terminated strings or fixed-size records), hash each, and
+/// counting-sort the section's fragments by shard — stable, so within a
+/// shard the original order (and hence first-occurrence dedup order) is
+/// preserved. This is the heavy half — SIMD NUL search plus hashing over
+/// ~12MB of .debug_str on a ripgrep link — and reads only `files` and the
+/// merge-input list, so the parallel binning path runs it CONCURRENTLY with
+/// the serial chunk fold.
+fn scan_merge_sections(
+    files: &[FileRef],
+    merge_inputs: &[(u32, u32)],
+) -> Result<Vec<ScanSec>> {
+    bald_input::par_collect_ok(merge_inputs
+        .par_iter()
+        .map(|&(file_idx, shndx)| -> Result<ScanSec> {
+            let obj = &files[file_idx as usize];
+            let shdr = &obj.sections[shndx as usize];
+            let data = obj.section_bytes(shndx as usize)?;
+            let hash = |b: &[u8]| {
+                let mut h = FxHasher::default();
+                h.write(b);
+                h.finish()
+            };
+            // Arena-backed, counted up front (a SIMD NUL count for
+            // strings, arithmetic otherwise): no Vec per merge section.
+            if shdr.sh_flags & SHF_STRINGS != 0 {
+                // is_mergeable validated the trailing NUL. Tiny sections
+                // (every object's `.comment`) use plain byte loops: two
+                // SIMD passes cost more in setup than the whole scan.
+                // Larger ones (`.debug_str`, rodata string pools) keep
+                // the memchr passes, which win from ~100 bytes up.
+                let count = if data.len() < 128 {
+                    data.iter().filter(|&&b| b == 0).count()
+                } else {
+                    memchr::memchr_iter(0, data).count()
+                };
+                let v = bald_input::arena_slice(
+                    count,
+                    FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+                );
+                let mut start = 0usize;
+                if data.len() < 128 {
+                    let mut i = 0usize;
+                    for (pos, &b) in data.iter().enumerate() {
+                        if b == 0 {
+                            v[i] = FragScan {
+                                h: hash(&data[start..=pos]),
+                                fi: i as u32,
+                                in_off: start as u32,
+                                len: (pos + 1 - start) as u32,
+                            };
+                            start = pos + 1;
+                            i += 1;
+                        }
+                    }
+                } else {
+                    for (i, nul) in memchr::memchr_iter(0, data).enumerate() {
+                        v[i] = FragScan {
+                            h: hash(&data[start..=nul]),
+                            fi: i as u32,
+                            in_off: start as u32,
+                            len: (nul + 1 - start) as u32,
+                        };
+                        start = nul + 1;
+                    }
+                }
+                Ok(bucket_by_shard(v))
+            } else {
+                let entsize = (shdr.sh_entsize as usize).max(1);
+                let count = data.len() / entsize;
+                let v = bald_input::arena_slice(
+                    count,
+                    FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+                );
+                for (i, slot) in v.iter_mut().enumerate() {
+                    let pos = i * entsize;
+                    *slot = FragScan {
+                        h: hash(&data[pos..pos + entsize]),
+                        fi: i as u32,
+                        in_off: pos as u32,
+                        len: entsize as u32,
+                    };
+                }
+                Ok(bucket_by_shard(v))
+            }
+        }))
+}
+
 /// Is this a section whose contents we deduplicate at fragment granularity?
 /// Anything unusual falls back to plain copying — never wrong, just larger.
 fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
@@ -417,68 +551,99 @@ pub fn bin_sections(
         mark("classify");
         stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
+        // Merge inputs are known as soon as classification is (deterministic
+        // file order), so the heavy merge-section scan can run CONCURRENTLY
+        // with the serial chunk fold below — the fold reads none of it, and
+        // draining the workers through a serial stretch was measured idle
+        // time on every -g link.
+        for (fi, fb) in file_bins.iter().enumerate() {
+            for &shndx in fb.merge_secs {
+                merge_inputs.push((fi as u32, shndx));
+            }
+        }
+
         // Serial fold: chunk bases, in file order. Chunk names are the
         // canonical `output_name` constants for almost every section, so a
         // tiny pointer-identity cache resolves repeat names without touching
         // the by_name hash map — with thousands of files, hashing the same
         // dozen names per file was several percent of the link.
-        let mut sec_cache: Vec<(*const u8, usize, u32)> = Vec::new();
+        let mut sec_cache: Vec<(usize, usize, u32)> = Vec::new();
         let mut has_eh_frame = false;
         let mut chunk_places: Vec<&'static [(u32, u64)]> = Vec::with_capacity(files.len());
         // At most one .riscv.attributes section is kept in the whole link
         // (first in file order): (file, shndx) -> (outsec, offset).
         let mut riscv_attr_place: Option<(u32, u32, u32, u64)> = None;
-        for (fi, fb) in file_bins.iter().enumerate() {
-            let chunks = fb.chunks.as_slice();
-            let places = bald_input::arena_slice(chunks.len(), (0u32, 0u64));
-            for (ci, c) in chunks.iter().enumerate() {
-                let key = (c.name.as_ptr(), c.name.len());
-                let idx = match sec_cache.iter().find(|e| (e.0, e.1) == key) {
-                    Some(e) => e.2,
-                    None => {
-                        let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
-                        sec_cache.push((key.0, key.1, idx));
-                        idx
+        let fold = |outsecs: &mut OutSecs,
+                    chunk_places: &mut Vec<&'static [(u32, u64)]>,
+                    property_inputs: &mut Vec<(u32, u32)>,
+                    riscv_attr_place: &mut Option<(u32, u32, u32, u64)>,
+                    has_eh_frame: &mut bool,
+                    sec_cache: &mut Vec<(usize, usize, u32)>| {
+            for (fi, fb) in file_bins.iter().enumerate() {
+                let chunks = fb.chunks.as_slice();
+                let places = bald_input::arena_slice(chunks.len(), (0u32, 0u64));
+                for (ci, c) in chunks.iter().enumerate() {
+                    let key = (c.name.as_ptr() as usize, c.name.len());
+                    let idx = match sec_cache.iter().find(|e| (e.0, e.1) == key) {
+                        Some(e) => e.2,
+                        None => {
+                            let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
+                            sec_cache.push((key.0, key.1, idx));
+                            idx
+                        }
+                    };
+                    let osec = &mut outsecs[idx as usize];
+                    osec.flags |= c.wx;
+                    if osec.sh_type == SHT_NOBITS && c.sh_type != SHT_NOBITS {
+                        osec.sh_type = c.sh_type;
                     }
-                };
-                let osec = &mut outsecs[idx as usize];
-                osec.flags |= c.wx;
-                if osec.sh_type == SHT_NOBITS && c.sh_type != SHT_NOBITS {
-                    osec.sh_type = c.sh_type;
+                    osec.align = osec.align.max(c.align);
+                    osec.size = align_up(osec.size, c.align);
+                    places[ci] = (idx, osec.size);
+                    osec.size += c.size;
                 }
-                osec.align = osec.align.max(c.align);
-                osec.size = align_up(osec.size, c.align);
-                places[ci] = (idx, osec.size);
-                osec.size += c.size;
-            }
-            chunk_places.push(places);
-            has_eh_frame |= fb.has_eh_frame;
-            // Side-band inputs, still gathered in deterministic file order.
-            for &shndx in fb.merge_secs {
-                merge_inputs.push((fi as u32, shndx));
-            }
-            for &shndx in fb.special_secs {
-                let shndx = shndx as usize;
-                match fb.classes[shndx] {
-                    SecClass::Property => property_inputs.push((fi as u32, shndx as u32)),
-                    SecClass::RiscvAttrs if riscv_attr_place.is_none() => {
-                        // First .riscv.attributes is kept whole; later ones
-                        // drop (objects in one link share an ISA).
-                        let obj = &files[fi];
-                        let shdr = &obj.sections[shndx];
-                        let idx =
-                            outsecs.get_sec(obj.section_name(shdr), shdr.sh_flags, shdr.sh_type);
-                        let (sec_size, align) = obj.section_geometry(shndx);
-                        let osec = &mut outsecs[idx as usize];
-                        osec.align = osec.align.max(align);
-                        osec.size = align_up(osec.size, align);
-                        riscv_attr_place = Some((fi as u32, shndx as u32, idx, osec.size));
-                        osec.size += sec_size;
+                chunk_places.push(places);
+                *has_eh_frame |= fb.has_eh_frame;
+                // Side-band inputs, still gathered in deterministic file
+                // order (merge inputs were collected before the fold).
+                for &shndx in fb.special_secs {
+                    let shndx = shndx as usize;
+                    match fb.classes[shndx] {
+                        SecClass::Property => property_inputs.push((fi as u32, shndx as u32)),
+                        SecClass::RiscvAttrs if riscv_attr_place.is_none() => {
+                            // First .riscv.attributes is kept whole; later
+                            // ones drop (objects in one link share an ISA).
+                            let obj = &files[fi];
+                            let shdr = &obj.sections[shndx];
+                            let idx =
+                                outsecs.get_sec(obj.section_name(shdr), shdr.sh_flags, shdr.sh_type);
+                            let (sec_size, align) = obj.section_geometry(shndx);
+                            let osec = &mut outsecs[idx as usize];
+                            osec.align = osec.align.max(align);
+                            osec.size = align_up(osec.size, align);
+                            *riscv_attr_place = Some((fi as u32, shndx as u32, idx, osec.size));
+                            osec.size += sec_size;
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
-        }
+        };
+        let ((), scanned_res) = rayon::join(
+            || {
+                fold(
+                    &mut outsecs,
+                    &mut chunk_places,
+                    &mut property_inputs,
+                    &mut riscv_attr_place,
+                    &mut has_eh_frame,
+                    &mut sec_cache,
+                )
+            },
+            || scan_merge_sections(files, &merge_inputs),
+        );
+        // Handed to finish_bin so the shared tail skips re-scanning.
+        let prescanned = Some(scanned_res?);
 
         mark("fold");
         // Pass C: final placements per file (parallel scatter).
@@ -524,6 +689,7 @@ pub fn bin_sections(
             property_inputs,
             stack_exec,
             has_eh_frame,
+            prescanned,
         );
     }
 
@@ -659,6 +825,7 @@ pub fn bin_sections(
         property_inputs,
         stack_exec,
         has_eh_frame,
+        None,
     )
 }
 
@@ -676,6 +843,7 @@ fn finish_bin(
     property_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
     has_eh_frame: bool,
+    prescanned: Option<Vec<ScanSec>>,
 ) -> Result<Bin> {
     let relocatable = opts.relocatable;
     let build_id = opts.build_id.clone();
@@ -722,129 +890,13 @@ fn finish_bin(
     // output offsets are deterministic.
     let mut merge: FxHashMap<(u32, u32), FragMap> = FxHashMap::default();
     {
-        // Dedup shard count and selector, shared by every phase below.
-        // Shards partition fragments by high hash bits; the fragment-to-shard
-        // assignment is a pure function of content, so the layout that falls
-        // out is deterministic.
-        const NSH: usize = 8;
-        let shard_of = |h: u64| (h >> 57) as usize & (NSH - 1);
-        // One scanned fragment: its hash, original index within the section
-        // (offset maps are built in original order), and byte range.
-        #[derive(Clone, Copy)]
-        struct FragScan {
-            h: u64,
-            fi: u32,
-            in_off: u32,
-            len: u32,
-        }
-        // Phase 1 (parallel): split each mergeable section into fragments,
-        // hash each one, and counting-sort the section's fragments by shard
-        // (stable, so within a shard the original order — and hence the
-        // first-occurrence dedup order — is preserved). The sort lets each
-        // dedup shard below read only its own compact slice of every
-        // section instead of skip-scanning all fragments NSH times.
-        let scanned: Vec<(&'static [FragScan], &'static [u32; NSH + 1])> =
-            bald_input::par_collect_ok(merge_inputs
-            .par_iter()
-            .map(|&(file_idx, shndx)| -> Result<(&'static [FragScan], &'static [u32; NSH + 1])> {
-                let obj = &files[file_idx as usize];
-                let shdr = &obj.sections[shndx as usize];
-                let data = obj.section_bytes(shndx as usize)?;
-                let hash = |b: &[u8]| {
-                    let mut h = FxHasher::default();
-                    h.write(b);
-                    h.finish()
-                };
-                // Arena-backed, counted up front (a SIMD NUL count for
-                // strings, arithmetic otherwise): no Vec per merge section.
-                if shdr.sh_flags & SHF_STRINGS != 0 {
-                    // is_mergeable validated the trailing NUL. Tiny sections
-                    // (every object's `.comment`) use plain byte loops: two
-                    // SIMD passes cost more in setup than the whole scan.
-                    // Larger ones (`.debug_str`, rodata string pools) keep
-                    // the memchr passes, which win from ~100 bytes up.
-                    let count = if data.len() < 128 {
-                        data.iter().filter(|&&b| b == 0).count()
-                    } else {
-                        memchr::memchr_iter(0, data).count()
-                    };
-                    let v = bald_input::arena_slice(
-                        count,
-                        FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
-                    );
-                    let mut start = 0usize;
-                    if data.len() < 128 {
-                        let mut i = 0usize;
-                        for (pos, &b) in data.iter().enumerate() {
-                            if b == 0 {
-                                v[i] = FragScan {
-                                    h: hash(&data[start..=pos]),
-                                    fi: i as u32,
-                                    in_off: start as u32,
-                                    len: (pos + 1 - start) as u32,
-                                };
-                                start = pos + 1;
-                                i += 1;
-                            }
-                        }
-                    } else {
-                        for (i, nul) in memchr::memchr_iter(0, data).enumerate() {
-                            v[i] = FragScan {
-                                h: hash(&data[start..=nul]),
-                                fi: i as u32,
-                                in_off: start as u32,
-                                len: (nul + 1 - start) as u32,
-                            };
-                            start = nul + 1;
-                        }
-                    }
-                    Ok(bucket_by_shard(v, shard_of))
-                } else {
-                    let entsize = (shdr.sh_entsize as usize).max(1);
-                    let count = data.len() / entsize;
-                    let v = bald_input::arena_slice(
-                        count,
-                        FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
-                    );
-                    for (i, slot) in v.iter_mut().enumerate() {
-                        let pos = i * entsize;
-                        *slot = FragScan {
-                            h: hash(&data[pos..pos + entsize]),
-                            fi: i as u32,
-                            in_off: pos as u32,
-                            len: entsize as u32,
-                        };
-                    }
-                    Ok(bucket_by_shard(v, shard_of))
-                }
-            }))?;
-
-        // Stable counting sort of one section's fragments into NSH shard
-        // groups; returns the sorted slice and the shard boundary offsets.
-        fn bucket_by_shard(
-            v: &'static mut [FragScan],
-            shard_of: impl Fn(u64) -> usize,
-        ) -> (&'static [FragScan], &'static [u32; NSH + 1]) {
-            let mut counts = [0u32; NSH];
-            for e in v.iter() {
-                counts[shard_of(e.h)] += 1;
-            }
-            let mut offsets = [0u32; NSH + 1];
-            for sh in 0..NSH {
-                offsets[sh + 1] = offsets[sh] + counts[sh];
-            }
-            let sorted = bald_input::arena_slice(
-                v.len(),
-                FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
-            );
-            let mut cursor = offsets;
-            for &e in v.iter() {
-                let sh = shard_of(e.h);
-                sorted[cursor[sh] as usize] = e;
-                cursor[sh] += 1;
-            }
-            (&*sorted, &*bald_input::arena_box(offsets))
-        }
+        // Phase 1: the merge-section scan, possibly already done concurrently
+        // with the serial chunk fold (parallel binning path); the serial
+        // classify path runs it here.
+        let scanned: Vec<ScanSec> = match prescanned {
+            Some(s) => s,
+            None => scan_merge_sections(files, &merge_inputs)?,
+        };
 
         // Phase 2a (serial, cheap): intern output sections in command-line
         // order (their creation order must stay deterministic), record each
