@@ -295,7 +295,13 @@ fn classify_file(
         }
         // Files contribute to a handful of output names; a linear scan beats
         // a hash map at this size.
-        let ci = match chunks.as_slice().iter().position(|c| c.name == name) {
+        // Pointer identity first: `output_name` returns interned constants,
+        // so repeat names in a file compare in two instructions.
+        let ci = match chunks
+            .as_slice()
+            .iter()
+            .position(|c| std::ptr::eq(c.name, name) || c.name == name)
+        {
             Some(ci) => ci,
             None => chunks.push(Chunk {
                 name,
@@ -373,7 +379,12 @@ pub fn bin_sections(
         mark("classify");
         stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
-        // Serial fold: chunk bases, in file order.
+        // Serial fold: chunk bases, in file order. Chunk names are the
+        // canonical `output_name` constants for almost every section, so a
+        // tiny pointer-identity cache resolves repeat names without touching
+        // the by_name hash map — with thousands of files, hashing the same
+        // dozen names per file was several percent of the link.
+        let mut sec_cache: Vec<(*const u8, usize, u32)> = Vec::new();
         let mut has_eh_frame = false;
         let mut chunk_places: Vec<&'static [(u32, u64)]> = Vec::with_capacity(files.len());
         // At most one .riscv.attributes section is kept in the whole link
@@ -383,7 +394,15 @@ pub fn bin_sections(
             let chunks = fb.chunks.as_slice();
             let places = bald_input::arena_slice(chunks.len(), (0u32, 0u64));
             for (ci, c) in chunks.iter().enumerate() {
-                let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
+                let key = (c.name.as_ptr(), c.name.len());
+                let idx = match sec_cache.iter().find(|e| (e.0, e.1) == key) {
+                    Some(e) => e.2,
+                    None => {
+                        let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
+                        sec_cache.push((key.0, key.1, idx));
+                        idx
+                    }
+                };
                 let osec = &mut outsecs[idx as usize];
                 osec.flags |= c.wx;
                 if osec.sh_type == SHT_NOBITS && c.sh_type != SHT_NOBITS {

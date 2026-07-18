@@ -108,6 +108,33 @@ What changed:
 - Sub-256-byte copies (output sections average well under 100 bytes here)
   go through an inline word loop instead of a memcpy PLT call.
 
+## Update — 2026-07-18 (third round): names, argv, and hash traffic
+
+Instruction count continued **8.70M → 7.98M (−59% cumulative from 19.40M)**;
+4-thread p10 ~10.2 ms. What changed:
+
+- Object display names are `&'static str` borrows end to end: command-line
+  paths borrow the leaked argv directly (the path *is* the name — no copy,
+  no UTF-8 revalidation), archive member names are leaked once at
+  construction. `InputKind::File` carries the borrowed `str`.
+- The command-line buffer is UTF-8-validated once as a whole, not once per
+  argument (2001 short validations were ~2% of the link).
+- The binning fold resolves output-section names through a tiny
+  pointer-identity cache before touching the interning hash map — chunk
+  names are `output_name`'s canonical constants, so with thousands of
+  files the map was hashing the same dozen names per file (~6% of the
+  link across FxHash + hashbrown probe + memcmp eq).
+
+**Copy coalescing: evaluated, not implemented.** Merging adjacent copy
+jobs that are contiguous in both input and output only pays when one file
+contributes many same-name sections to one output section
+(-ffunction-sections builds). On this workload each file contributes ~one
+section per output section, so there is nothing to merge — and after the
+inline small-copy path, per-job overhead is already a word-loop, not a
+memcpy call. Worth revisiting with a -ffunction-sections benchmark, where
+job counts drop 10–100x; it would need exact padding agreement between
+input and output layouts to substitute one large copy.
+
 Measured dead ends, so nobody re-treads them:
 
 - **io_uring input loading** (batched open/read on per-thread rings, both

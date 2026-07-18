@@ -342,7 +342,10 @@ fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
 
 /// A parsed relocatable object file. All slices point into the leaked mmap.
 pub struct ObjectFile {
-    pub name: String,
+    /// Display name (path, or "archive(member)"). Borrowed for the process
+    /// lifetime — command-line paths borrow the leaked argv, member names
+    /// are leaked once at construction — so no per-file String.
+    pub name: &'static str,
     pub data: &'static [u8],
     /// Target machine of this object (EM_X86_64 / EM_AARCH64 / EM_RISCV).
     pub e_machine: u16,
@@ -368,7 +371,7 @@ pub struct ObjectFile {
 }
 
 impl ObjectFile {
-    pub fn parse(name: String, data: &'static [u8]) -> Result<Self> {
+    pub fn parse(name: &'static str, data: &'static [u8]) -> Result<Self> {
         if data.len() < size_of::<Ehdr>() {
             bail!("{name}: file too small to be an ELF file");
         }
@@ -684,7 +687,7 @@ pub enum LazySym {
 pub enum LoadedFile {
     Eager(&'static mut ObjectFile),
     Lazy {
-        name: String,
+        name: &'static str,
         data: &'static [u8],
         syms: Vec<LazySym>,
     },
@@ -842,9 +845,9 @@ pub enum RawInput {
     /// `.gnu.lto_*` sections. Left unparsed for the plugin claim pass.
     /// `lazy` marks an archive member outside --whole-archive, which — if no
     /// plugin claims it — joins the extraction fixpoint like any member.
-    Lto { name: String, data: &'static [u8], lazy: bool },
+    Lto { name: &'static str, data: &'static [u8], lazy: bool },
     /// An archive member with its extraction-fixpoint symbol summary.
-    Member { name: String, data: &'static [u8], syms: Vec<LazySym> },
+    Member { name: &'static str, data: &'static [u8], syms: Vec<LazySym> },
     Dso(bald_dynamic::SharedObject),
 }
 
@@ -916,16 +919,17 @@ pub fn expand_inputs(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput>> {
-    let paths: Vec<(std::borrow::Cow<'_, Path>, bool, bool)> = inputs
+    let paths: Vec<(&'static str, bool, bool)> = inputs
         .iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
             // -Bstatic region; a directly-named file is taken as given
-            // (borrowed — no reason to clone thousands of PathBufs).
-            let p = match &input.kind {
-                InputKind::File(p) => std::borrow::Cow::Borrowed(*p),
+            // (borrowed — no clone, no revalidation). Resolved library paths
+            // (a handful per link) are leaked for the same 'static lifetime.
+            let p: &'static str = match &input.kind {
+                InputKind::File(p) => p,
                 InputKind::Lib(name) => {
-                    std::borrow::Cow::Owned(find_library(name, lib_dirs, static_mode || input.link_static)?)
+                    leak_path(find_library(name, lib_dirs, static_mode || input.link_static)?)
                 }
             };
             Ok((p, input.as_needed, input.whole_archive))
@@ -934,8 +938,8 @@ pub fn expand_inputs(
 
     let groups: Vec<RawGroup> = paths
         .par_iter()
-        .map(|(path, as_needed, whole_archive)| {
-            expand_path(path, lib_dirs, static_mode, *as_needed, *whole_archive, 0)
+        .map(|&(path, as_needed, whole_archive)| {
+            expand_path(path, lib_dirs, static_mode, as_needed, whole_archive, 0)
         })
         .collect::<Result<_>>()?;
     let mut out = Vec::with_capacity(groups.iter().map(RawGroup::len).sum());
@@ -1001,7 +1005,7 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
                     );
                 }
                 // A declined fat LTO member still links via its machine code.
-                let syms = scan_lazy_symbols(&name, data)?;
+                let syms = scan_lazy_symbols(name, data)?;
                 Ok(LoadedFile::Lazy { name, data, syms })
             } else {
                 Ok(LoadedFile::Eager(parse_object(name, data)?))
@@ -1024,7 +1028,7 @@ pub fn load_all(
 
 /// Fully parse an object, realigning archive-member bytes when the ar
 /// format's 2-byte alignment breaks our zero-copy Pod casts.
-pub fn parse_object(name: String, data: &'static [u8]) -> Result<&'static mut ObjectFile> {
+pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static mut ObjectFile> {
     // Bitcode reaching here means LTO didn't consume it: no plugin was found,
     // or the plugin declined it. Report that clearly rather than failing the
     // ELF parse with a cryptic magic-mismatch error.
@@ -1038,7 +1042,7 @@ pub fn parse_object(name: String, data: &'static [u8]) -> Result<&'static mut Ob
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
-    ObjectFile::parse(name.clone(), data)
+    ObjectFile::parse(name, data)
         .map(arena_box)
         .with_context(|| format!("failed to parse {name}"))
 }
@@ -1092,8 +1096,18 @@ pub fn materialize(
     Ok((objects, dsos))
 }
 
+/// Leak an owned path as a `'static` display/name string. Only for the few
+/// per-link resolved paths (libraries, linker-script entries); named objects
+/// borrow argv directly.
+fn leak_path(p: PathBuf) -> &'static str {
+    match p.into_os_string().into_string() {
+        Ok(s) => String::leak(s),
+        Err(os) => String::leak(os.to_string_lossy().into_owned()),
+    }
+}
+
 fn expand_path(
-    path: &Path,
+    path: &'static str,
     lib_dirs: &[PathBuf],
     static_mode: bool,
     as_needed: bool,
@@ -1101,18 +1115,18 @@ fn expand_path(
     depth: u32,
 ) -> Result<RawGroup> {
     if depth > 8 {
-        bail!("{}: linker scripts nested too deeply", path.display());
+        bail!("{path}: linker scripts nested too deeply");
     }
-    let data = mmap_input(path)?;
+    let data = mmap_input(Path::new(path))?;
     match detect_kind(data) {
         // `.gnu.lto_*` objects defer to the plugin claim pass; everything
-        // else parses right here, while the just-read bytes are hot.
+        // else parses right here, while the just-read bytes are hot. The
+        // path IS the display name — no copy, no UTF-8 revalidation.
         Kind::Object => {
-            let name = path.display().to_string();
             if is_lto_bytes(data) {
-                return Ok(RawGroup::One(RawInput::Lto { name, data, lazy: false }));
+                return Ok(RawGroup::One(RawInput::Lto { name: path, data, lazy: false }));
             }
-            Ok(RawGroup::One(RawInput::Object(parse_object(name, data)?)))
+            Ok(RawGroup::One(RawInput::Object(parse_object(path, data)?)))
         }
         Kind::Archive | Kind::ThinArchive => {
             let thin = detect_kind(data) == Kind::ThinArchive;
@@ -1131,7 +1145,7 @@ fn expand_path(
                     }
                     // One header walk yields both the LTO verdict and the
                     // extraction-fixpoint summary.
-                    let (syms, lto) = scan_member(&m.name, m.data)?;
+                    let (syms, lto) = scan_member(m.name, m.data)?;
                     if lto {
                         return Ok(RawInput::Lto { name: m.name, data: m.data, lazy: true });
                     }
@@ -1142,14 +1156,11 @@ fn expand_path(
         }
         Kind::SharedObject => {
             if static_mode {
-                bail!(
-                    "{}: cannot link a shared object with -static",
-                    path.display()
-                );
+                bail!("{path}: cannot link a shared object with -static");
             }
             Ok(RawGroup::One(RawInput::Dso(bald_dynamic::SharedObject::parse(
-                path.display().to_string(),
-                path,
+                path.to_string(),
+                Path::new(path),
                 data,
                 as_needed,
             )?)))
@@ -1157,22 +1168,15 @@ fn expand_path(
         // Slim LLVM/GCC bitcode: defer, don't reject. It must reach `lto::run`
         // so the linker plugin can claim it and hand back machine code. Only if
         // no plugin claims it does `parse_object` reject it (in materialize).
-        Kind::Bitcode => Ok(RawGroup::One(RawInput::Lto {
-            name: path.display().to_string(),
-            data,
-            lazy: false,
-        })),
+        Kind::Bitcode => Ok(RawGroup::One(RawInput::Lto { name: path, data, lazy: false })),
         Kind::Unknown => {
             // glibc ships tiny ld scripts as .a stubs, e.g.
             // libm.a = "GROUP(libm-2.39.a libmvec.a)". Support the
             // GROUP/INPUT file-list subset; anything else is an error.
             let Some(entries) = parse_script_file_list(data) else {
-                bail!(
-                    "{}: unrecognized file type (full linker scripts are not supported)",
-                    path.display()
-                );
+                bail!("{path}: unrecognized file type (full linker scripts are not supported)");
             };
-            let parent = path.parent().unwrap_or_else(|| Path::new("."));
+            let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
             let mut out = Vec::new();
             for entry in entries {
                 let p = if let Some(lib) = entry.strip_prefix("-l") {
@@ -1196,7 +1200,7 @@ fn expand_path(
                         }
                     }
                 };
-                expand_path(&p, lib_dirs, static_mode, as_needed, whole_archive, depth + 1)?
+                expand_path(leak_path(p), lib_dirs, static_mode, as_needed, whole_archive, depth + 1)?
                     .push_into(&mut out);
             }
             Ok(RawGroup::Many(out))

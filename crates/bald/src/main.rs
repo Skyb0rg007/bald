@@ -261,7 +261,7 @@ fn render_map(
 fn first_input_is_macho(args: &args::Args) -> bool {
     for input in &args.inputs {
         if let args::InputKind::File(path) = &input.kind {
-            if let Ok(mut f) = std::fs::File::open(path) {
+            if let Ok(mut f) = std::fs::File::open(std::path::Path::new(path)) {
                 use std::io::Read;
                 let mut magic = [0u8; 4];
                 if f.read_exact(&mut magic).is_ok() {
@@ -277,7 +277,7 @@ fn first_input_is_macho(args: &args::Args) -> bool {
 fn first_input_is_coff(args: &args::Args) -> bool {
     for input in &args.inputs {
         if let args::InputKind::File(path) = &input.kind {
-            if let Ok(mut f) = std::fs::File::open(path) {
+            if let Ok(mut f) = std::fs::File::open(std::path::Path::new(path)) {
                 use std::io::Read;
                 let mut magic = [0u8; 20];
                 if f.read_exact(&mut magic).is_ok() {
@@ -299,7 +299,7 @@ fn link_pe(args: &args::Args) -> Result<()> {
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     for input in &args.inputs {
         match &input.kind {
-            args::InputKind::File(p) => paths.push(p.to_path_buf()),
+            args::InputKind::File(p) => paths.push(std::path::PathBuf::from(p)),
             args::InputKind::Lib(name) => {
                 let found = args.lib_dirs.iter().find_map(|d| {
                     for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
@@ -444,7 +444,7 @@ fn link_macho(args: &args::Args) -> Result<()> {
     };
     for input in &args.inputs {
         match &input.kind {
-            args::InputKind::File(path) => resolve_lib(path)?,
+            args::InputKind::File(path) => resolve_lib(std::path::Path::new(path))?,
             args::InputKind::Lib(name) => {
                 // -lfoo → libfoo.dylib, then libfoo.tbd, in the search path.
                 let found = args.lib_dirs.iter().find_map(|dir| {
@@ -498,16 +498,18 @@ fn cmdline_args() -> impl Iterator<Item = &'static str> {
         .map(|d| &*Vec::leak(d));
     let iter: Box<dyn Iterator<Item = &'static str>> = match raw {
         Some(data) => {
+            // Validate the whole buffer once (one SIMD-friendly pass) rather
+            // than once per argument — with thousands of object paths the
+            // per-call validation overhead was ~2% of the link.
+            let text = std::str::from_utf8(data).unwrap_or_else(|_| {
+                eprintln!("bald: non-UTF-8 argument");
+                std::process::exit(1);
+            });
             // argv entries are NUL-terminated; a trailing empty piece after
             // the final NUL is not an argument.
-            let mut parts = data.split(|&b| b == 0);
+            let mut parts = text.split('\0');
             let _argv0 = parts.next();
-            Box::new(parts.filter(|s| !s.is_empty()).map(|s| {
-                std::str::from_utf8(s).unwrap_or_else(|_| {
-                    eprintln!("bald: non-UTF-8 argument");
-                    std::process::exit(1);
-                })
-            }))
+            Box::new(parts.filter(|s| !s.is_empty()))
         }
         None => Box::new(
             std::env::args()

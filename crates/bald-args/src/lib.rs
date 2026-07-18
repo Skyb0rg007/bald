@@ -6,15 +6,16 @@
 //! feature set grows.
 
 use anyhow::{bail, Result};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// A positional input: an object/archive path, or a -l library reference.
 /// Order is preserved — it determines symbol resolution precedence.
 pub enum InputKind {
     /// A directly named input file. Borrowed from the leaked command line —
     /// on a many-object link these are thousands of paths, and owning them
-    /// meant an allocation each.
-    File(&'static Path),
+    /// meant an allocation (and a UTF-8 revalidation per use) each. Kept as
+    /// `str` so it doubles as the object's display name without conversion.
+    File(&'static str),
     Lib(String),
 }
 
@@ -234,7 +235,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         // instructions.
         if !arg.starts_with('-') {
             inputs.push(Input {
-                kind: InputKind::File(Path::new(arg)),
+                kind: InputKind::File(arg),
                 as_needed,
                 whole_archive,
                 link_static,
@@ -460,7 +461,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }),
             s if s.starts_with('-') => bail!("unknown flag: {s}"),
             _ => inputs.push(Input {
-                kind: InputKind::File(Path::new(arg)),
+                kind: InputKind::File(arg),
                 as_needed,
                 whole_archive,
                 link_static,
