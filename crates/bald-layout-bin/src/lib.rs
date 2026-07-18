@@ -722,15 +722,31 @@ fn finish_bin(
     // output offsets are deterministic.
     let mut merge: FxHashMap<(u32, u32), FragMap> = FxHashMap::default();
     {
-        // Phase 1 (parallel): split each mergeable section into fragments and
-        // hash each one. This is the heavy half — SIMD NUL search plus hashing
-        // over ~12 MB of .debug_str on a ripgrep link — and every section is
-        // independent, so it fans out across cores. The order-dependent dedup
-        // that assigns output offsets stays serial below; carrying the hash out
-        // of phase 1 keeps that serial phase from re-hashing.
-        let scanned: Vec<&'static [(u32, u32, u64)]> = bald_input::par_collect_ok(merge_inputs
+        // Dedup shard count and selector, shared by every phase below.
+        // Shards partition fragments by high hash bits; the fragment-to-shard
+        // assignment is a pure function of content, so the layout that falls
+        // out is deterministic.
+        const NSH: usize = 8;
+        let shard_of = |h: u64| (h >> 57) as usize & (NSH - 1);
+        // One scanned fragment: its hash, original index within the section
+        // (offset maps are built in original order), and byte range.
+        #[derive(Clone, Copy)]
+        struct FragScan {
+            h: u64,
+            fi: u32,
+            in_off: u32,
+            len: u32,
+        }
+        // Phase 1 (parallel): split each mergeable section into fragments,
+        // hash each one, and counting-sort the section's fragments by shard
+        // (stable, so within a shard the original order — and hence the
+        // first-occurrence dedup order — is preserved). The sort lets each
+        // dedup shard below read only its own compact slice of every
+        // section instead of skip-scanning all fragments NSH times.
+        let scanned: Vec<(&'static [FragScan], &'static [u32; NSH + 1])> =
+            bald_input::par_collect_ok(merge_inputs
             .par_iter()
-            .map(|&(file_idx, shndx)| -> Result<&'static [(u32, u32, u64)]> {
+            .map(|&(file_idx, shndx)| -> Result<(&'static [FragScan], &'static [u32; NSH + 1])> {
                 let obj = &files[file_idx as usize];
                 let shdr = &obj.sections[shndx as usize];
                 let data = obj.section_bytes(shndx as usize)?;
@@ -752,35 +768,83 @@ fn finish_bin(
                     } else {
                         memchr::memchr_iter(0, data).count()
                     };
-                    let v = bald_input::arena_slice(count, (0u32, 0u32, 0u64));
+                    let v = bald_input::arena_slice(
+                        count,
+                        FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+                    );
                     let mut start = 0usize;
                     if data.len() < 128 {
                         let mut i = 0usize;
                         for (pos, &b) in data.iter().enumerate() {
                             if b == 0 {
-                                v[i] = (start as u32, (pos + 1 - start) as u32, hash(&data[start..=pos]));
+                                v[i] = FragScan {
+                                    h: hash(&data[start..=pos]),
+                                    fi: i as u32,
+                                    in_off: start as u32,
+                                    len: (pos + 1 - start) as u32,
+                                };
                                 start = pos + 1;
                                 i += 1;
                             }
                         }
                     } else {
                         for (i, nul) in memchr::memchr_iter(0, data).enumerate() {
-                            v[i] = (start as u32, (nul + 1 - start) as u32, hash(&data[start..=nul]));
+                            v[i] = FragScan {
+                                h: hash(&data[start..=nul]),
+                                fi: i as u32,
+                                in_off: start as u32,
+                                len: (nul + 1 - start) as u32,
+                            };
                             start = nul + 1;
                         }
                     }
-                    Ok(&*v)
+                    Ok(bucket_by_shard(v, shard_of))
                 } else {
                     let entsize = (shdr.sh_entsize as usize).max(1);
                     let count = data.len() / entsize;
-                    let v = bald_input::arena_slice(count, (0u32, 0u32, 0u64));
+                    let v = bald_input::arena_slice(
+                        count,
+                        FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+                    );
                     for (i, slot) in v.iter_mut().enumerate() {
                         let pos = i * entsize;
-                        *slot = (pos as u32, entsize as u32, hash(&data[pos..pos + entsize]));
+                        *slot = FragScan {
+                            h: hash(&data[pos..pos + entsize]),
+                            fi: i as u32,
+                            in_off: pos as u32,
+                            len: entsize as u32,
+                        };
                     }
-                    Ok(&*v)
+                    Ok(bucket_by_shard(v, shard_of))
                 }
             }))?;
+
+        // Stable counting sort of one section's fragments into NSH shard
+        // groups; returns the sorted slice and the shard boundary offsets.
+        fn bucket_by_shard(
+            v: &'static mut [FragScan],
+            shard_of: impl Fn(u64) -> usize,
+        ) -> (&'static [FragScan], &'static [u32; NSH + 1]) {
+            let mut counts = [0u32; NSH];
+            for e in v.iter() {
+                counts[shard_of(e.h)] += 1;
+            }
+            let mut offsets = [0u32; NSH + 1];
+            for sh in 0..NSH {
+                offsets[sh + 1] = offsets[sh] + counts[sh];
+            }
+            let sorted = bald_input::arena_slice(
+                v.len(),
+                FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+            );
+            let mut cursor = offsets;
+            for &e in v.iter() {
+                let sh = shard_of(e.h);
+                sorted[cursor[sh] as usize] = e;
+                cursor[sh] += 1;
+            }
+            (&*sorted, &*bald_input::arena_box(offsets))
+        }
 
         // Phase 2a (serial, cheap): intern output sections in command-line
         // order (their creation order must stay deterministic), record each
@@ -798,23 +862,23 @@ fn finish_bin(
             sec_out.push(idx);
             sec_align.push(align);
             frag_tables.push(bald_input::arena_slice(
-                scanned[si].len(),
+                scanned[si].0.len(),
                 MergeFrag { in_off: 0, out_off: 0, len: 0, owned: false },
             ));
         }
         let noutsec = outsecs.len();
 
         // Phase 2b (parallel): dedup, sharded by fragment hash. Each shard
-        // owns the fragments whose high hash bits select it, walks them in
-        // global (section, fragment) order, and assigns SHARD-LOCAL offsets
-        // in first-occurrence order — so ownership and layout are functions
-        // of the input alone, not of scheduling. A serial dedup here measured
-        // ~8M instructions (~2 ms on one core) on a 300-object -g C++ link:
-        // .debug_str duplicates the same mangled names in every object.
+        // owns the fragments whose high hash bits select it, walks its own
+        // pre-bucketed slice of every section in global (section, fragment)
+        // order, and assigns SHARD-LOCAL offsets in first-occurrence order —
+        // so ownership and layout are functions of the input alone, not of
+        // scheduling. (A serial dedup here measured ~8M instructions on a
+        // 300-object -g C++ link — .debug_str duplicates the same mangled
+        // names in every object — and a skip-scan sharding that re-read all
+        // fragment metadata NSH times measured ~50k extra D1 misses.)
         // Each shard writes only its own fragments' `MergeFrag` slots —
         // disjoint by construction — via the raw-pointer view below.
-        const NSH: usize = 8;
-        let shard_of = |h: u64| (h >> 57) as usize & (NSH - 1);
         struct FragTables(Vec<(*mut MergeFrag, usize)>);
         // SAFETY: shards write disjoint slots (a fragment belongs to exactly
         // one shard); the rayon barrier orders the writes before any read.
@@ -835,17 +899,18 @@ fn finish_bin(
             .map(|sh| {
                 let mut table: HashTable<(u64, u32, &'static [u8], u64)> = HashTable::new();
                 let mut local = vec![0u64; noutsec];
-                for (si, scan) in scanned.iter().enumerate() {
+                for (si, &(scan, offsets)) in scanned.iter().enumerate() {
+                    let own = &scan[offsets[sh] as usize..offsets[sh + 1] as usize];
+                    if own.is_empty() {
+                        continue;
+                    }
                     let osec = sec_out[si];
                     let align = sec_align[si];
                     let (file_idx, shndx) = merge_inputs[si];
                     let data = files[file_idx as usize]
                         .section_bytes(shndx as usize)
                         .expect("validated in phase 1");
-                    for (fi, &(in_off, len, h)) in scan.iter().enumerate() {
-                        if shard_of(h) != sh {
-                            continue;
-                        }
+                    for &FragScan { h, fi, in_off, len } in own {
                         let frag = &data[in_off as usize..(in_off + len) as usize];
                         let (out, owned) = match table.entry(
                             h,
@@ -861,11 +926,11 @@ fn finish_bin(
                             }
                         };
                         let (ptr, n) = tables_ptr.slot(si);
-                        debug_assert!(fi < n);
+                        debug_assert!((fi as usize) < n);
                         // SAFETY: `fi < n`, and this shard is the only writer
                         // of this slot (see FragTables).
                         unsafe {
-                            ptr.add(fi).write(MergeFrag {
+                            ptr.add(fi as usize).write(MergeFrag {
                                 in_off,
                                 out_off: out as u32,
                                 len,
@@ -902,8 +967,12 @@ fn finish_bin(
             .enumerate()
             .for_each(|(si, frags)| {
                 let osec = sec_out[si] as usize;
-                for (fi, &(_, _, h)) in scanned[si].iter().enumerate() {
-                    frags[fi].out_off += shard_base[osec][shard_of(h)] as u32;
+                let (scan, offsets) = scanned[si];
+                for sh in 0..NSH {
+                    let base = shard_base[osec][sh] as u32;
+                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                        frags[e.fi as usize].out_off += base;
+                    }
                 }
             });
         for (si, frags) in frag_tables.into_iter().enumerate() {

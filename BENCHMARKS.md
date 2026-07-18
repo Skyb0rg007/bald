@@ -430,6 +430,41 @@ production) should reclaim a chunk of the fault cost; the honest next
 frontier after that is cycle-level (cachegrind/branch) analysis, not more
 instruction dieting. W1/W4/musl walls are unchanged by this round.
 
+## Update — 2026-07-18 (fourteenth round): cycle-level analysis
+
+Hardware counters are unavailable in this container, so this round ran on
+valgrind's cache and branch simulation. The headline comparison on W5:
+
+|            | D refs | D1 misses | D1 rate | LLd misses | mispredicts |
+|------------|-------:|----------:|--------:|-----------:|------------:|
+| **bald**   | 27.5M  | 1.38M     | 5.0%    | 409k       | 525k (3.0%) |
+| wild       | 55.7M  | 1.06M     | 1.9%    | 428k       | 642k (3.4%) |
+
+bald touches HALF the data wild does but misses L1 more in absolute
+terms; last-level misses and branch behavior are a wash. Reading the miss
+attribution honestly, most of bald's D1 misses are **compulsory streaming**
+— memcpy of 4.9MB output and 14.6MB input, memcmp verifying dedup hits,
+and three full passes over 4MB of relocation records (parse-validate,
+scan, apply) — not fixable by access-pattern tweaks at this scale.
+
+What was fixable got fixed: **dedup shards now read pre-bucketed
+fragment lists** instead of skip-scanning all fragment metadata NSH
+times. Phase 1 counting-sorts each section's fragments by shard (stable,
+so first-occurrence order — and the output bytes — are unchanged:
+verified byte-identical). W5: 86.8M → 84.9M instructions, −31k D1 read
+misses, wall ~−1 ms; all other workloads byte-identical.
+
+Sized and declined: deleting the parse-time relocation validation pass
+(~1M instructions + ~62k streaming misses on W5) — the aarch64 scan path
+relies on that invariant unguarded, and trading a clean malformed-input
+error for a panic across a 20-site audit isn't worth ~0.3 ms.
+
+Where W5 stands: bald ~19.6 ms to wild's ~17.1 on the same box
+(ratio 1.15, from 1.24 at first measurement). The remaining gap is
+bounded by compulsory memory traffic and page-fault service — THP
+(disabled in this container, on by default in production) is the next
+lever, and it costs no code.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral
