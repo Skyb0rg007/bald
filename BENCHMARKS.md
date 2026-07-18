@@ -634,6 +634,38 @@ this morning** — while executing ~30% fewer instructions. With W1/W2/W4
 already won, bald holds every workload in the suite against every
 linker on this box.
 
+## Update — 2026-07-18 (twentieth round): the relocation store diet
+
+A fresh sweep with current eyes, hunting the "many significant
+optimisations remaining":
+
+- **Startup is already lean** — measured: bald pays 0.4 ms over a
+  trivial binary from exec to work (wild pays 1.2), so static-linking
+  bald itself would buy little. Closed.
+- **The one big rock left on W5 was the relocation store path.**
+  `apply_relocations` guards every relocation with an explicit
+  `off + reloc_width(rtype) <= dst.len()` check, then the `write32`/
+  `write64` helpers re-checked the same range through slice indexing —
+  ~2.7M instructions of double-checking per 166k-relocation link. The
+  match arms that store exactly at `off` now use `write*_at_off`
+  unchecked helpers whose safety IS the width guard (and the unit test
+  pinning 8-byte writers to width 8). The relaxation rewrites that
+  store at `off + N` deliberately KEEP the checked helpers — their own
+  preceding range checks cover less than the written span, and the
+  first draft of this change (shadowing the helpers for the whole
+  match) was unsound for exactly that reason before it ever ran.
+
+W5: 83.6M → 82.7M instructions; interleaved wall now dead even with
+wild (min 14.72 vs 14.77 on this run). All outputs byte-identical,
+suite green.
+
+The honest state of the hunt: no remaining single item on any workload
+is worth more than ~1M instructions or ~0.3 ms. The frontiers that
+remain are environmental (THP in production, many-core scaling that a
+4-core container cannot measure) and workload-shaped (ripgrep-scale
+links where the parallel dedup and streaming paths get to stretch),
+not code sitting on the table.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral
