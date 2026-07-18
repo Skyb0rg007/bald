@@ -390,6 +390,46 @@ bald leads the C++ regime as well. The earlier prediction held: the
 hash-once and name-scan work bought several times more here than on the
 C workloads — long mangled names are where per-byte costs live.
 
+## Update — 2026-07-18 (thirteenth round): the first workload bald loses
+
+**Workload 5** is Workload 4's generator compiled the way real C++ ships:
+unwind tables on (an .eh_frame FDE per function) and `-g` (4.6MB of DWARF;
+`.debug_str` full of ~130-byte mangled names; 585 relocations per object,
+~166k total, 88% absolute). All six linkers produce a behaviorally
+identical, DWARF-clean binary. And here, for the first time, **bald
+loses**: wild links W5 in ~15.6 ms to bald's ~19.3 (mold ~19.9).
+
+The humbling calibration: bald executes **82M instructions to wild's 119M
+and mold's 128M** — 30% less work, slower wall. The gap is memory behavior
+and phase structure, not instruction count. Two fixes landed:
+
+- **Mid-size files now mmap instead of read.** The read-into-arena path
+  (a win for 2KB C objects, where mmap_lock contention dominates) was
+  zero-filling and copying all 14.6MB of these 48KB objects: 6,682 page
+  faults per link vs wild's 3,749. `READ_THRESHOLD` drops 1MB → 16KB;
+  faults fall to 3,412 and W5 wall improves ~1.9 ms. W1 (2KB objects,
+  still read) and musl (mmap'd archive, as before) are byte-identical.
+- **SHF_MERGE dedup is now parallel, sharded by fragment hash.** Each of 8
+  shards owns the fragments whose high hash bits select it, dedups in
+  global first-occurrence order with shard-local offsets, and the shard
+  regions are laid end to end per output section — deterministic layout
+  independent of scheduling. Merge-section string order changes (verified:
+  symbol sets identical, DWARF decodes clean, outputs execute). On W5 this
+  is worth a few tenths of a ms; its real payoff is ripgrep-class links,
+  where `.debug_str` dedup is tens of MB.
+  A measurement lesson recorded for next time: most of what looked like
+  "8M serial dedup" was the main thread's inline share of the *parallel*
+  scan — callgrind attributes rayon work executed on the calling thread to
+  the calling function.
+
+W5 after both: **~17.5 ms min vs wild's ~15.6** — gap roughly halved, not
+closed. What remains is not instructions (bald still executes far fewer):
+it is cache/TLB traffic on 130-byte name compares, the DWARF copy flood,
+and page-fault service. THP (disabled in this container, enabled in
+production) should reclaim a chunk of the fault cost; the honest next
+frontier after that is cycle-level (cachegrind/branch) analysis, not more
+instruction dieting. W1/W4/musl walls are unchanged by this round.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

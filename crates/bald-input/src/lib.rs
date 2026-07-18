@@ -252,13 +252,13 @@ where
 /// >2x faster over 2000 small objects, before counting the avoided faults).
 /// Large files — archives above all — keep mmap: their unused members' pages
 /// are never faulted in at all, which reading would forfeit.
-const READ_THRESHOLD: u64 = 1 << 20;
+const READ_THRESHOLD: u64 = 16 * 1024;
 
 /// Size of the optimistic first read. Covers the overwhelming majority of
 /// relocatable objects, so their whole load is open + one read + close, with
 /// no stat. Small enough that the probe wasted on an mmap-bound file (a big
 /// archive) is noise.
-const PROBE: usize = 128 * 1024;
+const PROBE: usize = 16 * 1024;
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
