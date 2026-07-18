@@ -209,7 +209,7 @@ fn link(args: &args::Args) -> Result<()> {
 /// sizes, each input section's placement inside them, and the defined
 /// global symbols in address order.
 fn render_map(
-    files: &[input::ObjectFile],
+    files: &[input::FileRef],
     resolution: &resolve::Resolution,
     layout: &layout::Layout,
 ) -> String {

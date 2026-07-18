@@ -5,7 +5,7 @@
 use anyhow::{bail, Context, Result};
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 use bald_layout_types::{GotEntry, GotTarget, Layout, DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_output_apply::{write32, write64};
 use bald_resolve::Resolution;
@@ -14,7 +14,7 @@ use bald_resolve::Resolution;
 /// the dynamic relocation tables, and .dynamic.
 pub fn write_dynamic(
     out: &mut [u8],
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     layout: &Layout,
     interp_path: &str,

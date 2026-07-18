@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 use bald_layout_bin::Bin;
 use bald_layout_types::*;
 use bald_reloc::{
@@ -53,7 +53,7 @@ pub struct DynShape {
 }
 
 pub fn build_dynamic_shape(
-    files: &[ObjectFile],
+    files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     bin: &mut Bin,

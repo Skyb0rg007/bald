@@ -10,7 +10,7 @@
 
 use anyhow::{bail, Context, Result};
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 use bald_layout_bin::Bin;
 use bald_layout_types::{DROPPED, EHDR_SIZE, SHDR_SIZE};
 use bald_resolve::{Definition, Resolution};
@@ -23,7 +23,7 @@ fn align_up(v: u64, align: u64) -> u64 {
 
 pub fn write(
     path: &Path,
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     bin: &Bin,
 ) -> Result<()> {

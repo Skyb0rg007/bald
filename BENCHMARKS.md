@@ -147,6 +147,29 @@ Identified but not done: `materialize` still moves each parsed
 — eliminating it means `files: Vec<&'static mut ObjectFile>` through
 ~30 signatures for ~3-4%. Mechanical but wide; a reasonable next step.
 
+## Update — 2026-07-18 (fifth round): calling it
+
+The two remaining hypotheses were tried and both measured neutral
+(<1% each), which is the signal to stop:
+
+- **`files` as arena references** (`Vec<FileRef>` where
+  `FileRef = &'static ObjectFile`, ~30 signatures): the predicted
+  materialize copy turned out to be ~60k instructions, not ~350k (the
+  earlier estimate misread an inclusive number). Kept anyway — parsed
+  objects now never move after the arena, ownership is simpler, and the
+  whole refactor needed exactly one manual fix beyond a type swap.
+- **Fat LTO** (`lto = "fat"`): 7.80M vs thin's 7.73M — slightly worse,
+  reverted. Another entry for the dead-end list.
+
+Final state: **7.73M instructions, −60% from the day's 19.40M start**;
+same-box run of the full suite now shows bald leading *all three*
+workloads — including the musl archive link (bald 6.97 ms, gold 7.37,
+GNU ld 8.27), the one row gold had always won. The remaining profile is
+output byte movement (~17%, ≈ bytes written), ELF parsing, and symbol
+hashing — the actual job. Meaningful further gains need a different
+workload (e.g. -ffunction-sections for copy coalescing) or different
+hardware, not more shaving here.
+
 **Copy coalescing: evaluated, not implemented.** Merging adjacent copy
 jobs that are contiguous in both input and output only pays when one file
 contributes many same-name sections to one output section

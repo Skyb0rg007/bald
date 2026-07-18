@@ -6,7 +6,7 @@
 use anyhow::{bail, Context, Result};
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 use bald_layout_types::{Layout, DEFERRED_VALUE};
 use bald_layout_types::GotEntry;
 use bald_reloc::{
@@ -605,7 +605,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
     })
 }
 
-pub fn write_eh_frame(out: &mut [u8], files: &[ObjectFile], layout: &Layout) -> Result<()> {
+pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Result<()> {
     let Some(eh_sec) = layout.eh_sec else {
         return Ok(());
     };

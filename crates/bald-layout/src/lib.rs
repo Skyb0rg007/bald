@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 use bald_layout_bin::Bin;
 use bald_layout_dyn::DynShape;
 use bald_resolve::{Definition, Resolution};
@@ -112,7 +112,7 @@ fn is_relro(name: &[u8], now: bool) -> bool {
 
 
 pub fn compute(
-    files: &[ObjectFile],
+    files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &mut Resolution,
     discarded: &[Option<Vec<bool>>],
@@ -167,7 +167,7 @@ pub fn compute(
 /// the fast path already produced a correct unrelaxed layout, returned as-is
 /// when nothing relaxes.
 fn relax_layout(
-    files: &[ObjectFile],
+    files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &mut Resolution,
     discarded: &[Option<Vec<bool>>],
@@ -202,7 +202,7 @@ fn relax_layout(
 /// given per-boundary slot counts (present only while resolving out-of-range
 /// branches; the fast path passes None and adds nothing).
 fn build(
-    files: &[ObjectFile],
+    files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &mut Resolution,
     discarded: &[Option<Vec<bool>>],
@@ -232,7 +232,7 @@ fn build(
 }
 
 fn assign_addresses(
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &mut Resolution,
     bin: Bin,
     shape: DynShape,

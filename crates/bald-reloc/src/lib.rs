@@ -7,7 +7,7 @@ use anyhow::{bail, Result};
 use rustc_hash::FxHashSet;
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
@@ -120,7 +120,7 @@ pub fn tlsld_form(sec: &[u8], r_offset: u64) -> Option<LdForm> {
 fn ifunc_target(
     file_idx: u32,
     obj: &ObjectFile,
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     sym_idx: u32,
 ) -> Option<GotTarget> {
@@ -151,7 +151,7 @@ fn ifunc_target(
 fn scan_file_aarch64(
     file_idx: u32,
     obj: &ObjectFile,
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     placements: &[Placement],
     outsecs: &[OutputSection],
@@ -294,7 +294,7 @@ fn scan_file_aarch64(
 fn scan_file_riscv64(
     file_idx: u32,
     obj: &ObjectFile,
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     placements: &[Placement],
     outsecs: &[OutputSection],
@@ -407,7 +407,7 @@ fn scan_file_riscv64(
 /// R_X86_64_RELATIVE emission in PIE — must give identical answers in the
 /// scan (counting) and apply (emitting) passes.
 pub fn base_relative_global(
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     dyn_info: Option<&DynInfo>,
     gidx: u32,
@@ -435,7 +435,7 @@ pub fn base_relative_global(
 
 /// Same question for an arbitrary relocation target symbol.
 pub fn base_relative_target(
-    files: &[ObjectFile],
+    files: &[FileRef],
     file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
@@ -550,7 +550,7 @@ pub fn scan_file(
     arch: Arch,
     file_idx: u32,
     obj: &ObjectFile,
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     placements: &[Placement],
     outsecs: &[OutputSection],

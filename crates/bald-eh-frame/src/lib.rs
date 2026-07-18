@@ -14,7 +14,7 @@
 use anyhow::{bail, Context, Result};
 use rustc_hash::FxHashMap;
 
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 pub use bald_layout_types::{EhFrames, Frag, FragKind};
 use bald_layout_types::{GotTarget, Placement, DROPPED, EH_FRAME_SEC};
 use bald_resolve::Resolution;
@@ -133,7 +133,7 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
 /// Parse and lay out all input .eh_frame sections. Sequential over files so
 /// CIE dedup and fragment order are deterministic.
 pub fn collect(
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     placements: &[&'static mut [Placement]],
 ) -> Result<EhFrames> {
@@ -168,7 +168,7 @@ pub fn collect(
 fn collect_section(
     eh: &mut EhFrames,
     cie_dedup: &mut FxHashMap<CieKey, u32>,
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     placements: &[&'static mut [Placement]],
     file_idx: u32,
@@ -274,7 +274,7 @@ fn collect_section(
     Ok(())
 }
 
-pub fn frag_bytes(files: &[ObjectFile], frag: &Frag) -> Result<&'static [u8]> {
+pub fn frag_bytes(files: &[FileRef], frag: &Frag) -> Result<&'static [u8]> {
     let data = files[frag.file as usize].section_bytes(frag.shndx as usize)?;
     Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
 }

@@ -14,7 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 use bald_layout_types::{
     GotTarget, Layout, DROPPED, EHDR_SIZE, EH_FRAME_SEC, MERGE_SEC, PHDR_SIZE,
     SHDR_SIZE,
@@ -24,7 +24,7 @@ use bald_output_dyn::write_dynamic;
 use bald_resolve::Resolution;
 pub fn write(
     path: &Path,
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     layout: &Layout,
     strip: bool,
@@ -837,7 +837,7 @@ type SymChunk = &'static [(Sym, &'static [u8])];
 /// parallel) and defined globals — with final values and section indices.
 /// Assembly into bytes happens straight into the output mapping in `write`.
 fn collect_symtab(
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     layout: &Layout,
 ) -> (Vec<SymChunk>, Vec<(Sym, &'static [u8])>) {

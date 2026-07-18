@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input::{FileRef, ObjectFile};
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
@@ -337,7 +337,7 @@ fn classify_file(
 }
 
 pub fn bin_sections(
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
@@ -629,7 +629,7 @@ pub fn bin_sections(
 /// common allocation, property-note merging and the build-id reservation.
 #[allow(clippy::too_many_arguments)]
 fn finish_bin(
-    files: &[ObjectFile],
+    files: &[FileRef],
     resolution: &Resolution,
     opts: &Options,
     deletions: &Deletions,

@@ -340,6 +340,11 @@ fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
     memchr::memchr(needle, haystack)
 }
 
+/// A parsed object, shared by reference for the rest of the link. Objects
+/// live in the arena where they were parsed; the dense per-file tables all
+/// hold these two-word borrows, so nothing ever moves a parsed object again.
+pub type FileRef = &'static ObjectFile;
+
 /// A parsed relocatable object file. All slices point into the leaked mmap.
 pub struct ObjectFile {
     /// Display name (path, or "archive(member)"). Borrowed for the process
@@ -1087,7 +1092,7 @@ pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static 
 pub fn materialize(
     loaded: Vec<LoadedFile>,
     live: &[bool],
-) -> Result<(Vec<ObjectFile>, Vec<bald_dynamic::SharedObject>)> {
+) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>)> {
     let mut dsos = Vec::new();
     let mut objs = Vec::new();
     for (f, &keep) in loaded.into_iter().zip(live) {
@@ -1101,27 +1106,20 @@ pub fn materialize(
     }
     // Only extracted lazy members still need parsing; an all-eager list (the
     // common object-only link) skips the parallel pass and its barrier.
-    // Move each arena-boxed object into the final dense table with a plain
-    // bitwise read: the arena slot is never touched again (and never dropped
-    // — the arena leaks by design), so no double-use can occur.
-    let take = |obj: &'static mut ObjectFile| -> ObjectFile {
-        // SAFETY: `obj` is an exclusive reference to an arena slot this
-        // pipeline created via `arena_box` and hands over exactly once; the
-        // slot is dead after the read.
-        unsafe { std::ptr::read(obj) }
-    };
-    let objects: Vec<ObjectFile> = if objs.iter().any(|f| matches!(f, LoadedFile::Lazy { .. })) {
+    // The dense table holds borrows of the arena-resident objects — nothing
+    // is moved or copied out of the arena.
+    let objects: Vec<FileRef> = if objs.iter().any(|f| matches!(f, LoadedFile::Lazy { .. })) {
         objs.into_par_iter()
             .map(|f| match f {
-                LoadedFile::Eager(obj) => Ok(take(obj)),
-                LoadedFile::Lazy { name, data, .. } => parse_object(name, data).map(take),
+                LoadedFile::Eager(obj) => Ok(&*obj),
+                LoadedFile::Lazy { name, data, .. } => parse_object(name, data).map(|o| &*o),
                 LoadedFile::Dso(_) => unreachable!(),
             })
             .collect::<Result<_>>()?
     } else {
         objs.into_iter()
             .map(|f| match f {
-                LoadedFile::Eager(obj) => take(obj),
+                LoadedFile::Eager(obj) => &*obj,
                 _ => unreachable!(),
             })
             .collect()
