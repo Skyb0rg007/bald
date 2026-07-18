@@ -124,6 +124,9 @@ impl Deletions {
     }
     /// A section's relaxed byte image: `input` with every deleted range
     /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.
+    /// Inline so the per-copy-job call collapses to the `is_empty` test on
+    /// every non-relaxed (x86-64/aarch64) link.
+    #[inline]
     pub fn relaxed<'a>(&self, file: u32, shndx: u32, input: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
         if self.map.is_empty() {
             return std::borrow::Cow::Borrowed(input);

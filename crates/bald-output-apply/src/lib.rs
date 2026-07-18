@@ -67,17 +67,22 @@ fn got_addr_offset(
     Ok(layout.got.offset_of(GotEntry::Addr(t)))
 }
 
+/// `src` is the section's pristine input bytes (the caller already has them
+/// for the copy, so fetching again here would double the `section_bytes`
+/// calls). Relaxation decisions must look at these, not output bytes that
+/// other relocations may have touched.
 pub fn apply_relocations(
     job: &Job,
     dst: &mut [u8],
     obj: &ObjectFile,
     resolution: &Resolution,
     layout: &Layout,
+    src: &'static [u8],
 ) -> Result<()> {
     // riscv64 processes a section as a unit (its PC-relative low parts must
     // look up the paired high part), so it takes an entirely separate path.
     if layout.arch == Arch::Riscv64 {
-        return riscv64::apply_section(job, dst, obj, resolution, layout);
+        return riscv64::apply_section(job, dst, obj, resolution, layout, src);
     }
     let shndx = job.shndx as usize;
     let relas = obj.relas_for(shndx)?;
@@ -85,9 +90,6 @@ pub fn apply_relocations(
     // Resliced to `values.len()` (equal by construction) so the shared
     // `sym_idx < values.len()` guard also elides this table's bounds check.
     let merge_sym = &layout.merge_sym[job.file as usize][..values.len()];
-    // Relaxation decisions must look at pristine input bytes (matching the
-    // scan pass), not output bytes that other relocations may have touched.
-    let src = obj.section_bytes(shndx)?;
     let tp = layout.tp_addr as i64;
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.

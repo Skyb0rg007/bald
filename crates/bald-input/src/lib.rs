@@ -420,7 +420,7 @@ pub struct ObjectFile {
 }
 
 impl ObjectFile {
-    pub fn parse(name: &'static str, data: &'static [u8]) -> Result<Self> {
+    pub fn parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut Self> {
         // The probe is off, so `parse_impl` never returns None.
         Ok(Self::parse_impl(name, data, false)?.unwrap())
     }
@@ -428,11 +428,14 @@ impl ObjectFile {
     /// Parse, or classify as LTO input. With `probe_lto`, returns `None` as
     /// soon as a `.gnu.lto_*` section name is seen — the caller hands the
     /// raw bytes to the linker plugin instead of linking them.
+    /// Returns the object already arena-boxed: constructing in place spares
+    /// each caller two ~150-byte `ObjectFile` moves through the
+    /// `Result<Option<Self>>` rewraps (measured per-file on the profile).
     fn parse_impl(
         name: &'static str,
         data: &'static [u8],
         probe_lto: bool,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Option<&'static mut Self>> {
         if data.len() < size_of::<Ehdr>() {
             bail!("{name}: file too small to be an ELF file");
         }
@@ -620,7 +623,7 @@ impl ObjectFile {
             &*arena_box(group_sections).as_slice()
         };
 
-        Ok(Some(ObjectFile {
+        Ok(Some(arena_box(ObjectFile {
             name,
             data,
             e_machine: ehdr.e_machine,
@@ -633,7 +636,7 @@ impl ObjectFile {
             relas,
             group_sections,
             decompressed,
-        }))
+        })))
     }
 
     #[inline]
@@ -1015,15 +1018,22 @@ pub fn expand_inputs(
         })
         .collect::<Result<_>>()?;
 
-    let groups: Vec<RawGroup> = paths
+    // Collect into `Vec<Result<..>>`, NOT `Result<Vec<..>>`: the fallible
+    // collect drops rayon to the unindexed path, which funnels every
+    // `RawGroup` through per-thread buffers and tree merges — measured as
+    // ~4k Vec growths and ~1M instructions on a 2000-object link. The
+    // indexed collect writes each slot exactly once; errors surface in the
+    // serial flatten below.
+    let groups: Vec<Result<RawGroup>> = paths
         .par_iter()
         .map(|&(path, as_needed, whole_archive)| {
             expand_path(path, lib_dirs, static_mode, as_needed, whole_archive, 0)
         })
-        .collect::<Result<_>>()?;
-    let mut out = Vec::with_capacity(groups.iter().map(RawGroup::len).sum());
+        .collect();
+    let cap = groups.iter().map(|g| g.as_ref().map_or(0, RawGroup::len)).sum();
+    let mut out = Vec::with_capacity(cap);
     for g in groups {
-        g.push_into(&mut out);
+        g?.push_into(&mut out);
     }
     Ok(out)
 }
@@ -1063,7 +1073,14 @@ pub fn materialize_raw(raw: Vec<RawInput>) -> Result<Vec<LoadedFile>> {
             .map(materialize_one)
             .collect();
     }
-    raw.into_iter().map(materialize_one).collect()
+    // Reserve up front: collecting into `Result<Vec<_>>` discards the size
+    // hint, and `LoadedFile` is wide enough that the doubling re-copies show
+    // up on the profile.
+    let mut out = Vec::with_capacity(raw.len());
+    for u in raw {
+        out.push(materialize_one(u)?);
+    }
+    Ok(out)
 }
 
 fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
@@ -1126,9 +1143,7 @@ pub fn parse_object_or_lto(
     if is_bitcode(data) {
         return Ok(None);
     }
-    Ok(ObjectFile::parse_impl(name, data, true)
-        .with_context(|| format!("failed to parse {name}"))?
-        .map(arena_box))
+    ObjectFile::parse_impl(name, data, true).with_context(|| format!("failed to parse {name}"))
 }
 
 pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static mut ObjectFile> {
@@ -1145,9 +1160,7 @@ pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static 
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
-    ObjectFile::parse(name, data)
-        .map(arena_box)
-        .with_context(|| format!("failed to parse {name}"))
+    ObjectFile::parse(name, data).with_context(|| format!("failed to parse {name}"))
 }
 
 /// Materialize the live subset chosen by the extraction fixpoint: eager
@@ -1159,7 +1172,9 @@ pub fn materialize(
     live: &[bool],
 ) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>)> {
     let mut dsos = Vec::new();
-    let mut objs = Vec::new();
+    // `LoadedFile` is ~100 bytes; letting this grow by doubling re-copies
+    // the whole table log(n) times.
+    let mut objs = Vec::with_capacity(loaded.len());
     for (f, &keep) in loaded.into_iter().zip(live) {
         if !keep {
             continue;

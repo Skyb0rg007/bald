@@ -200,8 +200,9 @@ pub fn write(
             // average well under 100 bytes on many-object links, so the copy
             // goes through a call-free word loop below a size cutoff — the
             // memcpy PLT call and dispatch dominated at these lengths.
-            copy_bytes(dst, &layout.deletions.relaxed(job.file, shndx as u32, obj.section_bytes(shndx)?));
-            apply_relocations(job, dst, obj, resolution, layout)
+            let src = obj.section_bytes(shndx)?;
+            copy_bytes(dst, &layout.deletions.relaxed(job.file, shndx as u32, src));
+            apply_relocations(job, dst, obj, resolution, layout, src)
         })?;
     mark("copy+reloc");
 

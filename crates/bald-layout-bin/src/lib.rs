@@ -228,8 +228,8 @@ struct FileBin {
     /// Section indices classified Merge / Property / RiscvAttrs, so the
     /// serial fold visits them directly instead of re-scanning every class
     /// of every file (a full pass over all sections in the link).
-    merge_secs: Vec<u32>,
-    special_secs: Vec<u32>,
+    merge_secs: &'static [u32],
+    special_secs: &'static [u32],
     has_eh_frame: bool,
 }
 
@@ -245,8 +245,15 @@ fn classify_file(
     let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
     let mut chunks = Chunks::new();
     let mut stack_exec = false;
-    let mut merge_secs = Vec::new();
-    let mut special_secs = Vec::new();
+    // Arena-backed at full section capacity (a few dozen bytes of slack per
+    // file) instead of heap Vecs: these are 0–2 entries for almost every
+    // file, and the empty-Vec first-push malloc plus the eventual free was a
+    // measurable per-file cost. The slices live as long as the link, like
+    // every other arena table.
+    let merge_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
+    let mut merge_n = 0usize;
+    let special_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
+    let mut special_n = 0usize;
     let mut has_eh_frame = false;
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         let in_name = match obj.section_name(shdr) {
@@ -268,17 +275,20 @@ fn classify_file(
             && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
         {
             classes[shndx] = SecClass::Merge;
-            merge_secs.push(shndx as u32);
+            merge_buf[merge_n] = shndx as u32;
+            merge_n += 1;
             continue;
         }
         if in_name == b".note.gnu.property" {
             classes[shndx] = SecClass::Property;
-            special_secs.push(shndx as u32);
+            special_buf[special_n] = shndx as u32;
+            special_n += 1;
             continue;
         }
         if in_name == b".riscv.attributes" {
             classes[shndx] = SecClass::RiscvAttrs;
-            special_secs.push(shndx as u32);
+            special_buf[special_n] = shndx as u32;
+            special_n += 1;
             continue;
         }
         if in_name == b".eh_frame"
@@ -330,8 +340,8 @@ fn classify_file(
         classes,
         chunks,
         stack_exec,
-        merge_secs,
-        special_secs,
+        merge_secs: &merge_buf[..merge_n],
+        special_secs: &special_buf[..special_n],
         has_eh_frame,
     }))
 }
@@ -417,10 +427,10 @@ pub fn bin_sections(
             chunk_places.push(places);
             has_eh_frame |= fb.has_eh_frame;
             // Side-band inputs, still gathered in deterministic file order.
-            for &shndx in &fb.merge_secs {
+            for &shndx in fb.merge_secs {
                 merge_inputs.push((fi as u32, shndx));
             }
-            for &shndx in &fb.special_secs {
+            for &shndx in fb.special_secs {
                 let shndx = shndx as usize;
                 match fb.classes[shndx] {
                     SecClass::Property => property_inputs.push((fi as u32, shndx as u32)),
