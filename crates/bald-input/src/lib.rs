@@ -326,8 +326,21 @@ fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
         return b"";
     }
     let rest = &strtab[offset..];
-    match memchr(0, rest) {
-        Some(end) => &rest[..end],
+    // Most symbol and section names are shorter than 16 bytes; scan that
+    // much inline before paying memchr's SIMD setup cost (which dominates
+    // at these lengths — measured ~30 instructions of overhead per call
+    // against ~10-byte names).
+    let head = rest.len().min(16);
+    for (i, &b) in rest[..head].iter().enumerate() {
+        if b == 0 {
+            return &rest[..i];
+        }
+    }
+    if rest.len() <= 16 {
+        return rest;
+    }
+    match memchr(0, &rest[16..]) {
+        Some(end) => &rest[..16 + end],
         None => rest,
     }
 }
@@ -380,6 +393,18 @@ pub struct ObjectFile {
 
 impl ObjectFile {
     pub fn parse(name: &'static str, data: &'static [u8]) -> Result<Self> {
+        // The probe is off, so `parse_impl` never returns None.
+        Ok(Self::parse_impl(name, data, false)?.unwrap())
+    }
+
+    /// Parse, or classify as LTO input. With `probe_lto`, returns `None` as
+    /// soon as a `.gnu.lto_*` section name is seen — the caller hands the
+    /// raw bytes to the linker plugin instead of linking them.
+    fn parse_impl(
+        name: &'static str,
+        data: &'static [u8],
+        probe_lto: bool,
+    ) -> Result<Option<Self>> {
         if data.len() < size_of::<Ehdr>() {
             bail!("{name}: file too small to be an ELF file");
         }
@@ -407,16 +432,53 @@ impl ObjectFile {
         let sections: &'static [Shdr] = aligned_slice::<Shdr>(data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section header table"))?;
 
-        // Every section that carries file content (all but NOBITS/NULL) must
-        // lie within the file. A malformed sh_size/sh_offset — e.g. a section
-        // claiming 0xffff_ffff_ffff_ffff bytes in a tiny object — would
-        // otherwise flow into layout as a section size and overrun the output
-        // image (panicking in the write-phase slice split). NOBITS occupies no
-        // file bytes, so its sh_size is a memory size and is left unchecked.
+        // --- One fused walk over the section headers. This used to be five
+        // separate passes (bounds validation, symtab search, slim-LTO name
+        // probe, RELA/GROUP mapping, compressed-section scan) plus a
+        // pre-parse `.gnu.lto_*` probe by the caller; each pass re-fetched
+        // headers and names. The single sweep reads each header once and
+        // each section name at most once.
+        let shstrndx = if ehdr.e_shstrndx == SHN_XINDEX {
+            sections.first().map(|s| s.sh_link as usize).unwrap_or(0)
+        } else {
+            ehdr.e_shstrndx as usize
+        };
+        let shstrtab = section_data(data, sections, shstrndx, &name)?;
+
+        let mut symtab: Option<&Shdr> = None;
+        let mut group_sections = Vec::new();
+        let mut any_rela = false;
+        let mut any_compressed = false;
+        let mut any_lto_name = false;
         for (i, shdr) in sections.iter().enumerate() {
-            if shdr.sh_type == SHT_NULL || shdr.sh_type == SHT_NOBITS {
-                continue;
+            // `.gnu.lto_*` marks LTO intermediate representation. When the
+            // caller asked for the probe (the expansion path, where a plugin
+            // may claim the file), stop immediately — the bits are the
+            // plugin's problem, not ours.
+            let nm = name_at(shstrtab, shdr.sh_name);
+            if nm.starts_with(b".gnu.lto_") {
+                if probe_lto {
+                    return Ok(None);
+                }
+                any_lto_name = true;
             }
+            if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
+                any_compressed = true;
+            }
+            match shdr.sh_type {
+                SHT_NULL | SHT_NOBITS => continue,
+                SHT_SYMTAB => symtab = symtab.or(Some(shdr)),
+                SHT_RELA => any_rela = true,
+                SHT_GROUP => group_sections.push(i as u32),
+                _ => {}
+            }
+            // Every section that carries file content must lie within the
+            // file. A malformed sh_size/sh_offset — e.g. a section claiming
+            // 0xffff_ffff_ffff_ffff bytes in a tiny object — would otherwise
+            // flow into layout as a section size and overrun the output
+            // image (panicking in the write-phase slice split). NOBITS
+            // occupies no file bytes, so its sh_size is a memory size and is
+            // left unchecked above.
             let fits = (shdr.sh_offset as usize)
                 .checked_add(shdr.sh_size as usize)
                 .is_some_and(|end| end <= data.len());
@@ -430,42 +492,32 @@ impl ObjectFile {
             }
         }
 
-        let shstrndx = if ehdr.e_shstrndx == SHN_XINDEX {
-            sections.first().map(|s| s.sh_link as usize).unwrap_or(0)
-        } else {
-            ehdr.e_shstrndx as usize
-        };
-        let shstrtab = section_data(data, sections, shstrndx, &name)?;
-
-        // Find the symbol table (at most one SHT_SYMTAB per object).
+        // The symbol table (at most one SHT_SYMTAB per object).
         let mut symbols: &'static [Sym] = &[];
         let mut strtab: &'static [u8] = &[];
         let mut first_global = 0usize;
-        for shdr in sections {
-            if shdr.sh_type == SHT_SYMTAB {
-                let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
-                symbols = aligned_slice::<Sym>(data, shdr.sh_offset, count, "symbol table")
-                    .with_context(|| format!("{name}: bad symbol table"))?;
-                // sh_info is the index of the first global symbol; a malformed
-                // object can set it past the table, so clamp it. Every consumer
-                // slices `symbols[first_global..]`, which must stay in bounds.
-                first_global = (shdr.sh_info as usize).min(count);
-                // A defined symbol's st_shndx indexes the section (and hence
-                // per-file `placements`) table; a non-special index past the
-                // section count is malformed and would panic downstream.
-                if let Some(bad) = symbols
-                    .iter()
-                    .find(|s| s.st_shndx != SHN_UNDEF && s.st_shndx < SHN_LORESERVE && (s.st_shndx as usize) >= shnum)
-                {
-                    bail!(
-                        "{name}: symbol section index {} exceeds {} sections",
-                        bad.st_shndx,
-                        shnum
-                    );
-                }
-                strtab = section_data(data, sections, shdr.sh_link as usize, &name)?;
-                break;
+        if let Some(shdr) = symtab {
+            let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
+            symbols = aligned_slice::<Sym>(data, shdr.sh_offset, count, "symbol table")
+                .with_context(|| format!("{name}: bad symbol table"))?;
+            // sh_info is the index of the first global symbol; a malformed
+            // object can set it past the table, so clamp it. Every consumer
+            // slices `symbols[first_global..]`, which must stay in bounds.
+            first_global = (shdr.sh_info as usize).min(count);
+            // A defined symbol's st_shndx indexes the section (and hence
+            // per-file `placements`) table; a non-special index past the
+            // section count is malformed and would panic downstream.
+            if let Some(bad) = symbols
+                .iter()
+                .find(|s| s.st_shndx != SHN_UNDEF && s.st_shndx < SHN_LORESERVE && (s.st_shndx as usize) >= shnum)
+            {
+                bail!(
+                    "{name}: symbol section index {} exceeds {} sections",
+                    bad.st_shndx,
+                    shnum
+                );
             }
+            strtab = section_data(data, sections, shdr.sh_link as usize, &name)?;
         }
 
         // GCC slim LTO objects (default -flto) carry only intermediate
@@ -473,9 +525,7 @@ impl ObjectFile {
         // machine code to link. Erroring beats silently linking an object
         // whose every function is missing. (Fat LTO objects lack the marker
         // and link fine via their machine-code sections.)
-        if sections
-            .iter()
-            .any(|s| name_at(shstrtab, s.sh_name).starts_with(b".gnu.lto_"))
+        if any_lto_name
             && symbols.iter().any(|s| c_str(strtab, s.st_name) == b"__gnu_lto_slim")
         {
             bail!(
@@ -490,10 +540,12 @@ impl ObjectFile {
         // `symbols`/`values` by `rela.sym()` without bounds checks, for speed)
         // can never be driven out of bounds by a malformed object.
         let relas: &'static mut [&'static [Rela]] = arena_slice(shnum, &[] as &[Rela]);
-        let mut group_sections = Vec::new();
         let nsyms = symbols.len() as u32;
-        for (i, shdr) in sections.iter().enumerate() {
-            if shdr.sh_type == SHT_RELA {
+        if any_rela {
+            for shdr in sections {
+                if shdr.sh_type != SHT_RELA {
+                    continue;
+                }
                 let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
                 let secrelas: &'static [Rela] = aligned_slice::<Rela>(data, shdr.sh_offset, count, "relocations")
                     .with_context(|| format!("{name}: bad relocation section"))?;
@@ -508,8 +560,6 @@ impl ObjectFile {
                 if target < shnum {
                     relas[target] = secrelas;
                 }
-            } else if shdr.sh_type == SHT_GROUP {
-                group_sections.push(i as u32);
             }
         }
 
@@ -517,20 +567,22 @@ impl ObjectFile {
         // every downstream consumer — sizing, copying, relocation offsets —
         // sees the uncompressed content the relocations were computed against.
         let mut decompressed = rustc_hash::FxHashMap::default();
-        for (i, shdr) in sections.iter().enumerate() {
-            let is_zdebug = name_at(shstrtab, shdr.sh_name).starts_with(b".zdebug_");
-            if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
-                continue;
+        if any_compressed {
+            for (i, shdr) in sections.iter().enumerate() {
+                let is_zdebug = name_at(shstrtab, shdr.sh_name).starts_with(b".zdebug_");
+                if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
+                    continue;
+                }
+                let raw = section_data(data, sections, i, &name)?;
+                let (bytes, align) = decompress_section(raw, shdr, is_zdebug)
+                    .with_context(|| {
+                        format!(
+                            "{name}: cannot decompress section {}",
+                            String::from_utf8_lossy(c_str(shstrtab, shdr.sh_name))
+                        )
+                    })?;
+                decompressed.insert(i as u32, (bytes, align));
             }
-            let raw = section_data(data, sections, i, &name)?;
-            let (bytes, align) = decompress_section(raw, shdr, is_zdebug)
-                .with_context(|| {
-                    format!(
-                        "{name}: cannot decompress section {}",
-                        String::from_utf8_lossy(c_str(shstrtab, shdr.sh_name))
-                    )
-                })?;
-            decompressed.insert(i as u32, (bytes, align));
         }
         let decompressed =
             (!decompressed.is_empty()).then(|| &*arena_box(decompressed));
@@ -540,7 +592,7 @@ impl ObjectFile {
             &*arena_box(group_sections).as_slice()
         };
 
-        Ok(ObjectFile {
+        Ok(Some(ObjectFile {
             name,
             data,
             e_machine: ehdr.e_machine,
@@ -553,7 +605,7 @@ impl ObjectFile {
             relas,
             group_sections,
             decompressed,
-        })
+        }))
     }
 
     #[inline]
@@ -894,52 +946,6 @@ impl RawInput {
     }
 }
 
-/// Is this input LLVM/GCC LTO intermediate representation the plugin should
-/// claim? Raw bitcode, or an ELF object carrying `.gnu.lto_*` sections
-/// (slim or fat — the plugin prefers IR over any bundled machine code).
-pub fn is_lto_bytes(data: &[u8]) -> bool {
-    if is_bitcode(data) {
-        return true;
-    }
-    if data.len() < 64 || data[..4] != ELF_MAGIC {
-        return false;
-    }
-    // Unaligned walk to the section-header string table, then scan names.
-    // Every read is bounds-checked: this runs on unvalidated input before
-    // the real parse and must never panic on a malformed object.
-    let rd_u16 = |o: usize| data.get(o..o + 2).map(|b| u16::from_le_bytes(b.try_into().unwrap()));
-    let rd_u32 = |o: usize| data.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
-    let rd_u64 = |o: usize| data.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
-    let (Some(shoff), Some(shnum), Some(shstrndx)) =
-        (rd_u64(0x28).map(|v| v as usize), rd_u16(0x3c).map(|v| v as usize), rd_u16(0x3e).map(|v| v as usize))
-    else {
-        return false;
-    };
-    if shoff == 0 || shnum == 0 || shstrndx >= shnum {
-        return false;
-    }
-    if shnum.checked_mul(64).and_then(|n| shoff.checked_add(n)).is_none_or(|end| end > data.len()) {
-        return false;
-    }
-    let str_sh = shoff + shstrndx * 64;
-    let (Some(str_off), Some(str_size)) =
-        (rd_u64(str_sh + 24).map(|v| v as usize), rd_u64(str_sh + 32).map(|v| v as usize))
-    else {
-        return false;
-    };
-    let Some(shstr) = str_off.checked_add(str_size).and_then(|end| data.get(str_off..end)) else {
-        return false;
-    };
-    for i in 0..shnum {
-        let Some(name_off) = rd_u32(shoff + i * 64).map(|v| v as usize) else {
-            return false;
-        };
-        if shstr.get(name_off..).is_some_and(|s| s.starts_with(b".gnu.lto_")) {
-            return true;
-        }
-    }
-    false
-}
 
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
@@ -1066,6 +1072,22 @@ pub fn load_all(
 
 /// Fully parse an object, realigning archive-member bytes when the ar
 /// format's 2-byte alignment breaks our zero-copy Pod casts.
+/// Parse an object during expansion, where a linker plugin may claim LTO
+/// input: `None` means the file carries `.gnu.lto_*` sections and stays raw
+/// for the claim pass. One walk decides both — the separate `is_lto_bytes`
+/// pre-probe re-read every section header and name.
+pub fn parse_object_or_lto(
+    name: &'static str,
+    data: &'static [u8],
+) -> Result<Option<&'static mut ObjectFile>> {
+    if is_bitcode(data) {
+        return Ok(None);
+    }
+    Ok(ObjectFile::parse_impl(name, data, true)
+        .with_context(|| format!("failed to parse {name}"))?
+        .map(arena_box))
+}
+
 pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static mut ObjectFile> {
     // Bitcode reaching here means LTO didn't consume it: no plugin was found,
     // or the plugin declined it. Report that clearly rather than failing the
@@ -1152,17 +1174,16 @@ fn expand_path(
     match detect_kind(data) {
         // `.gnu.lto_*` objects defer to the plugin claim pass; everything
         // else parses right here, while the just-read bytes are hot. The
-        // path IS the display name — no copy, no UTF-8 revalidation.
-        Kind::Object => {
-            if is_lto_bytes(data) {
-                return Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit {
-                    name: path,
-                    data,
-                    lazy: false,
-                }))));
-            }
-            Ok(RawGroup::One(RawInput::Object(parse_object(path, data)?)))
-        }
+        // path IS the display name — no copy, no UTF-8 revalidation — and
+        // one fused walk both classifies and parses.
+        Kind::Object => match parse_object_or_lto(path, data)? {
+            Some(obj) => Ok(RawGroup::One(RawInput::Object(obj))),
+            None => Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit {
+                name: path,
+                data,
+                lazy: false,
+            })))),
+        },
         Kind::Archive | Kind::ThinArchive => {
             let thin = detect_kind(data) == Kind::ThinArchive;
             // Per-member work (summary scan, or full parse under
@@ -1173,10 +1194,14 @@ fn expand_path(
                 .with_min_len(32)
                 .map(|m| {
                     if whole_archive {
-                        if is_bitcode(m.data) || is_lto_bytes(m.data) {
-                            return Ok(RawInput::Lto(arena_box(LtoUnit { name: m.name, data: m.data, lazy: false })));
-                        }
-                        return Ok(RawInput::Object(parse_object(m.name, m.data)?));
+                        return Ok(match parse_object_or_lto(m.name, m.data)? {
+                            Some(obj) => RawInput::Object(obj),
+                            None => RawInput::Lto(arena_box(LtoUnit {
+                                name: m.name,
+                                data: m.data,
+                                lazy: false,
+                            })),
+                        });
                     }
                     // One header walk yields both the LTO verdict and the
                     // extraction-fixpoint summary.

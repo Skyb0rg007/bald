@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input::FileRef;
 use bald_layout_bin::Bin;
 use bald_layout_types::*;
 use bald_reloc::{

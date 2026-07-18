@@ -147,6 +147,39 @@ Identified but not done: `materialize` still moves each parsed
 — eliminating it means `files: Vec<&'static mut ObjectFile>` through
 ~30 signatures for ~3-4%. Mechanical but wide; a reasonable next step.
 
+## Update — 2026-07-18 (sixth round): ELF parsing, and a measurement correction
+
+**Measurement correction, for the record:** the "instruction count" figures
+in rounds 2–5 were collected with callgrind's `--toggle-collect=main`,
+which turns out to count only the **main thread** — the rayon worker
+(which executes parsing, resolution phase 1/2, classification, symbol
+values, and copy+relocate) was invisible. The full-process link is
+**~32.4M instructions** (startup is 0.5M), not ~7.7M. The relative A/Bs
+and every wall-clock number were and are valid — the same biased metric
+was compared against itself, and the wall clock independently confirmed
+each win — but per-function attribution was skewed toward serial
+main-thread code. Full-process counts are noisy (worker spin-wait varies
+run to run), so this round measures by per-function deltas, which are
+deterministic.
+
+With the worker finally visible, ELF parsing measured ~14% of the true
+link, and three fixes took ~1.9M instructions (~6%) off it:
+
+- **One fused section-header walk.** `ObjectFile::parse` ran five separate
+  passes over the headers (bounds validation, symtab search, slim-LTO name
+  probe, RELA/GROUP mapping, compressed-section scan) — and the expansion
+  path ran `is_lto_bytes` as a sixth pass before it. A single sweep now
+  reads each header and each section name once; `parse_object_or_lto`
+  returns the LTO verdict from the same walk, and `is_lto_bytes` is gone
+  (−~450k).
+- **Small-string fast path in `c_str`.** Symbol and section names average
+  ~10 bytes; memchr's SIMD setup dominated at that length. The first 16
+  bytes scan inline, memchr handles the (rare) long tail (−~700k across
+  the name-heavy passes).
+- **Byte loops for tiny SHF_MERGE scans.** Every object's `.comment` is
+  ~45 bytes; two SIMD passes (count + split) cost more in setup than the
+  data. Sections under 128 bytes use plain loops (−~700k).
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

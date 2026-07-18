@@ -705,15 +705,32 @@ fn finish_bin(
                 // Arena-backed, counted up front (a SIMD NUL count for
                 // strings, arithmetic otherwise): no Vec per merge section.
                 if shdr.sh_flags & SHF_STRINGS != 0 {
-                    // is_mergeable validated the trailing NUL; SIMD passes
-                    // find every terminator (a byte-at-a-time or hand-rolled
-                    // SWAR scan both measured slower).
-                    let count = memchr::memchr_iter(0, data).count();
+                    // is_mergeable validated the trailing NUL. Tiny sections
+                    // (every object's `.comment`) use plain byte loops: two
+                    // SIMD passes cost more in setup than the whole scan.
+                    // Larger ones (`.debug_str`, rodata string pools) keep
+                    // the memchr passes, which win from ~100 bytes up.
+                    let count = if data.len() < 128 {
+                        data.iter().filter(|&&b| b == 0).count()
+                    } else {
+                        memchr::memchr_iter(0, data).count()
+                    };
                     let v = bald_input::arena_slice(count, (0u32, 0u32, 0u64));
                     let mut start = 0usize;
-                    for (i, nul) in memchr::memchr_iter(0, data).enumerate() {
-                        v[i] = (start as u32, (nul + 1 - start) as u32, hash(&data[start..=nul]));
-                        start = nul + 1;
+                    if data.len() < 128 {
+                        let mut i = 0usize;
+                        for (pos, &b) in data.iter().enumerate() {
+                            if b == 0 {
+                                v[i] = (start as u32, (pos + 1 - start) as u32, hash(&data[start..=pos]));
+                                start = pos + 1;
+                                i += 1;
+                            }
+                        }
+                    } else {
+                        for (i, nul) in memchr::memchr_iter(0, data).enumerate() {
+                            v[i] = (start as u32, (nul + 1 - start) as u32, hash(&data[start..=nul]));
+                            start = nul + 1;
+                        }
                     }
                     Ok(&*v)
                 } else {

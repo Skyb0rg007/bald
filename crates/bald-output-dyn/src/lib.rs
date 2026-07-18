@@ -5,7 +5,7 @@
 use anyhow::{bail, Context, Result};
 
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input::FileRef;
 use bald_layout_types::{GotEntry, GotTarget, Layout, DROPPED, EH_FRAME_SEC, MERGE_SEC};
 use bald_output_apply::{write32, write64};
 use bald_resolve::Resolution;

@@ -14,7 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input::FileRef;
 use bald_layout_types::{
     GotTarget, Layout, DROPPED, EHDR_SIZE, EH_FRAME_SEC, MERGE_SEC, PHDR_SIZE,
     SHDR_SIZE,

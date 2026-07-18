@@ -10,7 +10,7 @@
 
 use anyhow::{bail, Context, Result};
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input::FileRef;
 use bald_layout_bin::Bin;
 use bald_layout_types::{DROPPED, EHDR_SIZE, SHDR_SIZE};
 use bald_resolve::{Definition, Resolution};
