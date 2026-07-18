@@ -55,17 +55,35 @@ pub fn write(
     let shstrtab_name = shstrtab.len() as u32;
     shstrtab.extend_from_slice(b".shstrtab\0");
 
-    let (symtab, strtab, first_global) = if strip {
-        (Vec::new(), Vec::new(), 0)
+    let (local_chunks, global_syms) = if strip {
+        (Vec::new(), Vec::new())
     } else {
-        build_symtab(files, resolution, layout)
+        collect_symtab(files, resolution, layout)
     };
     mark("symtab");
-    let symtab_bytes: &[u8] = bytemuck::cast_slice(&symtab);
+    // Sizes are known from the collected symbols; the tables themselves are
+    // assembled directly into the output mapping below, sparing an
+    // intermediate copy of half a megabyte on a large link.
+    let n_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
+    let (symtab_size, strtab_size, first_global) = if strip {
+        (0u64, 0u64, 0u32)
+    } else {
+        let names: usize = local_chunks
+            .iter()
+            .flat_map(|c| c.iter())
+            .chain(global_syms.iter())
+            .map(|(_, n)| n.len() + 1)
+            .sum();
+        (
+            ((1 + n_locals + global_syms.len()) * size_of::<Sym>()) as u64,
+            (1 + names) as u64,
+            (1 + n_locals) as u32,
+        )
+    };
 
     let symtab_off = align_up(layout.file_data_end, 8);
-    let strtab_off = symtab_off + symtab_bytes.len() as u64;
-    let shstrtab_off = strtab_off + strtab.len() as u64;
+    let strtab_off = symtab_off + symtab_size;
+    let shstrtab_off = strtab_off + strtab_size;
     let shoff = align_up(shstrtab_off + shstrtab.len() as u64, 8);
     let shnum = layout.order.len() as u64 + 4;
     let total_size = shoff + shnum * SHDR_SIZE;
@@ -178,8 +196,11 @@ pub fn write(
             let obj = &files[job.file as usize];
             let shndx = job.shndx as usize;
             // Relaxed sections copy their compacted image (deleted instruction
-            // bytes removed); every other section copies verbatim.
-            dst.copy_from_slice(&layout.deletions.relaxed(job.file, shndx as u32, obj.section_bytes(shndx)?));
+            // bytes removed); every other section copies verbatim. Sections
+            // average well under 100 bytes on many-object links, so the copy
+            // goes through a call-free word loop below a size cutoff — the
+            // memcpy PLT call and dispatch dominated at these lengths.
+            copy_bytes(dst, &layout.deletions.relaxed(job.file, shndx as u32, obj.section_bytes(shndx)?));
             apply_relocations(job, dst, obj, resolution, layout)
         })?;
     mark("copy+reloc");
@@ -238,15 +259,25 @@ pub fn write(
         }
     }
 
-    // --- Deduplicated SHF_MERGE fragments. Duplicate fragments overwrite
-    // identical bytes at identical offsets, so no coordination is needed.
+    // --- Deduplicated SHF_MERGE fragments. Only the owning occurrence (the
+    // input that first defined each distinct fragment) writes the bytes;
+    // duplicates would overwrite identical content for nothing — on a
+    // many-object link, thousands of identical `.comment` fragments.
     for ((file_idx, shndx), fm) in &layout.merge {
+        if !fm.frags.iter().any(|f| f.owned) {
+            continue;
+        }
         let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
         let osec = &layout.outsecs[fm.outsec as usize];
-        for &(in_off, out_off, len) in &fm.frags {
-            let dst = (osec.offset + out_off as u64) as usize;
-            out[dst..dst + len as usize]
-                .copy_from_slice(&data[in_off as usize..(in_off + len) as usize]);
+        for f in fm.frags {
+            if !f.owned {
+                continue;
+            }
+            let dst = (osec.offset + f.out_off as u64) as usize;
+            copy_bytes(
+                &mut out[dst..dst + f.len as usize],
+                &data[f.in_off as usize..(f.in_off + f.len) as usize],
+            );
         }
     }
 
@@ -510,9 +541,31 @@ pub fn write(
     out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()].copy_from_slice(phdr_bytes);
 
     // --- Symbol table, string tables, section header table.
-    out[symtab_off as usize..symtab_off as usize + symtab_bytes.len()]
-        .copy_from_slice(symtab_bytes);
-    out[strtab_off as usize..strtab_off as usize + strtab.len()].copy_from_slice(&strtab);
+    if !strip {
+        // Assemble .symtab/.strtab in place: [null sym] + locals + globals,
+        // each name appended to the string table. Fresh mmap pages are zero,
+        // so the null symbol and every NUL terminator come for free.
+        let (sym_region, str_region) =
+            out[symtab_off as usize..shstrtab_off as usize].split_at_mut(symtab_size as usize);
+        let sym_dst: &mut [Sym] = bytemuck::cast_slice_mut(sym_region);
+        let mut si = 1usize;
+        let mut so = 1usize;
+        let mut push = |mut sym: Sym, name: &[u8]| {
+            sym.st_name = so as u32;
+            copy_bytes(&mut str_region[so..so + name.len()], name);
+            so += name.len() + 1;
+            sym_dst[si] = sym;
+            si += 1;
+        };
+        for chunk in &local_chunks {
+            for &(sym, name) in *chunk {
+                push(sym, name);
+            }
+        }
+        for &(sym, name) in &global_syms {
+            push(sym, name);
+        }
+    }
     out[shstrtab_off as usize..shstrtab_off as usize + shstrtab.len()]
         .copy_from_slice(&shstrtab);
 
@@ -573,7 +626,7 @@ pub fn write(
         sh_flags: 0,
         sh_addr: 0,
         sh_offset: symtab_off,
-        sh_size: symtab_bytes.len() as u64,
+        sh_size: symtab_size,
         sh_link: strtab_shndx,
         sh_info: first_global,
         sh_addralign: 8,
@@ -585,7 +638,7 @@ pub fn write(
         sh_flags: 0,
         sh_addr: 0,
         sh_offset: strtab_off,
-        sh_size: strtab.len() as u64,
+        sh_size: strtab_size,
         sh_link: 0,
         sh_info: 0,
         sh_addralign: 1,
@@ -733,6 +786,44 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
     out
 }
 
+/// Copy equal-length byte slices; small copies use an inline unaligned-word
+/// loop instead of a memcpy call (whose fixed dispatch cost dominates below
+/// a couple hundred bytes — measured on the many-object workload, where the
+/// output is assembled from tens of thousands of sub-100-byte pieces).
+#[inline]
+fn copy_bytes(dst: &mut [u8], src: &[u8]) {
+    let n = dst.len();
+    debug_assert_eq!(n, src.len());
+    if n >= 256 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    // SAFETY: equal lengths (asserted above in debug; both slices are `n`
+    // bytes by the callers' construction), disjoint (output mmap vs input
+    // arena/mmap), and unaligned reads/writes are explicit.
+    unsafe {
+        let d = dst.as_mut_ptr();
+        let s = src.as_ptr();
+        let mut i = 0usize;
+        while i + 8 <= n {
+            (d.add(i).cast::<u64>()).write_unaligned(s.add(i).cast::<u64>().read_unaligned());
+            i += 8;
+        }
+        if i < n {
+            if n >= 8 {
+                // Overlapping tail word covers the remainder.
+                (d.add(n - 8).cast::<u64>())
+                    .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
+            } else {
+                while i < n {
+                    *d.add(i) = *s.add(i);
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
 fn align_up(v: u64, align: u64) -> u64 {
     (v + align - 1) & !(align - 1)
 }
@@ -740,11 +831,16 @@ fn align_up(v: u64, align: u64) -> u64 {
 /// Build the output .symtab/.strtab: named locals from every input, then
 /// defined globals, with output section indices. This is what makes nm, gdb,
 
-fn build_symtab(
+type SymChunk = &'static [(Sym, &'static [u8])];
+
+/// Gather the output symbol table's entries — named locals per file (in
+/// parallel) and defined globals — with final values and section indices.
+/// Assembly into bytes happens straight into the output mapping in `write`.
+fn collect_symtab(
     files: &[ObjectFile],
     resolution: &Resolution,
     layout: &Layout,
-) -> (Vec<Sym>, Vec<u8>, u32) {
+) -> (Vec<SymChunk>, Vec<(Sym, &'static [u8])>) {
     use bald_resolve::Definition;
 
     // Output section index (in the section header table) per outsec.
@@ -768,12 +864,18 @@ fn build_symtab(
     // build (names are appended in the same file-then-global order).
     let sec_shndx = &sec_shndx;
 
-    // Named locals from every input, in file order.
-    let local_chunks: Vec<Vec<(Sym, &'static [u8])>> = files
+    // Named locals from every input, in file order. Arena-backed, reserved
+    // at the per-file local-symbol count (the filter only shrinks it): no
+    // malloc/free pair per file, and the enum-free slices are two pointers.
+    let local_chunks: Vec<&'static [(Sym, &'static [u8])]> = files
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
-            let mut out: Vec<(Sym, &'static [u8])> = Vec::new();
+            let out = bald_input::arena_slice(
+                obj.first_global.min(obj.symbols.len()),
+                (<Sym as bytemuck::Zeroable>::zeroed(), b"" as &'static [u8]),
+            );
+            let mut n = 0usize;
             for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
                 let ty = sym.sym_type();
                 if ty == STT_FILE || ty == STT_SECTION || sym.is_undef() {
@@ -800,7 +902,7 @@ fn build_symtab(
                     }
                 };
                 let value = layout.values[file_idx][i];
-                out.push((
+                out[n] = (
                     Sym {
                         st_name: 0,
                         st_info: sym.st_info,
@@ -810,17 +912,21 @@ fn build_symtab(
                         st_size: sym.st_size,
                     },
                     name,
-                ));
+                );
+                n += 1;
             }
-            out
+            &out[..n]
         })
         .collect();
 
-    // Defined globals, in resolution order.
-    let global_syms: Vec<(Sym, &'static [u8])> = resolution
+    // Defined globals, in resolution order. Two-phase: an indexed parallel
+    // map fills a same-length Option table in place (a filter_map collect is
+    // non-indexed and shuffles results through merge buffers), then a serial
+    // pass compacts it.
+    let global_opts: Vec<Option<(Sym, &'static [u8])>> = resolution
         .globals
         .par_iter()
-        .filter_map(|g| {
+        .map(|g| {
             let (st_info, shndx, size, value) = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
@@ -869,38 +975,8 @@ fn build_symtab(
             ))
         })
         .collect();
-
-    // Serial assembly: [null sym] + locals + globals, appending each name to
-    // the string table and recording its offset. Only cheap byte copies here
-    // — a prefix-sum parallel assembly was tried and measured slower (2000
-    // mostly-tiny chunks give rayon more scheduling than copying).
-    let total: usize = 1 + local_chunks.iter().map(|c| c.len()).sum::<usize>() + global_syms.len();
-    // Pre-size the string table too: growth by doubling would re-copy the
-    // accumulated bytes several times over.
-    let total_names: usize = local_chunks
-        .iter()
-        .flatten()
-        .chain(global_syms.iter())
-        .map(|(_, n)| n.len() + 1)
-        .sum();
-    let mut syms: Vec<Sym> = Vec::with_capacity(total);
-    syms.push(bytemuck::Zeroable::zeroed());
-    let mut strtab: Vec<u8> = Vec::with_capacity(1 + total_names);
-    strtab.push(0);
-    let push = |syms: &mut Vec<Sym>, strtab: &mut Vec<u8>, mut s: Sym, name: &[u8]| {
-        s.st_name = strtab.len() as u32;
-        strtab.extend_from_slice(name);
-        strtab.push(0);
-        syms.push(s);
-    };
-    for chunk in local_chunks {
-        for (s, name) in chunk {
-            push(&mut syms, &mut strtab, s, name);
-        }
-    }
-    let first_global = syms.len() as u32;
-    for (s, name) in global_syms {
-        push(&mut syms, &mut strtab, s, name);
-    }
-    (syms, strtab, first_global)
+    let n_globals = global_opts.iter().filter(|o| o.is_some()).count();
+    let mut global_syms: Vec<(Sym, &'static [u8])> = Vec::with_capacity(n_globals);
+    global_syms.extend(global_opts.into_iter().flatten());
+    (local_chunks, global_syms)
 }

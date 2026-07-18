@@ -923,7 +923,7 @@ pub fn expand_inputs(
             // -Bstatic region; a directly-named file is taken as given
             // (borrowed — no reason to clone thousands of PathBufs).
             let p = match &input.kind {
-                InputKind::File(p) => std::borrow::Cow::Borrowed(p.as_path()),
+                InputKind::File(p) => std::borrow::Cow::Borrowed(*p),
                 InputKind::Lib(name) => {
                     std::borrow::Cow::Owned(find_library(name, lib_dirs, static_mode || input.link_static)?)
                 }

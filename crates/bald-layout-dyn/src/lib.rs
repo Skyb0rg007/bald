@@ -940,7 +940,13 @@ pub fn build_dynamic_shape(
 
     // --- Parse and lay out .eh_frame fragments (CIE dedup, dead-FDE drop),
     // then size the synthetic .eh_frame and .eh_frame_hdr sections.
-    let eh = bald_eh_frame::collect(files, resolution, placements)?;
+    // Skip the whole-link placement scan when binning saw no .eh_frame
+    // input at all (e.g. C compiled without unwind tables).
+    let eh = if bin.has_eh_frame {
+        bald_eh_frame::collect(files, resolution, placements)?
+    } else {
+        Default::default()
+    };
     let (eh_sec, eh_hdr_sec) = if eh.frags.is_empty() {
         (None, None)
     } else {

@@ -15,7 +15,7 @@ use anyhow::Result;
 use std::time::Instant;
 
 fn main() {
-    let parsed = match args::parse(std::env::args().skip(1)) {
+    let parsed = match args::parse(cmdline_args()) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("bald: {e}");
@@ -299,7 +299,7 @@ fn link_pe(args: &args::Args) -> Result<()> {
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     for input in &args.inputs {
         match &input.kind {
-            args::InputKind::File(p) => paths.push(p.clone()),
+            args::InputKind::File(p) => paths.push(p.to_path_buf()),
             args::InputKind::Lib(name) => {
                 let found = args.lib_dirs.iter().find_map(|d| {
                     for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
@@ -483,6 +483,39 @@ fn link_macho(args: &args::Args) -> Result<()> {
         install_name: args.soname.as_deref(),
     };
     macho_layout::link(&args.output, &opts, objects, dylibs)
+}
+
+/// The program arguments, borrowed for the life of the process. Reads
+/// /proc/self/cmdline once into leaked memory and splits it, so a
+/// 2000-object command line costs one allocation instead of an OsString per
+/// argument plus per-argument UTF-8 validation (std::env::args) — which
+/// showed up as several percent of a large link's instructions. Falls back
+/// to std::env::args (leaked for 'static) if /proc is unavailable.
+fn cmdline_args() -> impl Iterator<Item = &'static str> {
+    let raw: Option<&'static [u8]> = std::fs::read("/proc/self/cmdline")
+        .ok()
+        .filter(|d| !d.is_empty())
+        .map(|d| &*Vec::leak(d));
+    let iter: Box<dyn Iterator<Item = &'static str>> = match raw {
+        Some(data) => {
+            // argv entries are NUL-terminated; a trailing empty piece after
+            // the final NUL is not an argument.
+            let mut parts = data.split(|&b| b == 0);
+            let _argv0 = parts.next();
+            Box::new(parts.filter(|s| !s.is_empty()).map(|s| {
+                std::str::from_utf8(s).unwrap_or_else(|_| {
+                    eprintln!("bald: non-UTF-8 argument");
+                    std::process::exit(1);
+                })
+            }))
+        }
+        None => Box::new(
+            std::env::args()
+                .skip(1)
+                .map(|s| &*String::leak(s)),
+        ),
+    };
+    iter
 }
 
 struct Timer {

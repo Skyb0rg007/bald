@@ -56,11 +56,14 @@ many-object regime amortizes. gold already led that row; the design target
 Callgrind (exact instruction counts, immune to this container's wall-clock
 noise) showed **37% of the link's user-space instructions inside glibc
 malloc/free** and another 14% in memcpy — almost all of it per-file
-bookkeeping, not real linking work. A sequence of arena/layout changes cut
-total instructions **19.40M → 11.22M (−42%)** on the 2000-object workload,
-which the wall clock confirms where it can: 4-thread median 12.6 → 11.2 ms
-(min now under 10 ms), single-thread task-clock −10%, and the musl archive
+bookkeeping, not real linking work. Two rounds of arena/layout changes cut
+total instructions **19.40M → 8.70M (−55%)** on the 2000-object workload,
+which the wall clock confirms where it can: 4-thread median 12.6 → ~10.8 ms
+(min ~9.5 ms), single-thread task-clock −10–15%, and the musl archive
 link −6–9% (recovering the earlier probe-read regression entirely).
+By the end, glibc malloc/free is no longer in the top-10 functions at all,
+and the remaining memcpy instruction count is dominated by genuinely moved
+output bytes (callgrind counts `rep movsb` per byte, so memcpy Ir ≈ bytes).
 
 What changed:
 
@@ -83,9 +86,27 @@ What changed:
   binning fold already yields ascending offsets within each output
   section, with a per-bucket sort fallback for the priority-reordered
   init/fini arrays.
-- The output symbol/string tables are pre-sized (no growth re-copies), and
-  classification chunks live in a fixed inline array instead of a Vec per
-  file.
+- `.symtab`/`.strtab` are assembled directly into the output mapping
+  (sizes are computed from the collected symbols first), so the half-MB
+  intermediate buffers and their copy-out are gone; fresh mmap pages are
+  zero, so the null symbol and NUL terminators come free.
+- Classification chunks live in a fixed inline array instead of a Vec per
+  file; `FileBin` and other fat per-file values are arena-boxed so
+  parallel collects merge pointers, not half-KB structs.
+- SHF_MERGE sections keep their fragment tables and scan buffers in the
+  arena, and only the *owning* occurrence of each deduplicated fragment
+  writes output bytes — previously every duplicate `.comment` fragment
+  re-copied identical bytes (thousands of redundant copies per link).
+- The command line is read once from /proc/self/cmdline into leaked
+  memory; arguments borrow from it. std::env::args cost an OsString
+  allocation plus UTF-8 validation per argument — with 2000 object paths,
+  several percent of the whole link. Input paths are now `&'static Path`
+  borrows.
+- The eh-frame collector is skipped entirely when binning saw no
+  `.eh_frame` input (it walked every section of every file to discover
+  there was nothing to do).
+- Sub-256-byte copies (output sections average well under 100 bytes here)
+  go through an inline word loop instead of a memcpy PLT call.
 
 Measured dead ends, so nobody re-treads them:
 

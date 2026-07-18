@@ -28,6 +28,9 @@ pub struct Bin {
     pub gnu_property_sec: Option<u32>,
     pub build_id_sec: Option<u32>,
     pub stack_exec: bool,
+    /// Any input section bound for the rebuilt .eh_frame? Lets the dynamic-
+    /// shape pass skip the whole-link placement scan when there is none.
+    pub has_eh_frame: bool,
 }
 
 /// Is this a section whose contents we deduplicate at fragment granularity?
@@ -222,6 +225,12 @@ struct FileBin {
     classes: &'static [SecClass],
     chunks: Chunks,
     stack_exec: bool,
+    /// Section indices classified Merge / Property / RiscvAttrs, so the
+    /// serial fold visits them directly instead of re-scanning every class
+    /// of every file (a full pass over all sections in the link).
+    merge_secs: Vec<u32>,
+    special_secs: Vec<u32>,
+    has_eh_frame: bool,
 }
 
 /// Classify one file's sections and pack its placed sections into per-output-
@@ -236,6 +245,9 @@ fn classify_file(
     let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
     let mut chunks = Chunks::new();
     let mut stack_exec = false;
+    let mut merge_secs = Vec::new();
+    let mut special_secs = Vec::new();
+    let mut has_eh_frame = false;
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         let in_name = match obj.section_name(shdr) {
             n if n.starts_with(b".zdebug_") && obj.decompressed.contains_key(&(shndx as u32)) => {
@@ -255,20 +267,24 @@ fn classify_file(
             && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
         {
             classes[shndx] = SecClass::Merge;
+            merge_secs.push(shndx as u32);
             continue;
         }
         if in_name == b".note.gnu.property" {
             classes[shndx] = SecClass::Property;
+            special_secs.push(shndx as u32);
             continue;
         }
         if in_name == b".riscv.attributes" {
             classes[shndx] = SecClass::RiscvAttrs;
+            special_secs.push(shndx as u32);
             continue;
         }
         if in_name == b".eh_frame"
             || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
         {
             classes[shndx] = SecClass::EhFrame;
+            has_eh_frame = true;
             continue;
         }
         let name = output_name(in_name);
@@ -303,7 +319,14 @@ fn classify_file(
     // Arena-boxed: FileBin carries an inline chunk array, and letting the
     // fallible parallel collect shuffle ~half-KB values through its merge
     // buffers measured as megabytes of memcpy.
-    Ok(bald_input::arena_box(FileBin { classes, chunks, stack_exec }))
+    Ok(bald_input::arena_box(FileBin {
+        classes,
+        chunks,
+        stack_exec,
+        merge_secs,
+        special_secs,
+        has_eh_frame,
+    }))
 }
 
 pub fn bin_sections(
@@ -351,6 +374,7 @@ pub fn bin_sections(
         stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
         // Serial fold: chunk bases, in file order.
+        let mut has_eh_frame = false;
         let mut chunk_places: Vec<&'static [(u32, u64)]> = Vec::with_capacity(files.len());
         // At most one .riscv.attributes section is kept in the whole link
         // (first in file order): (file, shndx) -> (outsec, offset).
@@ -371,10 +395,14 @@ pub fn bin_sections(
                 osec.size += c.size;
             }
             chunk_places.push(places);
+            has_eh_frame |= fb.has_eh_frame;
             // Side-band inputs, still gathered in deterministic file order.
-            for (shndx, class) in fb.classes.iter().enumerate() {
-                match class {
-                    SecClass::Merge => merge_inputs.push((fi as u32, shndx as u32)),
+            for &shndx in &fb.merge_secs {
+                merge_inputs.push((fi as u32, shndx));
+            }
+            for &shndx in &fb.special_secs {
+                let shndx = shndx as usize;
+                match fb.classes[shndx] {
                     SecClass::Property => property_inputs.push((fi as u32, shndx as u32)),
                     SecClass::RiscvAttrs if riscv_attr_place.is_none() => {
                         // First .riscv.attributes is kept whole; later ones
@@ -438,6 +466,7 @@ pub fn bin_sections(
             merge_inputs,
             property_inputs,
             stack_exec,
+            has_eh_frame,
         );
     }
 
@@ -450,6 +479,7 @@ pub fn bin_sections(
         })
     });
     placements = Vec::with_capacity(files.len());
+    let mut has_eh_frame = false;
     // .riscv.attributes is a structured blob, not raw bytes: concatenating
     // several would be invalid. Keep the first and drop the rest (objects in
     // one link share an ISA); a full attribute merge is future work.
@@ -531,6 +561,7 @@ pub fn bin_sections(
                     || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.')))
             {
                 file_placements[shndx] = Placement { out_sec: EH_FRAME_SEC, offset: 0 };
+                has_eh_frame = true;
                 continue;
             }
             let name = output_name(in_name);
@@ -570,6 +601,7 @@ pub fn bin_sections(
         merge_inputs,
         property_inputs,
         stack_exec,
+        has_eh_frame,
     )
 }
 
@@ -586,6 +618,7 @@ fn finish_bin(
     merge_inputs: Vec<(u32, u32)>,
     property_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
+    has_eh_frame: bool,
 ) -> Result<Bin> {
     let relocatable = opts.relocatable;
     let build_id = opts.build_id.clone();
@@ -638,9 +671,9 @@ fn finish_bin(
         // independent, so it fans out across cores. The order-dependent dedup
         // that assigns output offsets stays serial below; carrying the hash out
         // of phase 1 keeps that serial phase from re-hashing.
-        let scanned: Vec<Vec<(u32, u32, u64)>> = merge_inputs
+        let scanned: Vec<&'static [(u32, u32, u64)]> = merge_inputs
             .par_iter()
-            .map(|&(file_idx, shndx)| -> Result<Vec<(u32, u32, u64)>> {
+            .map(|&(file_idx, shndx)| -> Result<&'static [(u32, u32, u64)]> {
                 let obj = &files[file_idx as usize];
                 let shdr = &obj.sections[shndx as usize];
                 let data = obj.section_bytes(shndx as usize)?;
@@ -649,25 +682,30 @@ fn finish_bin(
                     h.write(b);
                     h.finish()
                 };
-                let mut v = Vec::new();
+                // Arena-backed, counted up front (a SIMD NUL count for
+                // strings, arithmetic otherwise): no Vec per merge section.
                 if shdr.sh_flags & SHF_STRINGS != 0 {
-                    // is_mergeable validated the trailing NUL; one SIMD pass
-                    // finds every terminator (a byte-at-a-time or hand-rolled
+                    // is_mergeable validated the trailing NUL; SIMD passes
+                    // find every terminator (a byte-at-a-time or hand-rolled
                     // SWAR scan both measured slower).
+                    let count = memchr::memchr_iter(0, data).count();
+                    let v = bald_input::arena_slice(count, (0u32, 0u32, 0u64));
                     let mut start = 0usize;
-                    for nul in memchr::memchr_iter(0, data) {
-                        v.push((start as u32, (nul + 1 - start) as u32, hash(&data[start..=nul])));
+                    for (i, nul) in memchr::memchr_iter(0, data).enumerate() {
+                        v[i] = (start as u32, (nul + 1 - start) as u32, hash(&data[start..=nul]));
                         start = nul + 1;
                     }
+                    Ok(&*v)
                 } else {
                     let entsize = (shdr.sh_entsize as usize).max(1);
-                    let mut pos = 0usize;
-                    while pos + entsize <= data.len() {
-                        v.push((pos as u32, entsize as u32, hash(&data[pos..pos + entsize])));
-                        pos += entsize;
+                    let count = data.len() / entsize;
+                    let v = bald_input::arena_slice(count, (0u32, 0u32, 0u64));
+                    for (i, slot) in v.iter_mut().enumerate() {
+                        let pos = i * entsize;
+                        *slot = (pos as u32, entsize as u32, hash(&data[pos..pos + entsize]));
                     }
+                    Ok(&*v)
                 }
-                Ok(v)
             })
             .collect::<Result<_>>()?;
 
@@ -690,19 +728,22 @@ fn finish_bin(
             let table = dedup.entry(idx).or_default();
             let osec = &mut outsecs[idx as usize];
 
-            let mut frags = Vec::with_capacity(scanned[si].len());
-            for &(in_off, len, h) in &scanned[si] {
+            let frags = bald_input::arena_slice(
+                scanned[si].len(),
+                MergeFrag { in_off: 0, out_off: 0, len: 0, owned: false },
+            );
+            for (fi_frag, &(in_off, len, h)) in scanned[si].iter().enumerate() {
                 let frag = &data[in_off as usize..in_off as usize + len as usize];
-                let out = match table.entry(h, |e| e.1 == frag, |e| e.0) {
-                    hashbrown::hash_table::Entry::Occupied(o) => o.get().2,
+                let (out, owned) = match table.entry(h, |e| e.1 == frag, |e| e.0) {
+                    hashbrown::hash_table::Entry::Occupied(o) => (o.get().2, false),
                     hashbrown::hash_table::Entry::Vacant(vac) => {
                         let o = align_up(osec.size, align) as u32;
                         osec.size = o as u64 + len as u64;
                         vac.insert((h, frag, o));
-                        o
+                        (o, true)
                     }
                 };
-                frags.push((in_off, out, len));
+                frags[fi_frag] = MergeFrag { in_off, out_off: out, len, owned };
             }
             merge.insert((file_idx, shndx), FragMap { outsec: idx, frags });
         }
@@ -799,6 +840,7 @@ fn finish_bin(
         gnu_property_sec,
         build_id_sec,
         stack_exec,
+        has_eh_frame,
     })
 }
 

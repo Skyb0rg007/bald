@@ -261,6 +261,7 @@ fn assign_addresses(
         placements,
         merge,
         common_offsets,
+        has_eh_frame: _,
         gnu_properties,
         gnu_property_sec,
         build_id_sec,

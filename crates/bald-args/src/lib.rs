@@ -6,12 +6,15 @@
 //! feature set grows.
 
 use anyhow::{bail, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A positional input: an object/archive path, or a -l library reference.
 /// Order is preserved — it determines symbol resolution precedence.
 pub enum InputKind {
-    File(PathBuf),
+    /// A directly named input file. Borrowed from the leaked command line —
+    /// on a many-object link these are thousands of paths, and owning them
+    /// meant an allocation each.
+    File(&'static Path),
     Lib(String),
 }
 
@@ -179,7 +182,7 @@ pub struct Args {
     pub plugin_opts: Vec<String>,
 }
 
-pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
+pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut inputs = Vec::new();
     let mut lib_dirs = Vec::new();
     let mut output = PathBuf::from("a.out");
@@ -231,23 +234,23 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
         // instructions.
         if !arg.starts_with('-') {
             inputs.push(Input {
-                kind: InputKind::File(PathBuf::from(arg)),
+                kind: InputKind::File(Path::new(arg)),
                 as_needed,
                 whole_archive,
                 link_static,
             });
             continue;
         }
-        let mut next = |flag: &str| -> Result<String> {
+        let mut next = |flag: &str| -> Result<&'static str> {
             argv.next()
                 .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
         };
-        match arg.as_str() {
+        match arg {
             "-o" | "--output" => output = PathBuf::from(next("-o")?),
-            "-e" | "--entry" => entry = next("-e")?,
+            "-e" | "--entry" => entry = next("-e")?.to_string(),
             "-L" | "--library-path" => lib_dirs.push(PathBuf::from(next("-L")?)),
             "-l" | "--library" => inputs.push(Input {
-                kind: InputKind::Lib(next("-l")?),
+                kind: InputKind::Lib(next("-l")?.to_string()),
                 as_needed,
                 whole_archive,
                 link_static,
@@ -281,7 +284,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             // is its recorded id (the DT_SONAME analogue).
             "-dylib" | "--dylib" => shared = true,
             "-install_name" | "--install_name" | "-dylib_install_name" => {
-                soname = Some(next(&arg)?)
+                soname = Some(next(arg)?.to_string())
             }
             "-arch" => {
                 // Accept and ignore the target arch selector (we infer from the
@@ -294,12 +297,12 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 next(&arg)?;
                 next(&arg)?;
             }
-            "-soname" | "-h" | "--soname" => soname = Some(next(&arg)?),
+            "-soname" | "-h" | "--soname" => soname = Some(next(arg)?.to_string()),
             "-E" | "--export-dynamic" | "-export-dynamic" => export_dynamic = true,
             "--no-export-dynamic" => export_dynamic = false,
-            "-rpath" | "--rpath" | "-R" => rpath.push(next(&arg)?),
+            "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),
             "--version-script" => version_script = Some(load_version_script(&next(&arg)?)?),
-            "--wrap" => wrap.push(next(&arg)?),
+            "--wrap" => wrap.push(next(arg)?.to_string()),
             // -rpath-link only affects link-time DSO resolution (not recorded in
             // the output); our -L search already covers that, so consume + ignore.
             "-rpath-link" | "--rpath-link" => {
@@ -343,13 +346,13 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 &mut allow_multiple_def,
                 &mut max_page_size,
             )?,
-            "-u" | "--undefined" | "--require-defined" => undefined.push(next(&arg)?),
+            "-u" | "--undefined" | "--require-defined" => undefined.push(next(arg)?.to_string()),
             "--exclude-libs" => {
                 let v = next(&arg)?;
                 exclude_libs.extend(v.split([',', ':']).map(str::to_string));
             }
-            "-init" | "--init" => init = Some(next(&arg)?),
-            "-fini" | "--fini" => fini = Some(next(&arg)?),
+            "-init" | "--init" => init = Some(next(arg)?.to_string()),
+            "-fini" | "--fini" => fini = Some(next(arg)?.to_string()),
             "-Map" | "--Map" => map_file = Some(PathBuf::from(next(&arg)?)),
             "-M" | "--print-map" => print_map = true,
             "-r" | "--relocatable" | "-i" => relocatable = true,
@@ -358,13 +361,13 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 (n, DefsymRhs::Abs(v)) => defsyms.push((n, v)),
                 (n, DefsymRhs::Alias(a)) => defsym_aliases.push((n, a)),
             },
-            "-plugin" => plugin = Some(next("-plugin")?),
+            "-plugin" => plugin = Some(next("-plugin")?.to_string()),
             // Compiler drivers (collect2) pass these; --sysroot is a no-op
             // for our search model.
             "--sysroot" => {
                 next(&arg)?;
             }
-            "-dynamic-linker" | "--dynamic-linker" => dynamic_linker = next(&arg)?,
+            "-dynamic-linker" | "--dynamic-linker" => dynamic_linker = next(arg)?.to_string(),
             "--as-needed" => as_needed = true,
             "--no-as-needed" => as_needed = false,
             "--whole-archive" => whole_archive = true,
@@ -442,7 +445,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
                 })?)
             }
             // --subsystem <name>[:ver] selects the Windows PE subsystem.
-            "--subsystem" => subsystem = Some(next("--subsystem")?),
+            "--subsystem" => subsystem = Some(next("--subsystem")?.to_string()),
             s if s.starts_with("--subsystem=") => {
                 subsystem = Some(s["--subsystem=".len()..].to_string())
             }
@@ -457,7 +460,7 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
             }),
             s if s.starts_with('-') => bail!("unknown flag: {s}"),
             _ => inputs.push(Input {
-                kind: InputKind::File(PathBuf::from(arg)),
+                kind: InputKind::File(Path::new(arg)),
                 as_needed,
                 whole_archive,
                 link_static,

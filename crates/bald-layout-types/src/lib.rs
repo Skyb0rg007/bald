@@ -515,9 +515,22 @@ pub const BUILD_ID_LEN: usize = 20;
 /// Where each fragment of one input SHF_MERGE section landed:
 /// (input offset, output offset within outsec, length), sorted by input
 /// offset.
+/// One fragment of a mergeable input section: where it came from, where the
+/// deduplicated copy lives, and whether this input is the one that first
+/// defined it (the owner writes the output bytes; duplicates write nothing).
+#[derive(Clone, Copy)]
+pub struct MergeFrag {
+    pub in_off: u32,
+    pub out_off: u32,
+    pub len: u32,
+    pub owned: bool,
+}
+
 pub struct FragMap {
     pub outsec: u32,
-    pub frags: Vec<(u32, u32, u32)>,
+    /// Fragments in input order, arena-backed (one table per mergeable
+    /// input section, alive for the rest of the link).
+    pub frags: &'static [MergeFrag],
 }
 
 impl FragMap {
@@ -534,12 +547,12 @@ impl FragMap {
     /// hot path.
     #[inline]
     pub fn map_offset(&self, in_off: u64) -> Result<u64> {
-        let i = self.frags.partition_point(|&(start, _, _)| (start as u64) <= in_off);
+        let i = self.frags.partition_point(|f| (f.in_off as u64) <= in_off);
         if i > 0 {
-            let (start, out, len) = self.frags[i - 1];
-            let delta = in_off - start as u64;
-            if delta < len as u64 {
-                return Ok(out as u64 + delta);
+            let f = self.frags[i - 1];
+            let delta = in_off - f.in_off as u64;
+            if delta < f.len as u64 {
+                return Ok(f.out_off as u64 + delta);
             }
         }
         bail!("reference to offset {in_off} does not fall inside any merge fragment");
