@@ -649,15 +649,17 @@ mod tests {
     use super::*;
 
     // Parse from string slices, as if the program name were already skipped.
+    // `parse` takes `&'static str` args (production leaks argv), so tests
+    // leak their inputs too.
     fn p(args: &[&str]) -> Result<Args> {
-        parse(args.iter().map(|s| s.to_string()))
+        parse(args.iter().map(|s| &*String::leak(s.to_string())))
     }
 
     fn paths(a: &Args) -> Vec<String> {
         a.inputs
             .iter()
             .map(|i| match &i.kind {
-                InputKind::File(p) => format!("F:{}", p.display()),
+                InputKind::File(p) => format!("F:{p}"),
                 InputKind::Lib(l) => format!("L:{l}"),
             })
             .collect()

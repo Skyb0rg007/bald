@@ -27,10 +27,17 @@ use bald_elf::*;
 /// collapsing the allocation count to a handful per thread. Parsing runs under
 /// rayon, so the arena is thread-local; blocks are never freed (a linker leaks
 /// intentionally — see the module docs).
+/// Interior mutability via two `Cell` bump pointers rather than a
+/// `RefCell<&mut [u8]>`: the arena is on the per-file hot path (~10 allocs
+/// per input file), and the borrow-flag bookkeeping plus the take/split_at
+/// slice reconstruction measured ~50 instructions per call — for a pointer
+/// bump. `Cell<*mut u8>` gets the fast path down to load/compare/store.
 struct AlignArena {
-    /// The unused tail of the current block. Shrinks as ranges are handed out;
-    /// backed by leaked memory, so every subslice is legitimately `'static`.
-    free: &'static mut [u8],
+    /// Next free byte of the current block. Always 8-aligned; dangling (not
+    /// null — zero-length allocs return it as a slice pointer) at startup.
+    cur: std::cell::Cell<*mut u8>,
+    /// One past the end of the current block.
+    end: std::cell::Cell<*mut u8>,
 }
 
 impl AlignArena {
@@ -43,21 +50,45 @@ impl AlignArena {
     const BLOCK: usize = 2 * 1024 * 1024;
 
     const fn new() -> Self {
-        AlignArena { free: &mut [] }
+        let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
+        AlignArena {
+            cur: std::cell::Cell::new(dangling),
+            end: std::cell::Cell::new(dangling),
+        }
     }
 
     /// Reserve `len` bytes, 8-byte aligned and zero-filled. The returned slice
     /// is exactly `len` bytes; any padding up to the 8-byte bump boundary stays
     /// within the block and zeroed.
-    fn alloc(&mut self, len: usize) -> &'static mut [u8] {
+    #[inline]
+    fn alloc(&self, len: usize) -> &'static mut [u8] {
         let need = len.div_ceil(8) * 8;
-        if need > self.free.len() {
-            self.free = Self::map_block(need.max(Self::BLOCK));
+        let cur = self.cur.get();
+        // The free tail; zero at startup (cur == end == dangling).
+        if need > self.end.get() as usize - cur as usize {
+            return self.alloc_slow(len);
         }
-        let block = std::mem::take(&mut self.free);
-        let (head, tail) = block.split_at_mut(need);
-        self.free = tail;
-        &mut head[..len]
+        // SAFETY: `cur..cur+need` lies inside the current leaked, zeroed
+        // block and is never handed out again (the bump below).
+        unsafe {
+            self.cur.set(cur.add(need));
+            std::slice::from_raw_parts_mut(cur, len)
+        }
+    }
+
+    /// Start a fresh block and serve `len` from it. Any tail left in the old
+    /// block is abandoned (at most a probe's worth — see `mmap_input`).
+    #[cold]
+    fn alloc_slow(&self, len: usize) -> &'static mut [u8] {
+        let need = len.div_ceil(8) * 8;
+        let block = Self::map_block(need.max(Self::BLOCK));
+        let start = block.as_mut_ptr();
+        // SAFETY: fresh block of at least `need` bytes.
+        unsafe {
+            self.end.set(start.add(block.len()));
+            self.cur.set(start.add(need));
+            std::slice::from_raw_parts_mut(start, len)
+        }
     }
 
     /// Shrink the most recent `alloc` to `used` bytes, merging the tail back
@@ -66,18 +97,16 @@ impl AlignArena {
     /// disappears. `buf` must be the latest allocation with no `alloc` in
     /// between (checked); the returned range was never written, so the
     /// arena's zero-fill guarantee holds.
-    fn shrink_last(&mut self, buf: &'static mut [u8], used: usize) -> &'static mut [u8] {
+    fn shrink_last(&self, buf: &'static mut [u8], used: usize) -> &'static mut [u8] {
         let need_old = buf.len().div_ceil(8) * 8;
         let need_new = used.div_ceil(8) * 8;
         unsafe {
             let end = buf.as_mut_ptr().add(need_old);
             assert!(
-                std::ptr::eq(end, self.free.as_ptr()),
+                std::ptr::eq(end, self.cur.get()),
                 "shrink_last: not the latest allocation"
             );
-            let start = buf.as_mut_ptr().add(need_new);
-            self.free =
-                std::slice::from_raw_parts_mut(start, (need_old - need_new) + self.free.len());
+            self.cur.set(buf.as_mut_ptr().add(need_new));
         }
         &mut buf[..used]
     }
@@ -139,8 +168,7 @@ impl AlignArena {
 }
 
 thread_local! {
-    static ALIGN_ARENA: std::cell::RefCell<AlignArena> =
-        const { std::cell::RefCell::new(AlignArena::new()) };
+    static ALIGN_ARENA: AlignArena = const { AlignArena::new() };
 }
 
 /// Copy bytes into a leaked 8-byte-aligned buffer. Used for archive members,
@@ -148,7 +176,7 @@ thread_local! {
 /// need natural alignment. Members that happen to be aligned skip this.
 pub fn aligned_static_copy(data: &[u8]) -> &'static [u8] {
     ALIGN_ARENA.with(|a| {
-        let buf = a.borrow_mut().alloc(data.len());
+        let buf = a.alloc(data.len());
         buf.copy_from_slice(data);
         &*buf
     })
@@ -163,7 +191,7 @@ pub fn arena_box<T>(val: T) -> &'static mut T {
         assert!(align_of::<T>() <= 8, "arena_box: alignment above 8 unsupported");
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.borrow_mut().alloc(size_of::<T>());
+        let bytes = a.alloc(size_of::<T>());
         // SAFETY: fresh, exclusive, suitably aligned arena memory; the value
         // is moved in before the reference is formed.
         unsafe {
@@ -184,7 +212,7 @@ pub fn arena_slice<T: Copy>(len: usize, fill: T) -> &'static mut [T] {
         assert!(align_of::<T>() <= 8, "arena_slice: alignment above 8 unsupported");
     }
     ALIGN_ARENA.with(|a| {
-        let bytes = a.borrow_mut().alloc(len * size_of::<T>());
+        let bytes = a.alloc(len * size_of::<T>());
         // SAFETY: the arena hands out fresh, 8-byte-aligned (≥ align_of::<T>,
         // checked above), never-reused memory of exactly the right size;
         // every element is initialized before the slice is formed.
@@ -223,16 +251,16 @@ pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     // abandoned, which at most strands a probe's worth of one block) or
     // give the reservation back whole and fall through to mmap (large).
     let staged = ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
-        let buf = a.borrow_mut().alloc(PROBE + 1);
+        let buf = a.alloc(PROBE + 1);
         let n = read_full(&file, buf)?;
         if n <= PROBE {
-            return Ok(Some(a.borrow_mut().shrink_last(buf, n)));
+            return Ok(Some(a.shrink_last(buf, n)));
         }
         let len = file.metadata()?.len();
         if len <= READ_THRESHOLD {
             // Mid-size: land the probe bytes in an exact-size reservation
             // and pread the rest.
-            let out = a.borrow_mut().alloc(len as usize);
+            let out = a.alloc(len as usize);
             out[..n].copy_from_slice(&buf[..n]);
             let got = read_at_full(&file, &mut out[n..], n as u64)?;
             if n + got != len as usize {
@@ -243,7 +271,7 @@ pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
             }
             return Ok(Some(&*out));
         }
-        a.borrow_mut().shrink_last(buf, 0);
+        a.shrink_last(buf, 0);
         Ok(None)
     });
     match staged {
@@ -620,6 +648,7 @@ impl ObjectFile {
 
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed
     /// sections yield their decompressed content).
+    #[inline]
     pub fn section_bytes(&self, idx: usize) -> Result<&'static [u8]> {
         // Most objects have no SHF_COMPRESSED sections; skip the map lookup.
         if let Some(m) = self.decompressed
@@ -627,7 +656,21 @@ impl ObjectFile {
         {
             return Ok(bytes);
         }
-        section_data(self.data, self.sections, idx, &self.name)
+        let Some(shdr) = self.sections.get(idx) else {
+            bail!("{}: section index {idx} out of range", self.name);
+        };
+        if matches!(shdr.sh_type, SHT_NOBITS | SHT_NULL) {
+            return Ok(&[]);
+        }
+        // No offset/size validation here: the fused walk in `parse_impl`
+        // already proved every non-NULL, non-NOBITS section's
+        // `sh_offset + sh_size` range lies within the file (it bails
+        // otherwise), so this slice cannot fail. This method runs ~10x per
+        // section over a link (binning, merging, gc, eh-frame, copy,
+        // relocation); re-checking on every call measured ~1.2M instructions
+        // per 2000-object link — pure re-validation of a parse-time fact.
+        let start = shdr.sh_offset as usize;
+        Ok(&self.data[start..start + shdr.sh_size as usize])
     }
 
     /// Output-relevant (size, alignment) of section `idx`: the decompressed

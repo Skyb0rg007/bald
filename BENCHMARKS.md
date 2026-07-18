@@ -180,6 +180,37 @@ link, and three fixes took ~1.9M instructions (~6%) off it:
   ~45 bytes; two SIMD passes (count + split) cost more in setup than the
   data. Sections under 128 bytes use plain loops (−~700k).
 
+## Update — 2026-07-18 (seventh round): stop paying for proofs already made
+
+Two ceremony clusters, identified while profiling round 6, retired.
+Full-process count on the 2000-object link: **33.10M → 31.56M
+(−1.54M, −4.7%)**, byte-identical output on both the synthetic and the
+musl workloads.
+
+- **`section_bytes` re-validated a parse-time fact on every call.** The
+  fused parse walk already bails unless every non-NULL, non-NOBITS
+  section's `sh_offset + sh_size` lies within the file — but each
+  `section_bytes` call (~10 per section over a link: binning, merging,
+  gc, eh-frame, copy, relocation) re-ran the checked-add + bounds +
+  `with_context` machinery, ~58 instructions per call, ~1.2M per link.
+  It now indexes the section table and slices, with a comment naming the
+  parse invariant it leans on. Still fully safe code — a violated
+  invariant panics instead of corrupting. (−~1.05M with `section_data`
+  now confined to parse-time callers.)
+- **`AlignArena` spent ~50 instructions per pointer bump.** The
+  `RefCell<&'static mut [u8]>` design paid borrow-flag bookkeeping plus
+  `mem::take`/`split_at_mut` slice reconstruction on each of ~23k allocs
+  (~832k self + ~320k inlined helpers). Rebuilt on two `Cell<*mut u8>`
+  bump pointers: the `#[inline]` fast path is load/compare/bump, the
+  block-refill path is `#[cold]` and outlined. The whole cluster now
+  measures 264 instructions per link — the allocs inline into their
+  callers and disappear into the surrounding code (−~1.1M net).
+
+Wall clock moved within noise (min 10.49 → 10.14 ms, medians equal) —
+as expected: 1.5M instructions split across 4 worker threads is ~0.1 ms.
+The instruction deltas are deterministic and will matter more on the
+single-core end of the curve.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral
