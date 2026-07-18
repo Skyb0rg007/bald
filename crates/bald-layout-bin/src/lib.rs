@@ -250,7 +250,8 @@ fn classify_file(
     let mut has_eh_frame = false;
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         let in_name = match obj.section_name(shdr) {
-            n if n.starts_with(b".zdebug_") && obj.decompressed.contains_key(&(shndx as u32)) => {
+            n if n.starts_with(b".zdebug_")
+                && obj.decompressed.is_some_and(|m| m.contains_key(&(shndx as u32))) => {
                 let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
                 Box::leak(renamed.into_boxed_slice()) as &'static [u8]
             }
@@ -512,7 +513,7 @@ pub fn bin_sections(
         // into their own (unmerged) output sections.
         let mut group_member = vec![false; obj.sections.len()];
         if relocatable {
-            for &gsec in &obj.group_sections {
+            for &gsec in obj.group_sections {
                 let content = obj.group_content(gsec as usize)?;
                 if content.first().is_none_or(|&f| f & GRP_COMDAT == 0) {
                     continue;
@@ -535,7 +536,7 @@ pub fn bin_sections(
             // since the contents are no longer in the ZLIB-header format.
             let in_name = match obj.section_name(shdr) {
                 n if n.starts_with(b".zdebug_")
-                    && obj.decompressed.contains_key(&(shndx as u32)) =>
+                    && obj.decompressed.is_some_and(|m| m.contains_key(&(shndx as u32))) =>
                 {
                     let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
                     Box::leak(renamed.into_boxed_slice()) as &'static [u8]

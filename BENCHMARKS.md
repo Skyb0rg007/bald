@@ -125,6 +125,28 @@ Instruction count continued **8.70M → 7.98M (−59% cumulative from 19.40M)**;
   files the map was hashing the same dozen names per file (~6% of the
   link across FxHash + hashbrown probe + memcmp eq).
 
+## Update — 2026-07-18 (fourth round): the flat part of the curve
+
+**7.98M → 7.73M instructions (−60% cumulative)**; 4-thread min ~9.0 ms,
+p10 ~9.4 ms. Diminishing returns are real now — what's left is dominated
+by output byte movement, ELF parsing, and symbol hashing.
+
+- The argv splitter itself had become measurable: `str::split('\0')` runs
+  a memchr per argument (~2%). Split as bytes and convert pieces with
+  `from_utf8_unchecked` — the whole buffer was validated up front, and
+  splitting valid UTF-8 at ASCII NULs preserves validity.
+- `RawInput` was a ~64-byte enum (the archive-member variant's inline
+  fields) copied through every per-path collect and the flatten; the fat
+  variants now hold an arena-boxed payload, so the enum is two words.
+- `ObjectFile` slimmed: the decompressed-sections map is an arena-boxed
+  `Option` (it is almost always absent; inline it made every move 48
+  bytes fatter) and COMDAT group indices are an arena slice.
+
+Identified but not done: `materialize` still moves each parsed
+`ObjectFile` (~150 B) from its arena slot into the dense `Vec<ObjectFile>`
+— eliminating it means `files: Vec<&'static mut ObjectFile>` through
+~30 signatures for ~3-4%. Mechanical but wide; a reasonable next step.
+
 **Copy coalescing: evaluated, not implemented.** Merging adjacent copy
 jobs that are contiguous in both input and output only pays when one file
 contributes many same-name sections to one output section

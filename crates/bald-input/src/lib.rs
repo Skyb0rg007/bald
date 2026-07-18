@@ -363,11 +363,14 @@ pub struct ObjectFile {
     /// re-cast on every access. Arena-backed: one table per file, never freed.
     relas: &'static [&'static [Rela]],
     /// Indices of SHT_GROUP sections (COMDAT candidates).
-    pub group_sections: Vec<u32>,
+    pub group_sections: &'static [u32],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
-    pub decompressed: rustc_hash::FxHashMap<u32, (&'static [u8], u64)>,
+    /// Arena-boxed and optional: almost no object has compressed sections,
+    /// and an inline FxHashMap made every ObjectFile move 48 bytes fatter
+    /// while the hot `section_bytes` path tested `is_empty` on it.
+    pub decompressed: Option<&'static rustc_hash::FxHashMap<u32, (&'static [u8], u64)>>,
 }
 
 impl ObjectFile {
@@ -524,6 +527,13 @@ impl ObjectFile {
                 })?;
             decompressed.insert(i as u32, (bytes, align));
         }
+        let decompressed =
+            (!decompressed.is_empty()).then(|| &*arena_box(decompressed));
+        let group_sections: &'static [u32] = if group_sections.is_empty() {
+            &[]
+        } else {
+            &*arena_box(group_sections).as_slice()
+        };
 
         Ok(ObjectFile {
             name,
@@ -555,8 +565,8 @@ impl ObjectFile {
     /// sections yield their decompressed content).
     pub fn section_bytes(&self, idx: usize) -> Result<&'static [u8]> {
         // Most objects have no SHF_COMPRESSED sections; skip the map lookup.
-        if !self.decompressed.is_empty()
-            && let Some(&(bytes, _)) = self.decompressed.get(&(idx as u32))
+        if let Some(m) = self.decompressed
+            && let Some(&(bytes, _)) = m.get(&(idx as u32))
         {
             return Ok(bytes);
         }
@@ -566,8 +576,8 @@ impl ObjectFile {
     /// Output-relevant (size, alignment) of section `idx`: the decompressed
     /// geometry for SHF_COMPRESSED sections, the header's otherwise.
     pub fn section_geometry(&self, idx: usize) -> (u64, u64) {
-        if !self.decompressed.is_empty()
-            && let Some(&(bytes, align)) = self.decompressed.get(&(idx as u32))
+        if let Some(m) = self.decompressed
+            && let Some(&(bytes, align)) = m.get(&(idx as u32))
         {
             return (bytes.len() as u64, align.max(1));
         }
@@ -843,12 +853,28 @@ pub enum RawInput {
     Object(&'static mut ObjectFile),
     /// Possible LTO input: raw bitcode, or an ELF object carrying
     /// `.gnu.lto_*` sections. Left unparsed for the plugin claim pass.
-    /// `lazy` marks an archive member outside --whole-archive, which — if no
-    /// plugin claims it — joins the extraction fixpoint like any member.
-    Lto { name: &'static str, data: &'static [u8], lazy: bool },
+    Lto(&'static LtoUnit),
     /// An archive member with its extraction-fixpoint symbol summary.
-    Member { name: &'static str, data: &'static [u8], syms: Vec<LazySym> },
+    Member(&'static MemberUnit),
     Dso(bald_dynamic::SharedObject),
+}
+
+/// Payload of `RawInput::Lto`, arena-boxed so the enum stays two words —
+/// these units travel through per-path collects and a flatten, and a fat
+/// variant makes every move copy the largest variant's size.
+pub struct LtoUnit {
+    pub name: &'static str,
+    pub data: &'static [u8],
+    /// An archive member outside --whole-archive, which — if no plugin
+    /// claims it — joins the extraction fixpoint like any member.
+    pub lazy: bool,
+}
+
+/// Payload of `RawInput::Member`, arena-boxed for the same reason.
+pub struct MemberUnit {
+    pub name: &'static str,
+    pub data: &'static [u8],
+    pub syms: Vec<LazySym>,
 }
 
 impl RawInput {
@@ -856,9 +882,8 @@ impl RawInput {
     pub fn object_bytes(&self) -> Option<(&str, &'static [u8])> {
         match self {
             RawInput::Object(obj) => Some((&obj.name, obj.data)),
-            RawInput::Lto { name, data, .. } | RawInput::Member { name, data, .. } => {
-                Some((name, data))
-            }
+            RawInput::Lto(u) => Some((u.name, u.data)),
+            RawInput::Member(u) => Some((u.name, u.data)),
             RawInput::Dso(_) => None,
         }
     }
@@ -978,7 +1003,7 @@ impl RawGroup {
 /// cheap serial repack. Only unclaimed LTO candidates still need real work —
 /// a rare case, handled in parallel when present.
 pub fn materialize_raw(raw: Vec<RawInput>) -> Result<Vec<LoadedFile>> {
-    if raw.iter().any(|u| matches!(u, RawInput::Lto { .. })) {
+    if raw.iter().any(|u| matches!(u, RawInput::Lto(_))) {
         return raw
             .into_par_iter()
             .map(materialize_one)
@@ -995,8 +1020,9 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
         // bitcode gets `parse_object`'s clear diagnostic). A lazy member
         // joins the extraction fixpoint (bitcode members get the summary
         // scanner's diagnostic).
-        RawInput::Lto { name, data, lazy } => {
-            if lazy {
+        RawInput::Lto(u) => {
+            let (name, data) = (u.name, u.data);
+            if u.lazy {
                 if is_bitcode(data) {
                     bail!(
                         "{name}: LLVM bitcode (LTO) archive member, but no linker plugin \
@@ -1011,7 +1037,14 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
                 Ok(LoadedFile::Eager(parse_object(name, data)?))
             }
         }
-        RawInput::Member { name, data, syms } => Ok(LoadedFile::Lazy { name, data, syms }),
+        RawInput::Member(u) => Ok(LoadedFile::Lazy {
+            name: u.name,
+            data: u.data,
+            // The unit lives in the arena; taking the summary out leaves a
+            // dead-but-never-dropped Vec header behind, same as arena_box's
+            // other one-shot handoffs.
+            syms: unsafe { std::ptr::read(&u.syms) },
+        }),
         RawInput::Dso(dso) => Ok(LoadedFile::Dso(dso)),
     }
 }
@@ -1124,7 +1157,11 @@ fn expand_path(
         // path IS the display name — no copy, no UTF-8 revalidation.
         Kind::Object => {
             if is_lto_bytes(data) {
-                return Ok(RawGroup::One(RawInput::Lto { name: path, data, lazy: false }));
+                return Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit {
+                    name: path,
+                    data,
+                    lazy: false,
+                }))));
             }
             Ok(RawGroup::One(RawInput::Object(parse_object(path, data)?)))
         }
@@ -1139,7 +1176,7 @@ fn expand_path(
                 .map(|m| {
                     if whole_archive {
                         if is_bitcode(m.data) || is_lto_bytes(m.data) {
-                            return Ok(RawInput::Lto { name: m.name, data: m.data, lazy: false });
+                            return Ok(RawInput::Lto(arena_box(LtoUnit { name: m.name, data: m.data, lazy: false })));
                         }
                         return Ok(RawInput::Object(parse_object(m.name, m.data)?));
                     }
@@ -1147,9 +1184,9 @@ fn expand_path(
                     // extraction-fixpoint summary.
                     let (syms, lto) = scan_member(m.name, m.data)?;
                     if lto {
-                        return Ok(RawInput::Lto { name: m.name, data: m.data, lazy: true });
+                        return Ok(RawInput::Lto(arena_box(LtoUnit { name: m.name, data: m.data, lazy: true })));
                     }
-                    Ok(RawInput::Member { name: m.name, data: m.data, syms })
+                    Ok(RawInput::Member(arena_box(MemberUnit { name: m.name, data: m.data, syms })))
                 })
                 .collect::<Result<_>>()
                 .map(RawGroup::Many)
@@ -1168,7 +1205,7 @@ fn expand_path(
         // Slim LLVM/GCC bitcode: defer, don't reject. It must reach `lto::run`
         // so the linker plugin can claim it and hand back machine code. Only if
         // no plugin claims it does `parse_object` reject it (in materialize).
-        Kind::Bitcode => Ok(RawGroup::One(RawInput::Lto { name: path, data, lazy: false })),
+        Kind::Bitcode => Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit { name: path, data, lazy: false })))),
         Kind::Unknown => {
             // glibc ships tiny ld scripts as .a stubs, e.g.
             // libm.a = "GROUP(libm-2.39.a libmvec.a)". Support the

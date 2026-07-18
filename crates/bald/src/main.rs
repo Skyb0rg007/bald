@@ -506,10 +506,14 @@ fn cmdline_args() -> impl Iterator<Item = &'static str> {
                 std::process::exit(1);
             });
             // argv entries are NUL-terminated; a trailing empty piece after
-            // the final NUL is not an argument.
-            let mut parts = text.split('\0');
+            // the final NUL is not an argument. Split as bytes and convert
+            // each piece unchecked: the whole buffer was just validated, and
+            // splitting valid UTF-8 at ASCII NULs yields valid UTF-8.
+            let mut parts = text.as_bytes().split(|&b| b == 0);
             let _argv0 = parts.next();
-            Box::new(parts.filter(|s| !s.is_empty()))
+            Box::new(parts.filter(|s| !s.is_empty()).map(|s|
+                // SAFETY: subslice of validated UTF-8, cut at ASCII bytes.
+                unsafe { std::str::from_utf8_unchecked(s) }))
         }
         None => Box::new(
             std::env::args()
