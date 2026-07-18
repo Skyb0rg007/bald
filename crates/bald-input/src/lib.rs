@@ -398,6 +398,85 @@ fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     rest
 }
 
+/// Multiplier for the fused name hash (a random odd 64-bit constant, same
+/// spirit as FxHasher's).
+const NAME_HASH_K: u64 = 0xf135_7aea_2e62_a9c5;
+
+#[inline]
+fn name_hash_finish(h: u64, len: usize) -> u64 {
+    // xor-fold finalizer: shard selection and table masks use the LOW bits,
+    // and a bare multiply leaves them correlated with the input's low bytes.
+    let mut h = h ^ len as u64;
+    h ^= h >> 32;
+    h = h.wrapping_mul(NAME_HASH_K);
+    h ^ (h >> 32)
+}
+
+/// NUL-terminated name at `offset` plus its hash, in ONE pass over the bytes.
+/// Symbol resolution needs both, and scanning for the NUL (`c_str`) and then
+/// re-reading the same bytes to hash them measured as two of the larger
+/// per-symbol costs in the link. The hash is bald-internal (interning tables
+/// and shard selection only), so it does not need to match any std hasher —
+/// it only needs speed and mixed low bits.
+pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let offset = offset as usize;
+    if offset >= strtab.len() {
+        return (b"", name_hash_finish(0, 0));
+    }
+    let rest = &strtab[offset..];
+    let mut h = 0u64;
+    let mut i = 0;
+    while i + 8 <= rest.len() {
+        let x = u64::from_le_bytes(rest[i..i + 8].try_into().unwrap());
+        let z = x.wrapping_sub(LO) & !x & HI;
+        if z != 0 {
+            let n = (z.trailing_zeros() >> 3) as usize;
+            if n > 0 {
+                h = (h ^ (x & ((1u64 << (n * 8)) - 1))).wrapping_mul(NAME_HASH_K);
+            }
+            return (&rest[..i + n], name_hash_finish(h, i + n));
+        }
+        h = (h ^ x).wrapping_mul(NAME_HASH_K);
+        i += 8;
+    }
+    let mut x = 0u64;
+    let mut n = 0;
+    while i + n < rest.len() && rest[i + n] != 0 {
+        x |= (rest[i + n] as u64) << (n * 8);
+        n += 1;
+    }
+    if n > 0 {
+        h = (h ^ x).wrapping_mul(NAME_HASH_K);
+    }
+    (&rest[..i + n], name_hash_finish(h, i + n))
+}
+
+/// Hash of an in-hand name slice, identical to what `c_str_hash` returns for
+/// the same bytes (full 8-byte words, then the packed partial word, then the
+/// length-mixing finalizer). For the rare non-strtab names — --wrap renames,
+/// --defsym, linker-defined symbols.
+pub fn name_bytes_hash(name: &[u8]) -> u64 {
+    let mut h = 0u64;
+    let mut i = 0;
+    while i + 8 <= name.len() {
+        let x = u64::from_le_bytes(name[i..i + 8].try_into().unwrap());
+        h = (h ^ x).wrapping_mul(NAME_HASH_K);
+        i += 8;
+    }
+    let mut x = 0u64;
+    let mut n = 0;
+    while i + n < name.len() {
+        x |= (name[i + n] as u64) << (n * 8);
+        n += 1;
+    }
+    if n > 0 {
+        h = (h ^ x).wrapping_mul(NAME_HASH_K);
+    }
+    name_hash_finish(h, name.len())
+}
+
 #[inline]
 fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
     // Symbol-name NUL-termination lookups run over long mangled Rust names all
@@ -672,6 +751,13 @@ impl ObjectFile {
     #[inline]
     pub fn sym_name(&self, sym: &Sym) -> &'static [u8] {
         c_str_static(self.strtab, sym.st_name)
+    }
+
+    /// Symbol name and its bald-internal hash from one pass over the bytes
+    /// (see `c_str_hash`).
+    #[inline]
+    pub fn sym_name_hashed(&self, sym: &Sym) -> (&'static [u8], u64) {
+        c_str_hash(self.strtab, sym.st_name)
     }
 
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed

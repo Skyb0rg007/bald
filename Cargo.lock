@@ -385,6 +385,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-input",
+ "hashbrown",
  "rayon",
  "rustc-hash",
 ]

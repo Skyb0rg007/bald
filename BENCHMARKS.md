@@ -279,6 +279,42 @@ relocation (~150k here) and require pre-sorting relocations, which costs
 more than it saves. The per-relocation guards are load-bearing (malformed
 input, TLS-relaxation leftovers), so there is no fat to cut.
 
+## Update — 2026-07-18 (tenth round): parsing and hashing, sized up
+
+Asked whether parsing and hashing could go faster with better algorithms
+or SIMD, the answer from the profile is: parsing no, hashing yes — but
+modestly at this workload's name lengths.
+
+**Parsing is at its floor.** The fused header walk costs ~15 instructions
+per section (name fetch, LTO/compression probes, type dispatch, bounds
+proof); `c_str` is already the SWAR scan at ~7 per name. The remaining
+per-symbol validation is load-bearing and ~2 instructions each. The one
+SIMD idea evaluated — memmem over the whole shstrtab to gate the
+per-section `.gnu.lto_`/`.zdebug_` prefix checks — pencils out as a wash:
+the prefix checks fail on the length compare for almost every real name,
+so they already cost ~1-2 instructions.
+
+**Hashing had one real algorithmic hole: every name was hashed twice.**
+Phase 1 hashed names for shard selection and threw the hash away; phase 2
+re-hashed every occurrence inside `FxHashMap::entry`, and post-resolution
+lookups hashed again. Now a single SWAR pass (`c_str_hash`) produces the
+name slice *and* a well-mixed hash together — the NUL scan and the hash
+read the same words once — and that hash rides through `Occ` into
+`HashTable` shards probed by stored hash (growth re-slots without
+re-hashing; by-name entry points recompute with the same function).
+rustc-hash traffic fell 360k → 88k, but heavier `HashTable` probe
+machinery gave back roughly half: **net −70k** (27.70M → 27.63M).
+Two variants measured along the way: the `entry` API cost ~5 more per
+occurrence than `find`+`insert_unique` (kept the latter), and crates.io
+hashbrown 0.16 measured +76k over 0.15 here (reverted).
+
+Two things worth knowing: the shard hash changed, so `.symtab` global
+*order* differs from earlier builds (symbol sets, section tables, and
+program headers verified identical; full suite green) — and the win
+scales with name length, so C++ links with long mangled names should see
+several times this workload's benefit, since the old cost re-read and
+re-hashed every byte of every name.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral
