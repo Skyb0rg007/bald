@@ -60,7 +60,9 @@ fn link(args: &args::Args) -> Result<()> {
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     let raw = input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?;
+    timer.phase("expand");
     let (raw, mut lto) = lto::run(raw, args)?;
+    timer.phase("lto");
     let loaded = input::materialize_raw(raw)?;
     timer.phase("parse");
 

@@ -34,9 +34,13 @@ struct AlignArena {
 }
 
 impl AlignArena {
-    /// Default block size. Large enough that a whole object's tables usually
-    /// fit in one block, small enough that per-thread tail waste is trivial.
-    const BLOCK: usize = 256 * 1024;
+    /// Block size: one transparent huge page. Input bytes stream through this
+    /// arena (small files are read into it — see `mmap_input`), so the write
+    /// traffic is megabytes per link; with 4 KiB pages every block cost ~500
+    /// anonymous page faults under memcpy. A 2 MiB-aligned, MADV_HUGEPAGE
+    /// block takes a single fault instead (when THP is available; otherwise
+    /// it degrades to ordinary pages with no correctness impact).
+    const BLOCK: usize = 2 * 1024 * 1024;
 
     const fn new() -> Self {
         AlignArena { free: &mut [] }
@@ -48,15 +52,67 @@ impl AlignArena {
     fn alloc(&mut self, len: usize) -> &'static mut [u8] {
         let need = len.div_ceil(8) * 8;
         if need > self.free.len() {
-            let block_bytes = need.max(Self::BLOCK);
-            // Allocate as `u64` to guarantee 8-byte alignment; zeroed once here.
-            let words: &'static mut [u64] = Vec::leak(vec![0u64; block_bytes / 8]);
-            self.free = bytemuck::cast_slice_mut(words);
+            self.free = Self::map_block(need.max(Self::BLOCK));
         }
         let block = std::mem::take(&mut self.free);
         let (head, tail) = block.split_at_mut(need);
         self.free = tail;
         &mut head[..len]
+    }
+
+
+    /// mmap a zeroed block, 2 MiB-aligned and advised MADV_HUGEPAGE so the
+    /// kernel backs it with huge pages on first touch. Alignment is earned by
+    /// over-mapping one huge page and trimming both ends — THP only lands on
+    /// naturally aligned ranges. The block is deliberately never unmapped
+    /// (the arena hands out `&'static` ranges; a linker leaks by design).
+    fn map_block(bytes: usize) -> &'static mut [u8] {
+        const HUGE: usize = 2 * 1024 * 1024;
+        // Sub-huge requests (the staging buffer) skip the alignment dance:
+        // they cannot be THP-backed anyway, and the trims cost two syscalls.
+        if bytes < HUGE {
+            unsafe {
+                let raw = libc::mmap(
+                    std::ptr::null_mut(),
+                    bytes,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                );
+                if raw != libc::MAP_FAILED {
+                    return std::slice::from_raw_parts_mut(raw as *mut u8, bytes);
+                }
+            }
+            let words: &'static mut [u64] = Vec::leak(vec![0u64; bytes.div_ceil(8)]);
+            return &mut bytemuck::cast_slice_mut(words)[..bytes];
+        }
+        let size = bytes.next_multiple_of(HUGE);
+        unsafe {
+            let raw = libc::mmap(
+                std::ptr::null_mut(),
+                size + HUGE,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            );
+            if raw == libc::MAP_FAILED {
+                // Fall back to the allocator; 8-byte alignment still holds.
+                let words: &'static mut [u64] = Vec::leak(vec![0u64; size / 8]);
+                return bytemuck::cast_slice_mut(words);
+            }
+            let addr = (raw as usize).next_multiple_of(HUGE);
+            if addr > raw as usize {
+                libc::munmap(raw, addr - raw as usize);
+            }
+            let tail = (raw as usize + size + HUGE) - (addr + size);
+            if tail > 0 {
+                libc::munmap((addr + size) as *mut libc::c_void, tail);
+            }
+            libc::madvise(addr as *mut libc::c_void, size, libc::MADV_HUGEPAGE);
+            std::slice::from_raw_parts_mut(addr as *mut u8, size)
+        }
     }
 }
 
@@ -76,19 +132,93 @@ pub fn aligned_static_copy(data: &[u8]) -> &'static [u8] {
     })
 }
 
+/// Files at or below this size are `read` into an arena instead of mmapped.
+/// mmap takes the process-wide mmap_lock in the kernel, so parallel mmaps of
+/// thousands of small objects serialize — and every byte the link later
+/// touches pays a page fault on top. A plain read has neither cost (measured
+/// >2x faster over 2000 small objects, before counting the avoided faults).
+/// Large files — archives above all — keep mmap: their unused members' pages
+/// are never faulted in at all, which reading would forfeit.
+const READ_THRESHOLD: u64 = 1 << 20;
+
+/// Size of the optimistic first read. Covers the overwhelming majority of
+/// relocatable objects, so their whole load is open + one read + close, with
+/// no stat. Small enough that the probe wasted on an mmap-bound file (a big
+/// archive) is noise.
+const PROBE: usize = 128 * 1024;
+
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    // Optimistically read into a thread-local staging buffer one byte larger
+    // than the probe size: a short read proves the file fit and skips the
+    // stat syscall entirely, and only the exact size is copied into the
+    // arena. A full read means the file is bigger; only then stat it, and
+    // either read the remainder (mid-size) or fall through to mmap (large).
+    let staged = STAGING.with(|s| -> std::io::Result<Option<&'static [u8]>> {
+        let mut buf = s.borrow_mut();
+        let n = read_full(&file, &mut buf)?;
+        if n <= PROBE {
+            return Ok(Some(aligned_static_copy(&buf[..n])));
+        }
+        let len = file.metadata()?.len();
+        if len <= READ_THRESHOLD {
+            // Mid-size: land the probe in the arena and pread the rest.
+            let out = ALIGN_ARENA.with(|a| a.borrow_mut().alloc(len as usize));
+            out[..n].copy_from_slice(&buf[..n]);
+            let got = read_at_full(&file, &mut out[n..], n as u64)?;
+            if n + got != len as usize {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "file changed size while reading",
+                ));
+            }
+            return Ok(Some(out));
+        }
+        Ok(None)
+    });
+    match staged {
+        Ok(Some(data)) => return Ok(data),
+        Ok(None) => {}
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
     // SAFETY: standard mmap caveat — the mapping is UB if the file is
     // concurrently truncated. Every linker accepts this.
     let mmap = unsafe { Mmap::map(&file) }
         .with_context(|| format!("cannot mmap {}", path.display()))?;
-    // Ask the kernel to start readahead on large files (archives); parsing
-    // touches most of the bytes and demand-faulting serializes on I/O. For
-    // small objects the madvise syscall costs more than it saves.
-    if mmap.len() >= 1 << 20 {
-        let _ = mmap.advise(memmap2::Advice::WillNeed);
-    }
+    // Ask the kernel to start readahead: parsing touches most of the bytes
+    // and demand-faulting serializes on I/O.
+    let _ = mmap.advise(memmap2::Advice::WillNeed);
     Ok(Box::leak(Box::new(mmap)))
+}
+
+thread_local! {
+    /// Staging buffer for the optimistic small-file read: probe size + 1 so a
+    /// full read distinguishes "exactly PROBE bytes" from "larger". THP-
+    /// backed via the arena's block mapper — a plain Vec would cost dozens of
+    /// first-touch page faults per thread.
+    static STAGING: std::cell::RefCell<&'static mut [u8]> =
+        std::cell::RefCell::new(&mut AlignArena::map_block(PROBE + 1)[..PROBE + 1]);
+}
+
+/// Read from the start of `file` via pread until `buf` is full or EOF,
+/// returning the byte count. Tolerates short reads.
+fn read_full(file: &File, buf: &mut [u8]) -> std::io::Result<usize> {
+    read_at_full(file, buf, 0)
+}
+
+/// pread into `buf` starting at file offset `off` until full or EOF,
+/// returning the byte count. Tolerates short reads.
+fn read_at_full(file: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    let mut done = 0usize;
+    while done < buf.len() {
+        let n = file.read_at(&mut buf[done..], off + done as u64)?;
+        if n == 0 {
+            break;
+        }
+        done += n;
+    }
+    Ok(done)
 }
 
 /// Cast a byte range of `data` to a slice of `T`, validating bounds. Never
@@ -504,6 +634,14 @@ pub enum LoadedFile {
 /// fields the extraction fixpoint needs; full validation happens later in
 /// ObjectFile::parse for members that actually join the link.
 pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>> {
+    Ok(scan_member(name, data)?.0)
+}
+
+/// Archive-member probe: the extraction-fixpoint symbol summary and whether
+/// the member is LTO input (bitcode, or ELF carrying `.gnu.lto_*` sections),
+/// discovered in one walk over the section headers. An LTO member returns an
+/// empty summary — the plugin, not the fixpoint, decides its fate.
+pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, bool)> {
     let rd_u16 = |off: usize| -> Result<u16> {
         data.get(off..off + 2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
@@ -516,16 +654,14 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
     };
 
     if is_bitcode(data) {
-        bail!(
-            "{name}: LLVM bitcode (LTO) archive member. bald does not run LTO; \
-             recompile without -flto, or with -ffat-lto-objects"
-        );
+        return Ok((Vec::new(), true));
     }
     if data.len() < 64 || data[..4] != ELF_MAGIC {
         bail!("{name}: not an ELF object");
     }
     let shoff = rd_u64(0x28)? as usize;
     let shnum = rd_u16(0x3c)? as usize;
+    let shstrndx = rd_u16(0x3e)? as usize;
 
     // Bound the section-header table once so each 64-byte header can be read
     // as a fixed-size array without per-field bounds checks (see the symbol
@@ -537,13 +673,37 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
         .with_context(|| format!("{name}: section headers out of bounds"))?;
     let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
 
-    // Find the symbol table section header (unaligned walk).
-    let mut syms = Vec::new();
+    // Section-name string table, for the `.gnu.lto_*` probe. Best-effort: a
+    // missing or broken table just means "not LTO", as in `is_lto_bytes`.
+    let shstr: &[u8] = if shstrndx < shnum {
+        let ssh = shdr(shstrndx);
+        let off = u64::from_le_bytes(ssh[24..32].try_into().unwrap()) as usize;
+        let size = u64::from_le_bytes(ssh[32..40].try_into().unwrap()) as usize;
+        off.checked_add(size).and_then(|end| data.get(off..end)).unwrap_or(&[])
+    } else {
+        &[]
+    };
+
+    // One walk over the headers: spot `.gnu.lto_*` sections (LTO input) and
+    // find the symbol table. The summary is still collected for an LTO
+    // object — a fat LTO member the plugin declines joins the extraction
+    // fixpoint like any other member.
+    let mut lto = false;
+    let mut symtab_shndx = None;
     for i in 0..shnum {
         let sh = shdr(i);
-        if u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) != SHT_SYMTAB {
-            continue;
+        let name_off = u32::from_le_bytes([sh[0], sh[1], sh[2], sh[3]]) as usize;
+        if !lto && shstr.get(name_off..).is_some_and(|s| s.starts_with(b".gnu.lto_")) {
+            lto = true;
         }
+        if symtab_shndx.is_none() && u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) == SHT_SYMTAB {
+            symtab_shndx = Some(i);
+        }
+    }
+
+    let mut syms = Vec::new();
+    if let Some(i) = symtab_shndx {
+        let sh = shdr(i);
         let sym_off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
         let sym_count = (u64::from_le_bytes(sh[32..40].try_into().unwrap()) / 24) as usize;
         let first_global = u32::from_le_bytes(sh[44..48].try_into().unwrap()) as usize;
@@ -600,29 +760,38 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
                 syms.push(LazySym::StrongDef(nm));
             }
         }
-        break;
     }
-    Ok(syms)
+    Ok((syms, lto))
 }
 
-/// A pre-parse input unit produced by path expansion.
+/// An input unit produced by path expansion. Expansion is the pass that has
+/// every input's bytes hot in cache (it just read them), so it also does the
+/// per-unit work up front: regular objects are fully parsed, archive members
+/// are summarized for the extraction fixpoint, shared objects are parsed —
+/// all inside the same parallel loop. Only LTO candidates stay raw, because
+/// a linker plugin (not us) must consume their bits.
 pub enum RawInput {
-    Object { name: String, data: &'static [u8] },
-    /// An archive member. `force` (set under --whole-archive) pulls it into the
-    /// link unconditionally, as if it had been named directly on the command
-    /// line, rather than only when it satisfies an undefined reference.
-    Member { name: String, data: &'static [u8], force: bool },
-    Dso { path: PathBuf, data: &'static [u8], as_needed: bool },
+    /// A regular relocatable object (or --whole-archive member), fully parsed.
+    Object(ObjectFile),
+    /// Possible LTO input: raw bitcode, or an ELF object carrying
+    /// `.gnu.lto_*` sections. Left unparsed for the plugin claim pass.
+    /// `lazy` marks an archive member outside --whole-archive, which — if no
+    /// plugin claims it — joins the extraction fixpoint like any member.
+    Lto { name: String, data: &'static [u8], lazy: bool },
+    /// An archive member with its extraction-fixpoint symbol summary.
+    Member { name: String, data: &'static [u8], syms: Vec<LazySym> },
+    Dso(bald_dynamic::SharedObject),
 }
 
 impl RawInput {
     /// Object-like units (candidates for LTO claiming) expose their bytes.
     pub fn object_bytes(&self) -> Option<(&str, &'static [u8])> {
         match self {
-            RawInput::Object { name, data } | RawInput::Member { name, data, .. } => {
+            RawInput::Object(obj) => Some((&obj.name, obj.data)),
+            RawInput::Lto { name, data, .. } | RawInput::Member { name, data, .. } => {
                 Some((name, data))
             }
-            RawInput::Dso { .. } => None,
+            RawInput::Dso(_) => None,
         }
     }
 }
@@ -706,27 +875,47 @@ pub fn expand_inputs(
     Ok(groups.into_iter().flatten().collect())
 }
 
-/// Parse expanded raw units into loaded files (parallel).
+/// Convert expanded units into loaded files. Expansion already did the heavy
+/// per-unit work (parse / summarize / DSO parse), so the common case is a
+/// cheap serial repack. Only unclaimed LTO candidates still need real work —
+/// a rare case, handled in parallel when present.
 pub fn materialize_raw(raw: Vec<RawInput>) -> Result<Vec<LoadedFile>> {
-    raw.into_par_iter()
-        .map(|raw| match raw {
-            RawInput::Object { name, data } => Ok(LoadedFile::Eager(parse_object(name, data)?)),
-            RawInput::Member { name, data, force } => {
-                if force {
-                    Ok(LoadedFile::Eager(parse_object(name, data)?))
-                } else {
-                    let syms = scan_lazy_symbols(&name, data)?;
-                    Ok(LoadedFile::Lazy { name, data, syms })
+    if raw.iter().any(|u| matches!(u, RawInput::Lto { .. })) {
+        return raw
+            .into_par_iter()
+            .map(materialize_one)
+            .collect();
+    }
+    raw.into_iter().map(materialize_one).collect()
+}
+
+fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
+    match raw {
+        RawInput::Object(obj) => Ok(LoadedFile::Eager(obj)),
+        // An LTO candidate no plugin claimed. A command-line unit parses like
+        // a named object (fat LTO objects link via their machine code; raw
+        // bitcode gets `parse_object`'s clear diagnostic). A lazy member
+        // joins the extraction fixpoint (bitcode members get the summary
+        // scanner's diagnostic).
+        RawInput::Lto { name, data, lazy } => {
+            if lazy {
+                if is_bitcode(data) {
+                    bail!(
+                        "{name}: LLVM bitcode (LTO) archive member, but no linker plugin \
+                         claimed it. Pass -plugin <LLVMgold.so|liblto_plugin.so>, or \
+                         recompile without -flto / with -ffat-lto-objects"
+                    );
                 }
+                // A declined fat LTO member still links via its machine code.
+                let syms = scan_lazy_symbols(&name, data)?;
+                Ok(LoadedFile::Lazy { name, data, syms })
+            } else {
+                Ok(LoadedFile::Eager(parse_object(name, data)?))
             }
-            RawInput::Dso { path, data, as_needed } => {
-                let name = path.display().to_string();
-                Ok(LoadedFile::Dso(bald_dynamic::SharedObject::parse(
-                    name, &path, data, as_needed,
-                )?))
-            }
-        })
-        .collect()
+        }
+        RawInput::Member { name, data, syms } => Ok(LoadedFile::Lazy { name, data, syms }),
+        RawInput::Dso(dso) => Ok(LoadedFile::Dso(dso)),
+    }
 }
 
 /// Resolve -l names against the search path, mmap every input, expand
@@ -777,14 +966,24 @@ pub fn materialize(
             other => objs.push(other),
         }
     }
-    let objects: Vec<ObjectFile> = objs
-        .into_par_iter()
-        .map(|f| match f {
-            LoadedFile::Eager(obj) => Ok(obj),
-            LoadedFile::Lazy { name, data, .. } => parse_object(name, data),
-            LoadedFile::Dso(_) => unreachable!(),
-        })
-        .collect::<Result<_>>()?;
+    // Only extracted lazy members still need parsing; an all-eager list (the
+    // common object-only link) skips the parallel pass and its barrier.
+    let objects: Vec<ObjectFile> = if objs.iter().any(|f| matches!(f, LoadedFile::Lazy { .. })) {
+        objs.into_par_iter()
+            .map(|f| match f {
+                LoadedFile::Eager(obj) => Ok(obj),
+                LoadedFile::Lazy { name, data, .. } => parse_object(name, data),
+                LoadedFile::Dso(_) => unreachable!(),
+            })
+            .collect::<Result<_>>()?
+    } else {
+        objs.into_iter()
+            .map(|f| match f {
+                LoadedFile::Eager(obj) => obj,
+                _ => unreachable!(),
+            })
+            .collect()
+    };
     Ok((objects, dsos))
 }
 
@@ -801,20 +1000,39 @@ fn expand_path(
     }
     let data = mmap_input(path)?;
     match detect_kind(data) {
-        Kind::Object => Ok(vec![RawInput::Object {
-            name: path.display().to_string(),
-            data,
-        }]),
+        // `.gnu.lto_*` objects defer to the plugin claim pass; everything
+        // else parses right here, while the just-read bytes are hot.
+        Kind::Object => {
+            let name = path.display().to_string();
+            if is_lto_bytes(data) {
+                return Ok(vec![RawInput::Lto { name, data, lazy: false }]);
+            }
+            Ok(vec![RawInput::Object(parse_object(name, data)?)])
+        }
         Kind::Archive | Kind::ThinArchive => {
             let thin = detect_kind(data) == Kind::ThinArchive;
-            Ok(archive::parse_archive(path, data, thin)?
-                .into_iter()
-                .map(|m| RawInput::Member {
-                    name: m.name,
-                    data: m.data,
-                    force: whole_archive,
+            // Per-member work (summary scan, or full parse under
+            // --whole-archive) fans out: a single big archive would otherwise
+            // hold one worker while the rest idle.
+            archive::parse_archive(path, data, thin)?
+                .into_par_iter()
+                .with_min_len(32)
+                .map(|m| {
+                    if whole_archive {
+                        if is_bitcode(m.data) || is_lto_bytes(m.data) {
+                            return Ok(RawInput::Lto { name: m.name, data: m.data, lazy: false });
+                        }
+                        return Ok(RawInput::Object(parse_object(m.name, m.data)?));
+                    }
+                    // One header walk yields both the LTO verdict and the
+                    // extraction-fixpoint summary.
+                    let (syms, lto) = scan_member(&m.name, m.data)?;
+                    if lto {
+                        return Ok(RawInput::Lto { name: m.name, data: m.data, lazy: true });
+                    }
+                    Ok(RawInput::Member { name: m.name, data: m.data, syms })
                 })
-                .collect())
+                .collect()
         }
         Kind::SharedObject => {
             if static_mode {
@@ -823,19 +1041,20 @@ fn expand_path(
                     path.display()
                 );
             }
-            Ok(vec![RawInput::Dso {
-                path: path.to_path_buf(),
+            Ok(vec![RawInput::Dso(bald_dynamic::SharedObject::parse(
+                path.display().to_string(),
+                path,
                 data,
                 as_needed,
-            }])
+            )?)])
         }
         // Slim LLVM/GCC bitcode: defer, don't reject. It must reach `lto::run`
         // so the linker plugin can claim it and hand back machine code. Only if
-        // no plugin claims it does `parse_object` reject it (below). Fat LTO
-        // objects are ELF and already classify as `Kind::Object`.
-        Kind::Bitcode => Ok(vec![RawInput::Object {
+        // no plugin claims it does `parse_object` reject it (in materialize).
+        Kind::Bitcode => Ok(vec![RawInput::Lto {
             name: path.display().to_string(),
             data,
+            lazy: false,
         }]),
         Kind::Unknown => {
             // glibc ships tiny ld scripts as .a stubs, e.g.

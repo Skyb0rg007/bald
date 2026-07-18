@@ -5,6 +5,52 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-18: input loading + pipeline overhaul
+
+Same-day interleaved A/B (old bald vs new bald alternating on the same
+box, 60 runs each, Workload 1 at 2000 objects): **min 16.1 → 12.6 ms,
+median 18.3 → 14.3 ms — ~22% faster end to end**. The absolute numbers in
+the tables below predate this change and were taken on a quieter day, so
+they are not directly comparable; the ranking stands (re-verified: bald
+still leads Workloads 1 and 3 against wild/gold/lld/GNU ld, and every
+output executes correctly).
+
+What changed, each measured in isolation:
+
+- **Small inputs are `read`, not mmapped.** Parallel mmap of thousands of
+  small objects serializes on the kernel's per-process mmap_lock, and every
+  byte the link later touches pays a page fault on top. An optimistic
+  128 KiB pread into a thread-local staging buffer (open + read + close,
+  no stat) is >2x faster across 2000 objects; mid-size files read the
+  remainder after one stat, and only large files (archives, which profit
+  from lazy paging of unused members) keep mmap. This took the load phase
+  from ~5.7 ms to ~3.3 ms on Workload 1.
+- **The input pipeline is fused.** Expansion, the LTO-candidate probe, and
+  parsing were three separate parallel passes with barriers between them;
+  now a file is parsed (or an archive member summarized) inside the same
+  parallel task that read it, while its bytes are hot in cache, and the
+  LTO probe is a by-product of that walk instead of a separate scan over
+  every input. Archive members get one fused header walk (LTO verdict +
+  extraction summary) instead of two.
+- **Section binning parallelized** (mold-style two-level scheme): a
+  parallel pass classifies each file's sections into per-output-name
+  chunks with relative offsets, a cheap serial fold in command-line order
+  interns names and assigns chunk bases (numbering identical to the old
+  serial walk), and a parallel pass scatters final placements. ~1.9 ms →
+  ~1.0 ms at 2000 files; small links (< 512 files) keep the serial walk,
+  which is faster at that size.
+- **Assorted overhead removal**: the all-eager common case skips a
+  pointless parallel repack in materialize, per-file symbol-index tables
+  allocate in parallel, and the input arena hands out 2 MiB-aligned
+  MADV_HUGEPAGE blocks (one fault per block instead of ~500 where THP is
+  available; this container disables THP, so that part is dormant here).
+
+Trade-off, reported honestly: the tiny-archive workload (Workload 2, a
+~4 ms musl libc.a link) measures ~3–6% slower (+0.1–0.3 ms) than before —
+the probe read of a >1 MiB archive plus fixed per-link costs that the
+many-object regime amortizes. gold already led that row; the design target
+(many-object links) is where the 22% landed.
+
 ## Results — 2026-07-14
 
 Environment: 4-core container, Linux 6.18, ext4. Competitors: GNU ld 2.42,

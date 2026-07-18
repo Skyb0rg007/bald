@@ -136,6 +136,121 @@ fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
 }
 
 
+/// Per-section binning verdict from the parallel classification pass.
+enum SecClass {
+    Dropped,
+    Merge,
+    EhFrame,
+    Property,
+    /// `.riscv.attributes`: kept whole for the first file that has one,
+    /// dropped for the rest (decided in the serial fold).
+    RiscvAttrs,
+    /// Placed in the file-local chunk `chunk` at `rel` bytes past its base.
+    Normal { chunk: u32, rel: u64 },
+}
+
+/// One file's contribution to one output section: every same-named placed
+/// section of the file, laid out relative to a base the serial fold aligns
+/// to `align` (the members' max, so member-level `align_up`s stay exact).
+struct Chunk {
+    name: &'static [u8],
+    /// sh_flags of the file's first contributor (creation flags for get_sec).
+    first_flags: u64,
+    /// OR of SHF_WRITE|SHF_EXECINSTR over all contributors.
+    wx: u64,
+    sh_type: u32,
+    size: u64,
+    align: u64,
+}
+
+struct FileBin {
+    classes: Vec<SecClass>,
+    chunks: Vec<Chunk>,
+    stack_exec: bool,
+}
+
+/// Classify one file's sections and pack its placed sections into per-output-
+/// name chunks. Pure per-file work — runs in parallel across files.
+fn classify_file(
+    file_idx: usize,
+    obj: &ObjectFile,
+    comdat_mask: Option<&[bool]>,
+    strip_debug: bool,
+    deletions: &Deletions,
+) -> Result<FileBin> {
+    let mut classes = Vec::with_capacity(obj.sections.len());
+    let mut chunks: Vec<Chunk> = Vec::new();
+    let mut stack_exec = false;
+    for (shndx, shdr) in obj.sections.iter().enumerate() {
+        let in_name = match obj.section_name(shdr) {
+            n if n.starts_with(b".zdebug_") && obj.decompressed.contains_key(&(shndx as u32)) => {
+                let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
+                Box::leak(renamed.into_boxed_slice()) as &'static [u8]
+            }
+            n => n,
+        };
+        if comdat_mask.is_some_and(|m| m[shndx]) || !is_placed(shdr, in_name, strip_debug) {
+            if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                stack_exec = true;
+            }
+            classes.push(SecClass::Dropped);
+            continue;
+        }
+        if shdr.sh_flags & SHF_MERGE != 0
+            && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
+        {
+            classes.push(SecClass::Merge);
+            continue;
+        }
+        if in_name == b".note.gnu.property" {
+            classes.push(SecClass::Property);
+            continue;
+        }
+        if in_name == b".riscv.attributes" {
+            classes.push(SecClass::RiscvAttrs);
+            continue;
+        }
+        if in_name == b".eh_frame"
+            || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
+        {
+            classes.push(SecClass::EhFrame);
+            continue;
+        }
+        let name = output_name(in_name);
+        let (sec_size, align) = obj.section_geometry(shndx);
+        let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
+        if !align.is_power_of_two() {
+            bail!("{}: section alignment {} is not a power of two", obj.name, align);
+        }
+        // Files contribute to a handful of output names; a linear scan beats
+        // a hash map at this size.
+        let ci = match chunks.iter().position(|c| c.name == name) {
+            Some(ci) => ci,
+            None => {
+                chunks.push(Chunk {
+                    name,
+                    first_flags: shdr.sh_flags,
+                    wx: 0,
+                    sh_type: shdr.sh_type,
+                    size: 0,
+                    align: 1,
+                });
+                chunks.len() - 1
+            }
+        };
+        let c = &mut chunks[ci];
+        c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+        if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
+            c.sh_type = shdr.sh_type;
+        }
+        c.align = c.align.max(align);
+        c.size = align_up(c.size, align);
+        classes.push(SecClass::Normal { chunk: ci as u32, rel: c.size });
+        c.size += sec_size;
+    }
+    Ok(FileBin { classes, chunks, stack_exec })
+}
+
 pub fn bin_sections(
     files: &[ObjectFile],
     resolution: &Resolution,
@@ -145,26 +260,139 @@ pub fn bin_sections(
 ) -> Result<Bin> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
-    let build_id = opts.build_id.clone();
     let relocatable = opts.relocatable;
-    // Executable stack: forced by -z exec/noexecstack, else requested only if
-    // an input's .note.GNU-stack section is marked executable. Default (and
-    // the modern convention) is a non-executable stack.
-    let stack_exec = execstack.unwrap_or_else(|| {
+
+    let mut outsecs = OutSecs::default();
+    let mut placements: Vec<Vec<Placement>>;
+    let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
+    let mut property_inputs: Vec<(u32, u32)> = Vec::new();
+    let stack_exec;
+    // Parallel binning pays for itself once there are enough files; below the
+    // cutoff the single serial walk is cheaper than three rayon passes. -r
+    // always takes the serial walk (it needs per-group add_unique placement).
+    const PARALLEL_BIN_CUTOFF: usize = 512;
+    if !relocatable && files.len() >= PARALLEL_BIN_CUTOFF {
+        // --- Parallel binning. Pass A classifies every file independently,
+        // packing placed sections into per-file, per-output-name chunks with
+        // relative offsets. Pass B is a cheap serial fold in command-line
+        // order — intern each chunk's name, merge flags, align the chunk base
+        // — so output-section numbering and every offset are identical to a
+        // fully serial walk. Pass C scatters the final placements per file.
+        let dbg = std::env::var_os("BALD_BIN_STATS").is_some();
+        let mut t0 = std::time::Instant::now();
+        let mut mark = |what: &str| {
+            if dbg {
+                let now = std::time::Instant::now();
+                eprintln!("bin.{what}: {:.3} ms", (now - t0).as_secs_f64() * 1e3);
+                t0 = now;
+            }
+        };
+        let file_bins: Vec<FileBin> = files
+            .par_iter()
+            .enumerate()
+            .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, deletions))
+            .collect::<Result<_>>()?;
+        mark("classify");
+        stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
+
+        // Serial fold: chunk bases, in file order.
+        let mut chunk_places: Vec<Vec<(u32, u64)>> = Vec::with_capacity(files.len());
+        // At most one .riscv.attributes section is kept in the whole link
+        // (first in file order): (file, shndx) -> (outsec, offset).
+        let mut riscv_attr_place: Option<(u32, u32, u32, u64)> = None;
+        for (fi, fb) in file_bins.iter().enumerate() {
+            let mut places = Vec::with_capacity(fb.chunks.len());
+            for c in &fb.chunks {
+                let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
+                let osec = &mut outsecs[idx as usize];
+                osec.flags |= c.wx;
+                if osec.sh_type == SHT_NOBITS && c.sh_type != SHT_NOBITS {
+                    osec.sh_type = c.sh_type;
+                }
+                osec.align = osec.align.max(c.align);
+                osec.size = align_up(osec.size, c.align);
+                places.push((idx, osec.size));
+                osec.size += c.size;
+            }
+            chunk_places.push(places);
+            // Side-band inputs, still gathered in deterministic file order.
+            for (shndx, class) in fb.classes.iter().enumerate() {
+                match class {
+                    SecClass::Merge => merge_inputs.push((fi as u32, shndx as u32)),
+                    SecClass::Property => property_inputs.push((fi as u32, shndx as u32)),
+                    SecClass::RiscvAttrs if riscv_attr_place.is_none() => {
+                        // First .riscv.attributes is kept whole; later ones
+                        // drop (objects in one link share an ISA).
+                        let obj = &files[fi];
+                        let shdr = &obj.sections[shndx];
+                        let idx =
+                            outsecs.get_sec(obj.section_name(shdr), shdr.sh_flags, shdr.sh_type);
+                        let (sec_size, align) = obj.section_geometry(shndx);
+                        let osec = &mut outsecs[idx as usize];
+                        osec.align = osec.align.max(align);
+                        osec.size = align_up(osec.size, align);
+                        riscv_attr_place = Some((fi as u32, shndx as u32, idx, osec.size));
+                        osec.size += sec_size;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        mark("fold");
+        // Pass C: final placements per file (parallel scatter).
+        placements = files
+            .par_iter()
+            .enumerate()
+            .map(|(fi, _)| {
+                let fb = &file_bins[fi];
+                let places = &chunk_places[fi];
+                let mut out = Vec::with_capacity(fb.classes.len());
+                for (shndx, class) in fb.classes.iter().enumerate() {
+                    out.push(match *class {
+                        SecClass::Dropped | SecClass::Property => {
+                            Placement { out_sec: DROPPED, offset: 0 }
+                        }
+                        SecClass::Merge => Placement { out_sec: MERGE_SEC, offset: 0 },
+                        SecClass::EhFrame => Placement { out_sec: EH_FRAME_SEC, offset: 0 },
+                        SecClass::RiscvAttrs => match riscv_attr_place {
+                            Some((f, s, idx, off)) if (f, s) == (fi as u32, shndx as u32) => {
+                                Placement { out_sec: idx, offset: off }
+                            }
+                            _ => Placement { out_sec: DROPPED, offset: 0 },
+                        },
+                        SecClass::Normal { chunk, rel } => {
+                            let (idx, base) = places[chunk as usize];
+                            Placement { out_sec: idx, offset: base + rel }
+                        }
+                    });
+                }
+                out
+            })
+            .collect();
+        mark("scatter");
+        return finish_bin(
+            files,
+            resolution,
+            opts,
+            deletions,
+            outsecs,
+            placements,
+            merge_inputs,
+            property_inputs,
+            stack_exec,
+        );
+    }
+
+    // --- The original serial walk: -r links and small links.
+    stack_exec = execstack.unwrap_or_else(|| {
         files.iter().any(|obj| {
             obj.sections.iter().any(|s| {
                 obj.section_name(s) == b".note.GNU-stack" && s.sh_flags & SHF_EXECINSTR != 0
             })
         })
     });
-
-
-    let mut outsecs = OutSecs::default();
-    // --- Bin input sections into output sections and assign intra-section
-    // offsets. Sequential; deterministic in command-line order.
-    let mut placements: Vec<Vec<Placement>> = Vec::with_capacity(files.len());
-    let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
-    let mut property_inputs: Vec<(u32, u32)> = Vec::new();
+    placements = Vec::with_capacity(files.len());
     // .riscv.attributes is a structured blob, not raw bytes: concatenating
     // several would be invalid. Keep the first and drop the rest (objects in
     // one link share an ISA); a full attribute merge is future work.
@@ -289,6 +517,35 @@ pub fn bin_sections(
         }
         placements.push(file_placements);
     }
+    finish_bin(
+        files,
+        resolution,
+        opts,
+        deletions,
+        outsecs,
+        placements,
+        merge_inputs,
+        property_inputs,
+        stack_exec,
+    )
+}
+
+/// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
+/// common allocation, property-note merging and the build-id reservation.
+#[allow(clippy::too_many_arguments)]
+fn finish_bin(
+    files: &[ObjectFile],
+    resolution: &Resolution,
+    opts: &Options,
+    deletions: &Deletions,
+    mut outsecs: OutSecs,
+    mut placements: Vec<Vec<Placement>>,
+    merge_inputs: Vec<(u32, u32)>,
+    property_inputs: Vec<(u32, u32)>,
+    stack_exec: bool,
+) -> Result<Bin> {
+    let relocatable = opts.relocatable;
+    let build_id = opts.build_id.clone();
 
     // Constructor/destructor priority (GNU ld's SORT_BY_INIT_PRIORITY). Input
     // sections `.init_array.<N>` / `.fini_array.<N>` must be laid out by their

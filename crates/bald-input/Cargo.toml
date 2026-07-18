@@ -15,3 +15,4 @@ ruzstd.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-args = { path = "../bald-args" }
 bald-dynamic = { path = "../bald-dynamic" }
+libc.workspace = true

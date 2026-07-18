@@ -210,12 +210,25 @@ fn build(
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
 ) -> Result<Layout> {
+    let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let mut t0 = std::time::Instant::now();
+    let mut mark = |what: &str| {
+        if dbg {
+            let now = std::time::Instant::now();
+            eprintln!("layout.{what}: {:.3} ms", (now - t0).as_secs_f64() * 1e3);
+            t0 = now;
+        }
+    };
     let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions)?;
+    mark("bin");
     if let Some(isl) = islands {
         isl.apply(&mut bin);
     }
     let shape = bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts)?;
-    assign_addresses(files, resolution, bin, shape, opts, deletions)
+    mark("shape");
+    let r = assign_addresses(files, resolution, bin, shape, opts, deletions);
+    mark("assign");
+    r
 }
 
 fn assign_addresses(

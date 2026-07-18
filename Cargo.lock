@@ -122,6 +122,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bytemuck",
+ "libc",
  "memchr",
  "memmap2",
  "miniz_oxide",
