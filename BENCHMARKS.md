@@ -537,6 +537,44 @@ parse) and finer-grained work scheduling (they balance work into ~150+
 groups by symbol count) — both are architecture-shaped changes, recorded
 here as the candidates if this workload class becomes the priority.
 
+## Update — 2026-07-18 (seventeenth round): the load-path syscall diet
+
+Following up the wild study's two architecture-shaped ideas with
+measurements instead of adopting them wholesale:
+
+**"Symbols-only lazy parse" — absorbed, not adopted.** After the
+deferred debug-relocation validation, syscall accounting (strace -c)
+showed expand's remaining cost was not parsing at all but SEVEN syscalls
+per input file: open, probe read, TWO statx (ours plus memmap2's
+internal fstat), mmap, madvise(WillNeed), close — plus 888 sched_yields
+of rayon starvation while they serialized. Three fixes:
+- The explicit `metadata()` stat is gone (its only consumer was a
+  mid-size read branch that PROBE == threshold had made dead code);
+  mmap's internal fstat is now the only size lookup.
+- `WillNeed` is gated on 128KB+: below the kernel's default readahead
+  window it prefetches nothing, and each call took mmap_lock — with
+  hundreds of parallel maps, straight contention. 307 madvise calls
+  became 6 (the archives).
+- Per-file syscalls: 7 → 5; total for the link 3,469 → 2,690.
+Byte-identical everywhere; W5 wall min ~−1 ms; W1 slightly better.
+
+**"Symbol-count-balanced groups" — declined as not applicable.** wild
+groups files (~150+ groups) because its symbol DB assigns each group a
+contiguous symbol-ID range and its per-group bookkeeping has real cost.
+bald's equivalents don't have the problem: phases are item-parallel over
+files with rayon range-splitting (no per-item task cost), and resolution
+shards by name hash rather than by input position. All four workloads
+have homogeneous per-file costs, so there is no imbalance to fix; the
+remaining sched_yield count is barrier spin at phase edges, which
+grouping would not change.
+
+Where W5 stands after today: **bald ~15.8 ms, wild ~15.0 ms — ratio
+1.056**, from 1.24 when this workload was first measured, with bald
+executing ~30% fewer instructions and now less total CPU time than wild.
+The residual gap is phase-barrier idling, and the honest fix — merging
+adjacent parallel phases so workers never drain between them — remains
+the recorded next step.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

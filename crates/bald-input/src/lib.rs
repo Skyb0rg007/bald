@@ -252,43 +252,34 @@ where
 /// >2x faster over 2000 small objects, before counting the avoided faults).
 /// Large files — archives above all — keep mmap: their unused members' pages
 /// are never faulted in at all, which reading would forfeit.
-const READ_THRESHOLD: u64 = 4 * 1024;
-
 /// Size of the optimistic first read. Covers the overwhelming majority of
-/// relocatable objects, so their whole load is open + one read + close, with
-/// no stat. Small enough that the probe wasted on an mmap-bound file (a big
-/// archive) is noise.
+/// small relocatable objects, so their whole load is open + one read + close,
+/// with no stat. Anything larger is mmapped. Small enough that the probe
+/// wasted on an mmap-bound file is noise.
 const PROBE: usize = 4 * 1024;
+
+/// WillNeed readahead only pays for files past the kernel's default
+/// readahead window (128KB): smaller files are pulled in whole by the first
+/// fault anyway, and each madvise call takes the process's mmap_lock — with
+/// hundreds of inputs mapped in parallel, those acquisitions serialize
+/// against every concurrent page fault. Syscall accounting on the 300-object
+/// C++ link showed one madvise per file for zero readahead benefit.
+const WILLNEED_THRESHOLD: usize = 128 * 1024;
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     // Optimistically read straight into an arena reservation one byte larger
     // than the probe size: a short read proves the file fit — keep exactly
     // the filled prefix and return the tail to the arena, no staging copy,
-    // no stat. A full read means the file is bigger; only then stat it, and
-    // either read the remainder (mid-size; the probe-sized reservation is
-    // abandoned, which at most strands a probe's worth of one block) or
-    // give the reservation back whole and fall through to mmap (large).
+    // no stat. A full read means the file is bigger: give the reservation
+    // back whole and fall through to mmap, whose internal fstat is the ONLY
+    // size lookup on that path (an explicit metadata() call here measured as
+    // a second statx per input file).
     let staged = ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
         let buf = a.alloc(PROBE + 1);
         let n = read_full(&file, buf)?;
         if n <= PROBE {
             return Ok(Some(a.shrink_last(buf, n)));
-        }
-        let len = file.metadata()?.len();
-        if len <= READ_THRESHOLD {
-            // Mid-size: land the probe bytes in an exact-size reservation
-            // and pread the rest.
-            let out = a.alloc(len as usize);
-            out[..n].copy_from_slice(&buf[..n]);
-            let got = read_at_full(&file, &mut out[n..], n as u64)?;
-            if n + got != len as usize {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "file changed size while reading",
-                ));
-            }
-            return Ok(Some(&*out));
         }
         a.shrink_last(buf, 0);
         Ok(None)
@@ -302,10 +293,13 @@ pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     // concurrently truncated. Every linker accepts this.
     let mmap = unsafe { Mmap::map(&file) }
         .with_context(|| format!("cannot mmap {}", path.display()))?;
-    // Ask the kernel to start readahead: parsing touches most of the bytes
-    // and demand-faulting serializes on I/O. (MAP_POPULATE measured worse —
-    // it faults everything inside the mmap call, under mmap_lock.)
-    let _ = mmap.advise(memmap2::Advice::WillNeed);
+    // Ask the kernel to start readahead on large files (archives): parsing
+    // touches most of the bytes and demand-faulting serializes on I/O.
+    // (MAP_POPULATE measured worse — it faults everything inside the mmap
+    // call, under mmap_lock.)
+    if mmap.len() >= WILLNEED_THRESHOLD {
+        let _ = mmap.advise(memmap2::Advice::WillNeed);
+    }
     Ok(Box::leak(Box::new(mmap)))
 }
 
