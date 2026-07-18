@@ -211,6 +211,40 @@ as expected: 1.5M instructions split across 4 worker threads is ~0.1 ms.
 The instruction deltas are deterministic and will matter more on the
 single-core end of the curve.
 
+## Update — 2026-07-18 (eighth round): the "genuine work" was hiding more
+
+Challenged on the claim that the remaining profile was real work, two more
+passes took the full-process count from **31.56M to 27.89M (−11.6%)** —
+cumulatively **33.10M → 27.89M (−15.7%) today** — byte-identical outputs
+throughout.
+
+Batch one (−2.06M): the malloc traffic wasn't "allocation the link needs",
+it was **rayon's fallible collect**. `collect::<Result<Vec<_>>>` forces the
+unindexed path — per-thread buffers and tree merges shuffling ~112-byte
+`RawGroup` values (~4k Vec growths, ~1M instructions on the expansion pass
+alone). Collecting `Vec<Result<_>>` keeps the indexed write-each-slot-once
+path; errors surface in the serial flatten. With the same treatment for a
+few Vecs whose fallible collects lost their size hints, malloc machinery
+fell from ~1.4M to ~0.4M per link. Also: `parse_impl` arena-boxes the
+`ObjectFile` in place (was two ~150-byte moves per file through the
+`Result` rewraps), the write loop passes `section_bytes` into
+`apply_relocations` instead of each fetching it, `Deletions::relaxed`
+inlines to its empty-map test, and classify's per-file `merge_secs`/
+`special_secs` Vecs became arena slices.
+
+Batch two (−1.61M): the single hottest line in the link was the byte-wise
+NUL scan in `c_str` — **1.2M instructions, 4% of the link** (~4 per name
+byte over every section/symbol name lookup). Replaced with a word-at-a-time
+SWAR scan (~1.25 per byte, one word for the common short name); the cluster
+fell to ~100k. `Chunks`' inline slots became `MaybeUninit`, retiring a
+~450-byte EMPTY-template stamp per file that memcpy'd again when the
+`FileBin` moved into the arena; `Deletions::remap` and `is_placed` inline.
+
+What genuinely remains at the top now: rayon's bridge machinery around the
+per-file loops, memcpy of section content into the output image, the
+resolve hash passes, `parse_impl`'s single fused walk, and relocation
+application — each already one-pass and allocation-free on the hot path.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

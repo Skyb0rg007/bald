@@ -85,6 +85,9 @@ impl Deletions {
     /// referenced (deletions cover only removed instruction tails). Deletions
     /// are sorted and non-overlapping, so `o + c` is monotonic — binary-search
     /// the count of deletions ending at/before `off` and read the prefix sum.
+    /// Inline: on every non-relaxed link this is one load and a branch, and
+    /// it runs once per section symbol in layout.
+    #[inline]
     pub fn remap(&self, file: u32, shndx: u32, off: u64) -> u64 {
         // No relaxation (every x86-64/aarch64 link): identity, no map lookup.
         if self.map.is_empty() {

@@ -110,6 +110,7 @@ fn init_priority(in_name: &[u8], out_name: &[u8]) -> u32 {
 /// Should this input section be placed in the output? Allocatable sections
 /// join the loadable image; non-alloc sections (.debug_*, .comment) are
 /// copied into the file after it — debuggers read them by file offset.
+#[inline]
 fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
     if matches!(
         shdr.sh_type,
@@ -171,30 +172,38 @@ struct Chunk {
 /// Fixed-capacity chunk list: files contribute to a handful of output names,
 /// so an inline array covers virtually every object without a heap Vec per
 /// file; the occasional exotic file spills to a Vec.
+/// The inline slots are `MaybeUninit`: only `..n` is ever read, and stamping
+/// an EMPTY template into all 8 slots (~450 bytes) at construction — plus
+/// copying it again when the parent `FileBin` moves into the arena — showed
+/// up as a per-file memcpy on the profile.
 enum Chunks {
-    Inline([Chunk; Chunks::INLINE], usize),
+    Inline([std::mem::MaybeUninit<Chunk>; Chunks::INLINE], usize),
     Spilled(Vec<Chunk>),
 }
 
 impl Chunks {
     const INLINE: usize = 8;
-    const EMPTY: Chunk =
-        Chunk { name: b"", first_flags: 0, wx: 0, sh_type: 0, size: 0, align: 1 };
 
     fn new() -> Self {
-        Chunks::Inline([Self::EMPTY; Self::INLINE], 0)
+        Chunks::Inline([const { std::mem::MaybeUninit::uninit() }; Self::INLINE], 0)
     }
 
     fn as_slice(&self) -> &[Chunk] {
         match self {
-            Chunks::Inline(arr, n) => &arr[..*n],
+            // SAFETY: `push` initialized every slot below `n`.
+            Chunks::Inline(arr, n) => unsafe {
+                std::slice::from_raw_parts(arr.as_ptr().cast::<Chunk>(), *n)
+            },
             Chunks::Spilled(v) => v,
         }
     }
 
     fn as_mut_slice(&mut self) -> &mut [Chunk] {
         match self {
-            Chunks::Inline(arr, n) => &mut arr[..*n],
+            // SAFETY: `push` initialized every slot below `n`.
+            Chunks::Inline(arr, n) => unsafe {
+                std::slice::from_raw_parts_mut(arr.as_mut_ptr().cast::<Chunk>(), *n)
+            },
             Chunks::Spilled(v) => v,
         }
     }
@@ -203,11 +212,16 @@ impl Chunks {
         match self {
             Chunks::Inline(arr, n) => {
                 if *n < Self::INLINE {
-                    arr[*n] = c;
+                    arr[*n].write(c);
                     *n += 1;
                     return *n - 1;
                 }
-                let mut v = arr[..*n].to_vec();
+                // SAFETY: all `INLINE` slots are initialized (`n` is full).
+                let full = unsafe {
+                    std::slice::from_raw_parts(arr.as_ptr().cast::<Chunk>(), *n)
+                };
+                let mut v = Vec::with_capacity(Self::INLINE * 2);
+                v.extend_from_slice(full);
                 v.push(c);
                 let idx = v.len() - 1;
                 *self = Chunks::Spilled(v);
