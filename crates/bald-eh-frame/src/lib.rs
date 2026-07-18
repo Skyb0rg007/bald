@@ -135,7 +135,7 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
 pub fn collect(
     files: &[ObjectFile],
     resolution: &Resolution,
-    placements: &[Vec<Placement>],
+    placements: &[&'static mut [Placement]],
 ) -> Result<EhFrames> {
     let mut eh = EhFrames::default();
     let mut cie_dedup: FxHashMap<CieKey, u32> = FxHashMap::default();
@@ -170,7 +170,7 @@ fn collect_section(
     cie_dedup: &mut FxHashMap<CieKey, u32>,
     files: &[ObjectFile],
     resolution: &Resolution,
-    placements: &[Vec<Placement>],
+    placements: &[&'static mut [Placement]],
     file_idx: u32,
     shndx: u32,
     obj: &ObjectFile,

@@ -195,6 +195,13 @@ fn link(args: &args::Args) -> Result<()> {
         p.cleanup();
     }
 
+    // The link is done: everything below only needs to reach the caller (or
+    // the fork parent's notify). Dropping the per-link structures walks
+    // thousands of per-file heap objects — measurably on the critical path,
+    // since it happens before the parent is signalled. Leak them instead;
+    // process exit reclaims faster than any destructor.
+    std::mem::forget((files, dsos, resolution, discarded, layout));
+
     Ok(())
 }
 

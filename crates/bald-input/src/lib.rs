@@ -60,6 +60,28 @@ impl AlignArena {
         &mut head[..len]
     }
 
+    /// Shrink the most recent `alloc` to `used` bytes, merging the tail back
+    /// into the free region. Lets a file read reserve pessimistically and
+    /// keep only what it filled — the copy a staging buffer would need
+    /// disappears. `buf` must be the latest allocation with no `alloc` in
+    /// between (checked); the returned range was never written, so the
+    /// arena's zero-fill guarantee holds.
+    fn shrink_last(&mut self, buf: &'static mut [u8], used: usize) -> &'static mut [u8] {
+        let need_old = buf.len().div_ceil(8) * 8;
+        let need_new = used.div_ceil(8) * 8;
+        unsafe {
+            let end = buf.as_mut_ptr().add(need_old);
+            assert!(
+                std::ptr::eq(end, self.free.as_ptr()),
+                "shrink_last: not the latest allocation"
+            );
+            let start = buf.as_mut_ptr().add(need_new);
+            self.free =
+                std::slice::from_raw_parts_mut(start, (need_old - need_new) + self.free.len());
+        }
+        &mut buf[..used]
+    }
+
 
     /// mmap a zeroed block, 2 MiB-aligned and advised MADV_HUGEPAGE so the
     /// kernel backs it with huge pages on first touch. Alignment is earned by
@@ -132,6 +154,50 @@ pub fn aligned_static_copy(data: &[u8]) -> &'static [u8] {
     })
 }
 
+/// Move a value into the arena and return a leaked reference to it. Like
+/// `Box::leak(Box::new(val))` without the allocator round-trip — used for
+/// the per-file `ObjectFile`s that travel through the input pipeline (the
+/// enums stay pointer-sized) and never need freeing.
+pub fn arena_box<T>(val: T) -> &'static mut T {
+    const {
+        assert!(align_of::<T>() <= 8, "arena_box: alignment above 8 unsupported");
+    }
+    ALIGN_ARENA.with(|a| {
+        let bytes = a.borrow_mut().alloc(size_of::<T>());
+        // SAFETY: fresh, exclusive, suitably aligned arena memory; the value
+        // is moved in before the reference is formed.
+        unsafe {
+            let ptr = bytes.as_mut_ptr().cast::<T>();
+            ptr.write(val);
+            &mut *ptr
+        }
+    })
+}
+
+/// Bump-allocate a leaked slice of `len` copies of `fill` from the arena.
+/// The malloc-free replacement for the per-file `vec![fill; n]` tables that
+/// live for the rest of the link anyway: a glibc malloc + eventual free pair
+/// per file was ~a third of the link's single-core instructions in aggregate.
+/// Thread-local under rayon, so parallel builders never contend.
+pub fn arena_slice<T: Copy>(len: usize, fill: T) -> &'static mut [T] {
+    const {
+        assert!(align_of::<T>() <= 8, "arena_slice: alignment above 8 unsupported");
+    }
+    ALIGN_ARENA.with(|a| {
+        let bytes = a.borrow_mut().alloc(len * size_of::<T>());
+        // SAFETY: the arena hands out fresh, 8-byte-aligned (≥ align_of::<T>,
+        // checked above), never-reused memory of exactly the right size;
+        // every element is initialized before the slice is formed.
+        unsafe {
+            let ptr = bytes.as_mut_ptr().cast::<T>();
+            for i in 0..len {
+                ptr.add(i).write(fill);
+            }
+            std::slice::from_raw_parts_mut(ptr, len)
+        }
+    })
+}
+
 /// Files at or below this size are `read` into an arena instead of mmapped.
 /// mmap takes the process-wide mmap_lock in the kernel, so parallel mmaps of
 /// thousands of small objects serialize — and every byte the link later
@@ -149,21 +215,24 @@ const PROBE: usize = 128 * 1024;
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    // Optimistically read into a thread-local staging buffer one byte larger
-    // than the probe size: a short read proves the file fit and skips the
-    // stat syscall entirely, and only the exact size is copied into the
-    // arena. A full read means the file is bigger; only then stat it, and
-    // either read the remainder (mid-size) or fall through to mmap (large).
-    let staged = STAGING.with(|s| -> std::io::Result<Option<&'static [u8]>> {
-        let mut buf = s.borrow_mut();
-        let n = read_full(&file, &mut buf)?;
+    // Optimistically read straight into an arena reservation one byte larger
+    // than the probe size: a short read proves the file fit — keep exactly
+    // the filled prefix and return the tail to the arena, no staging copy,
+    // no stat. A full read means the file is bigger; only then stat it, and
+    // either read the remainder (mid-size; the probe-sized reservation is
+    // abandoned, which at most strands a probe's worth of one block) or
+    // give the reservation back whole and fall through to mmap (large).
+    let staged = ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
+        let buf = a.borrow_mut().alloc(PROBE + 1);
+        let n = read_full(&file, buf)?;
         if n <= PROBE {
-            return Ok(Some(aligned_static_copy(&buf[..n])));
+            return Ok(Some(a.borrow_mut().shrink_last(buf, n)));
         }
         let len = file.metadata()?.len();
         if len <= READ_THRESHOLD {
-            // Mid-size: land the probe in the arena and pread the rest.
-            let out = ALIGN_ARENA.with(|a| a.borrow_mut().alloc(len as usize));
+            // Mid-size: land the probe bytes in an exact-size reservation
+            // and pread the rest.
+            let out = a.borrow_mut().alloc(len as usize);
             out[..n].copy_from_slice(&buf[..n]);
             let got = read_at_full(&file, &mut out[n..], n as u64)?;
             if n + got != len as usize {
@@ -172,8 +241,9 @@ pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
                     "file changed size while reading",
                 ));
             }
-            return Ok(Some(out));
+            return Ok(Some(&*out));
         }
+        a.borrow_mut().shrink_last(buf, 0);
         Ok(None)
     });
     match staged {
@@ -189,15 +259,6 @@ pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     // and demand-faulting serializes on I/O.
     let _ = mmap.advise(memmap2::Advice::WillNeed);
     Ok(Box::leak(Box::new(mmap)))
-}
-
-thread_local! {
-    /// Staging buffer for the optimistic small-file read: probe size + 1 so a
-    /// full read distinguishes "exactly PROBE bytes" from "larger". THP-
-    /// backed via the arena's block mapper — a plain Vec would cost dozens of
-    /// first-touch page faults per thread.
-    static STAGING: std::cell::RefCell<&'static mut [u8]> =
-        std::cell::RefCell::new(&mut AlignArena::map_block(PROBE + 1)[..PROBE + 1]);
 }
 
 /// Read from the start of `file` via pread until `buf` is full or EOF,
@@ -296,8 +357,8 @@ pub struct ObjectFile {
     /// For each section index, the relocations targeting it (empty if none).
     /// Precomputed at parse so the hot relocation path is a plain index, and
     /// so a 2-aligned member's rela tables are aligned once rather than
-    /// re-cast on every access.
-    relas: Vec<&'static [Rela]>,
+    /// re-cast on every access. Arena-backed: one table per file, never freed.
+    relas: &'static [&'static [Rela]],
     /// Indices of SHT_GROUP sections (COMDAT candidates).
     pub group_sections: Vec<u32>,
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
@@ -417,7 +478,7 @@ impl ObjectFile {
         // symbol index up front so the downstream fast paths (which index
         // `symbols`/`values` by `rela.sym()` without bounds checks, for speed)
         // can never be driven out of bounds by a malformed object.
-        let mut relas: Vec<&'static [Rela]> = vec![&[]; shnum];
+        let relas: &'static mut [&'static [Rela]] = arena_slice(shnum, &[] as &[Rela]);
         let mut group_sections = Vec::new();
         let nsyms = symbols.len() as u32;
         for (i, shdr) in sections.iter().enumerate() {
@@ -621,7 +682,7 @@ pub enum LazySym {
 /// cheap symbol summary until the reachability fixpoint extracts it, or a
 /// shared object contributing runtime-bound definitions.
 pub enum LoadedFile {
-    Eager(ObjectFile),
+    Eager(&'static mut ObjectFile),
     Lazy {
         name: String,
         data: &'static [u8],
@@ -771,8 +832,12 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
 /// all inside the same parallel loop. Only LTO candidates stay raw, because
 /// a linker plugin (not us) must consume their bits.
 pub enum RawInput {
-    /// A regular relocatable object (or --whole-archive member), fully parsed.
-    Object(ObjectFile),
+    /// A regular relocatable object (or --whole-archive member), fully
+    /// parsed. Arena-boxed so the enum stays pointer-sized through the
+    /// expansion collects — moving a ~200-byte ObjectFile by value through
+    /// every collect/flatten showed up as a few percent of the link's
+    /// instructions, and a heap Box would pay a malloc/free pair per file.
+    Object(&'static mut ObjectFile),
     /// Possible LTO input: raw bitcode, or an ELF object carrying
     /// `.gnu.lto_*` sections. Left unparsed for the plugin claim pass.
     /// `lazy` marks an archive member outside --whole-archive, which — if no
@@ -959,7 +1024,7 @@ pub fn load_all(
 
 /// Fully parse an object, realigning archive-member bytes when the ar
 /// format's 2-byte alignment breaks our zero-copy Pod casts.
-pub fn parse_object(name: String, data: &'static [u8]) -> Result<ObjectFile> {
+pub fn parse_object(name: String, data: &'static [u8]) -> Result<&'static mut ObjectFile> {
     // Bitcode reaching here means LTO didn't consume it: no plugin was found,
     // or the plugin declined it. Report that clearly rather than failing the
     // ELF parse with a cryptic magic-mismatch error.
@@ -973,7 +1038,9 @@ pub fn parse_object(name: String, data: &'static [u8]) -> Result<ObjectFile> {
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
-    ObjectFile::parse(name.clone(), data).with_context(|| format!("failed to parse {name}"))
+    ObjectFile::parse(name.clone(), data)
+        .map(arena_box)
+        .with_context(|| format!("failed to parse {name}"))
 }
 
 /// Materialize the live subset chosen by the extraction fixpoint: eager
@@ -997,18 +1064,27 @@ pub fn materialize(
     }
     // Only extracted lazy members still need parsing; an all-eager list (the
     // common object-only link) skips the parallel pass and its barrier.
+    // Move each arena-boxed object into the final dense table with a plain
+    // bitwise read: the arena slot is never touched again (and never dropped
+    // — the arena leaks by design), so no double-use can occur.
+    let take = |obj: &'static mut ObjectFile| -> ObjectFile {
+        // SAFETY: `obj` is an exclusive reference to an arena slot this
+        // pipeline created via `arena_box` and hands over exactly once; the
+        // slot is dead after the read.
+        unsafe { std::ptr::read(obj) }
+    };
     let objects: Vec<ObjectFile> = if objs.iter().any(|f| matches!(f, LoadedFile::Lazy { .. })) {
         objs.into_par_iter()
             .map(|f| match f {
-                LoadedFile::Eager(obj) => Ok(obj),
-                LoadedFile::Lazy { name, data, .. } => parse_object(name, data),
+                LoadedFile::Eager(obj) => Ok(take(obj)),
+                LoadedFile::Lazy { name, data, .. } => parse_object(name, data).map(take),
                 LoadedFile::Dso(_) => unreachable!(),
             })
             .collect::<Result<_>>()?
     } else {
         objs.into_iter()
             .map(|f| match f {
-                LoadedFile::Eager(obj) => obj,
+                LoadedFile::Eager(obj) => take(obj),
                 _ => unreachable!(),
             })
             .collect()

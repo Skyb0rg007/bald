@@ -19,7 +19,7 @@ use bald_resolve::{Definition, Resolution};
 pub struct Bin {
     pub outsecs: OutSecs,
     /// placements[file][shndx]
-    pub placements: Vec<Vec<Placement>>,
+    pub placements: Vec<&'static mut [Placement]>,
     /// Fragment maps for SHF_MERGE input sections, keyed by (file, shndx).
     pub merge: FxHashMap<(u32, u32), FragMap>,
     /// (global idx, offset in .bss) per common symbol.
@@ -137,6 +137,7 @@ fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
 
 
 /// Per-section binning verdict from the parallel classification pass.
+#[derive(Clone, Copy)]
 enum SecClass {
     Dropped,
     Merge,
@@ -152,6 +153,7 @@ enum SecClass {
 /// One file's contribution to one output section: every same-named placed
 /// section of the file, laid out relative to a base the serial fold aligns
 /// to `align` (the members' max, so member-level `align_up`s stay exact).
+#[derive(Clone, Copy)]
 struct Chunk {
     name: &'static [u8],
     /// sh_flags of the file's first contributor (creation flags for get_sec).
@@ -163,9 +165,62 @@ struct Chunk {
     align: u64,
 }
 
+/// Fixed-capacity chunk list: files contribute to a handful of output names,
+/// so an inline array covers virtually every object without a heap Vec per
+/// file; the occasional exotic file spills to a Vec.
+enum Chunks {
+    Inline([Chunk; Chunks::INLINE], usize),
+    Spilled(Vec<Chunk>),
+}
+
+impl Chunks {
+    const INLINE: usize = 8;
+    const EMPTY: Chunk =
+        Chunk { name: b"", first_flags: 0, wx: 0, sh_type: 0, size: 0, align: 1 };
+
+    fn new() -> Self {
+        Chunks::Inline([Self::EMPTY; Self::INLINE], 0)
+    }
+
+    fn as_slice(&self) -> &[Chunk] {
+        match self {
+            Chunks::Inline(arr, n) => &arr[..*n],
+            Chunks::Spilled(v) => v,
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [Chunk] {
+        match self {
+            Chunks::Inline(arr, n) => &mut arr[..*n],
+            Chunks::Spilled(v) => v,
+        }
+    }
+
+    fn push(&mut self, c: Chunk) -> usize {
+        match self {
+            Chunks::Inline(arr, n) => {
+                if *n < Self::INLINE {
+                    arr[*n] = c;
+                    *n += 1;
+                    return *n - 1;
+                }
+                let mut v = arr[..*n].to_vec();
+                v.push(c);
+                let idx = v.len() - 1;
+                *self = Chunks::Spilled(v);
+                idx
+            }
+            Chunks::Spilled(v) => {
+                v.push(c);
+                v.len() - 1
+            }
+        }
+    }
+}
+
 struct FileBin {
-    classes: Vec<SecClass>,
-    chunks: Vec<Chunk>,
+    classes: &'static [SecClass],
+    chunks: Chunks,
     stack_exec: bool,
 }
 
@@ -177,9 +232,9 @@ fn classify_file(
     comdat_mask: Option<&[bool]>,
     strip_debug: bool,
     deletions: &Deletions,
-) -> Result<FileBin> {
-    let mut classes = Vec::with_capacity(obj.sections.len());
-    let mut chunks: Vec<Chunk> = Vec::new();
+) -> Result<&'static mut FileBin> {
+    let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
+    let mut chunks = Chunks::new();
     let mut stack_exec = false;
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         let in_name = match obj.section_name(shdr) {
@@ -193,27 +248,27 @@ fn classify_file(
             if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
                 stack_exec = true;
             }
-            classes.push(SecClass::Dropped);
+            classes[shndx] = SecClass::Dropped;
             continue;
         }
         if shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
         {
-            classes.push(SecClass::Merge);
+            classes[shndx] = SecClass::Merge;
             continue;
         }
         if in_name == b".note.gnu.property" {
-            classes.push(SecClass::Property);
+            classes[shndx] = SecClass::Property;
             continue;
         }
         if in_name == b".riscv.attributes" {
-            classes.push(SecClass::RiscvAttrs);
+            classes[shndx] = SecClass::RiscvAttrs;
             continue;
         }
         if in_name == b".eh_frame"
             || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
         {
-            classes.push(SecClass::EhFrame);
+            classes[shndx] = SecClass::EhFrame;
             continue;
         }
         let name = output_name(in_name);
@@ -224,31 +279,31 @@ fn classify_file(
         }
         // Files contribute to a handful of output names; a linear scan beats
         // a hash map at this size.
-        let ci = match chunks.iter().position(|c| c.name == name) {
+        let ci = match chunks.as_slice().iter().position(|c| c.name == name) {
             Some(ci) => ci,
-            None => {
-                chunks.push(Chunk {
-                    name,
-                    first_flags: shdr.sh_flags,
-                    wx: 0,
-                    sh_type: shdr.sh_type,
-                    size: 0,
-                    align: 1,
-                });
-                chunks.len() - 1
-            }
+            None => chunks.push(Chunk {
+                name,
+                first_flags: shdr.sh_flags,
+                wx: 0,
+                sh_type: shdr.sh_type,
+                size: 0,
+                align: 1,
+            }),
         };
-        let c = &mut chunks[ci];
+        let c = &mut chunks.as_mut_slice()[ci];
         c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
         if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
             c.sh_type = shdr.sh_type;
         }
         c.align = c.align.max(align);
         c.size = align_up(c.size, align);
-        classes.push(SecClass::Normal { chunk: ci as u32, rel: c.size });
+        classes[shndx] = SecClass::Normal { chunk: ci as u32, rel: c.size };
         c.size += sec_size;
     }
-    Ok(FileBin { classes, chunks, stack_exec })
+    // Arena-boxed: FileBin carries an inline chunk array, and letting the
+    // fallible parallel collect shuffle ~half-KB values through its merge
+    // buffers measured as megabytes of memcpy.
+    Ok(bald_input::arena_box(FileBin { classes, chunks, stack_exec }))
 }
 
 pub fn bin_sections(
@@ -263,7 +318,7 @@ pub fn bin_sections(
     let relocatable = opts.relocatable;
 
     let mut outsecs = OutSecs::default();
-    let mut placements: Vec<Vec<Placement>>;
+    let mut placements: Vec<&'static mut [Placement]>;
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     let mut property_inputs: Vec<(u32, u32)> = Vec::new();
     let stack_exec;
@@ -287,7 +342,7 @@ pub fn bin_sections(
                 t0 = now;
             }
         };
-        let file_bins: Vec<FileBin> = files
+        let file_bins: Vec<&'static mut FileBin> = files
             .par_iter()
             .enumerate()
             .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, deletions))
@@ -296,13 +351,14 @@ pub fn bin_sections(
         stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
         // Serial fold: chunk bases, in file order.
-        let mut chunk_places: Vec<Vec<(u32, u64)>> = Vec::with_capacity(files.len());
+        let mut chunk_places: Vec<&'static [(u32, u64)]> = Vec::with_capacity(files.len());
         // At most one .riscv.attributes section is kept in the whole link
         // (first in file order): (file, shndx) -> (outsec, offset).
         let mut riscv_attr_place: Option<(u32, u32, u32, u64)> = None;
         for (fi, fb) in file_bins.iter().enumerate() {
-            let mut places = Vec::with_capacity(fb.chunks.len());
-            for c in &fb.chunks {
+            let chunks = fb.chunks.as_slice();
+            let places = bald_input::arena_slice(chunks.len(), (0u32, 0u64));
+            for (ci, c) in chunks.iter().enumerate() {
                 let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
                 let osec = &mut outsecs[idx as usize];
                 osec.flags |= c.wx;
@@ -311,7 +367,7 @@ pub fn bin_sections(
                 }
                 osec.align = osec.align.max(c.align);
                 osec.size = align_up(osec.size, c.align);
-                places.push((idx, osec.size));
+                places[ci] = (idx, osec.size);
                 osec.size += c.size;
             }
             chunk_places.push(places);
@@ -347,9 +403,10 @@ pub fn bin_sections(
             .map(|(fi, _)| {
                 let fb = &file_bins[fi];
                 let places = &chunk_places[fi];
-                let mut out = Vec::with_capacity(fb.classes.len());
+                let out =
+                    bald_input::arena_slice(fb.classes.len(), Placement { out_sec: DROPPED, offset: 0 });
                 for (shndx, class) in fb.classes.iter().enumerate() {
-                    out.push(match *class {
+                    out[shndx] = match *class {
                         SecClass::Dropped | SecClass::Property => {
                             Placement { out_sec: DROPPED, offset: 0 }
                         }
@@ -365,7 +422,7 @@ pub fn bin_sections(
                             let (idx, base) = places[chunk as usize];
                             Placement { out_sec: idx, offset: base + rel }
                         }
-                    });
+                    };
                 }
                 out
             })
@@ -398,7 +455,8 @@ pub fn bin_sections(
     // one link share an ISA); a full attribute merge is future work.
     let mut riscv_attrs_kept = false;
     for (file_idx, obj) in files.iter().enumerate() {
-        let mut file_placements = Vec::with_capacity(obj.sections.len());
+        let file_placements =
+            bald_input::arena_slice(obj.sections.len(), Placement { out_sec: DROPPED, offset: 0 });
         let comdat_mask = discarded[file_idx].as_deref();
         // Under -r, members of surviving COMDAT groups must remain whole
         // sections so the re-emitted SHT_GROUP can reference them; bin them
@@ -437,10 +495,7 @@ pub fn bin_sections(
             };
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
             if comdat_dropped || !is_placed(shdr, in_name, strip_debug) {
-                file_placements.push(Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                });
+                file_placements[shndx] = Placement { out_sec: DROPPED, offset: 0 };
                 continue;
             }
             // Gate on the SHF_MERGE flag before fetching the section bytes and
@@ -452,10 +507,7 @@ pub fn bin_sections(
                 && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
             {
                 merge_inputs.push((file_idx as u32, shndx as u32));
-                file_placements.push(Placement {
-                    out_sec: MERGE_SEC,
-                    offset: 0,
-                });
+                file_placements[shndx] = Placement { out_sec: MERGE_SEC, offset: 0 };
                 continue;
             }
             // Program property notes are not concatenated: their properties
@@ -463,15 +515,12 @@ pub fn bin_sections(
             // synthetic note built below.
             if in_name == b".note.gnu.property" {
                 property_inputs.push((file_idx as u32, shndx as u32));
-                file_placements.push(Placement {
-                    out_sec: DROPPED,
-                    offset: 0,
-                });
+                file_placements[shndx] = Placement { out_sec: DROPPED, offset: 0 };
                 continue;
             }
             if in_name == b".riscv.attributes" {
                 if riscv_attrs_kept {
-                    file_placements.push(Placement { out_sec: DROPPED, offset: 0 });
+                    file_placements[shndx] = Placement { out_sec: DROPPED, offset: 0 };
                     continue;
                 }
                 riscv_attrs_kept = true;
@@ -481,10 +530,7 @@ pub fn bin_sections(
                 && (in_name == b".eh_frame"
                     || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.')))
             {
-                file_placements.push(Placement {
-                    out_sec: EH_FRAME_SEC,
-                    offset: 0,
-                });
+                file_placements[shndx] = Placement { out_sec: EH_FRAME_SEC, offset: 0 };
                 continue;
             }
             let name = output_name(in_name);
@@ -509,10 +555,7 @@ pub fn bin_sections(
             }
             osec.align = osec.align.max(align);
             osec.size = align_up(osec.size, align);
-            file_placements.push(Placement {
-                out_sec: idx,
-                offset: osec.size,
-            });
+            file_placements[shndx] = Placement { out_sec: idx, offset: osec.size };
             osec.size += sec_size;
         }
         placements.push(file_placements);
@@ -539,7 +582,7 @@ fn finish_bin(
     opts: &Options,
     deletions: &Deletions,
     mut outsecs: OutSecs,
-    mut placements: Vec<Vec<Placement>>,
+    mut placements: Vec<&'static mut [Placement]>,
     merge_inputs: Vec<(u32, u32)>,
     property_inputs: Vec<(u32, u32)>,
     stack_exec: bool,

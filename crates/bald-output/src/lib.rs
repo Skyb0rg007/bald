@@ -102,11 +102,18 @@ pub fn write(
     let out: &mut [u8] = &mut map;
     mark("open+mmap");
 
-    // --- Collect copy jobs (one per non-empty PROGBITS input section).
-    // Serial on purpose: parallelizing this walk (per-file flat_map + a
-    // parallel sort) measured *slower* at this size — rayon's splitting
-    // overhead exceeds the ~0.3 ms of pure lookups it distributes.
-    let mut jobs: Vec<Job> = Vec::new();
+    // --- Collect copy jobs (one per non-empty PROGBITS input section),
+    // bucketed per output section. Serial on purpose: parallelizing this
+    // walk measured *slower* at this size. Within one output section the
+    // walk already yields ascending offsets (chunk bases grow in file order,
+    // members in section order), so ordering jobs by output position is a
+    // bucket concatenation, not a comparison sort — the sort was ~10% of the
+    // link's single-core instructions. The one exception is the init/fini
+    // arrays, whose placements were re-sorted by ctor priority; a bucket
+    // that comes out non-monotonic falls back to sorting just itself.
+    let mut buckets: Vec<Vec<Job>> = Vec::new();
+    buckets.resize_with(layout.outsecs.len(), Vec::new);
+    let mut total_jobs = 0usize;
     for (file_idx, obj) in files.iter().enumerate() {
         for (shndx, shdr) in obj.sections.iter().enumerate() {
             let p = &layout.placements[file_idx][shndx];
@@ -122,7 +129,7 @@ pub fn write(
             if osec.is_nobits() {
                 continue;
             }
-            jobs.push(Job {
+            buckets[p.out_sec as usize].push(Job {
                 file: file_idx as u32,
                 shndx: shndx as u32,
                 out_off: osec.offset + p.offset,
@@ -131,9 +138,21 @@ pub fn write(
                     - layout.deletions.total(file_idx as u32, shndx as u32),
                 addr: osec.addr + p.offset,
             });
+            total_jobs += 1;
         }
     }
-    jobs.sort_unstable_by_key(|j| j.out_off);
+    let mut bucket_order: Vec<u32> = (0..buckets.len() as u32)
+        .filter(|&i| !buckets[i as usize].is_empty())
+        .collect();
+    bucket_order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
+    let mut jobs: Vec<Job> = Vec::with_capacity(total_jobs);
+    for &i in &bucket_order {
+        let b = &mut buckets[i as usize];
+        if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
+            b.sort_unstable_by_key(|j| j.out_off);
+        }
+        jobs.append(b);
+    }
     mark("jobs");
 
     // Split the output buffer into one disjoint slice per job. Fresh mmap
@@ -856,9 +875,18 @@ fn build_symtab(
     // — a prefix-sum parallel assembly was tried and measured slower (2000
     // mostly-tiny chunks give rayon more scheduling than copying).
     let total: usize = 1 + local_chunks.iter().map(|c| c.len()).sum::<usize>() + global_syms.len();
+    // Pre-size the string table too: growth by doubling would re-copy the
+    // accumulated bytes several times over.
+    let total_names: usize = local_chunks
+        .iter()
+        .flatten()
+        .chain(global_syms.iter())
+        .map(|(_, n)| n.len() + 1)
+        .sum();
     let mut syms: Vec<Sym> = Vec::with_capacity(total);
     syms.push(bytemuck::Zeroable::zeroed());
-    let mut strtab: Vec<u8> = vec![0];
+    let mut strtab: Vec<u8> = Vec::with_capacity(1 + total_names);
+    strtab.push(0);
     let push = |syms: &mut Vec<Sym>, strtab: &mut Vec<u8>, mut s: Sym, name: &[u8]| {
         s.st_name = strtab.len() as u32;
         strtab.extend_from_slice(name);

@@ -224,6 +224,20 @@ pub fn parse<I: Iterator<Item = String>>(mut argv: I) -> Result<Args> {
     let mut plugin_opts: Vec<String> = Vec::new();
 
     while let Some(arg) = argv.next() {
+        // Fast path: anything not starting with '-' is an input file. The
+        // option match below is a long chain of literal and prefix tests all
+        // beginning with '-'; on a many-object command line, running a few
+        // dozen of them per object file was ~4% of the whole link's
+        // instructions.
+        if !arg.starts_with('-') {
+            inputs.push(Input {
+                kind: InputKind::File(PathBuf::from(arg)),
+                as_needed,
+                whole_archive,
+                link_static,
+            });
+            continue;
+        }
         let mut next = |flag: &str| -> Result<String> {
             argv.next()
                 .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))

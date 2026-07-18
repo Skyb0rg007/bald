@@ -430,7 +430,7 @@ pub struct Layout {
     /// Output sections in address order (indices into `outsecs`).
     pub order: Vec<u32>,
     /// placements[file][shndx]
-    pub placements: Vec<Vec<Placement>>,
+    pub placements: Vec<&'static mut [Placement]>,
     pub segments: Vec<Segment>,
     pub got: GotTable,
     pub got_sec: Option<u32>,
@@ -471,11 +471,11 @@ pub struct Layout {
     pub file_data_end: u64,
     pub phnum: u64,
     /// Fully resolved symbol values for every file: values[file][sym_idx].
-    pub values: Vec<Vec<u64>>,
+    pub values: Vec<&'static [u64]>,
     /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
     /// SHF_MERGE output section, so the apply pass must remap S+A through the
     /// fragment table. Precomputed to keep that per-relocation test to one load.
-    pub merge_sym: Vec<Vec<bool>>,
+    pub merge_sym: Vec<&'static [bool]>,
     pub entry_addr: u64,
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,

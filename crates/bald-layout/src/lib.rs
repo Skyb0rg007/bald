@@ -631,12 +631,14 @@ fn assign_addresses(
     // form is three loads including a nested `placements` index; a per-symbol
     // flag collapses it to one. The addend still selects the fragment at apply
     // time, so only the *predicate* is precomputed here, not the value.
-    let (values, merge_sym): (Vec<Vec<u64>>, Vec<Vec<bool>>) = files
+    let (values, merge_sym): (Vec<&'static [u64]>, Vec<&'static [bool]>) = files
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
-            let mut vals = vec![0u64; obj.symbols.len()];
-            let mut mflags = vec![false; obj.symbols.len()];
+            // Arena-backed: these tables live for the rest of the link, so a
+            // malloc/free pair per file is pure overhead.
+            let vals = bald_input::arena_slice(obj.symbols.len(), 0u64);
+            let mflags = bald_input::arena_slice(obj.symbols.len(), false);
             for (i, sym) in obj.symbols.iter().enumerate() {
                 mflags[i] = sym.sym_type() == STT_SECTION
                     && sym.st_shndx < SHN_LORESERVE
@@ -678,7 +680,7 @@ fn assign_addresses(
                     }
                 }
             }
-            (vals, mflags)
+            (&*vals, &*mflags)
         })
         .unzip();
 

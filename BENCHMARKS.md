@@ -51,6 +51,42 @@ the probe read of a >1 MiB archive plus fixed per-link costs that the
 many-object regime amortizes. gold already led that row; the design target
 (many-object links) is where the 22% landed.
 
+## Update — 2026-07-18 (later): single-core instruction diet
+
+Callgrind (exact instruction counts, immune to this container's wall-clock
+noise) showed **37% of the link's user-space instructions inside glibc
+malloc/free** and another 14% in memcpy — almost all of it per-file
+bookkeeping, not real linking work. A sequence of arena/layout changes cut
+total instructions **19.40M → 11.22M (−42%)** on the 2000-object workload,
+which the wall clock confirms where it can: 4-thread median 12.6 → 11.2 ms
+(min now under 10 ms), single-thread task-clock −10%, and the musl archive
+link −6–9% (recovering the earlier probe-read regression entirely).
+
+What changed:
+
+- Per-file fixed-size tables (`relas`, placements, symbol values, merge
+  flags, `file_globals`, section classes, resolve's shard-bucketed
+  occurrence lists) are bump-allocated from the leaked input arena via
+  `arena_slice`/`arena_box` instead of individual `Vec`s: no malloc, no
+  free, no drop walk. `ObjectFile`s are arena-boxed so pipeline enums stay
+  pointer-sized and collects move 8 bytes, not ~200.
+- Small-file loads now read straight into an arena reservation and return
+  the unused tail (`shrink_last`) — the staging-buffer copy is gone.
+- The big per-link structures are `mem::forget`-leaked once the output is
+  written: their destructors ran *before* the fork parent was signalled,
+  i.e. on the caller-visible critical path, and walked thousands of heap
+  objects for nothing.
+- Argument parsing short-circuits non-dash args (2000 object paths were
+  each running a ~35-pattern option match — 3.7% of all instructions).
+- The copy-job ordering in the write phase is a per-output-section bucket
+  concatenation instead of a comparison sort (~10% of instructions): the
+  binning fold already yields ascending offsets within each output
+  section, with a per-bucket sort fallback for the priority-reordered
+  init/fini arrays.
+- The output symbol/string tables are pre-sized (no growth re-copies), and
+  classification chunks live in a fixed inline array instead of a Vec per
+  file.
+
 Measured dead ends, so nobody re-treads them:
 
 - **io_uring input loading** (batched open/read on per-thread rings, both
