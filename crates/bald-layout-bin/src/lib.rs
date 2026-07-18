@@ -257,8 +257,19 @@ fn classify_file(
     deletions: &Deletions,
 ) -> Result<&'static mut FileBin> {
     let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
-    let mut chunks = Chunks::new();
-    let mut stack_exec = false;
+    // The FileBin is built IN the arena from the start: its inline chunk
+    // array makes it ~500 bytes, and building it on the stack then moving it
+    // into `arena_box` at the end was a per-file memcpy on the profile.
+    // `classes` stays a local mutable slice during the loop (the field would
+    // alias it) and is attached at the end.
+    let fb = bald_input::arena_box(FileBin {
+        classes: &[],
+        chunks: Chunks::new(),
+        stack_exec: false,
+        merge_secs: &[],
+        special_secs: &[],
+        has_eh_frame: false,
+    });
     // Arena-backed at full section capacity (a few dozen bytes of slack per
     // file) instead of heap Vecs: these are 0–2 entries for almost every
     // file, and the empty-Vec first-push malloc plus the eventual free was a
@@ -268,7 +279,6 @@ fn classify_file(
     let mut merge_n = 0usize;
     let special_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
     let mut special_n = 0usize;
-    let mut has_eh_frame = false;
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         let in_name = match obj.section_name(shdr) {
             n if n.starts_with(b".zdebug_")
@@ -280,7 +290,7 @@ fn classify_file(
         };
         if comdat_mask.is_some_and(|m| m[shndx]) || !is_placed(shdr, in_name, strip_debug) {
             if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
-                stack_exec = true;
+                fb.stack_exec = true;
             }
             classes[shndx] = SecClass::Dropped;
             continue;
@@ -309,7 +319,7 @@ fn classify_file(
             || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
         {
             classes[shndx] = SecClass::EhFrame;
-            has_eh_frame = true;
+            fb.has_eh_frame = true;
             continue;
         }
         let name = output_name(in_name);
@@ -322,13 +332,13 @@ fn classify_file(
         // a hash map at this size.
         // Pointer identity first: `output_name` returns interned constants,
         // so repeat names in a file compare in two instructions.
-        let ci = match chunks
+        let ci = match fb.chunks
             .as_slice()
             .iter()
             .position(|c| std::ptr::eq(c.name, name) || c.name == name)
         {
             Some(ci) => ci,
-            None => chunks.push(Chunk {
+            None => fb.chunks.push(Chunk {
                 name,
                 first_flags: shdr.sh_flags,
                 wx: 0,
@@ -337,7 +347,7 @@ fn classify_file(
                 align: 1,
             }),
         };
-        let c = &mut chunks.as_mut_slice()[ci];
+        let c = &mut fb.chunks.as_mut_slice()[ci];
         c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
         if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
             c.sh_type = shdr.sh_type;
@@ -350,14 +360,10 @@ fn classify_file(
     // Arena-boxed: FileBin carries an inline chunk array, and letting the
     // fallible parallel collect shuffle ~half-KB values through its merge
     // buffers measured as megabytes of memcpy.
-    Ok(bald_input::arena_box(FileBin {
-        classes,
-        chunks,
-        stack_exec,
-        merge_secs: &merge_buf[..merge_n],
-        special_secs: &special_buf[..special_n],
-        has_eh_frame,
-    }))
+    fb.classes = classes;
+    fb.merge_secs = &merge_buf[..merge_n];
+    fb.special_secs = &special_buf[..special_n];
+    Ok(fb)
 }
 
 pub fn bin_sections(

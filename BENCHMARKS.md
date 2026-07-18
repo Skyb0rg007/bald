@@ -315,6 +315,37 @@ scales with name length, so C++ links with long mangled names should see
 several times this workload's benefit, since the old cost re-read and
 re-hashed every byte of every name.
 
+## Update — 2026-07-18 (eleventh round): one win, one instructive dead end
+
+Another sweep over the profile: **27.63M → 27.26M (−368k, −1.3%)**,
+byte-identical outputs.
+
+**Landed: FileBin is built in the arena from the start.** Its inline chunk
+array makes it ~500 bytes, and building it on the stack then moving it into
+`arena_box` at the end of `classify_file` was a per-file memcpy. Allocating
+it first and filling through the reference removed more than the move
+itself measured (−368k vs the ~154k memcpy) — the big stack temp was
+evidently costing the loop codegen too.
+
+**Dead end, reverted: hand-inlined name compares.** ~175k of libc memcmp +
+~170k of inlined slice-compare traced to `starts_with(b"...")` and slice
+`==` on short names, at ~25 fixed instructions per call. Two replacement
+formulations were measured — const-size array copy + array `==`, and
+explicit const-unrolled u64 loads — and both were *slower* than the code
+they replaced (+258k and +445k full-process): the array equality lowered to
+bytewise machinery, and the forced inlining bloated every calling loop.
+The compiler's existing mix of inline compares and occasional memcmp beats
+both. Reverted wholesale; the numbers are recorded here so nobody tries it
+again without new evidence.
+
+**Sized and declined:** the ~310k of small memcpys in the symtab name
+appends are LLVM's loop-idiom pass converting `copy_bytes`' word loop back
+into memcpy calls at ~13-byte sizes; every safe fix is a fragile
+past-the-boundary pointer trick (clobbered NUL terminators, source
+overreads at mmap page ends) for ~150k. The resolve globals concatenation
+(384k) remains the price of a dense, indexable globals table — a two-level
+table would tax every `globals[gidx]` access in the link.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral
