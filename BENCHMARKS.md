@@ -346,6 +346,50 @@ overreads at mmap page ends) for ~150k. The resolve globals concatenation
 (384k) remains the price of a dense, indexable globals table — a two-level
 table would tax every `globals[gidx]` access in the link.
 
+## Update — 2026-07-18 (twelfth round): a C++ workload, and what it exposed
+
+The benchmark suite had a blind spot: every workload was C, with ~10-byte
+symbol names and ~13 sections per object. Real C++ links look nothing like
+that, so `scripts/gen-bench-cpp.py` now generates **Workload 4**: 301
+objects, 3,917 live symbols with ~130-byte mangled names (deep namespaces +
+templates), COMDAT template instantiations duplicated across every TU,
+`-ffunction-sections`/`-fdata-sections` (56 sections per object),
+SHF_MERGE strings, `--gc-sections`, and a dense cross-TU call graph. The
+output runs without libc and exits with a checkable code; all six linkers
+produce a binary with identical behavior.
+
+First profile on it exposed two real problems:
+
+- **The parallel-binning cutoff counted files, not work.** At 301 files
+  (< the 512-file cutoff) the entire classify pass ran serially inside
+  `bin_sections` — ~7M instructions, 20% of the link, on one core — because
+  the cutoff was tuned on C objects whose per-file classify cost is a tenth
+  of these. The threshold is now **8192 total sections**, which puts this
+  workload (17k sections) on the parallel path while leaving the musl link
+  (~1.5k) serial as before.
+- **The SWAR name-scan loops paid slice/`Result` ceremony per word.** The
+  `rest[i..i+8].try_into()` idiom in `c_str`/`c_str_hash` did not fold
+  away — invisible at 1-2 words per C name, roughly a doubling at 17 words
+  per mangled name (~1.2M instructions of it). Both loops now use explicit
+  bounds-guarded unaligned reads.
+
+Result on Workload 4: **37.46M → 32.44M instructions (−13.4%)**, wall min
+9.5 → 8.9 ms, byte-identical output. The C workload is untouched
+(byte-identical, 27.26M → 27.19M) and musl is unchanged. Same-box table:
+
+| Linker         | W4 (301 C++ objects, min / median) |
+|----------------|-----------------------------------:|
+| **bald**       | **9.1 / 10.3 ms**                  |
+| wild           | 10.4 / 11.5 ms                     |
+| mold (source)  | 16.0 / 17.9 ms                     |
+| gold           | 26.7 / 29.7 ms                     |
+| lld            | 42.2 / 49.1 ms                     |
+| GNU ld         | 57.7 / 68.3 ms                     |
+
+bald leads the C++ regime as well. The earlier prediction held: the
+hash-once and name-scan work bought several times more here than on the
+C workloads — long mangled names are where per-byte costs live.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

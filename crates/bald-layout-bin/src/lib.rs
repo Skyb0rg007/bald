@@ -382,11 +382,17 @@ pub fn bin_sections(
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     let mut property_inputs: Vec<(u32, u32)> = Vec::new();
     let stack_exec;
-    // Parallel binning pays for itself once there are enough files; below the
-    // cutoff the single serial walk is cheaper than three rayon passes. -r
-    // always takes the serial walk (it needs per-group add_unique placement).
-    const PARALLEL_BIN_CUTOFF: usize = 512;
-    if !relocatable && files.len() >= PARALLEL_BIN_CUTOFF {
+    // Parallel binning pays for itself once there is enough classification
+    // work; below the cutoff the single serial walk is cheaper than three
+    // rayon passes. The threshold counts SECTIONS, not files: a 300-file C++
+    // link built with -ffunction-sections carries ~60 sections per file with
+    // ~130-byte mangled section names, and classifying it serially measured
+    // ~7M instructions (20% of that link) on one core — the same per-file
+    // count as a plain-C link a tenth the classify cost. -r always takes the
+    // serial walk (it needs per-group add_unique placement).
+    const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;
+    let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
+    if !relocatable && total_sections >= PARALLEL_BIN_SECTION_CUTOFF {
         // --- Parallel binning. Pass A classifies every file independently,
         // packing placed sections into per-file, per-output-name chunks with
         // relative offsets. Pass B is a cheap serial fold in command-line

@@ -380,14 +380,21 @@ fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     // ~1.25 instructions per byte, and the common name fits in the first word.
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
+    // Raw unaligned reads instead of `rest[i..i+8].try_into()`: the slice +
+    // Result ceremony did not fold away, and on C++ links (~130-byte mangled
+    // names, dozens of words per name) it roughly doubled the scan cost.
     let mut i = 0;
-    while i + 8 <= rest.len() {
-        let x = u64::from_le_bytes(rest[i..i + 8].try_into().unwrap());
-        let z = x.wrapping_sub(LO) & !x & HI;
-        if z != 0 {
-            return &rest[..i + (z.trailing_zeros() >> 3) as usize];
+    unsafe {
+        let p = rest.as_ptr();
+        // SAFETY: `i + 8 <= rest.len()` bounds every read.
+        while i + 8 <= rest.len() {
+            let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+            let z = x.wrapping_sub(LO) & !x & HI;
+            if z != 0 {
+                return &rest[..i + (z.trailing_zeros() >> 3) as usize];
+            }
+            i += 8;
         }
-        i += 8;
     }
     while i < rest.len() {
         if rest[i] == 0 {
@@ -428,18 +435,23 @@ pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
     let rest = &strtab[offset..];
     let mut h = 0u64;
     let mut i = 0;
-    while i + 8 <= rest.len() {
-        let x = u64::from_le_bytes(rest[i..i + 8].try_into().unwrap());
-        let z = x.wrapping_sub(LO) & !x & HI;
-        if z != 0 {
-            let n = (z.trailing_zeros() >> 3) as usize;
-            if n > 0 {
-                h = (h ^ (x & ((1u64 << (n * 8)) - 1))).wrapping_mul(NAME_HASH_K);
+    // Raw unaligned reads for the same reason as in `c_str`.
+    unsafe {
+        let p = rest.as_ptr();
+        // SAFETY: `i + 8 <= rest.len()` bounds every read.
+        while i + 8 <= rest.len() {
+            let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+            let z = x.wrapping_sub(LO) & !x & HI;
+            if z != 0 {
+                let n = (z.trailing_zeros() >> 3) as usize;
+                if n > 0 {
+                    h = (h ^ (x & ((1u64 << (n * 8)) - 1))).wrapping_mul(NAME_HASH_K);
+                }
+                return (&rest[..i + n], name_hash_finish(h, i + n));
             }
-            return (&rest[..i + n], name_hash_finish(h, i + n));
+            h = (h ^ x).wrapping_mul(NAME_HASH_K);
+            i += 8;
         }
-        h = (h ^ x).wrapping_mul(NAME_HASH_K);
-        i += 8;
     }
     let mut x = 0u64;
     let mut n = 0;
