@@ -851,28 +851,57 @@ pub fn expand_inputs(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput>> {
-    let paths: Vec<(PathBuf, bool, bool)> = inputs
+    let paths: Vec<(std::borrow::Cow<'_, Path>, bool, bool)> = inputs
         .iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
-            // -Bstatic region; a directly-named file is taken as given.
+            // -Bstatic region; a directly-named file is taken as given
+            // (borrowed — no reason to clone thousands of PathBufs).
             let p = match &input.kind {
-                InputKind::File(p) => p.clone(),
+                InputKind::File(p) => std::borrow::Cow::Borrowed(p.as_path()),
                 InputKind::Lib(name) => {
-                    find_library(name, lib_dirs, static_mode || input.link_static)?
+                    std::borrow::Cow::Owned(find_library(name, lib_dirs, static_mode || input.link_static)?)
                 }
             };
             Ok((p, input.as_needed, input.whole_archive))
         })
         .collect::<Result<_>>()?;
 
-    let groups: Vec<Vec<RawInput>> = paths
+    let groups: Vec<RawGroup> = paths
         .par_iter()
         .map(|(path, as_needed, whole_archive)| {
             expand_path(path, lib_dirs, static_mode, *as_needed, *whole_archive, 0)
         })
         .collect::<Result<_>>()?;
-    Ok(groups.into_iter().flatten().collect())
+    let mut out = Vec::with_capacity(groups.iter().map(RawGroup::len).sum());
+    for g in groups {
+        g.push_into(&mut out);
+    }
+    Ok(out)
+}
+
+/// Result of expanding one path: almost always a single unit (an object), so
+/// the common case carries it inline instead of heap-allocating a Vec per
+/// input file. Archives and linker scripts return the general form.
+enum RawGroup {
+    One(RawInput),
+    Many(Vec<RawInput>),
+}
+
+impl RawGroup {
+    fn len(&self) -> usize {
+        match self {
+            RawGroup::One(_) => 1,
+            RawGroup::Many(v) => v.len(),
+        }
+    }
+
+    fn push_into(self, out: &mut Vec<RawInput>) {
+        match self {
+            RawGroup::One(r) => out.push(r),
+            RawGroup::Many(v) => out.extend(v),
+        }
+    }
 }
 
 /// Convert expanded units into loaded files. Expansion already did the heavy
@@ -994,7 +1023,7 @@ fn expand_path(
     as_needed: bool,
     whole_archive: bool,
     depth: u32,
-) -> Result<Vec<RawInput>> {
+) -> Result<RawGroup> {
     if depth > 8 {
         bail!("{}: linker scripts nested too deeply", path.display());
     }
@@ -1005,9 +1034,9 @@ fn expand_path(
         Kind::Object => {
             let name = path.display().to_string();
             if is_lto_bytes(data) {
-                return Ok(vec![RawInput::Lto { name, data, lazy: false }]);
+                return Ok(RawGroup::One(RawInput::Lto { name, data, lazy: false }));
             }
-            Ok(vec![RawInput::Object(parse_object(name, data)?)])
+            Ok(RawGroup::One(RawInput::Object(parse_object(name, data)?)))
         }
         Kind::Archive | Kind::ThinArchive => {
             let thin = detect_kind(data) == Kind::ThinArchive;
@@ -1032,7 +1061,8 @@ fn expand_path(
                     }
                     Ok(RawInput::Member { name: m.name, data: m.data, syms })
                 })
-                .collect()
+                .collect::<Result<_>>()
+                .map(RawGroup::Many)
         }
         Kind::SharedObject => {
             if static_mode {
@@ -1041,21 +1071,21 @@ fn expand_path(
                     path.display()
                 );
             }
-            Ok(vec![RawInput::Dso(bald_dynamic::SharedObject::parse(
+            Ok(RawGroup::One(RawInput::Dso(bald_dynamic::SharedObject::parse(
                 path.display().to_string(),
                 path,
                 data,
                 as_needed,
-            )?)])
+            )?)))
         }
         // Slim LLVM/GCC bitcode: defer, don't reject. It must reach `lto::run`
         // so the linker plugin can claim it and hand back machine code. Only if
         // no plugin claims it does `parse_object` reject it (in materialize).
-        Kind::Bitcode => Ok(vec![RawInput::Lto {
+        Kind::Bitcode => Ok(RawGroup::One(RawInput::Lto {
             name: path.display().to_string(),
             data,
             lazy: false,
-        }]),
+        })),
         Kind::Unknown => {
             // glibc ships tiny ld scripts as .a stubs, e.g.
             // libm.a = "GROUP(libm-2.39.a libmvec.a)". Support the
@@ -1090,9 +1120,10 @@ fn expand_path(
                         }
                     }
                 };
-                out.extend(expand_path(&p, lib_dirs, static_mode, as_needed, whole_archive, depth + 1)?);
+                expand_path(&p, lib_dirs, static_mode, as_needed, whole_archive, depth + 1)?
+                    .push_into(&mut out);
             }
-            Ok(out)
+            Ok(RawGroup::Many(out))
         }
     }
 }

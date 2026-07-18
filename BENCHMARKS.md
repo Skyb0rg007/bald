@@ -51,6 +51,22 @@ the probe read of a >1 MiB archive plus fixed per-link costs that the
 many-object regime amortizes. gold already led that row; the design target
 (many-object links) is where the 22% landed.
 
+Measured dead ends, so nobody re-treads them:
+
+- **io_uring input loading** (batched open/read on per-thread rings, both
+  linked-chain and wave designs, direct descriptors): 1.6–2.2x *slower*
+  than four threads doing plain open+pread+close in this environment.
+  Linked ops punt to io-wq kernel workers (context switches), and even
+  unlinked openat falls off the inline path often enough to lose. Syscall
+  *entry* count was never the bottleneck; per-op kernel work (path lookup,
+  page-cache copy) is, and io_uring does not reduce it.
+- **mimalloc as global allocator**: ~4% slower end to end — its
+  initialization does not amortize in a ~12 ms process.
+- **Parallelizing sub-millisecond serial loops** (output symtab assembly,
+  copy-job collection): slower than serial at 4 cores; rayon's scheduling
+  costs more than the loop it distributes. The serial forms carry comments
+  saying so.
+
 ## Results — 2026-07-14
 
 Environment: 4-core container, Linux 6.18, ext4. Competitors: GNU ld 2.42,

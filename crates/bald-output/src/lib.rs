@@ -30,6 +30,15 @@ pub fn write(
     strip: bool,
     interp_path: &str,
 ) -> Result<()> {
+    let dbg = std::env::var_os("BALD_WRITE_STATS").is_some();
+    let mut t0 = std::time::Instant::now();
+    let mut mark = |what: &str| {
+        if dbg {
+            let now = std::time::Instant::now();
+            eprintln!("write.{what}: {:.3} ms", (now - t0).as_secs_f64() * 1e3);
+            t0 = now;
+        }
+    };
     // Section header table: null + output sections + .symtab/.strtab/.shstrtab.
     let mut shstrtab: Vec<u8> = vec![0];
     let mut name_offsets = Vec::with_capacity(layout.outsecs.len());
@@ -51,6 +60,7 @@ pub fn write(
     } else {
         build_symtab(files, resolution, layout)
     };
+    mark("symtab");
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&symtab);
 
     let symtab_off = align_up(layout.file_data_end, 8);
@@ -90,8 +100,12 @@ pub fn write(
     let mut map = unsafe { MmapMut::map_mut(&file) }
         .with_context(|| format!("cannot mmap output file {}", path.display()))?;
     let out: &mut [u8] = &mut map;
+    mark("open+mmap");
 
     // --- Collect copy jobs (one per non-empty PROGBITS input section).
+    // Serial on purpose: parallelizing this walk (per-file flat_map + a
+    // parallel sort) measured *slower* at this size — rayon's splitting
+    // overhead exceeds the ~0.3 ms of pure lookups it distributes.
     let mut jobs: Vec<Job> = Vec::new();
     for (file_idx, obj) in files.iter().enumerate() {
         for (shndx, shdr) in obj.sections.iter().enumerate() {
@@ -120,6 +134,7 @@ pub fn write(
         }
     }
     jobs.sort_unstable_by_key(|j| j.out_off);
+    mark("jobs");
 
     // Split the output buffer into one disjoint slice per job. Fresh mmap
     // pages are zero, so padding gaps need no explicit fill.
@@ -148,6 +163,7 @@ pub fn write(
             dst.copy_from_slice(&layout.deletions.relaxed(job.file, shndx as u32, obj.section_bytes(shndx)?));
             apply_relocations(job, dst, obj, resolution, layout)
         })?;
+    mark("copy+reloc");
 
     // --- GOT contents (absolute addresses; no dynamic relocations in a
     // static executable).
@@ -288,11 +304,14 @@ pub fn write(
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
     }
 
+    mark("got+merge+iplt");
     // --- Dynamic executable machinery.
     write_dynamic(out, files, resolution, layout, interp_path)?;
+    mark("dynamic");
 
     // --- Rebuilt .eh_frame fragments and the .eh_frame_hdr search table.
     write_eh_frame(out, files, layout)?;
+    mark("eh_frame");
 
     // --- Merged .note.gnu.property contents.
     if let Some(gp) = layout.gnu_property_sec {
@@ -587,11 +606,13 @@ pub fn write(
         }
     }
 
+    mark("headers+tail");
     // Reap the old output now that our real work is done; its page-freeing
     // ran concurrently and is a no-op to wait on here.
     if let Some(h) = reaper {
         let _ = h.join();
     }
+    mark("reap");
 
     // No msync: the page cache is coherent for any subsequent reader, and
     // the kernel writes dirty pages back on its own. An explicit flush would
@@ -831,7 +852,9 @@ fn build_symtab(
         .collect();
 
     // Serial assembly: [null sym] + locals + globals, appending each name to
-    // the string table and recording its offset. Only cheap byte copies here.
+    // the string table and recording its offset. Only cheap byte copies here
+    // — a prefix-sum parallel assembly was tried and measured slower (2000
+    // mostly-tiny chunks give rayon more scheduling than copying).
     let total: usize = 1 + local_chunks.iter().map(|c| c.len()).sum::<usize>() + global_syms.len();
     let mut syms: Vec<Sym> = Vec::with_capacity(total);
     syms.push(bytemuck::Zeroable::zeroed());
