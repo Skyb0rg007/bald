@@ -226,6 +226,25 @@ pub fn arena_slice<T: Copy>(len: usize, fill: T) -> &'static mut [T] {
     })
 }
 
+/// Collect a fallible indexed parallel map without rayon's unindexed
+/// fallible path. `collect::<Result<Vec<_>>>` on a parallel iterator funnels
+/// every item through per-thread buffers and tree merges (measured ~1M
+/// instructions on a 2000-file phase); collecting the `Result`s positionally
+/// keeps the indexed write-each-slot-once path, and the serial unwrap pass
+/// is a linear scan.
+pub fn par_collect_ok<T, I>(iter: I) -> Result<Vec<T>>
+where
+    I: rayon::iter::IndexedParallelIterator<Item = Result<T>>,
+    T: Send,
+{
+    let tmp: Vec<Result<T>> = iter.collect();
+    let mut out = Vec::with_capacity(tmp.len());
+    for r in tmp {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
 /// Files at or below this size are `read` into an arena instead of mmapped.
 /// mmap takes the process-wide mmap_lock in the kernel, so parallel mmaps of
 /// thousands of small objects serialize — and every byte the link later
@@ -1195,13 +1214,11 @@ pub fn materialize(
     // The dense table holds borrows of the arena-resident objects — nothing
     // is moved or copied out of the arena.
     let objects: Vec<FileRef> = if objs.iter().any(|f| matches!(f, LoadedFile::Lazy { .. })) {
-        objs.into_par_iter()
-            .map(|f| match f {
-                LoadedFile::Eager(obj) => Ok(&*obj),
-                LoadedFile::Lazy { name, data, .. } => parse_object(name, data).map(|o| &*o),
-                LoadedFile::Dso(_) => unreachable!(),
-            })
-            .collect::<Result<_>>()?
+        par_collect_ok(objs.into_par_iter().map(|f| match f {
+            LoadedFile::Eager(obj) => Ok(&*obj),
+            LoadedFile::Lazy { name, data, .. } => parse_object(name, data).map(|o| &*o),
+            LoadedFile::Dso(_) => unreachable!(),
+        }))?
     } else {
         objs.into_iter()
             .map(|f| match f {

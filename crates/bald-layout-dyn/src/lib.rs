@@ -183,10 +183,10 @@ pub fn build_dynamic_shape(
         .any(|obj| obj.symbols.iter().any(|s| s.sym_type() == STT_GNU_IFUNC));
     // The scan is parallel per file; per-file GOT demands are merged
     // sequentially so slot order is deterministic.
-    let per_file_got: Vec<ScanResult> = files
-        .par_iter()
-        .enumerate()
-        .map(|(file_idx, obj)| {
+    // Indexed collect + serial unwrap; see `par_collect_ok` for why the
+    // direct `Result<Vec<_>>` collect is avoided.
+    let per_file_got: Vec<ScanResult> = bald_input::par_collect_ok(
+        files.par_iter().enumerate().map(|(file_idx, obj)| {
             scan_file(
                 opts.arch,
                 file_idx as u32,
@@ -200,8 +200,8 @@ pub fn build_dynamic_shape(
                 shared,
                 has_ifuncs,
             )
-        })
-        .collect::<Result<_>>()?;
+        }),
+    )?;
 
     let mut got = GotTable::default();
     let mut iplt = IpltTable::default();

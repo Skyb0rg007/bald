@@ -189,21 +189,33 @@ pub fn write(
         consumed = job.out_off + job.size;
     }
 
-    // --- Parallel copy + relocate.
+    // --- Parallel copy + relocate. An infallible `for_each` with an
+    // error slot instead of `try_for_each`: the fallible fold threads a
+    // `Result` through rayon's per-item plumbing, and errors here mean
+    // malformed input — the slot is only ever touched on that cold path.
+    let copy_err = std::sync::Mutex::new(None);
     jobs.par_iter()
         .zip(slices.into_par_iter())
-        .try_for_each(|(job, dst)| -> Result<()> {
-            let obj = &files[job.file as usize];
-            let shndx = job.shndx as usize;
-            // Relaxed sections copy their compacted image (deleted instruction
-            // bytes removed); every other section copies verbatim. Sections
-            // average well under 100 bytes on many-object links, so the copy
-            // goes through a call-free word loop below a size cutoff — the
-            // memcpy PLT call and dispatch dominated at these lengths.
-            let src = obj.section_bytes(shndx)?;
-            copy_bytes(dst, &layout.deletions.relaxed(job.file, shndx as u32, src));
-            apply_relocations(job, dst, obj, resolution, layout, src)
-        })?;
+        .for_each(|(job, dst)| {
+            let r = (|| -> Result<()> {
+                let obj = &files[job.file as usize];
+                let shndx = job.shndx as usize;
+                // Relaxed sections copy their compacted image (deleted instruction
+                // bytes removed); every other section copies verbatim. Sections
+                // average well under 100 bytes on many-object links, so the copy
+                // goes through a call-free word loop below a size cutoff — the
+                // memcpy PLT call and dispatch dominated at these lengths.
+                let src = obj.section_bytes(shndx)?;
+                copy_bytes(dst, &layout.deletions.relaxed(job.file, shndx as u32, src));
+                apply_relocations(job, dst, obj, resolution, layout, src)
+            })();
+            if let Err(e) = r {
+                *copy_err.lock().unwrap() = Some(e);
+            }
+        });
+    if let Some(e) = copy_err.into_inner().unwrap() {
+        return Err(e);
+    }
     mark("copy+reloc");
 
     // --- GOT contents (absolute addresses; no dynamic relocations in a

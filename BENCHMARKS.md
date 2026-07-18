@@ -245,6 +245,40 @@ per-file loops, memcpy of section content into the output image, the
 resolve hash passes, `parse_impl`'s single fused walk, and relocation
 application — each already one-pass and allocation-free on the hot path.
 
+## Update — 2026-07-18 (ninth round): the structural candidates, measured
+
+The two candidates left after round eight — replacing rayon's bridge, and
+specializing relocation dispatch — were both investigated with numbers.
+One produced a modest landed win; the other was declined.
+
+**Rayon's bridge: mostly innocent.** Summing every rayon-core, crossbeam,
+and rayon-iter function over the whole link gives **~360k instructions**
+(~1.3%) of true distribution machinery — the big `bridge_producer_consumer`
+entries in the profile are the *inlined loop bodies*, i.e. the work itself.
+The one real overhead found was more of round eight's disease: every
+remaining `collect::<Result<Vec<_>>>` and `try_for_each` on a parallel
+iterator (classify, merge scan, dynamic-scan, gc FDE edges, global values,
+the write copy loop) pays the fallible fold's per-item plumbing. All were
+converted — a shared `par_collect_ok` keeps the indexed collect and unwraps
+serially; the two `try_for_each` loops became infallible folds with a
+Mutex error slot touched only on malformed input. Measured: **−187k**
+(27.89M → 27.70M) on this workload, with the dynamic/gc/archive paths
+(which this workload doesn't exercise) getting the same treatment. The
+remaining `result.rs` attribution (~390k) is the per-file functions' own
+`Result` semantics — removing it would mean making parse/classify/scan
+infallible, which is not a trade worth making. Hand-rolling the work
+distribution itself is declined: the ceiling is ~360k spread across every
+phase, for a large amount of bespoke unsafe scheduling code.
+
+**Relocation-dispatch specialization: declined with numbers.**
+`apply_relocations` measures ~54 instructions per relocation end to end;
+the type `match` itself is ~2 (a jump table), and the rest is the actual
+work — bounds/deferred/merge guards, value computation, range check, and
+the store. Splitting the loop by relocation type would save perhaps 10 per
+relocation (~150k here) and require pre-sorting relocations, which costs
+more than it saves. The per-relocation guards are load-bearing (malformed
+input, TLS-relaxation leftovers), so there is no fat to cut.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

@@ -535,7 +535,12 @@ fn assign_addresses(
     // outsecs, merge, iplt, dyn_info) and writes only its own slot, so this
     // scatters across cores. On large links (100k+ globals) it is a serial
     // hotspot otherwise.
-    resolution.globals.par_iter_mut().enumerate().try_for_each(|(gidx, g)| -> Result<()> {
+    // Infallible fold + error slot (see the write loop): the only failure is
+    // a malformed symbol, so the per-item `Result` plumbing of
+    // `try_for_each` is pure overhead on the hot path.
+    let val_err = std::sync::Mutex::new(None);
+    resolution.globals.par_iter_mut().enumerate().for_each(|(gidx, g)| {
+        let r = (|g: &mut bald_resolve::Global| -> Result<()> {
         match g.def {
             Definition::Section(r) => {
                 let obj = &files[r.file as usize];
@@ -621,7 +626,14 @@ fn assign_addresses(
             }
         }
         Ok(())
-    })?;
+        })(g);
+        if let Err(e) = r {
+            *val_err.lock().unwrap() = Some(e);
+        }
+    });
+    if let Some(e) = val_err.into_inner().unwrap() {
+        return Err(e);
+    }
 
     // --- Precompute every symbol's value per file (parallel). The relocation
     // loop then never touches a hash map: locals are computed from placements,

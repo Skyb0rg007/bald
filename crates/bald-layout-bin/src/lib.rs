@@ -396,11 +396,12 @@ pub fn bin_sections(
                 t0 = now;
             }
         };
-        let file_bins: Vec<&'static mut FileBin> = files
-            .par_iter()
-            .enumerate()
-            .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, deletions))
-            .collect::<Result<_>>()?;
+        let file_bins: Vec<&'static mut FileBin> = bald_input::par_collect_ok(
+            files
+                .par_iter()
+                .enumerate()
+                .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, deletions)),
+        )?;
         mark("classify");
         stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
@@ -715,7 +716,7 @@ fn finish_bin(
         // independent, so it fans out across cores. The order-dependent dedup
         // that assigns output offsets stays serial below; carrying the hash out
         // of phase 1 keeps that serial phase from re-hashing.
-        let scanned: Vec<&'static [(u32, u32, u64)]> = merge_inputs
+        let scanned: Vec<&'static [(u32, u32, u64)]> = bald_input::par_collect_ok(merge_inputs
             .par_iter()
             .map(|&(file_idx, shndx)| -> Result<&'static [(u32, u32, u64)]> {
                 let obj = &files[file_idx as usize];
@@ -767,8 +768,7 @@ fn finish_bin(
                     }
                     Ok(&*v)
                 }
-            })
-            .collect::<Result<_>>()?;
+            }))?;
 
         // Phase 2 (serial): keep one copy of each distinct fragment and assign
         // output offsets. Sequential and in command-line order, so offsets are
