@@ -173,7 +173,21 @@ pub fn write(
     }
     mark("jobs");
 
-    // Split the output buffer into one disjoint slice per job. Fresh mmap
+    // Everything at or past `symtab_off` (symtab, strtab, shstrtab, section
+    // headers) is metadata whose content depends only on layout — none of it
+    // reads section bytes. Split the buffer there so the metadata half can be
+    // assembled CONCURRENTLY with copy+relocate below: the write phase's
+    // serial tail measured ~1-2 ms of one-core work while three cores idled.
+    let (content, tail) = out.split_at_mut(symtab_off as usize);
+
+    // --- Parallel copy + relocate. An infallible `for_each` with an
+    // error slot instead of `try_for_each`: the fallible fold threads a
+    // `Result` through rayon's per-item plumbing, and errors here mean
+    // malformed input — the slot is only ever touched on that cold path.
+    let copy_err = std::sync::Mutex::new(None);
+    let content_side = || -> Result<()> {
+    let out = content;
+    // Split the content buffer into one disjoint slice per job. Fresh mmap
     // pages are zero, so padding gaps need no explicit fill.
     let mut slices: Vec<&mut [u8]> = Vec::with_capacity(jobs.len());
     let mut rest = &mut out[..];
@@ -188,12 +202,6 @@ pub fn write(
         rest = r;
         consumed = job.out_off + job.size;
     }
-
-    // --- Parallel copy + relocate. An infallible `for_each` with an
-    // error slot instead of `try_for_each`: the fallible fold threads a
-    // `Result` through rayon's per-item plumbing, and errors here mean
-    // malformed input — the slot is only ever touched on that cold path.
-    let copy_err = std::sync::Mutex::new(None);
     jobs.par_iter()
         .zip(slices.into_par_iter())
         .for_each(|(job, dst)| {
@@ -213,11 +221,6 @@ pub fn write(
                 *copy_err.lock().unwrap() = Some(e);
             }
         });
-    if let Some(e) = copy_err.into_inner().unwrap() {
-        return Err(e);
-    }
-    mark("copy+reloc");
-
     // --- GOT contents (absolute addresses; no dynamic relocations in a
     // static executable).
     if let Some(got_sec) = layout.got_sec {
@@ -367,14 +370,11 @@ pub fn write(
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
     }
 
-    mark("got+merge+iplt");
     // --- Dynamic executable machinery.
     write_dynamic(out, files, resolution, layout, interp_path)?;
-    mark("dynamic");
 
     // --- Rebuilt .eh_frame fragments and the .eh_frame_hdr search table.
     write_eh_frame(out, files, layout)?;
-    mark("eh_frame");
 
     // --- Merged .note.gnu.property contents.
     if let Some(gp) = layout.gnu_property_sec {
@@ -400,6 +400,142 @@ pub fn write(
         write32(out, o + 8, NT_GNU_BUILD_ID); // type
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
     }
+    Ok(())
+    };
+
+    // Metadata half, into `tail` (offsets shifted down by `symtab_off`).
+    let tail_side = || {
+        let tail_off = symtab_off as usize;
+        // --- Symbol table and string table.
+        if !strip {
+            // Assemble .symtab/.strtab in place: [null sym] + locals +
+            // globals, each name appended to the string table. Fresh mmap
+            // pages are zero, so the null symbol and every NUL terminator
+            // come for free.
+            let (sym_region, str_region) = tail
+                [..(shstrtab_off - symtab_off) as usize]
+                .split_at_mut(symtab_size as usize);
+            let sym_dst: &mut [Sym] = bytemuck::cast_slice_mut(sym_region);
+            let mut si = 1usize;
+            let mut so = 1usize;
+            let mut push = |mut sym: Sym, name: &[u8]| {
+                sym.st_name = so as u32;
+                copy_bytes(&mut str_region[so..so + name.len()], name);
+                so += name.len() + 1;
+                sym_dst[si] = sym;
+                si += 1;
+            };
+            for chunk in &local_chunks {
+                for &(sym, name) in *chunk {
+                    push(sym, name);
+                }
+            }
+            for &(sym, name) in &global_syms {
+                push(sym, name);
+            }
+        }
+        tail[(shstrtab_off - symtab_off) as usize
+            ..(shstrtab_off - symtab_off) as usize + shstrtab.len()]
+            .copy_from_slice(&shstrtab);
+
+        // Section metadata readers (readelf, gdb) expect: dynsym/rela link
+        // to their string/symbol tables with the right entry sizes.
+        let shdr_index = |name: &[u8]| -> u32 {
+            layout
+                .order
+                .iter()
+                .position(|&i| layout.outsecs[i as usize].name == name)
+                .map(|p| (p + 1) as u32)
+                .unwrap_or(0)
+        };
+        let dynsym_shndx = shdr_index(b".dynsym");
+        let dynstr_shndx = shdr_index(b".dynstr");
+
+        let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
+        for (k, &i) in layout.order.iter().enumerate() {
+            let osec = &layout.outsecs[i as usize];
+            let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
+                SHT_DYNSYM => (dynstr_shndx, 1, 24),
+                SHT_RELA => (dynsym_shndx, 0, 24),
+                SHT_HASH => (dynsym_shndx, 0, 4),
+                SHT_GNU_HASH => (dynsym_shndx, 0, 0),
+                SHT_DYNAMIC => (dynstr_shndx, 0, 16),
+                SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
+                // sh_info = number of Verneed entries.
+                SHT_GNU_VERNEED => (
+                    dynstr_shndx,
+                    layout.dynamic.as_ref().map_or(0, |d| d.verneeds.len() as u32),
+                    0,
+                ),
+                // sh_info = number of Verdef entries.
+                SHT_GNU_VERDEF => (
+                    dynstr_shndx,
+                    layout.dynamic.as_ref().map_or(0, |d| d.verdefs.len() as u32),
+                    0,
+                ),
+                _ => (0, 0, 0),
+            };
+            shdrs.push(Shdr {
+                sh_name: name_offsets[k],
+                sh_type: osec.sh_type,
+                sh_flags: osec.flags,
+                sh_addr: osec.addr,
+                sh_offset: osec.offset,
+                sh_size: osec.size,
+                sh_link,
+                sh_info,
+                sh_addralign: osec.align,
+                sh_entsize,
+            });
+        }
+        let strtab_shndx = layout.order.len() as u32 + 2;
+        shdrs.push(Shdr {
+            sh_name: symtab_name,
+            sh_type: SHT_SYMTAB,
+            sh_flags: 0,
+            sh_addr: 0,
+            sh_offset: symtab_off,
+            sh_size: symtab_size,
+            sh_link: strtab_shndx,
+            sh_info: first_global,
+            sh_addralign: 8,
+            sh_entsize: std::mem::size_of::<Sym>() as u64,
+        });
+        shdrs.push(Shdr {
+            sh_name: strtab_name,
+            sh_type: SHT_STRTAB,
+            sh_flags: 0,
+            sh_addr: 0,
+            sh_offset: strtab_off,
+            sh_size: strtab_size,
+            sh_link: 0,
+            sh_info: 0,
+            sh_addralign: 1,
+            sh_entsize: 0,
+        });
+        shdrs.push(Shdr {
+            sh_name: shstrtab_name,
+            sh_type: SHT_STRTAB,
+            sh_flags: 0,
+            sh_addr: 0,
+            sh_offset: shstrtab_off,
+            sh_size: shstrtab.len() as u64,
+            sh_link: 0,
+            sh_info: 0,
+            sh_addralign: 1,
+            sh_entsize: 0,
+        });
+        let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
+        tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
+            .copy_from_slice(shdr_bytes);
+    };
+
+    let (content_res, ()) = rayon::join(content_side, tail_side);
+    content_res?;
+    if let Some(e) = copy_err.into_inner().unwrap() {
+        return Err(e);
+    }
+    mark("copy+reloc+tail");
 
     // --- ELF header.
     let mut ident = [0u8; 16];

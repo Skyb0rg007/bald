@@ -465,6 +465,40 @@ bounded by compulsory memory traffic and page-fault service — THP
 (disabled in this container, on by default in production) is the next
 lever, and it costs no code.
 
+## Update — 2026-07-18 (fifteenth round): where wild's lead actually comes from
+
+Challenged on why wild still wins W5 when THP is off for both linkers in
+this container, the answer came from numbers already in hand: task-clock
+is nearly EQUAL (bald ~50 ms, wild ~49 ms of CPU time per link) but wild
+runs at ~2.55 CPUs utilized to bald's ~2.16. Same total work, better
+spread: bald's strict phase-sequential design leaves cores idle in serial
+stretches and at phase barriers. That is the whole gap.
+
+`--stats` now prints per-phase CPU utilization (getrusage delta / wall
+delta) to make those holes visible; on a quiet box W5 showed every phase
+stuck near ×2 of 4 — gc ×1.66 (serial mark), write ×2.0-2.5 (serial
+metadata tail), resolve ×2.0, expand ×2.4.
+
+Landed: **the write phase's metadata half now runs concurrently with
+copy+relocate.** Everything at or past `symtab_off` — symtab/strtab
+assembly, shstrtab, the section-header table — depends only on layout,
+never on section bytes, so the output buffer splits there and a
+`rayon::join` runs the two halves in parallel (safe split, no unsafe).
+Byte-identical output on every workload; W5 ~−0.8 ms.
+
+Measured and declined this round:
+- **Parallel GC mark**: W5's call graph is a 300-deep chain, so a
+  frontier-per-round parallel BFS would pay one rayon barrier per level —
+  strictly worse here. A hybrid (serial when the frontier is narrow) only
+  pays off on bushy real-world graphs; revisit with such a workload.
+- **MAP_POPULATE for input mmaps**: faults everything inside the mmap
+  call, under mmap_lock — measured slower than WillNeed readahead.
+
+What structurally remains for utilization is phase overlap ACROSS phases
+(e.g. starting resolve while late files still parse), which is a
+scheduler redesign, not a patch — recorded here as the shape of the next
+big step if W5-class links become the priority.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

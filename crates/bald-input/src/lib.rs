@@ -303,7 +303,8 @@ pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let mmap = unsafe { Mmap::map(&file) }
         .with_context(|| format!("cannot mmap {}", path.display()))?;
     // Ask the kernel to start readahead: parsing touches most of the bytes
-    // and demand-faulting serializes on I/O.
+    // and demand-faulting serializes on I/O. (MAP_POPULATE measured worse —
+    // it faults everything inside the mmap call, under mmap_lock.)
     let _ = mmap.advise(memmap2::Advice::WillNeed);
     Ok(Box::leak(Box::new(mmap)))
 }

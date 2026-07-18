@@ -528,6 +528,20 @@ struct Timer {
     enabled: bool,
     start: Instant,
     last: Instant,
+    last_cpu: f64,
+}
+
+/// Whole-process CPU seconds (user+sys across all threads) so far. Lets
+/// `--stats` report per-phase CPU utilization: cpu-delta / wall-delta is the
+/// average number of busy cores during the phase, which is what exposes
+/// serial stretches and barrier idling that wall time alone hides.
+fn process_cpu_secs() -> f64 {
+    unsafe {
+        let mut ru: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_SELF, &mut ru);
+        let t = |tv: libc::timeval| tv.tv_sec as f64 + tv.tv_usec as f64 * 1e-6;
+        t(ru.ru_utime) + t(ru.ru_stime)
+    }
 }
 
 impl Timer {
@@ -537,18 +551,23 @@ impl Timer {
             enabled,
             start: now,
             last: now,
+            last_cpu: if enabled { process_cpu_secs() } else { 0.0 },
         }
     }
 
     fn phase(&mut self, name: &str) {
         if self.enabled {
             let now = Instant::now();
+            let cpu = process_cpu_secs();
+            let wall = now.duration_since(self.last).as_secs_f64();
+            let util = if wall > 0.0 { (cpu - self.last_cpu) / wall } else { 0.0 };
             eprintln!(
-                "bald: {name:>8}: {:>8.3} ms (total {:.3} ms)",
-                now.duration_since(self.last).as_secs_f64() * 1e3,
+                "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus (total {:.3} ms)",
+                wall * 1e3,
                 now.duration_since(self.start).as_secs_f64() * 1e3,
             );
             self.last = now;
+            self.last_cpu = cpu;
         }
     }
 }
