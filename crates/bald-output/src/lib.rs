@@ -55,12 +55,41 @@ pub fn write(
     let shstrtab_name = shstrtab.len() as u32;
     shstrtab.extend_from_slice(b".shstrtab\0");
 
-    let (local_chunks, global_syms) = if strip {
-        (Vec::new(), Vec::new())
-    } else {
-        collect_symtab(files, resolution, layout)
+    // Three independent startup jobs share one join: the parallel symbol
+    // collection, and (on one worker) the output-file open/rename-aside plus
+    // the serial copy-job build — neither of which reads a symbol. Only
+    // set_len/mmap need the symbol sizes, so they wait below.
+    let ((local_chunks, global_syms), (file_res, mut buckets, total_jobs)) = rayon::join(
+        || {
+            if strip {
+                (Vec::new(), Vec::new())
+            } else {
+                collect_symtab(files, resolution, layout)
+            }
+        },
+        || {
+            let file_res = open_output(path);
+            let (buckets, total_jobs) = build_jobs(files, layout);
+            (file_res, buckets, total_jobs)
+        },
+    );
+    let (jobs_count, bucket_order) = {
+        let mut bucket_order: Vec<u32> = (0..buckets.len() as u32)
+            .filter(|&i| !buckets[i as usize].is_empty())
+            .collect();
+        bucket_order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
+        (total_jobs, bucket_order)
     };
-    mark("symtab");
+    let mut jobs: Vec<Job> = Vec::with_capacity(jobs_count);
+    for &i in &bucket_order {
+        let b = &mut buckets[i as usize];
+        if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
+            b.sort_unstable_by_key(|j| j.out_off);
+        }
+        jobs.append(b);
+    }
+    let (reaper, file) = file_res?;
+    mark("symtab+open+jobs");
     // Sizes are known from the collected symbols; the tables themselves are
     // assembled directly into the output mapping below, sparing an
     // intermediate copy of half a megabyte on a large link.
@@ -88,90 +117,12 @@ pub fn write(
     let shnum = layout.order.len() as u64 + 4;
     let total_size = shoff + shnum * SHDR_SIZE;
 
-    // If a populated binary already exists at `path` (the common case on a
-    // rebuild, and every benchmark iteration), opening it with O_TRUNC would
-    // stall this thread while the kernel synchronously frees every resident
-    // page — ≈8 ms for a 33 MB output on tmpfs. Instead rename the old file
-    // aside and drop it on a helper thread, so we proceed on a fresh empty
-    // inode immediately (mold uses the same trick). The helper is joined at
-    // the end of the write, by which point it has long since finished.
-    let mut reaper: Option<std::thread::JoinHandle<()>> = None;
-    if std::fs::symlink_metadata(path).map(|m| m.is_file()).unwrap_or(false) {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(format!(".bald-old-{}", std::process::id()));
-        let tmp = std::path::PathBuf::from(tmp);
-        if std::fs::rename(path, &tmp).is_ok() {
-            reaper = Some(std::thread::spawn(move || {
-                let _ = std::fs::remove_file(&tmp);
-            }));
-        }
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o755)
-        .open(path)
-        .with_context(|| format!("cannot create output file {}", path.display()))?;
     file.set_len(total_size)?;
     let mut map = unsafe { MmapMut::map_mut(&file) }
         .with_context(|| format!("cannot mmap output file {}", path.display()))?;
     let out: &mut [u8] = &mut map;
     mark("open+mmap");
 
-    // --- Collect copy jobs (one per non-empty PROGBITS input section),
-    // bucketed per output section. Serial on purpose: parallelizing this
-    // walk measured *slower* at this size. Within one output section the
-    // walk already yields ascending offsets (chunk bases grow in file order,
-    // members in section order), so ordering jobs by output position is a
-    // bucket concatenation, not a comparison sort — the sort was ~10% of the
-    // link's single-core instructions. The one exception is the init/fini
-    // arrays, whose placements were re-sorted by ctor priority; a bucket
-    // that comes out non-monotonic falls back to sorting just itself.
-    let mut buckets: Vec<Vec<Job>> = Vec::new();
-    buckets.resize_with(layout.outsecs.len(), Vec::new);
-    let mut total_jobs = 0usize;
-    for (file_idx, obj) in files.iter().enumerate() {
-        for (shndx, shdr) in obj.sections.iter().enumerate() {
-            let p = &layout.placements[file_idx][shndx];
-            if p.out_sec == DROPPED
-                || p.out_sec == EH_FRAME_SEC
-                || p.out_sec == MERGE_SEC
-                || shdr.sh_type == SHT_NOBITS
-                || shdr.sh_size == 0
-            {
-                continue;
-            }
-            let osec = &layout.outsecs[p.out_sec as usize];
-            if osec.is_nobits() {
-                continue;
-            }
-            buckets[p.out_sec as usize].push(Job {
-                file: file_idx as u32,
-                shndx: shndx as u32,
-                out_off: osec.offset + p.offset,
-                // riscv relaxation shrinks the copied span (0 elsewhere).
-                size: obj.section_geometry(shndx).0
-                    - layout.deletions.total(file_idx as u32, shndx as u32),
-                addr: osec.addr + p.offset,
-            });
-            total_jobs += 1;
-        }
-    }
-    let mut bucket_order: Vec<u32> = (0..buckets.len() as u32)
-        .filter(|&i| !buckets[i as usize].is_empty())
-        .collect();
-    bucket_order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
-    let mut jobs: Vec<Job> = Vec::with_capacity(total_jobs);
-    for &i in &bucket_order {
-        let b = &mut buckets[i as usize];
-        if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
-            b.sort_unstable_by_key(|j| j.out_off);
-        }
-        jobs.append(b);
-    }
-    mark("jobs");
 
     // Everything at or past `symtab_off` (symtab, strtab, shstrtab, section
     // headers) is metadata whose content depends only on layout — none of it
@@ -971,6 +922,76 @@ fn copy_bytes(dst: &mut [u8], src: &[u8]) {
             }
         }
     }
+}
+
+/// Rename any existing output aside (dropping it on a helper thread — an
+/// O_TRUNC open would stall while the kernel frees every resident page) and
+/// open a fresh inode. See the caller's join: this runs concurrently with
+/// symbol collection.
+fn open_output(path: &Path) -> Result<(Option<std::thread::JoinHandle<()>>, std::fs::File)> {
+    let mut reaper: Option<std::thread::JoinHandle<()>> = None;
+    if std::fs::symlink_metadata(path).map(|m| m.is_file()).unwrap_or(false) {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(format!(".bald-old-{}", std::process::id()));
+        let tmp = std::path::PathBuf::from(tmp);
+        if std::fs::rename(path, &tmp).is_ok() {
+            reaper = Some(std::thread::spawn(move || {
+                let _ = std::fs::remove_file(&tmp);
+            }));
+        }
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o755)
+        .open(path)
+        .with_context(|| format!("cannot create output file {}", path.display()))?;
+    Ok((reaper, file))
+}
+
+/// Collect copy jobs (one per non-empty PROGBITS input section), bucketed
+/// per output section. Serial on purpose: parallelizing this walk measured
+/// *slower* at this size. Within one output section the walk already yields
+/// ascending offsets (chunk bases grow in file order, members in section
+/// order), so ordering jobs by output position is a bucket concatenation,
+/// not a comparison sort — the sort was ~10% of the link's single-core
+/// instructions. The one exception is the init/fini arrays, whose
+/// placements were re-sorted by ctor priority; a bucket that comes out
+/// non-monotonic falls back to sorting just itself (checked by the caller).
+fn build_jobs(files: &[FileRef], layout: &Layout) -> (Vec<Vec<Job>>, usize) {
+    let mut buckets: Vec<Vec<Job>> = Vec::new();
+    buckets.resize_with(layout.outsecs.len(), Vec::new);
+    let mut total_jobs = 0usize;
+    for (file_idx, obj) in files.iter().enumerate() {
+        for (shndx, shdr) in obj.sections.iter().enumerate() {
+            let p = &layout.placements[file_idx][shndx];
+            if p.out_sec == DROPPED
+                || p.out_sec == EH_FRAME_SEC
+                || p.out_sec == MERGE_SEC
+                || shdr.sh_type == SHT_NOBITS
+                || shdr.sh_size == 0
+            {
+                continue;
+            }
+            let osec = &layout.outsecs[p.out_sec as usize];
+            if osec.is_nobits() {
+                continue;
+            }
+            buckets[p.out_sec as usize].push(Job {
+                file: file_idx as u32,
+                shndx: shndx as u32,
+                out_off: osec.offset + p.offset,
+                // riscv relaxation shrinks the copied span (0 elsewhere).
+                size: obj.section_geometry(shndx).0
+                    - layout.deletions.total(file_idx as u32, shndx as u32),
+                addr: osec.addr + p.offset,
+            });
+            total_jobs += 1;
+        }
+    }
+    (buckets, total_jobs)
 }
 
 fn align_up(v: u64, align: u64) -> u64 {

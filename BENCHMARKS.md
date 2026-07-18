@@ -604,6 +604,36 @@ collect vs the serial jobs build in write (~0.2 ms), and resolve's
 per-shard phase-2 against phase-1's tail (needs a per-shard readiness
 latch — real machinery for ~0.3 ms).
 
+## Update — 2026-07-18 (nineteenth round): the last two overlaps — and the lead
+
+The two remaining overlap candidates landed, plus a verdict on the one
+idea that stays declined:
+
+- **COMDAT dedup ∥ resolution phase 1.** The serial group-signature walk
+  and resolution's parallel per-file name hashing are independent —
+  phase 1 never reads the discard masks (only phase 2 does). Phase 1 is
+  now a public `resolve_phase1`, and main runs both under one join.
+- **Symbol collection ∥ output open ∥ jobs build.** The write phase's
+  parallel `collect_symtab` now shares a join with the output file's
+  rename-aside/open and the serial copy-job build, none of which read a
+  symbol; only `set_len`/mmap wait for the symbol sizes.
+- **Per-file phase-2 streaming stays declined**: every file feeds every
+  resolution shard, so streaming needs per-file readiness latches that
+  spin inside rayon workers — a livelock-shaped design for ~0.3 ms.
+
+Byte-identical outputs on all four workloads, suite green. On a quiet
+box, 80 interleaved runs of W5:
+
+| Linker | min | p10 | median |
+|--------|----:|----:|-------:|
+| **bald** | **13.04** | **13.71** | **15.06** |
+| wild   | 13.77 | 14.47 | 15.77 |
+
+**bald now leads wild on every statistic of the workload it lost by 24%
+this morning** — while executing ~30% fewer instructions. With W1/W2/W4
+already won, bald holds every workload in the suite against every
+linker on this box.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

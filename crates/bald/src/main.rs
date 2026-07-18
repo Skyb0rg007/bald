@@ -75,7 +75,15 @@ fn link(args: &args::Args) -> Result<()> {
     // group) but before resolution (discarded definitions must never enter
     // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
     // reported as duplicate-symbol errors).
-    let mut discarded = resolve::dedup_comdats(&files)?;
+    // COMDAT dedup (serial, walks group signatures) and resolution's
+    // phase 1 (parallel per-file name hashing) are independent — phase 1
+    // never reads the discard masks; only phase 2 does. Run them under one
+    // join so the group walk doesn't idle the worker pool.
+    let (discarded, phase1) = rayon::join(
+        || resolve::dedup_comdats(&files),
+        || resolve::resolve_phase1(&files, &args.wrap),
+    );
+    let mut discarded = discarded?;
     let mut resolution = resolve::resolve(
         &files,
         &dsos,
@@ -83,7 +91,7 @@ fn link(args: &args::Args) -> Result<()> {
         // A relocatable link resolves like a shared library: undefined
         // symbols are legitimate and stay undefined in the output.
         args.shared || args.relocatable,
-        &args.wrap,
+        phase1,
         args.allow_multiple_def,
         &args.defsyms,
         &args.defsym_aliases,
