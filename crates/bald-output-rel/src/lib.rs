@@ -222,7 +222,11 @@ pub fn write(
             }
             for rela in obj.relas_for(shndx)? {
                 let si = rela.sym() as usize;
-                let sym = &obj.symbols[si];
+                // Non-alloc (debug) relocations are exempt from parse-time
+                // symbol validation; check here.
+                let Some(sym) = obj.symbols.get(si) else {
+                    bail!("{}: relocation references bad symbol index {si}", obj.name);
+                };
                 let (new_sym, extra_addend) = if si == 0 {
                     (0, 0)
                 } else if si < obj.first_global {

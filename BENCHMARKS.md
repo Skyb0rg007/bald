@@ -499,6 +499,44 @@ What structurally remains for utilization is phase overlap ACROSS phases
 scheduler redesign, not a patch — recorded here as the shape of the next
 big step if W5-class links become the priority.
 
+## Update — 2026-07-18 (sixteenth round): reading wild's source
+
+With wild's source in hand (`/home/user/reference/wild`, MIT/Apache), two
+things came out of studying it and its `--time` output on W5:
+
+**wild is phase-sequential too.** Its driver runs load → symbol DB →
+resolve → sections → layout → write, just like bald — no cross-phase
+pipelining. Its utilization edge is within phases. Its own timeline on W5
+also corrects a wrong assumption: bald already BEATS wild on gc (2.0 ms
+vs their "Find required sections" 3.96) and matches it on resolve and
+write. The real deficit was loading: wild reads ONLY the symbol table at
+load (~1.7 ms all-in) where bald's expand (~5 ms) eagerly does the full
+fused parse — including streaming all 4MB of DWARF relocation records
+just to pre-validate their symbol indices.
+
+Landed, in bald's own idiom rather than wild's:
+
+- **Parse-time relocation validation now covers only SHF_ALLOC-target
+  relocation sections.** The DWARF flood (88% of W5's relocations) is
+  exempt; the audit found its only consumers are `apply_relocations`
+  (already guards per reloc), gc's `target_of` (already `.get`s), and the
+  -r rewriter (guard added). The audit also caught a latent perf bug:
+  the aarch64 scan was iterating non-alloc relocation records that the
+  x86 scan skips — it now skips them too (and thereby keeps its
+  validated-index invariant, since only alloc-target relas feed it).
+- **The optimistic read probe drops 16KB → 4KB.** Files that end up
+  mmapped (every W5 object) were paying a 16KB read into the arena that
+  was immediately discarded; 4KB still swallows the 2-3KB C objects of
+  W1 in one syscall.
+
+W5: 84.9M → 83.8M instructions, task-clock 48.0 ms — now BELOW wild's
+48.9 — wall min ~17.8 vs wild's ~15.2 on a drifting box (ratio ~1.15).
+W1 improves slightly (probe change); all outputs byte-identical, suite
+green. What remains of wild's lead is load-phase deferral (symbols-only
+parse) and finer-grained work scheduling (they balance work into ~150+
+groups by symbol count) — both are architecture-shaped changes, recorded
+here as the candidates if this workload class becomes the priority.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

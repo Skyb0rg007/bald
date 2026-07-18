@@ -252,13 +252,13 @@ where
 /// >2x faster over 2000 small objects, before counting the avoided faults).
 /// Large files — archives above all — keep mmap: their unused members' pages
 /// are never faulted in at all, which reading would forfeit.
-const READ_THRESHOLD: u64 = 16 * 1024;
+const READ_THRESHOLD: u64 = 4 * 1024;
 
 /// Size of the optimistic first read. Covers the overwhelming majority of
 /// relocatable objects, so their whole load is open + one read + close, with
 /// no stat. Small enough that the probe wasted on an mmap-bound file (a big
 /// archive) is noise.
-const PROBE: usize = 16 * 1024;
+const PROBE: usize = 4 * 1024;
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
@@ -683,10 +683,16 @@ impl ObjectFile {
         }
 
         // Map each section to its RELA section so relocation application can
-        // find relocations in O(1) per section. Validate every relocation's
-        // symbol index up front so the downstream fast paths (which index
-        // `symbols`/`values` by `rela.sym()` without bounds checks, for speed)
-        // can never be driven out of bounds by a malformed object.
+        // find relocations in O(1) per section. Symbol indices are validated
+        // up front ONLY for relocations targeting SHF_ALLOC sections: those
+        // feed the scan/layout fast paths that index `symbols`/`values` by
+        // `rela.sym()` without bounds checks. Non-alloc targets (the DWARF
+        // relocation flood — 88% of all relocations on a -g C++ link) are
+        // exempt: their only consumers (`apply_relocations`, gc's
+        // `target_of`, the -r rewriter) each bounds-check per relocation
+        // anyway, and eagerly streaming megabytes of debug relocation
+        // records here just to re-check what the consumer checks measured
+        // ~1M instructions and ~65k cache misses per link.
         let relas: &'static mut [&'static [Rela]] = arena_slice(shnum, &[] as &[Rela]);
         let nsyms = symbols.len() as u32;
         if any_rela {
@@ -697,14 +703,17 @@ impl ObjectFile {
                 let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
                 let secrelas: &'static [Rela] = aligned_slice::<Rela>(data, shdr.sh_offset, count, "relocations")
                     .with_context(|| format!("{name}: bad relocation section"))?;
-                if let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms) {
+                let target = shdr.sh_info as usize;
+                if target < shnum
+                    && sections[target].sh_flags & SHF_ALLOC != 0
+                    && let Some(bad) = secrelas.iter().find(|r| r.sym() >= nsyms)
+                {
                     bail!(
                         "{name}: relocation references symbol {} but the table has {}",
                         bad.sym(),
                         nsyms
                     );
                 }
-                let target = shdr.sh_info as usize;
                 if target < shnum {
                     relas[target] = secrelas;
                 }

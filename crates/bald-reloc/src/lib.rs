@@ -170,13 +170,18 @@ fn scan_file_aarch64(
             continue;
         }
         // Non-alloc sections (debug info) resolve to link-time values only;
-        // their relocations are applied but never create GOT/dynamic needs.
-        let _ = outsecs;
+        // their relocations are applied but never create GOT/dynamic needs —
+        // skip them without touching their relocation records (they are also
+        // exempt from parse's symbol-index validation).
+        if outsecs[placement.out_sec as usize].flags & SHF_ALLOC == 0 {
+            continue;
+        }
         for rela in obj.relas_for(shndx)? {
-            // Resolve this relocation's global index once — parse already
-            // validated rela.sym() < symbols.len() — then reuse it across the
-            // dynamic / interposable / GOT-target classifications below, instead
-            // of each wrapper recomputing it. Mirrors the fused x86 scan.
+            // Resolve this relocation's global index once — parse validated
+            // rela.sym() < symbols.len() for alloc-target relocations — then
+            // reuse it across the dynamic / interposable / GOT-target
+            // classifications below, instead of each wrapper recomputing it.
+            // Mirrors the fused x86 scan.
             let si = rela.sym() as usize;
             let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
