@@ -59,7 +59,7 @@ pub fn write(
     // collection, and (on one worker) the output-file open/rename-aside plus
     // the serial copy-job build — neither of which reads a symbol. Only
     // set_len/mmap need the symbol sizes, so they wait below.
-    let ((local_chunks, global_syms), (file_res, mut buckets, total_jobs)) = rayon::join(
+    let ((local_chunks, global_syms), (file_res, mut early, mut buckets, total_jobs)) = rayon::join(
         || {
             let t = std::time::Instant::now();
             let r = if strip {
@@ -78,11 +78,45 @@ pub fn write(
             if dbg {
                 eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
+            // Reused inode: restore the fresh-mapping zero contract for the
+            // content region NOW, through an early mapping, so the zeroing
+            // (which doubles as page-table population) overlaps the parallel
+            // symbol collection instead of serializing after mmap. Every
+            // copy-job byte is overwritten later anyway, so one sequential
+            // sweep beats 44k scattered inter-job memsets (average gap ~47
+            // bytes). Capped at the old file length: anything the coming
+            // set_len grows past that is kernel-fresh (already zero). The
+            // metadata tail needs nothing: its writers cover every byte of
+            // their regions (explicit null entry, NUL terminators, pads).
+            let mut early: Option<MmapMut> = None;
+            if let Ok((f, true)) = &file_res {
+                let early_len = f
+                    .metadata()
+                    .map(|m| m.len().min(layout.file_data_end) as usize)
+                    .unwrap_or(0);
+                if early_len > 0
+                    && let Ok(mut em) =
+                        unsafe { memmap2::MmapOptions::new().len(early_len).map_mut(f) }
+                {
+                    const ZCHUNK: usize = 2 << 20;
+                    let base = em.as_mut_ptr() as usize;
+                    (0..early_len.div_ceil(ZCHUNK)).into_par_iter().for_each(|i| {
+                        let a = i * ZCHUNK;
+                        let b = (a + ZCHUNK).min(early_len);
+                        // SAFETY: within the mapping; file length >= early_len.
+                        unsafe { std::ptr::write_bytes((base + a) as *mut u8, 0, b - a) };
+                    });
+                    early = Some(em);
+                }
+            }
+            if dbg {
+                eprintln!("write.open+zero: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
             let (buckets, total_jobs) = build_jobs(files, layout);
             if dbg {
                 eprintln!("write.open+jobs: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
-            (file_res, buckets, total_jobs)
+            (file_res, early, buckets, total_jobs)
         },
     );
     let (jobs_count, bucket_order) = {
@@ -139,8 +173,10 @@ pub fn write(
     let total_size = shoff + shnum * SHDR_SIZE;
 
     file.set_len(total_size)?;
+    mark("set_len");
     let mut map = unsafe { MmapMut::map_mut(&file) }
         .with_context(|| format!("cannot mmap output file {}", path.display()))?;
+    mark("mmap");
     // Write faults on a shared file mapping get no fault-around: one trap
     // per 4 KB page, ~12k of them on a 50 MB output, paid inside the parallel
     // copy (and, worse, inside the single-threaded metadata tail) under
@@ -156,6 +192,7 @@ pub fn write(
         let base = map.as_mut_ptr() as usize;
         let len = map.len();
         let content_len = symtab_off as usize;
+        let have_early = early.as_ref().is_some_and(|em| em.len() == content_len);
         let stop = pop_stop.clone();
         std::thread::spawn(move || {
             const POP_CHUNK: usize = 2 << 20;
@@ -176,7 +213,10 @@ pub fn write(
                 true
             };
             let page_floor = content_len & !4095;
-            if run(page_floor, len) {
+            // With an early content mapping the content writers go through
+            // already-populated page tables — populating this mapping's
+            // content range would be pure madvise traffic.
+            if run(page_floor, len) && !have_early {
                 run(0, page_floor);
             }
         })
@@ -188,29 +228,19 @@ pub fn write(
     // metadata tail's NUL terminators and null entries — by zeroing the
     // complement of the job spans, in parallel (jobs are ascending and
     // disjoint; the content_side loop re-validates that before writing).
-    if reused {
-        let mut gaps: Vec<(usize, usize)> = Vec::new();
+    // Zeroing not already done through the early mapping (reused inode with
+    // no early map, or a grown content region whose old-length cap fell
+    // short of a REUSED file's stale bytes — kernel-fresh growth is already
+    // zero, so only [early_len, old_len) could carry stale data, and that
+    // is empty by construction: early_len = min(old_len, content)).
+    if reused && early.is_none() {
         const ZCHUNK: usize = 2 << 20;
-        let mut push_gap = |a: usize, b: usize| {
-            let mut a = a;
-            while a < b {
-                let e = (a + ZCHUNK).min(b);
-                gaps.push((a, e));
-                a = e;
-            }
-        };
-        let mut consumed = 0usize;
-        for job in &jobs {
-            let (a, b) = (job.out_off as usize, (job.out_off + job.size) as usize);
-            if a > consumed {
-                push_gap(consumed, a.min(total_size as usize));
-            }
-            consumed = consumed.max(b);
-        }
-        push_gap(consumed.min(total_size as usize), total_size as usize);
+        let content_end = symtab_off as usize;
         let base = map.as_mut_ptr() as usize;
-        gaps.par_iter().for_each(|&(a, b)| unsafe {
-            std::ptr::write_bytes((base + a) as *mut u8, 0, b - a);
+        (0..content_end.div_ceil(ZCHUNK)).into_par_iter().for_each(|i| {
+            let a = i * ZCHUNK;
+            let b = (a + ZCHUNK).min(content_end);
+            unsafe { std::ptr::write_bytes((base + a) as *mut u8, 0, b - a) };
         });
     }
     let out: &mut [u8] = &mut map;
@@ -245,7 +275,15 @@ pub fn write(
             unsafe { std::slice::from_raw_parts_mut(self.0, self.1) }
         }
     }
-    let content_view = ContentView(content.as_mut_ptr(), content.len());
+    // When the early mapping covers the whole content region (steady-state
+    // relink), route the content writers through IT: its page tables are
+    // already populated by the zeroing sweep, so the copy runs fault-free.
+    // (Both mappings share the page cache, so either view sees the zeroes;
+    // this only picks the warm one.)
+    let content_view = match &mut early {
+        Some(em) if em.len() == content.len() => ContentView(em.as_mut_ptr(), em.len()),
+        _ => ContentView(content.as_mut_ptr(), content.len()),
+    };
     let dyn_eh_side = || -> Result<()> {
         let out = unsafe { content_view.slice() };
         write_dynamic(out, files, resolution, layout, interp_path)?;
@@ -494,6 +532,11 @@ pub fn write(
                 [..(shstrtab_off - symtab_off) as usize]
                 .split_at_mut(symtab_size as usize);
             let sym_dst: &mut [Sym] = bytemuck::cast_slice_mut(sym_region);
+            // On a reused mapping nothing is pre-zeroed: the null symbol,
+            // the strtab's leading NUL, and every terminator are written
+            // explicitly (free on a fresh mapping, required on reuse).
+            sym_dst[0] = bytemuck::Zeroable::zeroed();
+            str_region[0] = 0;
             struct TailView(*mut Sym, *mut u8);
             unsafe impl Sync for TailView {}
             impl TailView {
@@ -524,6 +567,7 @@ pub fn write(
                     // each stays within the regions sized from the same sums.
                     unsafe {
                         std::ptr::copy_nonoverlapping(name.as_ptr(), strp.add(so), name.len());
+                        strp.add(so + name.len()).write(0);
                         symp.add(si).write(sym);
                     }
                     so += name.len() + 1;
@@ -534,6 +578,10 @@ pub fn write(
         tail[(shstrtab_off - symtab_off) as usize
             ..(shstrtab_off - symtab_off) as usize + shstrtab.len()]
             .copy_from_slice(&shstrtab);
+        // Alignment pad up to the section header table (<= 7 bytes).
+        tail[(shstrtab_off - symtab_off) as usize + shstrtab.len()
+            ..(shoff - symtab_off) as usize]
+            .fill(0);
 
         // Section metadata readers (readelf, gdb) expect: dynsym/rela link
         // to their string/symbol tables with the right entry sizes.
