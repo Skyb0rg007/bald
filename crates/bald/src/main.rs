@@ -208,8 +208,8 @@ fn link(args: &args::Args) -> Result<()> {
                 args.no_undefined,
             )
         },
-        || -> anyhow::Result<Option<bald_layout_bin::BinCore>> {
-            if args.gc_sections || args.relocatable {
+        || -> anyhow::Result<Option<bald_layout_bin::PreLayout>> {
+            if args.relocatable {
                 return Ok(None);
             }
             let strip_debug = args.strip_debug || args.strip_all;
@@ -217,13 +217,21 @@ fn link(args: &args::Args) -> Result<()> {
             else {
                 return Ok(None);
             };
-            Ok(Some(bald_layout_bin::bin_core(
-                &files,
-                &discarded,
-                &opts,
-                &empty_dels,
-                Some(pre),
-            )?))
+            // gc-sections rewrites the discard masks after resolve, so only
+            // the name-heavy pre-pass is safe to keep; packing and the rest
+            // of binning run inside layout against the final masks. Non-gc
+            // links carry the whole BinCore straight through.
+            if args.gc_sections {
+                Ok(Some(bald_layout_bin::PreLayout::Pre(pre)))
+            } else {
+                Ok(Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
+                    &files,
+                    &discarded,
+                    &opts,
+                    &empty_dels,
+                    Some(pre),
+                )?)))
+            }
         },
     );
     let mut resolution = resolution_res?;

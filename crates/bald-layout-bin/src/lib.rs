@@ -377,11 +377,38 @@ impl Chunks {
 /// with empty deletions and the same discard masks (gc-sections and riscv
 /// relaxation both invalidate it; callers pass None there).
 pub struct PreClass {
-    file_bins: Vec<&'static mut FileBin>,
+    per_file: Vec<(&'static [PreSec], bool)>,
 }
 
-/// Run pass A ahead of time (parallel per file). Returns None below the
-/// parallel-binning cutoff — the serial walk re-derives everything anyway.
+/// What main managed to precompute concurrently with resolution, for the
+/// first layout pass. Non-gc links get the whole BinCore (discard masks
+/// are final before resolve); gc-sections links get only the name-heavy
+/// classification pre-pass, since gc rewrites the masks after resolve and
+/// packing must see the final ones.
+pub enum PreLayout {
+    Core(BinCore),
+    Pre(PreClass),
+}
+
+/// What layout will do with a section, decided by the name-heavy half of
+/// classification (name decode, output_name mapping, mergeability probe).
+/// Everything here depends only on the parsed section and the COMDAT
+/// masks — which are final BEFORE resolution — never on gc-sections'
+/// later discards, so the pre-pass overlaps resolve even for gc links;
+/// only the cheap chunk PACKING (`pack_file`) waits for the final masks.
+#[derive(Clone, Copy)]
+pub enum PreSec {
+    Drop,
+    Merge,
+    Property,
+    RiscvAttrs,
+    EhFrame,
+    Place(&'static [u8]),
+}
+
+/// Run the name-heavy classification pre-pass ahead of time (parallel per
+/// file). Returns None below the parallel-binning cutoff — the serial walk
+/// re-derives everything anyway.
 pub fn classify_all(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
@@ -391,14 +418,153 @@ pub fn classify_all(
     if total_sections < PARALLEL_BIN_SECTION_CUTOFF {
         return Ok(None);
     }
-    let empty = Deletions::default();
-    let file_bins = bald_input::par_collect_ok(
+    let per_file = bald_input::par_collect_ok(
         files
             .par_iter()
             .enumerate()
-            .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, &empty)),
+            .map(|(fi, obj)| prepass_file(obj, discarded[fi].as_deref(), strip_debug)),
     )?;
-    Ok(Some(PreClass { file_bins }))
+    Ok(Some(PreClass { per_file }))
+}
+
+/// The name-heavy half of classify: decide each section's PreSec. Reads
+/// only the parsed object, the COMDAT mask, and --strip-debug.
+fn prepass_file(
+    obj: &ObjectFile,
+    comdat_mask: Option<&[bool]>,
+    strip_debug: bool,
+) -> Result<(&'static [PreSec], bool)> {
+    let pre = bald_input::arena_slice(obj.sections.len(), PreSec::Drop);
+    let mut stack_exec = false;
+    for (shndx, shdr) in obj.sections.iter().enumerate() {
+        let in_name = match obj.section_name(shdr) {
+            n if n.starts_with(b".zdebug_")
+                && obj.decompressed.is_some_and(|m| m.contains_key(&(shndx as u32))) => {
+                let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
+                Box::leak(renamed.into_boxed_slice()) as &'static [u8]
+            }
+            n => n,
+        };
+        if comdat_mask.is_some_and(|m| m[shndx]) || !is_placed(shdr, in_name, strip_debug) {
+            if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                stack_exec = true;
+            }
+            continue;
+        }
+        if shdr.sh_flags & SHF_MERGE != 0
+            && is_mergeable(shdr, obj.section_bytes(shndx)?, !obj.relas_for(shndx)?.is_empty())
+        {
+            pre[shndx] = PreSec::Merge;
+            continue;
+        }
+        if in_name == b".note.gnu.property" {
+            pre[shndx] = PreSec::Property;
+            continue;
+        }
+        if in_name == b".riscv.attributes" {
+            pre[shndx] = PreSec::RiscvAttrs;
+            continue;
+        }
+        if in_name == b".eh_frame"
+            || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
+        {
+            pre[shndx] = PreSec::EhFrame;
+            continue;
+        }
+        pre[shndx] = PreSec::Place(output_name(in_name));
+    }
+    Ok((&*pre, stack_exec))
+}
+
+/// The cheap half of classify: pack a file's placed sections into chunks
+/// from its pre-pass, consulting the CURRENT discard mask (which by now
+/// may include gc-sections' additions — a superset of what the pre-pass
+/// saw, so re-dropping here is exactly classify-after-gc). No name is
+/// decoded: chunk keys compare by output_name's interned pointers.
+fn pack_file(
+    file_idx: usize,
+    obj: &ObjectFile,
+    pre: &[PreSec],
+    stack_exec: bool,
+    comdat_mask: Option<&[bool]>,
+    deletions: &Deletions,
+) -> Result<&'static mut FileBin> {
+    let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
+    let fb = bald_input::arena_box(FileBin {
+        classes: &[],
+        chunks: Chunks::new(),
+        stack_exec,
+        merge_secs: &[],
+        special_secs: &[],
+        has_eh_frame: false,
+    });
+    let merge_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
+    let mut merge_n = 0usize;
+    let special_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
+    let mut special_n = 0usize;
+    for (shndx, &p) in pre.iter().enumerate() {
+        if comdat_mask.is_some_and(|m| m[shndx]) {
+            continue; // gc-sections addition; classes[shndx] stays Dropped
+        }
+        match p {
+            PreSec::Drop => {}
+            PreSec::Merge => {
+                classes[shndx] = SecClass::Merge;
+                merge_buf[merge_n] = shndx as u32;
+                merge_n += 1;
+            }
+            PreSec::Property => {
+                classes[shndx] = SecClass::Property;
+                special_buf[special_n] = shndx as u32;
+                special_n += 1;
+            }
+            PreSec::RiscvAttrs => {
+                classes[shndx] = SecClass::RiscvAttrs;
+                special_buf[special_n] = shndx as u32;
+                special_n += 1;
+            }
+            PreSec::EhFrame => {
+                classes[shndx] = SecClass::EhFrame;
+                fb.has_eh_frame = true;
+            }
+            PreSec::Place(name) => {
+                let shdr = &obj.sections[shndx];
+                let (sec_size, align) = obj.section_geometry(shndx);
+                let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
+                if !align.is_power_of_two() {
+                    bail!("{}: section alignment {} is not a power of two", obj.name, align);
+                }
+                let ci = match fb.chunks
+                    .as_slice()
+                    .iter()
+                    .position(|c| std::ptr::eq(c.name, name) || c.name == name)
+                {
+                    Some(ci) => ci,
+                    None => fb.chunks.push(Chunk {
+                        name,
+                        first_flags: shdr.sh_flags,
+                        wx: 0,
+                        sh_type: shdr.sh_type,
+                        size: 0,
+                        align: 1,
+                    }),
+                };
+                let c = &mut fb.chunks.as_mut_slice()[ci];
+                c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+                if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
+                    c.sh_type = shdr.sh_type;
+                }
+                c.align = c.align.max(align);
+                c.size = align_up(c.size, align);
+                classes[shndx] = SecClass::Normal { chunk: ci as u32, rel: c.size };
+                c.size += sec_size;
+            }
+        }
+    }
+    fb.classes = classes;
+    fb.merge_secs = &merge_buf[..merge_n];
+    fb.special_secs = &special_buf[..special_n];
+    Ok(fb)
 }
 
 struct FileBin {
@@ -606,7 +772,15 @@ pub fn bin_core(
         // is only valid for the un-relaxed, un-gc'd first layout pass —
         // callers pass None otherwise.
         let file_bins: Vec<&'static mut FileBin> = match pre {
-            Some(p) => p.file_bins,
+            // Pre-pass computed earlier (overlapped with resolve); only the
+            // cheap chunk packing runs here, against the CURRENT discard
+            // masks — which may now include gc-sections' additions.
+            Some(p) => bald_input::par_collect_ok(
+                files.par_iter().enumerate().map(|(fi, obj)| {
+                    let (pre_secs, stack_exec) = p.per_file[fi];
+                    pack_file(fi, obj, pre_secs, stack_exec, discarded[fi].as_deref(), deletions)
+                }),
+            )?,
             None => bald_input::par_collect_ok(
                 files
                     .par_iter()

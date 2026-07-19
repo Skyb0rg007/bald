@@ -117,12 +117,12 @@ pub fn compute(
     resolution: &mut Resolution,
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
-    pre: Option<bald_layout_bin::BinCore>,
+    pre: Option<bald_layout_bin::PreLayout>,
 ) -> Result<Layout> {
     // Fast path: lay out once, with no relaxation or range-extension thunks.
     // The vast majority of links (and every x86-64 link) end here. Only this
-    // first pass may consume a pre-computed BinCore (built concurrently with
-    // resolution in main) — relax/thunk re-layouts change its inputs.
+    // first pass may consume precomputed layout work (built concurrently
+    // with resolution in main) — relax/thunk re-layouts change its inputs.
     let empty = Deletions::default();
     let layout = build(files, dsos, resolution, discarded, opts, None, &empty, pre)?;
     if opts.arch == Arch::Riscv64 {
@@ -212,7 +212,7 @@ fn build(
     opts: &Options,
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
-    pre: Option<bald_layout_bin::BinCore>,
+    pre: Option<bald_layout_bin::PreLayout>,
 ) -> Result<Layout> {
     let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
     let mut t0 = std::time::Instant::now();
@@ -233,7 +233,10 @@ fn build(
     // binning and shape, so they take the sequential path.
     let (mut bin, shape_pre) = if islands.is_none() {
         let core = match pre {
-            Some(c) => c,
+            Some(bald_layout_bin::PreLayout::Core(c)) => c,
+            Some(bald_layout_bin::PreLayout::Pre(p)) => {
+                bald_layout_bin::bin_core(files, discarded, opts, deletions, Some(p))?
+            }
             None => bald_layout_bin::bin_core(files, discarded, opts, deletions, None)?,
         };
         let flags: Vec<u64> = core.outsecs.iter().map(|s| s.flags).collect();
