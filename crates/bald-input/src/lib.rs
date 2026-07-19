@@ -524,6 +524,13 @@ pub struct ObjectFile {
     relas: &'static [&'static [Rela]],
     /// Indices of SHT_GROUP sections (COMDAT candidates).
     pub group_sections: &'static [u32],
+    /// (name length, name hash) per GLOBAL symbol (`symbols[first_global..]`),
+    /// computed once at parse: extraction seeding, resolution phase 1, and
+    /// COMDAT dedup each need every global's name and hash, and re-scanning
+    /// the strtab in each phase measured as several percent of the link per
+    /// pass. Hashing here also touches the strtab while its pages are first
+    /// faulted for parsing. See `sym_name_hashed_at`.
+    gsym_meta: &'static [(u32, u64)],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
@@ -746,6 +753,18 @@ impl ObjectFile {
             &*arena_box(group_sections).as_slice()
         };
 
+        // Fused name-length + hash for every global, one strtab scan total.
+        let gsym_meta: &'static [(u32, u64)] = if symbols.len() > first_global {
+            let m = arena_slice(symbols.len() - first_global, (0u32, 0u64));
+            for (i, sym) in symbols[first_global..].iter().enumerate() {
+                let (nm, h) = c_str_hash(strtab, sym.st_name);
+                m[i] = (nm.len() as u32, h);
+            }
+            m
+        } else {
+            &[]
+        };
+
         Ok(Some(arena_box(ObjectFile {
             name,
             data,
@@ -758,6 +777,7 @@ impl ObjectFile {
             first_global,
             relas,
             group_sections,
+            gsym_meta,
             decompressed,
         })))
     }
@@ -777,6 +797,23 @@ impl ObjectFile {
     #[inline]
     pub fn sym_name_hashed(&self, sym: &Sym) -> (&'static [u8], u64) {
         c_str_hash(self.strtab, sym.st_name)
+    }
+
+    /// Name + hash of `symbols[sym_idx]`, served from the parse-time
+    /// per-global cache (`gsym_meta`) — no strtab scan. Falls back to the
+    /// fused scan for locals (rare callers) or a missing cache.
+    #[inline]
+    pub fn sym_name_hashed_at(&self, sym_idx: usize) -> (&'static [u8], u64) {
+        if sym_idx >= self.first_global
+            && let Some(&(len, h)) = self.gsym_meta.get(sym_idx - self.first_global)
+        {
+            let start = self.symbols[sym_idx].st_name as usize;
+            if start < self.strtab.len() {
+                return (&self.strtab[start..start + len as usize], h);
+            }
+            return (b"", h);
+        }
+        c_str_hash(self.strtab, self.symbols[sym_idx].st_name)
     }
 
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed

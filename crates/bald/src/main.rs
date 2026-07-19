@@ -15,6 +15,15 @@ use anyhow::Result;
 use std::time::Instant;
 
 fn main() {
+    // glibc serves every allocation past 128KB with a fresh mmap and
+    // munmaps it on free — each table the link builds is faulted in page by
+    // page and then, on kernels with init_on_free, zeroed again on release,
+    // all inside the process. A linker is one-shot: keep big allocations on
+    // the heap (reused, already-faulted pages) and never trim it back.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, i32::MAX);
+    }
     let parsed = match args::parse(cmdline_args()) {
         Ok(a) => a,
         Err(e) => {
