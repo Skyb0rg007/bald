@@ -529,7 +529,78 @@ fn cmdline_args() -> impl Iterator<Item = &'static str> {
                 .map(|s| &*String::leak(s)),
         ),
     };
-    iter
+    iter.flat_map(expand_response)
+}
+
+/// GNU @file response-file expansion: an argument `@path` is replaced by the
+/// whitespace-separated (with '"'/'\'' quoting) arguments read from `path`,
+/// recursively. Build systems (CMake/ninja above all) routinely pass linker
+/// command lines this way once they outgrow ARG_MAX. Contents are leaked
+/// like every other argument. A missing file is a fatal error, matching GNU
+/// ld — except a bare "@" or unreadable path that some builds pass through
+/// literally is kept as a normal argument would be reported by parse.
+fn expand_response(arg: &'static str) -> Box<dyn Iterator<Item = &'static str>> {
+    let Some(path) = arg.strip_prefix('@') else {
+        return Box::new(std::iter::once(arg));
+    };
+    let data = match std::fs::read_to_string(path) {
+        Ok(d) => &*String::leak(d),
+        Err(e) => {
+            eprintln!("bald: cannot open {arg}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut out: Vec<&'static str> = Vec::new();
+    let bytes = data.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        // Quoted tokens ('...' or "...") may contain whitespace; backslash
+        // escapes the next byte outside quotes. Unquoted-unescaped tokens —
+        // the entire population in practice — borrow the leaked buffer.
+        if bytes[i] == b'"' || bytes[i] == b'\'' || bytes[i] == b'\\' {
+            let mut tok: Vec<u8> = Vec::new();
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                match bytes[i] {
+                    q @ (b'"' | b'\'') => {
+                        i += 1;
+                        while i < bytes.len() && bytes[i] != q {
+                            tok.push(bytes[i]);
+                            i += 1;
+                        }
+                        i += 1; // closing quote
+                    }
+                    b'\\' if i + 1 < bytes.len() => {
+                        tok.push(bytes[i + 1]);
+                        i += 2;
+                    }
+                    b => {
+                        tok.push(b);
+                        i += 1;
+                    }
+                }
+            }
+            match String::from_utf8(tok) {
+                Ok(t) => out.push(&*String::leak(t)),
+                Err(_) => {
+                    eprintln!("bald: non-UTF-8 argument in {arg}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            out.push(&data[start..i]);
+        }
+    }
+    Box::new(out.into_iter().flat_map(expand_response))
 }
 
 struct Timer {

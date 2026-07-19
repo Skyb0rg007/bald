@@ -666,6 +666,47 @@ remain are environmental (THP in production, many-core scaling that a
 links where the parallel dedup and streaming paths get to stretch),
 not code sitting on the table.
 
+## Update — 2026-07-19: Workload 6 — relinking mold itself
+
+The first fully real workload: **mold's own link**, replayed from its
+ninja build — 696 C++ objects (159MB of input), libtbb/libzstd/libblake3
+static archives, libz + the full C++ runtime shared, `--build-id`,
+`--eh-frame-hdr`, gnu hash, `--as-needed`, PIE with RELRO+NOW, 49MB
+output. The linker command is the exact collect2 line the `c++` driver
+issues (LTO plugin plumbing dropped; inputs are not LTO). Validation is
+end-to-end: every linker's output mold runs AND successfully links a
+workload itself.
+
+Two immediate findings:
+
+1. **bald did not support `@file` response arguments** — the first thing
+   a real build system does. Now implemented (GNU semantics: whitespace
+   split, quote/backslash handling, recursive), which is how bald links
+   this workload at all.
+2. **At real scale, bald placed THIRD**: wild 58.5 ms, mold 91.1,
+   bald 107.6. The synthetic suite's 10–20 ms links had hidden a 2× gap.
+   The per-phase utilization stats pointed straight at the biggest
+   cause: `extract` — the archive-member reachability fixpoint — ran
+   21–23 ms at ×1.00 CPUs, dominated by serially building definition
+   summaries for every global symbol of all 696 eager objects.
+
+**Landed: the extraction seed pass is now parallel.** The definition-
+state map's transitions are a max (NO < COMMON < REAL) — commutative and
+associative — so the map is built hash-sharded in parallel, exactly like
+resolution. Only the QUEUE order is semantically ordered, and seeds are
+collected per file and concatenated in command-line order, matching the
+serial scan bit-for-bit (verified: the linked mold is byte-identical to
+the pre-change bald output, and the musl link is byte-identical too).
+extract: 21–23 ms ×1.0 → **10 ms ×2.9**.
+
+W6 after: **bald 88.8 ms min — tied with mold (89.0), from clear
+third**. wild (56.4) still leads; the phase stats name what remains, in
+order: write 40 ms ×2.5 (49MB copy+reloc; ~4 ms serial build-id digest),
+layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
+16–20 ms ×1.9 (the globals concatenation that W1 declined to fix is
+~40× bigger here), extract's remaining 10 ms. Each is now a measured,
+named target rather than a suspicion.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral
