@@ -707,6 +707,36 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 26): wild's gc read first-hand; dense targets; window experiments
+
+Read wild's actual gc implementation (layout.rs): a demand-driven
+work-queue where sections start Unloaded and LOADING a section walks
+its relocations once — computing sizes/GOT counts AND enqueuing
+referenced sections in the same pass. Liveness = "ever loaded"; dead
+sections' relocations are never walked at all. That single-walk fusion
+is why wild's W8 wall equals its W6. bald can't adopt it wholesale —
+our shape scan needs final resolution (preemptibility), wild's design
+accepts resolving it inside the walk — but two pieces transferred:
+
+- **Dense target table**: precompute now renumbers referenced globals
+  to dense per-file indices (rank over the referenced bitmap; edge
+  words carry the dense index). The drain's target table shrinks from
+  one slot per SYMBOL (16MB, sparse, fault-heavy) to one per
+  referenced global (~2MB, contiguous). Measured **neutral on this
+  4-core container** (interleaved medians 77 vs 78 in a degraded
+  window) — kept for the working-set and RSS win, which grows with
+  core count and LLC pressure.
+- **Dedup window resize, tried and rejected**: windows 2 and 4 cut the
+  precompute walk ~0.5 ms but the surviving duplicates cost the drain
+  ~1 ms in its exposed window — net loss both times. 16 stays, with
+  the measurement recorded at the site.
+
+All outputs byte-identical (W8 twice, W7 executes); 219/219 tests; 30
+more differential seeds (1,910 total). Honest bottom line for W8 on
+this box: bald ~70 ms vs wild ~62.5 median, everything cheaper than a
+resolve-phase2-fused mark has been taken, and the container's ±10%
+noise now exceeds any single remaining candidate's expected gain.
+
 ## Update — 2026-07-19 (round 25): gc CPU cuts, and where W8's premium actually lives
 
 Post-fusion decomposition answered why W8 still trails wild by ~10 ms
