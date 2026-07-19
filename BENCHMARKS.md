@@ -707,6 +707,43 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (rounds 13–14): phase fusion — layout front half inside resolve
+
+Two structural overlaps landed, both verified byte-identical on
+W6/W5/musl (plus the gc-sections and -r fallback paths) with the full
+suite green:
+
+- **The relocation scan runs concurrently with binning's serial tail.**
+  The scan reads only each placement's `out_sec` and the output
+  sections' flags; finish_bin's tail (ctor re-sort, merge dedup, common
+  allocation) mutates offsets/sizes and APPENDS sections — disjoint by
+  field. `bin_sections` split into `bin_core`/`bin_finish`, the scan
+  (plus exports/preemptibility classification) moved into a reusable
+  `scan_pre`, `scan_file` now takes a flags snapshot so section appends
+  can't invalidate it, and bald-layout joins the two on the fast path
+  (aarch64 island re-layouts stay sequential). shape 5.4 → 2.7 ms.
+- **Binning's whole parallel front half runs during resolution.**
+  `bin_core` (classify, fold, scatter, merge prescan) turns out to read
+  nothing resolution produces, so main now builds the arch check and
+  layout::Options BEFORE resolve() and computes the entire BinCore on
+  resolve's join arm. layout 13.3–15.3 → 9.4–10.7 ms; resolve absorbs
+  the work at ×3.5 busy cores.
+
+Also evaluated, not kept: bridged gap-zeroing (skip memsetting large
+solid job runs) — W6's average copy job is 570 bytes, so nearly all of
+the content is small-job spans and the whole-range sweep is already
+near-optimal.
+
+Standings: the container has slowed ~20% across the day (wild's own min
+drifted 54.7 → 66.2 between windows), so absolute numbers are not
+comparable across rounds — the same-window interleaved ratio is. Final
+40-iteration interleaved run: **bald/wild min ratio 1.002 —
+statistically tied** (bald 66.4 vs wild 66.2 in that window; p25 1.048,
+median 1.085 — bald's tail is slightly fatter, plausibly its own
+teardown child's page-freeing landing during subsequent runs). Phase
+sums (warm --stats): expand ~9, extract ~5.5, resolve ~13.5 (with
+binning's front half inside), layout ~9.5, write ~21.5.
+
 ## Update — 2026-07-19 (rounds 11–12): dead even with wild
 
 Continuing the reuse work: the content zeroing moved onto the write's
