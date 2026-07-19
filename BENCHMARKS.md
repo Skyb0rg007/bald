@@ -707,6 +707,41 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 17): keyed universal hash replaces name memcmp
+
+The last named profile item: ~500k memcmp confirmations of hash-
+prescreened symbol-name matches (almost all TRUE matches — the same
+mangled name defined across hundreds of objects — so the compare must
+scan every byte). Replaced by equality of an NH (UMAC/VMAC core)
+universal hash under a per-process random key from getrandom:
+
+- Soundness: for ANY two distinct names, over the key draw, the
+  confirm values collide with probability ~2^-63 (NH's proven 2^-64
+  almost-universality plus the 128→64 fold). An attacker cannot craft
+  collisions without predicting the key — unlike the fixed-constant
+  routing hash, whose invertible mix makes offline collisions easy.
+  Combined with the independent routing hash + length check, an
+  accidental false match is ~2^-127 per pair, ~10^-27 per link summed.
+- Reproducibility: the ROUTING hash stays keyless — shard assignment
+  decides interning order and thus output symbol order, so a random
+  key there would break reproducible builds. The confirm lane only
+  answers "equal or not", key-independent up to the bound. Verified:
+  outputs bit-identical to the reference AND stable across five runs
+  with fresh keys.
+- Long names (>8KB — pathological templates) hash chunkwise with a
+  recursive digest level; a freestanding test with 9,001- and
+  8,192-character identifiers links and runs correctly.
+
+Cost/benefit on W6: name memcmp 5.4% → 0.9% of CPU (the remainder is
+SHF_MERGE fragment dedup, which keeps byte confirmation — its data is
+attacker-visible content where a keyed-hash argument would need more
+care, and it's off the hot path); the NH lane adds ~1.5% at parse
+where utilization is highest. Same-window task-clock: bald 212–253 ms
+vs wild 244–262 ms — bald's total CPU is now decisively lower. The
+wall-clock window for this round was too noisy to size (container
+medians doubled under external load); ratios still favored bald at
+min/p25.
+
 ## Update — 2026-07-19 (rounds 15–16): bald beats wild on every workload
 
 Round 15 removed the last big self-inflicted cost in the write phase.
