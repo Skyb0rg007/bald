@@ -707,6 +707,38 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (rounds 20–21): gc edge structure precomputed during resolve
+
+The decisive gc round: the mark fixpoint's edge STRUCTURE — which
+sections reference which symbols — is fixed at parse; only the final
+symbol→section mapping needs resolution. gc links now build, on
+resolve's join arm: deduplicated per-section edge lists (locals resolve
+outright to (file, shndx); globals ride as symbol indices for one
+target-table load at drain time), the parsed .eh_frame FDE skeleton,
+and the pinned-root list. The gc phase collapses to the target-table
+build plus a compact-edge drain: **gc 12.7–13.4 → 6.7–7.5 ms** (drain
+arm 7.6–8.8 → 3.7–4.1 ms, FDE arm 3.5 → 0.15 ms, roots scan → ~0).
+Round 21 additionally moved the SHF_MERGE fragment prescan (also
+gc-invariant) onto a join with the gc mark itself.
+
+Same-window A/B (the only valid comparison — the container degraded
+~40% through the evening, wild's own W8 min drifting 68 → 92 ms):
+edge-precompute new 101.5 vs old 104.2 min, ratios vs wild 1.15 vs
+1.18; the prescan round measured neutral under the same load and is
+kept for structure. W8 gc-round trajectory in ratio terms:
+**1.27 → 1.19 → 1.13 → ~1.10–1.13**. All outputs byte-identical;
+suite green; 60 more differential seeds match (1,340 total).
+
+**What beating wild on W8 now requires:** the residual gap is wild's
+architectural fusion — liveness computed inside section resolution.
+bald's equivalent would drain reachability DURING resolve's window,
+which needs the target mapping mid-resolution — a genuine redesign of
+the resolve/gc boundary (shard-completion-driven incremental marking),
+not another overlap. Everything cheaper has now been taken: the gc
+phase is at its CPU floor (~15 ms of edge-walk CPU across the pool),
+and every gc-independent computation already runs inside resolve or
+the gc window. Recorded as the committed next step.
+
 ## Update — 2026-07-19 (round 19): classification pre-pass overlaps resolve on gc links too
 
 The gc gate on the resolve/binning overlap turned out to be half
