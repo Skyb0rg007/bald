@@ -707,6 +707,44 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 18): the gc-sections blind spot, found and half-fixed
+
+Two investigations closed out the day:
+
+**The suspected -ffunction-sections blind spot doesn't exist.** mold's
+own CMakeLists already builds with `-ffunction-sections` — W6 has been
+the function-sections regime all along (hence its 570-byte average copy
+job). A rebuilt-from-scratch function-sections mold tree produced
+identical section counts. A mid-scale generated variant (W7: 25k
+sections, -g, --gc-sections) confirms the win holds there too: **bald
+15.4 / 23.7 vs wild 20.6 / 30.3 (min ratio 0.75)**.
+
+**--gc-sections at mold scale (W8) is a real loss: bald ~85 vs wild
+~69 ms.** Two causes, one fixed:
+
+- The gc mark fixpoint was a serial chase over ~600k relocation edges.
+  Now a hybrid frontier BFS: atomic test-and-set liveness on a flat
+  bitmap, parallel chunk-expanded rounds for wide frontiers, serial
+  chase below 128 entries (deep single chains — the shape that sank an
+  earlier parallel-mark attempt — never pay a per-hop barrier). Plus a
+  parallel-precomputed per-symbol target table replacing three
+  dependent cache misses per edge. gc 14.6–17.2 ×1.9 → 11.7–13.4 ×3.3.
+  Discard masks verified identical (byte-identical W8 output).
+- The remaining gap is architectural: gc-sections REWRITES the discard
+  masks after resolve, which forces the classify/bin_core-during-
+  resolve overlap off (layout pays ~5 ms more), and wild's design
+  computes liveness as part of its section resolution, making gc nearly
+  free for it. Fusing liveness into extraction/resolution is the real
+  fix and a larger redesign — recorded here as the top candidate for a
+  future round, not attempted today.
+
+**Differential fuzzing harness added** (`scripts/difftest.py`): random
+multi-TU programs stressing COMDAT groups, weak/strong pairs, commons,
+partially-referenced archives, function/data-sections, gc-sections, and
+debug info; bald-linked and GNU-ld-linked binaries must exit
+identically. **1,280 seeds, zero mismatches** across today's final
+code, including the keyed-hash identity and the parallel gc.
+
 ## Update — 2026-07-19 (round 17): keyed universal hash replaces name memcmp
 
 The last named profile item: ~500k memcmp confirmations of hash-
