@@ -524,6 +524,12 @@ pub struct ObjectFile {
     relas: &'static [&'static [Rela]],
     /// Indices of SHT_GROUP sections (COMDAT candidates).
     pub group_sections: &'static [u32],
+    /// COMDAT groups decoded at parse: (signature hash, signature name,
+    /// group content incl. leading flags word). COMDAT dedup consumes this
+    /// instead of re-reading scattered group sections and re-hashing long
+    /// mangled signatures on resolve's critical path; validation (signature
+    /// index bounds, group alignment) happens here, identically.
+    pub comdat_groups: &'static [(u64, &'static [u8], &'static [u32])],
     /// (name length, name hash) per GLOBAL symbol (`symbols[first_global..]`),
     /// computed once at parse: extraction seeding, resolution phase 1, and
     /// COMDAT dedup each need every global's name and hash, and re-scanning
@@ -752,6 +758,32 @@ impl ObjectFile {
         } else {
             &*arena_box(group_sections).as_slice()
         };
+        let comdat_groups: &'static [(u64, &'static [u8], &'static [u32])] =
+            if group_sections.is_empty() {
+                &[]
+            } else {
+                let empty: (u64, &'static [u8], &'static [u32]) = (0, b"", &[]);
+                let out = arena_slice(group_sections.len(), empty);
+                let mut n = 0usize;
+                for &gsec in group_sections {
+                    let shdr = &sections[gsec as usize];
+                    let count = (shdr.sh_size / 4) as usize;
+                    let content =
+                        aligned_slice::<u32>(data, shdr.sh_offset, count, "section group")
+                            .with_context(|| format!("{name}: bad section group"))?;
+                    if content.is_empty() || content[0] & GRP_COMDAT == 0 {
+                        continue;
+                    }
+                    let sig_idx = shdr.sh_info as usize;
+                    if sig_idx >= symbols.len() {
+                        bail!("{name}: group signature symbol index out of range");
+                    }
+                    let (sig, hash) = c_str_hash(strtab, symbols[sig_idx].st_name);
+                    out[n] = (hash, sig, content);
+                    n += 1;
+                }
+                &out[..n]
+            };
 
         // Fused name-length + hash for every global, one strtab scan total.
         let gsym_meta: &'static [(u32, u64)] = if symbols.len() > first_global {
@@ -777,6 +809,7 @@ impl ObjectFile {
             first_global,
             relas,
             group_sections,
+            comdat_groups,
             gsym_meta,
             decompressed,
         })))

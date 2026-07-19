@@ -228,12 +228,10 @@ pub fn build_dynamic_shape(
         now,
         shared,
         soname,
-        export_dynamic,
         rpath,
         version_script,
         output_basename,
         bsymbolic,
-        exclude_libs,
         init,
         fini,
         ..
@@ -266,7 +264,7 @@ pub fn build_dynamic_shape(
             scan_pre(files, resolution, &views, &flags, opts)?
         }
     };
-    let ScanPre { exports, export_node, mut explicit_ver, preemptible, per_file_got } = pre;
+    let ScanPre { exports, export_node, explicit_ver, preemptible, per_file_got } = pre;
     smark("exports+preempt+scan");
     let mut got = GotTable::default();
     let mut iplt = IpltTable::default();
