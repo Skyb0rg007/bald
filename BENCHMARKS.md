@@ -707,6 +707,32 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (fifth round): the old output's unlink was 40% of the link's CPU
+
+A fresh cpu-clock profile after the fourth round put **39.7% of the
+whole link's CPU in `clear_page_erms` under `unlink`** — the
+rename-aside reaper thread deleting the previous output. This kernel
+zeroes pages as they're freed (init_on_free), so evicting a 48MB file's
+page cache is 48MB of memset, and the reaper ran it on a helper thread
+DURING the link, competing with every phase on 4 cores. That hidden tax
+is part of why every phase sat at ×2.5 busy cores.
+
+Fix: the rename-aside still happens (an O_TRUNC open would stall the
+link on the same eviction, synchronously), but the unlink is now
+deferred until after the parent process has been released — it runs in
+the lingering early-exit teardown child, off the build's critical path
+(`take_deferred_unlinks` drained in main after `notify_parent`; also
+drained on the error path so failed links leave no `.bald-old-*`
+litter).
+
+Interleaved same-session W6: **bald min 77.8 / median 83.8** (from
+79.6 / 90.1), wild 60.3 / 66.4. The median moved more than the min —
+the eviction was intermittent noise, exactly as the earlier variance
+suggested. Suite green; outputs byte-identical; no aside files left
+after back-to-back relinks. One honest caveat: in a benchmark loop the
+deferred eviction lands during the NEXT process's run — real builds
+absorb it in idle time, but tight relink loops still pay it somewhere.
+
 ## Update — 2026-07-19 (fourth round): classify overlaps resolve; shape's reloc count parallel
 
 Instrumenting layout end to end (`BALD_LAYOUT_STATS`/`BALD_BIN_STATS`

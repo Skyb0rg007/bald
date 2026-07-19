@@ -34,9 +34,20 @@ fn main() {
             if let Some(fd) = done_fd {
                 subprocess::notify_parent(fd);
             }
+            // Delete the renamed-aside previous output only AFTER the parent
+            // is released: evicting its pages zeroes them on kernels with
+            // init_on_free, which measured ~40% of the link's CPU when it
+            // ran concurrently with the write phase. Here it happens in the
+            // lingering teardown child, invisible to the build.
+            for p in output::take_deferred_unlinks() {
+                let _ = std::fs::remove_file(p);
+            }
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
+            for p in output::take_deferred_unlinks() {
+                let _ = std::fs::remove_file(p);
+            }
             std::process::exit(1);
         }
     }

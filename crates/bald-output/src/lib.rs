@@ -88,7 +88,7 @@ pub fn write(
         }
         jobs.append(b);
     }
-    let (reaper, file) = file_res?;
+    let file = file_res?;
     mark("symtab+open+jobs");
     // Sizes are known from the collected symbols; the tables themselves are
     // assembled directly into the output mapping below, sparing an
@@ -854,12 +854,6 @@ pub fn write(
     }
 
     mark("headers+tail");
-    // Reap the old output now that our real work is done; its page-freeing
-    // ran concurrently and is a no-op to wait on here.
-    if let Some(h) = reaper {
-        let _ = h.join();
-    }
-    mark("reap");
 
     // No msync: the page cache is coherent for any subsequent reader, and
     // the kernel writes dirty pages back on its own. An explicit flush would
@@ -999,31 +993,43 @@ fn copy_bytes(dst: &mut [u8], src: &[u8]) {
     }
 }
 
-/// Rename any existing output aside (dropping it on a helper thread — an
-/// O_TRUNC open would stall while the kernel frees every resident page) and
-/// open a fresh inode. See the caller's join: this runs concurrently with
+/// Files whose deletion is deferred until the link's real work is done —
+/// the renamed-aside previous output. Unlinking it evicts every resident
+/// page of a file the size of the one being written, and on kernels that
+/// zero pages as they free (init_on_free) that measured ~40% of the
+/// link's total CPU when it ran on a helper thread DURING the link.
+/// main() drains this after the parent has been notified, so the cost
+/// lands in the lingering teardown child, off the build's critical path.
+static DEFERRED_UNLINK: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Take the paths queued for post-notify deletion (see DEFERRED_UNLINK).
+pub fn take_deferred_unlinks() -> Vec<std::path::PathBuf> {
+    std::mem::take(&mut DEFERRED_UNLINK.lock().unwrap())
+}
+
+/// Rename any existing output aside (an O_TRUNC open would stall while the
+/// kernel frees every resident page) and open a fresh inode; the aside file
+/// is deleted after the parent process has been released (see
+/// DEFERRED_UNLINK). See the caller's join: this runs concurrently with
 /// symbol collection.
-fn open_output(path: &Path) -> Result<(Option<std::thread::JoinHandle<()>>, std::fs::File)> {
-    let mut reaper: Option<std::thread::JoinHandle<()>> = None;
+fn open_output(path: &Path) -> Result<std::fs::File> {
     if std::fs::symlink_metadata(path).map(|m| m.is_file()).unwrap_or(false) {
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(format!(".bald-old-{}", std::process::id()));
         let tmp = std::path::PathBuf::from(tmp);
         if std::fs::rename(path, &tmp).is_ok() {
-            reaper = Some(std::thread::spawn(move || {
-                let _ = std::fs::remove_file(&tmp);
-            }));
+            DEFERRED_UNLINK.lock().unwrap().push(tmp);
         }
     }
-    let file = OpenOptions::new()
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o755)
         .open(path)
-        .with_context(|| format!("cannot create output file {}", path.display()))?;
-    Ok((reaper, file))
+        .with_context(|| format!("cannot create output file {}", path.display()))
 }
 
 /// Collect copy jobs (one per non-empty PROGBITS input section), bucketed
