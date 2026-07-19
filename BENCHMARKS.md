@@ -707,6 +707,35 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (second round): W6 optimizations — past mold
+
+Working down W6's named targets:
+
+- **resolve's merge fold is now parallel per shard.** Each shard's
+  globals move into a disjoint range of the dense table (bases from the
+  serial prefix sum), each rebases its own map, and the `file_globals`
+  scatter writes are disjoint by construction — one name hashes to one
+  shard, so a (file, sym) pair belongs to exactly one shard. Verified
+  byte-identical on the mold relink. resolve: 16.5–20 → 14.2 ms, ×1.9 →
+  ×2.3.
+- **Merge sections now bin by OUTPUT name — a real-workload bug find.**
+  With -fdata-sections, string constants arrive as thousands of
+  per-symbol `.rodata._Z...str1.1` sections; the dedup path interned the
+  INPUT name verbatim, so each became its own output section. The mold
+  self-link produced **6,017 output sections to GNU ld's 43**, with a
+  637KB .shstrtab and every per-outsec table scaled to match. Routing
+  merge sections through `output_name` (one line) brings bald to 44
+  sections and shrinks the output by 1.4MB. Every workload's linked
+  output executes; DWARF decodes clean; suite green. No synthetic
+  workload had per-symbol string section names, which is why five
+  benchmark generations never caught it.
+
+W6 after: **bald 84.8 / 90.7 ms (min/median) — second place, ahead of
+mold (89.9 / 95.1) — from 107.6 and third at discovery**. wild
+(57.4 / 61.6) remains the target; the biggest named remainders are the
+49MB copy+reloc (~25 ms at ×2.5), layout's merge dedup at scale, the
+dynamic shape pass, and extract's remaining 10 ms.
+
 ## Update — 2026-07-18 (fifth round): calling it
 
 The two remaining hypotheses were tried and both measured neutral

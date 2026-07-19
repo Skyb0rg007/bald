@@ -908,7 +908,17 @@ fn finish_bin(
         for (si, &(file_idx, shndx)) in merge_inputs.iter().enumerate() {
             let obj = &files[file_idx as usize];
             let shdr = &obj.sections[shndx as usize];
-            let idx = outsecs.get_sec(obj.section_name(shdr), shdr.sh_flags, shdr.sh_type);
+            // Merge sections bin by OUTPUT name like every other section:
+            // with -fdata-sections, string constants arrive as thousands of
+            // per-symbol `.rodata._Z...str1.1` sections, and interning the
+            // input name verbatim gave each its own output section — a mold
+            // self-link produced 6,017 output sections to GNU ld's 43, with
+            // a 637KB .shstrtab and every per-outsec table scaled to match.
+            let idx = outsecs.get_sec(
+                output_name(obj.section_name(shdr)),
+                shdr.sh_flags,
+                shdr.sh_type,
+            );
             let align = shdr.sh_addralign.max(1);
             outsecs[idx as usize].align = outsecs[idx as usize].align.max(align);
             sec_out.push(idx);
