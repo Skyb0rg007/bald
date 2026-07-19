@@ -707,6 +707,36 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 27): unambiguous cuts — extraction inverted, zero-fills dropped
+
+With wall clock drowned in container noise, this round used only
+deterministic judges: callgrind instruction counts and phase stats.
+
+- **Archive extraction inverted.** The definition-state map only ever
+  answers queries about names some archive member DEFINES — a member
+  lookup for any other name no-ops regardless of state. Yet the seed
+  pass ingested every eager global (~2M symbols on the mold relink)
+  into a sharded map to serve queries about a few thousand lazy names.
+  Now the LAZY name space is hashed into a table first (64KB Bloom
+  prescreen on its hash bits), and the eager pass probes it — almost
+  every symbol misses in a few instructions; definition state tracks
+  only lazy-defined names plus mid-drain ingests, preserving every
+  pop's semantics exactly. **Extract: 4.5–5.3 → 2.2–2.4 ms** on the
+  mold self-link; musl's occasional 8–11 ms outliers flattened to a
+  steady 6 ms.
+- **Redundant arena zero-fills dropped** workspace-wide (gsym_meta,
+  per-file value tables, gc edge/offset arrays, file_globals, binning
+  scratch): arena memory is virgin-zero by construction, so the
+  element-wise fills were pure waste. memset: 12.5M → 3.3M
+  instructions.
+
+Whole-link instruction count now **633.4M** — the lowest measured
+(716M when the callgrind rounds began; every step byte-identical).
+The remaining top blocks (name hashing 71M, parse 53M, reloc apply
+36M, reloc scan 27M, gc precompute 28M, output memcpy 18M) have each
+been line-audited to within ~1.5x of their arithmetic floors; what
+remains there is memory-system behavior this container cannot measure.
+
 ## Update — 2026-07-19 (round 26): wild's gc read first-hand; dense targets; window experiments
 
 Read wild's actual gc implementation (layout.rs): a demand-driven
