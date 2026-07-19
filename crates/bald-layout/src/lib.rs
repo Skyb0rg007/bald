@@ -234,10 +234,10 @@ fn build(
     let (mut bin, shape_pre) = if islands.is_none() {
         let core = match pre {
             Some(bald_layout_bin::PreLayout::Core(c)) => c,
-            Some(bald_layout_bin::PreLayout::Pre(p)) => {
-                bald_layout_bin::bin_core(files, discarded, opts, deletions, Some(p))?
+            Some(bald_layout_bin::PreLayout::Pre(p, prescan)) => {
+                bald_layout_bin::bin_core(files, discarded, opts, deletions, Some(p), prescan)?
             }
-            None => bald_layout_bin::bin_core(files, discarded, opts, deletions, None)?,
+            None => bald_layout_bin::bin_core(files, discarded, opts, deletions, None, None)?,
         };
         let flags: Vec<u64> = core.outsecs.iter().map(|s| s.flags).collect();
         let views: Vec<(usize, usize)> = core

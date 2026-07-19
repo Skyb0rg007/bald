@@ -382,12 +382,38 @@ pub struct PreClass {
 
 /// What main managed to precompute concurrently with resolution, for the
 /// first layout pass. Non-gc links get the whole BinCore (discard masks
-/// are final before resolve); gc-sections links get only the name-heavy
-/// classification pre-pass, since gc rewrites the masks after resolve and
-/// packing must see the final ones.
+/// are final before resolve); gc-sections links get the name-heavy
+/// classification pre-pass (gc rewrites the masks after resolve, so
+/// packing must see the final ones), plus — computed concurrently with
+/// the gc mark itself — the merge-fragment prescan, which is gc-invariant
+/// (the sweep never discards SHF_MERGE sections).
 pub enum PreLayout {
     Core(BinCore),
-    Pre(PreClass),
+    Pre(PreClass, Option<Prescanned>),
+}
+
+/// The SHF_MERGE fragment scan, runnable ahead of binning (opaque: the
+/// fragment tables are keyed to the merge-input order both sides derive
+/// identically from the classification pre-pass).
+pub struct Prescanned {
+    merge_inputs: Vec<(u32, u32)>,
+    scanned: Vec<ScanSec>,
+}
+
+/// Scan merge fragments from the pre-pass alone — for gc links this runs
+/// CONCURRENTLY with the gc mark, whose sweep never touches SHF_MERGE
+/// sections, so the scan stays valid.
+pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
+    let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
+    for (fi, &(pre_secs, _)) in pre.per_file.iter().enumerate() {
+        for (si, p) in pre_secs.iter().enumerate() {
+            if matches!(p, PreSec::Merge) {
+                merge_inputs.push((fi as u32, si as u32));
+            }
+        }
+    }
+    let scanned = scan_merge_sections(files, &merge_inputs)?;
+    Ok(Prescanned { merge_inputs, scanned })
 }
 
 /// What layout will do with a section, decided by the name-heavy half of
@@ -721,7 +747,7 @@ pub fn bin_sections(
     deletions: &Deletions,
     pre: Option<PreClass>,
 ) -> Result<Bin> {
-    let core = bin_core(files, discarded, opts, deletions, pre)?;
+    let core = bin_core(files, discarded, opts, deletions, pre, None)?;
     bin_finish(files, resolution, opts, deletions, core)
 }
 
@@ -733,6 +759,7 @@ pub fn bin_core(
     opts: &Options,
     deletions: &Deletions,
     pre: Option<PreClass>,
+    prescanned_in: Option<Prescanned>,
 ) -> Result<BinCore> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
@@ -869,7 +896,25 @@ pub fn bin_core(
                 }
             }
         };
-        let ((), scanned_res) = rayon::join(
+        if let Some(ps) = &prescanned_in {
+            // Computed concurrently with the gc mark; both sides derive the
+            // merge-input list identically from the classification pre-pass
+            // (and gc's sweep never discards SHF_MERGE sections).
+            debug_assert_eq!(ps.merge_inputs, merge_inputs);
+        }
+        let scanned_res: Result<Vec<ScanSec>>;
+        if let Some(ps) = prescanned_in {
+            fold(
+                &mut outsecs,
+                &mut chunk_places,
+                &mut property_inputs,
+                &mut riscv_attr_place,
+                &mut has_eh_frame,
+                &mut sec_cache,
+            );
+            scanned_res = Ok(ps.scanned);
+        } else {
+        let ((), r) = rayon::join(
             || {
                 fold(
                     &mut outsecs,
@@ -882,6 +927,8 @@ pub fn bin_core(
             },
             || scan_merge_sections(files, &merge_inputs),
         );
+        scanned_res = r;
+        }
         // Handed to finish_bin so the shared tail skips re-scanning.
         let prescanned = Some(scanned_res?);
 

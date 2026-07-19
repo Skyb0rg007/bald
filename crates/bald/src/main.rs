@@ -230,7 +230,7 @@ fn link(args: &args::Args) -> Result<()> {
             // of binning run inside layout against the final masks. Non-gc
             // links carry the whole BinCore straight through.
             if args.gc_sections {
-                Ok((Some(bald_layout_bin::PreLayout::Pre(pre)), gc_pre))
+                Ok((Some(bald_layout_bin::PreLayout::Pre(pre, None)), gc_pre))
             } else {
                 Ok((Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
                     &files,
@@ -238,6 +238,7 @@ fn link(args: &args::Args) -> Result<()> {
                     &opts,
                     &empty_dels,
                     Some(pre),
+                    None,
                 )?)), gc_pre))
             }
         },
@@ -248,8 +249,36 @@ fn link(args: &args::Args) -> Result<()> {
         eprintln!("main.resolve+bin_core: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
     }
     timer.phase("resolve");
+    let mut pre_core = pre_core;
     if args.gc_sections && !args.relocatable {
-        bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry, gc_pre.as_ref())?;
+        // The merge-fragment prescan is gc-invariant (the sweep never
+        // discards SHF_MERGE sections), so it fills the gc mark's idle
+        // capacity instead of running inside layout afterwards.
+        let prescan_slot = match &pre_core {
+            Some(layout_bin_pre @ bald_layout_bin::PreLayout::Pre(..)) => {
+                let _ = layout_bin_pre;
+                true
+            }
+            _ => false,
+        };
+        let (gc_res, prescan) = rayon::join(
+            || bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry, gc_pre.as_ref()),
+            || -> anyhow::Result<Option<bald_layout_bin::Prescanned>> {
+                if !prescan_slot {
+                    return Ok(None);
+                }
+                let Some(bald_layout_bin::PreLayout::Pre(p, _)) = &pre_core else {
+                    return Ok(None);
+                };
+                Ok(Some(bald_layout_bin::prescan_merge(&files, p)?))
+            },
+        );
+        gc_res?;
+        if let (Some(bald_layout_bin::PreLayout::Pre(_, slot)), Ok(Some(ps))) =
+            (&mut pre_core, prescan)
+        {
+            *slot = Some(ps);
+        }
     }
     timer.phase("gc");
 
