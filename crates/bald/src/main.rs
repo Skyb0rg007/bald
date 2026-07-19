@@ -81,7 +81,12 @@ fn link(args: &args::Args) -> Result<()> {
     // symbol summaries), then full parse of extracted members only.
     let live = resolve::select_live(&loaded, &args.undefined);
     timer.phase("extract");
+    let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
+    let rt = std::time::Instant::now();
     let (files, dsos) = input::materialize(loaded, &live)?;
+    if rdbg {
+        eprintln!("main.materialize: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+    }
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
     // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
@@ -91,10 +96,27 @@ fn link(args: &args::Args) -> Result<()> {
     // never reads the discard masks; only phase 2 does. Run them under one
     // join so the group walk doesn't idle the worker pool.
     let (discarded, phase1) = rayon::join(
-        || resolve::dedup_comdats(&files),
-        || resolve::resolve_phase1(&files, &args.wrap),
+        || {
+            let t = std::time::Instant::now();
+            let r = resolve::dedup_comdats(&files);
+            if rdbg {
+                eprintln!("main.dedup_comdats: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+            r
+        },
+        || {
+            let t = std::time::Instant::now();
+            let r = resolve::resolve_phase1(&files, &args.wrap);
+            if rdbg {
+                eprintln!("main.phase1: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+            r
+        },
     );
     let mut discarded = discarded?;
+    if rdbg {
+        eprintln!("main.dedup+phase1: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+    }
     // Section classification (pass A of layout binning) reads only the
     // parsed sections, the comdat masks, and --strip-debug — nothing
     // resolution produces — so it runs on the same join and fills resolve's
@@ -129,6 +151,9 @@ fn link(args: &args::Args) -> Result<()> {
     );
     let mut resolution = resolution_res?;
     let pre = pre?;
+    if rdbg {
+        eprintln!("main.resolve+classify: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+    }
     timer.phase("resolve");
     if args.gc_sections && !args.relocatable {
         bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;

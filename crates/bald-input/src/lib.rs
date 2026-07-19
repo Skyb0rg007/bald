@@ -297,6 +297,9 @@ pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     // touches most of the bytes and demand-faulting serializes on I/O.
     // (MAP_POPULATE measured worse — it faults everything inside the mmap
     // call, under mmap_lock.)
+    // (MADV_POPULATE_READ instead of WillNeed measured neutral-to-worse
+    // here — the batched mapping doesn't beat readahead + demand faults on
+    // page-cache-warm inputs.)
     if mmap.len() >= WILLNEED_THRESHOLD {
         let _ = mmap.advise(memmap2::Advice::WillNeed);
     }

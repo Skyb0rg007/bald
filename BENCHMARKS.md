@@ -707,6 +707,34 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (sixth round): COMDAT dedup sharded
+
+Splitting the resolve phase open (`BALD_RESOLVE_STATS` now marks
+materialize / dedup_comdats / phase1 / phase2 / merge / classify) showed
+its critical path was **dedup_comdats: 9.9–10.3 ms, fully serial**, on
+the join whose other arm (phase1, 3–4 ms) finishes early. The mold
+self-link carries 66,113 COMDAT groups (129k members), and the per-group
+work — decoding + hashing a long mangled signature, a scattered read of
+the group's content — is exactly the shape everything else here shards
+by name hash.
+
+Now three passes: parallel per-file decode/hash/counting-sort (signature
+validation kept for every group), parallel per-shard first-wins
+ownership (a signature's occurrences share a shard; files walked in
+command-line order, so winners match the serial scan bit for bit),
+parallel per-file mask fill (member validation kept losers-only, as
+before). dedup_comdats 9.9–10.3 → ~5 ms warm; the resolve phase
+13.2–15.9 ms at ×3.1–3.6 busy cores (from 17.5 at ×2.2). Output
+byte-identical; suite green; W5 (comdat-heavy) executes.
+
+Same-session interleaved W6 min ratio vs wild — the noise-robust
+metric as the container drifts — is now **1.24** (79.7 / 64.5), from
+1.29 after round five and 1.35 before it.
+
+Also measured, not kept: `MADV_POPULATE_READ` instead of `WillNeed` on
+input mmaps ≥128KB — neutral-to-worse (batched mapping doesn't beat
+readahead + demand faults on warm page cache).
+
 ## Update — 2026-07-19 (fifth round): the old output's unlink was 40% of the link's CPU
 
 A fresh cpu-clock profile after the fourth round put **39.7% of the
