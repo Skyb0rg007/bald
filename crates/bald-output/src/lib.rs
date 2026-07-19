@@ -105,16 +105,25 @@ pub fn write(
     // Sizes are known from the collected symbols; the tables themselves are
     // assembled directly into the output mapping below, sparing an
     // intermediate copy of half a megabyte on a large link.
+    // Per-chunk (symbol count, name bytes incl. NUL) totals, computed in
+    // parallel: they yield the table sizes here AND the per-chunk scatter
+    // bases that let the tail assembly below run in parallel — the serial
+    // per-symbol append was ~14 ms of one worker on a 111k-symbol link.
     let n_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
+    let local_meta: Vec<usize> = local_chunks
+        .par_iter()
+        .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
+        .collect();
+    let gchunk = (global_syms.len() / 16).max(1024);
+    let global_meta: Vec<usize> = global_syms
+        .par_chunks(gchunk)
+        .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
+        .collect();
     let (symtab_size, strtab_size, first_global) = if strip {
         (0u64, 0u64, 0u32)
     } else {
-        let names: usize = local_chunks
-            .iter()
-            .flat_map(|c| c.iter())
-            .chain(global_syms.iter())
-            .map(|(_, n)| n.len() + 1)
-            .sum();
+        let names: usize =
+            local_meta.iter().sum::<usize>() + global_meta.iter().sum::<usize>();
         (
             ((1 + n_locals + global_syms.len()) * size_of::<Sym>()) as u64,
             (1 + names) as u64,
@@ -444,28 +453,51 @@ pub fn write(
             // Assemble .symtab/.strtab in place: [null sym] + locals +
             // globals, each name appended to the string table. Fresh mmap
             // pages are zero, so the null symbol and every NUL terminator
-            // come for free.
+            // come for free. The per-chunk (count, name-bytes) totals give
+            // every chunk its exact (symbol index, string offset) base, so
+            // the scatter runs in PARALLEL — each unit writes a disjoint
+            // range of both tables, and bytes land exactly where the serial
+            // append put them (same file-then-global order).
             let (sym_region, str_region) = tail
                 [..(shstrtab_off - symtab_off) as usize]
                 .split_at_mut(symtab_size as usize);
             let sym_dst: &mut [Sym] = bytemuck::cast_slice_mut(sym_region);
-            let mut si = 1usize;
-            let mut so = 1usize;
-            let mut push = |mut sym: Sym, name: &[u8]| {
-                sym.st_name = so as u32;
-                copy_bytes(&mut str_region[so..so + name.len()], name);
-                so += name.len() + 1;
-                sym_dst[si] = sym;
-                si += 1;
-            };
-            for chunk in &local_chunks {
-                for &(sym, name) in *chunk {
-                    push(sym, name);
+            struct TailView(*mut Sym, *mut u8);
+            unsafe impl Sync for TailView {}
+            impl TailView {
+                fn ptrs(&self) -> (*mut Sym, *mut u8) {
+                    (self.0, self.1)
                 }
             }
-            for &(sym, name) in &global_syms {
-                push(sym, name);
+            let view = TailView(sym_dst.as_mut_ptr(), str_region.as_mut_ptr());
+            let mut units: Vec<(&[(Sym, &'static [u8])], usize, usize)> =
+                Vec::with_capacity(local_chunks.len() + global_meta.len());
+            let (mut si, mut so) = (1usize, 1usize);
+            for (i, chunk) in local_chunks.iter().enumerate() {
+                units.push((chunk, si, so));
+                si += chunk.len();
+                so += local_meta[i];
             }
+            for (i, chunk) in global_syms.chunks(gchunk).enumerate() {
+                units.push((chunk, si, so));
+                si += chunk.len();
+                so += global_meta[i];
+            }
+            units.par_iter().for_each(|&(entries, si, so)| {
+                let (symp, strp) = view.ptrs();
+                let (mut si, mut so) = (si, so);
+                for &(mut sym, name) in entries {
+                    sym.st_name = so as u32;
+                    // SAFETY: unit ranges are disjoint by the prefix sums;
+                    // each stays within the regions sized from the same sums.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(name.as_ptr(), strp.add(so), name.len());
+                        symp.add(si).write(sym);
+                    }
+                    so += name.len() + 1;
+                    si += 1;
+                }
+            });
         }
         tail[(shstrtab_off - symtab_off) as usize
             ..(shstrtab_off - symtab_off) as usize + shstrtab.len()]
