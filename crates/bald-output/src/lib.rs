@@ -61,15 +61,27 @@ pub fn write(
     // set_len/mmap need the symbol sizes, so they wait below.
     let ((local_chunks, global_syms), (file_res, mut buckets, total_jobs)) = rayon::join(
         || {
-            if strip {
+            let t = std::time::Instant::now();
+            let r = if strip {
                 (Vec::new(), Vec::new())
             } else {
                 collect_symtab(files, resolution, layout)
+            };
+            if dbg {
+                eprintln!("write.collect_symtab: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
+            r
         },
         || {
+            let t = std::time::Instant::now();
             let file_res = open_output(path);
+            if dbg {
+                eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
             let (buckets, total_jobs) = build_jobs(files, layout);
+            if dbg {
+                eprintln!("write.open+jobs: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
             (file_res, buckets, total_jobs)
         },
     );
@@ -720,124 +732,6 @@ pub fn write(
     let phdr_bytes: &[u8] = bytemuck::cast_slice(&phdrs);
     out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()].copy_from_slice(phdr_bytes);
 
-    // --- Symbol table, string tables, section header table.
-    if !strip {
-        // Assemble .symtab/.strtab in place: [null sym] + locals + globals,
-        // each name appended to the string table. Fresh mmap pages are zero,
-        // so the null symbol and every NUL terminator come for free.
-        let (sym_region, str_region) =
-            out[symtab_off as usize..shstrtab_off as usize].split_at_mut(symtab_size as usize);
-        let sym_dst: &mut [Sym] = bytemuck::cast_slice_mut(sym_region);
-        let mut si = 1usize;
-        let mut so = 1usize;
-        let mut push = |mut sym: Sym, name: &[u8]| {
-            sym.st_name = so as u32;
-            copy_bytes(&mut str_region[so..so + name.len()], name);
-            so += name.len() + 1;
-            sym_dst[si] = sym;
-            si += 1;
-        };
-        for chunk in &local_chunks {
-            for &(sym, name) in *chunk {
-                push(sym, name);
-            }
-        }
-        for &(sym, name) in &global_syms {
-            push(sym, name);
-        }
-    }
-    out[shstrtab_off as usize..shstrtab_off as usize + shstrtab.len()]
-        .copy_from_slice(&shstrtab);
-
-    // Section metadata readers (readelf, gdb) expect: dynsym/rela link to
-    // their string/symbol tables with the right entry sizes.
-    let shdr_index = |name: &[u8]| -> u32 {
-        layout
-            .order
-            .iter()
-            .position(|&i| layout.outsecs[i as usize].name == name)
-            .map(|p| (p + 1) as u32)
-            .unwrap_or(0)
-    };
-    let dynsym_shndx = shdr_index(b".dynsym");
-    let dynstr_shndx = shdr_index(b".dynstr");
-
-    let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
-    for (k, &i) in layout.order.iter().enumerate() {
-        let osec = &layout.outsecs[i as usize];
-        let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
-            SHT_DYNSYM => (dynstr_shndx, 1, 24),
-            SHT_RELA => (dynsym_shndx, 0, 24),
-            SHT_HASH => (dynsym_shndx, 0, 4),
-            SHT_GNU_HASH => (dynsym_shndx, 0, 0),
-            SHT_DYNAMIC => (dynstr_shndx, 0, 16),
-            SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
-            // sh_info = number of Verneed entries.
-            SHT_GNU_VERNEED => (
-                dynstr_shndx,
-                layout.dynamic.as_ref().map_or(0, |d| d.verneeds.len() as u32),
-                0,
-            ),
-            // sh_info = number of Verdef entries.
-            SHT_GNU_VERDEF => (
-                dynstr_shndx,
-                layout.dynamic.as_ref().map_or(0, |d| d.verdefs.len() as u32),
-                0,
-            ),
-            _ => (0, 0, 0),
-        };
-        shdrs.push(Shdr {
-            sh_name: name_offsets[k],
-            sh_type: osec.sh_type,
-            sh_flags: osec.flags,
-            sh_addr: osec.addr,
-            sh_offset: osec.offset,
-            sh_size: osec.size,
-            sh_link,
-            sh_info,
-            sh_addralign: osec.align,
-            sh_entsize,
-        });
-    }
-    let strtab_shndx = layout.order.len() as u32 + 2;
-    shdrs.push(Shdr {
-        sh_name: symtab_name,
-        sh_type: SHT_SYMTAB,
-        sh_flags: 0,
-        sh_addr: 0,
-        sh_offset: symtab_off,
-        sh_size: symtab_size,
-        sh_link: strtab_shndx,
-        sh_info: first_global,
-        sh_addralign: 8,
-        sh_entsize: std::mem::size_of::<Sym>() as u64,
-    });
-    shdrs.push(Shdr {
-        sh_name: strtab_name,
-        sh_type: SHT_STRTAB,
-        sh_flags: 0,
-        sh_addr: 0,
-        sh_offset: strtab_off,
-        sh_size: strtab_size,
-        sh_link: 0,
-        sh_info: 0,
-        sh_addralign: 1,
-        sh_entsize: 0,
-    });
-    shdrs.push(Shdr {
-        sh_name: shstrtab_name,
-        sh_type: SHT_STRTAB,
-        sh_flags: 0,
-        sh_addr: 0,
-        sh_offset: shstrtab_off,
-        sh_size: shstrtab.len() as u64,
-        sh_link: 0,
-        sh_info: 0,
-        sh_addralign: 1,
-        sh_entsize: 0,
-    });
-    let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
-    out[shoff as usize..shoff as usize + shdr_bytes.len()].copy_from_slice(shdr_bytes);
 
     // --- Build-ID: hash the finished output (descriptor region still zero)
     // and write the digest into the note. Must be the last write.
@@ -850,7 +744,11 @@ pub fn write(
                 out[desc..desc + bytes.len()].copy_from_slice(bytes);
             }
             Some(bald_args::BuildId::Hash(n)) => {
+                let dt = std::time::Instant::now();
                 let digest = build_id_digest(out);
+                if dbg {
+                    eprintln!("write.digest: {:.3} ms", dt.elapsed().as_secs_f64() * 1e3);
+                }
                 let n = (*n).min(bald_layout_types::BUILD_ID_LEN);
                 out[desc..desc + n].copy_from_slice(&digest[..n]);
             }
