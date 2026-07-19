@@ -707,6 +707,34 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 19): classification pre-pass overlaps resolve on gc links too
+
+The gc gate on the resolve/binning overlap turned out to be half
+removable. Classification has two halves with different dependencies:
+
+- the NAME-HEAVY half (section-name decode, output_name prefix
+  mapping, mergeability probe — most of classify's ~11 ms CPU) reads
+  only parsed sections and the COMDAT masks, which are final BEFORE
+  resolution on every link;
+- only the cheap chunk PACKING (pointer-keyed, no name work) needs the
+  final masks that gc-sections rewrites.
+
+classify_file split accordingly (`PreSec` pre-pass + `pack_file`), and
+main now hands layout either a whole precomputed BinCore (non-gc, as
+before) or the pre-pass alone (gc links — packing runs after the sweep
+against the final masks, re-dropping gc's additions exactly as
+classify-after-gc would). gc sub-phase instrumentation added
+(`BALD_GC_STATS`): target table ~1.2, roots ~2.2, FDE+drain join
+7.6–8.8 (drain is the critical arm), sweep ~0.9.
+
+W8 interleaved min ratio vs wild across today's gc rounds:
+**1.27 → 1.19 (parallel mark) → 1.13 (this round)**; W6 unchanged at
+0.95 (winning). Outputs byte-identical on W6 and W8; W7/W1-gc execute;
+suite green. The remaining W8 gap (~10 ms) is the architectural
+difference recorded in round 18 — wild computes liveness during its
+section resolution — plus gc's ~12 ms of inherent edge-walking, whose
+CPU floor (600k edges × two dependent loads) is close.
+
 ## Update — 2026-07-19 (round 18): the gc-sections blind spot, found and half-fixed
 
 Two investigations closed out the day:
