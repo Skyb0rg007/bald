@@ -707,6 +707,43 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 25): gc CPU cuts, and where W8's premium actually lives
+
+Post-fusion decomposition answered why W8 still trails wild by ~10 ms
+while W6 sits at parity: the whole resolve window is CPU-bound (join
+wall ≈ total CPU ÷ 3.2 on this 4-core box), so W8's premium over W6 is
+simply gc's TOTAL CPU — precompute ~12–20 core-ms, drain ~10–14, table
+~3–4, sweep ~2–3 — regardless of arrangement. wild's W8 equals its W6
+because their liveness rides the relocation walk they already do;
+overlap games cannot close a CPU gap on a saturated pool. Two cuts
+landed:
+
+- **Alloc-only edges**: a non-alloc section is never a gc root and no
+  alloc section references one, so debug-reloc edges can never fire;
+  precompute now skips non-alloc sections' relocations. Small on the
+  mold self-link (it carries few debug relocs: 641.3M → 637.9M
+  instructions) but the dominant reloc population on true -g links.
+- **Bit-packed Live bitmap**: the mark is the drain's hottest op with
+  a random access pattern; 500KB of AtomicBool bytes became ~60KB of
+  bits (fetch_or, still monotone). Drain wall unchanged within noise
+  this window (it shares its window with resolve's tail, so its wall
+  is contention-bound).
+
+Both byte-identical on W8; correctness suite green. The honest state:
+the remaining W8 gap is gc's residual CPU plus memory-stall density,
+and further progress needs either cheaper edge structure or accepting
+wild's fused-walk design point (marking during the reloc scan wild
+already shares with dynamic-shape counting — bald's equivalent walk
+happens post-layout, an architectural difference, not a tuning knob).
+
+Also: the one-off test flake FIRED AGAIN this round — and escaped
+again (the run's output went through a `grep | awk` tally that
+discarded the failing test's name; same trap as its first sighting).
+Same signature: fail-fast run, "149 passed" = the integration binary.
+An immediate full re-run passed. A 25-iteration archiving soak now
+runs; any recurrence lands in target/soak/FAILURE-*.log with full
+output.
+
 ## Update — 2026-07-19 (round 24): the gc mark moves inside resolve
 
 The committed structural step landed: gc-sections' mark no longer has
