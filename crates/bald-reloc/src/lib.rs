@@ -154,7 +154,7 @@ fn scan_file_aarch64(
     files: &[FileRef],
     resolution: &Resolution,
     placements: &[Placement],
-    outsecs: &[OutputSection],
+    sec_flags: &[u64],
     preemptible: &FxHashSet<u32>,
     shared: bool,
     has_ifuncs: bool,
@@ -173,7 +173,7 @@ fn scan_file_aarch64(
         // their relocations are applied but never create GOT/dynamic needs —
         // skip them without touching their relocation records (they are also
         // exempt from parse's symbol-index validation).
-        if outsecs[placement.out_sec as usize].flags & SHF_ALLOC == 0 {
+        if sec_flags[placement.out_sec as usize] & SHF_ALLOC == 0 {
             continue;
         }
         for rela in obj.relas_for(shndx)? {
@@ -302,7 +302,7 @@ fn scan_file_riscv64(
     files: &[FileRef],
     resolution: &Resolution,
     placements: &[Placement],
-    outsecs: &[OutputSection],
+    sec_flags: &[u64],
     preemptible: &FxHashSet<u32>,
     has_ifuncs: bool,
 ) -> Result<ScanResult> {
@@ -318,7 +318,7 @@ fn scan_file_riscv64(
         }
         // Non-alloc sections (debug info) resolve to link-time values only;
         // they never create GOT slots or dynamic relocations.
-        let alloc = outsecs[placement.out_sec as usize].flags & SHF_ALLOC != 0;
+        let alloc = sec_flags[placement.out_sec as usize] & SHF_ALLOC != 0;
         for rela in obj.relas_for(shndx)? {
             // Resolve the global index once and reuse it across the dynamic /
             // interposable / GOT-target classifications, as scan_file_aarch64
@@ -558,7 +558,7 @@ pub fn scan_file(
     files: &[FileRef],
     resolution: &Resolution,
     placements: &[Placement],
-    outsecs: &[OutputSection],
+    sec_flags: &[u64],
     preemptible: &FxHashSet<u32>,
     pie: bool,
     shared: bool,
@@ -566,12 +566,12 @@ pub fn scan_file(
 ) -> Result<ScanResult> {
     if arch == Arch::Aarch64 {
         return scan_file_aarch64(
-            file_idx, obj, files, resolution, placements, outsecs, preemptible, shared, has_ifuncs,
+            file_idx, obj, files, resolution, placements, sec_flags, preemptible, shared, has_ifuncs,
         );
     }
     if arch == Arch::Riscv64 {
         return scan_file_riscv64(
-            file_idx, obj, files, resolution, placements, outsecs, preemptible, has_ifuncs,
+            file_idx, obj, files, resolution, placements, sec_flags, preemptible, has_ifuncs,
         );
     }
     let mut keys = Vec::new();
@@ -611,7 +611,7 @@ pub fn scan_file(
         // their relocations resolve to link-time values in the file only, so
         // they must not create GOT slots, imports, dynamic relocations, or
         // position-independence diagnostics.
-        if outsecs[placement.out_sec as usize].flags & SHF_ALLOC == 0 {
+        if sec_flags[placement.out_sec as usize] & SHF_ALLOC == 0 {
             for rela in obj.relas_for(shndx)? {
                 match rela.rtype() {
                     R_X86_64_NONE | R_X86_64_64 | R_X86_64_32 | R_X86_64_32S

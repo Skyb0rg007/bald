@@ -52,47 +52,38 @@ pub struct DynShape {
     pub got_sec: Option<u32>,
 }
 
-pub fn build_dynamic_shape(
+/// Everything the relocation scan produces, computed WITHOUT touching the
+/// parts of the layout that finish_bin still mutates: it reads only each
+/// placement's `out_sec` (finish_bin's ctor re-sort writes `offset`) and a
+/// flags snapshot taken before finish_bin appends output sections. That
+/// disjointness is what lets bald-layout run this scan CONCURRENTLY with
+/// binning's serial tail (COMDAT-merge dedup, common allocation, ctor
+/// sort) instead of after it.
+pub struct ScanPre {
+    exports: Vec<u32>,
+    export_node: FxHashMap<u32, usize>,
+    explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
+    preemptible: FxHashSet<u32>,
+    per_file_got: Vec<ScanResult>,
+}
+
+pub fn scan_pre(
     files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
-    bin: &mut Bin,
+    placements: &[(usize, usize)],
+    sec_flags: &[u64],
     opts: &Options,
-) -> Result<DynShape> {
+) -> Result<ScanPre> {
     let Options {
-        interp,
         pie,
-        relro,
-        now,
         shared,
-        soname,
         export_dynamic,
-        rpath,
         version_script,
-        output_basename,
         bsymbolic,
         exclude_libs,
-        init,
-        fini,
         ..
     } = *opts;
     let pic = pie || shared;
-    let sdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
-    let mut st0 = std::time::Instant::now();
-    let mut smark = |what: &str| {
-        if sdbg {
-            let now = std::time::Instant::now();
-            eprintln!("shape.{what}: {:.3} ms", (now - st0).as_secs_f64() * 1e3);
-            st0 = now;
-        }
-    };
-    let outsecs = &mut bin.outsecs;
-    let placements = &bin.placements;
-    // --- Exported defined globals: every shared library exports its defined,
-    // default-visibility globals; an executable does the same only under
-    // -E/--export-dynamic (so a dlopen'd plugin or a DSO can bind back to
-    // the main program). A --version-script further filters this set (its
-    // `local:` patterns hide symbols) and versions what remains.
     let mut exports: Vec<u32> = Vec::new();
     let mut export_node: FxHashMap<u32, usize> = FxHashMap::default();
     // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
@@ -182,7 +173,6 @@ pub fn build_dynamic_shape(
         FxHashSet::default()
     };
 
-    smark("exports+preempt");
     // --- Scan relocations: decide which symbols need GOT slots, and reject
     // unsupported relocation types before spending time on layout.
     // IFUNC references are rare (glibc, a few crypto libraries); most links
@@ -203,8 +193,14 @@ pub fn build_dynamic_shape(
                 obj,
                 files,
                 resolution,
-                &placements[file_idx],
-                &outsecs,
+                {
+                    let (addr, len) = placements[file_idx];
+                    // SAFETY: the caller guarantees the slices stay alive for
+                    // the call and that any concurrent mutation touches only
+                    // the `offset` field (the scan reads only `out_sec`).
+                    unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
+                },
+                sec_flags,
                 &preemptible,
                 pic,
                 shared,
@@ -213,7 +209,65 @@ pub fn build_dynamic_shape(
         }),
     )?;
 
-    smark("scan");
+
+    Ok(ScanPre { exports, export_node, explicit_ver, preemptible, per_file_got })
+}
+
+pub fn build_dynamic_shape(
+    files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    bin: &mut Bin,
+    opts: &Options,
+    pre: Option<ScanPre>,
+) -> Result<DynShape> {
+    let Options {
+        interp,
+        pie,
+        relro,
+        now,
+        shared,
+        soname,
+        export_dynamic,
+        rpath,
+        version_script,
+        output_basename,
+        bsymbolic,
+        exclude_libs,
+        init,
+        fini,
+        ..
+    } = *opts;
+    let pic = pie || shared;
+    let sdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let mut st0 = std::time::Instant::now();
+    let mut smark = |what: &str| {
+        if sdbg {
+            let now = std::time::Instant::now();
+            eprintln!("shape.{what}: {:.3} ms", (now - st0).as_secs_f64() * 1e3);
+            st0 = now;
+        }
+    };
+    let outsecs = &mut bin.outsecs;
+    let placements = &bin.placements;
+    // --- Exported defined globals: every shared library exports its defined,
+    // default-visibility globals; an executable does the same only under
+    // -E/--export-dynamic (so a dlopen'd plugin or a DSO can bind back to
+    // the main program). A --version-script further filters this set (its
+    // `local:` patterns hide symbols) and versions what remains.
+    let pre = match pre {
+        Some(p) => p,
+        None => {
+            let views: Vec<(usize, usize)> = placements
+                .iter()
+                .map(|p| (p.as_ptr() as usize, p.len()))
+                .collect();
+            let flags: Vec<u64> = outsecs.iter().map(|s| s.flags).collect();
+            scan_pre(files, resolution, &views, &flags, opts)?
+        }
+    };
+    let ScanPre { exports, export_node, mut explicit_ver, preemptible, per_file_got } = pre;
+    smark("exports+preempt+scan");
     let mut got = GotTable::default();
     let mut iplt = IpltTable::default();
     // Per-import reference flags: (direct, got, tls, plt_call, abs_ref).

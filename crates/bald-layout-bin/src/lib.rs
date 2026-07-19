@@ -532,6 +532,21 @@ fn classify_file(
     Ok(fb)
 }
 
+/// Binning paused before its serial tail: everything `bin_finish` needs.
+/// Split so the caller can run the relocation scan CONCURRENTLY with the
+/// tail — the scan reads only placement `out_sec` values and a snapshot of
+/// these output sections' flags, while the tail mutates offsets/sizes and
+/// appends sections (see bald-layout's build).
+pub struct BinCore {
+    pub outsecs: OutSecs,
+    pub placements: Vec<&'static mut [Placement]>,
+    merge_inputs: Vec<(u32, u32)>,
+    property_inputs: Vec<(u32, u32)>,
+    stack_exec: bool,
+    has_eh_frame: bool,
+    prescanned: Option<Vec<ScanSec>>,
+}
+
 pub fn bin_sections(
     files: &[FileRef],
     resolution: &Resolution,
@@ -540,6 +555,19 @@ pub fn bin_sections(
     deletions: &Deletions,
     pre: Option<PreClass>,
 ) -> Result<Bin> {
+    let core = bin_core(files, discarded, opts, deletions, pre)?;
+    bin_finish(files, resolution, opts, deletions, core)
+}
+
+/// Passes A–C of binning (classify, fold, scatter) plus the concurrent
+/// merge-section prescan — everything before the serial tail.
+pub fn bin_core(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    opts: &Options,
+    deletions: &Deletions,
+    pre: Option<PreClass>,
+) -> Result<BinCore> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
     let relocatable = opts.relocatable;
@@ -716,11 +744,7 @@ pub fn bin_sections(
             })
             .collect();
         mark("scatter");
-        return finish_bin(
-            files,
-            resolution,
-            opts,
-            deletions,
+        return Ok(BinCore {
             outsecs,
             placements,
             merge_inputs,
@@ -728,7 +752,7 @@ pub fn bin_sections(
             stack_exec,
             has_eh_frame,
             prescanned,
-        );
+        });
     }
 
     // --- The original serial walk: -r links and small links.
@@ -852,6 +876,35 @@ pub fn bin_sections(
         }
         placements.push(file_placements);
     }
+    Ok(BinCore {
+        outsecs,
+        placements,
+        merge_inputs,
+        property_inputs,
+        stack_exec,
+        has_eh_frame,
+        prescanned: None,
+    })
+}
+
+/// The serial tail of binning, callable concurrently with the relocation
+/// scan (see BinCore).
+pub fn bin_finish(
+    files: &[FileRef],
+    resolution: &Resolution,
+    opts: &Options,
+    deletions: &Deletions,
+    core: BinCore,
+) -> Result<Bin> {
+    let BinCore {
+        outsecs,
+        placements,
+        merge_inputs,
+        property_inputs,
+        stack_exec,
+        has_eh_frame,
+        prescanned,
+    } = core;
     finish_bin(
         files,
         resolution,
@@ -863,7 +916,7 @@ pub fn bin_sections(
         property_inputs,
         stack_exec,
         has_eh_frame,
-        None,
+        prescanned,
     )
 }
 

@@ -223,12 +223,38 @@ fn build(
             t0 = now;
         }
     };
-    let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions, pre)?;
+    // The relocation scan reads only each placement's `out_sec` and the
+    // output sections' flags — binning's serial tail (ctor re-sort, merge
+    // dedup, common allocation) mutates offsets/sizes and APPENDS sections,
+    // never those fields of existing ones. Snapshot the flags, hand the scan
+    // raw views of the placement slices (arena-backed, so the addresses are
+    // stable across the move into the other arm), and run both concurrently.
+    // Island re-layouts (aarch64 thunk retries) mutate the bin between
+    // binning and shape, so they take the sequential path.
+    let (mut bin, shape_pre) = if islands.is_none() {
+        let core = bald_layout_bin::bin_core(files, discarded, opts, deletions, pre)?;
+        let flags: Vec<u64> = core.outsecs.iter().map(|s| s.flags).collect();
+        let views: Vec<(usize, usize)> = core
+            .placements
+            .iter()
+            .map(|p| (p.as_ptr() as usize, p.len()))
+            .collect();
+        let (bin_res, scan_res) = rayon::join(
+            || bald_layout_bin::bin_finish(files, resolution, opts, deletions, core),
+            || bald_layout_dyn::scan_pre(files, resolution, &views, &flags, opts),
+        );
+        (bin_res?, Some(scan_res?))
+    } else {
+        let bin =
+            bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions, pre)?;
+        (bin, None)
+    };
     mark("bin");
     if let Some(isl) = islands {
         isl.apply(&mut bin);
     }
-    let shape = bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts)?;
+    let shape =
+        bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts, shape_pre)?;
     mark("shape");
     let r = assign_addresses(files, resolution, bin, shape, opts, deletions);
     mark("assign");
