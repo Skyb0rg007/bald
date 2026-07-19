@@ -201,24 +201,29 @@ pub fn write(
     let content_side = || -> Result<()> {
     let ct0 = std::time::Instant::now();
     let out = unsafe { content_view.slice() };
-    // Split the content buffer into one disjoint slice per job. Fresh mmap
-    // pages are zero, so padding gaps need no explicit fill.
-    let mut slices: Vec<&mut [u8]> = Vec::with_capacity(jobs.len());
-    let mut rest = &mut out[..];
+    // Validate that job output ranges are disjoint and ascending — the
+    // parallel loop below hands each job a raw sub-slice, and this check is
+    // what makes those slices non-overlapping. (Materializing one &mut [u8]
+    // per job via split_at_mut was ~60k serial iterations plus a Vec on a
+    // large link; the ranges are the same either way. Fresh mmap pages are
+    // zero, so padding gaps need no explicit fill.)
     let mut consumed = 0u64;
     for job in &jobs {
-        if job.out_off < consumed {
+        if job.out_off < consumed || job.out_off + job.size > out.len() as u64 {
             bail!("internal error: overlapping output ranges");
         }
-        let (_, r) = rest.split_at_mut((job.out_off - consumed) as usize);
-        let (s, r) = r.split_at_mut(job.size as usize);
-        slices.push(s);
-        rest = r;
         consumed = job.out_off + job.size;
     }
+    let out_base = out.as_mut_ptr() as usize;
     jobs.par_iter()
-        .zip(slices.into_par_iter())
-        .for_each(|(job, dst)| {
+        .for_each(|job| {
+            // SAFETY: ranges validated disjoint and in-bounds above.
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(
+                    (out_base + job.out_off as usize) as *mut u8,
+                    job.size as usize,
+                )
+            };
             let r = (|| -> Result<()> {
                 let obj = &files[job.file as usize];
                 let shndx = job.shndx as usize;
