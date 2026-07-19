@@ -707,6 +707,30 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (rounds 11–12): dead even with wild
+
+Continuing the reuse work: the content zeroing moved onto the write's
+first join — swept through an early mapping right after open (2MB
+sequential chunks; one pass beats 44,851 scattered inter-job memsets
+averaging 47 bytes each), overlapping the parallel symbol collection.
+The metadata tail no longer needs pre-zeroing at all: its writers cover
+every byte (explicit null entry, per-name NUL terminators, pads).
+Content writers run through the early mapping's already-populated page
+tables, so the copy join executes nearly fault-free (5–9 ms, from
+17–20 before the reuse work), and the populate thread skips the content
+range when the early map exists.
+
+Verified at every step: byte-identical output on fresh links, same-size
+relinks, and cross-size relinks in both directions; 218/218 tests.
+
+Standings, same-session interleaved: **bald 58.7 / 67.4 min/median vs
+wild 57.1 / 62.7 — ratio 1.027**, from 1.35 when this comparison
+started. `perf stat` now puts bald's total CPU BELOW wild's (195–233 ms
+vs 256 ms warm); the residual gap is utilization (×2.8–3.1 vs
+×3.1–3.4). Every other workload improved too: W5 12.05 → **10.97 ms**,
+musl 6.8 → **4.20 ms**, W1 steady at 8.4–8.9 ms — the mallopt, hash
+reuse, tail dedup, and inode-reuse wins all apply below W6 scale.
+
 ## Update — 2026-07-19 (rounds 7–10): closing on wild
 
 Working from side-by-side profiles (`perf stat`: bald 282 ms CPU at
