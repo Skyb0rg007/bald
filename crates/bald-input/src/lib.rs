@@ -481,6 +481,92 @@ pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
     (&rest[..i + n], name_hash_finish(h, i + n))
 }
 
+/// `c_str_hash` plus the keyed confirmation hash (`name_confirm`) from the
+/// SAME single pass over the name bytes. Parse builds both hashes for every
+/// global; scanning the name once for the routing hash and again for the NH
+/// lane measured as a real slice of parse time, and each 8-byte word read
+/// for the NUL scan is exactly the word both hashes consume. Names longer
+/// than one NH chunk (8KB) fall back to `name_confirm`'s recursive path —
+/// the confirm value must be bit-identical to `name_confirm(name)` because
+/// probe-time equality compares values from both producers.
+pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let offset = offset as usize;
+    if offset >= strtab.len() {
+        return (b"", name_hash_finish(0, 0), name_confirm(b""));
+    }
+    let keys = nh_keys();
+    let rest = &strtab[offset..];
+    let mut h = 0u64;
+    // NH state, driven in lockstep with the scan. Data words are only fed
+    // while they fit one chunk; a longer name discards this state and takes
+    // the fallback, so the guard can never desync a short name.
+    let mut acc: u128 = 0;
+    let mut wi = 0usize;
+    let mut pending: Option<u64> = None;
+    let mut i = 0;
+    unsafe {
+        let p = rest.as_ptr();
+        // SAFETY: `i + 8 <= rest.len()` bounds every read.
+        while i + 8 <= rest.len() {
+            let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+            let z = x.wrapping_sub(LO) & !x & HI;
+            if z != 0 {
+                let n = (z.trailing_zeros() >> 3) as usize;
+                let len = i + n;
+                let name = &rest[..len];
+                if n > 0 {
+                    let part = x & ((1u64 << (n * 8)) - 1);
+                    h = (h ^ part).wrapping_mul(NAME_HASH_K);
+                    if len <= NH_CHUNK_WORDS * 8 {
+                        nh_push(part, &mut wi, &mut pending, &mut acc, keys);
+                    }
+                }
+                let confirm = if len <= NH_CHUNK_WORDS * 8 {
+                    nh_push(len as u64, &mut wi, &mut pending, &mut acc, keys);
+                    if pending.is_some() {
+                        nh_push(0, &mut wi, &mut pending, &mut acc, keys);
+                    }
+                    (acc as u64) ^ ((acc >> 64) as u64)
+                } else {
+                    name_confirm(name)
+                };
+                return (name, name_hash_finish(h, len), confirm);
+            }
+            h = (h ^ x).wrapping_mul(NAME_HASH_K);
+            if wi < NH_CHUNK_WORDS {
+                nh_push(x, &mut wi, &mut pending, &mut acc, keys);
+            }
+            i += 8;
+        }
+    }
+    let mut x = 0u64;
+    let mut n = 0;
+    while i + n < rest.len() && rest[i + n] != 0 {
+        x |= (rest[i + n] as u64) << (n * 8);
+        n += 1;
+    }
+    if n > 0 {
+        h = (h ^ x).wrapping_mul(NAME_HASH_K);
+    }
+    let len = i + n;
+    let name = &rest[..len];
+    let confirm = if len <= NH_CHUNK_WORDS * 8 {
+        if n > 0 {
+            nh_push(x, &mut wi, &mut pending, &mut acc, keys);
+        }
+        nh_push(len as u64, &mut wi, &mut pending, &mut acc, keys);
+        if pending.is_some() {
+            nh_push(0, &mut wi, &mut pending, &mut acc, keys);
+        }
+        (acc as u64) ^ ((acc >> 64) as u64)
+    } else {
+        name_confirm(name)
+    };
+    (name, name_hash_finish(h, len), confirm)
+}
+
 /// Hash of an in-hand name slice, identical to what `c_str_hash` returns for
 /// the same bytes (full 8-byte words, then the packed partial word, then the
 /// length-mixing finalizer). For the rare non-strtab names — --wrap renames,
@@ -562,6 +648,23 @@ fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
     })
 }
 
+/// One NH word step: pair the word (⊞ its key word) with the previous
+/// unpaired one and accumulate the widening product, or hold it as the
+/// pending half of the next pair. Shared by `nh_chunk` and the fused
+/// `c_str_hash2` so their accumulation is the same code, not two copies
+/// that must be kept bit-identical by hand.
+#[inline]
+fn nh_push(w: u64, wi: &mut usize, pending: &mut Option<u64>, acc: &mut u128, keys: &[u64; NH_KEY_WORDS]) {
+    match pending.take() {
+        None => *pending = Some(w.wrapping_add(keys[*wi])),
+        Some(a) => {
+            let b = w.wrapping_add(keys[*wi]);
+            *acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+        }
+    }
+    *wi += 1;
+}
+
 /// NH over one <= NH_CHUNK_WORDS chunk of 8-byte LE words (the final
 /// partial word zero-padded), with `tag` appended as one more word. One
 /// widening multiply per word pair, summed mod 2^128.
@@ -570,23 +673,13 @@ fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
     let mut acc: u128 = 0;
     let mut wi = 0usize; // word index (key position)
     let mut pending: Option<u64> = None;
-    let mut push = |w: u64, wi: usize, pending: &mut Option<u64>, acc: &mut u128| {
-        match pending.take() {
-            None => *pending = Some(w.wrapping_add(keys[wi])),
-            Some(a) => {
-                let b = w.wrapping_add(keys[wi]);
-                *acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
-            }
-        }
-    };
     let mut i = 0usize;
     unsafe {
         let p = bytes.as_ptr();
         while i + 8 <= bytes.len() {
             // SAFETY: i + 8 <= len bounds the read.
             let w = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-            push(w, wi, &mut pending, &mut acc);
-            wi += 1;
+            nh_push(w, &mut wi, &mut pending, &mut acc, keys);
             i += 8;
         }
     }
@@ -595,13 +688,11 @@ fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
         for (n, &b) in bytes[i..].iter().enumerate() {
             x |= (b as u64) << (n * 8);
         }
-        push(x, wi, &mut pending, &mut acc);
-        wi += 1;
+        nh_push(x, &mut wi, &mut pending, &mut acc, keys);
     }
-    push(tag, wi, &mut pending, &mut acc);
-    wi += 1;
+    nh_push(tag, &mut wi, &mut pending, &mut acc, keys);
     if pending.is_some() {
-        push(0, wi, &mut pending, &mut acc);
+        nh_push(0, &mut wi, &mut pending, &mut acc, keys);
     }
     acc
 }
@@ -936,21 +1027,20 @@ impl ObjectFile {
                     if sig_idx >= symbols.len() {
                         bail!("{name}: group signature symbol index out of range");
                     }
-                    let (sig, hash) = c_str_hash(strtab, symbols[sig_idx].st_name);
-                    out[n] = (hash, name_confirm(sig), sig, content);
+                    let (sig, hash, confirm) = c_str_hash2(strtab, symbols[sig_idx].st_name);
+                    out[n] = (hash, confirm, sig, content);
                     n += 1;
                 }
                 &out[..n]
             };
 
-        // Fused name-length + routing hash for every global (one strtab
-        // scan), plus the keyed confirmation hash (`name_confirm`) computed
-        // while the name bytes are hot in cache.
+        // Fused name-length + routing hash + keyed confirmation hash for
+        // every global, all from ONE scan of the name bytes (`c_str_hash2`).
         let gsym_meta: &'static [(u32, u64, u64)] = if symbols.len() > first_global {
             let m = arena_slice(symbols.len() - first_global, (0u32, 0u64, 0u64));
             for (i, sym) in symbols[first_global..].iter().enumerate() {
-                let (nm, h) = c_str_hash(strtab, sym.st_name);
-                m[i] = (nm.len() as u32, h, name_confirm(nm));
+                let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
+                m[i] = (nm.len() as u32, h, c);
             }
             m
         } else {
@@ -1013,8 +1103,7 @@ impl ObjectFile {
             }
             return (b"", h, c);
         }
-        let (name, h) = c_str_hash(self.strtab, self.symbols[sym_idx].st_name);
-        (name, h, name_confirm(name))
+        c_str_hash2(self.strtab, self.symbols[sym_idx].st_name)
     }
 
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed
@@ -1798,4 +1887,67 @@ fn find_library(name: &str, dirs: &[PathBuf], static_mode: bool) -> Result<PathB
         dirs.len(),
         if dirs.len() == 1 { "y" } else { "ies" }
     );
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::*;
+
+    // xorshift so the test needs no dev-dependencies; coverage matters more
+    // than the quality of the randomness here.
+    fn rng(state: &mut u64) -> u64 {
+        let mut x = *state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *state = x;
+        x
+    }
+
+    /// The fused single-pass hash must agree with the two separate producers
+    /// (`c_str_hash` for the routing lane, `name_confirm` for the keyed
+    /// confirmation lane) for every name length — probe-time equality
+    /// compares values from both, so any divergence is silent misresolution.
+    #[test]
+    fn fused_hash_matches_separate_lanes() {
+        let mut state = 0x1234_5678_9abc_def0u64;
+        // Every length through several NH pair/word/chunk boundaries, the 8KB
+        // chunk edge (8185..8200 crosses the recursive fallback), and a deep
+        // multi-chunk name.
+        let lengths: Vec<usize> = (0..64)
+            .chain([100, 255, 1000, 4095, 4096, 4097])
+            .chain(8185..8200)
+            .chain([16384, 40000])
+            .collect();
+        for &len in &lengths {
+            for pad in [1usize, 9] {
+                // strtab = [prefix byte][name][NUL][pad garbage] so reads are
+                // exercised both mid-buffer and near the end (pad=1: the NUL
+                // is the final byte, forcing the scalar tail).
+                let mut strtab = vec![0xA5u8; 1 + len + pad];
+                for b in &mut strtab[1..1 + len] {
+                    *b = (rng(&mut state) % 255) as u8 + 1; // non-NUL
+                }
+                strtab[1 + len] = 0;
+                let (name, h, c) = c_str_hash2(&strtab, 1);
+                let (name1, h1) = c_str_hash(&strtab, 1);
+                assert_eq!(name, name1);
+                assert_eq!(name.len(), len);
+                assert_eq!(h, h1, "routing lane diverged at len {len} pad {pad}");
+                assert_eq!(c, name_confirm(name), "confirm lane diverged at len {len} pad {pad}");
+                assert_eq!(h, name_bytes_hash(name));
+            }
+        }
+        // Degenerate offsets: empty name, offset at/past the end.
+        let strtab = b"\0abc\0";
+        assert_eq!(c_str_hash2(strtab, 0), (&b""[..], c_str_hash(strtab, 0).1, name_confirm(b"")));
+        assert_eq!(c_str_hash2(strtab, 5).2, name_confirm(b""));
+        assert_eq!(c_str_hash2(strtab, 9).2, name_confirm(b""));
+        // Unterminated name running to the end of the strtab.
+        let strtab = b"xhello";
+        let (name, h, c) = c_str_hash2(strtab, 1);
+        assert_eq!(name, b"hello");
+        assert_eq!(h, c_str_hash(strtab, 1).1);
+        assert_eq!(c, name_confirm(b"hello"));
+    }
 }

@@ -707,6 +707,38 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 22): one pass per name at parse
+
+Parse computed three things from every global's name bytes: the length
+(SWAR NUL scan), the routing hash (fused with the scan since round 3),
+and the keyed NH confirmation hash (round 17) — but the NH lane was a
+second full read of the bytes just scanned. `c_str_hash2` now feeds the
+same 8-byte word the NUL scan loads into both hash lanes, so parse
+touches each name byte exactly once. The hard constraint is that the
+fused confirm be **bit-identical** to `name_confirm` (probe-time
+equality compares values from both producers), so the NH pair
+accumulation was extracted into a shared `nh_push` used by both paths,
+names past one NH chunk (8KB) fall back to the recursive path
+unchanged, and a unit test asserts equality across every length through
+the word/pair/chunk boundaries (0..64, 4095–4097, 8185–8200, 40000)
+plus the near-end-of-strtab scalar tail.
+
+Wall clock could not resolve the effect this window (±20% drift), so
+the measurement is total CPU under `--no-fork`, interleaved old/new:
+W6 median **226 → 216 ms** (pairwise per-round mean +6 ms saved, 8 of
+10 rounds positive), W8 median **228 → 225 ms** (pairwise mean +6 ms).
+A CPU saving in parse's parallel region mostly narrows the busiest
+window rather than the critical path, which is why wall stays in the
+noise; it is real headroom under contention. All outputs
+byte-identical (W5/W6/W8), 219/219 tests, 50 fresh differential seeds
+match (1,580 total).
+
+Also this round: the 40-iteration soak was cut short externally at 14
+iterations — all 14 clean, no failure archived. Combined tally for the
+one-off flake hunt: 51+ consecutive clean suite runs across plain,
+loaded, taskset-restricted, and single-core configurations; the flake
+has not reproduced since its single occurrence.
+
 ## Update — 2026-07-19 (rounds 20–21): gc edge structure precomputed during resolve
 
 The decisive gc round: the mark fixpoint's edge STRUCTURE — which
