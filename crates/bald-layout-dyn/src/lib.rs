@@ -77,6 +77,15 @@ pub fn build_dynamic_shape(
         ..
     } = *opts;
     let pic = pie || shared;
+    let sdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let mut st0 = std::time::Instant::now();
+    let mut smark = |what: &str| {
+        if sdbg {
+            let now = std::time::Instant::now();
+            eprintln!("shape.{what}: {:.3} ms", (now - st0).as_secs_f64() * 1e3);
+            st0 = now;
+        }
+    };
     let outsecs = &mut bin.outsecs;
     let placements = &bin.placements;
     // --- Exported defined globals: every shared library exports its defined,
@@ -173,6 +182,7 @@ pub fn build_dynamic_shape(
         FxHashSet::default()
     };
 
+    smark("exports+preempt");
     // --- Scan relocations: decide which symbols need GOT slots, and reject
     // unsupported relocation types before spending time on layout.
     // IFUNC references are rare (glibc, a few crypto libraries); most links
@@ -203,6 +213,7 @@ pub fn build_dynamic_shape(
         }),
     )?;
 
+    smark("scan");
     let mut got = GotTable::default();
     let mut iplt = IpltTable::default();
     // Per-import reference flags: (direct, got, tls, plt_call, abs_ref).
@@ -647,41 +658,54 @@ pub fn build_dynamic_shape(
     // two full passes over every relocation, each recomputing
     // base_relative_target. Predicates match the apply pass exactly so counting
     // and emission agree — a mismatch would corrupt .rela.dyn.
+    smark("merge+classify");
     let mut relative_count: u64 = 0;
     let mut symbolic_count: u64 = 0;
     if pic || dyn_info.is_some() {
-        for (fi, obj) in files.iter().enumerate() {
-            for (shndx, pl) in placements[fi].iter().enumerate() {
-                if pl.out_sec == DROPPED
-                    || pl.out_sec == EH_FRAME_SEC
-                    || pl.out_sec == MERGE_SEC
-                    || outsecs[pl.out_sec as usize].flags & SHF_ALLOC == 0
-                {
-                    continue;
-                }
-                for rela in obj.relas_for(shndx)? {
-                    if rela.rtype() != opts.arch.r_abs64() {
+        // Parallel per file: the pass only sums two counters, so per-file
+        // partial sums merge trivially and order can't matter.
+        let outsecs_r: &OutSecs = outsecs;
+        let dyn_ref = dyn_info.as_ref();
+        let per_file: Vec<(u64, u64)> = bald_input::par_collect_ok(
+            files.par_iter().enumerate().map(|(fi, obj)| -> Result<(u64, u64)> {
+                let (mut rel, mut sym) = (0u64, 0u64);
+                for (shndx, pl) in placements[fi].iter().enumerate() {
+                    if pl.out_sec == DROPPED
+                        || pl.out_sec == EH_FRAME_SEC
+                        || pl.out_sec == MERGE_SEC
+                        || outsecs_r[pl.out_sec as usize].flags & SHF_ALLOC == 0
+                    {
                         continue;
                     }
-                    let base_rel = base_relative_target(
-                        files,
-                        fi as u32,
-                        obj,
-                        resolution,
-                        dyn_info.as_ref(),
-                        rela.sym(),
-                    );
-                    if pic && base_rel {
-                        relative_count += 1;
-                    } else if dyn_info.is_some()
-                        && !base_rel
-                        && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
-                            .is_some()
-                    {
-                        symbolic_count += 1;
+                    for rela in obj.relas_for(shndx)? {
+                        if rela.rtype() != opts.arch.r_abs64() {
+                            continue;
+                        }
+                        let base_rel = base_relative_target(
+                            files,
+                            fi as u32,
+                            obj,
+                            resolution,
+                            dyn_ref,
+                            rela.sym(),
+                        );
+                        if pic && base_rel {
+                            rel += 1;
+                        } else if dyn_ref.is_some()
+                            && !base_rel
+                            && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
+                                .is_some()
+                        {
+                            sym += 1;
+                        }
                     }
                 }
-            }
+                Ok((rel, sym))
+            }),
+        )?;
+        for (r, s) in per_file {
+            relative_count += r;
+            symbolic_count += s;
         }
     }
     // GOT slots holding base-relative addresses need a RELATIVE reloc in any
@@ -721,6 +745,7 @@ pub fn build_dynamic_shape(
         0
     };
 
+    smark("relcount");
     // --- Synthetic sections for the dynamic executable machinery.
     if let Some(d) = &mut dyn_info {
         // d.dynsyms already includes copies and exports (built from
@@ -942,11 +967,13 @@ pub fn build_dynamic_shape(
     // then size the synthetic .eh_frame and .eh_frame_hdr sections.
     // Skip the whole-link placement scan when binning saw no .eh_frame
     // input at all (e.g. C compiled without unwind tables).
+    smark("synthetic");
     let eh = if bin.has_eh_frame {
         bald_eh_frame::collect(files, resolution, placements)?
     } else {
         Default::default()
     };
+    smark("eh_collect");
     let (eh_sec, eh_hdr_sec) = if eh.frags.is_empty() {
         (None, None)
     } else {

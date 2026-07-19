@@ -36,6 +36,7 @@ pub struct Bin {
 /// Dedup shard count and selector (high hash bits): fragments partition by
 /// content, so the merge layout that falls out is deterministic.
 const NSH: usize = 8;
+const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;
 
 #[inline]
 fn shard_of(h: u64) -> usize {
@@ -369,6 +370,37 @@ impl Chunks {
     }
 }
 
+/// Pre-computed per-file classification (pass A of parallel binning),
+/// produced OUTSIDE layout so it can overlap symbol resolution: classify
+/// reads only the parsed sections, the comdat masks, and --strip-debug —
+/// nothing resolution computes. Valid for exactly one bin_sections call
+/// with empty deletions and the same discard masks (gc-sections and riscv
+/// relaxation both invalidate it; callers pass None there).
+pub struct PreClass {
+    file_bins: Vec<&'static mut FileBin>,
+}
+
+/// Run pass A ahead of time (parallel per file). Returns None below the
+/// parallel-binning cutoff — the serial walk re-derives everything anyway.
+pub fn classify_all(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    strip_debug: bool,
+) -> Result<Option<PreClass>> {
+    let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
+    if total_sections < PARALLEL_BIN_SECTION_CUTOFF {
+        return Ok(None);
+    }
+    let empty = Deletions::default();
+    let file_bins = bald_input::par_collect_ok(
+        files
+            .par_iter()
+            .enumerate()
+            .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, &empty)),
+    )?;
+    Ok(Some(PreClass { file_bins }))
+}
+
 struct FileBin {
     classes: &'static [SecClass],
     chunks: Chunks,
@@ -506,6 +538,7 @@ pub fn bin_sections(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     deletions: &Deletions,
+    pre: Option<PreClass>,
 ) -> Result<Bin> {
     let strip_debug = opts.strip_debug;
     let execstack = opts.execstack;
@@ -524,7 +557,6 @@ pub fn bin_sections(
     // ~7M instructions (20% of that link) on one core — the same per-file
     // count as a plain-C link a tenth the classify cost. -r always takes the
     // serial walk (it needs per-group add_unique placement).
-    const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
     if !relocatable && total_sections >= PARALLEL_BIN_SECTION_CUTOFF {
         // --- Parallel binning. Pass A classifies every file independently,
@@ -542,12 +574,18 @@ pub fn bin_sections(
                 t0 = now;
             }
         };
-        let file_bins: Vec<&'static mut FileBin> = bald_input::par_collect_ok(
-            files
-                .par_iter()
-                .enumerate()
-                .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, deletions)),
-        )?;
+        // A pre-computed classification (overlapped with resolve in main)
+        // is only valid for the un-relaxed, un-gc'd first layout pass —
+        // callers pass None otherwise.
+        let file_bins: Vec<&'static mut FileBin> = match pre {
+            Some(p) => p.file_bins,
+            None => bald_input::par_collect_ok(
+                files
+                    .par_iter()
+                    .enumerate()
+                    .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, deletions)),
+            )?,
+        };
         mark("classify");
         stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
@@ -847,6 +885,15 @@ fn finish_bin(
 ) -> Result<Bin> {
     let relocatable = opts.relocatable;
     let build_id = opts.build_id.clone();
+    let fdbg = std::env::var_os("BALD_BIN_STATS").is_some();
+    let mut ft0 = std::time::Instant::now();
+    let mut fmark = |what: &str| {
+        if fdbg {
+            let now = std::time::Instant::now();
+            eprintln!("fin.{what}: {:.3} ms", (now - ft0).as_secs_f64() * 1e3);
+            ft0 = now;
+        }
+    };
 
     // Constructor/destructor priority (GNU ld's SORT_BY_INIT_PRIORITY). Input
     // sections `.init_array.<N>` / `.fini_array.<N>` must be laid out by their
@@ -883,6 +930,7 @@ fn finish_bin(
         outsecs[out_idx as usize].size = size;
     }
 
+    fmark("ctor_sort");
     // --- SHF_MERGE dedup: split each mergeable section into fragments
     // (NUL-terminated strings or fixed-size records), keep one copy of each
     // distinct fragment, and record per-input-section offset maps for symbol
@@ -897,6 +945,7 @@ fn finish_bin(
             Some(s) => s,
             None => scan_merge_sections(files, &merge_inputs)?,
         };
+        fmark("merge_scan");
 
         // Phase 2a (serial, cheap): intern output sections in command-line
         // order (their creation order must stay deterministic), record each
@@ -904,7 +953,10 @@ fn finish_bin(
         let nsec = merge_inputs.len();
         let mut sec_out: Vec<u32> = Vec::with_capacity(nsec);
         let mut sec_align: Vec<u64> = Vec::with_capacity(nsec);
-        let mut frag_tables: Vec<&'static mut [MergeFrag]> = Vec::with_capacity(nsec);
+        // The same pointer-identity name cache as the fold: output_name
+        // yields canonical constants for almost every merge section, and
+        // re-hashing ".rodata" per input was most of this loop.
+        let mut cache: Vec<(usize, usize, u32)> = Vec::new();
         for (si, &(file_idx, shndx)) in merge_inputs.iter().enumerate() {
             let obj = &files[file_idx as usize];
             let shdr = &obj.sections[shndx as usize];
@@ -914,21 +966,36 @@ fn finish_bin(
             // input name verbatim gave each its own output section — a mold
             // self-link produced 6,017 output sections to GNU ld's 43, with
             // a 637KB .shstrtab and every per-outsec table scaled to match.
-            let idx = outsecs.get_sec(
-                output_name(obj.section_name(shdr)),
-                shdr.sh_flags,
-                shdr.sh_type,
-            );
+            let oname = output_name(obj.section_name(shdr));
+            let key = (oname.as_ptr() as usize, oname.len());
+            let idx = match cache.iter().find(|e| (e.0, e.1) == key) {
+                Some(e) => e.2,
+                None => {
+                    let idx = outsecs.get_sec(oname, shdr.sh_flags, shdr.sh_type);
+                    cache.push((key.0, key.1, idx));
+                    idx
+                }
+            };
             let align = shdr.sh_addralign.max(1);
             outsecs[idx as usize].align = outsecs[idx as usize].align.max(align);
             sec_out.push(idx);
             sec_align.push(align);
-            frag_tables.push(bald_input::arena_slice(
-                scanned[si].0.len(),
-                MergeFrag { in_off: 0, out_off: 0, len: 0, owned: false },
-            ));
+            let _ = si;
         }
+        // The fragment tables don't depend on interning order — allocate
+        // and fill them in parallel (the zero-fill of ~1MB of MergeFrag
+        // slots was most of this phase's serial time).
+        let mut frag_tables: Vec<&'static mut [MergeFrag]> = (0..nsec)
+            .into_par_iter()
+            .map(|si| {
+                bald_input::arena_slice(
+                    scanned[si].0.len(),
+                    MergeFrag { in_off: 0, out_off: 0, len: 0, owned: false },
+                )
+            })
+            .collect();
         let noutsec = outsecs.len();
+        fmark("merge_2a");
 
         // Phase 2b (parallel): dedup, sharded by fragment hash. Each shard
         // owns the fragments whose high hash bits select it, walks its own
@@ -1005,6 +1072,7 @@ fn finish_bin(
             })
             .collect();
 
+        fmark("merge_2b");
         // Phase 2c (serial): lay the shard regions end to end within each
         // output section, after any non-merge content. Each region base is
         // aligned to the outsec's final (max) alignment, which every
@@ -1041,6 +1109,7 @@ fn finish_bin(
             let (file_idx, shndx) = merge_inputs[si];
             merge.insert((file_idx, shndx), FragMap { outsec: sec_out[si], frags });
         }
+        fmark("merge_2cd");
     }
 
     // --- Allocate common symbols in .bss.
@@ -1125,6 +1194,7 @@ fn finish_bin(
     };
 
 
+    fmark("commons+props");
     Ok(Bin {
         outsecs,
         placements,

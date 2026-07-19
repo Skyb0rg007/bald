@@ -707,6 +707,40 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (fourth round): classify overlaps resolve; shape's reloc count parallel
+
+Instrumenting layout end to end (`BALD_LAYOUT_STATS`/`BALD_BIN_STATS`
+now cover every sub-phase) put W6's ~19 ms at: classify 3.2–4.7,
+fold 1.2, scatter 0.9, ctor-sort 0.7, merge dedup 2.6–3.6 (scan is
+prescanned, 2a 1.3, 2b 1.0–1.5, 2c/2d 0.5), shape 5.7–7 (scan 2.1–2.5,
+merge+classify 1.1, relcount 2.0–2.9, eh-collect 0.4), assign 1.6–2.8.
+
+- **Section classification now overlaps symbol resolution.** Pass A of
+  parallel binning reads only parsed sections, the comdat masks, and
+  --strip-debug — nothing resolve produces — so main now computes it on
+  the same rayon join as `resolve()` and hands the result into layout
+  (`classify_all` → `PreClass`). It fills resolve's serial stretches
+  (resolve ×2.2 → ×2.6 busy cores, +~1.5 ms wall) and deletes classify
+  from layout's critical path: layout 17–21 → 12.5–14.7 ms. gc-sections
+  rewrites the discard masks after resolve, so those links (and -r, and
+  every relax/thunk re-layout) classify inside layout as before.
+- **The RELATIVE/symbolic dynamic-reloc counting pass went parallel per
+  file** — it only sums two counters, so per-file partials merge
+  trivially. shape.relcount 2.0–2.9 → 0.8–1.1 ms on 627k relocations.
+- Phase 2a's fragment-table allocation moved onto the worker pool and
+  its `get_sec` calls got the fold's pointer-identity name cache — both
+  measured neutral at W6's 9,114 merge inputs (2a is ~1.3 ms of cold
+  shdr reads, not hashing or zero-fill); kept for scale, noted honestly.
+
+Verified: W6 output byte-identical before/after every change in this
+round; suite green (218); W1 with --gc-sections (the classify-inside-
+layout fallback path), W5, and W6's linked mold all execute.
+
+Interleaved same-session W6: **bald min 79.6 / median 90.1** vs wild
+58.9 / 64.0 (bald was 84.8 at the session's start, 107.6 at W6's
+discovery). W1 8.4–9.5 min run-to-run, W5 11.6 min — both at or better
+than their bests, the spread is machine noise.
+
 ## Update — 2026-07-19 (third round): write-phase overlap + fault prefetch
 
 The write phase at W6 scale (49MB output) broke down as: symtab+jobs 5–7,

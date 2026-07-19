@@ -117,11 +117,14 @@ pub fn compute(
     resolution: &mut Resolution,
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
+    pre: Option<bald_layout_bin::PreClass>,
 ) -> Result<Layout> {
     // Fast path: lay out once, with no relaxation or range-extension thunks.
-    // The vast majority of links (and every x86-64 link) end here.
+    // The vast majority of links (and every x86-64 link) end here. Only this
+    // first pass may consume a pre-computed classification — relax/thunk
+    // re-layouts change the inputs classification depends on.
     let empty = Deletions::default();
-    let layout = build(files, dsos, resolution, discarded, opts, None, &empty)?;
+    let layout = build(files, dsos, resolution, discarded, opts, None, &empty, pre)?;
     if opts.arch == Arch::Riscv64 {
         return relax_layout(files, dsos, resolution, discarded, opts, layout);
     }
@@ -148,7 +151,7 @@ pub fn compute(
     // at most one round per branch; the cap is a backstop.
     for _ in 0..64 {
         let islands = veneer::Islands { text, positions: &positions, counts: &counts };
-        let mut layout = build(files, dsos, resolution, discarded, opts, Some(&islands), &empty)?;
+        let mut layout = build(files, dsos, resolution, discarded, opts, Some(&islands), &empty, None)?;
         let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
         if r.counts.iter().zip(&counts).all(|(routed, built)| routed <= built) {
             veneer::finalize(&mut layout, text, &positions, &counts, &r)?;
@@ -180,7 +183,7 @@ fn relax_layout(
     }
     let mut prev_total = usize::MAX;
     for _ in 0..16 {
-        let layout = build(files, dsos, resolution, discarded, opts, None, &dels)?;
+        let layout = build(files, dsos, resolution, discarded, opts, None, &dels, None)?;
         let next = relax::plan(files, &layout)?;
         let total: usize = next.map.values().map(|v| v.dels.len()).sum();
         if next.map == dels.map {
@@ -195,7 +198,7 @@ fn relax_layout(
         dels = next;
     }
     // Converged-enough: rebuild once more with the final set.
-    build(files, dsos, resolution, discarded, opts, None, &dels)
+    build(files, dsos, resolution, discarded, opts, None, &dels, None)
 }
 
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
@@ -209,6 +212,7 @@ fn build(
     opts: &Options,
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
+    pre: Option<bald_layout_bin::PreClass>,
 ) -> Result<Layout> {
     let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
     let mut t0 = std::time::Instant::now();
@@ -219,7 +223,7 @@ fn build(
             t0 = now;
         }
     };
-    let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions)?;
+    let mut bin = bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions, pre)?;
     mark("bin");
     if let Some(isl) = islands {
         isl.apply(&mut bin);

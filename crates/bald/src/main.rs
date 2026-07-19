@@ -84,20 +84,40 @@ fn link(args: &args::Args) -> Result<()> {
         || resolve::resolve_phase1(&files, &args.wrap),
     );
     let mut discarded = discarded?;
-    let mut resolution = resolve::resolve(
-        &files,
-        &dsos,
-        &discarded,
-        // A relocatable link resolves like a shared library: undefined
-        // symbols are legitimate and stay undefined in the output.
-        args.shared || args.relocatable,
-        phase1,
-        args.allow_multiple_def,
-        &args.defsyms,
-        &args.defsym_aliases,
-        &args.undefined,
-        args.no_undefined,
-    )?;
+    // Section classification (pass A of layout binning) reads only the
+    // parsed sections, the comdat masks, and --strip-debug — nothing
+    // resolution produces — so it runs on the same join and fills resolve's
+    // serial stretches. gc-sections rewrites the discard masks afterwards,
+    // which would invalidate the result, so links using it classify inside
+    // layout as before (relax/thunk re-layouts already pass None).
+    let strip_debug = args.strip_debug || args.strip_all;
+    let (resolution_res, pre) = rayon::join(
+        || {
+            resolve::resolve(
+                &files,
+                &dsos,
+                &discarded,
+                // A relocatable link resolves like a shared library: undefined
+                // symbols are legitimate and stay undefined in the output.
+                args.shared || args.relocatable,
+                phase1,
+                args.allow_multiple_def,
+                &args.defsyms,
+                &args.defsym_aliases,
+                &args.undefined,
+                args.no_undefined,
+            )
+        },
+        || {
+            if args.gc_sections || args.relocatable {
+                Ok(None)
+            } else {
+                bald_layout_bin::classify_all(&files, &discarded, strip_debug)
+            }
+        },
+    );
+    let mut resolution = resolution_res?;
+    let pre = pre?;
     timer.phase("resolve");
     if args.gc_sections && !args.relocatable {
         bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
@@ -173,14 +193,14 @@ fn link(args: &args::Args) -> Result<()> {
         }
         // -r keeps relocations, so nothing is relaxed.
         let bin = bald_layout_bin::bin_sections(
-            &files, &resolution, &discarded, &opts, &Default::default(),
+            &files, &resolution, &discarded, &opts, &Default::default(), None,
         )?;
         timer.phase("layout");
         bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
         timer.phase("write");
         return Ok(());
     }
-    let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts)?;
+    let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts, pre)?;
     timer.phase("layout");
 
     if args.map_file.is_some() || args.print_map {
