@@ -487,6 +487,146 @@ pub fn name_bytes_hash(name: &[u8]) -> u64 {
     name_hash_finish(h, name.len())
 }
 
+// --- Keyed confirmation hash for symbol-name identity. ---------------------
+//
+// Every hash table keyed on symbol names prescreens probes with the fixed
+// 64-bit routing hash above, then must CONFIRM equality. Confirming with
+// memcmp is a full pass over the name — ~500k confirmations of ~100-byte
+// mangled names on a large C++ link, almost all of them true matches
+// (the same name defined in hundreds of objects), measured ~5% of the
+// link. Confirming with the routing hash alone would be unsound: its
+// constant is public and the mix is invertible, so colliding names can be
+// constructed offline, and a collision means silent misresolution.
+//
+// This lane closes that gap: an NH universal hash (the UMAC/VMAC core —
+// one widening 64x64 multiply per 16 bytes) under a key drawn fresh per
+// process. For ANY two distinct names, over the key draw, the probability
+// their confirm values collide is ~2^-63 (NH's 2^-64 almost-universality
+// plus the 128->64 fold) — an attacker without the key cannot do better
+// than that by construction, and accidental collision alongside the
+// independent routing-hash match is ~2^-127 per pair. Names never contain
+// NUL, the padded word stream appends the byte length, and different word
+// counts engage fresh key words, so distinct names map to distinct NH
+// message vectors.
+//
+// The ROUTING hash stays keyless and deterministic on purpose: shard
+// assignment decides interning order and thus output symbol order, and a
+// random key there would make builds non-reproducible. The confirm lane
+// only ever answers "are these equal", which is key-independent (up to
+// the collision bound), so outputs stay bit-for-bit reproducible.
+const NH_CHUNK_WORDS: usize = 1024; // 8KB of name per NH level
+const NH_KEY_WORDS: usize = NH_CHUNK_WORDS + 2;
+
+fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
+    static KEYS: std::sync::OnceLock<[u64; NH_KEY_WORDS]> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| {
+        let mut k = [0u64; NH_KEY_WORDS];
+        let bytes = std::mem::size_of_val(&k);
+        let got = unsafe { libc::getrandom(k.as_mut_ptr().cast(), bytes, 0) };
+        if got != bytes as isize {
+            // Fallback entropy (containers without getrandom): ASLR + time.
+            // Weaker, but the scheme degrades toward "hard to predict", never
+            // toward wrong linking — equality still requires the length and
+            // routing hash to agree.
+            let t = std::time::SystemTime::UNIX_EPOCH.elapsed().map(|d| d.as_nanos()).unwrap_or(0);
+            let a = &KEYS as *const _ as u64;
+            let mut x = (t as u64) ^ a.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
+            for w in k.iter_mut() {
+                // splitmix64
+                x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = x;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                *w = z ^ (z >> 31);
+            }
+        }
+        k
+    })
+}
+
+/// NH over one <= NH_CHUNK_WORDS chunk of 8-byte LE words (the final
+/// partial word zero-padded), with `tag` appended as one more word. One
+/// widening multiply per word pair, summed mod 2^128.
+fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
+    debug_assert!(bytes.len() <= NH_CHUNK_WORDS * 8);
+    let mut acc: u128 = 0;
+    let mut wi = 0usize; // word index (key position)
+    let mut pending: Option<u64> = None;
+    let mut push = |w: u64, wi: usize, pending: &mut Option<u64>, acc: &mut u128| {
+        match pending.take() {
+            None => *pending = Some(w.wrapping_add(keys[wi])),
+            Some(a) => {
+                let b = w.wrapping_add(keys[wi]);
+                *acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+            }
+        }
+    };
+    let mut i = 0usize;
+    unsafe {
+        let p = bytes.as_ptr();
+        while i + 8 <= bytes.len() {
+            // SAFETY: i + 8 <= len bounds the read.
+            let w = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+            push(w, wi, &mut pending, &mut acc);
+            wi += 1;
+            i += 8;
+        }
+    }
+    if i < bytes.len() {
+        let mut x = 0u64;
+        for (n, &b) in bytes[i..].iter().enumerate() {
+            x |= (b as u64) << (n * 8);
+        }
+        push(x, wi, &mut pending, &mut acc);
+        wi += 1;
+    }
+    push(tag, wi, &mut pending, &mut acc);
+    wi += 1;
+    if pending.is_some() {
+        push(0, wi, &mut pending, &mut acc);
+    }
+    acc
+}
+
+/// Keyed confirmation hash of a symbol name. Names longer than one NH
+/// chunk (8KB — pathological template instantiations) hash chunkwise and
+/// then hash the chunk digests, recursively; each level folds its level
+/// number into the appended tag so levels cannot alias.
+pub fn name_confirm(name: &[u8]) -> u64 {
+    let keys = nh_keys();
+    let mut level = 0u64;
+    let mut acc128 = nh_chunk(
+        &name[..name.len().min(NH_CHUNK_WORDS * 8)],
+        keys,
+        name.len() as u64,
+    );
+    if name.len() > NH_CHUNK_WORDS * 8 {
+        // Chunk digests of the full name, then recurse over the digest bytes.
+        let mut digests: Vec<u8> = Vec::with_capacity(16 * name.len().div_ceil(NH_CHUNK_WORDS * 8));
+        for chunk in name.chunks(NH_CHUNK_WORDS * 8) {
+            let d = nh_chunk(chunk, keys, name.len() as u64);
+            digests.extend_from_slice(&d.to_le_bytes());
+        }
+        let mut cur = digests;
+        level = 1;
+        loop {
+            if cur.len() <= NH_CHUNK_WORDS * 8 {
+                acc128 = nh_chunk(&cur, keys, (name.len() as u64) | (level << 56));
+                break;
+            }
+            let mut next: Vec<u8> = Vec::with_capacity(16 * cur.len().div_ceil(NH_CHUNK_WORDS * 8));
+            for chunk in cur.chunks(NH_CHUNK_WORDS * 8) {
+                let d = nh_chunk(chunk, keys, (name.len() as u64) | (level << 56));
+                next.extend_from_slice(&d.to_le_bytes());
+            }
+            cur = next;
+            level += 1;
+        }
+    }
+    let _ = level;
+    (acc128 as u64) ^ ((acc128 >> 64) as u64)
+}
+
 #[inline]
 fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
     // Symbol-name NUL-termination lookups run over long mangled Rust names all
@@ -529,14 +669,14 @@ pub struct ObjectFile {
     /// instead of re-reading scattered group sections and re-hashing long
     /// mangled signatures on resolve's critical path; validation (signature
     /// index bounds, group alignment) happens here, identically.
-    pub comdat_groups: &'static [(u64, &'static [u8], &'static [u32])],
+    pub comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])],
     /// (name length, name hash) per GLOBAL symbol (`symbols[first_global..]`),
     /// computed once at parse: extraction seeding, resolution phase 1, and
     /// COMDAT dedup each need every global's name and hash, and re-scanning
     /// the strtab in each phase measured as several percent of the link per
     /// pass. Hashing here also touches the strtab while its pages are first
     /// faulted for parsing. See `sym_name_hashed_at`.
-    gsym_meta: &'static [(u32, u64)],
+    gsym_meta: &'static [(u32, u64, u64)],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
@@ -758,11 +898,11 @@ impl ObjectFile {
         } else {
             &*arena_box(group_sections).as_slice()
         };
-        let comdat_groups: &'static [(u64, &'static [u8], &'static [u32])] =
+        let comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])] =
             if group_sections.is_empty() {
                 &[]
             } else {
-                let empty: (u64, &'static [u8], &'static [u32]) = (0, b"", &[]);
+                let empty: (u64, u64, &'static [u8], &'static [u32]) = (0, 0, b"", &[]);
                 let out = arena_slice(group_sections.len(), empty);
                 let mut n = 0usize;
                 for &gsec in group_sections {
@@ -779,18 +919,20 @@ impl ObjectFile {
                         bail!("{name}: group signature symbol index out of range");
                     }
                     let (sig, hash) = c_str_hash(strtab, symbols[sig_idx].st_name);
-                    out[n] = (hash, sig, content);
+                    out[n] = (hash, name_confirm(sig), sig, content);
                     n += 1;
                 }
                 &out[..n]
             };
 
-        // Fused name-length + hash for every global, one strtab scan total.
-        let gsym_meta: &'static [(u32, u64)] = if symbols.len() > first_global {
-            let m = arena_slice(symbols.len() - first_global, (0u32, 0u64));
+        // Fused name-length + routing hash for every global (one strtab
+        // scan), plus the keyed confirmation hash (`name_confirm`) computed
+        // while the name bytes are hot in cache.
+        let gsym_meta: &'static [(u32, u64, u64)] = if symbols.len() > first_global {
+            let m = arena_slice(symbols.len() - first_global, (0u32, 0u64, 0u64));
             for (i, sym) in symbols[first_global..].iter().enumerate() {
                 let (nm, h) = c_str_hash(strtab, sym.st_name);
-                m[i] = (nm.len() as u32, h);
+                m[i] = (nm.len() as u32, h, name_confirm(nm));
             }
             m
         } else {
@@ -832,21 +974,29 @@ impl ObjectFile {
         c_str_hash(self.strtab, sym.st_name)
     }
 
-    /// Name + hash of `symbols[sym_idx]`, served from the parse-time
+    /// Name + routing hash of `symbols[sym_idx]`, served from the parse-time
     /// per-global cache (`gsym_meta`) — no strtab scan. Falls back to the
     /// fused scan for locals (rare callers) or a missing cache.
     #[inline]
     pub fn sym_name_hashed_at(&self, sym_idx: usize) -> (&'static [u8], u64) {
+        let (name, h, _) = self.sym_name_hashed2_at(sym_idx);
+        (name, h)
+    }
+
+    /// Name + routing hash + keyed confirmation hash (see `name_confirm`).
+    #[inline]
+    pub fn sym_name_hashed2_at(&self, sym_idx: usize) -> (&'static [u8], u64, u64) {
         if sym_idx >= self.first_global
-            && let Some(&(len, h)) = self.gsym_meta.get(sym_idx - self.first_global)
+            && let Some(&(len, h, c)) = self.gsym_meta.get(sym_idx - self.first_global)
         {
             let start = self.symbols[sym_idx].st_name as usize;
             if start < self.strtab.len() {
-                return (&self.strtab[start..start + len as usize], h);
+                return (&self.strtab[start..start + len as usize], h, c);
             }
-            return (b"", h);
+            return (b"", h, c);
         }
-        c_str_hash(self.strtab, self.symbols[sym_idx].st_name)
+        let (name, h) = c_str_hash(self.strtab, self.symbols[sym_idx].st_name);
+        (name, h, name_confirm(name))
     }
 
     /// File contents of section `idx` (empty for SHT_NOBITS; compressed
