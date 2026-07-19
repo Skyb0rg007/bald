@@ -100,7 +100,7 @@ pub fn write(
         }
         jobs.append(b);
     }
-    let file = file_res?;
+    let (file, reused) = file_res?;
     mark("symtab+open+jobs");
     // Sizes are known from the collected symbols; the tables themselves are
     // assembled directly into the output mapping below, sparing an
@@ -181,6 +181,38 @@ pub fn write(
             }
         })
     };
+    // Reused inode: the mapping shows the PREVIOUS output's bytes, not
+    // fresh zero pages. Every byte a copy job covers is overwritten below;
+    // restore the zero contract for everything else — inter-job padding,
+    // synthetic sections whose writers leave loader-filled slots zero, the
+    // metadata tail's NUL terminators and null entries — by zeroing the
+    // complement of the job spans, in parallel (jobs are ascending and
+    // disjoint; the content_side loop re-validates that before writing).
+    if reused {
+        let mut gaps: Vec<(usize, usize)> = Vec::new();
+        const ZCHUNK: usize = 2 << 20;
+        let mut push_gap = |a: usize, b: usize| {
+            let mut a = a;
+            while a < b {
+                let e = (a + ZCHUNK).min(b);
+                gaps.push((a, e));
+                a = e;
+            }
+        };
+        let mut consumed = 0usize;
+        for job in &jobs {
+            let (a, b) = (job.out_off as usize, (job.out_off + job.size) as usize);
+            if a > consumed {
+                push_gap(consumed, a.min(total_size as usize));
+            }
+            consumed = consumed.max(b);
+        }
+        push_gap(consumed.min(total_size as usize), total_size as usize);
+        let base = map.as_mut_ptr() as usize;
+        gaps.par_iter().for_each(|&(a, b)| unsafe {
+            std::ptr::write_bytes((base + a) as *mut u8, 0, b - a);
+        });
+    }
     let out: &mut [u8] = &mut map;
     mark("open+mmap");
 
@@ -948,23 +980,44 @@ pub fn take_deferred_unlinks() -> Vec<std::path::PathBuf> {
 /// is deleted after the parent process has been released (see
 /// DEFERRED_UNLINK). See the caller's join: this runs concurrently with
 /// symbol collection.
-fn open_output(path: &Path) -> Result<std::fs::File> {
-    if std::fs::symlink_metadata(path).map(|m| m.is_file()).unwrap_or(false) {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(format!(".bald-old-{}", std::process::id()));
-        let tmp = std::path::PathBuf::from(tmp);
-        if std::fs::rename(path, &tmp).is_ok() {
-            DEFERRED_UNLINK.lock().unwrap().push(tmp);
+fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
+    // Relink fast path: REUSE the existing output inode. Its page cache is
+    // already allocated, so the mapping faults in without page allocation
+    // or zeroing, and no displaced inode needs evicting (whose page-freeing
+    // is a full-file memset on init_on_free kernels — measured 40% of the
+    // link's CPU before it was deferred, and it still lands on the machine
+    // somewhere). The caller restores the fresh-mapping zero contract by
+    // explicitly zeroing every byte no copy job covers. Reuse wants exactly
+    // the permissions a fresh create would produce, a plain file, and a
+    // writable open — ETXTBSY (relinking a running binary), symlinks, and
+    // odd modes all fall back to the rename-aside + fresh-inode path.
+    use std::os::unix::fs::MetadataExt;
+    if let Ok(m) = std::fs::symlink_metadata(path) {
+        if m.is_file()
+            && m.mode() & 0o7777 == 0o755
+            && m.nlink() == 1
+            && let Ok(f) = OpenOptions::new().read(true).write(true).open(path)
+        {
+            return Ok((f, true));
+        }
+        if m.is_file() {
+            let mut tmp = path.as_os_str().to_owned();
+            tmp.push(format!(".bald-old-{}", std::process::id()));
+            let tmp = std::path::PathBuf::from(tmp);
+            if std::fs::rename(path, &tmp).is_ok() {
+                DEFERRED_UNLINK.lock().unwrap().push(tmp);
+            }
         }
     }
-    OpenOptions::new()
+    let f = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o755)
         .open(path)
-        .with_context(|| format!("cannot create output file {}", path.display()))
+        .with_context(|| format!("cannot create output file {}", path.display()))?;
+    Ok((f, false))
 }
 
 /// Collect copy jobs (one per non-empty PROGBITS input section), bucketed

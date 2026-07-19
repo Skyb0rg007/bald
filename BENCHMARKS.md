@@ -707,6 +707,52 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (rounds 7–10): closing on wild
+
+Working from side-by-side profiles (`perf stat`: bald 282 ms CPU at
+×2.89 vs wild 210 ms at ×3.44 on W6), a run of structural cuts. The
+interleaved min ratio vs wild moved **1.16 → 1.036** across these:
+
+- **mallopt(M_MMAP_THRESHOLD/M_TRIM_THRESHOLD)**: glibc served every
+  allocation past 128KB with a fresh mmap and munmapped it on free —
+  faulted in page by page, then zeroed AGAIN on free (init_on_free).
+  One-shot process: keep the heap. 282 → 253 ms task-clock.
+- **Parse-time (length, hash) per global symbol** (`gsym_meta`):
+  extraction seeding, resolve phase 1, and COMDAT dedup each re-scanned
+  the strtab; now one fused scan at parse, where those pages are being
+  faulted anyway. resolve 15.5 → 12.3–13.4 ms.
+- **DefShards → hashbrown::HashTable on the precomputed hash**: the
+  FxHashMap re-hashed every mangled name on insert. shards_build
+  4.0–6.5 → 1.5–2.2 ms.
+- **Seed pre-filter + hashed drain**: the serial drain popped hundreds
+  of thousands of seeds, re-hashing each name; seeds now carry hashes
+  and are pre-filtered in parallel against the eager definition state
+  (drops only where no later state transition could revive the seed;
+  everything kept is re-checked at pop time — extraction outcome
+  bit-identical). drain 2.1 → 0.9 ms; extract 9–12 → 5.4–6.9 ms.
+- **The metadata tail was being written TWICE** — the tail_side split
+  (round three) left the original serial symtab/strtab/shdr pass in
+  place after the join. 16MB of identical duplicate writes per link.
+  headers+tail 4.2–6.4 → digest-only 1.9–2.8 ms.
+- **Parallel symtab/strtab scatter**: per-chunk (count, name-bytes)
+  prefix sums give each chunk exact table bases, so the 18MB tail
+  assembly scatters across the pool instead of serializing one worker
+  for ~14 ms while the copy runs on the rest.
+- **Output inode reuse on relink**: a fresh inode meant the kernel
+  allocated + zeroed every output page AND the displaced old file's
+  pages were zeroed again on eviction. The existing output (plain
+  file, mode 0755, nlink 1, writable — anything else, incl. ETXTBSY on
+  a running binary, falls back to rename-aside) is now overwritten in
+  place, and the fresh-mapping zero contract is restored by explicitly
+  zeroing the complement of the copy-job spans (~14MB of 48MB) in
+  parallel. Verified byte-identical on fresh links, same-size relinks,
+  and cross-size relinks in BOTH directions (W5 over W6, W6 over W5).
+
+W6 interleaved same-session: **bald 62.2 / 70.5 (min/median) vs wild
+60.0 / 67.5**. Phase sums (best): expand 8.8, extract 5.4, resolve
+11.2, layout 13, write ~25. Also measured, not kept: RAYON_NUM_THREADS
+sweeps (noise-dominated, no signal).
+
 ## Update — 2026-07-19 (sixth round): COMDAT dedup sharded
 
 Splitting the resolve phase open (`BALD_RESOLVE_STATS` now marks
