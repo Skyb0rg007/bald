@@ -707,6 +707,47 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 23): instruction diet + merge dedup off the critical path
+
+Callgrind became the measurement of record this round (the container's
+wall noise was ±15%; instruction counts are deterministic). W8 baseline:
+716M instructions. Three cuts landed, ending at 641M (−10.5%):
+
+- **NH pair unroll in `c_str_hash2`**: NH consumes words in pairs, so a
+  two-word fast path does the widening multiply directly and never
+  touches the `Option` half-pair state — which the profile showed
+  costing as much as the hashing itself. 99M → 76M.
+- **`sec_names` cache**: classification, gc precompute, and binning
+  each re-ran the NUL scan over ~300k long `.text._Z...` names;
+  parse now scans each section name exactly once and `section_name`
+  serves an index load. −49M, the largest single cut.
+- **`is_pinned` second-byte dispatch**: nine prefix scans per section
+  name became one or two byte compares. −12M.
+
+Then the structural piece: **SHF_MERGE dedup moved off the layout
+critical path entirely.** The dedup's only tie to layout state was the
+output-section index from `get_sec` — which interns purely by name, so
+keying the dedup groups by canonical output name partitions fragments
+identically (offsets come out bit-identical, verified byte-for-byte).
+`dedup_frags` now runs during resolve's window on non-gc links (inside
+bin_core on the overlap arm) and during the gc mark on gc links (in
+prescan_merge); binning's tail only interns outsecs and rebases
+shard-local offsets. Measured: W8 `layout.bin` 6.6–8.4 → 4.7–6.2 ms
+(scan+dedup+intern now ~0.02 ms in the tail); W6 `layout.bin` → 2.5–2.8
+ms with the resolve+bin_core join unchanged at 14.5–16.3 ms — the dedup
+fit the window's spare capacity.
+
+Cross-check against wild: wild executes **947M** instructions on W8 to
+bald's 641M — a third more — yet holds ~207–213 ms CPU to bald's
+~210–230. bald's remaining deficit is memory stalls, not instruction
+count (cache sim: the misses concentrate in the 41MB output copy and
+cold input parse — both bandwidth floors). Same-window wall this round:
+W6 parity (bald median 64.5 = wild 64.5, bald min lower), W8 ratio
+~1.13 (72.5 vs 64 median) in a noisy window.
+
+All outputs byte-identical (W5/W6/W8, fresh and relink); 219/219
+tests; 100 more differential seeds match (1,710 total).
+
 ## Update — 2026-07-19 (round 22): one pass per name at parse
 
 Parse computed three things from every global's name bytes: the length

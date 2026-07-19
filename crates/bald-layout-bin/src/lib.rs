@@ -397,12 +397,12 @@ pub enum PreLayout {
 /// identically from the classification pre-pass).
 pub struct Prescanned {
     merge_inputs: Vec<(u32, u32)>,
-    scanned: Vec<ScanSec>,
+    dedup: PreDedup,
 }
 
-/// Scan merge fragments from the pre-pass alone — for gc links this runs
-/// CONCURRENTLY with the gc mark, whose sweep never touches SHF_MERGE
-/// sections, so the scan stays valid.
+/// Scan AND dedup merge fragments from the pre-pass alone — for gc links
+/// this runs CONCURRENTLY with the gc mark, whose sweep never touches
+/// SHF_MERGE sections, so both stay valid.
 pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     for (fi, &(pre_secs, _)) in pre.per_file.iter().enumerate() {
@@ -413,7 +413,165 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
         }
     }
     let scanned = scan_merge_sections(files, &merge_inputs)?;
-    Ok(Prescanned { merge_inputs, scanned })
+    let dedup = dedup_frags(files, &merge_inputs, scanned);
+    Ok(Prescanned { merge_inputs, dedup })
+}
+
+/// Everything about SHF_MERGE dedup that depends only on section CONTENT:
+/// the fragment scan results, and the sharded first-occurrence dedup with
+/// offsets local to (canonical output name, shard). Resolution-independent
+/// and gc-invariant, so it runs inside resolve's window (non-gc links) or
+/// the gc mark (gc links); binning's serial tail only interns the output
+/// sections and rebases the shard-local offsets. Keying the dedup groups
+/// by canonical output NAME is exactly the old by-output-section keying:
+/// `get_sec` interns purely by name, so name and outsec partition the
+/// fragments identically — offsets come out bit-identical.
+pub struct PreDedup {
+    scanned: Vec<ScanSec>,
+    /// Canonical output names in first-occurrence (command-line) order —
+    /// the same order the tail's get_sec calls intern them.
+    names: Vec<&'static [u8]>,
+    /// First-seen (sh_flags, sh_type) per name — what get_sec creation saw.
+    name_meta: Vec<(u64, u32)>,
+    /// Max input alignment per name.
+    name_align: Vec<u64>,
+    /// Name index per merge input.
+    sec_ni: Vec<u32>,
+    frag_tables: Vec<&'static mut [MergeFrag]>,
+    /// Deduped bytes per shard, per name index.
+    shard_sizes: Vec<Vec<u64>>,
+}
+
+/// Phase 2 of SHF_MERGE dedup, minus anything that needs the outsec table:
+/// group merge inputs by canonical output name, then dedup fragments
+/// sharded by hash — each shard walks its pre-bucketed slice of every
+/// section in global (section, fragment) order and assigns SHARD-LOCAL
+/// offsets in first-occurrence order, so ownership and layout are
+/// functions of the input alone, not of scheduling. (A serial dedup here
+/// measured ~8M instructions on a 300-object -g C++ link — .debug_str
+/// duplicates the same mangled names in every object.)
+fn dedup_frags(
+    files: &[FileRef],
+    merge_inputs: &[(u32, u32)],
+    scanned: Vec<ScanSec>,
+) -> PreDedup {
+    let nsec = merge_inputs.len();
+    let mut names: Vec<&'static [u8]> = Vec::new();
+    let mut name_meta: Vec<(u64, u32)> = Vec::new();
+    let mut name_align: Vec<u64> = Vec::new();
+    let mut sec_ni: Vec<u32> = Vec::with_capacity(nsec);
+    let mut sec_align: Vec<u64> = Vec::with_capacity(nsec);
+    for &(file_idx, shndx) in merge_inputs {
+        let obj = &files[file_idx as usize];
+        let shdr = &obj.sections[shndx as usize];
+        // output_name yields canonical constants for almost every merge
+        // section, so the pointer fast path resolves repeats; the content
+        // compare keeps two spellings of one name in one group (the dedup
+        // below MUST group exactly as get_sec's by-content map will).
+        let oname = output_name(obj.section_name(shdr));
+        let ni = match names
+            .iter()
+            .position(|n| std::ptr::eq(*n, oname) || *n == oname)
+        {
+            Some(i) => i,
+            None => {
+                names.push(oname);
+                name_meta.push((shdr.sh_flags, shdr.sh_type));
+                name_align.push(1);
+                names.len() - 1
+            }
+        };
+        let align = shdr.sh_addralign.max(1);
+        name_align[ni] = name_align[ni].max(align);
+        sec_ni.push(ni as u32);
+        sec_align.push(align);
+    }
+    // The fragment tables don't depend on interning order — allocate and
+    // fill them in parallel (the zero-fill of ~1MB of MergeFrag slots was
+    // most of the old serial phase's time).
+    let mut frag_tables: Vec<&'static mut [MergeFrag]> = (0..nsec)
+        .into_par_iter()
+        .map(|si| {
+            bald_input::arena_slice(
+                scanned[si].0.len(),
+                MergeFrag { in_off: 0, out_off: 0, len: 0, owned: false },
+            )
+        })
+        .collect();
+    let nnames = names.len();
+    // Each shard writes only its own fragments' `MergeFrag` slots —
+    // disjoint by construction — via the raw-pointer view below.
+    struct FragTables(Vec<(*mut MergeFrag, usize)>);
+    // SAFETY: shards write disjoint slots (a fragment belongs to exactly
+    // one shard); the rayon barrier orders the writes before any read.
+    unsafe impl Sync for FragTables {}
+    impl FragTables {
+        // Accessor rather than direct field indexing: precise closure
+        // capture would otherwise borrow the inner Vec, sidestepping the
+        // wrapper's Sync.
+        fn slot(&self, si: usize) -> (*mut MergeFrag, usize) {
+            self.0[si]
+        }
+    }
+    let tables_ptr =
+        FragTables(frag_tables.iter_mut().map(|s| (s.as_mut_ptr(), s.len())).collect());
+    let shard_sizes: Vec<Vec<u64>> = (0..NSH)
+        .into_par_iter()
+        .map(|sh| {
+            let mut table: HashTable<(u64, u32, &'static [u8], u64)> = HashTable::new();
+            let mut local = vec![0u64; nnames];
+            for (si, &(scan, offsets)) in scanned.iter().enumerate() {
+                let own = &scan[offsets[sh] as usize..offsets[sh + 1] as usize];
+                if own.is_empty() {
+                    continue;
+                }
+                let ni = sec_ni[si];
+                let align = sec_align[si];
+                let (file_idx, shndx) = merge_inputs[si];
+                let data = files[file_idx as usize]
+                    .section_bytes(shndx as usize)
+                    .expect("validated in phase 1");
+                for &FragScan { h, fi, in_off, len } in own {
+                    let frag = &data[in_off as usize..(in_off + len) as usize];
+                    let (out, owned) = match table.entry(
+                        h,
+                        |e| e.0 == h && e.1 == ni && e.2 == frag,
+                        |e| e.0,
+                    ) {
+                        hashbrown::hash_table::Entry::Occupied(o) => (o.get().3, false),
+                        hashbrown::hash_table::Entry::Vacant(vac) => {
+                            let o = align_up(local[ni as usize], align);
+                            local[ni as usize] = o + len as u64;
+                            vac.insert((h, ni, frag, o));
+                            (o, true)
+                        }
+                    };
+                    let (ptr, n) = tables_ptr.slot(si);
+                    debug_assert!((fi as usize) < n);
+                    // SAFETY: `fi < n`, and this shard is the only writer
+                    // of this slot (see FragTables).
+                    unsafe {
+                        ptr.add(fi as usize).write(MergeFrag {
+                            in_off,
+                            out_off: out as u32,
+                            len,
+                            owned,
+                        });
+                    }
+                }
+            }
+            local
+        })
+        .collect();
+    PreDedup {
+        scanned,
+        names,
+        name_meta,
+        name_align,
+        sec_ni,
+        frag_tables,
+        shard_sizes,
+    }
 }
 
 /// What layout will do with a section, decided by the name-heavy half of
@@ -736,7 +894,7 @@ pub struct BinCore {
     property_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
     has_eh_frame: bool,
-    prescanned: Option<Vec<ScanSec>>,
+    prescanned: Option<PreDedup>,
 }
 
 pub fn bin_sections(
@@ -902,7 +1060,7 @@ pub fn bin_core(
             // (and gc's sweep never discards SHF_MERGE sections).
             debug_assert_eq!(ps.merge_inputs, merge_inputs);
         }
-        let scanned_res: Result<Vec<ScanSec>>;
+        let prescanned: Option<PreDedup>;
         if let Some(ps) = prescanned_in {
             fold(
                 &mut outsecs,
@@ -912,25 +1070,26 @@ pub fn bin_core(
                 &mut has_eh_frame,
                 &mut sec_cache,
             );
-            scanned_res = Ok(ps.scanned);
+            prescanned = Some(ps.dedup);
         } else {
-        let ((), r) = rayon::join(
-            || {
-                fold(
-                    &mut outsecs,
-                    &mut chunk_places,
-                    &mut property_inputs,
-                    &mut riscv_attr_place,
-                    &mut has_eh_frame,
-                    &mut sec_cache,
-                )
-            },
-            || scan_merge_sections(files, &merge_inputs),
-        );
-        scanned_res = r;
+            let ((), r) = rayon::join(
+                || {
+                    fold(
+                        &mut outsecs,
+                        &mut chunk_places,
+                        &mut property_inputs,
+                        &mut riscv_attr_place,
+                        &mut has_eh_frame,
+                        &mut sec_cache,
+                    )
+                },
+                || scan_merge_sections(files, &merge_inputs),
+            );
+            // Dedup here too: bin_core runs inside resolve's window on
+            // non-gc links, so the whole content half of the merge phase
+            // stays off layout's critical path.
+            prescanned = Some(dedup_frags(files, &merge_inputs, r?));
         }
-        // Handed to finish_bin so the shared tail skips re-scanning.
-        let prescanned = Some(scanned_res?);
 
         mark("fold");
         // Pass C: final placements per file (parallel scatter).
@@ -1155,7 +1314,7 @@ fn finish_bin(
     property_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
     has_eh_frame: bool,
-    prescanned: Option<Vec<ScanSec>>,
+    prescanned: Option<PreDedup>,
 ) -> Result<Bin> {
     let relocatable = opts.relocatable;
     let build_id = opts.build_id.clone();
@@ -1212,154 +1371,69 @@ fn finish_bin(
     // output offsets are deterministic.
     let mut merge: FxHashMap<(u32, u32), FragMap> = FxHashMap::default();
     {
-        // Phase 1: the merge-section scan, possibly already done concurrently
-        // with the serial chunk fold (parallel binning path); the serial
-        // classify path runs it here.
-        let scanned: Vec<ScanSec> = match prescanned {
-            Some(s) => s,
-            None => scan_merge_sections(files, &merge_inputs)?,
+        // Phase 1+2b: the scan and the content-keyed dedup, normally already
+        // done off the critical path (during resolve on non-gc links, during
+        // the gc mark on gc links); the serial classify path runs them here.
+        let pd: PreDedup = match prescanned {
+            Some(pd) => pd,
+            None => {
+                let scanned = scan_merge_sections(files, &merge_inputs)?;
+                dedup_frags(files, &merge_inputs, scanned)
+            }
         };
-        fmark("merge_scan");
+        let PreDedup {
+            scanned,
+            names,
+            name_meta,
+            name_align,
+            sec_ni,
+            mut frag_tables,
+            shard_sizes,
+        } = pd;
+        fmark("merge_scan+dedup");
 
-        // Phase 2a (serial, cheap): intern output sections in command-line
-        // order (their creation order must stay deterministic), record each
-        // input section's outsec/alignment, and allocate its fragment table.
-        let nsec = merge_inputs.len();
-        let mut sec_out: Vec<u32> = Vec::with_capacity(nsec);
-        let mut sec_align: Vec<u64> = Vec::with_capacity(nsec);
-        // The same pointer-identity name cache as the fold: output_name
-        // yields canonical constants for almost every merge section, and
-        // re-hashing ".rodata" per input was most of this loop.
-        let mut cache: Vec<(usize, usize, u32)> = Vec::new();
-        for (si, &(file_idx, shndx)) in merge_inputs.iter().enumerate() {
-            let obj = &files[file_idx as usize];
-            let shdr = &obj.sections[shndx as usize];
-            // Merge sections bin by OUTPUT name like every other section:
-            // with -fdata-sections, string constants arrive as thousands of
-            // per-symbol `.rodata._Z...str1.1` sections, and interning the
-            // input name verbatim gave each its own output section — a mold
-            // self-link produced 6,017 output sections to GNU ld's 43, with
-            // a 637KB .shstrtab and every per-outsec table scaled to match.
-            let oname = output_name(obj.section_name(shdr));
-            let key = (oname.as_ptr() as usize, oname.len());
-            let idx = match cache.iter().find(|e| (e.0, e.1) == key) {
-                Some(e) => e.2,
-                None => {
-                    let idx = outsecs.get_sec(oname, shdr.sh_flags, shdr.sh_type);
-                    cache.push((key.0, key.1, idx));
-                    idx
-                }
-            };
-            let align = shdr.sh_addralign.max(1);
-            outsecs[idx as usize].align = outsecs[idx as usize].align.max(align);
-            sec_out.push(idx);
-            sec_align.push(align);
-            let _ = si;
+        // Phase 2a (serial, cheap): intern the canonical output names in
+        // first-occurrence (command-line) order — the same get_sec call
+        // sequence the old per-input loop made, so output-section numbering
+        // is unchanged. Merge sections bin by OUTPUT name like every other
+        // section: with -fdata-sections, string constants arrive as
+        // thousands of per-symbol `.rodata._Z...str1.1` sections, and
+        // interning the input name verbatim gave each its own output section
+        // — a mold self-link produced 6,017 output sections to GNU ld's 43.
+        let mut osec_of: Vec<u32> = Vec::with_capacity(names.len());
+        for (ni, &nm) in names.iter().enumerate() {
+            let (fl, ty) = name_meta[ni];
+            let idx = outsecs.get_sec(nm, fl, ty);
+            outsecs[idx as usize].align = outsecs[idx as usize].align.max(name_align[ni]);
+            osec_of.push(idx);
         }
-        // The fragment tables don't depend on interning order — allocate
-        // and fill them in parallel (the zero-fill of ~1MB of MergeFrag
-        // slots was most of this phase's serial time).
-        let mut frag_tables: Vec<&'static mut [MergeFrag]> = (0..nsec)
-            .into_par_iter()
-            .map(|si| {
-                bald_input::arena_slice(
-                    scanned[si].0.len(),
-                    MergeFrag { in_off: 0, out_off: 0, len: 0, owned: false },
-                )
-            })
-            .collect();
+        let sec_out: Vec<u32> = sec_ni.iter().map(|&ni| osec_of[ni as usize]).collect();
         let noutsec = outsecs.len();
         fmark("merge_2a");
 
-        // Phase 2b (parallel): dedup, sharded by fragment hash. Each shard
-        // owns the fragments whose high hash bits select it, walks its own
-        // pre-bucketed slice of every section in global (section, fragment)
-        // order, and assigns SHARD-LOCAL offsets in first-occurrence order —
-        // so ownership and layout are functions of the input alone, not of
-        // scheduling. (A serial dedup here measured ~8M instructions on a
-        // 300-object -g C++ link — .debug_str duplicates the same mangled
-        // names in every object — and a skip-scan sharding that re-read all
-        // fragment metadata NSH times measured ~50k extra D1 misses.)
-        // Each shard writes only its own fragments' `MergeFrag` slots —
-        // disjoint by construction — via the raw-pointer view below.
-        struct FragTables(Vec<(*mut MergeFrag, usize)>);
-        // SAFETY: shards write disjoint slots (a fragment belongs to exactly
-        // one shard); the rayon barrier orders the writes before any read.
-        unsafe impl Sync for FragTables {}
-        impl FragTables {
-            // Accessor rather than direct field indexing: precise closure
-            // capture would otherwise borrow the inner Vec, sidestepping the
-            // wrapper's Sync.
-            fn slot(&self, si: usize) -> (*mut MergeFrag, usize) {
-                self.0[si]
-            }
-        }
-        let tables_ptr = FragTables(
-            frag_tables.iter_mut().map(|s| (s.as_mut_ptr(), s.len())).collect(),
-        );
-        let shard_sizes: Vec<Vec<u64>> = (0..NSH)
-            .into_par_iter()
-            .map(|sh| {
-                let mut table: HashTable<(u64, u32, &'static [u8], u64)> = HashTable::new();
-                let mut local = vec![0u64; noutsec];
-                for (si, &(scan, offsets)) in scanned.iter().enumerate() {
-                    let own = &scan[offsets[sh] as usize..offsets[sh + 1] as usize];
-                    if own.is_empty() {
-                        continue;
-                    }
-                    let osec = sec_out[si];
-                    let align = sec_align[si];
-                    let (file_idx, shndx) = merge_inputs[si];
-                    let data = files[file_idx as usize]
-                        .section_bytes(shndx as usize)
-                        .expect("validated in phase 1");
-                    for &FragScan { h, fi, in_off, len } in own {
-                        let frag = &data[in_off as usize..(in_off + len) as usize];
-                        let (out, owned) = match table.entry(
-                            h,
-                            |e| e.0 == h && e.1 == osec && e.2 == frag,
-                            |e| e.0,
-                        ) {
-                            hashbrown::hash_table::Entry::Occupied(o) => (o.get().3, false),
-                            hashbrown::hash_table::Entry::Vacant(vac) => {
-                                let o = align_up(local[osec as usize], align);
-                                local[osec as usize] = o + len as u64;
-                                vac.insert((h, osec, frag, o));
-                                (o, true)
-                            }
-                        };
-                        let (ptr, n) = tables_ptr.slot(si);
-                        debug_assert!((fi as usize) < n);
-                        // SAFETY: `fi < n`, and this shard is the only writer
-                        // of this slot (see FragTables).
-                        unsafe {
-                            ptr.add(fi as usize).write(MergeFrag {
-                                in_off,
-                                out_off: out as u32,
-                                len,
-                                owned,
-                            });
-                        }
-                    }
-                }
-                local
-            })
-            .collect();
-
-        fmark("merge_2b");
         // Phase 2c (serial): lay the shard regions end to end within each
         // output section, after any non-merge content. Each region base is
         // aligned to the outsec's final (max) alignment, which every
         // fragment's own alignment divides, so the shard-local `align_up`s
-        // remain exact at their final addresses.
+        // remain exact at their final addresses. Iterated in outsec index
+        // order exactly as before (each merge outsec has exactly one name
+        // group — get_sec interns by name).
+        let mut ni_of_osec: Vec<u32> = vec![u32::MAX; noutsec];
+        for (ni, &os) in osec_of.iter().enumerate() {
+            ni_of_osec[os as usize] = ni as u32;
+        }
         let mut shard_base = vec![[0u64; NSH]; noutsec];
         for osec_i in 0..noutsec {
+            let ni = ni_of_osec[osec_i];
+            if ni == u32::MAX {
+                continue;
+            }
             for (sh, sizes) in shard_sizes.iter().enumerate() {
-                if sizes[osec_i] > 0 {
+                if sizes[ni as usize] > 0 {
                     let osec = &mut outsecs[osec_i];
                     let base = align_up(osec.size, osec.align);
                     shard_base[osec_i][sh] = base;
-                    osec.size = base + sizes[osec_i];
+                    osec.size = base + sizes[ni as usize];
                 }
             }
         }
