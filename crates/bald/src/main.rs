@@ -208,40 +208,48 @@ fn link(args: &args::Args) -> Result<()> {
                 args.no_undefined,
             )
         },
-        || -> anyhow::Result<Option<bald_layout_bin::PreLayout>> {
+        || -> anyhow::Result<(Option<bald_layout_bin::PreLayout>, Option<bald_gc::GcPre>)> {
             if args.relocatable {
-                return Ok(None);
+                return Ok((None, None));
             }
+            // gc's edge structure is also resolution-independent — walking
+            // every relocation into compact per-section edge lists here
+            // shrinks the gc phase to a table build plus the drain.
+            let gc_pre = if args.gc_sections {
+                Some(bald_gc::precompute(&files)?)
+            } else {
+                None
+            };
             let strip_debug = args.strip_debug || args.strip_all;
             let Some(pre) = bald_layout_bin::classify_all(&files, &discarded, strip_debug)?
             else {
-                return Ok(None);
+                return Ok((None, gc_pre));
             };
             // gc-sections rewrites the discard masks after resolve, so only
             // the name-heavy pre-pass is safe to keep; packing and the rest
             // of binning run inside layout against the final masks. Non-gc
             // links carry the whole BinCore straight through.
             if args.gc_sections {
-                Ok(Some(bald_layout_bin::PreLayout::Pre(pre)))
+                Ok((Some(bald_layout_bin::PreLayout::Pre(pre)), gc_pre))
             } else {
-                Ok(Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
+                Ok((Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
                     &files,
                     &discarded,
                     &opts,
                     &empty_dels,
                     Some(pre),
-                )?)))
+                )?)), gc_pre))
             }
         },
     );
     let mut resolution = resolution_res?;
-    let pre_core = pre_core?;
+    let (pre_core, gc_pre) = pre_core?;
     if rdbg {
         eprintln!("main.resolve+bin_core: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
     }
     timer.phase("resolve");
     if args.gc_sections && !args.relocatable {
-        bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
+        bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry, gc_pre.as_ref())?;
     }
     timer.phase("gc");
 
