@@ -226,6 +226,9 @@ fn link(args: &args::Args) -> Result<()> {
                 // resolution-independent, so it also fits this arm's
                 // window; the staged gc keeps its own window for the mark.
                 let ps = bald_layout_bin::prescan_merge(&files, &pre)?;
+                if rdbg {
+                    eprintln!("main.arm2_total: {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
+                }
                 Ok((Some(bald_layout_bin::PreLayout::Pre(pre, Some(ps))), gc_pre))
             } else {
                 Ok((Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
