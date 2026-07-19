@@ -120,6 +120,46 @@ pub fn write(
     file.set_len(total_size)?;
     let mut map = unsafe { MmapMut::map_mut(&file) }
         .with_context(|| format!("cannot mmap output file {}", path.display()))?;
+    // Write faults on a shared file mapping get no fault-around: one trap
+    // per 4 KB page, ~12k of them on a 50 MB output, paid inside the parallel
+    // copy (and, worse, inside the single-threaded metadata tail) under
+    // mmap_lock. A dedicated prefetch thread walks the mapping with chunked
+    // MADV_POPULATE_WRITE, soaking up idle CPU to fault pages in before the
+    // writers reach them. Populating eagerly on the rayon pool instead was
+    // measured SLOWER overall (16-40 ms wall — the per-inode page-cache and
+    // delalloc locks serialize it), so it must only ever run concurrently
+    // with real work. The tail region is populated first: the symtab/strtab
+    // assembly is serial, so it hurts the most per fault.
+    let pop_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pop_handle = {
+        let base = map.as_mut_ptr() as usize;
+        let len = map.len();
+        let content_len = symtab_off as usize;
+        let stop = pop_stop.clone();
+        std::thread::spawn(move || {
+            const POP_CHUNK: usize = 2 << 20;
+            let run = |from: usize, to: usize| {
+                let mut off = from;
+                while off < to {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        return false;
+                    }
+                    let clen = POP_CHUNK.min(to - off);
+                    // Advisory: on failure (old kernel) writers fault as
+                    // before.
+                    unsafe {
+                        libc::madvise((base + off) as *mut _, clen, libc::MADV_POPULATE_WRITE)
+                    };
+                    off += clen;
+                }
+                true
+            };
+            let page_floor = content_len & !4095;
+            if run(page_floor, len) {
+                run(0, page_floor);
+            }
+        })
+    };
     let out: &mut [u8] = &mut map;
     mark("open+mmap");
 
@@ -136,8 +176,31 @@ pub fn write(
     // `Result` through rayon's per-item plumbing, and errors here mean
     // malformed input — the slot is only ever touched on that cold path.
     let copy_err = std::sync::Mutex::new(None);
+    // The dynamic-linking sections (.interp/.dynstr/.dynsym/.hash/.plt/
+    // .got.plt/.rela.*/.gnu.version*/.dynamic) are all synthetic — no copy
+    // job ever targets them — and the rebuilt .eh_frame/.eh_frame_hdr are
+    // excluded from jobs (EH_FRAME_SEC). Both writers only read their own
+    // output regions, so they can run CONCURRENTLY with the parallel copy:
+    // serialized after it they added ~4-5 ms of one-core tail on a large
+    // link. The raw-pointer view hands each arm of the join its own full
+    // slice; disjointness of the touched ranges is what makes this sound.
+    struct ContentView(*mut u8, usize);
+    unsafe impl Sync for ContentView {}
+    impl ContentView {
+        #[allow(clippy::mut_from_ref)]
+        unsafe fn slice(&self) -> &mut [u8] {
+            unsafe { std::slice::from_raw_parts_mut(self.0, self.1) }
+        }
+    }
+    let content_view = ContentView(content.as_mut_ptr(), content.len());
+    let dyn_eh_side = || -> Result<()> {
+        let out = unsafe { content_view.slice() };
+        write_dynamic(out, files, resolution, layout, interp_path)?;
+        write_eh_frame(out, files, layout)
+    };
     let content_side = || -> Result<()> {
-    let out = content;
+    let ct0 = std::time::Instant::now();
+    let out = unsafe { content_view.slice() };
     // Split the content buffer into one disjoint slice per job. Fresh mmap
     // pages are zero, so padding gaps need no explicit fill.
     let mut slices: Vec<&mut [u8]> = Vec::with_capacity(jobs.len());
@@ -172,6 +235,9 @@ pub fn write(
                 *copy_err.lock().unwrap() = Some(e);
             }
         });
+    if dbg {
+        eprintln!("write.content.copy: {:.3} ms", ct0.elapsed().as_secs_f64() * 1e3);
+    }
     // --- GOT contents (absolute addresses; no dynamic relocations in a
     // static executable).
     if let Some(got_sec) = layout.got_sec {
@@ -321,11 +387,9 @@ pub fn write(
         write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
     }
 
-    // --- Dynamic executable machinery.
-    write_dynamic(out, files, resolution, layout, interp_path)?;
-
-    // --- Rebuilt .eh_frame fragments and the .eh_frame_hdr search table.
-    write_eh_frame(out, files, layout)?;
+    if dbg {
+        eprintln!("write.content.got+merge+iplt: {:.3} ms", ct0.elapsed().as_secs_f64() * 1e3);
+    }
 
     // --- Merged .note.gnu.property contents.
     if let Some(gp) = layout.gnu_property_sec {
@@ -356,6 +420,7 @@ pub fn write(
 
     // Metadata half, into `tail` (offsets shifted down by `symtab_off`).
     let tail_side = || {
+        let tt0 = std::time::Instant::now();
         let tail_off = symtab_off as usize;
         // --- Symbol table and string table.
         if !strip {
@@ -479,10 +544,20 @@ pub fn write(
         let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
         tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
             .copy_from_slice(shdr_bytes);
+        if dbg {
+            eprintln!("write.tail_side: {:.3} ms", tt0.elapsed().as_secs_f64() * 1e3);
+        }
     };
 
-    let (content_res, ()) = rayon::join(content_side, tail_side);
+    let ((content_res, dyn_eh_res), ()) =
+        rayon::join(|| rayon::join(content_side, dyn_eh_side), tail_side);
+    // The prefetcher only touches addresses inside `map`, which must stay
+    // mapped while it runs — stop it and wait (it re-checks the flag every
+    // chunk, so this waits at most one madvise call).
+    pop_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = pop_handle.join();
     content_res?;
+    dyn_eh_res?;
     if let Some(e) = copy_err.into_inner().unwrap() {
         return Err(e);
     }

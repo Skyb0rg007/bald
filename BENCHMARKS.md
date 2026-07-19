@@ -707,6 +707,42 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (third round): write-phase overlap + fault prefetch
+
+The write phase at W6 scale (49MB output) broke down as: symtab+jobs 5–7,
+mmap 0.4, copy+reloc join 23–27, headers+digest 4–5 ms. Inside the join
+the content side was the critical path: parallel copy 17–20 ms, then
+`write_dynamic` + `write_eh_frame` serial for another 4–5 ms while the
+metadata tail (which finishes at ~13 ms) idled.
+
+Two changes landed:
+
+- **`write_dynamic` and `write_eh_frame` moved onto their own arm of the
+  copy join.** All the sections they write (.interp/.dynstr/.dynsym/
+  .hash/.plt/.got.plt/.rela.*/.gnu.version*/.dynamic, and the rebuilt
+  .eh_frame/.eh_frame_hdr) are synthetic or job-excluded, so nothing
+  aliases the copy jobs, the GOT loop, or each other; both only read
+  output bytes they themselves wrote. A raw-pointer view hands each arm
+  the full content slice; disjointness is what makes it sound.
+- **A background fault-prefetch thread walks the output mapping with
+  chunked `MADV_POPULATE_WRITE` while the writers run.** Write faults on
+  a shared file mapping get no fault-around — one trap per 4KB page, ~12k
+  on this output, the single-threaded symtab/strtab tail hurting most
+  (19–21 ms, ~85% fault overhead). Populating EAGERLY on the rayon pool
+  was measured *slower* (16–40 ms wall — per-inode page-cache/delalloc
+  locks serialize it, and it displaces real work); as a concurrent
+  prefetcher soaking idle CPU it cuts the tail to ~10–16 ms and, more
+  importantly, kills the variance (copy+reloc join: 19.1–20.3 ms tight,
+  vs 17.3–36.5 ms without it). It checks a stop flag every chunk and is
+  joined before the mapping drops.
+
+Verified: output byte-identical to the previous commit on the mold
+relink; full suite green; W1/W5/W6 outputs execute.
+
+Numbers: W6 copy+reloc join 23–27 → 19–20 ms; W6 min 84.8 → 81.7 ms
+(same-session mold: 87.2, wild: 56.9). W5 min 13.04 → 12.05 ms — it has
+a large .eh_frame, so the overlap pays there too. W1 unchanged (8.4 ms).
+
 ## Update — 2026-07-19 (second round): W6 optimizations — past mold
 
 Working down W6's named targets:

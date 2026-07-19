@@ -308,6 +308,7 @@ dependencies = [
  "bald-output-dyn",
  "bald-resolve",
  "bytemuck",
+ "libc",
  "memmap2",
  "rayon",
 ]
