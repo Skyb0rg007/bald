@@ -682,9 +682,9 @@ fn pack_file(
         special_secs: &[],
         has_eh_frame: false,
     });
-    let merge_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
+    let merge_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
     let mut merge_n = 0usize;
-    let special_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
+    let special_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
     let mut special_n = 0usize;
     for (shndx, &p) in pre.iter().enumerate() {
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -791,9 +791,9 @@ fn classify_file(
     // file, and the empty-Vec first-push malloc plus the eventual free was a
     // measurable per-file cost. The slices live as long as the link, like
     // every other arena table.
-    let merge_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
+    let merge_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
     let mut merge_n = 0usize;
-    let special_buf = bald_input::arena_slice(obj.sections.len(), 0u32);
+    let special_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
     let mut special_n = 0usize;
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         let in_name = match obj.section_name(shdr) {
@@ -1006,7 +1006,7 @@ pub fn bin_core(
                     sec_cache: &mut Vec<(usize, usize, u32)>| {
             for (fi, fb) in file_bins.iter().enumerate() {
                 let chunks = fb.chunks.as_slice();
-                let places = bald_input::arena_slice(chunks.len(), (0u32, 0u64));
+                let places = bald_input::arena_slice_zeroed::<(u32, u64)>(chunks.len());
                 for (ci, c) in chunks.iter().enumerate() {
                     let key = (c.name.as_ptr() as usize, c.name.len());
                     let idx = match sec_cache.iter().find(|e| (e.0, e.1) == key) {

@@ -687,7 +687,7 @@ fn assign_addresses(
         .map(|(file_idx, obj)| {
             // Arena-backed: these tables live for the rest of the link, so a
             // malloc/free pair per file is pure overhead.
-            let vals = bald_input::arena_slice(obj.symbols.len(), 0u64);
+            let vals = bald_input::arena_slice_zeroed::<u64>(obj.symbols.len());
             let mflags = bald_input::arena_slice(obj.symbols.len(), false);
             for (i, sym) in obj.symbols.iter().enumerate() {
                 mflags[i] = sym.sym_type() == STT_SECTION

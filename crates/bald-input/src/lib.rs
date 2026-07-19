@@ -1068,7 +1068,7 @@ impl ObjectFile {
         // Fused name-length + routing hash + keyed confirmation hash for
         // every global, all from ONE scan of the name bytes (`c_str_hash2`).
         let gsym_meta: &'static [(u32, u64, u64)] = if symbols.len() > first_global {
-            let m = arena_slice(symbols.len() - first_global, (0u32, 0u64, 0u64));
+            let m = arena_slice_zeroed::<(u32, u64, u64)>(symbols.len() - first_global);
             for (i, sym) in symbols[first_global..].iter().enumerate() {
                 let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
                 m[i] = (nm.len() as u32, h, c);
