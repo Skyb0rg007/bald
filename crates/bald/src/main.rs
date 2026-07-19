@@ -215,16 +215,23 @@ fn link(args: &args::Args) -> Result<()> {
             // gc's edge structure is also resolution-independent — walking
             // every relocation into compact per-section edge lists here
             // shrinks the gc phase to a table build plus the drain.
+            let at = std::time::Instant::now();
             let gc_pre = if args.gc_sections {
                 Some(bald_gc::precompute(&files)?)
             } else {
                 None
             };
+            if rdbg {
+                eprintln!("main.gc_precompute: {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
+            }
             let strip_debug = args.strip_debug || args.strip_all;
             let Some(pre) = bald_layout_bin::classify_all(&files, &discarded, strip_debug)?
             else {
                 return Ok((None, gc_pre));
             };
+            if rdbg {
+                eprintln!("main.arm2(pre+classify): {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
+            }
             // gc-sections rewrites the discard masks after resolve, so only
             // the name-heavy pre-pass is safe to keep; packing and the rest
             // of binning run inside layout against the final masks. Non-gc

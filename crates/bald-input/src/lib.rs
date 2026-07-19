@@ -508,6 +508,32 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
     let mut i = 0;
     unsafe {
         let p = rest.as_ptr();
+        // Fast path: two words at a time. NH consumes words in PAIRS
+        // (acc += (w0 ⊞ k[wi]) × (w1 ⊞ k[wi+1])), so taking a NUL-free pair
+        // per iteration does one widening multiply directly and never
+        // touches the `pending` half-pair state — the profile showed the
+        // per-word Option churn costing as much as the hashing itself. The
+        // word-at-a-time loop below finishes whatever this loop leaves:
+        // its entry state (pending = None, even wi) matches `nh_chunk`
+        // exactly because pairs only ever complete here.
+        // SAFETY: `i + 16 <= rest.len()` bounds both reads.
+        while i + 16 <= rest.len() {
+            let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+            let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
+            let z0 = w0.wrapping_sub(LO) & !w0 & HI;
+            let z1 = w1.wrapping_sub(LO) & !w1 & HI;
+            if z0 | z1 != 0 {
+                break;
+            }
+            h = ((h ^ w0).wrapping_mul(NAME_HASH_K) ^ w1).wrapping_mul(NAME_HASH_K);
+            if wi < NH_CHUNK_WORDS {
+                let a = w0.wrapping_add(keys[wi]);
+                let b = w1.wrapping_add(keys[wi + 1]);
+                acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+                wi += 2;
+            }
+            i += 16;
+        }
         // SAFETY: `i + 8 <= rest.len()` bounds every read.
         while i + 8 <= rest.len() {
             let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
@@ -786,6 +812,11 @@ pub struct ObjectFile {
     /// pass. Hashing here also touches the strtab while its pages are first
     /// faulted for parsing. See `sym_name_hashed_at`.
     gsym_meta: &'static [(u32, u64, u64)],
+    /// Section name per section index, scanned ONCE at parse. Function-
+    /// sections links carry hundreds of thousands of long `.text._Z...`
+    /// names, and classification, gc precompute, and binning each re-ran
+    /// the NUL scan over them; `section_name` now serves an index load.
+    sec_names: &'static [&'static [u8]],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
@@ -1047,6 +1078,14 @@ impl ObjectFile {
             &[]
         };
 
+        let sec_names: &'static [&'static [u8]] = {
+            let m = arena_slice(sections.len(), b"" as &'static [u8]);
+            for (i, shdr) in sections.iter().enumerate() {
+                m[i] = c_str_static(shstrtab, shdr.sh_name);
+            }
+            m
+        };
+
         Ok(Some(arena_box(ObjectFile {
             name,
             data,
@@ -1061,12 +1100,23 @@ impl ObjectFile {
             group_sections,
             comdat_groups,
             gsym_meta,
+            sec_names,
             decompressed,
         })))
     }
 
+    /// Section name, served from the parse-time per-section cache when
+    /// `shdr` is one of this file's headers (recovered by pointer offset —
+    /// every hot caller passes `&self.sections[i]`). A synthetic Shdr from
+    /// anywhere else falls back to the strtab scan, so the contract is
+    /// unchanged.
     #[inline]
     pub fn section_name(&self, shdr: &Shdr) -> &'static [u8] {
+        let off = (shdr as *const Shdr as usize).wrapping_sub(self.sections.as_ptr() as usize);
+        let idx = off / std::mem::size_of::<Shdr>();
+        if off % std::mem::size_of::<Shdr>() == 0 && idx < self.sec_names.len() {
+            return self.sec_names[idx];
+        }
         c_str_static(self.shstrtab, shdr.sh_name)
     }
 
