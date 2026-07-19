@@ -191,23 +191,8 @@ fn link(args: &args::Args) -> Result<()> {
     // using it bin inside layout as before (relax/thunk re-layouts already
     // pass None).
     let empty_dels = bald_layout_types::Deletions::default();
-    let (resolution_res, pre_core) = rayon::join(
-        || {
-            resolve::resolve(
-                &files,
-                &dsos,
-                &discarded,
-                // A relocatable link resolves like a shared library: undefined
-                // symbols are legitimate and stay undefined in the output.
-                args.shared || args.relocatable,
-                phase1,
-                args.allow_multiple_def,
-                &args.defsyms,
-                &args.defsym_aliases,
-                &args.undefined,
-                args.no_undefined,
-            )
-        },
+    let (mid, pre_core) = rayon::join(
+        || resolve::resolve_mid(&files, &discarded, phase1, args.allow_multiple_def),
         || -> anyhow::Result<(Option<bald_layout_bin::PreLayout>, Option<bald_gc::GcPre>)> {
             if args.relocatable {
                 return Ok((None, None));
@@ -237,7 +222,11 @@ fn link(args: &args::Args) -> Result<()> {
             // of binning run inside layout against the final masks. Non-gc
             // links carry the whole BinCore straight through.
             if args.gc_sections {
-                Ok((Some(bald_layout_bin::PreLayout::Pre(pre, None)), gc_pre))
+                // The merge-fragment scan+dedup is gc-invariant AND
+                // resolution-independent, so it also fits this arm's
+                // window; the staged gc keeps its own window for the mark.
+                let ps = bald_layout_bin::prescan_merge(&files, &pre)?;
+                Ok((Some(bald_layout_bin::PreLayout::Pre(pre, Some(ps))), gc_pre))
             } else {
                 Ok((Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
                     &files,
@@ -250,41 +239,62 @@ fn link(args: &args::Args) -> Result<()> {
             }
         },
     );
-    let mut resolution = resolution_res?;
     let (pre_core, gc_pre) = pre_core?;
     if rdbg {
-        eprintln!("main.resolve+bin_core: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+        eprintln!("main.mid+bin_core: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
     }
-    timer.phase("resolve");
-    let mut pre_core = pre_core;
-    if args.gc_sections && !args.relocatable {
-        // The merge-fragment prescan is gc-invariant (the sweep never
-        // discards SHF_MERGE sections), so it fills the gc mark's idle
-        // capacity instead of running inside layout afterwards.
-        let prescan_slot = match &pre_core {
-            Some(layout_bin_pre @ bald_layout_bin::PreLayout::Pre(..)) => {
-                let _ = layout_bin_pre;
-                true
-            }
-            _ => false,
-        };
-        let (gc_res, prescan) = rayon::join(
-            || bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry, gc_pre.as_ref()),
-            || -> anyhow::Result<Option<bald_layout_bin::Prescanned>> {
-                if !prescan_slot {
-                    return Ok(None);
-                }
-                let Some(bald_layout_bin::PreLayout::Pre(p, _)) = &pre_core else {
-                    return Ok(None);
-                };
-                Ok(Some(bald_layout_bin::prescan_merge(&files, p)?))
-            },
+    let pre_core = pre_core;
+    // The staged gc overlaps the mark with resolve's own merge/classify
+    // tail: the target table is built from the phase-2 view (object-file
+    // section definitions are final there), the drain — whose frontier
+    // parallelizes poorly — fills the tail's spare capacity, and only the
+    // sweep waits for the full resolution. A --defsym can override a
+    // section definition after phase 2, so links carrying one take the
+    // monolithic post-resolve path instead.
+    let fused_gc = args.gc_sections
+        && !args.relocatable
+        && args.defsyms.is_empty()
+        && args.defsym_aliases.is_empty()
+        && gc_pre.is_some();
+    let resolve_finish = |mid: resolve::ResolveMid| {
+        resolve::resolve_finish(
+            mid,
+            &files,
+            &dsos,
+            // A relocatable link resolves like a shared library: undefined
+            // symbols are legitimate and stay undefined in the output.
+            args.shared || args.relocatable,
+            &args.defsyms,
+            &args.defsym_aliases,
+            &args.undefined,
+            args.no_undefined,
+        )
+    };
+    let mut resolution;
+    if fused_gc {
+        let gp = gc_pre.as_ref().expect("gated on gc_pre");
+        let mut early = bald_gc::gc_early(&files, &mid, gp, &args.entry);
+        let (resolution_res, ()) = rayon::join(
+            || resolve_finish(mid),
+            || bald_gc::gc_drain(&mut early, &files),
         );
-        gc_res?;
-        if let (Some(bald_layout_bin::PreLayout::Pre(_, slot)), Ok(Some(ps))) =
-            (&mut pre_core, prescan)
-        {
-            *slot = Some(ps);
+        resolution = resolution_res?;
+        if rdbg {
+            eprintln!("main.finish+drain: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+        }
+        timer.phase("resolve");
+        bald_gc::gc_finish(early, &files, &resolution, &mut discarded, &args.entry);
+    } else {
+        resolution = resolve_finish(mid)?;
+        timer.phase("resolve");
+        if args.gc_sections && !args.relocatable {
+            bald_gc::gc_sections(
+                &files,
+                &resolution,
+                &mut discarded,
+                &args.entry,
+                gc_pre.as_ref(),
+            )?;
         }
     }
     timer.phase("gc");

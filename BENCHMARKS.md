@@ -707,6 +707,42 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (round 24): the gc mark moves inside resolve
+
+The committed structural step landed: gc-sections' mark no longer has
+its own phase. `resolve()` split at the phase2/merge boundary
+(`resolve_mid` / `resolve_finish`), because every OBJECT-file section
+definition is final at phase-2 end — the finish tail only refines
+undefined names into DSO imports, linker-defined values, or --defsym
+forms, none of which is a section definition. The staged gc exploits
+that: `gc_early` builds the packed target table from the phase-2 shard
+view (~1 ms, parallel), `gc_drain` runs the mark fixpoint CONCURRENTLY
+with resolve's merge+classify tail (the BFS frontier parallelizes
+poorly, so it fills the tail's spare capacity), and `gc_finish` applies
+only what needs full resolution — `__start_/__stop_` roots and an
+entry-via-alias re-check, both applied late and re-drained, which is
+sound because marking is monotone (late roots converge to the same
+fixpoint) — then sweeps. Links carrying --defsym take the old
+monolithic path: a defsym can override a section definition after
+phase 2, which would invalidate the early table. The merge-fragment
+scan+dedup moved again too, onto resolve's OTHER overlap arm
+(classify's), leaving the mark alone in its window.
+
+Measured (phase stats, W8): the exposed gc phase drops **5.7–7.9 →
+0.6–1.2 ms** (just the sweep); the drain (3.5–4.4 ms) hides inside the
+resolve window whose wall grows by only part of that. Same-window
+interleaved wall vs the pre-fusion build over three batches: +4.5 ms,
+≈0, −2 ms on medians — **neutral-to-slightly-positive under this
+container's ±10% noise**, recorded honestly. The structural claim is
+what the phase stats show: no separate gc phase remains, and the
+residual W8-vs-W6 overhead is now ~1 ms of sweep plus whatever the
+drain fails to hide. On wider machines (more idle capacity in
+resolve's tail) the overlap should pay more than it can here.
+
+All outputs byte-identical (W5/W6/W8, two consecutive W8 runs);
+219/219 tests; 90 more differential seeds match (1,800 total) —
+including gc+defsym seeds exercising the monolithic fallback.
+
 ## Update — 2026-07-19 (round 23): instruction diet + merge dedup off the critical path
 
 Callgrind became the measurement of record this round (the container's
