@@ -202,6 +202,24 @@ pub fn arena_box<T>(val: T) -> &'static mut T {
     })
 }
 
+/// Bump-allocate a leaked ZEROED slice without writing it: arena blocks are
+/// fresh anonymous mappings and the bump pointer never moves backwards, so
+/// every byte handed out is virgin kernel-zeroed memory. This skips the
+/// userspace fill pass only — the kernel still zeroes each page at first
+/// touch — so it saves one of two passes over the allocation, not both.
+pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(len: usize) -> &'static mut [T] {
+    const {
+        assert!(align_of::<T>() <= 8, "arena_slice_zeroed: alignment above 8 unsupported");
+    }
+    ALIGN_ARENA.with(|a| {
+        let bytes = a.alloc(len * size_of::<T>());
+        // SAFETY: fresh, aligned, never-reused arena memory; anonymous-map
+        // virgin pages are zero, and T: Zeroable makes all-zero bytes a
+        // valid T.
+        unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<T>(), len) }
+    })
+}
+
 /// Bump-allocate a leaked slice of `len` copies of `fill` from the arena.
 /// The malloc-free replacement for the per-file `vec![fill; n]` tables that
 /// live for the rest of the link anyway: a glibc malloc + eventual free pair
