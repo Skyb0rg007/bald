@@ -59,7 +59,7 @@ pub fn write(
     // collection, and (on one worker) the output-file open/rename-aside plus
     // the serial copy-job build — neither of which reads a symbol. Only
     // set_len/mmap need the symbol sizes, so they wait below.
-    let ((local_chunks, global_syms), (file_res, mut early, mut buckets, total_jobs)) = rayon::join(
+    let ((local_chunks, global_syms), (file_res, jobs, job_gaps, upfront)) = rayon::join(
         || {
             let t = std::time::Instant::now();
             let r = if strip {
@@ -78,62 +78,70 @@ pub fn write(
             if dbg {
                 eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
-            // Reused inode: restore the fresh-mapping zero contract for the
-            // content region NOW, through an early mapping, so the zeroing
-            // (which doubles as page-table population) overlaps the parallel
-            // symbol collection instead of serializing after mmap. Every
-            // copy-job byte is overwritten later anyway, so one sequential
-            // sweep beats 44k scattered inter-job memsets (average gap ~47
-            // bytes). Capped at the old file length: anything the coming
-            // set_len grows past that is kernel-fresh (already zero). The
-            // metadata tail needs nothing: its writers cover every byte of
-            // their regions (explicit null entry, NUL terminators, pads).
-            let mut early: Option<MmapMut> = None;
-            if let Ok((f, true)) = &file_res {
-                let early_len = f
-                    .metadata()
-                    .map(|m| m.len().min(layout.file_data_end) as usize)
-                    .unwrap_or(0);
-                if early_len > 0
-                    && let Ok(mut em) =
-                        unsafe { memmap2::MmapOptions::new().len(early_len).map_mut(f) }
-                {
-                    const ZCHUNK: usize = 2 << 20;
-                    let base = em.as_mut_ptr() as usize;
-                    (0..early_len.div_ceil(ZCHUNK)).into_par_iter().for_each(|i| {
-                        let a = i * ZCHUNK;
-                        let b = (a + ZCHUNK).min(early_len);
-                        // SAFETY: within the mapping; file length >= early_len.
-                        unsafe { std::ptr::write_bytes((base + a) as *mut u8, 0, b - a) };
-                    });
-                    early = Some(em);
+            let (mut buckets, total_jobs) = build_jobs(files, layout);
+            // Flatten the buckets into one ascending job list (moved onto
+            // this arm so the gap partition below can see it).
+            let mut bucket_order: Vec<u32> = (0..buckets.len() as u32)
+                .filter(|&i| !buckets[i as usize].is_empty())
+                .collect();
+            bucket_order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
+            let mut jobs: Vec<Job> = Vec::with_capacity(total_jobs);
+            let mut job_gaps: Vec<(u32, u32)> = Vec::new();
+            let reused_hint = matches!(&file_res, Ok((_, true)));
+            if reused_hint {
+                job_gaps.reserve(total_jobs);
+            }
+            for &i in &bucket_order {
+                let b = &mut buckets[i as usize];
+                if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
+                    b.sort_unstable_by_key(|j| j.out_off);
+                }
+                if reused_hint {
+                    // Reused inode: every byte of the previous output must be
+                    // either overwritten or re-zeroed. Padding INSIDE a
+                    // job-bearing output section is assigned to its copy jobs
+                    // (each zeroes its leading gap; the section's last job
+                    // takes the tail up to the section end) — zeroed inline,
+                    // cache-hot, instead of a whole-content sweep that
+                    // rewrote 30MB to refresh 2. Everything outside
+                    // job-bearing sections (synthetic sections, merge-only
+                    // sections, inter-section padding) is zeroed up front —
+                    // it must be zero BEFORE the concurrent dynamic/eh
+                    // writers run.
+                    let osec = &layout.outsecs[i as usize];
+                    let mut prev_end = osec.offset;
+                    for j in b.iter() {
+                        job_gaps.push(((j.out_off - prev_end) as u32, 0));
+                        prev_end = j.out_off + j.size;
+                    }
+                    if let Some(last) = job_gaps.last_mut() {
+                        last.1 = (osec.offset + osec.size - prev_end) as u32;
+                    }
+                }
+                jobs.append(b);
+            }
+            // Up-front zero list: the content region minus job-bearing
+            // output-section spans, coalesced (a few dozen ranges).
+            let mut upfront: Vec<(u64, u64)> = Vec::new();
+            if reused_hint {
+                let mut cursor = 0u64;
+                for &i in &bucket_order {
+                    let osec = &layout.outsecs[i as usize];
+                    if osec.offset > cursor {
+                        upfront.push((cursor, osec.offset));
+                    }
+                    cursor = cursor.max(osec.offset + osec.size);
+                }
+                if layout.file_data_end > cursor {
+                    upfront.push((cursor, layout.file_data_end));
                 }
             }
             if dbg {
-                eprintln!("write.open+zero: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
-            }
-            let (buckets, total_jobs) = build_jobs(files, layout);
-            if dbg {
                 eprintln!("write.open+jobs: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
-            (file_res, early, buckets, total_jobs)
+            (file_res, jobs, job_gaps, upfront)
         },
     );
-    let (jobs_count, bucket_order) = {
-        let mut bucket_order: Vec<u32> = (0..buckets.len() as u32)
-            .filter(|&i| !buckets[i as usize].is_empty())
-            .collect();
-        bucket_order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
-        (total_jobs, bucket_order)
-    };
-    let mut jobs: Vec<Job> = Vec::with_capacity(jobs_count);
-    for &i in &bucket_order {
-        let b = &mut buckets[i as usize];
-        if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
-            b.sort_unstable_by_key(|j| j.out_off);
-        }
-        jobs.append(b);
-    }
     let (file, reused) = file_res?;
     mark("symtab+open+jobs");
     // Sizes are known from the collected symbols; the tables themselves are
@@ -192,7 +200,6 @@ pub fn write(
         let base = map.as_mut_ptr() as usize;
         let len = map.len();
         let content_len = symtab_off as usize;
-        let have_early = early.as_ref().is_some_and(|em| em.len() == content_len);
         let stop = pop_stop.clone();
         std::thread::spawn(move || {
             const POP_CHUNK: usize = 2 << 20;
@@ -213,10 +220,7 @@ pub fn write(
                 true
             };
             let page_floor = content_len & !4095;
-            // With an early content mapping the content writers go through
-            // already-populated page tables — populating this mapping's
-            // content range would be pure madvise traffic.
-            if run(page_floor, len) && !have_early {
+            if run(page_floor, len) {
                 run(0, page_floor);
             }
         })
@@ -228,19 +232,27 @@ pub fn write(
     // metadata tail's NUL terminators and null entries — by zeroing the
     // complement of the job spans, in parallel (jobs are ascending and
     // disjoint; the content_side loop re-validates that before writing).
-    // Zeroing not already done through the early mapping (reused inode with
-    // no early map, or a grown content region whose old-length cap fell
-    // short of a REUSED file's stale bytes — kernel-fresh growth is already
-    // zero, so only [early_len, old_len) could carry stale data, and that
-    // is empty by construction: early_len = min(old_len, content)).
-    if reused && early.is_none() {
-        const ZCHUNK: usize = 2 << 20;
-        let content_end = symtab_off as usize;
+    // Reused inode: zero everything OUTSIDE job-bearing output sections
+    // now — synthetic sections (whose concurrent writers rely on zeroed
+    // slack), merge-only sections, inter-section padding, ehdr/phdr slack.
+    // A few dozen coalesced ranges; the padding INSIDE job-bearing sections
+    // is zeroed inline by each copy job below (cache-hot, ~2MB total),
+    // which replaces the earlier whole-content sweep that rewrote 30MB to
+    // refresh 2. The metadata tail's writers cover every one of its bytes.
+    if reused {
+        const ZCHUNK: u64 = 2 << 20;
+        let mut pieces: Vec<(u64, u64)> = Vec::new();
+        for &(a, b) in &upfront {
+            let mut a = a;
+            while a < b {
+                let e = (a + ZCHUNK).min(b);
+                pieces.push((a, e));
+                a = e;
+            }
+        }
         let base = map.as_mut_ptr() as usize;
-        (0..content_end.div_ceil(ZCHUNK)).into_par_iter().for_each(|i| {
-            let a = i * ZCHUNK;
-            let b = (a + ZCHUNK).min(content_end);
-            unsafe { std::ptr::write_bytes((base + a) as *mut u8, 0, b - a) };
+        pieces.par_iter().for_each(|&(a, b)| unsafe {
+            std::ptr::write_bytes((base + a as usize) as *mut u8, 0, (b - a) as usize);
         });
     }
     let out: &mut [u8] = &mut map;
@@ -275,15 +287,7 @@ pub fn write(
             unsafe { std::slice::from_raw_parts_mut(self.0, self.1) }
         }
     }
-    // When the early mapping covers the whole content region (steady-state
-    // relink), route the content writers through IT: its page tables are
-    // already populated by the zeroing sweep, so the copy runs fault-free.
-    // (Both mappings share the page cache, so either view sees the zeroes;
-    // this only picks the warm one.)
-    let content_view = match &mut early {
-        Some(em) if em.len() == content.len() => ContentView(em.as_mut_ptr(), em.len()),
-        _ => ContentView(content.as_mut_ptr(), content.len()),
-    };
+    let content_view = ContentView(content.as_mut_ptr(), content.len());
     let dyn_eh_side = || -> Result<()> {
         let out = unsafe { content_view.slice() };
         write_dynamic(out, files, resolution, layout, interp_path)?;
@@ -306,8 +310,34 @@ pub fn write(
         consumed = job.out_off + job.size;
     }
     let out_base = out.as_mut_ptr() as usize;
+    let job_gaps = &job_gaps;
     jobs.par_iter()
-        .for_each(|job| {
+        .enumerate()
+        .for_each(|(ji, job)| {
+            // Reused inode: this job also re-zeroes its section-internal
+            // padding — the gap before it, and (for a section's last job)
+            // the tail up to the section end, which merge fragments may
+            // later overwrite (ordered: they run after this loop in this
+            // same closure). Gaps are disjoint from every job span and
+            // from every other job's gaps by construction.
+            if let Some(&(lead, trail)) = job_gaps.get(ji) {
+                unsafe {
+                    if lead > 0 {
+                        std::ptr::write_bytes(
+                            (out_base + job.out_off as usize - lead as usize) as *mut u8,
+                            0,
+                            lead as usize,
+                        );
+                    }
+                    if trail > 0 {
+                        std::ptr::write_bytes(
+                            (out_base + (job.out_off + job.size) as usize) as *mut u8,
+                            0,
+                            trail as usize,
+                        );
+                    }
+                }
+            }
             // SAFETY: ranges validated disjoint and in-bounds above.
             let dst = unsafe {
                 std::slice::from_raw_parts_mut(
