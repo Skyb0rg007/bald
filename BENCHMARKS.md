@@ -707,6 +707,49 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-19 (rounds 15–16): bald beats wild on every workload
+
+Round 15 removed the last big self-inflicted cost in the write phase.
+The reuse path's whole-content zero sweep rewrote 30MB to refresh the
+~2MB that copy jobs don't cover; the complement is now partitioned
+exactly:
+
+- regions OUTSIDE job-bearing output sections (synthetic sections,
+  merge-only sections, inter-section padding, header slack) are zeroed
+  up front as a few dozen coalesced ranges — they must be zero before
+  the concurrent dynamic/eh writers run;
+- padding INSIDE a job-bearing section belongs to its copy jobs: each
+  job zeroes its leading gap and a section's last job takes the tail,
+  inline in the copy loop, cache-hot. (Merge fragments overwrite parts
+  of those tails afterwards — ordered, same closure.)
+
+The write phase: 21–27 → 17.8–22.8 ms, and the arm that held the sweep
+fell from ~8–9.6 to ~4–5 ms. Round 16 moved COMDAT group decoding
+(signature hash + content slices) to parse, next to `gsym_meta`;
+dedup's phase A became a counting sort (4–5 → 3.3–3.9 ms).
+
+Correctness at each step: byte-identical on fresh links, same-size
+relinks, and cross-size relinks in both directions; musl reuse-relink
+executes; 218/218 tests.
+
+**Standings — same-window interleaved min/median, ratio = bald/wild:**
+
+| Workload            | bald        | wild        | min ratio |
+|---------------------|-------------|-------------|-----------|
+| W1 (2000 C objects) | 9.7 / 10.6  | 25.6 / 27.6 | **0.38**  |
+| musl libc.a static  | 4.7 / 5.1   | 7.9 / 9.0   | **0.59**  |
+| W5 (C++ -g, unwind) | 11.2 / 12.2 | 16.4 / 18.1 | **0.69**  |
+| W6 (mold self-link) | 59.8 / 67.8 | 63.8 / 68.7 | **0.94**  |
+
+bald now wins every workload, W6 included (first clear win there:
+0.91–0.94 min ratio across recent windows, ahead at p25 and median
+too). W6 was 1.88x SLOWER than wild when the workload was first built;
+the day's cumulative work turned that into a win. The remaining W6
+profile is flat — faults 6.5%, memmove 6.3%, parse 5.5%, memcmp 5.4%
+(hash-confirmed name equality; kept, because trusting non-crypto
+hashes for symbol identity would be a correctness gamble) — no single
+item above 7%.
+
 ## Update — 2026-07-19 (rounds 13–14): phase fusion — layout front half inside resolve
 
 Two structural overlaps landed, both verified byte-identical on
