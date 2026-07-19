@@ -117,12 +117,12 @@ pub fn compute(
     resolution: &mut Resolution,
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
-    pre: Option<bald_layout_bin::PreClass>,
+    pre: Option<bald_layout_bin::BinCore>,
 ) -> Result<Layout> {
     // Fast path: lay out once, with no relaxation or range-extension thunks.
     // The vast majority of links (and every x86-64 link) end here. Only this
-    // first pass may consume a pre-computed classification — relax/thunk
-    // re-layouts change the inputs classification depends on.
+    // first pass may consume a pre-computed BinCore (built concurrently with
+    // resolution in main) — relax/thunk re-layouts change its inputs.
     let empty = Deletions::default();
     let layout = build(files, dsos, resolution, discarded, opts, None, &empty, pre)?;
     if opts.arch == Arch::Riscv64 {
@@ -212,7 +212,7 @@ fn build(
     opts: &Options,
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
-    pre: Option<bald_layout_bin::PreClass>,
+    pre: Option<bald_layout_bin::BinCore>,
 ) -> Result<Layout> {
     let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
     let mut t0 = std::time::Instant::now();
@@ -232,7 +232,10 @@ fn build(
     // Island re-layouts (aarch64 thunk retries) mutate the bin between
     // binning and shape, so they take the sequential path.
     let (mut bin, shape_pre) = if islands.is_none() {
-        let core = bald_layout_bin::bin_core(files, discarded, opts, deletions, pre)?;
+        let core = match pre {
+            Some(c) => c,
+            None => bald_layout_bin::bin_core(files, discarded, opts, deletions, None)?,
+        };
         let flags: Vec<u64> = core.outsecs.iter().map(|s| s.flags).collect();
         let views: Vec<(usize, usize)> = core
             .placements
@@ -245,8 +248,9 @@ fn build(
         );
         (bin_res?, Some(scan_res?))
     } else {
+        debug_assert!(pre.is_none());
         let bin =
-            bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions, pre)?;
+            bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions, None)?;
         (bin, None)
     };
     mark("bin");

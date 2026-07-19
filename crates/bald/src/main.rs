@@ -126,51 +126,8 @@ fn link(args: &args::Args) -> Result<()> {
     if rdbg {
         eprintln!("main.dedup+phase1: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
     }
-    // Section classification (pass A of layout binning) reads only the
-    // parsed sections, the comdat masks, and --strip-debug — nothing
-    // resolution produces — so it runs on the same join and fills resolve's
-    // serial stretches. gc-sections rewrites the discard masks afterwards,
-    // which would invalidate the result, so links using it classify inside
-    // layout as before (relax/thunk re-layouts already pass None).
-    let strip_debug = args.strip_debug || args.strip_all;
-    let (resolution_res, pre) = rayon::join(
-        || {
-            resolve::resolve(
-                &files,
-                &dsos,
-                &discarded,
-                // A relocatable link resolves like a shared library: undefined
-                // symbols are legitimate and stay undefined in the output.
-                args.shared || args.relocatable,
-                phase1,
-                args.allow_multiple_def,
-                &args.defsyms,
-                &args.defsym_aliases,
-                &args.undefined,
-                args.no_undefined,
-            )
-        },
-        || {
-            if args.gc_sections || args.relocatable {
-                Ok(None)
-            } else {
-                bald_layout_bin::classify_all(&files, &discarded, strip_debug)
-            }
-        },
-    );
-    let mut resolution = resolution_res?;
-    let pre = pre?;
-    if rdbg {
-        eprintln!("main.resolve+classify: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
-    }
-    timer.phase("resolve");
-    if args.gc_sections && !args.relocatable {
-        bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
-    }
-    timer.phase("gc");
-
-    // Phase 3: relocation scan, output image layout, symbol value
-    // computation.
+    // Phase 3 inputs that need nothing from resolution, computed BEFORE it:
+    // target architecture (from the parsed headers) and the layout options.
     // Target architecture: inferred from the first object, and required to
     // match across all inputs (no cross-arch links).
     let arch = files
@@ -226,6 +183,60 @@ fn link(args: &args::Args) -> Result<()> {
         image_base: args.image_base,
     };
 
+    // The whole of binning's parallel front half (classify, fold, scatter,
+    // merge prescan) reads only parsed sections, the comdat masks, and the
+    // options — nothing resolution produces — so it runs on the same join
+    // as resolve() and fills its serial stretches. gc-sections rewrites the
+    // discard masks afterwards, which would invalidate the result, so links
+    // using it bin inside layout as before (relax/thunk re-layouts already
+    // pass None).
+    let empty_dels = bald_layout_types::Deletions::default();
+    let (resolution_res, pre_core) = rayon::join(
+        || {
+            resolve::resolve(
+                &files,
+                &dsos,
+                &discarded,
+                // A relocatable link resolves like a shared library: undefined
+                // symbols are legitimate and stay undefined in the output.
+                args.shared || args.relocatable,
+                phase1,
+                args.allow_multiple_def,
+                &args.defsyms,
+                &args.defsym_aliases,
+                &args.undefined,
+                args.no_undefined,
+            )
+        },
+        || -> anyhow::Result<Option<bald_layout_bin::BinCore>> {
+            if args.gc_sections || args.relocatable {
+                return Ok(None);
+            }
+            let strip_debug = args.strip_debug || args.strip_all;
+            let Some(pre) = bald_layout_bin::classify_all(&files, &discarded, strip_debug)?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(bald_layout_bin::bin_core(
+                &files,
+                &discarded,
+                &opts,
+                &empty_dels,
+                Some(pre),
+            )?))
+        },
+    );
+    let mut resolution = resolution_res?;
+    let pre_core = pre_core?;
+    if rdbg {
+        eprintln!("main.resolve+bin_core: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+    }
+    timer.phase("resolve");
+    if args.gc_sections && !args.relocatable {
+        bald_gc::gc_sections(&files, &resolution, &mut discarded, &args.entry)?;
+    }
+    timer.phase("gc");
+
     // -r/--relocatable: merge into one ET_REL object — bin sections
     // verbatim, keep the relocations, and stop before any address is
     // assigned.
@@ -245,7 +256,7 @@ fn link(args: &args::Args) -> Result<()> {
         timer.phase("write");
         return Ok(());
     }
-    let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts, pre)?;
+    let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts, pre_core)?;
     timer.phase("layout");
 
     if args.map_file.is_some() || args.print_map {
