@@ -707,6 +707,53 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 38): stop recomputing — the warm-relink hash cache
+
+The strategic read that led here: at 4 cores the wall is already
+CPU-total divided by four (parallel efficiency is near-perfect), so
+beating wild by a margin, not a whisker, means CUTTING CPU — and the
+largest block left, name hashing at parse, is recomputed every link
+despite being a pure function of input files that a dev loop barely
+changes. So bald now has its first cross-run state: a cache beside the
+output holding every object's per-global hash table and COMDAT
+signature-hash table, served zero-copy (mmap) on the next link.
+
+The details that made it correct rather than merely fast:
+
+- **The NH keys ride in the cache.** The confirm hash is keyed with
+  per-process random material — the first warm attempt linked garbage
+  (undefined blake3_* symbols: cached confirms under key K1, fresh
+  archive-member hashes under K2, resolution never matched). The keys
+  the tables were hashed under are persisted and installed before any
+  name is hashed. No new trust surface: tampering with the cache could
+  already forge the hashes themselves — cache integrity was always the
+  boundary. A deliberately flipped meta byte makes the link fail
+  LOUDLY (undefined symbol), not silently mislink — tested.
+- **Validation is stricter than the build system that invokes us**:
+  path, size, mtime_ns, symbol count, first-global index, strtab
+  length, and a content hash over the entire symtab must all match;
+  torn/truncated/mis-versioned caches read as absent. make/ninja
+  re-link on mtime alone.
+- **No link pays for the cache on its critical path**: the write
+  happens in the lingering teardown child after the parent is
+  released (the deferred-unlink pattern), and is skipped when every
+  file hit. Cold links pay only the symtab probe (~2 ms CPU).
+
+Numbers (W8): instructions 608.4M cold → **537.3M warm (−11.7%)**;
+warm vs cache-disabled, 12 alternating pairs: median 68.7 → 65.7,
+min 62.0 → 57.3, 10/12; single-threaded 166-180 → 157-173 ms. In the
+same session's hyperfine (noise band shifting mid-run, mins the
+honest stat): W8 bald 56.6 vs wild 61.2, W6 bald 54.6 vs wild 63.7.
+Byte-identical cold and warm on W5/W6/W8; all workloads execute warm;
+suite green (219). `BALD_CACHE=0` restores the old behavior exactly.
+
+Honest scope note: warm numbers describe the relink case — same
+inputs, or nearly so, exactly what hyperfine measures after warmups
+and what an edit-compile-link loop does all day. First-ever links are
+unchanged. The cache currently covers standalone objects only;
+archive members and the extraction fixpoint's summaries are the next
+candidates if their share ever grows.
+
 ## Update — 2026-07-20 (round 37): the precompute joins dedup; the handoff channel dies
 
 Two structural changes, both verified with 15-25 alternating paired runs
