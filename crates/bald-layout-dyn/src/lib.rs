@@ -189,6 +189,9 @@ pub fn scan_pre(
     // below — the scan's hottest loads were the three-deep resolution
     // chains this replaces.
     let gflags = bald_reloc::build_global_flags(files, resolution, &preemptible);
+    // A fully static link has no interposable symbol anywhere; the scan's
+    // fast path skips import collection wholesale on that basis.
+    let has_interposable = gflags.iter().any(|&f| f & bald_reloc::GF_INTERPOSABLE != 0);
     // The scan is parallel per file; per-file GOT demands are merged
     // sequentially so slot order is deterministic.
     // Indexed collect + serial unwrap; see `par_collect_ok` for why the
@@ -210,6 +213,7 @@ pub fn scan_pre(
                 },
                 sec_flags,
                 &gflags,
+                has_interposable,
                 pic,
                 shared,
                 has_ifuncs,

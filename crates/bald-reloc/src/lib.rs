@@ -631,6 +631,7 @@ pub fn scan_file(
     placements: &[Placement],
     sec_flags: &[u64],
     gflags: &[u8],
+    has_interposable: bool,
     pie: bool,
     shared: bool,
     has_ifuncs: bool,
@@ -644,6 +645,65 @@ pub fn scan_file(
         return scan_file_riscv64(
             file_idx, obj, files, resolution, placements, sec_flags, gflags, has_ifuncs,
         );
+    }
+    // Per-type class byte, so the loop below settles most relocations with
+    // one table load: the overwhelming majority of relocations (PC32, PLT32,
+    // plain 64 outside the abs64/pie cases...) contribute nothing to the
+    // scan on a link with no interposable symbols, yet each was paying the
+    // gidx derivation and full match dispatch. RC_KNOWN doubles as the
+    // validation set — it lists EXACTLY the types the match below accepts,
+    // so the unsupported-type error is unchanged in both trigger and text.
+    const RC_KNOWN: u8 = 1 << 0;
+    const RC_ABS64: u8 = 1 << 1;
+    const RC_PIE_ABS: u8 = 1 << 2;
+    /// Types with a real match arm (GOT/TLS forms; TPOFF in shared).
+    const RC_FULL: u8 = 1 << 3;
+    // High nibble: what an INTERPOSABLE target means for a fast-path type —
+    // the import-kind arms of the match below, baked per (type, shared).
+    const RK_SHIFT: u8 = 4;
+    const RK_NONE: u8 = 0;
+    const RK_DIRECT: u8 = 1;
+    const RK_ABSREF: u8 = 2;
+    const RK_PLTCALL: u8 = 3;
+    /// Imported-TLS access form that the match rejects outright.
+    const RK_TLSERR: u8 = 4;
+    /// DTPOFF in a shared library: fine unless the definition is a DSO's.
+    const RK_DTPOFF_SH: u8 = 5;
+    let mut rclass = [0u8; 256];
+    let mut set = |t: u32, bits: u8, kind: u8| {
+        rclass[t as usize] = bits | RC_KNOWN | (kind << RK_SHIFT);
+    };
+    // Fast-path types, with their interposable import kind (the match's
+    // default arm is Direct; NONE/GOTOFF64 push nothing).
+    set(R_X86_64_NONE, 0, RK_NONE);
+    set(R_X86_64_64, RC_ABS64, if shared { RK_ABSREF } else { RK_DIRECT });
+    set(R_X86_64_PC32, 0, RK_DIRECT);
+    set(R_X86_64_PLT32, 0, if shared { RK_PLTCALL } else { RK_DIRECT });
+    set(R_X86_64_PC64, 0, RK_DIRECT);
+    set(R_X86_64_PC16, 0, RK_DIRECT);
+    set(R_X86_64_PC8, 0, RK_DIRECT);
+    set(R_X86_64_GOTPC32, 0, RK_DIRECT);
+    set(R_X86_64_GOTPC64, 0, RK_DIRECT);
+    set(R_X86_64_GOTOFF64, 0, RK_NONE);
+    set(R_X86_64_PLTOFF64, 0, if shared { RK_PLTCALL } else { RK_DIRECT });
+    let pie_abs = if pie { RC_PIE_ABS } else { 0 };
+    set(R_X86_64_32, pie_abs, RK_DIRECT);
+    set(R_X86_64_32S, pie_abs, RK_DIRECT);
+    set(R_X86_64_16, pie_abs, RK_DIRECT);
+    set(R_X86_64_8, pie_abs, RK_DIRECT);
+    set(R_X86_64_DTPOFF32, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
+    set(R_X86_64_DTPOFF64, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
+    // Local-exec TLS: a bail arm in a shared library (full path); against
+    // an imported thread-local it is the imported-TLS error.
+    set(R_X86_64_TPOFF32, if shared { RC_FULL } else { 0 }, RK_TLSERR);
+    set(R_X86_64_TPOFF64, if shared { RC_FULL } else { 0 }, RK_TLSERR);
+    // Full-path types (GOT/TLS arms; kind nibble unused there).
+    for t in [
+        R_X86_64_GOT64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX,
+        R_X86_64_GOTTPOFF, R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_GOTPC32_TLSDESC,
+        R_X86_64_TLSDESC_CALL,
+    ] {
+        set(t, RC_FULL, RK_NONE);
     }
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
@@ -715,10 +775,78 @@ pub fn scan_file(
         let mut i = 0;
         while i < relas.len() {
             let rela = &relas[i];
-            if rela.rtype() == R_X86_64_64 {
+            let rt = rela.rtype();
+            let cls = if rt < 256 { rclass[rt as usize] } else { 0 };
+            if cls & RC_KNOWN == 0 {
+                bail!(
+                    "{}: unsupported relocation {} against {}",
+                    obj.name,
+                    rtype_name(rt),
+                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[rela.sym() as usize]))
+                );
+            }
+            if cls & RC_ABS64 != 0 {
                 abs64.push((shndx as u32, i as u32));
             }
             i += 1;
+            // Fast path: no GOT/TLS arm and no PIE absolute check apply to
+            // this type. The only remaining work — the ifunc probe and the
+            // interposable import push — is done here from the class byte's
+            // baked import kind, with exactly the match arms' outcomes.
+            if cls & (RC_FULL | RC_PIE_ABS) == 0 {
+                if has_interposable || has_ifuncs {
+                    let si = rela.sym() as usize;
+                    let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
+                        .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
+                    if has_ifuncs {
+                        match gidx {
+                            Some(g) if gflags[g as usize] & GF_IFUNC != 0 => {
+                                itargets.push(GotTarget::Global(g));
+                            }
+                            None if si < obj.first_global
+                                && si < obj.symbols.len()
+                                && obj.symbols[si].sym_type() == STT_GNU_IFUNC =>
+                            {
+                                itargets.push(GotTarget::Local(file_idx, rela.sym()));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(g) =
+                        gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0)
+                    {
+                        match cls >> RK_SHIFT {
+                            RK_DIRECT => imports.push((g, ImportKind::Direct)),
+                            RK_ABSREF => imports.push((g, ImportKind::AbsRef)),
+                            RK_PLTCALL => imports.push((g, ImportKind::PltCall)),
+                            RK_DTPOFF_SH => {
+                                if gflags[g as usize] & GF_DYNAMIC != 0 {
+                                    bail!(
+                                        "{}: TLS access form {} against imported `{}` is not supported \
+                                         (only GD/IE for imported thread-locals)",
+                                        obj.name,
+                                        rtype_name(rt),
+                                        String::from_utf8_lossy(
+                                            obj.sym_name(&obj.symbols[rela.sym() as usize])
+                                        )
+                                    );
+                                }
+                            }
+                            RK_TLSERR => bail!(
+                                "{}: TLS access form {} against imported `{}` is not supported \
+                                 (only GD/IE for imported thread-locals)",
+                                obj.name,
+                                rtype_name(rt),
+                                String::from_utf8_lossy(
+                                    obj.sym_name(&obj.symbols[rela.sym() as usize])
+                                )
+                            ),
+                            _ => {}
+                        }
+                    }
+                }
+                continue;
+            }
             let sym_idx = rela.sym();
             let si = sym_idx as usize;
             // Resolve the target's global index once (None for a local symbol or

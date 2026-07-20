@@ -707,6 +707,35 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 33): the scan gets a class table — and a lesson about "static"
+
+The follow-on to round 32: the scan itself still dispatched every
+relocation through the full match. A 256-entry class table (built per
+scan from `pie`/`shared`, one byte per type) now settles the common
+types in a handful of instructions. Two stages, honestly recorded:
+
+- Stage 1 gated the fast path on "no interposable symbols in the
+  link" — and MEASURED SLOWER (+4M): the mold "self-link" links
+  libz.so/-lstdc++/-lm, so it is a dynamic PIE link like nearly every
+  real desktop binary, `has_interposable` is true, and the gate never
+  fired. Assumption checked, assumption wrong.
+- Stage 2 bakes the interposable IMPORT KIND into the class byte's
+  high nibble (Direct/AbsRef/PltCall/TLS-error/DTPOFF-shared, resolved
+  per (type, shared) at table build), so the fast path works WITH
+  interposable symbols: derive the target, one flag byte, one baked
+  kind — every match arm's exact outcome, none of its dispatch.
+
+scan_file: 27.3M → 23.2M instructions; whole link **635.7 → 627.0M**,
+the lowest measured (716M at the start of the callgrind era, −12.4%).
+Byte-identical on W5/W6/W8; all workloads execute; 219/219; 70 more
+differential seeds (2,360 total).
+
+Also: the one-off suite flake fired a THIRD time (same "149 passed"
+fail-fast signature, passed on immediate full rerun, ~90 clean runs
+between sightings) — and for the third time the failing run's output
+went through a name-discarding tally pipe. Suite invocations in this
+work now keep the full log; scripts/soak.sh remains the durable trap.
+
 ## Update — 2026-07-20 (round 32): three relocation walks become one list
 
 All-weather round (pays on every machine): on a PIE link — which is
