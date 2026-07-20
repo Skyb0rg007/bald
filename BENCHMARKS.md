@@ -707,6 +707,55 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 36): the 1-thread regime, and three write-phase hypotheses killed
+
+The round's one keeper is an instruction cut aimed at small hosts: the
+gc precompute's per-section edge dedup — a 16-entry sliding-window scan,
+up to 16 compares per relocation — became a **32-slot direct-mapped
+filter** (one multiply-hash, one compare, one store, reset per section
+since a target referenced by two sections must stay in both lists). It
+also catches far-apart repeats the window missed; a collision merely
+lets a duplicate through, which costs the drain an idempotent no-op
+mark. W8 instructions **625.5M → 608.4M (−2.7%)**, byte-identical.
+
+Why that matters even though 4-core wall is neutral (the precompute is
+memory-bound there): on a **1-thread pool — the small-CI-runner shape —
+instructions ARE wall.** W8 single-threaded: bald median 219.6 →
+204.1 ms with the filter, and head-to-head at one thread bald beats wild
+**175.8 vs 220.8 ms min (1.17×)** — consistent with the instruction
+ratio (bald 608M, wild 954M). The multi-thread suite standings hold
+(same-session W8, 40 runs: bald 69.3 min / 82.1 mean vs wild 73.0 /
+94.0).
+
+Three falsified hypotheses, so nobody re-treads them:
+
+- **Moving collect_symtab into the copy join** (size the file by an
+  upper bound on symtab/strtab from the input sums, mmap immediately,
+  collect on the join's tail arm, trim with a final set_len): ~4 ms
+  WORSE on W6 and W8 (15 alternating pairs each; write med 21.6 → 25.4,
+  20.4 → 23.8). The old shape got the collection for free alongside the
+  serial job build on an otherwise idle pool; the new shape put it on
+  the join's critical path competing with the copy for workers, and the
+  metadata tail now faulted unpopulated pages (the populate thread
+  can't walk a tail whose extent isn't known yet). Reverted.
+- **Parallel build_jobs** (per-file job lists, serial bucket merge):
+  neutral (write med 20.4 → 20.7) — the job build runs concurrently
+  with the symbol collection, which is the longer arm, so making it
+  faster moves nothing. The serial-on-purpose comment in build_jobs
+  was right at every scale tested. Reverted.
+- **Software prefetch in the gc drain** (target-slot lookahead at
+  distance 8, with and without a second-stage liveness-word ladder):
+  drain med 5.6 → 5.8-7.1 ms — the dense target table was designed
+  cache-resident, so there is no miss chain to hide, and the ladder's
+  double resolution only added work. Reverted.
+
+Also measured: apply_relocations runs at ~40-70 instructions per
+relocation over ~485k relocations — the checks that remain (bounds,
+deferred, merge ownership, type dispatch through the class table) are
+each a compare-and-branch; no safe cut visible. Anonymous RSS is ~69MB
+(≈17k faults); another memory-diet round would buy ~0.3 ms/MB and was
+not attempted.
+
 ## Update — 2026-07-20 (round 35): the gc precompute crosses the join — W8 falls
 
 The container image moved to a fresh VM mid-session (absolute numbers
