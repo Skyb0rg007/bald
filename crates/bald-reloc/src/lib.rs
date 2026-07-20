@@ -12,7 +12,14 @@ use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
 /// Per-file relocation scan results: GOT slots, IFUNC targets, imports.
-pub type ScanResult = (Vec<GotEntry>, Vec<GotTarget>, Vec<(u32, ImportKind)>);
+/// (GOT demands, ifunc targets, imports, abs64 sites). The last is every
+/// absolute-64 data relocation in this file's scanned (placed, allocated)
+/// sections as (section index, relocation index) — collected here because
+/// the scan already streams every one of those relocations, so the
+/// RELATIVE/symbolic counting pass at layout and BOTH dynamic-relocation
+/// emission passes at write walk this short list instead of re-streaming
+/// every relocation in the link (three full passes on a PIE link).
+pub type ScanResult = (Vec<GotEntry>, Vec<GotTarget>, Vec<(u32, ImportKind)>, Vec<(u32, u32)>);
 
 /// Instruction-relaxation decision for GOT-relative relocations.
 /// Must be a pure function of the input bytes so the scan pass (deciding GOT
@@ -162,6 +169,7 @@ fn scan_file_aarch64(
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
+    let mut abs64 = Vec::new();
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == DROPPED
             || placement.out_sec == MERGE_SEC
@@ -176,7 +184,10 @@ fn scan_file_aarch64(
         if sec_flags[placement.out_sec as usize] & SHF_ALLOC == 0 {
             continue;
         }
-        for rela in obj.relas_for(shndx)? {
+        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
+            if rela.rtype() == R_AARCH64_ABS64 {
+                abs64.push((shndx as u32, ri as u32));
+            }
             // Resolve this relocation's global index once — parse validated
             // rela.sym() < symbols.len() for alloc-target relocations — then
             // reuse it across the dynamic / interposable / GOT-target
@@ -289,7 +300,7 @@ fn scan_file_aarch64(
             }
         }
     }
-    Ok((keys, itargets, imports))
+    Ok((keys, itargets, imports, abs64))
 }
 
 /// riscv64 relocation scan: collect GOT slots and imports, and validate that
@@ -307,6 +318,7 @@ fn scan_file_riscv64(
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
+    let mut abs64 = Vec::new();
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == DROPPED
             || placement.out_sec == MERGE_SEC
@@ -317,7 +329,10 @@ fn scan_file_riscv64(
         // Non-alloc sections (debug info) resolve to link-time values only;
         // they never create GOT slots or dynamic relocations.
         let alloc = sec_flags[placement.out_sec as usize] & SHF_ALLOC != 0;
-        for rela in obj.relas_for(shndx)? {
+        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
+            if alloc && rela.rtype() == R_RISCV_64 {
+                abs64.push((shndx as u32, ri as u32));
+            }
             // Resolve the global index once and reuse it across the dynamic /
             // interposable / GOT-target classifications, as scan_file_aarch64
             // does (parse validated rela.sym() < symbols.len()).
@@ -399,7 +414,7 @@ fn scan_file_riscv64(
             }
         }
     }
-    Ok((keys, itargets, imports))
+    Ok((keys, itargets, imports, abs64))
 }
 
 /// Per-global flag bits, precomputed once after resolve so the per-
@@ -633,6 +648,7 @@ pub fn scan_file(
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
+    let mut abs64 = Vec::new();
     for (shndx, placement) in placements.iter().enumerate() {
         // SHF_MERGE sections carry no relocations of their own.
         if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
@@ -699,6 +715,9 @@ pub fn scan_file(
         let mut i = 0;
         while i < relas.len() {
             let rela = &relas[i];
+            if rela.rtype() == R_X86_64_64 {
+                abs64.push((shndx as u32, i as u32));
+            }
             i += 1;
             let sym_idx = rela.sym();
             let si = sym_idx as usize;
@@ -930,7 +949,7 @@ pub fn scan_file(
             }
         }
     }
-    Ok((keys, itargets, imports))
+    Ok((keys, itargets, imports, abs64))
 }
 
 pub fn got_target(

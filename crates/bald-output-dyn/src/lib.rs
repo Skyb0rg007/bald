@@ -383,20 +383,17 @@ pub fn write_dynamic(
                 out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
                 *off += 24;
             };
-            // Absolute 64-bit data relocations.
+            // Absolute 64-bit data relocations: the scan already collected
+            // every abs64 site under exactly this pass's section filter, so
+            // walk the short list instead of every relocation in the link.
             for (fi, obj) in files.iter().enumerate() {
-                for (shndx, pl) in layout.placements[fi].iter().enumerate() {
-                    if pl.out_sec == DROPPED
-                        || pl.out_sec == EH_FRAME_SEC
-                        || pl.out_sec == MERGE_SEC
-                        || layout.outsecs[pl.out_sec as usize].flags & SHF_ALLOC == 0
-                    {
-                        continue;
-                    }
+                for &(shndx, ri) in &layout.abs64_sites[fi] {
+                    let shndx = shndx as usize;
+                    let pl = &layout.placements[fi][shndx];
                     let osec = &layout.outsecs[pl.out_sec as usize];
-                    for rela in obj.relas_for(shndx)? {
-                        if rela.rtype() == layout.arch.r_abs64()
-                            && bald_reloc::base_relative_target(
+                    {
+                        let rela = &obj.relas_for(shndx)?[ri as usize];
+                        if bald_reloc::base_relative_target(
                                 files,
                                 fi as u32,
                                 obj,
@@ -477,19 +474,12 @@ pub fn write_dynamic(
         // paths disjoint. Mirrors layout's symbolic_count pass exactly.
         if d.rela_dyn_sec.is_some() {
             for (fi, obj) in files.iter().enumerate() {
-                for (shndx, pl) in layout.placements[fi].iter().enumerate() {
-                    if pl.out_sec == DROPPED
-                        || pl.out_sec == EH_FRAME_SEC
-                        || pl.out_sec == MERGE_SEC
-                        || layout.outsecs[pl.out_sec as usize].flags & SHF_ALLOC == 0
-                    {
-                        continue;
-                    }
+                for &(shndx, ri) in &layout.abs64_sites[fi] {
+                    let shndx = shndx as usize;
+                    let pl = &layout.placements[fi][shndx];
                     let osec = &layout.outsecs[pl.out_sec as usize];
-                    for rela in obj.relas_for(shndx)? {
-                        if rela.rtype() != layout.arch.r_abs64() {
-                            continue;
-                        }
+                    {
+                        let rela = &obj.relas_for(shndx)?[ri as usize];
                         let Some(gidx) = bald_reloc::interposable_gidx(
                             fi as u32,
                             obj,

@@ -311,6 +311,7 @@ fn assign_addresses(
     let DynShape {
         got,
         iplt,
+        abs64_sites,
         mut dyn_info,
         iplt_sec,
         igot_sec,
@@ -791,6 +792,7 @@ fn assign_addresses(
         iplt_addr,
         igot_addr,
         iplt_resolvers,
+        abs64_sites,
         iplt_sec,
         igot_sec,
         rela_iplt_sec,

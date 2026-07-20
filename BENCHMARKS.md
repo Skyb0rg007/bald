@@ -707,6 +707,27 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 32): three relocation walks become one list
+
+All-weather round (pays on every machine): on a PIE link — which is
+what virtually every modern default link is — bald was streaming the
+ENTIRE relocation set three extra times hunting absolute-64 sites:
+once in layout's RELATIVE/symbolic counting pass and twice in the
+write phase's dynamic-relocation emitters (~965k relocations walked
+per pass on the mold link to find ~60k abs64s). The relocation scan
+already streams every one of those relocations under the identical
+section filter, so it now emits the abs64 sites as a byproduct —
+(section, index) pairs, ~0.5MB — and all three passes walk the short
+list instead. Selection is purely by relocation type, so the list is
+resolution-independent and the predicates each consumer applies are
+unchanged.
+
+Whole-link instructions: 648.9M → 635.7M (−13.2M), and ~70MB of
+repeat rela streaming replaced by list walks — an instruction AND
+locality win, largest in the write phase's serial stretches. Outputs
+byte-identical on W5/W6/W8; every workload executes; 219/219 tests;
+30 more differential seeds (2,290 total).
+
 ## Update — 2026-07-20 (round 31): the container IS the target
 
 Reframe, on the correct observation that a beefy machine makes linker

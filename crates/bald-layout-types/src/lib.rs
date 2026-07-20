@@ -459,6 +459,10 @@ pub struct Layout {
     pub igot_addr: u64,
     /// Raw resolver addresses, parallel to iplt.keys.
     pub iplt_resolvers: Vec<u64>,
+    /// Per file: (section, relocation index) of every abs64 relocation in
+    /// scanned (placed, allocated) sections; the dynamic-relocation
+    /// emitters walk this instead of every relocation in the link.
+    pub abs64_sites: Vec<Vec<(u32, u32)>>,
     pub iplt_sec: Option<u32>,
     pub igot_sec: Option<u32>,
     pub rela_iplt_sec: Option<u32>,

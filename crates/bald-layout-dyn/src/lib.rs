@@ -42,6 +42,10 @@ fn split_symver(name: &[u8]) -> (&[u8], Option<(&[u8], bool)>) {
 pub struct DynShape {
     pub got: GotTable,
     pub iplt: IpltTable,
+    /// Per file: (section, relocation index) of every abs64 site in the
+    /// scanned sections — the write-phase dynamic-relocation emitters walk
+    /// this instead of re-streaming every relocation.
+    pub abs64_sites: Vec<Vec<(u32, u32)>>,
     pub dyn_info: Option<DynInfo>,
     pub iplt_sec: Option<u32>,
     pub igot_sec: Option<u32>,
@@ -283,7 +287,13 @@ pub fn build_dynamic_shape(
     }
     let mut import_flags: FxHashMap<u32, RefFlags> = FxHashMap::default();
     let mut import_order: Vec<u32> = Vec::new();
-    for (keys, itargets, imports) in per_file_got {
+    // Per-file abs64 relocation sites, kept for the RELATIVE/symbolic count
+    // below and handed to the writer via the layout — the scan already
+    // streamed every relocation to find these, so nobody walks the full
+    // relocation set for them again.
+    let mut abs64_sites: Vec<Vec<(u32, u32)>> = Vec::with_capacity(files.len());
+    for (keys, itargets, imports, abs64) in per_file_got {
+        abs64_sites.push(abs64);
         for key in keys {
             got.add(key);
         }
@@ -722,38 +732,31 @@ pub fn build_dynamic_shape(
         // partial sums merge trivially and order can't matter.
         let outsecs_r: &OutSecs = outsecs;
         let dyn_ref = dyn_info.as_ref();
+        let abs64_ref = &abs64_sites;
         let per_file: Vec<(u64, u64)> = bald_input::par_collect_ok(
             files.par_iter().enumerate().map(|(fi, obj)| -> Result<(u64, u64)> {
                 let (mut rel, mut sym) = (0u64, 0u64);
-                for (shndx, pl) in placements[fi].iter().enumerate() {
-                    if pl.out_sec == DROPPED
-                        || pl.out_sec == EH_FRAME_SEC
-                        || pl.out_sec == MERGE_SEC
-                        || outsecs_r[pl.out_sec as usize].flags & SHF_ALLOC == 0
+                // The scan collected these under exactly this pass's section
+                // filter (placed, allocated, non-merge/eh) — walk the short
+                // list instead of every relocation in the file.
+                for &(shndx, ri) in &abs64_ref[fi] {
+                    let rela = &obj.relas_for(shndx as usize)?[ri as usize];
+                    let base_rel = base_relative_target(
+                        files,
+                        fi as u32,
+                        obj,
+                        resolution,
+                        dyn_ref,
+                        rela.sym(),
+                    );
+                    if pic && base_rel {
+                        rel += 1;
+                    } else if dyn_ref.is_some()
+                        && !base_rel
+                        && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
+                            .is_some()
                     {
-                        continue;
-                    }
-                    for rela in obj.relas_for(shndx)? {
-                        if rela.rtype() != opts.arch.r_abs64() {
-                            continue;
-                        }
-                        let base_rel = base_relative_target(
-                            files,
-                            fi as u32,
-                            obj,
-                            resolution,
-                            dyn_ref,
-                            rela.sym(),
-                        );
-                        if pic && base_rel {
-                            rel += 1;
-                        } else if dyn_ref.is_some()
-                            && !base_rel
-                            && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
-                                .is_some()
-                        {
-                            sym += 1;
-                        }
+                        sym += 1;
                     }
                 }
                 Ok((rel, sym))
@@ -1068,6 +1071,7 @@ pub fn build_dynamic_shape(
     Ok(DynShape {
         got,
         iplt,
+        abs64_sites,
         dyn_info,
         iplt_sec,
         igot_sec,
