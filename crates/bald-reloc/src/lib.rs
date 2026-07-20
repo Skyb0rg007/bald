@@ -155,7 +155,7 @@ fn scan_file_aarch64(
     resolution: &Resolution,
     placements: &[Placement],
     sec_flags: &[u64],
-    preemptible: &FxHashSet<u32>,
+    gflags: &[u8],
     shared: bool,
     has_ifuncs: bool,
 ) -> Result<ScanResult> {
@@ -195,9 +195,7 @@ fn scan_file_aarch64(
             // A reference to a symbol defined in a shared object becomes an
             // import: a call routes through the PLT (JUMP_SLOT), a GOT load
             // through a GLOB_DAT slot.
-            let dso = gidx.filter(|&g| {
-                matches!(resolution.globals[g as usize].def, Definition::Dynamic { .. })
-            });
+            let dso = gidx.filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0);
             match rela.rtype() {
                 // ABS64 against a DSO import: a symbolic dynamic relocation
                 // (loader binds it; process-wide pointer equality).
@@ -241,7 +239,7 @@ fn scan_file_aarch64(
                 // Anchor the GOT need on ADR_PAGE21; the paired relocations
                 // reference the same slot and dedup to it.
                 R_AARCH64_TLSDESC_ADR_PAGE21 => {
-                    let interposable = gidx.filter(|&g| is_interposable(resolution, preemptible, g));
+                    let interposable = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0);
                     if shared {
                         keys.push(GotEntry::TlsDesc(target_of(gidx, file_idx, rela.sym())));
                     } else if interposable.is_some() {
@@ -264,7 +262,7 @@ fn scan_file_aarch64(
                 // interposable_gidx so intra-DSO calls to exported functions
                 // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {
-                    if let Some(g) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::PltCall));
                     }
                 }
@@ -278,7 +276,7 @@ fn scan_file_aarch64(
                 // DSO imports, or the vtable's GOT slot goes unrelocated.
                 R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
                     keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
-                    if let Some(g) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::Got));
                     }
                 }
@@ -303,7 +301,7 @@ fn scan_file_riscv64(
     resolution: &Resolution,
     placements: &[Placement],
     sec_flags: &[u64],
-    preemptible: &FxHashSet<u32>,
+    gflags: &[u8],
     has_ifuncs: bool,
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
@@ -331,9 +329,7 @@ fn scan_file_riscv64(
             {
                 itargets.push(t);
             }
-            let dso = gidx.filter(|&g| {
-                matches!(resolution.globals[g as usize].def, Definition::Dynamic { .. })
-            });
+            let dso = gidx.filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0);
             match rela.rtype() {
                 // A 64-bit data pointer to a DSO import: a symbolic dynamic
                 // relocation (loader binds it; process-wide pointer equality).
@@ -350,7 +346,7 @@ fn scan_file_riscv64(
                 // consistent. Keyed on interposable_gidx, not just DSO imports.
                 R_RISCV_GOT_HI20 if alloc => {
                     keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
-                    if let Some(g) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::Got));
                     }
                 }
@@ -361,7 +357,7 @@ fn scan_file_riscv64(
                 // interposable_gidx so intra-DSO calls to exported functions
                 // stay interposable (LD_PRELOAD, operator-new replacement).
                 R_RISCV_CALL_PLT | R_RISCV_CALL if alloc => {
-                    if let Some(g) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::PltCall));
                     }
                 }
@@ -404,6 +400,66 @@ fn scan_file_riscv64(
         }
     }
     Ok((keys, itargets, imports))
+}
+
+/// Per-global flag bits, precomputed once after resolve so the per-
+/// relocation scan tests ONE byte in a dense ~100KB array instead of
+/// chasing file_globals -> globals[gidx].def -> defining symbol — three
+/// dependent loads into megabytes of scattered tables — for every
+/// relocation. The bits encode exactly the predicates the scan asks.
+pub const GF_INTERPOSABLE: u8 = 1 << 0;
+pub const GF_RELAXABLE: u8 = 1 << 1;
+pub const GF_BASE_REL: u8 = 1 << 2;
+pub const GF_DYNAMIC: u8 = 1 << 3;
+pub const GF_IFUNC: u8 = 1 << 4;
+
+/// Build the per-global flag array. Each bit must agree exactly with the
+/// chain-walking predicate it replaces (`is_interposable`,
+/// `gotpcrel_relaxable_global`, `base_relative_global` with no DynInfo,
+/// a Definition::Dynamic match, and the ifunc-definition probe).
+pub fn build_global_flags(
+    files: &[FileRef],
+    resolution: &Resolution,
+    preemptible: &FxHashSet<u32>,
+) -> Vec<u8> {
+    use rayon::prelude::*;
+    resolution
+        .globals
+        .par_iter()
+        .enumerate()
+        .map(|(g, glob)| {
+            let preempt = preemptible.contains(&(g as u32));
+            let mut f = 0u8;
+            match glob.def {
+                Definition::Dynamic { .. } => f |= GF_DYNAMIC,
+                Definition::Section(r) => {
+                    let s = &files[r.file as usize].symbols[r.sym as usize];
+                    if !s.is_abs() {
+                        f |= GF_BASE_REL;
+                    }
+                    if s.sym_type() == STT_GNU_IFUNC {
+                        f |= GF_IFUNC;
+                    }
+                    if !preempt {
+                        f |= GF_RELAXABLE;
+                    }
+                }
+                Definition::Common { .. } | Definition::LinkerDefined => {
+                    f |= GF_BASE_REL;
+                    if !preempt {
+                        f |= GF_RELAXABLE;
+                    }
+                }
+                Definition::Absolute(_)
+                | Definition::WeakUndef
+                | Definition::DeferredUndef => {}
+            }
+            if f & GF_DYNAMIC != 0 || preempt {
+                f |= GF_INTERPOSABLE;
+            }
+            f
+        })
+        .collect()
 }
 
 /// Per-file relocation scan: validate relocation types, validate TLS
@@ -559,19 +615,19 @@ pub fn scan_file(
     resolution: &Resolution,
     placements: &[Placement],
     sec_flags: &[u64],
-    preemptible: &FxHashSet<u32>,
+    gflags: &[u8],
     pie: bool,
     shared: bool,
     has_ifuncs: bool,
 ) -> Result<ScanResult> {
     if arch == Arch::Aarch64 {
         return scan_file_aarch64(
-            file_idx, obj, files, resolution, placements, sec_flags, preemptible, shared, has_ifuncs,
+            file_idx, obj, files, resolution, placements, sec_flags, gflags, shared, has_ifuncs,
         );
     }
     if arch == Arch::Riscv64 {
         return scan_file_riscv64(
-            file_idx, obj, files, resolution, placements, sec_flags, preemptible, has_ifuncs,
+            file_idx, obj, files, resolution, placements, sec_flags, gflags, has_ifuncs,
         );
     }
     let mut keys = Vec::new();
@@ -594,7 +650,11 @@ pub fn scan_file(
         // imports here; the fragment writer still does the actual byte writes.
         if placement.out_sec == EH_FRAME_SEC {
             for rela in obj.relas_for(shndx)? {
-                let Some(gidx) = dynamic_gidx(file_idx, obj, resolution, rela.sym()) else {
+                let si = rela.sym() as usize;
+                let Some(gidx) = ((si >= obj.first_global && si < obj.symbols.len())
+                    .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global])
+                    .filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0))
+                else {
                     continue;
                 };
                 match rela.rtype() {
@@ -648,10 +708,21 @@ pub fn scan_file(
             // symbol table per predicate.
             let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
-            if has_ifuncs
-                && let Some(t) = ifunc_target(file_idx, obj, files, resolution, sym_idx)
-            {
-                itargets.push(t);
+            if has_ifuncs {
+                // Same answer as `ifunc_target`, via one flag byte for
+                // globals; local ifuncs read their own symbol directly.
+                match gidx {
+                    Some(g) if gflags[g as usize] & GF_IFUNC != 0 => {
+                        itargets.push(GotTarget::Global(g));
+                    }
+                    None if si < obj.first_global
+                        && si < obj.symbols.len()
+                        && obj.symbols[si].sym_type() == STT_GNU_IFUNC =>
+                    {
+                        itargets.push(GotTarget::Local(file_idx, sym_idx));
+                    }
+                    _ => {}
+                }
             }
             // Absolute 32-bit relocations cannot be made position-independent
             // (there is nowhere to store a full runtime address). PIE input is
@@ -661,7 +732,16 @@ pub fn scan_file(
                     rela.rtype(),
                     R_X86_64_32 | R_X86_64_32S | R_X86_64_16 | R_X86_64_8
                 )
-                && base_relative_target(files, file_idx, obj, resolution, None, rela.sym())
+                && match gidx {
+                    // Same answer as `base_relative_target` with no DynInfo.
+                    Some(g) => gflags[g as usize] & GF_BASE_REL != 0,
+                    None => {
+                        si < obj.first_global && si < obj.symbols.len() && {
+                            let s = &obj.symbols[si];
+                            !s.is_undef() && !s.is_abs()
+                        }
+                    }
+                }
             {
                 bail!(
                     "{}: absolute relocation {} against `{}` cannot be used in a \
@@ -671,7 +751,7 @@ pub fn scan_file(
                     String::from_utf8_lossy(obj.sym_name(&obj.symbols[rela.sym() as usize]))
                 );
             }
-            if let Some(gidx) = gidx.filter(|&g| is_interposable(resolution, preemptible, g)) {
+            if let Some(gidx) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                 match rela.rtype() {
                     R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX
                     | R_X86_64_GOT64 => {
@@ -693,11 +773,7 @@ pub fn scan_file(
                     // in a shared library and only impossible against symbols
                     // whose definition genuinely lives in another DSO.
                     R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
-                        if shared
-                            && !matches!(
-                                resolution.globals[gidx as usize].def,
-                                Definition::Dynamic { .. }
-                            ) => {}
+                        if shared && gflags[gidx as usize] & GF_DYNAMIC == 0 => {}
                     R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64
                     | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 => bail!(
                         "{}: TLS access form {} against imported `{}` is not supported \
@@ -759,7 +835,7 @@ pub fn scan_file(
                     // (loader-filled), preemptible exports, and undefined-weak
                     // symbols (guarded 0) must retain the indirection.
                     let relaxable = match gidx {
-                        Some(g) => gotpcrel_relaxable_global(resolution, Some(preemptible), g),
+                        Some(g) => gflags[g as usize] & GF_RELAXABLE != 0,
                         None => si < obj.first_global && !obj.symbols[si].is_undef(),
                     };
                     if !relaxable
@@ -791,7 +867,7 @@ pub fn scan_file(
                                 )
                             );
                         }
-                        if gidx.is_some_and(|g| is_interposable(resolution, preemptible, g)) {
+                        if gidx.is_some_and(|g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                             keys.push(GotEntry::TpOff(target_of(gidx, file_idx, sym_idx)));
                         }
                         i += 1; // consume the __tls_get_addr call reloc
@@ -831,7 +907,7 @@ pub fn scan_file(
                                 )
                             );
                         }
-                        if gidx.is_some_and(|g| is_interposable(resolution, preemptible, g)) {
+                        if gidx.is_some_and(|g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                             keys.push(GotEntry::TpOff(target_of(gidx, file_idx, sym_idx)));
                         }
                     }

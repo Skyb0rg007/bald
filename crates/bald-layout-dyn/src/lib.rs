@@ -181,6 +181,10 @@ pub fn scan_pre(
     let has_ifuncs = files
         .par_iter()
         .any(|obj| obj.symbols.iter().any(|s| s.sym_type() == STT_GNU_IFUNC));
+    // One dense flag byte per global answers every per-relocation predicate
+    // below — the scan's hottest loads were the three-deep resolution
+    // chains this replaces.
+    let gflags = bald_reloc::build_global_flags(files, resolution, &preemptible);
     // The scan is parallel per file; per-file GOT demands are merged
     // sequentially so slot order is deterministic.
     // Indexed collect + serial unwrap; see `par_collect_ok` for why the
@@ -201,7 +205,7 @@ pub fn scan_pre(
                     unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
                 },
                 sec_flags,
-                &preemptible,
+                &gflags,
                 pic,
                 shared,
                 has_ifuncs,

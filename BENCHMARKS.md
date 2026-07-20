@@ -707,6 +707,37 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 30): per-global flag bytes; the miss floor named
+
+Head-to-head cache profile answered "what is wild doing better" with
+numbers: bald 648M instructions / 241M data refs / 13.5M D1 misses
+(5.6%) / 7.4M LL misses; wild 947M / ~395M / 8.7M (2.2%) / 5.1M. wild
+executes 46% MORE instructions but stalls far less per instruction —
+their demand-driven single walk streams each live section's
+relocations once against one flat symbol array, where bald's
+phase-decoupled passes re-stream data and random-probe separate
+tables. bald's architecture buys cross-core overlap with memory and
+passes; wild's buys locality with serialization. On 4 THP-less cores
+their bet wins W8 by ~5 ms; with more cores and working THP the trade
+flips.
+
+The one lever that analysis exposed inside bald's architecture landed:
+**per-global flag bytes**. One ~100KB dense array (interposable /
+gotpcrel-relaxable / base-relative / dynamic / ifunc bits, built in a
+single parallel pass after resolve) now answers every per-relocation
+predicate in the scan across all three architectures, replacing
+three-dependent-load chains into megabytes of scattered tables.
+Byte-identical everywhere; suite green; 30 more seeds (2,230 total).
+
+Honest measurement: on the STATIC W8 link the effect is ~nil (LLd
+7.35M → 7.20M) — a static link's interposable probes never fire, so
+the chains it replaces were cold there. The beneficiaries are dynamic
+links (PIE, shared, DSO-heavy — the W3 shape), where those predicates
+run for every relocation. The per-function miss map after this change
+shows no dominating block left: what remains is COMPULSORY streaming
+(parse reading every input byte once, the 41MB output copy, name
+hashing) — the memory-bound floor of the current architecture.
+
 ## Update — 2026-07-20 (round 29): two memory-diet rounds, one falsified hypothesis
 
 Rounds one and two of the anonymous-memory diet landed (committed):

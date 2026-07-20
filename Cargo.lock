@@ -376,6 +376,7 @@ dependencies = [
  "bald-input",
  "bald-layout-types",
  "bald-resolve",
+ "rayon",
  "rustc-hash",
 ]
 
