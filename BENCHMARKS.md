@@ -707,6 +707,40 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 39): the cache grows — section names and the gc precompute
+
+Round 38's cache architecture paying out, two extensions in one
+session, each verified byte-identical cold/warm and across every
+crossing:
+
+- **`sec_name_lens` joins the cache** (the per-section NUL scans that
+  were most of parse's remaining warm cost), and the content probe now
+  folds in a hash of shstrtab so the cached lengths are pinned by
+  content: warm W8 537.3M → 496.3M instructions.
+- **The whole gc precompute joins the cache.** Prerequisite: direct
+  edges dropped their embedded file index (a local symbol's section is
+  always in the owning file, which every expander already knows), and
+  the FDE skeleton flattened to a u32 stream — making every per-file
+  table a pure function of one input file. One blob per object, served
+  as slices from the cache mmap, double-gated: the entry must pass all
+  parse-time validators THIS run (Acquire/Release flag), and the
+  blob's shape must match the parsed file. gc links reading a cache
+  written by non-gc links compute fresh and attach tables on the next
+  rewrite; non-gc links carry blobs forward untouched. Warm W8:
+  496.3M → **455.8M instructions — the warm relink now runs −27.1%
+  below the session's 625.5M start.**
+
+Wall, same-boot paired runs (warm vs BALD_CACHE=0): 4-thread median
+**54.4 vs 62.1 ms** (10/12 pairs), 1-thread **137.7 vs 161.8**. Against
+wild in the same quiet window: W6 bald 51.0 min / 63.7 mean vs wild
+63.6 / 76.6 (**1.20-1.25×**); W8 min 57.6 vs 63.6. Suite green (219).
+
+The relocation-derived gc tables ride on mtime_ns + size (+ the
+symtab/shstrtab probes pinning everything name-related); relocations
+themselves are not content-hashed — probing them would cost ~half the
+saving. Still at-or-above the build system's own trust model, noted
+honestly.
+
 ## Update — 2026-07-20 (round 38): stop recomputing — the warm-relink hash cache
 
 The strategic read that led here: at 4 cores the wall is already
