@@ -111,31 +111,55 @@ fn link(args: &args::Args) -> Result<()> {
     // group) but before resolution (discarded definitions must never enter
     // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
     // reported as duplicate-symbol errors).
-    // COMDAT dedup (serial, walks group signatures) and resolution's
-    // phase 1 (parallel per-file name hashing) are independent — phase 1
-    // never reads the discard masks; only phase 2 does. Run them under one
-    // join so the group walk doesn't idle the worker pool.
-    let (discarded, phase1) = rayon::join(
+    // COMDAT dedup (serial, walks group signatures), resolution's phase 1
+    // (parallel per-file name hashing), and the gc-sections precompute are
+    // mutually independent — phase 1 never reads the discard masks (only
+    // phase 2 does), and the precompute's edge structure reads parsed
+    // relocations, not comdat verdicts. Running all three under one join
+    // keeps the serial group walk from idling the pool AND finishes the
+    // precompute before the resolve/classify join even starts, so the
+    // staged gc's target build never waits on it and the classify arm no
+    // longer carries it in front of its own work.
+    let ((discarded, phase1), gc_pre) = rayon::join(
         || {
-            let t = std::time::Instant::now();
-            let r = resolve::dedup_comdats(&files);
-            if rdbg {
-                eprintln!("main.dedup_comdats: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
-            }
-            r
+            rayon::join(
+                || {
+                    let t = std::time::Instant::now();
+                    let r = resolve::dedup_comdats(&files);
+                    if rdbg {
+                        eprintln!("main.dedup_comdats: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+                    }
+                    r
+                },
+                || {
+                    let t = std::time::Instant::now();
+                    let r = resolve::resolve_phase1(&files, &args.wrap);
+                    if rdbg {
+                        eprintln!("main.phase1: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+                    }
+                    r
+                },
+            )
         },
-        || {
-            let t = std::time::Instant::now();
-            let r = resolve::resolve_phase1(&files, &args.wrap);
-            if rdbg {
-                eprintln!("main.phase1: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+        || -> Option<anyhow::Result<bald_gc::GcPre>> {
+            if !args.gc_sections || args.relocatable {
+                return None;
             }
-            r
+            let t = std::time::Instant::now();
+            let r = bald_gc::precompute(&files);
+            if rdbg {
+                eprintln!("main.gc_precompute: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+            Some(r)
         },
     );
     let mut discarded = discarded?;
+    let gc_pre: Option<bald_gc::GcPre> = match gc_pre {
+        Some(r) => Some(r?),
+        None => None,
+    };
     if rdbg {
-        eprintln!("main.dedup+phase1: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+        eprintln!("main.dedup+phase1+gcpre: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
     }
     // Phase 3 inputs that need nothing from resolution, computed BEFORE it:
     // target architecture (from the parsed headers) and the layout options.
@@ -228,14 +252,10 @@ fn link(args: &args::Args) -> Result<()> {
             args.no_undefined,
         )
     };
-    // Fused links hand the gc precompute from the classify arm to the
-    // resolve arm the moment it's ready: gc_early needs only the phase-2
-    // view plus the precompute, so the mark's drain runs while the other
-    // arm is still classifying — not after it.
-    let (gc_tx, gc_rx) = std::sync::mpsc::channel::<anyhow::Result<bald_gc::GcPre>>();
-    // Receiver is Send but not Sync; the join closures capture by
-    // reference, so park it behind an (uncontended) mutex.
-    let gc_rx = std::sync::Mutex::new(gc_rx);
+    // The precompute finished in the pre-resolve join, so the fused gc's
+    // resolve arm takes it straight from a slot the moment phase 2 is
+    // done — no cross-arm handoff, no waiting on the classify arm.
+    let gc_pre_slot = std::sync::Mutex::new(gc_pre);
     type ArmA = (Option<resolve::ResolveMid>, Option<resolve::Resolution>, Option<bald_gc::GcEarly>);
     let (arm_a, pre_core) = rayon::join(
         || -> anyhow::Result<ArmA> {
@@ -243,23 +263,11 @@ fn link(args: &args::Args) -> Result<()> {
             if !fused_gc {
                 return Ok((Some(mid), None, None));
             }
-            let gp = loop {
-                match gc_rx.lock().expect("gc handoff mutex").try_recv() {
-                    Ok(r) => break r?,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        // The precompute lives on the other join arm. Run
-                        // pending pool work while waiting: on a 1-thread
-                        // pool the arm is queued, not stolen, so it MUST be
-                        // executed from here or this loop would never end.
-                        if rayon::yield_now() != Some(rayon::Yield::Executed) {
-                            std::thread::yield_now();
-                        }
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        anyhow::bail!("gc precompute arm terminated without a result")
-                    }
-                }
-            };
+            let gp = gc_pre_slot
+                .lock()
+                .expect("gc precompute slot")
+                .take()
+                .expect("fused gate implies the precompute ran");
             let mut early = bald_gc::gc_early(&files, &mid, gp, &args.entry);
             let (resolution_res, ()) = rayon::join(
                 || resolve_finish(mid),
@@ -270,38 +278,18 @@ fn link(args: &args::Args) -> Result<()> {
             }
             Ok((None, Some(resolution_res?), Some(early)))
         },
-        || -> anyhow::Result<(Option<bald_layout_bin::PreLayout>, Option<bald_gc::GcPre>)> {
+        || -> anyhow::Result<Option<bald_layout_bin::PreLayout>> {
             if args.relocatable {
-                return Ok((None, None));
+                return Ok(None);
             }
-            // gc's edge structure is also resolution-independent — walking
-            // every relocation into compact per-section edge lists here
-            // shrinks the gc phase to a table build plus the drain.
             let at = std::time::Instant::now();
-            let gc_pre = if args.gc_sections {
-                let pre = bald_gc::precompute(&files);
-                if fused_gc {
-                    // The resolve arm owns (and consumes) the precompute,
-                    // errors included. Send failure means that arm bailed
-                    // before receiving; its error surfaces on its own.
-                    let _ = gc_tx.send(pre);
-                    None
-                } else {
-                    Some(pre?)
-                }
-            } else {
-                None
-            };
-            if rdbg {
-                eprintln!("main.gc_precompute: {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
-            }
             let strip_debug = args.strip_debug || args.strip_all;
             let Some(pre) = bald_layout_bin::classify_all(&files, &discarded, strip_debug)?
             else {
-                return Ok((None, gc_pre));
+                return Ok(None);
             };
             if rdbg {
-                eprintln!("main.arm2(pre+classify): {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
+                eprintln!("main.arm2(classify): {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
             }
             // gc-sections rewrites the discard masks after resolve, so only
             // the name-heavy pre-pass is safe to keep; packing and the rest
@@ -315,21 +303,22 @@ fn link(args: &args::Args) -> Result<()> {
                 if rdbg {
                     eprintln!("main.arm2_total: {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
                 }
-                Ok((Some(bald_layout_bin::PreLayout::Pre(pre, Some(ps))), gc_pre))
+                Ok(Some(bald_layout_bin::PreLayout::Pre(pre, Some(ps))))
             } else {
-                Ok((Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
+                Ok(Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
                     &files,
                     &discarded,
                     &opts,
                     &empty_dels,
                     Some(pre),
                     None,
-                )?)), gc_pre))
+                )?)))
             }
         },
     );
     let (mid, resolution_done, early_done) = arm_a?;
-    let (pre_core, gc_pre) = pre_core?;
+    let pre_core = pre_core?;
+    let gc_pre = gc_pre_slot.into_inner().expect("gc precompute slot");
     if rdbg {
         eprintln!("main.mid+bin_core: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
     }
