@@ -708,8 +708,41 @@ pub fn write(
         }
     };
 
-    let ((content_res, dyn_eh_res), ()) =
-        rayon::join(|| rayon::join(content_side, dyn_eh_side), tail_side);
+    // Pre-hash the finished middle of the content region for the build-id
+    // while the tail arm is still assembling: once content_side and
+    // dyn_eh_side are done, every content byte is final EXCEPT chunk 0
+    // (the ELF/program headers land there after this join) — the build-id
+    // descriptor region hashes as the zeros it holds until the digest
+    // itself is written last. The boundary chunk straddles the metadata
+    // tail, so it and everything after it wait for the join. This moves
+    // ~all of a 47MB output's hash off the phase's serial end — but only
+    // where the pool has workers to spare: at 4 threads the hash competes
+    // with the tail arm's parallel scatter (the join's critical path) and
+    // measured a ~1 ms net LOSS on the mold self-link, so narrow pools
+    // keep the digest at the end. Both orders produce bit-identical ids
+    // (verified) — the gate is purely a scheduling choice.
+    let hash_id = layout.build_id_sec.is_some()
+        && matches!(&layout.build_id, Some(bald_args::BuildId::Hash(_)))
+        && rayon::current_num_threads() >= 8;
+    let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
+    let ((content_res, dyn_eh_res, content_partials), ()) = rayon::join(
+        || {
+            let (a, b) = rayon::join(content_side, dyn_eh_side);
+            let cp = (hash_id && a.is_ok() && b.is_ok() && boundary_chunk > 1).then(|| {
+                let t = std::time::Instant::now();
+                // SAFETY: read-only view of [0, symtab_off); the tail arm
+                // writes only at or past symtab_off.
+                let content = unsafe { content_view.slice() };
+                let r = digest_partials(&content[..symtab_off as usize], 1, boundary_chunk);
+                if dbg {
+                    eprintln!("write.digest_pre: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+                }
+                r
+            });
+            (a, b, cp)
+        },
+        tail_side,
+    );
     // The prefetcher only touches addresses inside `map`, which must stay
     // mapped while it runs — stop it and wait (it re-checks the flag every
     // chunk, so this waits at most one madvise call).
@@ -887,7 +920,21 @@ pub fn write(
             }
             Some(bald_args::BuildId::Hash(n)) => {
                 let dt = std::time::Instant::now();
-                let digest = build_id_digest(out);
+                let nchunks = out.len().div_ceil(DIGEST_CHUNK);
+                let digest = match &content_partials {
+                    // Splice: chunk 0 (headers just landed there), the
+                    // pre-hashed middle, then boundary chunk onward (the
+                    // metadata tail). Same (index, bytes) pairs as one
+                    // whole-file pass — the id comes out bit-identical.
+                    Some(cp) => {
+                        let mut partials = Vec::with_capacity(nchunks);
+                        partials.extend(digest_partials(out, 0, 1));
+                        partials.extend_from_slice(cp);
+                        partials.extend(digest_partials(out, boundary_chunk, nchunks));
+                        digest_finish(&partials, out.len())
+                    }
+                    None => build_id_digest(out),
+                };
                 if dbg {
                     eprintln!("write.digest: {:.3} ms", dt.elapsed().as_secs_f64() * 1e3);
                 }
@@ -910,24 +957,31 @@ pub fn write(
 /// stable, well-distributed identifier — debuginfo tools copy the note
 /// verbatim, so uniqueness (not cryptographic strength) is what matters. The
 
-fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
-    const PRIME: u64 = 0x0000_0100_0000_01B3; // FNV prime
-    // Hash 1 MiB chunks in parallel over 8-byte words (not byte-at-a-time):
-    // the digest need only be a deterministic, well-distributed content id, so
-    // a chunked tree hash is fine and the whole output (tens of MB) would
-    // otherwise be a serial per-byte loop — the dominant cost of a --build-id
-    // link. The chunk index seeds each chunk so order and length both matter.
-    const CHUNK: usize = 1 << 20;
-    // Per-lane mix. Each 8-byte word feeds exactly one lane (round-robin), so
-    // the three lanes are independent hash streams over interleaved words —
-    // one multiply per word instead of three, at the same 160-bit output width
-    // and distribution. Order and length still matter (words stay ordered
-    // within a lane; the length is folded in below).
-    // FNV-1a step per 8-byte word. Per-word diffusion beyond the multiply is
-    // unnecessary: each lane's stream is avalanched once at the end (splitmix64
-    // finalizer below), which is what gives the digest its distribution — the
-    // inner loop only needs to fold every word in so any change propagates.
-    let mix1 = |h: u64, v: u64| -> u64 { (h ^ v).wrapping_mul(PRIME) };
+/// Digest chunk size. Chunks hash independently (each seeded by its
+/// absolute index), so any subset can be computed early — `write` hashes
+/// the finished middle of the content region while the metadata tail is
+/// still being assembled — and `digest_finish` folds the ordered partials
+/// into the id. Splitting the computation cannot change the value: the
+/// same (index, bytes) pairs produce the same partials wherever they run.
+const DIGEST_CHUNK: usize = 1 << 20;
+const PRIME: u64 = 0x0000_0100_0000_01B3; // FNV prime
+
+// Per-lane mix. Each 8-byte word feeds exactly one lane (round-robin), so
+// the three lanes are independent hash streams over interleaved words —
+// one multiply per word instead of three, at the same 160-bit output width
+// and distribution. Order and length still matter (words stay ordered
+// within a lane; the length is folded in at the finish).
+// FNV-1a step per 8-byte word. Per-word diffusion beyond the multiply is
+// unnecessary: each lane's stream is avalanched once at the end (splitmix64
+// finalizer), which is what gives the digest its distribution — the
+// inner loop only needs to fold every word in so any change propagates.
+#[inline]
+fn digest_mix1(h: u64, v: u64) -> u64 {
+    (h ^ v).wrapping_mul(PRIME)
+}
+
+/// Hash one digest chunk; `ci` is the chunk's ABSOLUTE index in the file.
+fn digest_chunk_partial(ci: usize, chunk: &[u8]) -> [u64; 3] {
     // Combine the mix of the final short tail (0..8 bytes) into a lane.
     let tail = |h: u64, rem: &[u8]| -> u64 {
         if rem.is_empty() {
@@ -935,44 +989,54 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
         }
         let mut buf = [0u8; 8];
         buf[..rem.len()].copy_from_slice(rem);
-        mix1(h, u64::from_le_bytes(buf))
+        digest_mix1(h, u64::from_le_bytes(buf))
     };
     let rd = |w: &[u8]| u64::from_le_bytes(w.try_into().unwrap());
-    let partials: Vec<[u64; 3]> = data
-        .par_chunks(CHUNK)
+    let mut h: [u64; 3] = [
+        0x243F_6A88_85A3_08D3 ^ (ci as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        0x1319_8A2E_0370_7344,
+        0xA409_3822_299F_31D0,
+    ];
+    let mut triples = chunk.chunks_exact(24);
+    for t in &mut triples {
+        h[0] = digest_mix1(h[0], rd(&t[0..8]));
+        h[1] = digest_mix1(h[1], rd(&t[8..16]));
+        h[2] = digest_mix1(h[2], rd(&t[16..24]));
+    }
+    // 0..24 trailing bytes: whole words round-robin, then the short tail.
+    let rem = triples.remainder();
+    let mut lane = 0;
+    let mut off = 0;
+    while off + 8 <= rem.len() {
+        h[lane] = digest_mix1(h[lane], rd(&rem[off..off + 8]));
+        off += 8;
+        lane += 1;
+    }
+    h[lane] = tail(h[lane], &rem[off..]);
+    h
+}
+
+/// Partials for the chunks [from, to) of `data`, in parallel. Chunk
+/// boundaries and seeds are absolute, so partials computed in ranges
+/// splice into exactly the whole-file sequence.
+fn digest_partials(data: &[u8], from: usize, to: usize) -> Vec<[u64; 3]> {
+    let lo = (from * DIGEST_CHUNK).min(data.len());
+    let hi = (to * DIGEST_CHUNK).min(data.len());
+    data[lo..hi]
+        .par_chunks(DIGEST_CHUNK)
         .enumerate()
-        .map(|(ci, chunk)| {
-            let mut h: [u64; 3] = [
-                0x243F_6A88_85A3_08D3 ^ (ci as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
-                0x1319_8A2E_0370_7344,
-                0xA409_3822_299F_31D0,
-            ];
-            let mut triples = chunk.chunks_exact(24);
-            for t in &mut triples {
-                h[0] = mix1(h[0], rd(&t[0..8]));
-                h[1] = mix1(h[1], rd(&t[8..16]));
-                h[2] = mix1(h[2], rd(&t[16..24]));
-            }
-            // 0..24 trailing bytes: whole words round-robin, then the short tail.
-            let rem = triples.remainder();
-            let mut lane = 0;
-            let mut off = 0;
-            while off + 8 <= rem.len() {
-                h[lane] = mix1(h[lane], rd(&rem[off..off + 8]));
-                off += 8;
-                lane += 1;
-            }
-            h[lane] = tail(h[lane], &rem[off..]);
-            h
-        })
-        .collect();
-    // Fold the per-chunk hashes (in order) and the total length into one.
+        .map(|(k, chunk)| digest_chunk_partial(from + k, chunk))
+        .collect()
+}
+
+/// Fold the ordered per-chunk partials and the total length into the id.
+fn digest_finish(partials: &[[u64; 3]], len: usize) -> [u8; bald_layout_types::BUILD_ID_LEN] {
     let mut h: [u64; 3] = [
         0x243F_6A88_85A3_08D3,
         0x1319_8A2E_0370_7344,
         0xA409_3822_299F_31D0,
     ];
-    for p in &partials {
+    for p in partials {
         for lane in 0..3 {
             h[lane] ^= p[lane];
             h[lane] = h[lane].wrapping_mul(PRIME);
@@ -980,7 +1044,7 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
         }
     }
     for lane in h.iter_mut() {
-        *lane = mix1(*lane, data.len() as u64);
+        *lane = digest_mix1(*lane, len as u64);
     }
     // Final avalanche (splitmix64 finalizer) per lane.
     for lane in h.iter_mut() {
@@ -998,6 +1062,11 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
     };
     out.copy_from_slice(&bytes[..bald_layout_types::BUILD_ID_LEN]);
     out
+}
+
+fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
+    let partials = digest_partials(data, 0, data.len().div_ceil(DIGEST_CHUNK));
+    digest_finish(&partials, data.len())
 }
 
 /// Copy equal-length byte slices; small copies use an inline unaligned-word
