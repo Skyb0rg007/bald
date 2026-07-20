@@ -104,8 +104,21 @@ command -v ld64.lld >/dev/null 2>&1 && ld64.lld --version | head -1 || true
 
 # --- benchmark workloads + byte-identity references ------------------------
 # Everything the perf harness needs (workload objects, the mold self-link
-# response files, reference outputs) regenerates from scripts/bench-setup.sh;
-# previously parts of this lived in /tmp and died with the container.
-"$(dirname "$0")/bench-setup.sh" || log "bench-setup failed (benchmarks unavailable; tests unaffected)"
+# response files, reference outputs) regenerates from scripts/bench-setup.sh.
+# Cloud-agent setup scripts often run as a COPY of this file from outside the
+# checkout (so $0-relative paths break); locate the repo instead: alongside
+# $0 if that works, else the git toplevel of the cwd, else the standard
+# clone path.
+BENCH_SETUP=""
+for cand in "$(dirname "$0")/bench-setup.sh" \
+            "$(git rev-parse --show-toplevel 2>/dev/null)/scripts/bench-setup.sh" \
+            /home/user/bald/scripts/bench-setup.sh; do
+    [ -f "$cand" ] && { BENCH_SETUP="$cand"; break; }
+done
+if [ -n "$BENCH_SETUP" ]; then
+    bash "$BENCH_SETUP" || log "bench-setup failed (benchmarks unavailable; tests unaffected)"
+else
+    log "bench-setup.sh not found (benchmarks unavailable; tests unaffected)"
+fi
 
 log "environment ready"
