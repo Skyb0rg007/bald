@@ -377,7 +377,7 @@ impl Chunks {
 /// with empty deletions and the same discard masks (gc-sections and riscv
 /// relaxation both invalidate it; callers pass None there).
 pub struct PreClass {
-    per_file: Vec<(&'static [PreSec], bool)>,
+    per_file: Vec<(&'static [PreSec], bool, &'static [&'static [u8]])>,
 }
 
 /// What main managed to precompute concurrently with resolution, for the
@@ -405,7 +405,7 @@ pub struct Prescanned {
 /// SHF_MERGE sections, so both stay valid.
 pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
-    for (fi, &(pre_secs, _)) in pre.per_file.iter().enumerate() {
+    for (fi, &(pre_secs, _, _)) in pre.per_file.iter().enumerate() {
         for (si, p) in pre_secs.iter().enumerate() {
             if matches!(p, PreSec::Merge) {
                 merge_inputs.push((fi as u32, si as u32));
@@ -587,8 +587,17 @@ pub enum PreSec {
     Property,
     RiscvAttrs,
     EhFrame,
-    Place(&'static [u8]),
+    /// Placed under the output name at this index in the file's name
+    /// table — a u8 payload keeps the per-section entry at 2 bytes
+    /// (~300k sections on a mold link; fat pointers here were 4.8MB of
+    /// fresh arena pages). The sentinel `PLACE_OVERFLOW` marks a file
+    /// with more than 255 distinct output names; packing recomputes
+    /// `output_name` for those sections instead of failing.
+    Place(u8),
 }
+
+/// `Place` payload for sections beyond a file's 255th distinct output name.
+pub const PLACE_OVERFLOW: u8 = u8::MAX;
 
 /// Run the name-heavy classification pre-pass ahead of time (parallel per
 /// file). Returns None below the parallel-binning cutoff — the serial walk
@@ -617,9 +626,12 @@ fn prepass_file(
     obj: &ObjectFile,
     comdat_mask: Option<&[bool]>,
     strip_debug: bool,
-) -> Result<(&'static [PreSec], bool)> {
+) -> Result<(&'static [PreSec], bool, &'static [&'static [u8]])> {
     let pre = bald_input::arena_slice(obj.sections.len(), PreSec::Drop);
     let mut stack_exec = false;
+    // Distinct output names of this file, in first-use order; Place
+    // entries index it. A file rarely has more than a dozen.
+    let mut onames: Vec<&'static [u8]> = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         let in_name = match obj.section_name(shdr) {
             n if n.starts_with(b".zdebug_")
@@ -655,9 +667,29 @@ fn prepass_file(
             pre[shndx] = PreSec::EhFrame;
             continue;
         }
-        pre[shndx] = PreSec::Place(output_name(in_name));
+        let oname = output_name(in_name);
+        let ni = match onames
+            .iter()
+            .position(|n| std::ptr::eq(*n, oname) || *n == oname)
+        {
+            Some(i) => i,
+            None => {
+                onames.push(oname);
+                onames.len() - 1
+            }
+        };
+        pre[shndx] = PreSec::Place(if ni >= PLACE_OVERFLOW as usize {
+            PLACE_OVERFLOW
+        } else {
+            ni as u8
+        });
     }
-    Ok((&*pre, stack_exec))
+    let names: &'static [&'static [u8]] = {
+        let m = bald_input::arena_slice(onames.len(), b"" as &'static [u8]);
+        m.copy_from_slice(&onames);
+        &*m
+    };
+    Ok((&*pre, stack_exec, names))
 }
 
 /// The cheap half of classify: pack a file's placed sections into chunks
@@ -669,6 +701,7 @@ fn pack_file(
     file_idx: usize,
     obj: &ObjectFile,
     pre: &[PreSec],
+    names: &[&'static [u8]],
     stack_exec: bool,
     comdat_mask: Option<&[bool]>,
     deletions: &Deletions,
@@ -711,7 +744,12 @@ fn pack_file(
                 classes[shndx] = SecClass::EhFrame;
                 fb.has_eh_frame = true;
             }
-            PreSec::Place(name) => {
+            PreSec::Place(ni) => {
+                let name = if ni == PLACE_OVERFLOW {
+                    output_name(obj.section_name(&obj.sections[shndx]))
+                } else {
+                    names[ni as usize]
+                };
                 let shdr = &obj.sections[shndx];
                 let (sec_size, align) = obj.section_geometry(shndx);
                 let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
@@ -962,8 +1000,8 @@ pub fn bin_core(
             // masks — which may now include gc-sections' additions.
             Some(p) => bald_input::par_collect_ok(
                 files.par_iter().enumerate().map(|(fi, obj)| {
-                    let (pre_secs, stack_exec) = p.per_file[fi];
-                    pack_file(fi, obj, pre_secs, stack_exec, discarded[fi].as_deref(), deletions)
+                    let (pre_secs, stack_exec, names) = p.per_file[fi];
+                    pack_file(fi, obj, pre_secs, names, stack_exec, discarded[fi].as_deref(), deletions)
                 }),
             )?,
             None => bald_input::par_collect_ok(
