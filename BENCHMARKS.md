@@ -727,6 +727,14 @@ standings of record. What this round did:
   world ("within ~1.3-1.7× of wild ... the remaining gap is the output
   write") — rewritten to the current truth with pointers here.
 
+The cache also went through differential validation beyond the suite:
+120 random multi-TU programs (COMDAT, weak/strong/common, archives,
+gc-sections) linked TWICE each — the second link warm through the
+cache — and the WARM output's runtime behavior compared against GNU
+ld's: 120/120 matched. Another 80 single-link programs matched (cold +
+persist paths), and 11,268 semantic-fuzzer runs (corrupted relocations
+and symbols against the cache-enabled binary) found nothing.
+
 Methodology note for whoever continues: on this class of host, trust
 (1) callgrind instruction counts (immune to noise), (2) alternating
 paired runs with medians, (3) single-boot mins — in that order. Plain
