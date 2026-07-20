@@ -370,6 +370,10 @@ pub fn write_dynamic(
                 }
             }
         }
+        // Symbolic abs64 sites discovered by the classification walks
+        // below: (place, global, addend), emitted after the IRELATIVE
+        // block in exactly the old second-walk order.
+        let mut abs64_symbolic: Vec<(u64, u32, i64)> = Vec::new();
         // R_X86_64_RELATIVE for every base-relative address baked into the
         // image (PIE): the loader adds the load bias. Order and predicates
         // mirror layout.rs's counting pass exactly.
@@ -385,7 +389,13 @@ pub fn write_dynamic(
             };
             // Absolute 64-bit data relocations: the scan already collected
             // every abs64 site under exactly this pass's section filter, so
-            // walk the short list instead of every relocation in the link.
+            // walk the short list instead of every relocation in the link —
+            // and classify each site ONCE. The symbolic pass below used to
+            // re-walk the same list, re-loading the relocation and placement
+            // and re-deriving the interposability verdict per site (the
+            // second derivation alone was ~2M instructions on a mold-scale
+            // link); both passes now read this prepass's scratch, in the
+            // same order they walked before.
             for (fi, obj) in files.iter().enumerate() {
                 for &(shndx, ri) in &layout.abs64_sites[fi] {
                     let shndx = shndx as usize;
@@ -393,6 +403,7 @@ pub fn write_dynamic(
                     let osec = &layout.outsecs[pl.out_sec as usize];
                     {
                         let rela = &obj.relas_for(shndx)?[ri as usize];
+                        let at = osec.addr + pl.offset + rela.r_offset;
                         if bald_reloc::base_relative_target(
                                 files,
                                 fi as u32,
@@ -402,7 +413,6 @@ pub fn write_dynamic(
                                 rela.sym(),
                             )
                         {
-                            let at = osec.addr + pl.offset + rela.r_offset;
                             // A section-symbol reference into a SHF_MERGE section
                             // must map (st_value + addend) through the fragment
                             // table — the addend selects a deduplicated fragment,
@@ -424,6 +434,14 @@ pub fn write_dynamic(
                                     .wrapping_add(rela.r_addend as u64)
                             };
                             emit_relative(&mut off, at, value);
+                        } else if let Some(gidx) = bald_reloc::interposable_gidx(
+                            fi as u32,
+                            obj,
+                            resolution,
+                            &d.preemptible,
+                            rela.sym(),
+                        ) {
+                            abs64_symbolic.push((at, gidx, rela.r_addend));
                         }
                     }
                 }
@@ -472,13 +490,16 @@ pub fn write_dynamic(
         // libstdc++). `base_relative_target` covers the copy/canonical cases,
         // which take a RELATIVE reloc instead — so the guard keeps the two
         // paths disjoint. Mirrors layout's symbolic_count pass exactly.
+        // PIE links classified every site in the RELATIVE walk above;
+        // non-PIE dynamic executables classify here (their sites take no
+        // RELATIVE, so this is each site's only walk either way).
         if d.rela_dyn_sec.is_some() {
-            for (fi, obj) in files.iter().enumerate() {
-                for &(shndx, ri) in &layout.abs64_sites[fi] {
-                    let shndx = shndx as usize;
-                    let pl = &layout.placements[fi][shndx];
-                    let osec = &layout.outsecs[pl.out_sec as usize];
-                    {
+            if !layout.pie {
+                for (fi, obj) in files.iter().enumerate() {
+                    for &(shndx, ri) in &layout.abs64_sites[fi] {
+                        let shndx = shndx as usize;
+                        let pl = &layout.placements[fi][shndx];
+                        let osec = &layout.outsecs[pl.out_sec as usize];
                         let rela = &obj.relas_for(shndx)?[ri as usize];
                         let Some(gidx) = bald_reloc::interposable_gidx(
                             fi as u32,
@@ -500,15 +521,18 @@ pub fn write_dynamic(
                             continue;
                         }
                         let at = osec.addr + pl.offset + rela.r_offset;
-                        let r = Rela {
-                            r_offset: at,
-                            r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_abs64() as u64,
-                            r_addend: rela.r_addend,
-                        };
-                        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-                        off += 24;
+                        abs64_symbolic.push((at, gidx, rela.r_addend));
                     }
                 }
+            }
+            for &(at, gidx, addend) in &abs64_symbolic {
+                let r = Rela {
+                    r_offset: at,
+                    r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_abs64() as u64,
+                    r_addend: addend,
+                };
+                out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+                off += 24;
             }
         }
     }
