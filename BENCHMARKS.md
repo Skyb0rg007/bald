@@ -707,6 +707,43 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 29): two memory-diet rounds, one falsified hypothesis
+
+Rounds one and two of the anonymous-memory diet landed (committed):
+shard tables sized to 9/16 of occurrences, sec_names as u32 lengths,
+phase-1 occurrence entries 40 → 24 bytes (strtab-derived names, --wrap
+side list), interning entries 40 → 24 bytes (probes never read name
+bytes), PreSec 16 → 2 bytes (u8 per-file name index, graceful
+overflow). Same-window measurements: minor faults 36k → 27.2k, arena
+70.3 → 53.8 MB, peak RssAnon 88 → 70.8 MB — roughly 12 ms of kernel
+time off every mold-scale link.
+
+Then the "just do the resettable-arena endgame" question got an
+empirical answer. The sound version of that design — transient tables
+on the recycling HEAP, persistent tables in the arena — was built for
+the gc precompute (edges/referenced/rank/targets, ~10 MB) and phase
+1's occurrence lists: **falsified.** RssAnon stayed flat (70.7 MB) and
+in-window faults went UP ~2k: glibc's per-thread arenas return freed
+pages to the kernel on these paths regardless of the trim settings, so
+later phases re-fault what "recycling" was supposed to save, and the
+migrated tables are all CONCURRENTLY live across files — so explicit
+per-file buffer reuse (the trick that worked for phase-1 scratch)
+cannot apply either. The bump arena's exactly-one-touch is optimal for
+them. Reverted; byte-identity held throughout.
+
+A measurement caveat now on record: the fault counter itself has an
+environmental component (kernel fault-around for FILE pages varies
+with memory pressure — the same build read 27.2k, then 29.7k, an hour
+apart). Anonymous high-water (RssAnon) is the drift-free judge;
+cross-window minflt comparisons are as invalid as cross-window wall
+clock.
+
+Remaining ledger, honestly priced: relas fat-pointer table (~4.8 MB,
+packable), SecClass 16 → 8 bytes (~2.4 MB), comdat scratch explicit
+reuse (~1.6 MB) — ~1.8k faults ≈ under 1 ms of wall combined. Beyond
+that, bald's ~44 MB arena is genuinely-live data; the gap to wild's
+31 MB total is their tighter working set, not recyclable waste.
+
 ## Update — 2026-07-20 (round 28): the gap has a name — anonymous page faults
 
 Challenged on "why do we need a different machine to win on this
