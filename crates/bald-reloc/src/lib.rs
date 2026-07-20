@@ -622,6 +622,81 @@ pub fn interposable_gidx(
 }
 
 #[allow(clippy::too_many_arguments)]
+// Per-type class byte, so the x86-64 scan settles most relocations with
+// one table load: the overwhelming majority of relocations (PC32, PLT32,
+// plain 64 outside the abs64/pie cases...) contribute nothing to the
+// scan on a link with no interposable symbols, yet each was paying the
+// gidx derivation and full match dispatch. RC_KNOWN doubles as the
+// validation set — it lists EXACTLY the types the match accepts, so the
+// unsupported-type error is unchanged in both trigger and text.
+const RC_KNOWN: u8 = 1 << 0;
+const RC_ABS64: u8 = 1 << 1;
+const RC_PIE_ABS: u8 = 1 << 2;
+/// Types with a real match arm (GOT/TLS forms; TPOFF in shared).
+const RC_FULL: u8 = 1 << 3;
+// High nibble: what an INTERPOSABLE target means for a fast-path type —
+// the import-kind arms of the scan's match, baked per (type, shared).
+const RK_SHIFT: u8 = 4;
+const RK_NONE: u8 = 0;
+const RK_DIRECT: u8 = 1;
+const RK_ABSREF: u8 = 2;
+const RK_PLTCALL: u8 = 3;
+/// Imported-TLS access form that the match rejects outright.
+const RK_TLSERR: u8 = 4;
+/// DTPOFF in a shared library: fine unless the definition is a DSO's.
+const RK_DTPOFF_SH: u8 = 5;
+
+const fn build_rclass(pie: bool, shared: bool) -> [u8; 256] {
+    let mut rclass = [0u8; 256];
+    macro_rules! set {
+        ($t:expr, $bits:expr, $kind:expr) => {
+            rclass[$t as usize] = $bits | RC_KNOWN | ($kind << RK_SHIFT);
+        };
+    }
+    // Fast-path types, with their interposable import kind (the match's
+    // default arm is Direct; NONE/GOTOFF64 push nothing).
+    set!(R_X86_64_NONE, 0, RK_NONE);
+    set!(R_X86_64_64, RC_ABS64, if shared { RK_ABSREF } else { RK_DIRECT });
+    set!(R_X86_64_PC32, 0, RK_DIRECT);
+    set!(R_X86_64_PLT32, 0, if shared { RK_PLTCALL } else { RK_DIRECT });
+    set!(R_X86_64_PC64, 0, RK_DIRECT);
+    set!(R_X86_64_PC16, 0, RK_DIRECT);
+    set!(R_X86_64_PC8, 0, RK_DIRECT);
+    set!(R_X86_64_GOTPC32, 0, RK_DIRECT);
+    set!(R_X86_64_GOTPC64, 0, RK_DIRECT);
+    set!(R_X86_64_GOTOFF64, 0, RK_NONE);
+    set!(R_X86_64_PLTOFF64, 0, if shared { RK_PLTCALL } else { RK_DIRECT });
+    let pie_abs = if pie { RC_PIE_ABS } else { 0 };
+    set!(R_X86_64_32, pie_abs, RK_DIRECT);
+    set!(R_X86_64_32S, pie_abs, RK_DIRECT);
+    set!(R_X86_64_16, pie_abs, RK_DIRECT);
+    set!(R_X86_64_8, pie_abs, RK_DIRECT);
+    set!(R_X86_64_DTPOFF32, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
+    set!(R_X86_64_DTPOFF64, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
+    // Local-exec TLS: a bail arm in a shared library (full path); against
+    // an imported thread-local it is the imported-TLS error.
+    set!(R_X86_64_TPOFF32, if shared { RC_FULL } else { 0 }, RK_TLSERR);
+    set!(R_X86_64_TPOFF64, if shared { RC_FULL } else { 0 }, RK_TLSERR);
+    // Full-path types (GOT/TLS arms; kind nibble unused there).
+    let full = [
+        R_X86_64_GOT64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX,
+        R_X86_64_GOTTPOFF, R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_GOTPC32_TLSDESC,
+        R_X86_64_TLSDESC_CALL,
+    ];
+    let mut i = 0;
+    while i < full.len() {
+        set!(full[i], RC_FULL, RK_NONE);
+        i += 1;
+    }
+    rclass
+}
+
+/// All four (pie, shared) class tables, baked at compile time.
+static RCLASS: [[[u8; 256]; 2]; 2] = [
+    [build_rclass(false, false), build_rclass(false, true)],
+    [build_rclass(true, false), build_rclass(true, true)],
+];
+
 pub fn scan_file(
     arch: Arch,
     file_idx: u32,
@@ -646,65 +721,11 @@ pub fn scan_file(
             file_idx, obj, files, resolution, placements, sec_flags, gflags, has_ifuncs,
         );
     }
-    // Per-type class byte, so the loop below settles most relocations with
-    // one table load: the overwhelming majority of relocations (PC32, PLT32,
-    // plain 64 outside the abs64/pie cases...) contribute nothing to the
-    // scan on a link with no interposable symbols, yet each was paying the
-    // gidx derivation and full match dispatch. RC_KNOWN doubles as the
-    // validation set — it lists EXACTLY the types the match below accepts,
-    // so the unsupported-type error is unchanged in both trigger and text.
-    const RC_KNOWN: u8 = 1 << 0;
-    const RC_ABS64: u8 = 1 << 1;
-    const RC_PIE_ABS: u8 = 1 << 2;
-    /// Types with a real match arm (GOT/TLS forms; TPOFF in shared).
-    const RC_FULL: u8 = 1 << 3;
-    // High nibble: what an INTERPOSABLE target means for a fast-path type —
-    // the import-kind arms of the match below, baked per (type, shared).
-    const RK_SHIFT: u8 = 4;
-    const RK_NONE: u8 = 0;
-    const RK_DIRECT: u8 = 1;
-    const RK_ABSREF: u8 = 2;
-    const RK_PLTCALL: u8 = 3;
-    /// Imported-TLS access form that the match rejects outright.
-    const RK_TLSERR: u8 = 4;
-    /// DTPOFF in a shared library: fine unless the definition is a DSO's.
-    const RK_DTPOFF_SH: u8 = 5;
-    let mut rclass = [0u8; 256];
-    let mut set = |t: u32, bits: u8, kind: u8| {
-        rclass[t as usize] = bits | RC_KNOWN | (kind << RK_SHIFT);
-    };
-    // Fast-path types, with their interposable import kind (the match's
-    // default arm is Direct; NONE/GOTOFF64 push nothing).
-    set(R_X86_64_NONE, 0, RK_NONE);
-    set(R_X86_64_64, RC_ABS64, if shared { RK_ABSREF } else { RK_DIRECT });
-    set(R_X86_64_PC32, 0, RK_DIRECT);
-    set(R_X86_64_PLT32, 0, if shared { RK_PLTCALL } else { RK_DIRECT });
-    set(R_X86_64_PC64, 0, RK_DIRECT);
-    set(R_X86_64_PC16, 0, RK_DIRECT);
-    set(R_X86_64_PC8, 0, RK_DIRECT);
-    set(R_X86_64_GOTPC32, 0, RK_DIRECT);
-    set(R_X86_64_GOTPC64, 0, RK_DIRECT);
-    set(R_X86_64_GOTOFF64, 0, RK_NONE);
-    set(R_X86_64_PLTOFF64, 0, if shared { RK_PLTCALL } else { RK_DIRECT });
-    let pie_abs = if pie { RC_PIE_ABS } else { 0 };
-    set(R_X86_64_32, pie_abs, RK_DIRECT);
-    set(R_X86_64_32S, pie_abs, RK_DIRECT);
-    set(R_X86_64_16, pie_abs, RK_DIRECT);
-    set(R_X86_64_8, pie_abs, RK_DIRECT);
-    set(R_X86_64_DTPOFF32, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
-    set(R_X86_64_DTPOFF64, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
-    // Local-exec TLS: a bail arm in a shared library (full path); against
-    // an imported thread-local it is the imported-TLS error.
-    set(R_X86_64_TPOFF32, if shared { RC_FULL } else { 0 }, RK_TLSERR);
-    set(R_X86_64_TPOFF64, if shared { RC_FULL } else { 0 }, RK_TLSERR);
-    // Full-path types (GOT/TLS arms; kind nibble unused there).
-    for t in [
-        R_X86_64_GOT64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX,
-        R_X86_64_GOTTPOFF, R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_GOTPC32_TLSDESC,
-        R_X86_64_TLSDESC_CALL,
-    ] {
-        set(t, RC_FULL, RK_NONE);
-    }
+    // Per-type class byte (see build_rclass): the loop below settles most
+    // relocations with one table load. The table depends only on
+    // (pie, shared), so all four variants are built at COMPILE TIME —
+    // every scan_file call was rebuilding the 256-entry table at runtime.
+    let rclass: &[u8; 256] = &RCLASS[pie as usize][shared as usize];
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
