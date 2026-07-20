@@ -202,8 +202,74 @@ fn link(args: &args::Args) -> Result<()> {
     // using it bin inside layout as before (relax/thunk re-layouts already
     // pass None).
     let empty_dels = bald_layout_types::Deletions::default();
-    let (mid, pre_core) = rayon::join(
-        || resolve::resolve_mid(&files, &discarded, phase1, args.allow_multiple_def),
+    // The staged gc overlaps the mark with resolve's own tail AND the
+    // classify/prescan arm: the target table is built from the phase-2 view
+    // (object-file section definitions are final there), and the drain —
+    // whose frontier parallelizes poorly — fills both arms' spare capacity.
+    // A --defsym can override a section definition after phase 2, so links
+    // carrying one take the monolithic post-resolve path instead. The gate
+    // depends only on the arguments, so both join arms agree on the
+    // handoff before the precompute has run.
+    let fused_gc = args.gc_sections
+        && !args.relocatable
+        && args.defsyms.is_empty()
+        && args.defsym_aliases.is_empty();
+    let resolve_finish = |mid: resolve::ResolveMid| {
+        resolve::resolve_finish(
+            mid,
+            &files,
+            &dsos,
+            // A relocatable link resolves like a shared library: undefined
+            // symbols are legitimate and stay undefined in the output.
+            args.shared || args.relocatable,
+            &args.defsyms,
+            &args.defsym_aliases,
+            &args.undefined,
+            args.no_undefined,
+        )
+    };
+    // Fused links hand the gc precompute from the classify arm to the
+    // resolve arm the moment it's ready: gc_early needs only the phase-2
+    // view plus the precompute, so the mark's drain runs while the other
+    // arm is still classifying — not after it.
+    let (gc_tx, gc_rx) = std::sync::mpsc::channel::<anyhow::Result<bald_gc::GcPre>>();
+    // Receiver is Send but not Sync; the join closures capture by
+    // reference, so park it behind an (uncontended) mutex.
+    let gc_rx = std::sync::Mutex::new(gc_rx);
+    type ArmA = (Option<resolve::ResolveMid>, Option<resolve::Resolution>, Option<bald_gc::GcEarly>);
+    let (arm_a, pre_core) = rayon::join(
+        || -> anyhow::Result<ArmA> {
+            let mid = resolve::resolve_mid(&files, &discarded, phase1, args.allow_multiple_def);
+            if !fused_gc {
+                return Ok((Some(mid), None, None));
+            }
+            let gp = loop {
+                match gc_rx.lock().expect("gc handoff mutex").try_recv() {
+                    Ok(r) => break r?,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        // The precompute lives on the other join arm. Run
+                        // pending pool work while waiting: on a 1-thread
+                        // pool the arm is queued, not stolen, so it MUST be
+                        // executed from here or this loop would never end.
+                        if rayon::yield_now() != Some(rayon::Yield::Executed) {
+                            std::thread::yield_now();
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        anyhow::bail!("gc precompute arm terminated without a result")
+                    }
+                }
+            };
+            let mut early = bald_gc::gc_early(&files, &mid, gp, &args.entry);
+            let (resolution_res, ()) = rayon::join(
+                || resolve_finish(mid),
+                || bald_gc::gc_drain(&mut early, &files),
+            );
+            if rdbg {
+                eprintln!("main.finish+drain: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+            }
+            Ok((None, Some(resolution_res?), Some(early)))
+        },
         || -> anyhow::Result<(Option<bald_layout_bin::PreLayout>, Option<bald_gc::GcPre>)> {
             if args.relocatable {
                 return Ok((None, None));
@@ -213,7 +279,16 @@ fn link(args: &args::Args) -> Result<()> {
             // shrinks the gc phase to a table build plus the drain.
             let at = std::time::Instant::now();
             let gc_pre = if args.gc_sections {
-                Some(bald_gc::precompute(&files)?)
+                let pre = bald_gc::precompute(&files);
+                if fused_gc {
+                    // The resolve arm owns (and consumes) the precompute,
+                    // errors included. Send failure means that arm bailed
+                    // before receiving; its error surfaces on its own.
+                    let _ = gc_tx.send(pre);
+                    None
+                } else {
+                    Some(pre?)
+                }
             } else {
                 None
             };
@@ -253,53 +328,19 @@ fn link(args: &args::Args) -> Result<()> {
             }
         },
     );
+    let (mid, resolution_done, early_done) = arm_a?;
     let (pre_core, gc_pre) = pre_core?;
     if rdbg {
         eprintln!("main.mid+bin_core: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
     }
-    let pre_core = pre_core;
-    // The staged gc overlaps the mark with resolve's own merge/classify
-    // tail: the target table is built from the phase-2 view (object-file
-    // section definitions are final there), the drain — whose frontier
-    // parallelizes poorly — fills the tail's spare capacity, and only the
-    // sweep waits for the full resolution. A --defsym can override a
-    // section definition after phase 2, so links carrying one take the
-    // monolithic post-resolve path instead.
-    let fused_gc = args.gc_sections
-        && !args.relocatable
-        && args.defsyms.is_empty()
-        && args.defsym_aliases.is_empty()
-        && gc_pre.is_some();
-    let resolve_finish = |mid: resolve::ResolveMid| {
-        resolve::resolve_finish(
-            mid,
-            &files,
-            &dsos,
-            // A relocatable link resolves like a shared library: undefined
-            // symbols are legitimate and stay undefined in the output.
-            args.shared || args.relocatable,
-            &args.defsyms,
-            &args.defsym_aliases,
-            &args.undefined,
-            args.no_undefined,
-        )
-    };
     let mut resolution;
     if fused_gc {
-        let gp = gc_pre.as_ref().expect("gated on gc_pre");
-        let mut early = bald_gc::gc_early(&files, &mid, gp, &args.entry);
-        let (resolution_res, ()) = rayon::join(
-            || resolve_finish(mid),
-            || bald_gc::gc_drain(&mut early, &files),
-        );
-        resolution = resolution_res?;
-        if rdbg {
-            eprintln!("main.finish+drain: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
-        }
+        resolution = resolution_done.expect("fused arm returns a resolution");
         timer.phase("resolve");
+        let early = early_done.expect("fused arm returns the mark state");
         bald_gc::gc_finish(early, &files, &resolution, &mut discarded, &args.entry);
     } else {
-        resolution = resolve_finish(mid)?;
+        resolution = resolve_finish(mid.expect("non-fused arm returns mid"))?;
         timer.phase("resolve");
         if args.gc_sections && !args.relocatable {
             bald_gc::gc_sections(
