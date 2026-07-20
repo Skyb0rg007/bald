@@ -62,6 +62,7 @@ impl AlignArena {
     /// within the block and zeroed.
     #[inline]
     fn alloc(&self, len: usize) -> &'static mut [u8] {
+        ARENA_TOTAL.fetch_add(len, std::sync::atomic::Ordering::Relaxed);
         let need = len.div_ceil(8) * 8;
         let cur = self.cur.get();
         // The free tail; zero at startup (cur == end == dangling).
@@ -167,6 +168,9 @@ impl AlignArena {
     }
 }
 
+/// Total bytes ever handed out by all arenas (diagnostic; see BALD_MEM).
+pub static ARENA_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 thread_local! {
     static ALIGN_ARENA: AlignArena = const { AlignArena::new() };
 }
@@ -218,6 +222,43 @@ pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(len: usize) -> &'static 
         // valid T.
         unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<T>(), len) }
     })
+}
+
+/// allocator-api2 Allocator backed by the leaked thread-local arena, for
+/// hash tables that live to the end of the link (resolve's interning
+/// shards, COMDAT dedup). The glibc heap serves such tables from plain
+/// 4K-faulting pages — tens of MB of table costs >10k page faults per
+/// link, most of resolve's kernel time — while arena blocks are
+/// MADV_HUGEPAGE and fault ~500x less often. Deallocation is a no-op
+/// (a grow leaks the old table; the arena is leaked by design).
+#[derive(Clone, Copy, Default)]
+pub struct ArenaAlloc;
+
+unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
+    fn allocate(
+        &self,
+        layout: std::alloc::Layout,
+    ) -> Result<std::ptr::NonNull<[u8]>, allocator_api2::alloc::AllocError> {
+        // The arena hands out 8-aligned memory; hashbrown's group scans
+        // want 16. Over-allocate and round the pointer up — the slack is
+        // arena-leaked like everything else.
+        let align = layout.align();
+        if align > 16 {
+            return Err(allocator_api2::alloc::AllocError);
+        }
+        let extra = align.saturating_sub(8);
+        let raw = ALIGN_ARENA.with(|a| a.alloc(layout.size() + extra));
+        let p = (raw.as_mut_ptr() as usize + align - 1) & !(align - 1);
+        // SAFETY: p is non-null (arena pointers are), aligned, and
+        // p + size stays within the raw allocation (see `extra`).
+        unsafe {
+            Ok(std::ptr::NonNull::new_unchecked(std::ptr::slice_from_raw_parts_mut(
+                p as *mut u8,
+                layout.size(),
+            )))
+        }
+    }
+    unsafe fn deallocate(&self, _ptr: std::ptr::NonNull<u8>, _layout: std::alloc::Layout) {}
 }
 
 /// Bump-allocate a leaked slice of `len` copies of `fill` from the arena.

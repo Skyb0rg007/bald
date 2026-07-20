@@ -707,6 +707,45 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 28): the gap has a name — anonymous page faults
+
+Challenged on "why do we need a different machine to win on this
+machine", this round went after the physical cause of wild's W8 lead
+here — and found it. The chain of measurements, each deterministic:
+
+1. **Sys-time split**: bald burned ~60–86 ms of KERNEL CPU per W8 link
+   to wild's ~32–69 — user time is now BELOW wild's (137–152 vs
+   155–177 ms after this week's diets).
+2. **Fault counts** (rock-stable run to run): bald ~36k minor faults,
+   wild ~20.4k.
+3. **THP reality**: this container NEVER grants huge pages —
+   AnonHugePages stays 0 through the whole link, so the arena's
+   MADV_HUGEPAGE has been a silent no-op and every fresh arena page is
+   a 4KB fault + clear. The per-phase fault counter (now in --stats)
+   put 12–13k in resolve alone.
+4. **RSS decomposition**: file-backed RSS is identical for both
+   linkers (158–159 MB — and file faults batch 16 pages at a time via
+   kernel fault-around). The entire difference is ANONYMOUS memory:
+   bald 86–88 MB peak vs wild 31 MB. At ~256 fault+clears per MB,
+   the ~55 MB delta is ~14k faults ≈ ~20 ms kernel ≈ ~5 ms wall on
+   this pool — precisely the W8 gap that remains.
+
+What landed: resolve's interning shards moved onto an allocator-api2
+arena allocator (ArenaAlloc; heap→arena, one code path for the
+tables' lifetime story), phase1's per-file scratch became a reused
+thread-local buffer, and MADV_POPULATE_WRITE slab-populating was
+tried and REVERTED — batching the faults does not cut their in-kernel
+cost, only the trap, and it measured flat. Wall standings after:
+**W6 now wins outright** (median 62.5 vs 64, min 58 vs 61); W8 median
+gap narrowed to ~5 ms (72 vs 67).
+
+What remains is a memory diet, not a mystery: the arena hands out
+~70 MB/link across ~15 medium tables (shard maps ~11 MB, PreSec +
+classes ~10 MB, per-symbol values ~7 MB, symtab chunks ~8 MB, merge
+frag tables, relas copies...). Each MB reclaimed is ~256 faults —
+provable with the fault counter regardless of wall noise. That is the
+W8 endgame on this machine.
+
 ## Update — 2026-07-19 (round 27): unambiguous cuts — extraction inverted, zero-fills dropped
 
 With wall clock drowned in container noise, this round used only

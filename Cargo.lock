@@ -117,6 +117,7 @@ dependencies = [
 name = "bald-input"
 version = "0.1.0"
 dependencies = [
+ "allocator-api2",
  "anyhow",
  "bald-args",
  "bald-dynamic",

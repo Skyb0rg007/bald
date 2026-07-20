@@ -62,6 +62,17 @@ fn main() {
     }
 }
 
+fn report_mem(tag: &str) {
+    if std::env::var_os("BALD_MEM").is_some() {
+        let arena = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let get = |k: &str| {
+            status.lines().find(|l| l.starts_with(k)).unwrap_or("").to_string()
+        };
+        eprintln!("mem[{tag}]: arena={:.1}MB  {}  {}", arena as f64 / 1e6, get("RssAnon"), get("VmHWM"));
+    }
+}
+
 fn link(args: &args::Args) -> Result<()> {
     // Route Mach-O inputs to the Mach-O backend. We detect the format by
     // peeking the magic of the first concrete input file.
@@ -336,7 +347,9 @@ fn link(args: &args::Args) -> Result<()> {
     }
 
     // Phase 4: parallel copy + relocate into the output mmap.
+    report_mem("pre-write");
     output::write(&args.output, &files, &resolution, &layout, args.strip_all, &args.dynamic_linker)?;
+    report_mem("post-write");
     timer.phase("write");
 
     // Let the plugin delete its temporary object files now the output exists.
@@ -749,6 +762,7 @@ struct Timer {
     start: Instant,
     last: Instant,
     last_cpu: f64,
+    last_minflt: i64,
 }
 
 /// Whole-process CPU seconds (user+sys across all threads) so far. Lets
@@ -772,6 +786,7 @@ impl Timer {
             start: now,
             last: now,
             last_cpu: if enabled { process_cpu_secs() } else { 0.0 },
+            last_minflt: 0,
         }
     }
 
@@ -781,13 +796,23 @@ impl Timer {
             let cpu = process_cpu_secs();
             let wall = now.duration_since(self.last).as_secs_f64();
             let util = if wall > 0.0 { (cpu - self.last_cpu) / wall } else { 0.0 };
+            // Minor-fault delta per phase: kernel page-fault work is real
+            // CPU the user/util split doesn't attribute; the counter names
+            // which phase's touch pattern causes it.
+            let mf = unsafe {
+                let mut ru: libc::rusage = std::mem::zeroed();
+                libc::getrusage(libc::RUSAGE_SELF, &mut ru);
+                ru.ru_minflt
+            };
             eprintln!(
-                "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus (total {:.3} ms)",
+                "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {:>6} flt (total {:.3} ms)",
                 wall * 1e3,
+                mf - self.last_minflt,
                 now.duration_since(self.start).as_secs_f64() * 1e3,
             );
             self.last = now;
             self.last_cpu = cpu;
+            self.last_minflt = mf;
         }
     }
 }
