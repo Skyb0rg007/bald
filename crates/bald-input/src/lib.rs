@@ -14,7 +14,21 @@ use std::mem::size_of;
 use std::path::{Path, PathBuf};
 
 pub mod archive;
+pub mod cache;
 use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
+
+/// Per-global parse product: name length + routing hash + keyed confirm
+/// hash, all from one scan of the name bytes. `#[repr(C)]` + Pod so the
+/// warm-relink cache can serialize the table as raw bytes and serve it
+/// back zero-copy from its mmap.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GsymMeta {
+    pub len: u32,
+    pub _pad: u32,
+    pub h: u64,
+    pub c: u64,
+}
 use bald_args::{Input, InputKind};
 use bald_elf::*;
 
@@ -325,8 +339,32 @@ const PROBE: usize = 4 * 1024;
 /// C++ link showed one madvise per file for zero readahead benefit.
 const WILLNEED_THRESHOLD: usize = 128 * 1024;
 
+/// `mmap_input` plus the file's mtime in nanoseconds, for the warm-relink
+/// cache key. The fstat is on the already-open fd (no path walk) and is
+/// skipped entirely when the cache is disabled, preserving the "no second
+/// statx per input" property of the plain path.
+pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
+    let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let mtime_ns = if cache::enabled() {
+        file.metadata()
+            .ok()
+            .and_then(|m| {
+                use std::os::unix::fs::MetadataExt;
+                Some((m.mtime() as u64).wrapping_mul(1_000_000_000).wrapping_add(m.mtime_nsec() as u64))
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    Ok((mmap_opened(path, file)?, mtime_ns))
+}
+
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    mmap_opened(path, file)
+}
+
+fn mmap_opened(path: &Path, file: File) -> Result<&'static [u8]> {
     // Optimistically read straight into an arena reservation one byte larger
     // than the probe size: a short read proves the file fit — keep exactly
     // the filled prefix and return the tail to the arena, no staging copy,
@@ -686,11 +724,28 @@ pub fn name_bytes_hash(name: &[u8]) -> u64 {
 // only ever answers "are these equal", which is key-independent (up to
 // the collision bound), so outputs stay bit-for-bit reproducible.
 const NH_CHUNK_WORDS: usize = 1024; // 8KB of name per NH level
-const NH_KEY_WORDS: usize = NH_CHUNK_WORDS + 2;
+pub(crate) const NH_KEY_WORDS: usize = NH_CHUNK_WORDS + 2;
+
+static NH_KEYS: std::sync::OnceLock<[u64; NH_KEY_WORDS]> = std::sync::OnceLock::new();
+
+/// Install the NH key material from a warm-relink cache, BEFORE any name
+/// is hashed (cache::init_for_output runs ahead of input expansion). The
+/// cached confirm hashes are functions of these keys, so a warm run must
+/// hash with the same keys the cache was built with. Trust: an agent able
+/// to tamper with the cache file could already forge the cached hashes
+/// themselves, so persisting keys inside it adds no new attack surface —
+/// cache integrity was always the boundary. Returns false if keys were
+/// already fixed this process (the cache is then simply not used).
+pub(crate) fn install_nh_keys(keys: &[u64; NH_KEY_WORDS]) -> bool {
+    NH_KEYS.set(*keys).is_ok() || NH_KEYS.get() == Some(keys)
+}
+
+pub(crate) fn current_nh_keys() -> &'static [u64; NH_KEY_WORDS] {
+    nh_keys()
+}
 
 fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
-    static KEYS: std::sync::OnceLock<[u64; NH_KEY_WORDS]> = std::sync::OnceLock::new();
-    KEYS.get_or_init(|| {
+    NH_KEYS.get_or_init(|| {
         let mut k = [0u64; NH_KEY_WORDS];
         let bytes = std::mem::size_of_val(&k);
         let got = unsafe { libc::getrandom(k.as_mut_ptr().cast(), bytes, 0) };
@@ -700,7 +755,7 @@ fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
             // toward wrong linking — equality still requires the length and
             // routing hash to agree.
             let t = std::time::SystemTime::UNIX_EPOCH.elapsed().map(|d| d.as_nanos()).unwrap_or(0);
-            let a = &KEYS as *const _ as u64;
+            let a = &NH_KEYS as *const _ as u64;
             let mut x = (t as u64) ^ a.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
             for w in k.iter_mut() {
                 // splitmix64
@@ -852,7 +907,7 @@ pub struct ObjectFile {
     /// the strtab in each phase measured as several percent of the link per
     /// pass. Hashing here also touches the strtab while its pages are first
     /// faulted for parsing. See `sym_name_hashed_at`.
-    gsym_meta: &'static [(u32, u64, u64)],
+    gsym_meta: &'static [GsymMeta],
     /// Section name LENGTH per section index, scanned ONCE at parse.
     /// Function-sections links carry hundreds of thousands of long
     /// `.text._Z...` names, and classification, gc precompute, and binning
@@ -874,7 +929,7 @@ pub struct ObjectFile {
 impl ObjectFile {
     pub fn parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut Self> {
         // The probe is off, so `parse_impl` never returns None.
-        Ok(Self::parse_impl(name, data, false)?.unwrap())
+        Ok(Self::parse_impl(name, data, false, None)?.unwrap())
     }
 
     /// Parse, or classify as LTO input. With `probe_lto`, returns `None` as
@@ -887,6 +942,7 @@ impl ObjectFile {
         name: &'static str,
         data: &'static [u8],
         probe_lto: bool,
+        cache_key: Option<cache::Key>,
     ) -> Result<Option<&'static mut Self>> {
         if data.len() < size_of::<Ehdr>() {
             bail!("{name}: file too small to be an ELF file");
@@ -1083,12 +1139,38 @@ impl ObjectFile {
         } else {
             &*arena_box(group_sections).as_slice()
         };
+        // Warm-relink cache: after the file passes every validator (size,
+        // mtime_ns, table shapes, and a content probe over the whole
+        // symtab), the previous link's hash tables — per-global name
+        // hashes AND COMDAT signature hashes — are served straight from
+        // the cache mmap, skipping every c_str_hash2 scan below. Both
+        // paths record their tables so the teardown child can refresh the
+        // cache off the critical path.
+        let mut served: Option<(&'static [GsymMeta], &'static [GsymMeta])> = None;
+        let mut probe = 0u64;
+        if let Some(key) = cache_key
+            && symbols.len() > first_global
+        {
+            probe = cache::probe_hash(bytemuck::cast_slice(symbols));
+            served = cache::lookup(
+                key,
+                data.len() as u64,
+                symbols.len() as u32,
+                first_global as u32,
+                strtab.len() as u64,
+                probe,
+            );
+        }
+
+        let mut sig_meta: &'static [GsymMeta] = &[];
         let comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])] =
             if group_sections.is_empty() {
                 &[]
             } else {
                 let empty: (u64, u64, &'static [u8], &'static [u32]) = (0, 0, b"", &[]);
                 let out = arena_slice(group_sections.len(), empty);
+                let sig_out = arena_slice_zeroed::<GsymMeta>(group_sections.len());
+                let cached_sigs = served.map(|(_, s)| s);
                 let mut n = 0usize;
                 for &gsec in group_sections {
                     let shdr = &sections[gsec as usize];
@@ -1103,20 +1185,57 @@ impl ObjectFile {
                     if sig_idx >= symbols.len() {
                         bail!("{name}: group signature symbol index out of range");
                     }
-                    let (sig, hash, confirm) = c_str_hash2(strtab, symbols[sig_idx].st_name);
+                    let st_name = symbols[sig_idx].st_name as usize;
+                    // Row n of the cached table IS the n-th emitted group —
+                    // the emission order is a pure function of the file
+                    // bytes the validators pinned down.
+                    let (sig, hash, confirm) = match cached_sigs.and_then(|s| s.get(n)) {
+                        Some(&GsymMeta { len, h, c, .. })
+                            if st_name + len as usize <= strtab.len() =>
+                        {
+                            (&strtab[st_name..st_name + len as usize], h, c)
+                        }
+                        _ => {
+                            let (nm, h, c) = c_str_hash2(strtab, symbols[sig_idx].st_name);
+                            (nm, h, c)
+                        }
+                    };
+                    sig_out[n] = GsymMeta { len: sig.len() as u32, _pad: 0, h: hash, c: confirm };
                     out[n] = (hash, confirm, sig, content);
                     n += 1;
                 }
+                sig_meta = &sig_out[..n];
                 &out[..n]
             };
 
         // Fused name-length + routing hash + keyed confirmation hash for
-        // every global, all from ONE scan of the name bytes (`c_str_hash2`).
-        let gsym_meta: &'static [(u32, u64, u64)] = if symbols.len() > first_global {
-            let m = arena_slice_zeroed::<(u32, u64, u64)>(symbols.len() - first_global);
-            for (i, sym) in symbols[first_global..].iter().enumerate() {
-                let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
-                m[i] = (nm.len() as u32, h, c);
+        // every global, all from ONE scan of the name bytes (`c_str_hash2`)
+        // — or the cached table, zero-copy.
+        let gsym_meta: &'static [GsymMeta] = if symbols.len() > first_global {
+            let nglobals = symbols.len() - first_global;
+            let (m, hit) = match served {
+                Some((m, _)) => (m, true),
+                None => {
+                    let m = arena_slice_zeroed::<GsymMeta>(nglobals);
+                    for (i, sym) in symbols[first_global..].iter().enumerate() {
+                        let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
+                        m[i] = GsymMeta { len: nm.len() as u32, _pad: 0, h, c };
+                    }
+                    (&*m, false)
+                }
+            };
+            if let Some(key) = cache_key {
+                cache::record(
+                    key,
+                    data.len() as u64,
+                    symbols.len() as u32,
+                    first_global as u32,
+                    strtab.len() as u64,
+                    probe,
+                    m,
+                    sig_meta,
+                    hit,
+                );
             }
             m
         } else {
@@ -1195,7 +1314,7 @@ impl ObjectFile {
     #[inline]
     pub fn sym_name_hashed2_at(&self, sym_idx: usize) -> (&'static [u8], u64, u64) {
         if sym_idx >= self.first_global
-            && let Some(&(len, h, c)) = self.gsym_meta.get(sym_idx - self.first_global)
+            && let Some(&GsymMeta { len, h, c, .. }) = self.gsym_meta.get(sym_idx - self.first_global)
         {
             let start = self.symbols[sym_idx].st_name as usize;
             if start < self.strtab.len() {
@@ -1696,11 +1815,13 @@ pub fn load_all(
 pub fn parse_object_or_lto(
     name: &'static str,
     data: &'static [u8],
+    cache_key: Option<cache::Key>,
 ) -> Result<Option<&'static mut ObjectFile>> {
     if is_bitcode(data) {
         return Ok(None);
     }
-    ObjectFile::parse_impl(name, data, true).with_context(|| format!("failed to parse {name}"))
+    ObjectFile::parse_impl(name, data, true, cache_key)
+        .with_context(|| format!("failed to parse {name}"))
 }
 
 pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static mut ObjectFile> {
@@ -1783,13 +1904,19 @@ fn expand_path(
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
     }
-    let data = mmap_input(Path::new(path))?;
+    let (data, mtime_ns) = mmap_input_meta(Path::new(path))?;
     match detect_kind(data) {
         // `.gnu.lto_*` objects defer to the plugin claim pass; everything
         // else parses right here, while the just-read bytes are hot. The
         // path IS the display name — no copy, no UTF-8 revalidation — and
-        // one fused walk both classifies and parses.
-        Kind::Object => match parse_object_or_lto(path, data)? {
+        // one fused walk both classifies and parses. Whole regular files
+        // carry a cache key (path + mtime); archive members don't — the
+        // warm-relink hash cache only covers standalone objects.
+        Kind::Object => match parse_object_or_lto(
+            path,
+            data,
+            Some(cache::Key { path, mtime_ns }),
+        )? {
             Some(obj) => Ok(RawGroup::One(RawInput::Object(obj))),
             None => Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit {
                 name: path,
@@ -1807,7 +1934,7 @@ fn expand_path(
                 .with_min_len(32)
                 .map(|m| {
                     if whole_archive {
-                        return Ok(match parse_object_or_lto(m.name, m.data)? {
+                        return Ok(match parse_object_or_lto(m.name, m.data, None)? {
                             Some(obj) => RawInput::Object(obj),
                             None => RawInput::Lto(arena_box(LtoUnit {
                                 name: m.name,

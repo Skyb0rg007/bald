@@ -51,6 +51,9 @@ fn main() {
             for p in output::take_deferred_unlinks() {
                 let _ = std::fs::remove_file(p);
             }
+            // Refresh the warm-relink hash cache — also in the lingering
+            // child, so no link ever pays the write on its critical path.
+            bald_input::cache::persist();
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
@@ -86,6 +89,12 @@ fn link(args: &args::Args) -> Result<()> {
     }
 
     let mut timer = Timer::new(args.stats);
+
+    // Warm-relink hash cache: load the previous link's parse-derived name
+    // hashes (validated per file — see bald_input::cache) so unchanged
+    // inputs skip the biggest single CPU block of the link. The refreshed
+    // cache is written by the teardown child after the parent is released.
+    input::cache::init_for_output(&args.output);
 
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
