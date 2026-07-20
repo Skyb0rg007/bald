@@ -707,6 +707,47 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 37): the precompute joins dedup; the handoff channel dies
+
+Two structural changes, both verified with 15-25 alternating paired runs
+(hyperfine blocks are useless at this VM's ±10 ms noise; pairing is the
+only reliable instrument here).
+
+- **The gc precompute moved into the dedup+phase1 join.** It reads
+  parsed relocations — not comdat verdicts, not resolution — so it
+  belongs beside the serial COMDAT group walk and phase 1, which left
+  the pool underused. It now finishes before the resolve/classify join
+  starts: the resolve arm takes it from a plain slot after phase 2
+  (the round-35 mpsc channel and its 1-thread yield loop are deleted),
+  and the classify arm starts on classify immediately instead of
+  carrying the precompute in front of its own work. W8, 20 pairs:
+  median 69.2 → 66.5 ms, min 60.6 → 58.9, 14/20 pairs. Matched stats
+  runs put the resolve span 21.5 → 18.5 ms. W6 unchanged.
+- **The build-id digest became spliceable** — per-chunk partials seeded
+  by absolute chunk index plus an ordered fold — and pools of 8+
+  threads pre-hash the finished middle of the content region (all but
+  chunk 0, where the headers land post-join, and the chunk straddling
+  the metadata tail) while the tail arm is still assembling. At 4
+  threads this measured a ~1 ms net LOSS (18/25 pairs against): the
+  pre-hash competes with the tail arm's parallel scatter, which is the
+  join's critical path — so narrow pools keep the whole digest at the
+  end. The gate is a scheduling choice only; ids come out bit-identical
+  on both paths (outputs verified byte-identical at 4 and 8 threads).
+  This is the first hardware-conditional decision in the tree, and the
+  shape to copy: never lose on small hosts, take the free win on wide
+  ones.
+
+Also checked: `dedup_comdats` is already sharded and parallel (the
+"serial" note in main.rs was stale — 66k groups, ~10 ms serial once,
+~3.8 ms now); no further overlap available in the pre-stage.
+
+Standings after (same session, 25-40 runs each, min/mean): W1 11.4/12.6
+vs wild 26.5/29.4; W5 10.0/11.9 vs 15.7/26.2; W7 11.4/13.4 vs
+13.6/22.3; musl 4.4/5.0 vs 7.1/8.0; W6 53.6/61.2 vs 58.2/67.8; W8
+58.5/68.4 vs 59.9/67.9. Every workload led on min; W8's mean inside the
+noise band — the paired runs above are the honest measure of its
+margin.
+
 ## Update — 2026-07-20 (round 36): the 1-thread regime, and three write-phase hypotheses killed
 
 The round's one keeper is an instruction cut aimed at small hosts: the
