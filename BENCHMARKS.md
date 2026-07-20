@@ -707,6 +707,37 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 41): the merge scan joins the cache; apply sheds two dispatches
+
+Instruction counts stay trustworthy on a host whose wall clock is not,
+so the diet continued by callgrind. Warm W8: **455.8M → 442.6M**; the
+warm relink now runs **−29.2%** below the session's 625.5M start, and
+warm-vs-disabled at one thread is 205 vs 244 ms median (−16%) on the
+current (further degraded) boot.
+
+- **The SHF_MERGE fragment scan joined the warm-relink cache** — the
+  fourth per-file-pure table family (fragment boundaries, FxHash
+  fragment hashes, shard counting-sort; ~11M instructions on W8). Same
+  validated-this-run gate as the gc tables; the cross-file
+  first-occurrence dedup stays live per link, since it depends on the
+  file set.
+- **apply_relocations monomorphized over the architecture**: the arch
+  test ran once per RELOCATION — half a million wasted tests per large
+  link — and the compile-time split also drops the entire aarch64
+  block out of the x86-64 instantiation's hot loop. reloc_width became
+  a 256-entry table instead of a second match per relocation.
+- **The symtab/strtab name scatter** copies names with an inline word
+  loop instead of a memcpy call per name (~100k dispatch-dominated
+  calls at ~40 instructions each; the word loop is ~14).
+- **A latent staleness bug fixed while wiring the third cache client**:
+  record_gcpre marked the cache stale before checking the file was
+  cacheable at all, so a gc link with archive members would have
+  rewritten the cache on every warm run.
+
+Verified: byte-identical cold/warm on W5/W6/W8; suite green (219); 60
+more warm-relink differential programs against GNU ld and 6,468
+semantic-fuzzer runs, all clean.
+
 ## Update — 2026-07-20 (round 40): consolidation on a degrading host
 
 The container VM restarted three times during rounds 35-39, each boot
