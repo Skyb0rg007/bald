@@ -286,7 +286,12 @@ enum SecClass {
     /// dropped for the rest (decided in the serial fold).
     RiscvAttrs,
     /// Placed in the file-local chunk `chunk` at `rel` bytes past its base.
-    Normal { chunk: u32, rel: u64 },
+    /// `rel` is u32 — one FILE's sections of one output name summing past
+    /// 4GiB is rejected at pack time with a clear error — which keeps the
+    /// per-section entry at 8 bytes instead of 16 (~300k sections on a
+    /// mold-scale link; every fresh table page is a fault on the
+    /// THP-less machines this linker targets).
+    Normal { chunk: u32, rel: u32 },
 }
 
 /// One file's contribution to one output section: every same-named placed
@@ -778,7 +783,13 @@ fn pack_file(
                 }
                 c.align = c.align.max(align);
                 c.size = align_up(c.size, align);
-                classes[shndx] = SecClass::Normal { chunk: ci as u32, rel: c.size };
+                anyhow::ensure!(
+                    c.size <= u32::MAX as u64,
+                    "{}: sections named {} exceed 4GiB in one object",
+                    obj.name,
+                    String::from_utf8_lossy(c.name)
+                );
+                classes[shndx] = SecClass::Normal { chunk: ci as u32, rel: c.size as u32 };
                 c.size += sec_size;
             }
         }
@@ -908,7 +919,13 @@ fn classify_file(
         }
         c.align = c.align.max(align);
         c.size = align_up(c.size, align);
-        classes[shndx] = SecClass::Normal { chunk: ci as u32, rel: c.size };
+        anyhow::ensure!(
+                    c.size <= u32::MAX as u64,
+                    "{}: sections named {} exceed 4GiB in one object",
+                    obj.name,
+                    String::from_utf8_lossy(c.name)
+                );
+                classes[shndx] = SecClass::Normal { chunk: ci as u32, rel: c.size as u32 };
         c.size += sec_size;
     }
     // Arena-boxed: FileBin carries an inline chunk array, and letting the
@@ -1154,7 +1171,7 @@ pub fn bin_core(
                         },
                         SecClass::Normal { chunk, rel } => {
                             let (idx, base) = places[chunk as usize];
-                            Placement { out_sec: idx, offset: base + rel }
+                            Placement { out_sec: idx, offset: base + rel as u64 }
                         }
                     };
                 }

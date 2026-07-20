@@ -707,6 +707,31 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 31): the container IS the target
+
+Reframe, on the correct observation that a beefy machine makes linker
+time insignificant anyway: the 4-core, THP-less, memory-tight
+container is the REPRESENTATIVE deployment — CI runners, containers,
+loaded laptops — and is the primary optimization target from here.
+Constrained-machine behavior (page faults, working set, locality) is
+the main line, not a caveat to explain away.
+
+Ledger items closed under that lens: COMDAT shard-sort copies hold
+u32 indices into the parse-time group table instead of 32-byte tuples
+(a quarter of the pages); SecClass packs 16 → 8 bytes (u32
+chunk-relative offset, with a clear pack-time error if one object's
+sections of one output name exceed 4GiB — beyond any real toolchain
+output). Arena: 53.8 → 49.9 MB handed out; peak RssAnon 70.8 → 66 MB.
+Day totals: RssAnon 88 → 66 MB (−25%), arena 70 → 50 MB, faults ~36k
+→ ~26k same-window. All byte-identical; 219/219; 2,260 seeds.
+
+Remaining anonymous working set is dominated by genuinely-live data
+(values, gsym_meta, placements, shard maps, frag maps, relas table).
+The next constrained-machine lever is locality: precompute compacts a
+GOT-relevant relocation subset during the classify window so the
+layout scan streams a fraction of the rela bytes — the wild-style
+move that fits bald's phase structure.
+
 ## Update — 2026-07-20 (round 30): per-global flag bytes; the miss floor named
 
 Head-to-head cache profile answered "what is wild doing better" with
