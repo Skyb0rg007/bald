@@ -58,14 +58,26 @@ link against.
 - COMDAT group deduplication (C++ vague linkage)
 - Weak / common / duplicate / undefined symbol semantics with batch
   diagnostics
-- **Performance** (linking a real program — a release ripgrep, ~110 MB of
-  input, `--gc-sections -z now`, output on tmpfs; `scripts/bench-real.sh`):
-  on par with **mold**, ahead of **lld** (~1.6×), **gold** (~3×) and **bfd**
-  (~6×), and within ~1.3–1.7× of **wild** (the current fastest). Resolution,
-  layout, gc, symbol-table and build-id work are all rayon-parallel;
-  `--stats` prints per-phase wall times. The remaining gap to wild is the
-  output write (a smaller image via `.debug_str` merge, and a lower-overhead
-  I/O path) — tracked as the next work.
+- **Performance**: bald leads **wild** (the previous fastest) on every
+  workload in the benchmark suite on the 4-core reference container —
+  from ~1.1-1.25× on the largest real link (relinking mold itself, ~110 MB
+  of input, with and without `--gc-sections`) to ~2× on many-object and
+  archive workloads — and leads single-threaded as well (~1.2×, measured
+  at one rayon thread; small-runner CPU-bound links track instruction
+  count, where bald does ~35-50% less work than wild on the same link).
+  mold, lld, gold and bfd trail further (see BENCHMARKS.md for the full
+  history and methodology, including how the numbers were kept honest on
+  a noisy shared host). Resolution, layout, gc, symbol-table and
+  build-id work are all rayon-parallel; `--stats` prints per-phase wall
+  times. **Warm relinks** — same or mostly-unchanged inputs, the shape
+  of every edit-compile-link loop — additionally reuse the previous
+  link's parse-derived tables (name hashes, COMDAT signatures, section
+  name lengths, gc edge lists) from a validated cache beside the output
+  (`<output>.bald-cache`, `BALD_CACHE=0` to disable): ~27% fewer
+  instructions and ~12-15% less wall than a cold link, with byte-identical
+  output. Every cached table is revalidated per file (size, mtime_ns,
+  and content probes over the symbol and section-name tables) — stricter
+  than the mtime-only rules of the build system invoking the linker.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,

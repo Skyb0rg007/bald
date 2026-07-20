@@ -707,6 +707,32 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 40): consolidation on a degrading host
+
+The container VM restarted three times during rounds 35-39, each boot
+slower and noisier than the last (the current one runs every linker
+~50% slower than the session's first boot, with 150-220 ms outliers
+hitting bald and wild alike). Numbers across boots are NOT comparable;
+the quiet-window paired measurements recorded in rounds 37-39 are the
+standings of record. What this round did:
+
+- Re-verified the full battery on the fresh boot: W5/W6/W8 outputs
+  byte-identical to the references (cold and warm), all workloads
+  execute, suite green 219/219.
+- Same-boot mins, for what they are worth on this hardware: W1 17.0 vs
+  wild 37.8, W5 14.3 vs 18.8, W7 15.8 vs 21.7, musl 5.2 vs 9.0 — the
+  ratios track the quiet-window numbers even where the absolutes are
+  inflated.
+- README's performance section was still describing the pre-round-19
+  world ("within ~1.3-1.7× of wild ... the remaining gap is the output
+  write") — rewritten to the current truth with pointers here.
+
+Methodology note for whoever continues: on this class of host, trust
+(1) callgrind instruction counts (immune to noise), (2) alternating
+paired runs with medians, (3) single-boot mins — in that order. Plain
+hyperfine means across sessions have been misleading every time the VM
+migrated.
+
 ## Update — 2026-07-20 (round 39): the cache grows — section names and the gc precompute
 
 Round 38's cache architecture paying out, two extensions in one
