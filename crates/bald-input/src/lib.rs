@@ -853,11 +853,15 @@ pub struct ObjectFile {
     /// pass. Hashing here also touches the strtab while its pages are first
     /// faulted for parsing. See `sym_name_hashed_at`.
     gsym_meta: &'static [(u32, u64, u64)],
-    /// Section name per section index, scanned ONCE at parse. Function-
-    /// sections links carry hundreds of thousands of long `.text._Z...`
-    /// names, and classification, gc precompute, and binning each re-ran
-    /// the NUL scan over them; `section_name` now serves an index load.
-    sec_names: &'static [&'static [u8]],
+    /// Section name LENGTH per section index, scanned ONCE at parse.
+    /// Function-sections links carry hundreds of thousands of long
+    /// `.text._Z...` names, and classification, gc precompute, and binning
+    /// each re-ran the NUL scan over them; `section_name` now rebuilds the
+    /// slice from `shstrtab + sh_name` and this length. Lengths, not fat
+    /// pointers: a mold-scale link has ~300k sections, and 4 bytes per
+    /// entry instead of 16 is ~3.6MB fewer fresh arena pages (each 4KB of
+    /// which is a page fault on THP-less machines).
+    sec_name_lens: &'static [u32],
     /// Decompressed contents of SHF_COMPRESSED (and legacy .zdebug_*)
     /// sections: shndx → (bytes, alignment). Everything downstream sees the
     /// uncompressed view — relocation offsets refer to it.
@@ -1119,10 +1123,10 @@ impl ObjectFile {
             &[]
         };
 
-        let sec_names: &'static [&'static [u8]] = {
-            let m = arena_slice(sections.len(), b"" as &'static [u8]);
+        let sec_name_lens: &'static [u32] = {
+            let m = arena_slice_zeroed::<u32>(sections.len());
             for (i, shdr) in sections.iter().enumerate() {
-                m[i] = c_str_static(shstrtab, shdr.sh_name);
+                m[i] = c_str_static(shstrtab, shdr.sh_name).len() as u32;
             }
             m
         };
@@ -1141,7 +1145,7 @@ impl ObjectFile {
             group_sections,
             comdat_groups,
             gsym_meta,
-            sec_names,
+            sec_name_lens,
             decompressed,
         })))
     }
@@ -1155,8 +1159,13 @@ impl ObjectFile {
     pub fn section_name(&self, shdr: &Shdr) -> &'static [u8] {
         let off = (shdr as *const Shdr as usize).wrapping_sub(self.sections.as_ptr() as usize);
         let idx = off / std::mem::size_of::<Shdr>();
-        if off % std::mem::size_of::<Shdr>() == 0 && idx < self.sec_names.len() {
-            return self.sec_names[idx];
+        if off % std::mem::size_of::<Shdr>() == 0 && idx < self.sec_name_lens.len() {
+            let start = shdr.sh_name as usize;
+            // In bounds by construction: the parse-time scan measured this
+            // length inside `shstrtab`.
+            if start <= self.shstrtab.len() {
+                return &self.shstrtab[start..start + self.sec_name_lens[idx] as usize];
+            }
         }
         c_str_static(self.shstrtab, shdr.sh_name)
     }

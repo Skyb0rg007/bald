@@ -763,6 +763,7 @@ struct Timer {
     last: Instant,
     last_cpu: f64,
     last_minflt: i64,
+    last_arena: usize,
 }
 
 /// Whole-process CPU seconds (user+sys across all threads) so far. Lets
@@ -787,6 +788,7 @@ impl Timer {
             last: now,
             last_cpu: if enabled { process_cpu_secs() } else { 0.0 },
             last_minflt: 0,
+            last_arena: 0,
         }
     }
 
@@ -804,15 +806,18 @@ impl Timer {
                 libc::getrusage(libc::RUSAGE_SELF, &mut ru);
                 ru.ru_minflt
             };
+            let arena = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
             eprintln!(
-                "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {:>6} flt (total {:.3} ms)",
+                "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {:>6} flt  +{:>5.1}MB (total {:.3} ms)",
                 wall * 1e3,
                 mf - self.last_minflt,
+                (arena - self.last_arena) as f64 / 1e6,
                 now.duration_since(self.start).as_secs_f64() * 1e3,
             );
             self.last = now;
             self.last_cpu = cpu;
             self.last_minflt = mf;
+            self.last_arena = arena;
         }
     }
 }
