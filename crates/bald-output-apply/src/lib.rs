@@ -84,6 +84,25 @@ pub fn apply_relocations(
     if layout.arch == Arch::Riscv64 {
         return riscv64::apply_section(job, dst, obj, resolution, layout, src);
     }
+    // Monomorphize the per-relocation loop on the architecture: the arch
+    // test ran once per relocation (half a million wasted tests on a large
+    // link), and the compile-time split also drops the entire aarch64
+    // block out of the x86-64 instantiation's hot loop.
+    if layout.arch == Arch::Aarch64 {
+        apply_relocations_arch::<true>(job, dst, obj, resolution, layout, src)
+    } else {
+        apply_relocations_arch::<false>(job, dst, obj, resolution, layout, src)
+    }
+}
+
+fn apply_relocations_arch<const A64: bool>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    layout: &Layout,
+    src: &'static [u8],
+) -> Result<()> {
     let shndx = job.shndx as usize;
     let relas = obj.relas_for(shndx)?;
     let values = &layout.values[job.file as usize];
@@ -154,7 +173,7 @@ pub fn apply_relocations(
 
         // aarch64 relocations use their own instruction-field encodings and
         // bounds checking; the x86-64 match below never sees them.
-        if layout.arch == Arch::Aarch64 {
+        if A64 {
             // aarch64::apply takes an error builder; this closure is created
             // only on the aarch64 path (never for x86-64 links).
             let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
@@ -711,20 +730,33 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
     Ok(())
 }
 
+/// Write width per relocation type, as a 256-entry table: the per-reloc
+/// bounds check in the apply loop was paying a second `match` dispatch per
+/// relocation; one byte load replaces it. Types >= 256 (the aarch64 range)
+/// keep the old match's default of 4 exactly.
+static RELOC_WIDTH: [u8; 256] = {
+    let mut w = [4u8; 256];
+    // Must match the write width the apply pass uses for each type: the
+    // bounds check reserves reloc_width(rtype) bytes, so any 8-byte writer
+    // (including the 64-bit TLS offsets) must report 8 or a relocation
+    // near a section's end writes out of bounds.
+    w[R_X86_64_64 as usize] = 8;
+    w[R_X86_64_PC64 as usize] = 8;
+    w[R_X86_64_TPOFF64 as usize] = 8;
+    w[R_X86_64_DTPOFF64 as usize] = 8;
+    // The 2-byte `call *(%rax)` rewrite; a call at a section's very end
+    // must not be rejected by the 4-byte default.
+    w[R_X86_64_TLSDESC_CALL as usize] = 2;
+    w[R_X86_64_16 as usize] = 2;
+    w[R_X86_64_PC16 as usize] = 2;
+    w[R_X86_64_8 as usize] = 1;
+    w[R_X86_64_PC8 as usize] = 1;
+    w
+};
+
+#[inline]
 pub fn reloc_width(rtype: u32) -> usize {
-    match rtype {
-        // Must match the write width the apply pass uses for each type: the
-        // bounds check in apply_relocations reserves reloc_width(rtype) bytes,
-        // so any 8-byte writer (including the 64-bit TLS offsets) must report 8
-        // or a relocation near a section's end writes out of bounds.
-        R_X86_64_64 | R_X86_64_PC64 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF64 => 8,
-        // The 2-byte `call *(%rax)` rewrite; a call at a section's very end
-        // must not be rejected by the 4-byte default.
-        R_X86_64_TLSDESC_CALL => 2,
-        R_X86_64_16 | R_X86_64_PC16 => 2,
-        R_X86_64_8 | R_X86_64_PC8 => 1,
-        _ => 4,
-    }
+    if rtype < 256 { RELOC_WIDTH[rtype as usize] as usize } else { 4 }
 }
 
 #[inline]

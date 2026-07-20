@@ -594,10 +594,34 @@ pub fn write(
                 for &(mut sym, name) in entries {
                     sym.st_name = so as u32;
                     // SAFETY: unit ranges are disjoint by the prefix sums;
-                    // each stays within the regions sized from the same sums.
+                    // each stays within the regions sized from the same
+                    // sums. Names are copied with an inline word loop —
+                    // the average symbol name is a few dozen bytes, and a
+                    // memcpy call's fixed dispatch dominated at that size
+                    // (~100k calls per large link).
                     unsafe {
-                        std::ptr::copy_nonoverlapping(name.as_ptr(), strp.add(so), name.len());
-                        strp.add(so + name.len()).write(0);
+                        let n = name.len();
+                        let (s, d) = (name.as_ptr(), strp.add(so));
+                        if n >= 8 {
+                            let mut i = 0;
+                            while i + 8 <= n {
+                                d.add(i).cast::<u64>().write_unaligned(
+                                    s.add(i).cast::<u64>().read_unaligned(),
+                                );
+                                i += 8;
+                            }
+                            // Overlapping tail word covers the remainder.
+                            d.add(n - 8).cast::<u64>().write_unaligned(
+                                s.add(n - 8).cast::<u64>().read_unaligned(),
+                            );
+                        } else {
+                            let mut i = 0;
+                            while i < n {
+                                *d.add(i) = *s.add(i);
+                                i += 1;
+                            }
+                        }
+                        strp.add(so + n).write(0);
                         symp.add(si).write(sym);
                     }
                     so += name.len() + 1;

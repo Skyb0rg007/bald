@@ -45,13 +45,19 @@ fn shard_of(h: u64) -> usize {
 
 /// One scanned fragment: its hash, original index within the section
 /// (offset maps are built in original order), and byte range.
-#[derive(Clone, Copy)]
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct FragScan {
     h: u64,
     fi: u32,
     in_off: u32,
     len: u32,
+    /// Explicit pad: keeps the struct free of implicit padding so the
+    /// warm-relink cache can serialize the tables as raw bytes.
+    _pad: u32,
 }
+
+const FRAG_ZERO: FragScan = FragScan { h: 0, fi: 0, in_off: 0, len: 0, _pad: 0 };
 
 /// One merge section's scan result: fragments counting-sorted by shard
 /// (stable), plus the shard boundary offsets.
@@ -69,7 +75,7 @@ fn bucket_by_shard(v: &'static mut [FragScan]) -> ScanSec {
     }
     let sorted = bald_input::arena_slice(
         v.len(),
-        FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+        FRAG_ZERO,
     );
     let mut cursor = offsets;
     for &e in v.iter() {
@@ -88,6 +94,45 @@ fn bucket_by_shard(v: &'static mut [FragScan]) -> ScanSec {
 /// ~12MB of .debug_str on a ripgrep link — and reads only `files` and the
 /// merge-input list, so the parallel binning path runs it CONCURRENTLY with
 /// the serial chunk fold.
+/// Serve one merge section's scan from the warm-relink cache: walk the
+/// file's blob for a record with this section index, and check the shard
+/// count still matches. The tables are Pod slices into the cache mmap.
+fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
+    let blob = bald_input::cache::mergescan(name)?;
+    if blob.len() < 8 {
+        return None;
+    }
+    let rd = |o: usize| -> Option<usize> {
+        Some(u32::from_le_bytes(blob.get(o..o + 4)?.try_into().ok()?) as usize)
+    };
+    let nsecs = u32::from_le_bytes(blob[0..4].try_into().ok()?) as usize;
+    let mut off = 8usize;
+    let owidth = (NSH + 1) * 4;
+    for _ in 0..nsecs {
+        let sx = rd(off)?;
+        let nfrags = rd(off + 4)?;
+        let obytes = (off + 8, off + 8 + owidth);
+        let fstart = obytes.1.next_multiple_of(8);
+        let fbytes = (fstart, fstart.checked_add(nfrags.checked_mul(size_of::<FragScan>())?)?);
+        if fbytes.1 > blob.len() {
+            return None;
+        }
+        if sx == shndx as usize {
+            let offsets: &'static [u32] = bytemuck::cast_slice(&blob[obytes.0..obytes.1]);
+            let offsets: &'static [u32; NSH + 1] = offsets.try_into().ok()?;
+            let frags: &'static [FragScan] = bytemuck::cast_slice(&blob[fbytes.0..fbytes.1]);
+            // Internal consistency: the shard offsets must partition the
+            // fragment table.
+            if *offsets.last()? as usize != frags.len() {
+                return None;
+            }
+            return Some((frags, offsets));
+        }
+        off = fbytes.1;
+    }
+    None
+}
+
 fn scan_merge_sections(
     files: &[FileRef],
     merge_inputs: &[(u32, u32)],
@@ -96,6 +141,26 @@ fn scan_merge_sections(
         .par_iter()
         .map(|&(file_idx, shndx)| -> Result<ScanSec> {
             let obj = &files[file_idx as usize];
+            // Warm path: the fragment boundaries, hashes (FxHasher —
+            // unkeyed, deterministic), and shard sort are pure functions
+            // of the section bytes, all pinned by the file's validated
+            // cache entry.
+            let record = |sec: ScanSec, hit: bool| {
+                bald_input::cache::record_mergescan(
+                    obj.name,
+                    bald_input::cache::MergeScanSec {
+                        shndx,
+                        nfrags: sec.0.len() as u32,
+                        offsets: bytemuck::cast_slice(&sec.1[..]),
+                        frags: bytemuck::cast_slice(sec.0),
+                    },
+                    hit,
+                );
+            };
+            if let Some(sec) = cached_merge_scan(obj.name, shndx) {
+                record(sec, true);
+                return Ok(sec);
+            }
             let shdr = &obj.sections[shndx as usize];
             let data = obj.section_bytes(shndx as usize)?;
             let hash = |b: &[u8]| {
@@ -118,7 +183,7 @@ fn scan_merge_sections(
                 };
                 let v = bald_input::arena_slice(
                     count,
-                    FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+                    FRAG_ZERO,
                 );
                 let mut start = 0usize;
                 if data.len() < 128 {
@@ -130,6 +195,7 @@ fn scan_merge_sections(
                                 fi: i as u32,
                                 in_off: start as u32,
                                 len: (pos + 1 - start) as u32,
+                                _pad: 0,
                             };
                             start = pos + 1;
                             i += 1;
@@ -142,17 +208,22 @@ fn scan_merge_sections(
                             fi: i as u32,
                             in_off: start as u32,
                             len: (nul + 1 - start) as u32,
+                            _pad: 0,
                         };
                         start = nul + 1;
                     }
                 }
-                Ok(bucket_by_shard(v))
+                {
+                let sec = bucket_by_shard(v);
+                record(sec, false);
+                Ok(sec)
+            }
             } else {
                 let entsize = (shdr.sh_entsize as usize).max(1);
                 let count = data.len() / entsize;
                 let v = bald_input::arena_slice(
                     count,
-                    FragScan { h: 0, fi: 0, in_off: 0, len: 0 },
+                    FRAG_ZERO,
                 );
                 for (i, slot) in v.iter_mut().enumerate() {
                     let pos = i * entsize;
@@ -161,9 +232,14 @@ fn scan_merge_sections(
                         fi: i as u32,
                         in_off: pos as u32,
                         len: entsize as u32,
+                        _pad: 0,
                     };
                 }
-                Ok(bucket_by_shard(v))
+                {
+                let sec = bucket_by_shard(v);
+                record(sec, false);
+                Ok(sec)
+            }
             }
         }))
 }
@@ -536,7 +612,7 @@ fn dedup_frags(
                 let data = files[file_idx as usize]
                     .section_bytes(shndx as usize)
                     .expect("validated in phase 1");
-                for &FragScan { h, fi, in_off, len } in own {
+                for &FragScan { h, fi, in_off, len, .. } in own {
                     let frag = &data[in_off as usize..(in_off + len) as usize];
                     let (out, owned) = match table.entry(
                         h,

@@ -157,6 +157,7 @@ dependencies = [
  "bald-input",
  "bald-layout-types",
  "bald-resolve",
+ "bytemuck",
  "hashbrown",
  "memchr",
  "rayon",
