@@ -707,6 +707,32 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 42): runtime work moved to compile time — and PGO falsified
+
+An audit of "what do we compute at runtime that is actually constant"
+turned up one keeper and one heavyweight negative:
+
+- **scan_file's relocation-class table is now const-evaluated** — it
+  was rebuilt on every call (once per input file per link) though it
+  depends only on (pie, shared); all four variants are baked into a
+  static. Warm W8 442.6M → 442.1M, byte-identical. Small, but strictly
+  the right direction, and the audit confirms the rest of the constant
+  surface (reloc widths, digest seeds, linker-defined name sets,
+  shard constants) was already compile-time.
+- **Profile-guided optimization: measured SLOWER, not adopted.** Full
+  PGO cycle with matching LLVM-21 llvm-profdata (rustup llvm-tools),
+  profiles from all six workloads cold+warm: instructions dropped
+  442.1M → 430.2M (inlining), but wall REGRESSED on both pool widths
+  — 1-thread median 167.7 → 172.6 ms, 4-thread 63.4 → 65.1 (PGO won
+  only 6/14 pairs). The layout/inlining choices lose more in locality
+  than the retired instructions gain. With the build-pipeline
+  complexity it would add, that is a clear no. (Worth ONE retry on a
+  quiet host someday — profiles collected on a degraded VM are a
+  possible confound — but the burden of proof is on PGO now.)
+
+Byte-identical on W5/W6/W8 cold and warm; suite green (the recurring
+flake fired once and passed on rerun).
+
 ## Update — 2026-07-20 (round 41): the merge scan joins the cache; apply sheds two dispatches
 
 Instruction counts stay trustworthy on a host whose wall clock is not,
