@@ -707,6 +707,37 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 43): the hot-loop audit — one algorithmic cut, the floor mapped
+
+Challenged on "hot loops and difficult algorithms usually hold juice",
+the loops were audited with per-iteration instruction counts. The
+keeper: **write_dynamic classified every abs64 site TWICE** — the
+RELATIVE and symbolic .rela.dyn passes each walked the full site list,
+each re-loading the relocation and placement, each re-deriving
+interposability. One classification walk now feeds both emissions
+(order preserved exactly; non-PIE dynamic executables keep their own
+single walk). Warm W8 442.1M → 435.8M (−6.3M — double the estimate;
+the duplicate loads mattered as much as the duplicate derivation).
+Verified byte-identical, suite green, 50 differential programs and
+4,332 DSO-fuzzer runs clean.
+
+The floor, as measured, for whoever hunts next — per-iteration costs
+of every hot loop, after 43 rounds of algorithmic replacement (sharded
+interning, counting sorts, class tables, dense gc tables, hybrid BFS,
+fused single-pass hashing, and the warm-relink cache):
+
+  apply_relocations   ~70 inst/reloc × 485k   bounds+dispatch+write, real work
+  scan_file           ~37 inst/reloc × 627k   class-table load + resolution loads
+  gc drain            ~20 inst/edge           atomic mark + dense-table load
+  parse (warm)        ~20 inst/symbol         header walks, tables cache-served
+  symtab scatter      ~30 inst/symbol         inline word-copy + prefix-sum bases
+
+Remaining sized-but-unbuilt candidates: copy-job coalescing (~1% on
+W8's 59k jobs, conflicts with the copy+apply cache fusion that is
+load-bearing; only worth it on -ffunction-sections regimes), and
+threading the scan's abs64 gidx into the site list (couples scan
+output to resolution state — deferred).
+
 ## Update — 2026-07-20 (round 42): runtime work moved to compile time — and PGO falsified
 
 An audit of "what do we compute at runtime that is actually constant"
