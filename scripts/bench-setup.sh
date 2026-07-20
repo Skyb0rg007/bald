@@ -1,0 +1,204 @@
+#!/bin/bash
+# Regenerate the full benchmark environment on a fresh container. The
+# perf work's fixtures previously lived partly in /tmp (which dies with
+# the container) and partly in ad hoc home directories; this script makes
+# every workload and byte-identity reference reproducible:
+#
+#   W1   $BENCH/w1        2000 synthetic C objects (many-objects regime)
+#   musl $BENCH/musl      one object + musl libc.a  (archive regime)
+#   W5   $BENCH/cpp-dbg   300 C++ -g TUs, long mangled names
+#   W7   $BENCH/fs        same TUs, -ffunction-sections -fdata-sections
+#   W6   $BENCH/mold-link.rsp     mold self-link (real 700-object link)
+#   W8   $BENCH/mold-fs-link.rsp  same + --gc-sections
+#   refs $BENCH/refs/     bald reference outputs for byte-identity checks
+#
+# References are regenerated with the CURRENT bald: the oracle is
+# "identical across runs now, and byte-identical after future changes
+# that claim output-preserving semantics".
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REF=/home/user/reference
+BENCH="$REF/bench"
+mkdir -p "$BENCH"
+log() { echo "==> $*"; }
+
+# --- W1: synthetic C objects ---------------------------------------------
+N=2000
+if [ ! -f "$BENCH/w1/s$((N-1)).o" ]; then
+    log "W1: generating $N C objects"
+    mkdir -p "$BENCH/w1"
+    for ((i = 0; i < N; i++)); do
+        next=$((i + 1))
+        if ((next < N)); then decl="extern int step$next(int);"; body="return step$next(x + val$i);"
+        else decl=""; body="return x + val$i;"; fi
+        cat > "$BENCH/w1/s$i.c" <<EOF
+$decl
+int val$i = 1;
+static int h$i(int x) { int r = x; for (int j = 0; j < 10; j++) r = r * 31 + j; return r; }
+int step$i(int x) { $body }
+const char msg$i[] = "padding string for rodata content in object $i";
+EOF
+    done
+    cat > "$BENCH/w1/main.c" <<'EOF'
+extern int step0(int);
+void _start(void) {
+    long code = step0(1) & 63;
+    __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"(code) : "rax", "rdi");
+    __builtin_unreachable();
+}
+EOF
+    ( cd "$BENCH/w1" && ls *.c | xargs -P "$(nproc)" -n 32 cc -c -O1 )
+fi
+
+# --- musl workload --------------------------------------------------------
+if command -v musl-gcc >/dev/null 2>&1 && [ ! -f "$BENCH/musl/main.o" ]; then
+    log "musl: compiling main.o"
+    mkdir -p "$BENCH/musl"
+    printf '#include <stdio.h>\nint main(void){ printf("hi\\n"); return 42; }\n' > "$BENCH/musl/main.c"
+    musl-gcc -c -O1 -o "$BENCH/musl/main.o" "$BENCH/musl/main.c"
+fi
+
+# --- W5 / W7: C++ workload generator --------------------------------------
+TUS=300
+gen_cpp() {
+    local dir="$1"
+    mkdir -p "$dir"
+    cat > "$dir/common.hpp" <<'EOF'
+#pragma once
+namespace deeply { namespace nested { namespace project { namespace infrastructure {
+template <typename ValueType, int Dimension, bool EnableValidation>
+struct GenericContainerImplementation {
+    ValueType storage[Dimension];
+    inline __attribute__((noinline)) ValueType accumulate_with_validation(ValueType seed) {
+        ValueType acc = seed;
+        for (int i = 0; i < Dimension; i++) { storage[i] = acc + i; acc += storage[i] ^ (acc >> 3); }
+        return acc;
+    }
+};
+template <typename T, int N>
+inline __attribute__((noinline)) T polymorphic_transformation_kernel(T input) {
+    GenericContainerImplementation<T, N, true> container;
+    return container.accumulate_with_validation(input) + N;
+}
+}}}}
+EOF
+    python3 - "$dir" "$TUS" <<'PYEOF'
+import sys
+d, tus = sys.argv[1], int(sys.argv[2])
+R = 12
+def unit(i): return f"translation_unit_{i:03d}"
+def routine(k): return f"exported_computation_routine_number_{k:02d}_with_extended_identifier"
+for i in range(tus):
+    nxt = (i + 1) % tus
+    out = ['#include "common.hpp"']
+    out.append("namespace deeply { namespace nested { namespace project { namespace %s {" % unit(nxt))
+    for k in range(R):
+        out.append(f"long {routine(k)}(long, unsigned);")
+    out.append("const char* get_unit_description_string(int);")
+    out.append("}}}}")
+    out.append("namespace deeply { namespace nested { namespace project { namespace %s {" % unit(i))
+    out.append('static const char* const local_description_strings[] = {"translation unit %03d description string alpha", "shared description string beta common to all units", "gamma"};' % i)
+    out.append("const char* get_unit_description_string(int i) { return local_description_strings[((unsigned)i) %% 3]; }".replace("%%", "%"))
+    for k in range(R):
+        dim = 4 << (k % 6)
+        out.append(f"long {routine(k)}(long x, unsigned depth) {{")
+        out.append(f"    x ^= deeply::nested::project::infrastructure::polymorphic_transformation_kernel<long, {dim}>(x);")
+        out.append(f"    if (depth) x += {unit(nxt)}::{routine((k + 1) % R)}(x >> 1, depth - 1) & 0xff;")
+        out.append(f"    x ^= (long)({unit(i)}::get_unit_description_string((int)x)[0]);")
+        out.append(f"    return x * {2 * k + 1};")
+        out.append("}")
+    out.append("}}}}")
+    open(f"{d}/tu{i:03d}.cpp", "w").write("\n".join(out) + "\n")
+start = ['#include "common.hpp"']
+start.append("namespace deeply { namespace nested { namespace project { namespace %s {" % unit(0))
+for k in range(R):
+    start.append(f"long {routine(k)}(long, unsigned);")
+start.append("}}}}")
+start.append('extern "C" void _start() {')
+start.append("    long r = 7;")
+for k in range(R):
+    start.append(f"    r ^= deeply::nested::project::{unit(0)}::{routine(k)}(r | {k + 3}, 500);")
+start.append("    long code = (r ^ (r >> 7)) & 63;")
+start.append('    __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"(code) : "rax", "rdi");')
+start.append("    __builtin_unreachable();")
+start.append("}")
+open(f"{d}/start.cpp", "w").write("\n".join(start) + "\n")
+PYEOF
+}
+if [ ! -f "$BENCH/cpp-dbg/tu299.cpp.o" ]; then
+    log "W5: generating + compiling $TUS C++ TUs (-O2 -g)"
+    gen_cpp "$BENCH/cpp-dbg"
+    ( cd "$BENCH/cpp-dbg" && ls *.cpp | xargs -P "$(nproc)" -I{} g++ -c -O2 -g -fno-exceptions -fno-stack-protector -o {}.o {} )
+fi
+if [ ! -f "$BENCH/fs/tu299.cpp.o" ]; then
+    log "W7: same TUs with -ffunction-sections -fdata-sections"
+    gen_cpp "$BENCH/fs"
+    ( cd "$BENCH/fs" && ls *.cpp | xargs -P "$(nproc)" -I{} g++ -c -O2 -g -fno-exceptions -fno-stack-protector -ffunction-sections -fdata-sections -o {}.o {} )
+fi
+
+# --- W6 / W8: mold self-link response files -------------------------------
+# Capture the linker-level argv the compile driver would pass for mold's own
+# link, and store it as a response file usable from the mold build dir.
+if [ -x "$REF/mold/build/mold" ] && [ ! -f "$BENCH/mold-link.rsp" ]; then
+    log "W6/W8: capturing mold link command as response files"
+    ( cd "$REF/mold/build" &&
+      ninja -t commands mold | tail -1 \
+        | sed 's/^: && //' | awk -F' && ' '{print $1}' > /tmp/moldlink.cmd &&
+      # -### prints the collect2/ld argv (quoted); convert to one-arg-per-line.
+      bash -c "$(cat /tmp/moldlink.cmd) -###" 2>&1 | grep -E "collect2|/ld " | tail -1 \
+        | python3 -c '
+import shlex, sys
+args = shlex.split(sys.stdin.read())
+# Drop the linker path itself and any LTO plugin arguments; keep -o (callers
+# append their own -o, which wins).
+out = []
+skip = False
+for a in args[1:]:
+    if skip: skip = False; continue
+    if a.startswith("-plugin"): 
+        if a == "-plugin": skip = True
+        continue
+    out.append(a)
+print("\n".join(out))
+' > "$BENCH/mold-link.rsp" )
+    cp "$BENCH/mold-link.rsp" "$BENCH/mold-fs-link.rsp"
+    printf -- "--gc-sections\n" >> "$BENCH/mold-fs-link.rsp"
+    log "rsp: $(grep -c "" "$BENCH/mold-link.rsp") args"
+fi
+
+# --- byte-identity references with the current bald -----------------------
+log "building bald (release)"
+cargo build --release --manifest-path "$ROOT/Cargo.toml" >/dev/null 2>&1
+BALD="$ROOT/target/release/bald"
+mkdir -p "$BENCH/refs"
+refgen() { # refgen <name> <workdir> <link args...>
+    local name="$1" wd="$2"; shift 2
+    ( cd "$wd" &&
+      "$BALD" --no-fork "$@" -o "$BENCH/refs/$name.out" &&
+      "$BALD" --no-fork "$@" -o "$BENCH/refs/$name.check" &&
+      cmp "$BENCH/refs/$name.out" "$BENCH/refs/$name.check" &&
+      rm "$BENCH/refs/$name.check" &&
+      echo "==> ref $name: deterministic, $(stat -c %s "$BENCH/refs/$name.out") bytes" )
+}
+refgen w5 "$BENCH/cpp-dbg" start.cpp.o $(cd "$BENCH/cpp-dbg" && ls tu*.cpp.o)
+[ -f "$BENCH/mold-link.rsp" ] && refgen w6 "$REF/mold/build" "@$BENCH/mold-link.rsp"
+[ -f "$BENCH/mold-fs-link.rsp" ] && refgen w8 "$REF/mold/build" "@$BENCH/mold-fs-link.rsp"
+
+# --- smoke: outputs run; record their (workload-defined) exit codes --------
+smoke() { # smoke <label> <output> — run and report the exit code
+    local label="$1" out="$2" code=0
+    "$out" >/dev/null 2>&1 || code=$?
+    log "$label exit=$code"
+}
+( cd "$BENCH/w1" && "$BALD" *.o -o /tmp/bench-w1.out ) && smoke W1 /tmp/bench-w1.out
+if [ -f "$BENCH/musl/main.o" ]; then
+    # musl-gcc is a spec wrapper; -print-file-name falls through to the glibc
+    # paths, so locate the musl sysroot directly.
+    MUSL_LIB=/usr/lib/x86_64-linux-musl
+    [ -f "$MUSL_LIB/libc.a" ] || MUSL_LIB=$(dirname "$(find /usr/lib -name libc.a -path '*musl*' 2>/dev/null | head -1)")
+    "$BALD" "$MUSL_LIB/crt1.o" "$BENCH/musl/main.o" "$MUSL_LIB/libc.a" -o /tmp/bench-musl.out \
+        && smoke musl /tmp/bench-musl.out
+fi
+( cd "$BENCH/fs" && "$BALD" start.cpp.o tu*.cpp.o --gc-sections -o /tmp/bench-w7.out ) \
+    && smoke W7 /tmp/bench-w7.out
+log "bench environment ready under $BENCH"

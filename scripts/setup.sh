@@ -24,7 +24,9 @@ log() { echo "==> $*"; }
 #                    workload (scripts/bench-vs-all.sh Workload 2)
 # aarch64 Windows objects are produced by clang (already in the base image)
 # targeting aarch64-pc-windows, so no aarch64 mingw cross-gcc is needed.
-APT_PKGS=(hyperfine mingw-w64 musl-tools)
+#   valgrind         callgrind instruction/cache profiles — the perf work's
+#                    deterministic judge on noisy containers
+APT_PKGS=(hyperfine mingw-w64 musl-tools valgrind)
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
 
@@ -99,5 +101,11 @@ if ! command -v ld64.lld >/dev/null 2>&1; then
     fi
 fi
 command -v ld64.lld >/dev/null 2>&1 && ld64.lld --version | head -1 || true
+
+# --- benchmark workloads + byte-identity references ------------------------
+# Everything the perf harness needs (workload objects, the mold self-link
+# response files, reference outputs) regenerates from scripts/bench-setup.sh;
+# previously parts of this lived in /tmp and died with the container.
+"$(dirname "$0")/bench-setup.sh" || log "bench-setup failed (benchmarks unavailable; tests unaffected)"
 
 log "environment ready"
