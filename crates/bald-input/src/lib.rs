@@ -1146,12 +1146,17 @@ impl ObjectFile {
         // the cache mmap, skipping every c_str_hash2 scan below. Both
         // paths record their tables so the teardown child can refresh the
         // cache off the critical path.
-        let mut served: Option<(&'static [GsymMeta], &'static [GsymMeta])> = None;
+        let mut served: Option<(&'static [GsymMeta], &'static [GsymMeta], &'static [u32])> =
+            None;
         let mut probe = 0u64;
         if let Some(key) = cache_key
             && symbols.len() > first_global
         {
-            probe = cache::probe_hash(bytemuck::cast_slice(symbols));
+            // The probe pins the symtab (every st_name offset) AND the
+            // section-name string table, so the cached name-length tables
+            // below are covered by content, not just mtime.
+            probe = cache::probe_hash(bytemuck::cast_slice(symbols))
+                ^ cache::probe_hash(shstrtab).rotate_left(1);
             served = cache::lookup(
                 key,
                 data.len() as u64,
@@ -1170,7 +1175,7 @@ impl ObjectFile {
                 let empty: (u64, u64, &'static [u8], &'static [u32]) = (0, 0, b"", &[]);
                 let out = arena_slice(group_sections.len(), empty);
                 let sig_out = arena_slice_zeroed::<GsymMeta>(group_sections.len());
-                let cached_sigs = served.map(|(_, s)| s);
+                let cached_sigs = served.map(|(_, s, _)| s);
                 let mut n = 0usize;
                 for &gsec in group_sections {
                     let shdr = &sections[gsec as usize];
@@ -1213,42 +1218,50 @@ impl ObjectFile {
         // — or the cached table, zero-copy.
         let gsym_meta: &'static [GsymMeta] = if symbols.len() > first_global {
             let nglobals = symbols.len() - first_global;
-            let (m, hit) = match served {
-                Some((m, _)) => (m, true),
+            match served {
+                Some((m, _, _)) => m,
                 None => {
                     let m = arena_slice_zeroed::<GsymMeta>(nglobals);
                     for (i, sym) in symbols[first_global..].iter().enumerate() {
                         let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
                         m[i] = GsymMeta { len: nm.len() as u32, _pad: 0, h, c };
                     }
-                    (&*m, false)
+                    m
                 }
-            };
-            if let Some(key) = cache_key {
-                cache::record(
-                    key,
-                    data.len() as u64,
-                    symbols.len() as u32,
-                    first_global as u32,
-                    strtab.len() as u64,
-                    probe,
-                    m,
-                    sig_meta,
-                    hit,
-                );
             }
-            m
         } else {
             &[]
         };
 
-        let sec_name_lens: &'static [u32] = {
-            let m = arena_slice_zeroed::<u32>(sections.len());
-            for (i, shdr) in sections.iter().enumerate() {
-                m[i] = c_str_static(shstrtab, shdr.sh_name).len() as u32;
+        let sec_name_lens: &'static [u32] = match served {
+            // The cached lengths derive from shstrtab + sh_name, both
+            // pinned by the probe; the count check is defensive.
+            Some((_, _, sl)) if sl.len() == sections.len() => sl,
+            _ => {
+                let m = arena_slice_zeroed::<u32>(sections.len());
+                for (i, shdr) in sections.iter().enumerate() {
+                    m[i] = c_str_static(shstrtab, shdr.sh_name).len() as u32;
+                }
+                m
             }
-            m
         };
+
+        if let Some(key) = cache_key
+            && symbols.len() > first_global
+        {
+            cache::record(
+                key,
+                data.len() as u64,
+                symbols.len() as u32,
+                first_global as u32,
+                strtab.len() as u64,
+                probe,
+                gsym_meta,
+                sig_meta,
+                sec_name_lens,
+                served.is_some(),
+            );
+        }
 
         Ok(Some(arena_box(ObjectFile {
             name,
