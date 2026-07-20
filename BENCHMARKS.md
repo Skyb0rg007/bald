@@ -735,6 +735,24 @@ ld's: 120/120 matched. Another 80 single-link programs matched (cold +
 persist paths), and 11,268 semantic-fuzzer runs (corrupted relocations
 and symbols against the cache-enabled binary) found nothing.
 
+Two cache extensions were sized up and priced OUT, so nobody re-treads
+them without new evidence:
+
+- **Archive-member summary caching**: the whole musl archive link is
+  7.4M instructions; `scan_member` is 438k (~0.15 ms) and the fixpoint's
+  name hashing ~570k. A per-archive blob (member-offset-indexed
+  summaries) would save well under half a millisecond on a workload
+  bald already leads 1.7× — not worth the correctness surface. The
+  measured curiosity there: the malloc family is 16% of that tiny
+  link (per-member `Vec<LazySym>` churn) — a future small-regime
+  arena candidate, worth ~0.3 ms at most.
+- **A cached per-relocation class stream for scan_file**: the x86-64
+  scan already runs ~37 instructions/reloc through the round-33 class
+  table, and the remaining per-reloc work (file_globals + gflags
+  loads) is resolution-dependent — a cache could only remove the
+  record decode, ~10M instructions ≈ well under 1 ms of wall at 4
+  threads for a per-file blob keyed like the gc tables. Parked.
+
 Methodology note for whoever continues: on this class of host, trust
 (1) callgrind instruction counts (immune to noise), (2) alternating
 paired runs with medians, (3) single-boot mins — in that order. Plain
