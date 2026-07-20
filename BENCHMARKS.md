@@ -707,6 +707,32 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 34): the name hash is at its floor — two hypotheses killed
+
+The largest remaining block (the fused name hash, ~60M instructions)
+got a dedicated single-threaded microbenchmark
+(`cargo run --release -p bald-input --example hashbench`; tight loop,
+±1% run-to-run even on this box) and two optimization hypotheses,
+both falsified in minutes:
+
+- **Two-lane route hash** (split the serial multiply-fold chain into
+  even/odd-word lanes to halve its latency): measured **3.23–3.30
+  GB/s vs the 3.30 baseline — nil.** The loop is not bound by the
+  route multiply chain; it runs at ~1.4 IPC limited by the combined
+  op mix. Reverted — which also preserves byte-identity with every
+  existing reference (the lane split would have changed shard
+  assignment and output symbol order for nothing).
+- **32-byte unroll** (quad words per iteration, two independent NH
+  products, hash values unchanged by associativity): **3.04 GB/s —
+  SLOWER.** Typical names are short enough that the extra entry
+  checks and chunk-boundary handling cost more than the saved
+  bookkeeping; the compiler's 16-byte loop was already optimal.
+
+Verdict: ~3.3 GB/s single-threaded is this hash's floor in its
+current structure, and the work it does (route + keyed confirm over
+every global name, once) is all load-bearing. The microbench stays in
+the tree so the next idea gets its answer in seconds.
+
 ## Update — 2026-07-20 (round 33): the scan gets a class table — and a lesson about "static"
 
 The follow-on to round 32: the scan itself still dispatched every
