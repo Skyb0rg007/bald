@@ -707,6 +707,68 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-20 (round 35): the gc precompute crosses the join — W8 falls
+
+The container image moved to a fresh VM mid-session (absolute numbers
+below are NOT comparable with round 34's; every comparison in this entry
+is same-boot A/B). Callgrind first, to pick the target: W6 524.8M
+instructions, W8 624.8M — **--gc-sections costs almost exactly 100M
+instructions (19%)**, while wild pays roughly nothing for the flag. Also
+measured: wild spends **954M instructions on W8 to bald's 625M** — bald
+already does 35% less work; wild's lead was overlap and memory behavior,
+not algorithm. So the round attacked exposure, not instruction count.
+
+The structural fix: the staged gc waited for the ENTIRE resolve/classify
+join before building its target table, even though its only inputs — the
+phase-2 shard view (~8 ms in) and the gc precompute (~4-6 ms in, first
+thing on the classify arm) — are both ready about half-way through that
+join. The precompute now crosses from the classify arm to the resolve arm
+through a channel the moment it exists; the resolve arm runs `gc_early`,
+then a nested join of `resolve_finish` against the drain, all while the
+other arm is still classifying and prescanning. The receive loop runs
+pending pool jobs while it waits (`rayon::yield_now`), so a 1-thread pool
+executes the queued classify arm instead of deadlocking — verified
+byte-identical at RAYON_NUM_THREADS=1 and 2. Two list-shaped cleanups
+rode along: `GcEarly` owns its `GcPre` (the handoff transfers ownership),
+and resolve records `__start_/__stop_` LinkerDefined globals at
+assignment, so both gc paths read a short list for their late roots
+instead of scanning every global.
+
+Same-boot A/B, five alternating internal-total pairs on W8: old
+75.1-86.9 ms, new 67.3-74.1 — every pair favors the new shape by 6-9 ms.
+hyperfine min 77.0 → 68.7. W5/W6 unchanged; suite green; outputs
+byte-identical on W5/W6/W8.
+
+Where that leaves the suite against wild (same box, same session,
+60-run distributions for W8): **bald now leads or ties every workload** —
+W1 min 14.1 vs 30.5, W5 13.2 vs 17.6, W6 71.0 vs 72.6, W7 median 16.0 vs
+18.0, musl 5.6 vs 9.0, and W8 min 70.2 vs 75.0 / p25 77.8 vs 80.1 /
+median 82.5 vs 82.7. W8 was the last workload wild held.
+
+Two negative results, recorded so nobody re-treads them:
+
+- **Arena block pre-faulting** (a helper thread walking each fresh 2 MiB
+  arena block with chunked MADV_POPULATE_WRITE, mirroring the output
+  prefetcher): consistently 4-12 ms SLOWER on W8. Arena blocks are
+  allocated exactly when the pool is busiest (expand ×3.6, resolve ×3.0),
+  so the populate steals hot cycles rather than soaking idle ones, and it
+  zeroes block tails the link never touches. The output prefetcher's win
+  does not generalize; reverted.
+- **W7's tail outliers are the machine, not the linker.** The 130-150 ms
+  spikes reproduce for wild (114 ms) and bald --no-fork (134 ms) alike in
+  the same hyperfine session, and never in 30 back-to-back --no-fork runs
+  with per-phase stats (worst internal total: 20 ms). Forking bald showed
+  the TIGHTEST distribution of the three. Neighbor-VM noise; nothing to
+  fix.
+
+Also checked: this VM boot exposes THP in madvise mode
+(`hugepages-2048kB: inherit` → global `[madvise]`), but a minimal
+MADV_HUGEPAGE + memset test allocates zero huge pages
+(`thp_fault_alloc` stays 0 machine-wide) — the dormant MADV_HUGEPAGE
+arena path stays dormant here, as in every container so far. And the
+output-size theory of wild's write advantage is dead: wild's W8 output
+is 46.6 MB to bald's 47.3 (1.5%), nowhere near enough to matter.
+
 ## Update — 2026-07-20 (round 34): the name hash is at its floor — two hypotheses killed
 
 The largest remaining block (the fused name hash, ~60M instructions)
