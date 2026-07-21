@@ -366,7 +366,11 @@ pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
     } else {
         0
     };
-    Ok((mmap_opened(path, file)?, mtime_ns))
+    let data = mmap_opened(path, file)?;
+    // Null-link ledger: every file the link consumes, with the identity the
+    // next invocation will re-check (see cache::try_null_link).
+    cache::note_input(&path.to_string_lossy(), data.len() as u64, mtime_ns);
+    Ok((data, mtime_ns))
 }
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
@@ -2006,20 +2010,21 @@ fn expand_path(
                     find_library(lib, lib_dirs, static_mode)?
                 } else {
                     let direct = PathBuf::from(&entry);
-                    if direct.is_absolute() && direct.exists() {
-                        direct
+                    if direct.is_absolute() {
+                        match probe(direct) {
+                            Ok(p) => p,
+                            Err(p) => p, // fails at open with the right error
+                        }
                     } else {
                         // Bare names resolve against the script's directory,
                         // then the library search path (GNU ld semantics).
-                        let rel = parent.join(&entry);
-                        if rel.exists() {
-                            rel
-                        } else if let Some(found) =
-                            lib_dirs.iter().map(|d| d.join(&entry)).find(|p| p.exists())
-                        {
-                            found
-                        } else {
-                            direct
+                        match probe(parent.join(&entry)) {
+                            Ok(rel) => rel,
+                            Err(_) => lib_dirs
+                                .iter()
+                                .map(|d| d.join(&entry))
+                                .find_map(|p| probe(p).ok())
+                                .unwrap_or(direct),
                         }
                     }
                 };
@@ -2107,12 +2112,23 @@ fn detect_kind(data: &[u8]) -> Kind {
     Kind::Unknown
 }
 
+/// `exists`, with failed probes fed to the null-link ledger: `-l`
+/// resolution is a function of which candidate paths exist, so a file
+/// APPEARING at an earlier-probed path must defeat the null link.
+fn probe(path: PathBuf) -> std::result::Result<PathBuf, PathBuf> {
+    if path.exists() {
+        Ok(path)
+    } else {
+        cache::note_miss(&path);
+        Err(path)
+    }
+}
+
 fn find_library(name: &str, dirs: &[PathBuf], static_mode: bool) -> Result<PathBuf> {
     // "-l:exact_filename" searches for the literal name.
     if let Some(exact) = name.strip_prefix(':') {
         for dir in dirs {
-            let path = dir.join(exact);
-            if path.exists() {
+            if let Ok(path) = probe(dir.join(exact)) {
                 return Ok(path);
             }
         }
@@ -2122,13 +2138,11 @@ fn find_library(name: &str, dirs: &[PathBuf], static_mode: bool) -> Result<PathB
     // (reversed under -static, which forbids .so entirely).
     for dir in dirs {
         if !static_mode {
-            let so = dir.join(format!("lib{name}.so"));
-            if so.exists() {
+            if let Ok(so) = probe(dir.join(format!("lib{name}.so"))) {
                 return Ok(so);
             }
         }
-        let a = dir.join(format!("lib{name}.a"));
-        if a.exists() {
+        if let Ok(a) = probe(dir.join(format!("lib{name}.a"))) {
             return Ok(a);
         }
     }

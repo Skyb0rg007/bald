@@ -140,6 +140,9 @@ pub struct Args {
     /// Parsed --version-script: controls which defined globals are exported and
     /// assigns them symbol versions.
     pub version_script: Option<bald_version_script::VersionScript>,
+    /// Content hash of aux inputs read at parse time (version scripts):
+    /// folded into the null-link args hash so content edits re-link.
+    pub aux_hash: u64,
     /// --wrap symbols: an undefined reference to `sym` resolves to
     /// `__wrap_sym`, and `__real_sym` resolves to `sym`.
     pub wrap: Vec<String>,
@@ -208,6 +211,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut version_script: Option<bald_version_script::VersionScript> = None;
+    let mut aux_hash: u64 = 0;
     let mut wrap: Vec<String> = Vec::new();
     let mut allow_multiple_def = false;
     let mut defsyms: Vec<(String, u64)> = Vec::new();
@@ -302,7 +306,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-E" | "--export-dynamic" | "-export-dynamic" => export_dynamic = true,
             "--no-export-dynamic" => export_dynamic = false,
             "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),
-            "--version-script" => version_script = Some(load_version_script(&next(&arg)?)?),
+            "--version-script" => version_script = Some(load_version_script(&next(&arg)?, &mut aux_hash)?),
             "--wrap" => wrap.push(next(arg)?.to_string()),
             // -rpath-link only affects link-time DSO resolution (not recorded in
             // the output); our -L search already covers that, so consume + ignore.
@@ -404,7 +408,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             s if s.starts_with("--entry=") => entry = s["--entry=".len()..].to_string(),
             s if s.starts_with("--version-script=") => {
-                version_script = Some(load_version_script(&s["--version-script=".len()..])?)
+                version_script = Some(load_version_script(&s["--version-script=".len()..], &mut aux_hash)?)
             }
             s if s.starts_with("--wrap=") => wrap.push(s["--wrap=".len()..].to_string()),
             s if s.starts_with("--undefined=") => {
@@ -494,6 +498,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         rpath,
         export_dynamic,
         version_script,
+        aux_hash,
         wrap,
         allow_multiple_def,
         defsyms,
@@ -602,11 +607,23 @@ fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
     Ok((name.trim().to_string(), rhs))
 }
 
-fn load_version_script(path: &str) -> Result<bald_version_script::VersionScript> {
+fn load_version_script(path: &str, aux_hash: &mut u64) -> Result<bald_version_script::VersionScript> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read version script {path}: {e}"))?;
+    // Fold the script's CONTENT into the aux hash: the null-link fast path
+    // must re-link when the script changes even if the command line didn't.
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
     bald_version_script::VersionScript::parse(&text)
         .map_err(|e| anyhow::anyhow!("{path}: {e}"))
+}
+
+/// Plain FNV-1a, for aux-input content folded into the args hash.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    for &b in bytes {
+        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
 }
 
 fn print_help() {

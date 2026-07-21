@@ -28,13 +28,29 @@ fn main() {
         libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 30);
         libc::mallopt(libc::M_TRIM_THRESHOLD, i32::MAX);
     }
-    let parsed = match args::parse(cmdline_args()) {
+    // Collect the expanded command line once: args::parse consumes it, and
+    // its hash (with aux-input content folded in after parse) keys the
+    // null-link fast path.
+    let argv: Vec<&'static str> = cmdline_args().collect();
+    let parsed = match args::parse(argv.iter().copied()) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("bald: {e}");
             std::process::exit(1);
         }
     };
+    let args_hash = {
+        let mut h = 0xCBF2_9CE4_8422_2325u64;
+        let mut byte = |b: u8| h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        for a in &argv {
+            for &b in a.as_bytes() {
+                byte(b);
+            }
+            byte(0);
+        }
+        h ^ parsed.aux_hash
+    };
+    bald_input::cache::set_args_hash(args_hash);
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
     let done_fd = if parsed.fork {
@@ -57,7 +73,10 @@ fn main() {
             }
             // Refresh the warm-relink hash cache — also in the lingering
             // child, so no link ever pays the write on its critical path.
+            // persist() rewrites when inputs or args changed; otherwise it
+            // just re-stamps the output's identity for the null-link path.
             bald_input::cache::persist();
+            bald_input::cache::finalize_output();
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
@@ -100,12 +119,31 @@ fn link(args: &args::Args) -> Result<()> {
     // cache is written by the teardown child after the parent is released.
     input::cache::init_for_output(&args.output);
 
+    // Side outputs make an invocation the null path can't reproduce by
+    // doing nothing; a link that produces them never stores a null key.
+    if args.map_file.is_some() || args.print_map {
+        input::cache::veto_null();
+    }
+    // The null-link fast path: when the stored proof says this exact
+    // invocation over these exact inputs already produced the output on
+    // disk, bump its mtime and stop — the stat sweep costs ~a millisecond
+    // where the full link costs tens to hundreds.
+    if input::cache::try_null_link() {
+        timer.phase("null-link");
+        return Ok(());
+    }
+
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     let raw = input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?;
     timer.phase("expand");
     let (raw, mut lto) = lto::run(raw, args)?;
+    if lto.is_some() {
+        // An external plugin transformed inputs; don't claim its output can
+        // be reproduced by a stat sweep.
+        input::cache::veto_null();
+    }
     timer.phase("lto");
     let loaded = input::materialize_raw(raw)?;
     timer.phase("parse");
