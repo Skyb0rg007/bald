@@ -59,11 +59,11 @@ pub fn write(
     // collection, and (on one worker) the output-file open/rename-aside plus
     // the serial copy-job build — neither of which reads a symbol. Only
     // set_len/mmap need the symbol sizes, so they wait below.
-    let ((local_chunks, global_syms), (file_res, jobs, job_gaps, upfront)) = rayon::join(
+    let ((local_chunks, global_syms, local_idxs, global_origins), (file_res, jobs, job_gaps, upfront)) = rayon::join(
         || {
             let t = std::time::Instant::now();
             let r = if strip {
-                (Vec::new(), Vec::new())
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new())
             } else {
                 collect_symtab(files, resolution, layout)
             };
@@ -174,6 +174,30 @@ pub fn write(
     };
 
     let symtab_off = align_up(layout.file_data_end, 8);
+    // Patch support (--incremental): record where each input symbol's
+    // output symtab entry lives, so a size-drift patch can repair st_size
+    // in place. Only standalone objects with cache records keep theirs.
+    if bald_input::cache::incremental_recording() && !strip {
+        bald_input::cache::record_symtab_base(symtab_off, layout.dynamic.is_some());
+        let mut per_file: Vec<Vec<(u32, u32)>> = vec![Vec::new(); files.len()];
+        let mut entry = 1u32;
+        for (fi, idxs) in local_idxs.iter().enumerate() {
+            for (k, &in_idx) in idxs.iter().enumerate() {
+                per_file[fi].push((in_idx, entry + k as u32));
+            }
+            entry += local_chunks[fi].len() as u32;
+        }
+        for (k, origin) in global_origins.iter().enumerate() {
+            if let Some((f, sym)) = origin {
+                per_file[*f as usize].push((*sym, entry + k as u32));
+            }
+        }
+        for (fi, slots) in per_file.into_iter().enumerate() {
+            if !slots.is_empty() {
+                bald_input::cache::record_symtab_slots(files[fi].name, slots);
+            }
+        }
+    }
     let strtab_off = symtab_off + symtab_size;
     let shstrtab_off = strtab_off + strtab_size;
     let shoff = align_up(shstrtab_off + shstrtab.len() as u64, 8);
@@ -1002,7 +1026,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
     use bald_input::cache::PatchMode;
     for pf in &plan.files {
         for sec in &pf.secs {
-            if sec.out_off == u64::MAX {
+            if sec.out_off == u64::MAX && !matches!(sec.mode, PatchMode::SymSizes { .. }) {
                 continue; // drift in a section the output does not contain
             }
             let off = sec.out_off as usize;
@@ -1022,6 +1046,15 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                         .copy_from_slice(&pf.data[sec.src_off..sec.src_off + size]);
                     for (lo, bytes) in saved {
                         map[off + lo..off + lo + bytes.len()].copy_from_slice(&bytes);
+                    }
+                }
+                PatchMode::SymSizes { writes } => {
+                    for &(off, val) in writes {
+                        let o = off as usize;
+                        if o.checked_add(8).is_none_or(|e| e > out_len) {
+                            anyhow::bail!("st_size repair out of bounds");
+                        }
+                        map[o..o + 8].copy_from_slice(&val.to_le_bytes());
                     }
                 }
                 PatchMode::Resize { new_size, slot, transplants, .. } => {
@@ -1400,7 +1433,15 @@ fn collect_symtab(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &Layout,
-) -> (Vec<SymChunk>, Vec<(Sym, &'static [u8])>) {
+) -> (
+    Vec<SymChunk>,
+    Vec<(Sym, &'static [u8])>,
+    // Patch-support origins, only under --incremental recording: per file
+    // the kept locals' input indices (lockstep with the chunk), and per
+    // emitted global its (file, input sym) when section-defined.
+    Vec<&'static [u32]>,
+    Vec<Option<(u32, u32)>>,
+) {
     use bald_resolve::Definition;
 
     // Output section index (in the section header table) per outsec.
@@ -1427,7 +1468,8 @@ fn collect_symtab(
     // Named locals from every input, in file order. Arena-backed, reserved
     // at the per-file local-symbol count (the filter only shrinks it): no
     // malloc/free pair per file, and the enum-free slices are two pointers.
-    let local_chunks: Vec<&'static [(Sym, &'static [u8])]> = files
+    let record_origins = bald_input::cache::incremental_recording();
+    let locals_with_idx: Vec<(&'static [(Sym, &'static [u8])], &'static [u32])> = files
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
@@ -1435,6 +1477,11 @@ fn collect_symtab(
                 obj.first_global.min(obj.symbols.len()),
                 (<Sym as bytemuck::Zeroable>::zeroed(), b"" as &'static [u8]),
             );
+            let idxs = if record_origins {
+                bald_input::arena_slice(obj.first_global.min(obj.symbols.len()), 0u32)
+            } else {
+                &mut [] as &mut [u32]
+            };
             let mut n = 0usize;
             for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
                 let ty = sym.sym_type();
@@ -1473,20 +1520,26 @@ fn collect_symtab(
                     },
                     name,
                 );
+                if record_origins {
+                    idxs[n] = i as u32;
+                }
                 n += 1;
             }
-            &out[..n]
+            (&out[..n], if record_origins { &idxs[..n] } else { &[] })
         })
         .collect();
+    let local_chunks: Vec<SymChunk> = locals_with_idx.iter().map(|(c, _)| *c).collect();
+    let local_idxs: Vec<&'static [u32]> = locals_with_idx.into_iter().map(|(_, i)| i).collect();
 
     // Defined globals, in resolution order. Two-phase: an indexed parallel
     // map fills a same-length Option table in place (a filter_map collect is
     // non-indexed and shuffles results through merge buffers), then a serial
     // pass compacts it.
-    let global_opts: Vec<Option<(Sym, &'static [u8])>> = resolution
+    let global_opts: Vec<Option<(Sym, &'static [u8], Option<(u32, u32)>)>> = resolution
         .globals
         .par_iter()
         .map(|g| {
+            let mut origin = None;
             let (st_info, shndx, size, value) = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
@@ -1510,6 +1563,7 @@ fn collect_symtab(
                     } else {
                         g.value
                     };
+                    origin = Some((r.file, r.sym));
                     (sym.st_info, shndx, sym.st_size, value)
                 }
                 Definition::Common { size, .. } => {
@@ -1532,11 +1586,16 @@ fn collect_symtab(
                     st_size: size,
                 },
                 g.name,
+                origin,
             ))
         })
         .collect();
     let n_globals = global_opts.iter().filter(|o| o.is_some()).count();
     let mut global_syms: Vec<(Sym, &'static [u8])> = Vec::with_capacity(n_globals);
-    global_syms.extend(global_opts.into_iter().flatten());
-    (local_chunks, global_syms)
+    let mut global_origins: Vec<Option<(u32, u32)>> = Vec::with_capacity(n_globals);
+    for (sym, name, origin) in global_opts.into_iter().flatten() {
+        global_syms.push((sym, name));
+        global_origins.push(origin);
+    }
+    (local_chunks, global_syms, local_idxs, global_origins)
 }
