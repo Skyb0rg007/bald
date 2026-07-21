@@ -11,6 +11,12 @@ use bald_resolve as resolve;
 mod lto;
 mod subprocess;
 
+#[cfg(feature = "bump-alloc")]
+mod bumpalloc;
+#[cfg(feature = "bump-alloc")]
+#[global_allocator]
+static GLOBAL: bumpalloc::Bump = bumpalloc::Bump;
+
 use anyhow::Result;
 use std::time::Instant;
 

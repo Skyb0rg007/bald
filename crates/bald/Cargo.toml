@@ -34,5 +34,11 @@ rustc-hash.workspace = true
 miniz_oxide.workspace = true
 ruzstd.workspace = true
 
+[features]
+default = ["bump-alloc"]
+# One-shot bump allocator for the whole process (see src/bumpalloc.rs).
+# Disable (--no-default-features) to A/B against the system allocator.
+bump-alloc = []
+
 [dev-dependencies]
 tempfile.workspace = true
