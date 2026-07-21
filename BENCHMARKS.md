@@ -707,6 +707,37 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 44): SIMD, measured to the end — a validated ceiling that dissolved at real granularity
+
+Challenged on SIMD ("there are levels beyond leetcode"), the scan's
+fast path got the full treatment. This host has complete AVX-512
+(F/BW/DQ/VL/VBMI), so a microbenchmark modeled the fast path — class
+lookup via one vpermb over the 64-byte table (every R_X86_64_* type is
+< 64), then the interposability probe as two masked gathers — against
+the scalar loop on 627k modeled relocations: **3.83× faster, verdicts
+bit-identical** (5.2 → 1.35 ns/reloc). The ceiling is real.
+
+The production integration — a verdict-only "boring lane" prefilter
+whose bitmask lets the untouched scalar loop skip provably-inert
+relocations (81% of W8's relocations filtered, 49% skipped) — measured
+a WASH: 1-thread layout 26.4 → 27.3 ms median, 4-thread 12.5 → 11.4,
+totals inside noise both ways. The microbench modeled one 627k-element
+array; the real scan sees ~59k per-section arrays averaging TEN
+relocations — one 8-lane block plus a scalar tail per section, with
+per-section setup (table load, mask zeroing, a non-inlinable
+target_feature call, vzeroupper) eating exactly the margin the wide
+lanes won. Reverted; byte-identity held throughout.
+
+Two lessons worth the price of the round: (1) SIMD viability here is
+GRANULARITY-bound, not width-bound — any future attempt must batch
+across sections (concatenated per-file relocation streams), not within
+them; (2) an instrumentation trap for the file: std::env::var_os in a
+hot path costs a full environ scan per call — the first A/B showed the
+filter "2.5× slower" purely because debug counters called it per lane.
+And a measurement caveat now on record: valgrind masks AVX-512 from
+CPUID, so callgrind numbers silently measure the scalar fallback of
+any feature-dispatched code.
+
 ## Update — 2026-07-20 (round 43): the hot-loop audit — one algorithmic cut, the floor mapped
 
 Challenged on "hot loops and difficult algorithms usually hold juice",
