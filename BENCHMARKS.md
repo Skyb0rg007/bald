@@ -707,6 +707,33 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 62): the untouched workloads — W1 −12%
+
+Callgrind over the three workloads the W6 arc never profiled. The
+find of the round was on the many-objects flagship: **12% of W1's
+instructions were one memset**, hiding in the input read path behind
+broken caller attribution (`--separate-callers=3` pinned it). Every
+staged file read scrubbed its whole recycled probe tail to uphold the
+arena's zero-fill guarantee — the round-53 flake fix — but a file
+that FITS its probe recycles bytes the read never touched, and every
+one of W1's 2000 objects fits (all under 4KB, average 1.6KB). The
+link was re-zeroing ~5MB of already-zero memory.
+
+`shrink_last` now takes the caller's dirtied byte count and scrubs
+only the written-then-recycled intersection: nothing on the fit path,
+exactly the old behavior on the overflow-to-mmap path — which is the
+case the flake fix was actually about. **W1: 42.42M → 37.33M Ir
+(−12.0%).** The guarantee's original regression test
+(glibc_static_hello) run 60 times clean; suite 228/0; W5/W6/W8
+byte-identical to refs; soak seed 62 clean.
+
+Also recorded from the profiles: W5 (C++ -g) puts ~20% in
+apply_relocations, dominated by per-reloc merge-fragment lookups for
+`.debug_str` — real but diffuse, and bald already leads that workload
+1.4×; W7's head is the gc mark pass (5.6%) over the same name
+machinery W6 shares. Neither has a concentrated cut left of W1's
+kind.
+
 ## Update — 2026-07-21 (round 61): structural pass — W6 −4.3% more (−9.9% for the arc)
 
 Two finds in the round-60 profile, both the "work that need not
