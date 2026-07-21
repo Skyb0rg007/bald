@@ -503,42 +503,51 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
 
+/// Byte offset of the first NUL in `rest` (`rest.len()` if none). SSE2
+/// compares 16 bytes in ~5 instructions where the SWAR word loop paid ~11 —
+/// and separating "find the length" from "consume the bytes" lets the name
+/// hash loops below run branch-free over a known length. Long mangled C++
+/// names (the mold link averages ~100 bytes per global) are exactly the
+/// regime where this pays; a first-word NUL still exits after one compare.
+#[inline]
+fn nul_len(rest: &[u8]) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: every 16-byte load is bounded by `i + 16 <= rest.len()`;
+    // SSE2 is x86-64 baseline.
+    unsafe {
+        use core::arch::x86_64::*;
+        let p = rest.as_ptr();
+        let zero = _mm_setzero_si128();
+        let mut i = 0;
+        while i + 16 <= rest.len() {
+            let v = _mm_loadu_si128(p.add(i).cast());
+            let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, zero)) as u32;
+            if m != 0 {
+                return i + m.trailing_zeros() as usize;
+            }
+            i += 16;
+        }
+        while i < rest.len() {
+            if *p.add(i) == 0 {
+                return i;
+            }
+            i += 1;
+        }
+        rest.len()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        rest.iter().position(|&b| b == 0).unwrap_or(rest.len())
+    }
+}
+
 fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     let offset = offset as usize;
     if offset >= strtab.len() {
         return b"";
     }
     let rest = &strtab[offset..];
-    // Word-at-a-time NUL scan (the classic SWAR "haszero" trick): a byte-wise
-    // loop cost ~4 instructions per name byte and, at ~10-byte average names
-    // across every section/symbol lookup in a link, was 4% of all executed
-    // instructions; memchr's SIMD setup only pays off far past these lengths.
-    // ~1.25 instructions per byte, and the common name fits in the first word.
-    const LO: u64 = 0x0101_0101_0101_0101;
-    const HI: u64 = 0x8080_8080_8080_8080;
-    // Raw unaligned reads instead of `rest[i..i+8].try_into()`: the slice +
-    // Result ceremony did not fold away, and on C++ links (~130-byte mangled
-    // names, dozens of words per name) it roughly doubled the scan cost.
-    let mut i = 0;
-    unsafe {
-        let p = rest.as_ptr();
-        // SAFETY: `i + 8 <= rest.len()` bounds every read.
-        while i + 8 <= rest.len() {
-            let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-            let z = x.wrapping_sub(LO) & !x & HI;
-            if z != 0 {
-                return &rest[..i + (z.trailing_zeros() >> 3) as usize];
-            }
-            i += 8;
-        }
-    }
-    while i < rest.len() {
-        if rest[i] == 0 {
-            return &rest[..i];
-        }
-        i += 1;
-    }
-    rest
+    &rest[..nul_len(rest)]
 }
 
 /// Multiplier for the fused name hash (a random odd 64-bit constant, same
@@ -562,43 +571,36 @@ fn name_hash_finish(h: u64, len: usize) -> u64 {
 /// and shard selection only), so it does not need to match any std hasher —
 /// it only needs speed and mixed low bits.
 pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
-    const LO: u64 = 0x0101_0101_0101_0101;
-    const HI: u64 = 0x8080_8080_8080_8080;
     let offset = offset as usize;
     if offset >= strtab.len() {
         return (b"", name_hash_finish(0, 0));
     }
     let rest = &strtab[offset..];
+    let len = nul_len(rest);
     let mut h = 0u64;
     let mut i = 0;
-    // Raw unaligned reads for the same reason as in `c_str`.
+    // Branch-free over the known length; word sequence (full words, then a
+    // packed partial word) is IDENTICAL to the old fused scan, so the hash
+    // value is unchanged.
     unsafe {
         let p = rest.as_ptr();
-        // SAFETY: `i + 8 <= rest.len()` bounds every read.
-        while i + 8 <= rest.len() {
+        // SAFETY: `i + 8 <= len <= rest.len()` bounds every read.
+        while i + 8 <= len {
             let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-            let z = x.wrapping_sub(LO) & !x & HI;
-            if z != 0 {
-                let n = (z.trailing_zeros() >> 3) as usize;
-                if n > 0 {
-                    h = (h ^ (x & ((1u64 << (n * 8)) - 1))).wrapping_mul(NAME_HASH_K);
-                }
-                return (&rest[..i + n], name_hash_finish(h, i + n));
-            }
             h = (h ^ x).wrapping_mul(NAME_HASH_K);
             i += 8;
         }
+        let n = len - i;
+        if n > 0 {
+            // The last word may cross the buffer end; assemble bytewise.
+            let mut x = 0u64;
+            for j in 0..n {
+                x |= (*p.add(i + j) as u64) << (j * 8);
+            }
+            h = (h ^ x).wrapping_mul(NAME_HASH_K);
+        }
     }
-    let mut x = 0u64;
-    let mut n = 0;
-    while i + n < rest.len() && rest[i + n] != 0 {
-        x |= (rest[i + n] as u64) << (n * 8);
-        n += 1;
-    }
-    if n > 0 {
-        h = (h ^ x).wrapping_mul(NAME_HASH_K);
-    }
-    (&rest[..i + n], name_hash_finish(h, i + n))
+    (&rest[..len], name_hash_finish(h, len))
 }
 
 /// `c_str_hash` plus the keyed confirmation hash (`name_confirm`) from the
@@ -610,41 +612,34 @@ pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
 /// the confirm value must be bit-identical to `name_confirm(name)` because
 /// probe-time equality compares values from both producers.
 pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
-    const LO: u64 = 0x0101_0101_0101_0101;
-    const HI: u64 = 0x8080_8080_8080_8080;
     let offset = offset as usize;
     if offset >= strtab.len() {
         return (b"", name_hash_finish(0, 0), name_confirm(b""));
     }
     let keys = nh_keys();
     let rest = &strtab[offset..];
+    // Split scan-then-hash: find the length first (SIMD, ~5 instructions per
+    // 16 bytes), then hash with no per-word NUL tests or exit branches. The
+    // word sequence — NUL-free pairs (direct NH multiply, no half-pair
+    // state), then one full word, then the packed partial — is IDENTICAL to
+    // the old fused loop's, so both hash values are unchanged (cached
+    // GsymMeta from older runs stays valid).
+    let len = nul_len(rest);
+    let name = &rest[..len];
     let mut h = 0u64;
-    // NH state, driven in lockstep with the scan. Data words are only fed
-    // while they fit one chunk; a longer name discards this state and takes
-    // the fallback, so the guard can never desync a short name.
+    // NH state. Data words are only fed while they fit one chunk; a longer
+    // name discards this state and takes the fallback, so the guard can
+    // never desync a short name.
     let mut acc: u128 = 0;
     let mut wi = 0usize;
     let mut pending: Option<u64> = None;
     let mut i = 0;
     unsafe {
         let p = rest.as_ptr();
-        // Fast path: two words at a time. NH consumes words in PAIRS
-        // (acc += (w0 ⊞ k[wi]) × (w1 ⊞ k[wi+1])), so taking a NUL-free pair
-        // per iteration does one widening multiply directly and never
-        // touches the `pending` half-pair state — the profile showed the
-        // per-word Option churn costing as much as the hashing itself. The
-        // word-at-a-time loop below finishes whatever this loop leaves:
-        // its entry state (pending = None, even wi) matches `nh_chunk`
-        // exactly because pairs only ever complete here.
-        // SAFETY: `i + 16 <= rest.len()` bounds both reads.
-        while i + 16 <= rest.len() {
+        // SAFETY: `i + 16 <= len <= rest.len()` bounds both reads.
+        while i + 16 <= len {
             let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
             let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
-            let z0 = w0.wrapping_sub(LO) & !w0 & HI;
-            let z1 = w1.wrapping_sub(LO) & !w1 & HI;
-            if z0 | z1 != 0 {
-                break;
-            }
             h = ((h ^ w0).wrapping_mul(NAME_HASH_K) ^ w1).wrapping_mul(NAME_HASH_K);
             if wi < NH_CHUNK_WORDS {
                 let a = w0.wrapping_add(keys[wi]);
@@ -654,54 +649,30 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
             }
             i += 16;
         }
-        // SAFETY: `i + 8 <= rest.len()` bounds every read.
-        while i + 8 <= rest.len() {
+        // SAFETY: `i + 8 <= len <= rest.len()` bounds the read.
+        if i + 8 <= len {
             let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-            let z = x.wrapping_sub(LO) & !x & HI;
-            if z != 0 {
-                let n = (z.trailing_zeros() >> 3) as usize;
-                let len = i + n;
-                let name = &rest[..len];
-                if n > 0 {
-                    let part = x & ((1u64 << (n * 8)) - 1);
-                    h = (h ^ part).wrapping_mul(NAME_HASH_K);
-                    if len <= NH_CHUNK_WORDS * 8 {
-                        nh_push(part, &mut wi, &mut pending, &mut acc, keys);
-                    }
-                }
-                let confirm = if len <= NH_CHUNK_WORDS * 8 {
-                    nh_push(len as u64, &mut wi, &mut pending, &mut acc, keys);
-                    if pending.is_some() {
-                        nh_push(0, &mut wi, &mut pending, &mut acc, keys);
-                    }
-                    (acc as u64) ^ ((acc >> 64) as u64)
-                } else {
-                    name_confirm(name)
-                };
-                return (name, name_hash_finish(h, len), confirm);
-            }
             h = (h ^ x).wrapping_mul(NAME_HASH_K);
             if wi < NH_CHUNK_WORDS {
                 nh_push(x, &mut wi, &mut pending, &mut acc, keys);
             }
             i += 8;
         }
-    }
-    let mut x = 0u64;
-    let mut n = 0;
-    while i + n < rest.len() && rest[i + n] != 0 {
-        x |= (rest[i + n] as u64) << (n * 8);
-        n += 1;
-    }
-    if n > 0 {
-        h = (h ^ x).wrapping_mul(NAME_HASH_K);
-    }
-    let len = i + n;
-    let name = &rest[..len];
-    let confirm = if len <= NH_CHUNK_WORDS * 8 {
+        let n = len - i;
         if n > 0 {
-            nh_push(x, &mut wi, &mut pending, &mut acc, keys);
+            // The last word may cross the buffer end; assemble bytewise
+            // (same packed value the old loop masked out of a full read).
+            let mut x = 0u64;
+            for j in 0..n {
+                x |= (*p.add(i + j) as u64) << (j * 8);
+            }
+            h = (h ^ x).wrapping_mul(NAME_HASH_K);
+            if len <= NH_CHUNK_WORDS * 8 {
+                nh_push(x, &mut wi, &mut pending, &mut acc, keys);
+            }
         }
+    }
+    let confirm = if len <= NH_CHUNK_WORDS * 8 {
         nh_push(len as u64, &mut wi, &mut pending, &mut acc, keys);
         if pending.is_some() {
             nh_push(0, &mut wi, &mut pending, &mut acc, keys);
