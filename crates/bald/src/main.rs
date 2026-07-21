@@ -43,6 +43,14 @@ fn main() {
         let mut h = 0xCBF2_9CE4_8422_2325u64;
         let mut byte = |b: u8| h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
         for a in &argv {
+            // GCC's driver passes the LTO plugin a fresh temp path every
+            // invocation (-plugin-opt=-fresolution=/tmp/ccXXXXXX.res). The
+            // resolution file is an output for the driver, not an input to
+            // the link (and real LTO vetoes the fast paths anyway), so it
+            // must not churn the args identity.
+            if a.starts_with("-plugin-opt=-fresolution=") {
+                continue;
+            }
             for &b in a.as_bytes() {
                 byte(b);
             }

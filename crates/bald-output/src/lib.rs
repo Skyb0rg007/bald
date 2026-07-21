@@ -1026,15 +1026,18 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
     use bald_input::cache::PatchMode;
     for pf in &plan.files {
         for sec in &pf.secs {
-            if sec.out_off == u64::MAX && !matches!(sec.mode, PatchMode::SymSizes { .. }) {
+            if sec.out_off == u64::MAX && !matches!(sec.mode, PatchMode::FieldWrites { .. }) {
                 continue; // drift in a section the output does not contain
             }
             let off = sec.out_off as usize;
             match &sec.mode {
-                PatchMode::Window { windows } => {
+                PatchMode::Window { windows, zero_to } => {
                     let size = sec.size as usize;
+                    let zero_to = *zero_to as usize;
                     if off.checked_add(size).is_none_or(|e| e > out_len)
                         || sec.src_off.checked_add(size).is_none_or(|e| e > pf.data.len())
+                        || (zero_to > size
+                            && off.checked_add(zero_to).is_none_or(|e| e > out_len))
                     {
                         anyhow::bail!("patch plan out of bounds");
                     }
@@ -1047,14 +1050,17 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                     for (lo, bytes) in saved {
                         map[off + lo..off + lo + bytes.len()].copy_from_slice(&bytes);
                     }
+                    if zero_to > size {
+                        map[off + size..off + zero_to].fill(0);
+                    }
                 }
-                PatchMode::SymSizes { writes } => {
-                    for &(off, val) in writes {
-                        let o = off as usize;
-                        if o.checked_add(8).is_none_or(|e| e > out_len) {
-                            anyhow::bail!("st_size repair out of bounds");
+                PatchMode::FieldWrites { writes } => {
+                    for &(off, val, width) in writes {
+                        let (o, w) = (off as usize, width as usize);
+                        if w > 8 || o.checked_add(w).is_none_or(|e| e > out_len) {
+                            anyhow::bail!("field repair out of bounds");
                         }
-                        map[o..o + 8].copy_from_slice(&val.to_le_bytes());
+                        map[o..o + w].copy_from_slice(&val.to_le_bytes()[..w]);
                     }
                 }
                 PatchMode::Resize { new_size, slot, transplants, .. } => {

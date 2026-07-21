@@ -637,6 +637,12 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
     };
     let osec = &layout.outsecs[eh_sec as usize];
     let mut fde_table: Vec<(i64, i64)> = Vec::with_capacity(layout.eh.fde_count);
+    // Incremental recording: remember where each FDE record landed in the
+    // output so a later relink can copy a drifted FDE body (pc_range, CFI
+    // deltas) in place.
+    let recording = bald_input::cache::incremental_recording();
+    let mut fde_slots: Vec<Vec<(u32, u64)>> =
+        if recording { vec![Vec::new(); files.len()] } else { Vec::new() };
 
     for frag in &layout.eh.frags {
         let obj = &files[frag.file as usize];
@@ -713,6 +719,19 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
             )
             .with_context(|| format!("{}: bad FDE", obj.name))?;
             fde_table.push((pc as i64, frag_addr as i64));
+
+            if recording {
+                fde_slots[frag.file as usize]
+                    .push((frag.in_off, osec.offset + frag.out_off));
+            }
+        }
+    }
+
+    if recording {
+        for (i, slots) in fde_slots.into_iter().enumerate() {
+            if !slots.is_empty() {
+                bald_input::cache::record_fde_slots(files[i].name, slots);
+            }
         }
     }
 
