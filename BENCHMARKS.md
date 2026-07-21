@@ -707,6 +707,56 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 46): the small-regime allocation diet — archive bytes and a magazine allocator
+
+The floor map's standing entry — "musl link spends ~16% in malloc" —
+got its round, and grew a second target on the way in: the callgrind
+caller tree showed the archive member walk spending ~6% of the whole
+musl link in *string plumbing* (`from_utf8` + `trim_end` + `str::parse`
+on 10-byte ASCII decimal header fields, ~250 instructions per call, and
+`from_utf8_lossy`'s chunk machinery on every member name).
+
+**Landed 1: byte-wise ar header parsing.** A ~15-instruction decimal
+scanner and an `is_ascii` borrow fast path replace the str machinery.
+musl link: 7.35M → 6.78M instructions (−7.7%). Byte-identical.
+
+**Landed 2: a magazine global allocator** (`crates/bald/src/bumpalloc.rs`,
+feature `bump-alloc`, default on; `--no-default-features` restores the
+system allocator for A/B). Per-thread intrusive LIFO free lists over
+16-byte size classes (2 KiB step limit, then powers of two to 128 KiB),
+carved from per-thread 2 MiB chunks off one MAP_NORESERVE reservation;
+`dealloc` is a push, `realloc` is free within a class and extends in
+place when the block is the thread's newest carve (the Vec-growth
+pattern); allocations ≥ 128 KiB stay on the system allocator for its
+page-level reuse. musl: 6.78M → **5.60M** instructions (round total
+−23.9%); W8 warm: 436.1M → **429.5M**. Max RSS within 2% on every
+workload. Wall (paired alternating, noisy host): ≥ system allocator on
+every workload at 4T and 1T — W8 4T flipped to winning 10/16 pairs
+(med −1.3 ms), the rest inside noise with favorable medians. Suite
+220/0; byte-identity held on musl/W1/W5/W6/W7/W8, cold and warm cache,
+fork and no-fork.
+
+The design walked through two falsified variants worth recording:
+- **Pure bump (no reuse at all)** kept a bigger instruction win (W8
+  427.5M) but LOST wall on W6/W8 at 4T across three paired sessions
+  (+3–5 ms median, 5/16 wins) and was +11 ms on 1T W8 min: never
+  reusing memory marches linearly through the address space, so every
+  allocation lands on cold pages while glibc's recycled chunks stay in
+  cache. Instruction counts do not see cache temperature.
+- **MADV_POPULATE_WRITE on chunk carves** to batch the fault traps made
+  the small link WORSE (musl med +1.8 ms): populating a speculative
+  2 MiB chunk tail the link never touches is pure waste. (Populating
+  exactly-sized big carves was fine but moot once big allocations went
+  back to the system allocator.)
+
+The magazine shape — recycle small blocks LIFO per thread, let the
+system allocator keep the big buffers on reused pages — is the one
+variant that kept the instruction win AND cache heat. A measurement
+footnote now on record: every callgrind number in this round is the
+warm-relink path (the A/B harness reuses one output path, so its
+`.bald-cache` stays live); both sides of every comparison were warm, so
+the deltas stand.
+
 ## Update — 2026-07-21 (round 45): the cross-section SIMD stream — round 44's own prescription, built and falsified
 
 Round 44 ended with a prescription: SIMD viability in the scan is
