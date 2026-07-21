@@ -707,6 +707,37 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 58): dynsym st_size repair — the incremental story closes
+
+The one remaining refusal from round 56 is gone: a global symbol's
+size drift with a dynsym present no longer forces a full link. The
+dynamic writer records an (input symbol → output dynsym entry) slot
+for every dynsym entry that is defined by a regular object symbol —
+and that completeness doubles as the export test: a drifted global
+ABSENT from the map is proven un-exported, so symtab-only repair is
+safe; present, and the patch writes the new st_size into both tables.
+Synthetic dynsym entries (imports, copy-relocation aliases,
+linker-defined) have no object origin and no coupling to `.o` edits;
+common symbols still reject at the existing section gate.
+
+Validated: a shared library's exported function edited in place →
+patch-link with st_size repaired in `.dynsym` AND `.symtab`,
+byte-identical to a scratch incremental link, grow/shrink chain and
+null verified, and a live caller of the patched `.so` sees the new
+behavior. An `--export-dynamic` executable: same, output correct. A
+plain dynamic PIE (the C++ exception binary from round 57, linked
+non-static): the un-exported global now patches where round 56
+refused — with the throw-through-patched-frame behavior intact.
+Suite 228/0; W5/W6/W8 byte-identical to refs.
+
+With this, every repair named when `--incremental` landed is wired:
+section bodies (window and resize), rela snapshots, symtab st_size,
+eh_frame FDEs, dynsym st_size. What still falls back, falls back by
+DESIGN (slot overflow, new/changed relocation identity, GOT/TLS
+forms, structural eh_frame or symtab drift, commons) — every fast
+path remains gated on proving the output byte-identical to the link
+it replaces.
+
 ## Update — 2026-07-21 (round 57): eh_frame repair — default-flags C and C++ patch in place
 
 The last round's remaining blocker is gone, and by more than was

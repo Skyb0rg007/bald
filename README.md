@@ -114,10 +114,12 @@ link against.
     .eh_frame FDE (pc_range AND CFI advance deltas, via a
     body-copy-plus-field-restore of the emitted record) are repaired
     in place — a static C++ binary throws through a patched, resized
-    frame correctly. Slot overflow, new relocations, GOT/TLS forms,
-    structural eh_frame drift, and exported-symbol size drift (dynsym
-    repair not yet wired) all fall back to the full link. Costs ~48%
-    file size in holes; zero wall time.
+    frame correctly, and an exported symbol's size is repaired in
+    `.dynsym` and `.symtab` both (shared libraries and
+    `--export-dynamic` executables patch too). Slot overflow, new
+    relocations, GOT/TLS forms, and structural eh_frame drift fall
+    back to the full link. Costs ~48% file size in holes; zero wall
+    time.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,
