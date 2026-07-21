@@ -1642,7 +1642,7 @@ fn finish_bin(
             });
         for (si, frags) in frag_tables.into_iter().enumerate() {
             let (file_idx, shndx) = merge_inputs[si];
-            merge.insert((file_idx, shndx), FragMap { outsec: sec_out[si], frags });
+            merge.insert((file_idx, shndx), FragMap::new(sec_out[si], frags));
         }
         fmark("merge_2cd");
     }
