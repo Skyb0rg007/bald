@@ -512,33 +512,79 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
 #[inline]
 fn nul_len(rest: &[u8]) -> usize {
     #[cfg(target_arch = "x86_64")]
-    // SAFETY: every 16-byte load is bounded by `i + 16 <= rest.len()`;
-    // SSE2 is x86-64 baseline.
-    unsafe {
-        use core::arch::x86_64::*;
-        let p = rest.as_ptr();
-        let zero = _mm_setzero_si128();
-        let mut i = 0;
-        while i + 16 <= rest.len() {
-            let v = _mm_loadu_si128(p.add(i).cast());
-            let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, zero)) as u32;
-            if m != 0 {
-                return i + m.trailing_zeros() as usize;
-            }
-            i += 16;
+    {
+        // ~100-byte mangled names dominate the C++ regime; 32 bytes per
+        // compare halves the loop trips there. The detection macro caches
+        // in a relaxed atomic — one load+branch per call.
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: avx2 just detected; loads bounded below.
+            unsafe { nul_len_avx2(rest) }
+        } else {
+            // SAFETY: SSE2 is x86-64 baseline; loads bounded below.
+            unsafe { nul_len_sse2(rest) }
         }
-        while i < rest.len() {
-            if *p.add(i) == 0 {
-                return i;
-            }
-            i += 1;
-        }
-        rest.len()
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
         rest.iter().position(|&b| b == 0).unwrap_or(rest.len())
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn nul_len_avx2(rest: &[u8]) -> usize {
+    use core::arch::x86_64::*;
+    let p = rest.as_ptr();
+    let zero = _mm256_setzero_si256();
+    let mut i = 0;
+    // SAFETY (all loads): bounded by the loop conditions.
+    while i + 32 <= rest.len() {
+        let v = _mm256_loadu_si256(p.add(i).cast());
+        let m = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v, zero)) as u32;
+        if m != 0 {
+            return i + m.trailing_zeros() as usize;
+        }
+        i += 32;
+    }
+    if i + 16 <= rest.len() {
+        let v = _mm_loadu_si128(p.add(i).cast());
+        let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_setzero_si128())) as u32;
+        if m != 0 {
+            return i + m.trailing_zeros() as usize;
+        }
+        i += 16;
+    }
+    while i < rest.len() {
+        if *p.add(i) == 0 {
+            return i;
+        }
+        i += 1;
+    }
+    rest.len()
+}
+
+#[cfg(target_arch = "x86_64")]
+unsafe fn nul_len_sse2(rest: &[u8]) -> usize {
+    use core::arch::x86_64::*;
+    let p = rest.as_ptr();
+    let zero = _mm_setzero_si128();
+    let mut i = 0;
+    // SAFETY (all loads): bounded by the loop conditions.
+    while i + 16 <= rest.len() {
+        let v = _mm_loadu_si128(p.add(i).cast());
+        let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, zero)) as u32;
+        if m != 0 {
+            return i + m.trailing_zeros() as usize;
+        }
+        i += 16;
+    }
+    while i < rest.len() {
+        if *p.add(i) == 0 {
+            return i;
+        }
+        i += 1;
+    }
+    rest.len()
 }
 
 fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
@@ -1937,10 +1983,14 @@ fn expand_path(
         // one fused walk both classifies and parses. Whole regular files
         // carry a cache key (path + mtime); archive members don't — the
         // warm-relink hash cache only covers standalone objects.
+        // The key is only worth carrying when the cache exists: the probe it
+        // gates hashes the whole symtab + shstrtab per file (both to serve
+        // cached tables AND to record fresh ones), which is pure waste under
+        // BALD_CACHE=0.
         Kind::Object => match parse_object_or_lto(
             path,
             data,
-            Some(cache::Key { path, mtime_ns }),
+            cache::enabled().then_some(cache::Key { path, mtime_ns }),
         )? {
             Some(obj) => Ok(RawGroup::One(RawInput::Object(obj))),
             None => Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit {
