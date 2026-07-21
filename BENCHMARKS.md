@@ -707,6 +707,38 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 61): structural pass — W6 −4.3% more (−9.9% for the arc)
+
+Two finds in the round-60 profile, both the "work that need not
+happen" kind:
+
+**The phantom probe (−~7M).** The warm-relink cache key was built
+unconditionally for every standalone object, and that key gates a
+probe hashing the WHOLE symtab + shstrtab per file. With the cache on
+the probe earns its keep (it pins the served name tables to content
+and keys the fresh recording); with the cache off — the cache-off
+full-link fight this arc measures — it was pure waste. The key now
+exists only when the cache does.
+
+**AVX2 for the NUL scan (−~14M).** Round 60's SSE2 length scan,
+widened to 32 bytes per compare with a once-cached runtime detection
+(SSE2 path kept as fallback). Mangled C++ names average ~100 bytes on
+this link — half the loop trips.
+
+**W6: 496.31M → 475.01M Ir (−4.3%); the arc totals 527.30M → 475.01M
+(−9.9%)**, `parse_impl` 102.3M → 53.6M (−48%). musl 4.93M — no
+regression from the detection branch. W5/W6/W8 byte-identical to the
+refs; warm-cache null and content-verified-null verified live; suite
+228/0; soak seed 61 clean (335 cycles byte-identical).
+
+Falsified/deferred for the record: reworking the build-id digest
+(~12M Ir, 3-lane FNV at 0.24 instructions/byte) — a wider hash can't
+vectorize its 64-bit multiplies on AVX2, and swapping the algorithm
+changes output bytes (build-id is content), which churns every stored
+reference for a bounded ~2% win. The head of the W6 curve after this
+round: parse 11.3%, apply_relocations 5.6%, output copy 5.0%,
+scan_file 4.6% — all genuinely diffuse now.
+
 ## Update — 2026-07-21 (round 60): the name-hash diet — W6 instructions −5.9%
 
 Back to raw speed, on a day too noisy for wall clocks (±15% between
