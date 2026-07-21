@@ -102,6 +102,13 @@ link against.
     full link. Anything that could move an address — size drift, symbol
     or relocation changes, merge-string edits — falls back to the full
     link. `BALD_PATCH=0` disables.
+  - *`--incremental`* (stage-3 groundwork): lays out .text-class
+    sections with deterministic growth slack (25% + 16 bytes per
+    section) so a future size-drifting edit can be patched in place.
+    Costs ~14% file size (holes) and zero wall time; repeated
+    incremental links are byte-identical, and the null/patch ladder
+    composes with the mode. The size-drift patcher itself is the next
+    milestone.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,

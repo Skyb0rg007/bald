@@ -707,6 +707,48 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 54): stage-3 groundwork — the padded layout
+
+Stage 3 (patching SIZE-drifting edits) begins with its foundation:
+`--incremental`, a layout mode that gives every .text-class section a
+deterministic growth slot (25% + 16 bytes, 16-aligned;
+`incremental_slot` is a pure function of the section size, shared
+with the future patcher so nothing needs persisting). The invariant
+carries over unchanged: patches under `--incremental` must equal a
+full `--incremental` relink byte-for-byte — verified already for the
+stage-2 (same-size) patches, which compose with the mode as-is.
+
+The safety boundary is a NAME rule, and it is load-bearing: only
+executable PROGBITS whose output section is `.text`/`.text.*` get
+slack. That excludes `.init`/`.fini` — concatenated code fragments
+that FALL THROUGH across objects; padding them breaks every program —
+and init/fini arrays and `__start_`/`__stop_`-iterated sections,
+where padding injects null entries the runtime would walk or call.
+Function sections are self-contained by construction (the same
+assumption --gc-sections already relies on), so their tails pad
+safely.
+
+Measured on the mold link: **+14.4% file size** (47.3 → 54.1 MB, all
+holes) and **zero wall cost** (68.9 vs 68.9 ms median full link — the
+slack is never copied, only mapped). Repeated incremental links are
+byte-identical; the incrementally-linked mold RUNS; C++ exceptions
+unwind through padded text (the eh_frame machinery is untouched — FDE
+ranges cover real bytes, pads sit between them); null links and
+shape-preserving patches work under the flag. Suite 224/0.
+
+What remains for full stage 3, recorded for the next session: the
+size-drift patcher needs (a) fit checks against the recomputed slot,
+(b) re-APPLICATION of the changed object's relocations rather than
+window restoration — which requires persisted per-file symbol values,
+GOT/TLS addresses, and merge FragMaps (or the conservative subset:
+text-only edits whose reloc (type, symbol) multiset is unchanged, so
+no new GOT/PLT entries are needed and no dynamic relocation moves),
+and (c) output-symtab st_size repair for the edited function symbols.
+The conservative subset covers the dominant edit — a function body
+change under -ffunction-sections — without persisting FragMaps,
+because function symbols sit at offset 0 of their own section and
+never move while the section stays in its slot.
+
 ## Update — 2026-07-21 (round 53): the soak — validating six rounds of churn
 
 Rounds 46–52 replaced the allocator, rewrote the cache format twice,
