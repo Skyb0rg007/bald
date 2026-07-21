@@ -707,6 +707,46 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 49): the apply loop is at its codegen floor
+
+The top warm-profile item everywhere is `apply_relocations` (~54
+instructions per relocation on W8, ~28% of warm W5 with inlined
+helpers), so it got the restructure treatment: slice-cursor loop
+instead of the indexed `while` (kill the apparent re-check of
+`&relas[i]`), the three dominant types (PC32/PLT32, 64, 32) hoisted to
+predicted branches ahead of the match's jump table, and the widened
+bounds limit precomputed. **Falsified.** Byte-identity held, the
+function's SELF attribution dropped 33.8M → 22.1M — and the program
+total moved −0.4M, inside W8's run-to-run scatter. The line profile's
+apparent per-check costs were the loop's irreducible work: LLVM had
+already elided the indexed load's bounds check (the loop guard
+dominates it), and the dispatch hoist moved attribution between
+inlining contexts, not instructions out of the binary. Reverted.
+Lesson worth the round: function-level callgrind attribution SHIFTS
+when inlining decisions change — only the program total decides, and
+a hot loop whose per-line costs look like bookkeeping may already be
+at its codegen floor.
+
+Second falsification, cheaper: the build-id digest (12M instructions,
+2.8% of W8) looked like a serial-pass parallelization target — it is
+already parallel (`digest_partials` runs `par_chunks` under the hood
+on every path) and at 0.26 instructions/byte it is memory-bandwidth
+bound. Nothing to take.
+
+**Landed: the null link's stat sweep is parallel** (64+ files; small
+lists stay serial). 2000 serial statx calls were most of a
+2000-object null relink: W1 11 → 8 ms; the floor there is now argv
+parsing + process startup, not validation. Tamper battery re-verified
+identical failure behavior; suite 220/0.
+
+The full-link instruction budget on this suite is now genuinely near
+its floor: what remains at the top is memcpy (the product itself),
+scan at its measured ~5 cycles/reloc, the bandwidth-bound digest, and
+the warm parse already served from cache. The next real levers are
+structural (incremental patching of a 1-object change) or environmental
+(PGO on a quiet host, THP-enabled kernels), both recorded for future
+rounds.
+
 ## Update — 2026-07-21 (round 48): the null link, and the flake that was never environmental
 
 **Landed: the null-link fast path.** The strongest warm relink is the
