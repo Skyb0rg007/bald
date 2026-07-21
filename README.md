@@ -102,13 +102,18 @@ link against.
     full link. Anything that could move an address — size drift, symbol
     or relocation changes, merge-string edits — falls back to the full
     link. `BALD_PATCH=0` disables.
-  - *`--incremental`* (stage-3 groundwork): lays out .text-class
-    sections with deterministic growth slack (25% + 16 bytes per
-    section) so a future size-drifting edit can be patched in place.
-    Costs ~14% file size (holes) and zero wall time; repeated
-    incremental links are byte-identical, and the null/patch ladder
-    composes with the mode. The size-drift patcher itself is the next
-    milestone.
+  - *`--incremental`*: lays out .text-class sections in quantized
+    growth slots (a 1-1.5-2 ladder giving ~22-33% headroom at every
+    size) — and **size-drifting edits patch in place**: a function
+    that grows or shrinks within its slot, keeping its relocation
+    (type, symbol, addend) set, relinks in milliseconds with the
+    stored values transplanted to their new offsets. Still
+    byte-identical to a scratch incremental relink, test-enforced,
+    including chained edits. Slot overflow, new relocations, GOT/TLS
+    forms, symtab or eh_frame drift all fall back to the full link
+    (which is why plain C objects currently take the full path —
+    st_size/eh_frame repair is the designed next step). Costs ~48%
+    file size in holes; zero wall time.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,

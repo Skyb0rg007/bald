@@ -707,6 +707,71 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 55): stage 3 lands — size-drifting edits patch in place
+
+The size-drift patcher is real: under `--incremental`, an edited
+function that GROWS or SHRINKS — with its relocations moving — patches
+into the existing output in milliseconds, byte-identical to a scratch
+incremental relink. The full ladder is integration-tested: grow+move,
+a chained second edit across a forced writeback, shrink-restore, and
+the fallbacks (slot overflow, a new relocation appearing, GOT types,
+symtab drift).
+
+Three design pieces made it sound WITHOUT persisting any layout state:
+
+1. **Quantized slots.** The round-54 slot rule (pure function of size)
+   had a flaw for drift: any size change would move the slot and the
+   whole layout behind it. The rule is now a 1-1.5-2 ladder (64, 96,
+   128, 192, ...) picking the smallest rung ≥ size×1.5+48 — sizes
+   within a rung share the EXACT slot, so the patch invariant
+   (identity vs a scratch incremental link) holds precisely while
+   slot(new) == slot(old), and a first fixed-quantum attempt that left
+   a 20-byte function 3 bytes of drift room taught the ladder shape:
+   tolerance must be PROPORTIONAL (~22-33% at every size). Cost:
+   +48% output size (holes), still zero wall.
+2. **The transplant identity.** For a relocation with unchanged
+   (type, symbol, addend), the value a full relink would store at the
+   new offset equals the OLD stored value plus (old_offset −
+   new_offset) for PC-relative forms — same section base on both
+   sides — and equals it exactly for absolute forms. So the patcher
+   recovers everything from the old output bytes; no symbol values,
+   GOT maps, or FragMaps persisted. Restricted to types whose apply
+   never rewrites instruction bytes (PC32/PLT32/32/32S/64/PC64).
+3. **Rela snapshots, refreshed in place.** The cache stores each
+   eligible section's relocation records and rewrites them on every
+   patch commit, so chained edits transplant from the true current
+   positions. A subtle unification fell out: the stage-2
+   window-restore path is valid only while the stored window hash
+   matches — after a prior drift, the output's relocation positions
+   are the previous content's, and the snapshot path takes over even
+   for SAME-size edits.
+
+Two bugs the road surfaced, both worth their ledger entries:
+- **The writeback time bomb** (latent in the whole fast-relink
+  feature since round 48): mmap writeback updates the output's mtime
+  up to ~30 s AFTER the link, so the recorded output stat silently
+  expired and every later null check quietly became a full link —
+  invisible to fast test loops, which always relinked before
+  writeback. The output is now fsync'd (in the teardown child for
+  full links) before its stat is recorded; null links survive a
+  forced `sync`.
+- **The two "olds"**: the transplant bounds-checked snapshot offsets
+  (positions in the PREVIOUS content) against the LAYOUT-time size;
+  after one drift patch, a second edit was wrongly rejected. The
+  readable bound is the slot.
+
+And the instrumentation ledger grew again: argv drift hit the
+harnesses twice more (a prime without --stats; a grep pattern that
+excluded the verdict lines), bringing the session total to eight.
+Every "mystery" in this round's debugging was resolved by adding one
+more printed fact, not one more theory.
+
+C-code coverage remains future work, precisely scoped: st_size repair
+in the output symtab/dynsym (a compiled function's .size changes with
+its body) and eh_frame pc_range repair are the two blockers for the
+dominant real-world case; both have designed solutions in round 51's
+notes and now a working transplant engine to land on.
+
 ## Update — 2026-07-21 (round 54): stage-3 groundwork — the padded layout
 
 Stage 3 (patching SIZE-drifting edits) begins with its foundation:
