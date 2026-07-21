@@ -279,6 +279,7 @@ fn link(args: &args::Args) -> Result<()> {
             .and_then(|n| n.to_str())
             .unwrap_or("a.out"),
         strip_debug: args.strip_debug || args.strip_all,
+        incremental: args.incremental && !args.relocatable,
         bsymbolic: args.bsymbolic,
         exclude_libs: &args.exclude_libs,
         init: args.init.as_deref(),

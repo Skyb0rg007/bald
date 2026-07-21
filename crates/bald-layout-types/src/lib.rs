@@ -602,6 +602,11 @@ pub struct Options<'a> {
     pub output_basename: &'a str,
     /// Drop .debug_* input sections (-S/--strip-debug, implied by -s).
     pub strip_debug: bool,
+    /// --incremental: pad every .text-class section's slot with growth
+    /// slack so a future size-drifting edit can be patched in place.
+    /// Costs output size; the padding rule is deterministic, so repeated
+    /// incremental links stay byte-identical.
+    pub incremental: bool,
     /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
     pub bsymbolic: bald_args::Bsymbolic,
     /// --exclude-libs: archives whose symbols stay out of the dynamic

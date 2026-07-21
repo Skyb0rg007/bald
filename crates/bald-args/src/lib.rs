@@ -166,6 +166,10 @@ pub struct Args {
     /// -init/-fini: symbol whose address DT_INIT/DT_FINI carries.
     pub init: Option<String>,
     pub fini: Option<String>,
+    /// --incremental: lay out .text-class sections with growth slack so
+    /// future size-drifting edits can be patched in place. Deterministic;
+    /// costs output size.
+    pub incremental: bool,
     /// -Map <file>: write a link map.
     pub map_file: Option<PathBuf>,
     /// -M/--print-map: write the link map to stdout.
@@ -222,6 +226,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut no_undefined = false;
     let mut init: Option<String> = None;
     let mut fini: Option<String> = None;
+    let mut incremental = false;
     let mut map_file: Option<PathBuf> = None;
     let mut print_map = false;
     let mut max_page_size: Option<u64> = None;
@@ -358,6 +363,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "-init" | "--init" => init = Some(next(arg)?.to_string()),
             "-fini" | "--fini" => fini = Some(next(arg)?.to_string()),
+            "--incremental" => incremental = true,
+            "--no-incremental" | "--incremental-full" => incremental = false,
             "-Map" | "--Map" => map_file = Some(PathBuf::from(next(&arg)?)),
             "-M" | "--print-map" => print_map = true,
             "-r" | "--relocatable" | "-i" => relocatable = true,
@@ -509,6 +516,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         no_undefined,
         init,
         fini,
+        incremental,
         map_file,
         print_map,
         max_page_size,

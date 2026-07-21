@@ -279,6 +279,28 @@ fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
 }
 
 /// Map an input section name to its output section name (mold-style binning).
+/// --incremental: the padded slot a section of `size` bytes occupies, so a
+/// future same-shape-but-grown edit can be patched in place. 25% + 16
+/// bytes of slack, 16-aligned. Deterministic — repeated incremental links
+/// are byte-identical — and shared with the (future) size-drift patcher,
+/// which must recompute the exact same slot.
+pub fn incremental_slot(size: u64) -> u64 {
+    if size == 0 {
+        return 0;
+    }
+    (size + size / 4 + 16 + 15) & !15
+}
+
+/// Which sections get incremental slack: executable PROGBITS whose OUTPUT
+/// name is .text (i.e. .text and .text.*). The name rule is load-bearing:
+/// it excludes .init/.fini (concatenated code fragments that FALL THROUGH
+/// across objects — padding them breaks every program), .plt-like inputs,
+/// and everything iterated between __start/__stop or init_array bounds
+/// (padding those injects null entries the runtime would walk or call).
+fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) -> bool {
+    sh_type == SHT_PROGBITS && sh_flags & SHF_EXECINSTR != 0 && out_name.starts_with(b".text")
+}
+
 fn output_name(name: &'static [u8]) -> &'static [u8] {
     const PREFIXES: &[&[u8]] = &[
         b".text",
@@ -786,6 +808,7 @@ fn pack_file(
     stack_exec: bool,
     comdat_mask: Option<&[bool]>,
     deletions: &Deletions,
+    incremental: bool,
 ) -> Result<&'static mut FileBin> {
     let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
     let fb = bald_input::arena_box(FileBin {
@@ -866,7 +889,13 @@ fn pack_file(
                     String::from_utf8_lossy(c.name)
                 );
                 classes[shndx] = SecClass::Normal { chunk: ci as u32, rel: c.size as u32 };
-                c.size += sec_size;
+                c.size += if incremental
+                    && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name)
+                {
+                    incremental_slot(sec_size)
+                } else {
+                    sec_size
+                };
             }
         }
     }
@@ -896,6 +925,7 @@ fn classify_file(
     comdat_mask: Option<&[bool]>,
     strip_debug: bool,
     deletions: &Deletions,
+    incremental: bool,
 ) -> Result<&'static mut FileBin> {
     let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
     // The FileBin is built IN the arena from the start: its inline chunk
@@ -1002,7 +1032,13 @@ fn classify_file(
                     String::from_utf8_lossy(c.name)
                 );
                 classes[shndx] = SecClass::Normal { chunk: ci as u32, rel: c.size as u32 };
-        c.size += sec_size;
+        c.size += if incremental
+            && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name)
+        {
+            incremental_slot(sec_size)
+        } else {
+            sec_size
+        };
     }
     // Arena-boxed: FileBin carries an inline chunk array, and letting the
     // fallible parallel collect shuffle ~half-KB values through its merge
@@ -1099,14 +1135,14 @@ pub fn bin_core(
             Some(p) => bald_input::par_collect_ok(
                 files.par_iter().enumerate().map(|(fi, obj)| {
                     let (pre_secs, stack_exec, names) = p.per_file[fi];
-                    pack_file(fi, obj, pre_secs, names, stack_exec, discarded[fi].as_deref(), deletions)
+                    pack_file(fi, obj, pre_secs, names, stack_exec, discarded[fi].as_deref(), deletions, opts.incremental)
                 }),
             )?,
             None => bald_input::par_collect_ok(
                 files
                     .par_iter()
                     .enumerate()
-                    .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, deletions)),
+                    .map(|(fi, obj)| classify_file(fi, obj, discarded[fi].as_deref(), strip_debug, deletions, opts.incremental)),
             )?,
         };
         mark("classify");
@@ -1396,7 +1432,13 @@ pub fn bin_core(
             osec.align = osec.align.max(align);
             osec.size = align_up(osec.size, align);
             file_placements[shndx] = Placement { out_sec: idx, offset: osec.size };
-            osec.size += sec_size;
+            osec.size += if opts.incremental
+                && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name)
+            {
+                incremental_slot(sec_size)
+            } else {
+                sec_size
+            };
         }
         placements.push(file_placements);
     }
