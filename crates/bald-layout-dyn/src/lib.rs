@@ -734,7 +734,6 @@ pub fn build_dynamic_shape(
     if pic || dyn_info.is_some() {
         // Parallel per file: the pass only sums two counters, so per-file
         // partial sums merge trivially and order can't matter.
-        let outsecs_r: &OutSecs = outsecs;
         let dyn_ref = dyn_info.as_ref();
         let abs64_ref = &abs64_sites;
         let per_file: Vec<(u64, u64)> = bald_input::par_collect_ok(

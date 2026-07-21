@@ -542,57 +542,61 @@ fn nul_len(rest: &[u8]) -> usize {
 #[target_feature(enable = "avx2")]
 unsafe fn nul_len_avx2(rest: &[u8]) -> usize {
     use core::arch::x86_64::*;
-    let p = rest.as_ptr();
-    let zero = _mm256_setzero_si256();
-    let mut i = 0;
-    // SAFETY (all loads): bounded by the loop conditions.
-    while i + 32 <= rest.len() {
-        let v = _mm256_loadu_si256(p.add(i).cast());
-        let m = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v, zero)) as u32;
-        if m != 0 {
-            return i + m.trailing_zeros() as usize;
+    // SAFETY: every load is bounded by its loop condition.
+    unsafe {
+        let p = rest.as_ptr();
+        let zero = _mm256_setzero_si256();
+        let mut i = 0;
+        while i + 32 <= rest.len() {
+            let v = _mm256_loadu_si256(p.add(i).cast());
+            let m = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v, zero)) as u32;
+            if m != 0 {
+                return i + m.trailing_zeros() as usize;
+            }
+            i += 32;
         }
-        i += 32;
-    }
-    if i + 16 <= rest.len() {
-        let v = _mm_loadu_si128(p.add(i).cast());
-        let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_setzero_si128())) as u32;
-        if m != 0 {
-            return i + m.trailing_zeros() as usize;
+        if i + 16 <= rest.len() {
+            let v = _mm_loadu_si128(p.add(i).cast());
+            let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_setzero_si128())) as u32;
+            if m != 0 {
+                return i + m.trailing_zeros() as usize;
+            }
+            i += 16;
         }
-        i += 16;
-    }
-    while i < rest.len() {
-        if *p.add(i) == 0 {
-            return i;
+        while i < rest.len() {
+            if *p.add(i) == 0 {
+                return i;
+            }
+            i += 1;
         }
-        i += 1;
+        rest.len()
     }
-    rest.len()
 }
 
 #[cfg(target_arch = "x86_64")]
 unsafe fn nul_len_sse2(rest: &[u8]) -> usize {
     use core::arch::x86_64::*;
-    let p = rest.as_ptr();
-    let zero = _mm_setzero_si128();
-    let mut i = 0;
-    // SAFETY (all loads): bounded by the loop conditions.
-    while i + 16 <= rest.len() {
-        let v = _mm_loadu_si128(p.add(i).cast());
-        let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, zero)) as u32;
-        if m != 0 {
-            return i + m.trailing_zeros() as usize;
+    // SAFETY: every load is bounded by its loop condition.
+    unsafe {
+        let p = rest.as_ptr();
+        let zero = _mm_setzero_si128();
+        let mut i = 0;
+        while i + 16 <= rest.len() {
+            let v = _mm_loadu_si128(p.add(i).cast());
+            let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, zero)) as u32;
+            if m != 0 {
+                return i + m.trailing_zeros() as usize;
+            }
+            i += 16;
         }
-        i += 16;
-    }
-    while i < rest.len() {
-        if *p.add(i) == 0 {
-            return i;
+        while i < rest.len() {
+            if *p.add(i) == 0 {
+                return i;
+            }
+            i += 1;
         }
-        i += 1;
+        rest.len()
     }
-    rest.len()
 }
 
 fn c_str(strtab: &[u8], offset: u32) -> &[u8] {

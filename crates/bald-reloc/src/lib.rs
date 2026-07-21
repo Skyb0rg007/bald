@@ -748,9 +748,9 @@ pub fn scan_file(
         if placement.out_sec == EH_FRAME_SEC {
             for rela in obj.relas_for(shndx)? {
                 let si = rela.sym() as usize;
-                let Some(gidx) = ((si >= obj.first_global && si < obj.symbols.len())
+                let Some(gidx) = (si >= obj.first_global && si < obj.symbols.len())
                     .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global])
-                    .filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0))
+                    .filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0)
                 else {
                     continue;
                 };
