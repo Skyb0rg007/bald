@@ -707,6 +707,37 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 60): the name-hash diet — W6 instructions −5.9%
+
+Back to raw speed, on a day too noisy for wall clocks (±15% between
+batches), so this round is measured in callgrind instructions — exact
+and box-independent. Two changes, both identity-pinned:
+
+**Split scan-then-hash on the symbol-name paths (−5.0%).** Callgrind
+on the cache-off mold self-link put 26% of ALL instructions inside
+`parse_impl`, dominated by the fused SWAR NUL-scan+hash loops over
+global names — this link hashes ~50MB of mangled C++ names, and the
+fused loop paid ~11 instructions per 16 bytes just deciding "no NUL
+yet". The paths now find the length first (SSE2 compare-to-zero +
+movemask, ~5 instructions per 16 bytes, x86-64 baseline) and hash
+branch-free over the known length. The word sequence fed to both hash
+chains is bit-identical to before, which the reference outputs prove
+end to end: routing hash → shard order → intern order → symbol order
+→ bytes, all unchanged. `parse_impl` fell 102.3M → 76.0M Ir (−26%).
+
+**PGO retrain (−1.0% W6, −1.4% null-link).** The committed profile
+predated rounds 55-59 entirely; retrained on the six workloads plus
+the incremental ladder (prime / null / verified-null / patch-grow /
+patch-shrink, and a warm W6 null-link) so the fast paths are profiled
+for the first time. musl flat (+0.6% — within callgrind's noise floor
+for a 5M-instruction run).
+
+Net: **W6 full link 527.30M → 496.31M instructions (−5.9%)**. Suite
+228/0, W5/W6/W8 byte-identical to refs, soak seed 99 clean. Remaining
+W6 instruction map after this round: parse 15.3%, apply_relocations
+5.3%, output copy loop 4.8%, reloc scan 4.4% — the head of the curve
+is now genuinely flat.
+
 ## Update — 2026-07-21 (round 59): soak — rounds 57-58 under randomized fire
 
 Pure validation, no code changes to the linker. The new repair paths
