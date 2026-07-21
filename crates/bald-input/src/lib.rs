@@ -369,7 +369,7 @@ pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
     let data = mmap_opened(path, file)?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
-    cache::note_input(&path.to_string_lossy(), data.len() as u64, mtime_ns);
+    cache::note_input(&path.to_string_lossy(), data, mtime_ns);
     Ok((data, mtime_ns))
 }
 
