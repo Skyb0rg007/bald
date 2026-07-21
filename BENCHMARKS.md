@@ -707,6 +707,32 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 59): soak — rounds 57-58 under randomized fire
+
+Pure validation, no code changes to the linker. The new repair paths
+(eh_frame FDE body-copy, dynsym st_size, the patched[]/pad/zero_to
+fixes) went through a randomized differential soak, now committed as
+`scripts/soak-incremental.py`: four target types — a static no-libc
+executable with default unwind tables (leaf AND non-leaf functions),
+a shared library with exported symbols, a gcc-driver dynamic PIE, and
+a static C++ binary that throws through an edited middle frame —
+each cycled through random body edits (grow and shrink, random
+function each time), with EVERY relink byte-compared against a
+scratch incremental link of the same inputs and every executable run.
+
+**1,340 cycles across four seeds: ~780 patch-links, the rest full
+fallbacks from slot-crossing edits — zero divergence, zero crashes,
+every C++ cycle caught its exception.** The verdict mix is the point:
+roughly 60% of random real-shaped edits stay on the patch path, and
+100% of everything — patch or fallback — matched the scratch link
+exactly.
+
+Also re-run for the changed cache format (BALDHC9): the five fuzzers
+(~79,000 runs — semantic 15.7k, archive 15.9k, structural 15.1k, DSO
+9.2k, text 23.2k), all clean through both cache decoders; and the
+W8 mold-link state machine (prime → null → touch-null), output
+byte-identical to the stored reference at every step.
+
 ## Update — 2026-07-21 (round 58): dynsym st_size repair — the incremental story closes
 
 The one remaining refusal from round 56 is gone: a global symbol's
