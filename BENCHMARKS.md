@@ -707,6 +707,49 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 48): the null link, and the flake that was never environmental
+
+**Landed: the null-link fast path.** The strongest warm relink is the
+one where nothing changed — and build systems re-invoke the linker on
+timestamp churn constantly. The cache (format bumped to BALDHC2) now
+stores the proof that the output on disk is already correct: a hash of
+the expanded command line (version-script CONTENT folded in, so a
+same-path edit re-links), the (path, size, mtime_ns) of every file the
+link opened — objects, archives, thin members, DSOs, GROUP stub
+scripts — every library-search probe that found NOTHING (a libfoo.so
+appearing at an earlier-probed path must re-route -lfoo), and the
+output's own size/mtime/inode/device as we left it. When every check
+passes, the link bumps the output's mtime and exits. Measured relinks:
+W8 **~6 ms** (from ~90), W6 ~6, W5 ~5, W7 ~5, musl ~4, W1 ~11 (2000
+stats). Tamper battery: input touch, output edit, args change, .so
+materializing on the search path, version-script content edit,
+corrupted cache — every one forces a full, byte-correct relink; -Map/
+-M and LTO-plugin links never store a null key; BALD_NULL=0 is the
+runtime escape hatch. wild's headline feature is incremental linking;
+bald's answer for the no-op case is O(inputs) stats with a stricter
+validation story than make's.
+
+**Fixed: the 'environmental' suite flake was a real bug — ours.**
+Rounds 25/33/34 filed the intermittent glibc_static_hello failure as
+environmental. It reproduced standalone at ~13% (8/60), always as
+`crtbeginT.o: relocation R_X86_64_32 against `` out of range`.
+Instrumenting the error path showed values[] for crtbeginT.o's
+.eh_frame SECTION symbol holding garbage (0x1780041808413420 — file
+bytes). Root cause: `arena_slice_zeroed` is sound only because "the
+bump pointer never moves backwards", and `shrink_last` — used by the
+staged small-file read — moved it backwards over a buffer just filled
+with FILE BYTES, recycling a dirty tail into later "zeroed"
+allocations. The only consumers that never overwrite their zeros are
+exactly the dropped/eh-frame section-symbol slots of the per-file
+value table, which is why the corruption always wore that disguise;
+rayon scheduling decided which thread's arena got dirtied, which made
+it look environmental. Fix: shrink_last scrubs the tail it returns
+(≤ one 4 KB probe, cache-hot). Reproducer 8/60 → 0/100; suite three
+consecutive 220/0 runs; all outputs byte-identical. Lesson for the
+file: an invariant a comment calls load-bearing ("never moves
+backwards") deserves an assert or a scrub at the one place it bends —
+and a flake that only ever fails one way is not environmental.
+
 ## Update — 2026-07-21 (round 47): the quadratic name cache, and apply-loop shavings
 
 Profiling the C++ -g workload (W5) after round 46 exposed a quadratic
