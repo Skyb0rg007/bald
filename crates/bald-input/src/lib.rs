@@ -1265,7 +1265,7 @@ impl ObjectFile {
         {
             cache::record(
                 key,
-                data.len() as u64,
+                data,
                 symbols.len() as u32,
                 first_global as u32,
                 strtab.len() as u64,

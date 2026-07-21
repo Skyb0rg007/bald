@@ -124,13 +124,32 @@ fn link(args: &args::Args) -> Result<()> {
     if args.map_file.is_some() || args.print_map {
         input::cache::veto_null();
     }
-    // The null-link fast path: when the stored proof says this exact
-    // invocation over these exact inputs already produced the output on
-    // disk, bump its mtime and stop — the stat sweep costs ~a millisecond
-    // where the full link costs tens to hundreds.
-    if input::cache::try_null_link() {
-        timer.phase("null-link");
-        return Ok(());
+    // The fast-relink check: a null link when nothing changed (stat sweep +
+    // content re-verification of timestamp churn), or a shape-preserving
+    // patch when changed objects drifted only in relocation-free bytes.
+    // Both cost milliseconds where the full link costs tens to hundreds;
+    // a patch that fails midway falls through to the full link, which
+    // rewrites the output from scratch.
+    match input::cache::fast_relink() {
+        input::cache::FastVerdict::Null => {
+            timer.phase("null-link");
+            return Ok(());
+        }
+        input::cache::FastVerdict::Patch(plan) => {
+            match output::patch_output(&args.output, &plan) {
+                Ok(()) => {
+                    input::cache::commit_patch(&plan);
+                    timer.phase("patch-link");
+                    return Ok(());
+                }
+                Err(e) => {
+                    if args.stats {
+                        eprintln!("bald: patch fell back to full link: {e}");
+                    }
+                }
+            }
+        }
+        input::cache::FastVerdict::Full => {}
     }
 
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a

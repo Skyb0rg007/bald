@@ -936,6 +936,15 @@ pub fn write(
     // and write the digest into the note. Must be the last write.
     if let Some(bi) = layout.build_id_sec {
         let desc = layout.outsecs[bi as usize].offset as usize + 16;
+        // For the patch path: where the descriptor lives and whether it is
+        // a content hash (which a patch must recompute).
+        let kind = match &layout.build_id {
+            Some(bald_args::BuildId::Hash(_)) => 1u8,
+            Some(bald_args::BuildId::Hex(_)) => 2,
+            None => 0,
+        };
+        let len = layout.build_id.as_ref().map_or(0, |b| b.len().min(bald_layout_types::BUILD_ID_LEN));
+        bald_input::cache::record_build_id(desc as u64, len as u32, kind);
         match &layout.build_id {
             // An explicit id is emitted verbatim; a hash id is a content hash
             // of the finished output, truncated to the style's length.
@@ -974,6 +983,60 @@ pub fn write(
     // No msync: the page cache is coherent for any subsequent reader, and
     // the kernel writes dirty pages back on its own. An explicit flush would
     // serialize on disk I/O for no correctness benefit.
+    Ok(())
+}
+
+/// Incremental stage 2: apply a shape-preserving patch to the existing
+/// output (see bald_input::cache's fingerprint section). For each drifted
+/// section: save the previously APPLIED bytes over every relocation
+/// window, copy the new input bytes into the section's recorded slot, and
+/// restore the windows — with the link-visible state byte-identical, the
+/// window bytes a full relink would produce are exactly the ones already
+/// there. A content-hash build-id is then recomputed over the whole file
+/// with the descriptor zeroed, replicating the full link's hash-then-write
+/// order.
+pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan) -> Result<()> {
+    let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let mut map = unsafe { memmap2::MmapMut::map_mut(&file)? };
+    let out_len = map.len();
+    for pf in &plan.files {
+        for sec in &pf.secs {
+            if sec.out_off == u64::MAX {
+                continue; // drift in a section the output does not contain
+            }
+            let (off, size) = (sec.out_off as usize, sec.size as usize);
+            if off.checked_add(size).is_none_or(|e| e > out_len)
+                || sec.src_off.checked_add(size).is_none_or(|e| e > pf.data.len())
+            {
+                anyhow::bail!("patch plan out of bounds");
+            }
+            let saved: Vec<(usize, Vec<u8>)> = sec
+                .windows
+                .iter()
+                .map(|&(lo, hi)| (lo, map[off + lo..off + hi].to_vec()))
+                .collect();
+            map[off..off + size].copy_from_slice(&pf.data[sec.src_off..sec.src_off + size]);
+            for (lo, bytes) in saved {
+                map[off + lo..off + lo + bytes.len()].copy_from_slice(&bytes);
+            }
+        }
+    }
+    if let Some((desc_off, desc_len)) = plan.build_id {
+        let (o, n) = (desc_off as usize, desc_len as usize);
+        if o.checked_add(n).is_none_or(|e| e > out_len) {
+            anyhow::bail!("build-id descriptor out of bounds");
+        }
+        map[o..o + n].fill(0);
+        let digest = build_id_digest(&map);
+        map[o..o + n].copy_from_slice(&digest[..n]);
+    }
+    // No flush: the page cache is coherent for any subsequent reader and
+    // the kernel writes dirty pages back on its own — the same policy as
+    // the full link's write path (an msync here measured 400 ms of
+    // synchronous writeback on a 47 MB output).
+    drop(map);
+    // Match a full link's observable result: the file was written to.
+    let _ = file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()));
     Ok(())
 }
 
@@ -1204,7 +1267,9 @@ fn build_jobs(files: &[FileRef], layout: &Layout) -> (Vec<Vec<Job>>, usize) {
     let mut buckets: Vec<Vec<Job>> = Vec::new();
     buckets.resize_with(layout.outsecs.len(), Vec::new);
     let mut total_jobs = 0usize;
+    let record = bald_input::cache::enabled();
     for (file_idx, obj) in files.iter().enumerate() {
+        let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
         for (shndx, shdr) in obj.sections.iter().enumerate() {
             let p = &layout.placements[file_idx][shndx];
             if p.out_sec == DROPPED
@@ -1219,16 +1284,24 @@ fn build_jobs(files: &[FileRef], layout: &Layout) -> (Vec<Vec<Job>>, usize) {
             if osec.is_nobits() {
                 continue;
             }
+            let out_off = osec.offset + p.offset;
+            // riscv relaxation shrinks the copied span (0 elsewhere).
+            let size = obj.section_geometry(shndx).0
+                - layout.deletions.total(file_idx as u32, shndx as u32);
             buckets[p.out_sec as usize].push(Job {
                 file: file_idx as u32,
                 shndx: shndx as u32,
-                out_off: osec.offset + p.offset,
-                // riscv relaxation shrinks the copied span (0 elsewhere).
-                size: obj.section_geometry(shndx).0
-                    - layout.deletions.total(file_idx as u32, shndx as u32),
+                out_off,
+                size,
                 addr: osec.addr + p.offset,
             });
+            if record {
+                file_jobs.push((shndx as u32, out_off, size));
+            }
             total_jobs += 1;
+        }
+        if record && !file_jobs.is_empty() {
+            bald_input::cache::record_jobs(obj.name, file_jobs);
         }
     }
     (buckets, total_jobs)
