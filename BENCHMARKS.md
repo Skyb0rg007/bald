@@ -707,6 +707,35 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 63): the honest standings, re-established
+
+The full interleaved A/B against wild, best-of-12 per workload, with
+the rounds 57-62 binary, on the 4-core container (min wall, ms;
+ratio > 1 = bald faster):
+
+| workload | bald full | wild | ratio |
+|----------|-----------|------|-------|
+| W1 (2000 objects) | 14.1 | 21.5 | **1.52×** |
+| W5 (C++ -g)       | 13.1 | 15.9 | **1.21×** |
+| W6 (mold link)    | 71.6 | 56.5 | 0.79× |
+| W8 (mold + fs)    | 77.0 | 56.3 | 0.73× |
+| musl static       |  4.7 |  7.5 | **1.59×** |
+
+Repeat links (the edit-compile-link loop): bald's cached null-link on
+W6 is **2.8 ms** against wild's 56 ms full relink — 20×; a one-object
+patch lands in ~3-12 ms.
+
+Correcting the record: earlier claims of leading W6/W8 at 4 threads
+do not reproduce today and are retired. The decomposition says why —
+single-CPU W6 is **bald 136.8 vs wild 171.0 (bald 1.25×)**: the
+instruction advantage is real and grew through rounds 60-62. But
+across 1 → 4 cores wild scales 3.0× on this link while bald scales
+1.9×. The gap is parallel SCALING on the big-link phases — the serial
+folds in resolve's merge, layout's ordered walks, write's metadata
+tail — not work volume. That is the named target for the next speed
+arc: every phase stat already prints its cpu multiplier, and W6's
+sit at ×2-3 where they need to approach ×4.
+
 ## Update — 2026-07-21 (round 62): the untouched workloads — W1 −12%
 
 Callgrind over the three workloads the W6 arc never profiled. The
