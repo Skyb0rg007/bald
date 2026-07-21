@@ -707,6 +707,40 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 45): the cross-section SIMD stream — round 44's own prescription, built and falsified
+
+Round 44 ended with a prescription: SIMD viability in the scan is
+granularity-bound, so batch across sections. This round built exactly
+that. During the scan's section walk, each file now appended the
+absolute address of every relocation's r_info word to one flat per-file
+i64 stream (~3 instructions per relocation to build), then a single
+AVX-512 pass — 8-address `vmovdqu` loads feeding null-base
+`_mm512_i64gather_epi64`, class lookup via vpermb over the 64-byte
+RCLASS table, interposability probe via two masked `vpgatherdd`s —
+produced one boring-lane bitmask for the whole file. The scalar loop
+consumed the mask as a skip test. No per-section setup, no 10-element
+arrays: W8's ~627k scanned relocations became one contiguous stream per
+file, the exact shape the 3.83× microbench modeled.
+
+**Result: a wash, again.** Paired alternating A/B, same boot:
+1-thread layout median 33.9 ms scalar vs 35.8 ms stream (stream won
+4 of 8 pairs); 4-thread 15.8 vs 14.7 (7 of 14). End-to-end totals
+inside the ±20 ms host noise both ways. W6/W8 outputs byte-identical
+before revert, byte-identical after revert, suite 219/0.
+
+The diagnosis closes the SIMD chapter: **the microbench's scalar
+baseline was the artifact, not the production loop.** In situ, the
+scalar fast path runs at roughly 5 cycles per relocation — the RCLASS
+row, file_globals, and gflags tables are cache-hot from the surrounding
+walk and the branches are well-predicted, so the "11-cycle scalar"
+the microbench measured (cold flag tables, no surrounding context) never
+existed in the real link. Against a ~5-cycle scalar, the stream pass
+must pay for building the address stream, the gathers (which are
+µcoded and serialize on this core), and a second pass over r_info it
+already touched — and it nets zero. There is no residual SIMD headroom
+in the scan on this microarchitecture; the entry is closed unless a
+future host has single-cycle gathers.
+
 ## Update — 2026-07-21 (round 44): SIMD, measured to the end — a validated ceiling that dissolved at real granularity
 
 Challenged on SIMD ("there are levels beyond leetcode"), the scan's
