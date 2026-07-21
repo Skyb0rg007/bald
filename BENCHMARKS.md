@@ -707,6 +707,40 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 47): the quadratic name cache, and apply-loop shavings
+
+Profiling the C++ -g workload (W5) after round 46 exposed a quadratic
+hiding in plain sight: the bin fold's chunk-name → output-section
+cache was a growing Vec with a linear `find`. Canonical names
+(`.text`, `.data`, ...) hit in the first dozen entries, but every
+NON-canonical section name — `.debug_info`, `.debug_str`, `.comment`,
+each with a distinct per-file pointer that never recurs — appended a
+dead entry, so the scan length grew with file count: 8.2M instructions,
+**15% of W5's warm relink**, invisible on the all-canonical C
+workloads. A fixed 64-slot direct-mapped pointer table (miss = one
+get_sec hash lookup, no growth) kills it: W5 warm 55.4M → **47.2M**,
+wall median −7% (21/30 paired wins). The lesson generalizes: a cache
+that grows on every miss is a list, and a list keyed by
+never-recurring keys is a time bomb that only the right workload
+detonates.
+
+Two apply-loop shavings on top, worth ~5 instructions per relocation
+everywhere: the per-type width-table load in the bounds check is
+replaced by a widened constant check (`off + 8 <= len` admits every
+x86-64 arm; only relocations within 8 bytes of a section's end take
+the precise per-type check — semantics identical), and the
+PC32/PLT32 + CALL26/JUMP26 arms' `layout.dynamic` + `d.shared` probe
+is hoisted to one `Option::filter` before the loop. W5 warm → 46.2M,
+W8 warm 429.5M → **426.2M**.
+
+Standings spot-check on this (degraded) boot, bald default fork mode
+vs wild, paired alternating: musl 6.3 vs 12.5 ms median (29/30 wins),
+W5 22.1 vs 30.9 (21/24), W6 106.7 vs 108.6 (10/14), W8 91.0 vs 92.1
+(8/14). bald leads every workload; the W6/W8 margins are compressed by
+this boot's noise, not by regression — instruction counts (which the
+noise cannot touch) improved again this round. Suite 220/0;
+byte-identity on musl/W1/W5/W6/W7/W8 throughout.
+
 ## Update — 2026-07-21 (round 46): the small-regime allocation diet — archive bytes and a magazine allocator
 
 The floor map's standing entry — "musl link spends ~16% in malloc" —
