@@ -707,6 +707,41 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 50): incremental stage 1 — the identity patch
+
+Incremental relinking begins with its degenerate-but-dominant case:
+the rebuilt input whose bytes didn't change. Touched headers recompile
+whole directories of TUs to byte-identical objects; build systems
+restore files; timestamps churn — and every one of those used to be a
+full relink because the null link's validators keyed on mtime.
+
+**Landed: content-verified null links** (cache format BALDHC3). The
+teardown child — already off every critical path — now records a
+3-lane-FNV content hash per input alongside the stat identity. At null
+check, "stat moved but same size" is no longer a failure but a
+candidate: re-hash just the churned files (bounded, 64 MB total), and
+when the bytes are exactly the ones the output was linked from,
+null-link and REPAIR the stored mtimes in place (one batched write to
+the cache) so the next check is a pure stat sweep again. Measured:
+`touch` of all 2000 W1 objects → **16 ms** (8 ms once repaired); one
+touched object on W8 → **5 ms** instead of ~90. A one-byte flip at
+unchanged size forces a full link (hash catches it), as do size
+changes; a content RESTORE re-nulls (the hash matches again). A failed
+link never persists, so the recorded state always describes an output
+that actually exists. Suite 220/0; byte-identity across all workloads.
+
+Stage 2 — the true one-object patch (changed bytes, unchanged shape:
+copy the object's sections into their slots, re-apply only its
+relocations) — needs a persisted per-file layout snapshot (placements,
+symbol values, job addresses) and a shape-compatibility check
+(sizes, symtab, reloc structure, no merge/eh-frame drift). The
+architecture now has everywhere for that state to live (the cache's
+per-entry blobs); recorded here as the designed next step. Stage 3
+(slack-padded layout tolerating size drift, wild-style) would break
+byte-identity with the unpadded link and is deliberately deferred —
+if built, it becomes an opt-in mode whose invariant is byte-identity
+against a full PADDED relink.
+
 ## Update — 2026-07-21 (round 49): the apply loop is at its codegen floor
 
 The top warm-profile item everywhere is `apply_relocations` (~54
