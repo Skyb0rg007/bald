@@ -52,6 +52,13 @@ pub fn write_dynamic(
         .unwrap_or(0);
     let tls_vaddr = layout.tls.map(|t| t.vaddr).unwrap_or(0);
     let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
+    // Incremental recording: every dynsym entry defined by a regular object
+    // symbol gets an (input sym -> dynsym entry) slot, so the patcher can
+    // repair an exported symbol's st_size in place — and treat absence as
+    // proof a symbol isn't exported.
+    let recording = bald_input::cache::incremental_recording();
+    let mut dynsym_slots: Vec<Vec<(u32, u32)>> =
+        if recording { vec![Vec::new(); files.len()] } else { Vec::new() };
     for &gidx in &d.dynsyms {
         let g = &resolution.globals[gidx as usize];
         // Exports (defined symbols we publish for a shared library or to
@@ -117,6 +124,11 @@ pub fn write_dynamic(
             }
             _ => 0,
         };
+        if recording {
+            if let bald_resolve::Definition::Section(r) = g.def {
+                dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
+            }
+        }
         dynsyms.push(Sym {
             st_name: d.name_off[&gidx],
             st_info,
@@ -140,6 +152,14 @@ pub fn write_dynamic(
     let dynsym = sec(d.dynsym_sec);
     let bytes: &[u8] = bytemuck::cast_slice(&dynsyms);
     out[dynsym.offset as usize..dynsym.offset as usize + bytes.len()].copy_from_slice(bytes);
+    if recording {
+        bald_input::cache::record_dynsym_base(dynsym.offset);
+        for (i, slots) in dynsym_slots.into_iter().enumerate() {
+            if !slots.is_empty() {
+                bald_input::cache::record_dynsym_slots(files[i].name, slots);
+            }
+        }
+    }
 
     // .hash: nbucket = nsym, standard SysV chains (covers aliases too — the
     // loader must find them to bind DSO-internal writes to the copies).
