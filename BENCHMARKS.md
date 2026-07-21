@@ -707,6 +707,37 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 52): PGO, adopted on its second trial — and the patch path hardened
+
+**Landed: profile-guided optimization.** An earlier round measured PGO
+as instructions-down but wall-up and shelved it with a note to retry
+on a quiet host. The host went quiet for a window today, the retry
+ran, and this time PGO wins everywhere: musl warm 5.62M → **4.90M**
+instructions (−13%), W8 warm 431.1M → **424.1M** (−1.6%), and wall
+minimums improved on every workload at both 4 threads (musl −0.25,
+W5 −0.27, W6 −0.9, W8 −3.5 ms) and 1 thread (musl med −4% at 20/30
+wins, W8 min −5.5 ms). What changed since the failed attempt: the
+codebase (allocator, cache paths) and the training corpus — profiles
+now cover all six workloads plus warm and null flavors. Adopted as
+the release build: `pgo/bald.profdata` is committed (3 MB),
+`scripts/build-pgo.sh` builds with it (graceful degradation as code
+drifts), `scripts/pgo-train.sh` regenerates it against a corpus.
+Byte-identity and the 223-test suite hold under the PGO build.
+
+**Hardened: the patch path.** Multi-object patches (4 files × 2 flips
+in one relink) and default fork-mode patches both verified
+byte-identical to scratch links; a post-patch relink of restored
+content correctly patches back. Two measurement notes for the file:
+(1) with `--no-fork`, a full relink whose args or inputs changed pays
+the cache rewrite INLINE — including fingerprint hashing of every
+input (~350M instructions on W8). Fork mode (the default) does this
+in the lingering child where it is invisible; `--no-fork` callers on
+cold caches see it. (2) The argv-consistency trap struck the
+instrumentation twice more — a different -o POSITION is a different
+args hash — bringing the session total to five. The ledger rule
+stands: every A/B harness must byte-compare its argv strings, not
+just its intent.
+
 ## Update — 2026-07-21 (round 51): incremental stage 2 — the shape-preserving patch
 
 Stage 2 of incremental relinking landed the same day as stage 1, and

@@ -67,7 +67,10 @@ link against.
   count, where bald does ~35-50% less work than wild on the same link).
   mold, lld, gold and bfd trail further (see BENCHMARKS.md for the full
   history and methodology, including how the numbers were kept honest on
-  a noisy shared host). Resolution, layout, gc, symbol-table and
+  a noisy shared host). Release builds use the committed PGO profile
+  (`scripts/build-pgo.sh`; trained on the benchmark suite): another
+  ~13% fewer instructions on small static links and ~2% on the largest,
+  with wall-clock minimums improved on every workload. Resolution, layout, gc, symbol-table and
   build-id work are all rayon-parallel; `--stats` prints per-phase wall
   times. **Warm relinks** — same or mostly-unchanged inputs, the shape
   of every edit-compile-link loop — additionally reuse the previous
