@@ -137,11 +137,25 @@ impl AlignArena {
     /// into the free region. Lets a file read reserve pessimistically and
     /// keep only what it filled — the copy a staging buffer would need
     /// disappears. `buf` must be the latest allocation with no `alloc` in
-    /// between (checked); the returned range was never written, so the
-    /// arena's zero-fill guarantee holds.
-    fn shrink_last(&self, buf: &'static mut [u8], used: usize) -> &'static mut [u8] {
+    /// between (checked). `dirtied` is how many bytes from the start the
+    /// caller actually WROTE (a file read's byte count): this is the ONE
+    /// place the bump pointer retreats, and `arena_slice_zeroed`'s entire
+    /// safety story is that every byte the arena hands out is still zero —
+    /// a dirty recycled tail here intermittently fed object-file bytes into
+    /// "zeroed" tables (the long-standing glibc_static_hello flake). Only
+    /// the written-then-recycled range needs scrubbing, though: a file that
+    /// fit its probe (used == dirtied, the overwhelmingly common case)
+    /// recycles bytes the read never touched, and re-zeroing megabytes of
+    /// already-zero tail measured 12% of a 2000-object link.
+    fn shrink_last(
+        &self,
+        buf: &'static mut [u8],
+        used: usize,
+        dirtied: usize,
+    ) -> &'static mut [u8] {
         let need_old = buf.len().div_ceil(8) * 8;
         let need_new = used.div_ceil(8) * 8;
+        debug_assert!(dirtied <= buf.len() && used <= dirtied);
         unsafe {
             let end = buf.as_mut_ptr().add(need_old);
             assert!(
@@ -149,15 +163,9 @@ impl AlignArena {
                 "shrink_last: not the latest allocation"
             );
             let tail = buf.as_mut_ptr().add(need_new);
-            // This is the ONE place the bump pointer retreats, and the
-            // returned tail was just written (staged file reads). Scrub it:
-            // `arena_slice_zeroed`'s entire safety story is that every byte
-            // the arena hands out is still zero. A dirty recycled tail here
-            // intermittently fed object-file bytes into "zeroed" tables —
-            // the long-standing glibc_static_hello flake (a garbage value
-            // for an eh-frame section symbol whose slot is never written
-            // because zero is its correct value).
-            std::ptr::write_bytes(tail, 0, need_old - need_new);
+            if dirtied > need_new {
+                std::ptr::write_bytes(tail, 0, dirtied - need_new);
+            }
             self.cur.set(tail);
         }
         &mut buf[..used]
@@ -417,9 +425,9 @@ fn mmap_opened(path: &Path, file: File) -> Result<&'static [u8]> {
         let buf = a.alloc(PROBE + 1);
         let n = read_full(&file, buf)?;
         if n <= PROBE {
-            return Ok(Some(a.shrink_last(buf, n)));
+            return Ok(Some(a.shrink_last(buf, n, n)));
         }
-        a.shrink_last(buf, 0);
+        a.shrink_last(buf, 0, n);
         Ok(None)
     });
     match staged {
