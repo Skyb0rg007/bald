@@ -707,6 +707,31 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 56): st_size repair — the first C blocker falls
+
+Round 55 named two blockers between the drift patcher and real C
+code. The first — st_size — is done: a compiled function's body edit
+changes its symbol's size alongside its section's, which used to read
+as "symtab drifted, shape broken, full link". The shape check now
+proves the symtab changed in NOTHING but st_size (a masked symtab
+hash with the size field zeroed per entry, plus stored per-symbol
+sizes), requires each changed symbol to be defined in a
+resized-approved section, and repairs the output symtab in place
+through an (input symbol → output entry) map the write phase records.
+Exported symbols with a dynsym present are refused until the matching
+dynsym repair is wired.
+
+Measured behavior with `-ffunction-sections
+-fno-asynchronous-unwind-tables`: a REAL C body edit — new
+arithmetic, new size, new st_size — relinks as a patch, verdict and
+exit code and byte-identity vs a scratch incremental link all
+verified, chained edits included. A new call appearing falls back to
+the full link (which then correctly reports the undefined symbol).
+With default flags (unwind tables on), the same edit still takes the
+full link: eh_frame pc_range repair is the one remaining blocker, and
+the recording machinery it needs (write-phase output-offset capture,
+in-place commit repair) now has two worked precedents. Suite 226/0.
+
 ## Update — 2026-07-21 (round 55): stage 3 lands — size-drifting edits patch in place
 
 The size-drift patcher is real: under `--incremental`, an edited
