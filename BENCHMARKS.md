@@ -707,6 +707,57 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 51): incremental stage 2 — the shape-preserving patch
+
+Stage 2 of incremental relinking landed the same day as stage 1, and
+it keeps the invariant that makes it trustworthy: **a patch is only
+taken when the result is provably byte-identical to a full relink.**
+
+The observation: a changed object whose link-visible shape is intact —
+identical section table, symtab, string tables, relocation sections,
+merge/eh-frame/note content — feeds the link the exact same decisions.
+Only its raw section bytes differ, and a full relink would place them
+in the same slots and apply the same relocation values over them. So
+the patch is: copy the new section bytes into the recorded output
+slots, restore the previously-applied bytes over every relocation
+window (±8/+16 around each r_offset — wide enough for every TLS/GOT
+relax rewrite), and recompute the content-hash build-id with the
+descriptor zeroed, replicating the full link's hash-then-write order.
+Identity holds BY CONSTRUCTION: relax decisions read only window bytes
+(a window hash proves them unchanged), applied values read only
+unchanged state, non-window bytes are the raw copy.
+
+Machinery: per-entry patch blobs in the cache (per-section content
+hashes, window hashes, eligibility flags, and the write phase's
+recorded placements), fingerprinted by the lingering teardown child;
+`fast_relink()` returns Full/Null/Patch, and a content-mismatched
+input is shape-checked instead of failing. Every doubt — window
+drift, merge/eh/symtab/strtab/shdr drift, size change, riscv
+(deletion-based relaxation breaks fixed slots), missing state — is a
+full link. `BALD_PATCH=0` is the escape hatch.
+
+Measured: one object changed in the 700-file mold link relinks in
+**10 ms** (patch phase 5.4 ms) instead of ~90 — verified bit-identical
+to a scratch full link, twice (a byte flipped outside windows in a
+real mold object; a C constant edit that runs and returns the new
+value). The adversarial battery all falls back correctly: a byte
+flipped INSIDE a reloc window, a merge-section string edit, a symbol
+rename, a size-changing edit. One measurement lesson recorded: the
+first patch attempt took 416 ms because `patch_output` called msync —
+synchronous writeback of the whole 47 MB output; the full link never
+flushes (page-cache coherence is the contract), and now neither does
+the patch. And one test-harness lesson, learned twice this session:
+a verdict helper that invokes the linker more than once reports the
+SECOND invocation's verdict; every earlier \"anomaly\" in the battery
+was the harness, not the linker.
+
+The relink cost ladder is now: nothing changed → ~4-8 ms (stat sweep);
+timestamp churn only → +content re-hash of churned files; same-shape
+edits → ~10 ms patch; anything else → full link (~70-90 ms W8 on this
+host), with wild's full relink at ~75 ms and no incremental mode
+enabled by default. Stage 3 (slack-padded layout tolerating size
+drift) stays deferred per round 50's note.
+
 ## Update — 2026-07-21 (round 50): incremental stage 1 — the identity patch
 
 Incremental relinking begins with its degenerate-but-dominant case:
