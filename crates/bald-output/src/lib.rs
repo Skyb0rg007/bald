@@ -999,25 +999,102 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
     let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
     let mut map = unsafe { memmap2::MmapMut::map_mut(&file)? };
     let out_len = map.len();
+    use bald_input::cache::PatchMode;
     for pf in &plan.files {
         for sec in &pf.secs {
             if sec.out_off == u64::MAX {
                 continue; // drift in a section the output does not contain
             }
-            let (off, size) = (sec.out_off as usize, sec.size as usize);
-            if off.checked_add(size).is_none_or(|e| e > out_len)
-                || sec.src_off.checked_add(size).is_none_or(|e| e > pf.data.len())
-            {
-                anyhow::bail!("patch plan out of bounds");
-            }
-            let saved: Vec<(usize, Vec<u8>)> = sec
-                .windows
-                .iter()
-                .map(|&(lo, hi)| (lo, map[off + lo..off + hi].to_vec()))
-                .collect();
-            map[off..off + size].copy_from_slice(&pf.data[sec.src_off..sec.src_off + size]);
-            for (lo, bytes) in saved {
-                map[off + lo..off + lo + bytes.len()].copy_from_slice(&bytes);
+            let off = sec.out_off as usize;
+            match &sec.mode {
+                PatchMode::Window { windows } => {
+                    let size = sec.size as usize;
+                    if off.checked_add(size).is_none_or(|e| e > out_len)
+                        || sec.src_off.checked_add(size).is_none_or(|e| e > pf.data.len())
+                    {
+                        anyhow::bail!("patch plan out of bounds");
+                    }
+                    let saved: Vec<(usize, Vec<u8>)> = windows
+                        .iter()
+                        .map(|&(lo, hi)| (lo, map[off + lo..off + hi].to_vec()))
+                        .collect();
+                    map[off..off + size]
+                        .copy_from_slice(&pf.data[sec.src_off..sec.src_off + size]);
+                    for (lo, bytes) in saved {
+                        map[off + lo..off + lo + bytes.len()].copy_from_slice(&bytes);
+                    }
+                }
+                PatchMode::Resize { new_size, slot, transplants, .. } => {
+                    let (old_size, new_size, slot) =
+                        (sec.size as usize, *new_size as usize, *slot as usize);
+                    if off.checked_add(slot).is_none_or(|e| e > out_len)
+                        || sec.src_off.checked_add(new_size).is_none_or(|e| e > pf.data.len())
+                        || new_size > slot
+                        || old_size > slot
+                    {
+                        anyhow::bail!("patch plan out of bounds");
+                    }
+                    // Recover every relocation's applied value from its OLD
+                    // output position BEFORE overwriting, then place it at
+                    // the new position: PC-relative stored values shift by
+                    // exactly (old_off - new_off) — same section base on
+                    // both sides — and absolute values copy verbatim. The
+                    // shifted value is range-rechecked; failure aborts the
+                    // patch and the caller runs the full link.
+                    const R_PC32: u32 = 2;
+                    const R_PLT32: u32 = 4;
+                    const R_PC64: u32 = 24;
+                    const R_64: u32 = 1;
+                    let mut writes: Vec<(usize, u64, u32)> =
+                        Vec::with_capacity(transplants.len());
+                    for &(old_off, new_off, rtype) in transplants {
+                        let delta = old_off as i64 - new_off as i64;
+                        let v: u64 = match rtype {
+                            R_PC32 | R_PLT32 => {
+                                let old = i32::from_le_bytes(
+                                    map[off + old_off as usize..off + old_off as usize + 4]
+                                        .try_into()
+                                        .unwrap(),
+                                ) as i64;
+                                let adj = old + delta;
+                                if adj < i32::MIN as i64 || adj > i32::MAX as i64 {
+                                    anyhow::bail!("transplanted PC32 out of range");
+                                }
+                                adj as u32 as u64
+                            }
+                            R_PC64 => {
+                                let old = i64::from_le_bytes(
+                                    map[off + old_off as usize..off + old_off as usize + 8]
+                                        .try_into()
+                                        .unwrap(),
+                                );
+                                old.wrapping_add(delta) as u64
+                            }
+                            R_64 => u64::from_le_bytes(
+                                map[off + old_off as usize..off + old_off as usize + 8]
+                                    .try_into()
+                                    .unwrap(),
+                            ),
+                            _ => {
+                                // 32/32S: absolute, copy verbatim.
+                                u32::from_le_bytes(
+                                    map[off + old_off as usize..off + old_off as usize + 4]
+                                        .try_into()
+                                        .unwrap(),
+                                ) as u64
+                            }
+                        };
+                        let width = if matches!(rtype, R_64 | R_PC64) { 8u32 } else { 4 };
+                        writes.push((off + new_off as usize, v, width));
+                    }
+                    map[off..off + new_size]
+                        .copy_from_slice(&pf.data[sec.src_off..sec.src_off + new_size]);
+                    map[off + new_size..off + slot].fill(0);
+                    for (pos, v, width) in writes {
+                        map[pos..pos + width as usize]
+                            .copy_from_slice(&v.to_le_bytes()[..width as usize]);
+                    }
+                }
             }
         }
     }

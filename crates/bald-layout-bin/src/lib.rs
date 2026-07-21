@@ -280,15 +280,16 @@ fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
 
 /// Map an input section name to its output section name (mold-style binning).
 /// --incremental: the padded slot a section of `size` bytes occupies, so a
-/// future same-shape-but-grown edit can be patched in place. 25% + 16
-/// bytes of slack, 16-aligned. Deterministic — repeated incremental links
-/// are byte-identical — and shared with the (future) size-drift patcher,
-/// which must recompute the exact same slot.
+/// size-drifting edit can be patched in place. QUANTIZED on purpose: the
+/// rule is a pure function of size, so the patcher recomputes it — and a
+/// patch is only sound while `slot(new) == slot(old)` (the whole layout
+/// after the section is a function of the slot, not the size). Coarse
+/// rounding (50% + 32 bytes of headroom, 64-aligned) makes typical
+/// function-body edits land in the same bucket; crossing a bucket is an
+/// honest full relink. Deterministic: repeated incremental links are
+/// byte-identical.
 pub fn incremental_slot(size: u64) -> u64 {
-    if size == 0 {
-        return 0;
-    }
-    (size + size / 4 + 16 + 15) & !15
+    bald_input::incremental_slot_of(size)
 }
 
 /// Which sections get incremental slack: executable PROGBITS whose OUTPUT

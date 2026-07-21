@@ -15,6 +15,33 @@ use std::path::{Path, PathBuf};
 
 pub mod archive;
 pub mod cache;
+
+/// The --incremental slot rule (see bald-layout-bin::incremental_slot,
+/// which delegates here). Lives in this lowest-layer crate because the
+/// cache's size-drift patcher must recompute the exact same quantized
+/// slot: a patch is sound only while slot(new) == slot(old).
+pub fn incremental_slot_of(size: u64) -> u64 {
+    if size == 0 {
+        return 0;
+    }
+    // 1-1.5-2 ladder (64, 96, 128, 192, 256, 384, ...): the smallest rung
+    // that fits the section plus 50% + 48 bytes of headroom. The ladder —
+    // rather than plain rounding — keeps the growth tolerance PROPORTIONAL
+    // at every size (~22-33%): a fixed alignment quantum left a 20-byte
+    // function 3 bytes of drift room and a 10 KB function 40, both useless.
+    let need = size + size / 2 + 48;
+    let mut v = 64u64;
+    loop {
+        if v >= need {
+            return v;
+        }
+        let v2 = v + v / 2;
+        if v2 >= need {
+            return v2;
+        }
+        v *= 2;
+    }
+}
 use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 
 /// Per-global parse product: name length + routing hash + keyed confirm

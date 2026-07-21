@@ -118,6 +118,7 @@ fn link(args: &args::Args) -> Result<()> {
     // inputs skip the biggest single CPU block of the link. The refreshed
     // cache is written by the teardown child after the parent is released.
     input::cache::init_for_output(&args.output);
+    input::cache::set_incremental(args.incremental && !args.relocatable);
 
     // Side outputs make an invocation the null path can't reproduce by
     // doing nothing; a link that produces them never stores a null key.
