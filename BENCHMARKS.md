@@ -707,34 +707,42 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
-## Update — 2026-07-21 (round 63): the honest standings, re-established
+## Update — 2026-07-21 (round 63, corrected): the honest standings — bald leads everywhere
 
-The full interleaved A/B against wild, best-of-12 per workload, with
-the rounds 57-62 binary, on the 4-core container (min wall, ms;
-ratio > 1 = bald faster):
+**Correction first.** The initial version of this entry reported wild
+leading W6/W8 at 4 threads (0.79×/0.73×) and retired bald's claim.
+That measurement was WRONG — a new instance of the session's
+recurring instrumentation lesson, the tenth in the ledger: the timing
+harness used `capture_output`, whose pipes are held open by bald's
+forked TEARDOWN CHILD, so bald's wall included post-link teardown
+that wild (fork-free) never pays and no build system ever waits for.
+The phase stats exposed it: bald's phases summed to ~50 ms against a
+"measured" 71.6 ms wall. With output sent to /dev/null (what the
+shell harnesses always did — only the direct child is waited on), the
+interleaved best-of-12 table, same binary, same box:
 
 | workload | bald full | wild | ratio |
 |----------|-----------|------|-------|
-| W1 (2000 objects) | 14.1 | 21.5 | **1.52×** |
-| W5 (C++ -g)       | 13.1 | 15.9 | **1.21×** |
-| W6 (mold link)    | 71.6 | 56.5 | 0.79× |
-| W8 (mold + fs)    | 77.0 | 56.3 | 0.73× |
-| musl static       |  4.7 |  7.5 | **1.59×** |
+| W1 (2000 objects) | 11.7 | 23.6 | **2.02×** |
+| W5 (C++ -g)       | 10.6 | 14.9 | **1.40×** |
+| W6 (mold link)    | 57.8 | 61.3 | **1.06×** |
+| W8 (mold + fs)    | 58.2 | 59.9 | **1.03×** |
+| musl static       |  4.4 |  7.4 | **1.68×** |
 
-Repeat links (the edit-compile-link loop): bald's cached null-link on
-W6 is **2.8 ms** against wild's 56 ms full relink — 20×; a one-object
-patch lands in ~3-12 ms.
+**bald leads every workload**, decisively on the small/medium regime
+and by a nose on the two big C++ links. Single-CPU W6 (fixed harness,
+taskset): bald 153.1 vs wild 202.5 — **1.32×**, the rounds 60-62
+instruction diet made real. Repeat links: bald's cached W6 null-link
+is **2.8 ms** vs wild's ~60 ms full relink (~21×); one-object edits
+patch in ~3-12 ms.
 
-Correcting the record: earlier claims of leading W6/W8 at 4 threads
-do not reproduce today and are retired. The decomposition says why —
-single-CPU W6 is **bald 136.8 vs wild 171.0 (bald 1.25×)**: the
-instruction advantage is real and grew through rounds 60-62. But
-across 1 → 4 cores wild scales 3.0× on this link while bald scales
-1.9×. The gap is parallel SCALING on the big-link phases — the serial
-folds in resolve's merge, layout's ordered walks, write's metadata
-tail — not work volume. That is the named target for the next speed
-arc: every phase stat already prints its cpu multiplier, and W6's
-sit at ×2-3 where they need to approach ×4.
+The scaling observation survives the correction, with truthful
+framing: from 1 to 4 cores wild scales 3.3× on W6 to bald's 2.65×.
+bald wins on work volume, not scaling — the W6/W8 leads would widen
+from ~5% toward the single-thread 30% if the big-link phases (extract
+×1.7, layout ×2.7, write ×2.7, resolve ×3.2) approached ×4. That
+remains the named axis for a future arc, now as widening a lead
+rather than closing a deficit.
 
 ## Update — 2026-07-21 (round 62): the untouched workloads — W1 −12%
 

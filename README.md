@@ -58,19 +58,18 @@ link against.
 - COMDAT group deduplication (C++ vague linkage)
 - Weak / common / duplicate / undefined symbol semantics with batch
   diagnostics
-- **Performance**: against **wild** (the previous fastest), measured
-  interleaved on the 4-core reference container: bald leads the
-  many-object, archive, and debug-info workloads (**1.2-1.6×** — 2000
-  objects 1.52×, musl static 1.59×, C++ -g 1.21×) and leads
-  **single-threaded on every workload** including the largest (1.25×
-  on the ~110 MB mold self-link — instruction-bound links track work
-  volume, where bald does substantially less). On that largest link
-  at 4 threads wild currently leads (~1.3×) on parallel scaling —
-  the open target, tracked honestly in BENCHMARKS.md. mold, lld,
-  gold and bfd trail further. In the edit-compile-link loop bald is
-  in a different class: a cached repeat of the mold link is **2.8 ms**
-  vs a ~56 ms wild relink (~20×), and one-object edits patch in
-  place in ~3-12 ms (see incremental relinking below). Release builds use the committed PGO profile
+- **Performance**: bald leads **wild** (the previous fastest) on
+  **every workload**, measured interleaved on the 4-core reference
+  container: 2000 objects 2.02×, musl static 1.68×, C++ -g 1.40×,
+  and the ~110 MB mold self-link 1.06× (1.03× with
+  `-ffunction-sections`) — plus **1.32× single-threaded** on that
+  largest link, where instruction-bound runners track work volume.
+  mold, lld, gold and bfd trail further (BENCHMARKS.md has the full
+  history, methodology, and the harness-trap ledger that keeps these
+  numbers honest). In the edit-compile-link loop bald is in a
+  different class: a cached repeat of the mold link is **2.8 ms** vs
+  a ~60 ms wild relink (~21×), and one-object edits patch in place
+  in ~3-12 ms (see incremental relinking below). Release builds use the committed PGO profile
   (`scripts/build-pgo.sh`; trained on the benchmark suite): another
   ~13% fewer instructions on small static links and ~2% on the largest,
   with wall-clock minimums improved on every workload. Resolution, layout, gc, symbol-table and
