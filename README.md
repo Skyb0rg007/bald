@@ -109,10 +109,14 @@ link against.
     (type, symbol, addend) set, relinks in milliseconds with the
     stored values transplanted to their new offsets. Still
     byte-identical to a scratch incremental relink, test-enforced,
-    including chained edits. Slot overflow, new relocations, GOT/TLS
-    forms, symtab or eh_frame drift all fall back to the full link
-    (which is why plain C objects currently take the full path —
-    st_size/eh_frame repair is the designed next step). Costs ~48%
+    including chained edits. **Real C and C++ edits patch under
+    default compiler flags**: the symtab's st_size and the function's
+    .eh_frame FDE (pc_range AND CFI advance deltas, via a
+    body-copy-plus-field-restore of the emitted record) are repaired
+    in place — a static C++ binary throws through a patched, resized
+    frame correctly. Slot overflow, new relocations, GOT/TLS forms,
+    structural eh_frame drift, and exported-symbol size drift (dynsym
+    repair not yet wired) all fall back to the full link. Costs ~48%
     file size in holes; zero wall time.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY

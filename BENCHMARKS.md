@@ -707,6 +707,53 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 57): eh_frame repair — default-flags C and C++ patch in place
+
+The last round's remaining blocker is gone, and by more than was
+planned. The plan was field-level pc_range repair; the first C++ test
+showed why that would have been near-useless: any edit to a NON-LEAF
+function also moves the FDE's CFI advance deltas (the epilogue row's
+DW_CFA_advance_loc), so "everything but pc_range is byte-identical"
+only ever holds for leaf functions. The shipped design repairs the
+whole record instead: the output's FDE bytes are the input's verbatim
+except the CIE pointer and the relocated fields (pc_begin, LSDA
+pointer), so the patch copies the NEW FDE body over the recorded
+output slot and window-restores just those fields — pc_range, CFI
+deltas, and any other body drift ride along, with zero DWARF
+interpretation at patch time. Soundness gate: record structure
+(boundaries + CIE bytes) and `.rela.eh_frame` byte-identical;
+restored fields are position/symbol quantities the stable layout
+keeps fixed. `.eh_frame_hdr` needs no touch (pc_begin values and FDE
+addresses don't move).
+
+Validated end to end: default-flags `-O1 -ffunction-sections` C body
+edit → patch-link, correct exit, byte-identical vs scratch. Static
+C++ with default flags: a middle function resized by an edit, then an
+exception thrown BENEATH it — the unwinder walked the patched frame
+via its repaired FDE, and the binary matches a scratch link byte for
+byte. Grow → shrink → null → regrow cycles all verify. Editing the
+thrower across a slot boundary falls back to full, as designed.
+
+The shrink-back-to-layout-size cycle flushed out three real bugs in
+committed rounds, all fixed: (1) st_size/FDE repair was gated on the
+RESIZE path, but a shrink back to the exact layout size takes the
+window path — a new `patched[]` (any approved body patch) is the
+correct gate; (2) that same window patch left stale tail bytes in the
+slot from the earlier, longer content — window patches over padded
+sections now re-zero to the slot; (3) the resize path would have
+accepted size drift in sections the layout never padded (`.data`),
+overwriting the neighbor — a recorded pad-eligibility bit (mirroring
+the layout's predicate exactly) now guards it. Also fixed: GCC's
+driver passes `-plugin-opt=-fresolution=/tmp/ccXXXXXX.res` with a
+fresh temp name every invocation, which silently disabled every fast
+path for compiler-driver relinks; it is now masked from the args
+hash. Suite 227/0; W5/W6/W8 byte-identical to refs.
+
+Remaining for the incremental story: dynsym st_size repair for
+exported symbols (same slot mechanism, recorded from the dynamic
+symtab writer) — until then a global's size drift with a dynsym
+present still takes the full link.
+
 ## Update — 2026-07-21 (round 56): st_size repair — the first C blocker falls
 
 Round 55 named two blockers between the drift patcher and real C
