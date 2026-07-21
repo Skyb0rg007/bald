@@ -78,6 +78,27 @@ link against.
   output. Every cached table is revalidated per file (size, mtime_ns,
   and content probes over the symbol and section-name tables) — stricter
   than the mtime-only rules of the build system invoking the linker.
+- **Incremental relinking** — with the invariant that a fast path is
+  taken only when the result is byte-identical to a full relink:
+  - *Null links.* When nothing changed — including inputs whose
+    timestamps churned but whose bytes are identical (touched headers,
+    rebuilds that reproduce the same objects) — the link validates the
+    stored proof (a command-line hash, every opened file's identity,
+    every library-search probe that found nothing, the output's own
+    stat) and stops: **~4-8 ms** where a full relink of the ~700-file
+    mold link costs ~90 ms, and ~20× faster than wild on the same
+    repeat-link. `BALD_NULL=0` disables.
+  - *Shape-preserving patches.* A changed object with an identical
+    section table, symbol table, relocations, and merge/eh-frame
+    content — an edit that moves no addresses — is patched into the
+    existing output in place: new section bytes are copied into their
+    recorded slots, the previously-applied bytes are restored over
+    every relocation window, and a content-hash build-id is recomputed.
+    One object changed in the mold link relinks in **~10 ms**, and the
+    result is provably (and test-enforced) bit-identical to a scratch
+    full link. Anything that could move an address — size drift, symbol
+    or relocation changes, merge-string edits — falls back to the full
+    link. `BALD_PATCH=0` disables.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,
