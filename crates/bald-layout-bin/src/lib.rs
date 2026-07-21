@@ -1042,6 +1042,11 @@ pub fn bin_sections(
 
 /// Passes A–C of binning (classify, fold, scatter) plus the concurrent
 /// merge-section prescan — everything before the serial tail.
+/// Direct-mapped slots for the fold's (name pointer, len) -> outsec cache.
+/// A null key never matches a real name pointer, so zero-init is "empty".
+const SEC_CACHE_BITS: u32 = 6;
+const SEC_CACHE_SLOTS: usize = 1 << SEC_CACHE_BITS;
+
 pub fn bin_core(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
@@ -1120,10 +1125,15 @@ pub fn bin_core(
 
         // Serial fold: chunk bases, in file order. Chunk names are the
         // canonical `output_name` constants for almost every section, so a
-        // tiny pointer-identity cache resolves repeat names without touching
+        // pointer-identity cache resolves repeat names without touching
         // the by_name hash map — with thousands of files, hashing the same
-        // dozen names per file was several percent of the link.
-        let mut sec_cache: Vec<(usize, usize, u32)> = Vec::new();
+        // dozen names per file was several percent of the link. The cache
+        // is a fixed direct-mapped table, NOT a growing list: non-canonical
+        // names (`.debug_*`, `.comment`, ...) have a distinct pointer per
+        // file that never recurs, and appending each one made the old
+        // linear scan quadratic — 15% of a 300-file C++ -g link.
+        let mut sec_cache: [(usize, usize, u32); SEC_CACHE_SLOTS] =
+            [(0, 0, 0); SEC_CACHE_SLOTS];
         let mut has_eh_frame = false;
         let mut chunk_places: Vec<&'static [(u32, u64)]> = Vec::with_capacity(files.len());
         // At most one .riscv.attributes section is kept in the whole link
@@ -1134,19 +1144,22 @@ pub fn bin_core(
                     property_inputs: &mut Vec<(u32, u32)>,
                     riscv_attr_place: &mut Option<(u32, u32, u32, u64)>,
                     has_eh_frame: &mut bool,
-                    sec_cache: &mut Vec<(usize, usize, u32)>| {
+                    sec_cache: &mut [(usize, usize, u32); SEC_CACHE_SLOTS]| {
             for (fi, fb) in file_bins.iter().enumerate() {
                 let chunks = fb.chunks.as_slice();
                 let places = bald_input::arena_slice_zeroed::<(u32, u64)>(chunks.len());
                 for (ci, c) in chunks.iter().enumerate() {
                     let key = (c.name.as_ptr() as usize, c.name.len());
-                    let idx = match sec_cache.iter().find(|e| (e.0, e.1) == key) {
-                        Some(e) => e.2,
-                        None => {
-                            let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
-                            sec_cache.push((key.0, key.1, idx));
-                            idx
-                        }
+                    let slot = (key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        >> (usize::BITS - SEC_CACHE_BITS))
+                        as usize;
+                    let e = &mut sec_cache[slot];
+                    let idx = if (e.0, e.1) == key {
+                        e.2
+                    } else {
+                        let idx = outsecs.get_sec(c.name, c.first_flags, c.sh_type);
+                        *e = (key.0, key.1, idx);
+                        idx
                     };
                     let osec = &mut outsecs[idx as usize];
                     osec.flags |= c.wx;
