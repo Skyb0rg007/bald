@@ -110,6 +110,9 @@ fn apply_relocations_arch<const A64: bool>(
     // `sym_idx < values.len()` guard also elides this table's bounds check.
     let merge_sym = &layout.merge_sym[job.file as usize][..values.len()];
     let tp = layout.tp_addr as i64;
+    // PLT routing applies only when emitting a shared library; hoist the
+    // Option + flag probe out of the per-relocation PC32/PLT32 arm.
+    let shared_dyn = layout.dynamic.as_ref().filter(|d| d.shared);
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
@@ -222,8 +225,7 @@ fn apply_relocations_arch<const A64: bool>(
             // their value.)
             let (mut bs, mut ba) = (s, a);
             if matches!(rtype, R_AARCH64_CALL26 | R_AARCH64_JUMP26)
-                && let Some(d) = &layout.dynamic
-                && d.shared
+                && let Some(d) = shared_dyn
                 && sym_idx >= obj.first_global
             {
                 let gidx = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
@@ -245,7 +247,12 @@ fn apply_relocations_arch<const A64: bool>(
             continue;
         }
 
-        if off + reloc_width(rtype) > dst.len() {
+        // Widened bounds check: every x86-64 arm writes at most 8 bytes, so
+        // `off + 8 <= dst.len()` admits without touching the width table.
+        // Only relocations within 8 bytes of the section's end take the
+        // precise per-type check — semantics are identical, but the hot
+        // path drops the table load (~5 instructions on every relocation).
+        if off + 8 > dst.len() && off + reloc_width(rtype) > dst.len() {
             return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
         }
 
@@ -271,8 +278,7 @@ fn apply_relocations_arch<const A64: bool>(
                 // loader can interpose it. (Imports already carry their
                 // canonical PLT address as their value.)
                 let mut sv = s;
-                if let Some(d) = &layout.dynamic
-                    && d.shared
+                if let Some(d) = shared_dyn
                     && sym_idx >= obj.first_global
                 {
                     let gidx = resolution.file_globals[job.file as usize]
@@ -331,8 +337,7 @@ fn apply_relocations_arch<const A64: bool>(
                 // shared library routes through its PLT, otherwise the symbol's
                 // own address (imports already carry their canonical PLT value).
                 let mut sv = s;
-                if let Some(d) = &layout.dynamic
-                    && d.shared
+                if let Some(d) = shared_dyn
                     && sym_idx >= obj.first_global
                 {
                     let gidx = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
