@@ -121,7 +121,17 @@ impl AlignArena {
                 std::ptr::eq(end, self.cur.get()),
                 "shrink_last: not the latest allocation"
             );
-            self.cur.set(buf.as_mut_ptr().add(need_new));
+            let tail = buf.as_mut_ptr().add(need_new);
+            // This is the ONE place the bump pointer retreats, and the
+            // returned tail was just written (staged file reads). Scrub it:
+            // `arena_slice_zeroed`'s entire safety story is that every byte
+            // the arena hands out is still zero. A dirty recycled tail here
+            // intermittently fed object-file bytes into "zeroed" tables —
+            // the long-standing glibc_static_hello flake (a garbage value
+            // for an eh-frame section symbol whose slot is never written
+            // because zero is its correct value).
+            std::ptr::write_bytes(tail, 0, need_old - need_new);
+            self.cur.set(tail);
         }
         &mut buf[..used]
     }
