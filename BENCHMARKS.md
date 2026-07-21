@@ -707,6 +707,32 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 64): merge-lookup radix bucket — W5 −4.0%, W6 −2.8%
+
+The W5 profile's named target falls: `map_offset`, the binary search
+mapping each merge-section reference (S+A → output fragment
+position), ~17 mispredicting probes per lookup with hundreds of
+thousands of lookups on debug-heavy links (.debug_* → .debug_str). A
+radix bucket index — the last fragment at or below each 64-byte
+input window — turns a lookup into one indexed load and a 2-3 step
+walk.
+
+Two measurement lessons paid for along the way, both recorded:
+built EAGERLY the index cost the mold link +7M instructions, because
+its merge references overwhelmingly resolve through the precomputed
+value table and never call map_offset — the index is now built
+lazily on first lookup. And the first post-change callgrind runs
+showed a REGRESSION on both workloads that wasn't real: the PGO
+profile predated map_offset's new shape, and its stale inlining
+decisions swamped the win until the profile was retrained (add it to
+the ledger: after reshaping a hot function, retrain before judging).
+
+Fresh profile vs pre-change baselines: **W5 58.50M → 56.14M Ir
+(−4.0%); W6 475.01M → 461.61M (−2.8%, bucket + profile refresh
+combined)**. Byte-identity vs refs, suite 228/0, soak seed 64 clean.
+The instruction arc's running total: W6 527.3M → 461.6M (**−12.5%**),
+W1 −12%, W5 −4%.
+
 ## Update — 2026-07-21 (round 63, corrected): the honest standings — bald leads everywhere
 
 **Correction first.** The initial version of this entry reported wild
