@@ -729,6 +729,17 @@ runtime escape hatch. wild's headline feature is incremental linking;
 bald's answer for the no-op case is O(inputs) stats with a stricter
 validation story than make's.
 
+Head-to-head on the repeat-link scenario (same command re-run, no
+inputs changed — what an edit-compile-link loop does on every file
+that DIDN'T change), both linkers in default modes, paired
+alternating: musl 2.2 vs 9.3 ms (4.3x), W5 2.5 vs 18.4 (7.5x), W6 3.5
+vs 72.5 (**20.8x**), W8 3.7 vs 75.3 (**20.6x**). Benchmarking caveat
+for future rounds: any harness that loops the same link (hyperfine)
+now measures bald's null path — for FULL-link comparisons, remove the
+output + .bald-cache between runs or set BALD_NULL=0. Full-link cost
+of the ledger itself is noise: musl +0.02M instructions (+0.4%), W8
+inside its 426–430M run-to-run scatter.
+
 **Fixed: the 'environmental' suite flake was a real bug — ours.**
 Rounds 25/33/34 filed the intermittent glibc_static_hello failure as
 environmental. It reproduced standalone at ~13% (8/60), always as
