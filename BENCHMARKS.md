@@ -707,6 +707,48 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 66): the scaling gap, diagnosed — and its fix falsified
+
+The parallel-scaling arc got its quiet-enough window. Instrumented
+decomposition (rusage CPU vs wall, interleaved, --no-fork so nothing
+hides in a child):
+
+|            | cpu-ms | wall  | scaling |
+|------------|--------|-------|---------|
+| bald 1-cpu | 210.2  | 210.9 |         |
+| bald 4-cpu | 241.1  |  98.3 | 2.15×   |
+| wild 1-cpu | 291.4  | 292.2 |         |
+| wild 4-cpu | 288.3  |  96.4 | 3.03×   |
+
+Two facts fall out. bald does **28% less total work** than wild on the
+same link — the instruction arc, visible in CPU time. And the scaling
+difference is not idle cores but **overhead work**: parallel bald
+burns +15% more CPU than serial bald (wild: ±0%). The mechanism is
+the ~30k page faults the phase stats have always shown, each
+contending on mmap_lock across the pool — and the root cause is
+environmental: **this container grants no transparent huge pages at
+all** (AnonHugePages pinned at 0 during a link, even in madvise mode
+with MADV_HUGEPAGE requested and 2 MiB-aligned regions). Every
+one-fault-per-2MiB design assumption in the allocator and arenas
+silently degrades to 4 KiB faulting here.
+
+The candidate fix — a background thread chasing the allocator's carve
+frontier with MADV_POPULATE_WRITE, mirroring the write phase's output
+prefetcher — was built, measured, and **falsified**: interleaved A/B
+showed +7.6% CPU and +10% wall with the prefaulter ON. Reverted. The
+asymmetry against the output prefetcher (which measurably wins) makes
+sense in hindsight: the output map's consumer is sequential bulk
+copying that outruns its faults, while allocator pages are consumed
+fine-grained and immediately — the populate thread just serializes
+zeroing the workers would have parallelized as faults, plus loses the
+race and re-walks.
+
+Verdict for the ledger: on THP-less hosts bald's parallel design is
+at its practical floor, and the W6/W8 wall lead (~3-6%) rests on the
+work-volume advantage. On hosts that actually grant huge pages, the
+fault count drops ~500× by design and the +15% parallel overhead
+should mostly vanish — re-measure there before touching this again.
+
 ## Update — 2026-07-21 (round 64): merge-lookup radix bucket — W5 −4.0%, W6 −2.8%
 
 The W5 profile's named target falls: `map_offset`, the binary search
