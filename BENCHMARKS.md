@@ -707,6 +707,33 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 53): the soak — validating six rounds of churn
+
+Rounds 46–52 replaced the allocator, rewrote the cache format twice,
+and taught the linker to skip and to patch its own output. The
+historical correctness baseline (~18k fuzzer runs, recorded before any
+of that) no longer covered the binary being shipped, so this round is
+pure validation — no changes, just evidence:
+
+- **Differential vs GNU ld**: 150/150 randomly generated multi-TU
+  programs (COMDAT, weak/strong, commons, archives, gc-sections,
+  debug info) linked by both, byte-executed, exit codes identical.
+- **Fuzzers, 0 findings across 156,948 runs**: semantic reloc/symbol
+  corruption 32,903; archive structure 35,109; DSO 23,434; structural
+  34,604; text 30,898. No crashes, panics, or hangs — through the new
+  allocator and both cache decoders.
+- **Fast-relink state machine**: repeated full → null → touch-null →
+  patch → restore-patch cycles on the mold link, with the output
+  compared against the stored reference after every step — identical
+  every time, including after patch/restore round-trips (a patch that
+  puts the original bytes back reproduces the original output
+  exactly).
+
+One more instance of the session's recurring instrumentation lesson,
+for completeness: the mold rsp files carry their own `-o`, so a
+harness placing `-o` BEFORE the @rsp silently links to the rsp's
+target. Sixth occurrence; the harnesses now all place -o last.
+
 ## Update — 2026-07-21 (round 52): PGO, adopted on its second trial — and the patch path hardened
 
 **Landed: profile-guided optimization.** An earlier round measured PGO
