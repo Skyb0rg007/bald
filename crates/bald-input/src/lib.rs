@@ -1596,7 +1596,14 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
         bail!("{name}: not an ELF object");
     }
     let shoff = rd_u64(0x28)? as usize;
-    let shnum = rd_u16(0x3c)? as usize;
+    // e_shnum == 0 means the real count is in section 0's sh_size (the
+    // >64k-section extension) — same rule the full parse applies; without
+    // it a giant member would summarize as having no symbols and surface
+    // as a misleading "undefined symbol" instead of the real diagnostic.
+    let mut shnum = rd_u16(0x3c)? as usize;
+    if shnum == 0 && shoff != 0 {
+        shnum = rd_u64(shoff + 0x20)? as usize;
+    }
     let shstrndx = rd_u16(0x3e)? as usize;
 
     // Bound the section-header table once so each 64-byte header can be read

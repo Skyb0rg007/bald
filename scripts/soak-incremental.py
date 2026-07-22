@@ -93,9 +93,13 @@ class StaticExe(Target):
                 self.FLAGS)
 
     def cycle(self):
-        i = random.randrange(3)
-        self.nops[i] = max(2, self.nops[i] + random.randrange(-2, 3))
-        self.regen(i)
+        # A third of cycles edit TWO files at once — the multi-file patch
+        # regime (each drifted file must independently pass its shape check,
+        # and the combined plan must still land byte-identical).
+        picks = random.sample(range(3), 2 if random.random() < 0.34 else 1)
+        for i in picks:
+            self.nops[i] = max(2, self.nops[i] + random.randrange(-2, 3))
+            self.regen(i)
         r = run(self.link_args, self.dir)
         assert r.returncode == 0, r.stderr
         self.tally[verdict(r.stderr)] += 1
