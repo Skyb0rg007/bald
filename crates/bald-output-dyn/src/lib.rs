@@ -70,7 +70,11 @@ pub fn write_dynamic(
                 let plt = d.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
                     Some(&(_, addr)) => (bss_shndx, addr, size),
-                    None if plt => (SHN_UNDEF, g.value, 0), // canonical PLT address
+                    // Canonical PLT address: an executable publishes its
+                    // PLT entry as the symbol's value so &func compares equal
+                    // across the boundary. Executable-only — a shared
+                    // library's UND imports must carry 0.
+                    None if plt && !layout.shared => (SHN_UNDEF, g.value, 0),
                     None => (SHN_UNDEF, 0, 0),
                 };
                 // Weakly-referenced imports are STB_WEAK so the loader binds

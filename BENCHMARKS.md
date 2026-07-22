@@ -707,6 +707,53 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-23 (round 80): corpus expansion — first new program, real bug
+
+The corpus grew by four programs, and the FIRST one broke bald.
+
+**The bug (zlib, found in minutes):** `libz.so.1: undefined symbol:
+malloc, version ZLIB_1.2.0`. The versym index space is SHARED between
+`.gnu.version_d` and `.gnu.version_r`; bald numbered verdef nodes
+2.. AND needed-version entries 2.. — a guaranteed collision whenever
+one link carries BOTH a version script and versioned libc imports.
+zlib is exactly that shape; nothing in 244 tests, difftest's
+version-script shapes (their libs import nothing versioned), three
+referees, or the mold/sqlite corpus ever was. readelf even prints the
+collision as "(*both*)". The loader resolved free@GLIBC_2.2.5's index
+in verdef's favor and refused to bind free@ZLIB_1.2.0.
+
+Fix: needed-version indices start after the verdef range. A second
+bug fell out of the same repro: a shared library's UND imports
+carried a nonzero st_value (the canonical-PLT convention, which is
+executable-only); now 0 in shared outputs, GNU ld-identical.
+Regression test pins both (structural readelf asserts + dlopen must
+accept the library). Suite 245/0; W5/W6/W8 refs byte-identical (all
+executables — unaffected by either fix); differential 40/40.
+
+**The corpus after this round** (all linked by bald via `-B` staging,
+all verified by execution, .bald-cache presence proving bald linked):
+- zlib 1.3.1 — full `make test` including the shared-library test
+  that found the bug;
+- GNU grep 3.11 — full upstream suite: **190 pass, 0 fail**;
+- lua 5.4.7 — interpreter runs coroutines/metatables;
+- **CPython 3.12.4** — the big one: interpreter + **67 bald-linked
+  C-extension .so modules, 0 failed imports**; json/hashlib/zlib/
+  ctypes/sqlite3 exercised; upstream test subset (test_grammar,
+  test_types, test_dict, test_functools): 561 tests, SUCCESS.
+
+Tarballs cached in /home/user/reference/corpus (GitHub-hosted
+projects are unreachable through this container's proxy — fmt and
+zstd dropped for that reason, not on merit). corpus-check.sh grew a
+`--slow` tier running all four; the fast tier (mold transitive +
+sqlite) stays in test-all.sh --full.
+
+The lesson is the same one the differential harness taught in round
+68, now at program scale: the shapes real software ships are the test
+cases nobody thinks to write. One new program, one latent bug that
+byte-identity, three referees, and 79M fuzz executions all missed —
+because every prior input lacked the one feature combination zlib
+has had since 2003.
+
 ## Update — 2026-07-22: cache checksum considered and rejected
 
 Post-round-79 the obvious next hardening was a content checksum on

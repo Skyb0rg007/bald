@@ -747,7 +747,17 @@ pub fn build_dynamic_shape(
             let mut versym: Vec<u16> = vec![VER_NDX_LOCAL]; // null dynsym entry
             let mut per_dso: FxHashMap<u32, Vec<(u32, u16, u32)>> = FxHashMap::default();
             let mut seen: FxHashMap<(u32, &'static [u8]), u16> = FxHashMap::default();
-            let mut next_ver: u16 = 2;
+            // The versym index space is SHARED between .gnu.version_d and
+            // .gnu.version_r: the named verdef nodes above took 2..2+n, so
+            // needed-version indices continue after them. Starting both at
+            // 2 collided the spaces — found by zlib (version script +
+            // versioned libc imports): free@GLIBC_2.2.5 read back as
+            // free@ZLIB_1.2.0 and the loader refused to bind it.
+            let mut next_ver: u16 = 2 + d
+                .verdefs
+                .iter()
+                .filter(|v| v.flags & VER_FLG_BASE == 0)
+                .count() as u16;
             let dynsyms = d.dynsyms.clone();
             for gidx in dynsyms {
                 let is_copy = d.copies.iter().any(|(g, _)| *g == gidx);

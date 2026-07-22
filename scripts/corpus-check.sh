@@ -77,5 +77,57 @@ else
     echo "SKIPPED (loudly): sqlite source or python3 missing — shared-lib test NOT run"
 fi
 
+if [ "${1:-}" = "--slow" ]; then
+    CORPUS=${CORPUS:-/home/user/reference/corpus}
+    stage="$T/slowstage"; mkdir -p "$stage"; ln -sf "$BALD" "$stage/ld"
+
+    echo "== 4. zlib: configure + full make test (exe, .so, versioned imports + version script) =="
+    if [ -f "$CORPUS/zlib-1.3.1.tar.gz" ]; then
+        mkdir -p "$T/zlib" && tar xzf "$CORPUS/zlib-1.3.1.tar.gz" -C "$T/zlib" --strip-components=1
+        (cd "$T/zlib" && CC="gcc -B$stage" ./configure >/dev/null \
+            && make -j8 >/dev/null 2>&1 && make test >/dev/null 2>&1) \
+            && echo "OK: zlib static+shared tests pass" \
+            || { echo "FAIL: zlib"; fail=1; }
+    else
+        echo "SKIPPED (loudly): zlib tarball not cached — NOT run"
+    fi
+
+    echo "== 5. lua: interpreter linked by bald runs coroutines/metatables =="
+    if [ -f "$CORPUS/lua-5.4.7.tar.gz" ]; then
+        mkdir -p "$T/lua" && tar xzf "$CORPUS/lua-5.4.7.tar.gz" -C "$T/lua" --strip-components=1
+        (cd "$T/lua" && make -j8 linux MYLDFLAGS="-B$stage" >/dev/null 2>&1 \
+            && src/lua -e 'local co=coroutine.create(function(a) coroutine.yield(a+40) end) local ok,v=coroutine.resume(co,2) os.exit(v==42 and 0 or 1)') \
+            && echo "OK: bald-linked lua runs" || { echo "FAIL: lua"; fail=1; }
+    else
+        echo "SKIPPED (loudly): lua tarball not cached — NOT run"
+    fi
+
+    echo "== 6. GNU grep: full upstream test suite =="
+    if [ -f "$CORPUS/grep-3.11.tar.gz" ]; then
+        mkdir -p "$T/grep" && tar xzf "$CORPUS/grep-3.11.tar.gz" -C "$T/grep" --strip-components=1
+        (cd "$T/grep" && ./configure --quiet LDFLAGS="-B$stage" >/dev/null 2>&1 \
+            && make -j8 >/dev/null 2>&1 && make check >/dev/null 2>&1) \
+            && echo "OK: grep make check passes" || { echo "FAIL: grep make check"; fail=1; }
+    else
+        echo "SKIPPED (loudly): grep tarball not cached — NOT run"
+    fi
+
+    echo "== 7. CPython: interpreter + C-extension .so modules, upstream test subset =="
+    if [ -f "$CORPUS/Python-3.12.4.tgz" ]; then
+        mkdir -p "$T/cpy" && tar xzf "$CORPUS/Python-3.12.4.tgz" -C "$T/cpy" --strip-components=1
+        (cd "$T/cpy" && ./configure --quiet LDFLAGS="-B$stage" >/dev/null 2>&1 \
+            && make -j8 >/dev/null 2>&1 \
+            && [ -f python.bald-cache ] \
+            && ./python -c 'import json, hashlib, zlib, math, struct, ctypes; \
+assert json.loads(json.dumps({"a": [1, 2.5, None]})) == {"a": [1, 2.5, None]}; \
+assert len(hashlib.sha256(b"bald").hexdigest()) == 64; \
+assert zlib.decompress(zlib.compress(b"x" * 999)) == b"x" * 999') \
+            && echo "OK: bald-linked python + extension modules work" \
+            || { echo "FAIL: cpython"; fail=1; }
+    else
+        echo "SKIPPED (loudly): cpython tarball not cached — NOT run"
+    fi
+fi
+
 [ "$fail" = 0 ] && echo "corpus-check: OK" || echo "corpus-check: FAILED"
 exit "$fail"
