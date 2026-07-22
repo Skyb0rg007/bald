@@ -31,6 +31,11 @@ pub struct SharedObject {
     pub name: String,
     pub soname: String,
     pub defs: FxHashMap<&'static [u8], DsoSym>,
+    /// Names this library REFERENCES (undefined dynsym entries). An
+    /// executable linking against it must export its own regular
+    /// definitions of these names, or the runtime linker can't bind the
+    /// library's references to the executable's copy.
+    pub undefs: Vec<&'static [u8]>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
 }
@@ -69,6 +74,7 @@ impl SharedObject {
                 .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
+        let mut undefs: Vec<&'static [u8]> = Vec::new();
         let mut soname: Option<String> = None;
 
         // Locate the version sections first so dynsym parsing can attach the
@@ -106,7 +112,14 @@ impl SharedObject {
                     // key into one buffer below.
                     let mut versioned: Vec<(&'static [u8], &'static [u8], DsoSym)> = Vec::new();
                     for (i, sym) in syms.iter().enumerate().skip(1) {
-                        if sym.is_undef() || sym.binding() == STB_LOCAL {
+                        if sym.binding() == STB_LOCAL {
+                            continue;
+                        }
+                        if sym.is_undef() {
+                            let nm = c_str(strtab, sym.st_name);
+                            if !nm.is_empty() {
+                                undefs.push(nm);
+                            }
                             continue;
                         }
                         let nm = c_str(strtab, sym.st_name);
@@ -208,6 +221,7 @@ impl SharedObject {
             name,
             soname,
             defs,
+            undefs,
             as_needed,
         })
     }

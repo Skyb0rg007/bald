@@ -73,6 +73,7 @@ pub struct ScanPre {
 
 pub fn scan_pre(
     files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     placements: &[(usize, usize)],
     sec_flags: &[u64],
@@ -136,6 +137,50 @@ pub fn scan_pre(
                 if let Some((ver, default)) = symver {
                     explicit_ver.insert(gidx as u32, (ver.to_vec(), default));
                 }
+            }
+        }
+    }
+
+    // --- Auto-exports for executables. A regular definition (section or
+    // common) whose name a participating shared library also DEFINES or
+    // REFERENCES must appear in the executable's dynsym even without
+    // --export-dynamic: the runtime linker resolves the library's
+    // references through the global scope, and the executable's copy —
+    // which every internal reference already binds to — has to be findable
+    // there or the library binds its own interposable copy and the two
+    // halves of the program silently disagree (found by differential
+    // fuzzing: a common split across the boundary read as zero on one
+    // side). GNU ld and mold both export exactly this set. Internal
+    // binding is unaffected — these names never enter `preemptible`.
+    if !shared && !export_dynamic && !dsos.is_empty() {
+        let mut seen: FxHashSet<u32> = exports.iter().copied().collect();
+        let mut consider = |name: &[u8]| {
+            let Some(gidx) = resolution.lookup_idx(name) else {
+                return;
+            };
+            if !seen.insert(gidx) {
+                return;
+            }
+            let g = &resolution.globals[gidx as usize];
+            let exported_vis = match g.def {
+                Definition::Section(r) => {
+                    let obj = &files[r.file as usize];
+                    !excluded_from_exports(&obj.name, exclude_libs)
+                        && matches!(obj.symbols[r.sym as usize].st_other & 0x3, 0 | 3)
+                }
+                Definition::Common { .. } => true,
+                _ => false,
+            };
+            if exported_vis {
+                exports.push(gidx);
+            }
+        };
+        for dso in dsos {
+            for name in dso.defs.keys() {
+                consider(name);
+            }
+            for name in &dso.undefs {
+                consider(name);
             }
         }
     }
@@ -273,7 +318,7 @@ pub fn build_dynamic_shape(
                 .map(|p| (p.as_ptr() as usize, p.len()))
                 .collect();
             let flags: Vec<u64> = outsecs.iter().map(|s| s.flags).collect();
-            scan_pre(files, resolution, &views, &flags, opts)?
+            scan_pre(files, dsos, resolution, &views, &flags, opts)?
         }
     };
     let ScanPre { exports, export_node, explicit_ver, preemptible, per_file_got } = pre;

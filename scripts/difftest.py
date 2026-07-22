@@ -52,6 +52,13 @@ def gen_program(rng, d):
             src.append(f"int tv_{t} = tmpl_fn<{t}>({t});")
             src.append(f'extern "C" int get_tv_{t}() {{ return tv_{t}; }}')
             exprs.append(f"get_tv_{t}()")
+        if rng.random() < 0.3:
+            # TLS: initialized __thread data — GD/LD model in a shared
+            # library, IE/LE in the executable; the accessor mutates so a
+            # broken TP offset shows in the checksum, not just a crash.
+            src.append(f"__thread int tls_{t} = {rng.randint(1, 60)};")
+            src.append(f'extern "C" int get_tls_{t}(int a) {{ tls_{t} += a; return tls_{t}; }}')
+            exprs.append(f"get_tls_{t}({t})")
         fn = f"{d}/tu{t}.cpp"
         with open(fn, "w") as f:
             f.write("\n".join(src) + "\n")
@@ -99,6 +106,7 @@ def gen_program(rng, d):
     for t in range(ntu):
         main.append(f'extern "C" int tu{t}_fn(int);')
         main.append(f'extern "C" int get_tv_{t}();')
+        main.append(f'extern "C" int get_tls_{t}(int);')
     for w in range(nweak):
         main.append(f'extern "C" int wk_{w}();')
     for c in range(ncommon):
@@ -126,7 +134,14 @@ def one_iteration(seed, bald):
         fs = rng.random() < 0.5
         dbg = rng.random() < 0.4
         gc = fs and rng.random() < 0.6
+        # Shared mode: a random subset of TUs becomes a .so (linked by each
+        # linker under test), the executable links against it — weak/strong
+        # interposition, TLS models, and PLT/GOT binding all cross the
+        # boundary differentially.
+        shared = rng.random() < 0.4
         cflags = ["-O1", "-fno-stack-protector"]
+        if shared:
+            cflags += ["-fPIC"]
         if fs:
             cflags += ["-ffunction-sections", "-fdata-sections"]
         if dbg:
@@ -156,16 +171,30 @@ def one_iteration(seed, bald):
             link_extra = [f"{d}/libt.a"]
         ldflags = ["--gc-sections"] if gc else []
 
+        # Shared mode: pick the .so's TUs (never main/commons/archives).
+        so_objs, exe_objs = [], list(objs)
+        if shared:
+            tu_objs = [o for o in objs if "/main.cpp" not in o]
+            k = rng.randint(1, max(1, len(tu_objs) - 1))
+            so_objs = rng.sample(tu_objs, k)
+            exe_objs = [o for o in objs if o not in so_objs]
+
         # Full C++ link line via the driver, swapping only the linker.
         outs = {}
         for name, ld in (("bald", bald), ("ref", None)):
             out = f"{d}/out.{name}"
-            cmd = ["g++", "-o", out, "-static"] + objs + link_extra
-            if ld:
-                # -B makes gcc pick up <dir>/ld as the linker.
-                cmd += [f"-B{os.path.dirname(ld)}"]
+            picker = (
+                [f"-B{os.path.dirname(ld)}"] if ld else ["-fuse-ld=bfd"]
+            )
+            if shared:
+                so = f"{d}/libd.{name}.so"
+                r = run(["g++", "-shared", "-o", so] + so_objs + picker, d)
+                if r.returncode:
+                    return (f"solink-fail-{name}", r.stderr[:300])
+                cmd = ["g++", "-o", out] + exe_objs + link_extra
+                cmd += [so, f"-Wl,-rpath,{d}"] + picker
             else:
-                cmd += ["-fuse-ld=bfd"]
+                cmd = ["g++", "-o", out, "-static"] + objs + link_extra + picker
             cmd += [f"-Wl,{f}" for f in ldflags]
             r = run(cmd, d)
             if r.returncode:
@@ -173,7 +202,7 @@ def one_iteration(seed, bald):
             rr = subprocess.run([out], capture_output=True)
             outs[name] = rr.returncode
         if outs["bald"] != outs["ref"]:
-            return ("MISMATCH", f"bald={outs['bald']} ref={outs['ref']} seed={seed} fs={fs} dbg={dbg} gc={gc}")
+            return ("MISMATCH", f"bald={outs['bald']} ref={outs['ref']} seed={seed} fs={fs} dbg={dbg} gc={gc} shared={shared}")
         return ("ok", outs["bald"])
 
 

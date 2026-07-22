@@ -247,7 +247,7 @@ fn build(
             .collect();
         let (bin_res, scan_res) = rayon::join(
             || bald_layout_bin::bin_finish(files, resolution, opts, deletions, core),
-            || bald_layout_dyn::scan_pre(files, resolution, &views, &flags, opts),
+            || bald_layout_dyn::scan_pre(files, dsos, resolution, &views, &flags, opts),
         );
         (bin_res?, Some(scan_res?))
     } else {
