@@ -1498,17 +1498,18 @@ fn collect_symtab(
                 if name.is_empty() {
                     continue;
                 }
+                let eff = obj.sym_shndx(i);
                 let shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
-                    let Some(p) = layout.placements[file_idx].get(sym.st_shndx as usize) else {
+                    let Some(p) = layout.placements[file_idx].get(eff as usize) else {
                         continue;
                     };
                     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                         continue;
                     }
                     if p.out_sec == MERGE_SEC {
-                        let fm = &layout.merge[&(file_idx as u32, sym.st_shndx as u32)];
+                        let fm = &layout.merge[&(file_idx as u32, eff)];
                         sec_shndx[fm.outsec as usize]
                     } else {
                         sec_shndx[p.out_sec as usize]
@@ -1550,15 +1551,16 @@ fn collect_symtab(
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
                     let sym = &obj.symbols[r.sym as usize];
+                    let eff = obj.sym_shndx(r.sym as usize);
                     let shndx = if sym.is_abs() {
                         SHN_ABS
                     } else {
-                        let p = &layout.placements[r.file as usize][sym.st_shndx as usize];
+                        let p = &layout.placements[r.file as usize][eff as usize];
                         if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                             return None;
                         }
                         if p.out_sec == MERGE_SEC {
-                            let fm = &layout.merge[&(r.file, sym.st_shndx as u32)];
+                            let fm = &layout.merge[&(r.file, eff)];
                             sec_shndx[fm.outsec as usize]
                         } else {
                             sec_shndx[p.out_sec as usize]

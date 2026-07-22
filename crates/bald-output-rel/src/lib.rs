@@ -101,7 +101,7 @@ pub fn write(
             let (shndx, value) = if sym.is_abs() {
                 (SHN_ABS, sym.st_value)
             } else {
-                let p = &placements[fi][sym.st_shndx as usize];
+                let p = &placements[fi][files[fi].sym_shndx(i) as usize];
                 if p.out_sec == DROPPED {
                     continue; // COMDAT loser
                 }
@@ -133,7 +133,7 @@ pub fn write(
                 if sym.is_abs() {
                     (sym.st_info, sym.st_other, SHN_ABS, sym.st_value, sym.st_size)
                 } else {
-                    let p = &placements[r.file as usize][sym.st_shndx as usize];
+                    let p = &placements[r.file as usize][obj.sym_shndx(r.sym as usize) as usize];
                     if p.out_sec == DROPPED {
                         ((STB_GLOBAL << 4) | STT_NOTYPE, 0, SHN_UNDEF, 0, 0)
                     } else {
@@ -233,10 +233,10 @@ pub fn write(
                     if sym.sym_type() == STT_SECTION {
                         // Redirect to the output section's symbol; the input
                         // section's position inside it moves into the addend.
-                        if sym.st_shndx >= SHN_LORESERVE {
+                        let Some(teff) = obj.sym_real_shndx(rela.sym() as usize) else {
                             bail!("{}: section symbol with reserved index", obj.name);
-                        }
-                        let tp = &placements[fi][sym.st_shndx as usize];
+                        };
+                        let tp = &placements[fi][teff as usize];
                         if tp.out_sec == DROPPED {
                             // Reference into a discarded COMDAT copy (its
                             // .eh_frame FDE, debug info): neutralize, as GNU

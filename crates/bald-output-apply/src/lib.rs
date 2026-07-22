@@ -152,7 +152,7 @@ fn apply_relocations_arch<const A64: bool>(
         // (`merge_sym`) so this common-case test is a single indexed load.
         if merge_sym[sym_idx] {
             let sym = &obj.symbols[sym_idx];
-            let shndx = sym.st_shndx as u32;
+            let shndx = obj.sym_shndx(sym_idx);
             // Merge references in one section overwhelmingly target the same
             // merge section (e.g. .debug_str), so cache the last FragMap and its
             // output-section base instead of re-hashing `(file, shndx)` and

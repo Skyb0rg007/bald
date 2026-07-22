@@ -81,14 +81,15 @@ pub fn write_dynamic(
             bald_resolve::Definition::Section(r) => {
                 let obj = &files[r.file as usize];
                 let sym = &obj.symbols[r.sym as usize];
+                let eff = obj.sym_shndx(r.sym as usize);
                 let shndx = if sym.is_abs() {
                     SHN_ABS
                 } else {
-                    let p = &layout.placements[r.file as usize][sym.st_shndx as usize];
+                    let p = &layout.placements[r.file as usize][eff as usize];
                     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                         SHN_ABS
                     } else if p.out_sec == MERGE_SEC {
-                        let fm = &layout.merge[&(r.file, sym.st_shndx as u32)];
+                        let fm = &layout.merge[&(r.file, eff)];
                         sec_shndx[fm.outsec as usize]
                     } else {
                         sec_shndx[p.out_sec as usize]
@@ -438,12 +439,13 @@ pub fn write_dynamic(
                             // table — the addend selects a deduplicated fragment,
                             // so it cannot be added to the section base directly.
                             let sym = &obj.symbols[rela.sym() as usize];
+                            let eff = obj.sym_real_shndx(rela.sym() as usize);
                             let value = if sym.sym_type() == STT_SECTION
-                                && sym.st_shndx < SHN_LORESERVE
-                                && layout.placements[fi][sym.st_shndx as usize].out_sec
-                                    == MERGE_SEC
+                                && eff.is_some_and(|x| {
+                                    layout.placements[fi][x as usize].out_sec == MERGE_SEC
+                                })
                             {
-                                let fm = &layout.merge[&(fi as u32, sym.st_shndx as u32)];
+                                let fm = &layout.merge[&(fi as u32, eff.unwrap())];
                                 fm.map_addr(
                                     &layout.outsecs,
                                     sym.st_value.wrapping_add(rela.r_addend as u64),

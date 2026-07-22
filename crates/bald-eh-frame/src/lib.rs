@@ -245,9 +245,9 @@ fn collect_section(
             if let Some(r) = pc_rela
                 && let Some(sym) = obj.symbols.get(r.sym() as usize)
             {
-                let pl = (sym.st_shndx < bald_elf::SHN_LORESERVE)
-                    .then(|| placements[file_idx as usize].get(sym.st_shndx as usize))
-                    .flatten();
+                let pl = obj
+                    .sym_real_shndx(r.sym() as usize)
+                    .and_then(|x| placements[file_idx as usize].get(x as usize));
                 if !sym.is_undef() && pl.is_some_and(|p| p.out_sec == DROPPED) {
                     pos = end;
                     continue;

@@ -582,17 +582,16 @@ fn assign_addresses(
         match g.def {
             Definition::Section(r) => {
                 let obj = &files[r.file as usize];
-                let sym = &obj.symbols[r.sym as usize];
                 // Globals whose defining section was garbage-collected are
                 // unreferenced by construction; give them address 0.
-                if sym.st_shndx < SHN_LORESERVE
-                    && placements[r.file as usize][sym.st_shndx as usize].out_sec == DROPPED
+                if let Some(shndx) = obj.sym_real_shndx(r.sym as usize)
+                    && placements[r.file as usize][shndx as usize].out_sec == DROPPED
                 {
                     g.value = 0;
                     return Ok(());
                 }
                 g.value =
-                    section_sym_value(obj, r.file, sym, &placements[r.file as usize], &outsecs, &merge, deletions)
+                    section_sym_value(obj, r.file, r.sym as usize, &placements[r.file as usize], &outsecs, &merge, deletions)
                     .with_context(|| {
                         format!(
                             "resolving symbol {} in {}",
@@ -602,7 +601,7 @@ fn assign_addresses(
                     })?;
                 // Referenced IFUNCs get a canonical .iplt stub address; the
                 // raw resolver address feeds the IRELATIVE record instead.
-                if sym.sym_type() == STT_GNU_IFUNC
+                if obj.symbols[r.sym as usize].sym_type() == STT_GNU_IFUNC
                     && let Some(&slot) = iplt.slots.get(&GotTarget::Global(gidx as u32))
                 {
                     g.value = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
@@ -691,11 +690,13 @@ fn assign_addresses(
             let vals = bald_input::arena_slice_zeroed::<u64>(obj.symbols.len());
             let mflags = bald_input::arena_slice(obj.symbols.len(), false);
             for (i, sym) in obj.symbols.iter().enumerate() {
+                let real = obj.sym_real_shndx(i);
                 mflags[i] = sym.sym_type() == STT_SECTION
-                    && sym.st_shndx < SHN_LORESERVE
-                    && placements[file_idx]
-                        .get(sym.st_shndx as usize)
-                        .is_some_and(|p| p.out_sec == MERGE_SEC);
+                    && real.is_some_and(|x| {
+                        placements[file_idx]
+                            .get(x as usize)
+                            .is_some_and(|p| p.out_sec == MERGE_SEC)
+                    });
                 if i >= obj.first_global {
                     let gidx = resolution.file_globals[file_idx][i - obj.first_global];
                     vals[i] = resolution.globals[gidx as usize].value;
@@ -706,15 +707,16 @@ fn assign_addresses(
                     // --gc-sections most local symbols land in dropped sections,
                     // and letting section_sym_value take its error path for each
                     // would build tens of thousands of throwaway format! strings.
-                    let dropped = sym.st_shndx < SHN_LORESERVE
-                        && placements[file_idx]
-                            .get(sym.st_shndx as usize)
-                            .is_some_and(|p| p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC);
+                    let dropped = real.is_some_and(|x| {
+                        placements[file_idx]
+                            .get(x as usize)
+                            .is_some_and(|p| p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC)
+                    });
                     if !dropped {
                         vals[i] = section_sym_value(
                             obj,
                             file_idx as u32,
-                            sym,
+                            i,
                             &placements[file_idx],
                             &outsecs,
                             &merge,
@@ -752,7 +754,7 @@ fn assign_addresses(
             section_sym_value(
                 obj,
                 file,
-                &obj.symbols[sym_idx as usize],
+                sym_idx as usize,
                 &placements[file as usize],
                 &outsecs,
                 &merge,
@@ -828,19 +830,20 @@ fn assign_addresses(
 fn section_sym_value(
     obj: &ObjectFile,
     file_idx: u32,
-    sym: &Sym,
+    sym_idx: usize,
     placements: &[Placement],
     outsecs: &[OutputSection],
     merge: &FxHashMap<(u32, u32), FragMap>,
     deletions: &Deletions,
 ) -> Result<u64> {
+    let sym = &obj.symbols[sym_idx];
     if sym.is_abs() {
         return Ok(sym.st_value);
     }
-    let shndx = sym.st_shndx as usize;
-    if sym.st_shndx >= SHN_LORESERVE || shndx >= placements.len() {
-        bail!("unsupported section index {}", sym.st_shndx);
-    }
+    let shndx = match obj.sym_real_shndx(sym_idx) {
+        Some(x) if (x as usize) < placements.len() => x as usize,
+        _ => bail!("unsupported section index {}", sym.st_shndx),
+    };
     let p = &placements[shndx];
     if p.out_sec == MERGE_SEC {
         let fm = &merge[&(file_idx, shndx as u32)];

@@ -1403,6 +1403,22 @@ impl ObjectFile {
         }
     }
 
+    /// The section symbol `i` is defined in, or None when it has no real
+    /// section (UNDEF, ABS, COMMON, other reserved indices). This is the
+    /// XINDEX-aware form of the ubiquitous
+    /// `st_shndx != SHN_UNDEF && st_shndx < SHN_LORESERVE` test.
+    #[inline]
+    pub fn sym_real_shndx(&self, i: usize) -> Option<u32> {
+        let raw = self.symbols[i].st_shndx;
+        if raw != SHN_UNDEF && raw < SHN_LORESERVE {
+            Some(raw as u32)
+        } else if raw == SHN_XINDEX {
+            Some(self.shndx_ext[i])
+        } else {
+            None
+        }
+    }
+
     /// unchanged.
     #[inline]
     pub fn section_name(&self, shdr: &Shdr) -> &'static [u8] {
