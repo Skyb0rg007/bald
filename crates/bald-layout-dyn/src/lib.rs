@@ -84,6 +84,7 @@ pub fn scan_pre(
         shared,
         export_dynamic,
         version_script,
+        no_undefined_version,
         bsymbolic,
         exclude_libs,
         ..
@@ -137,6 +138,26 @@ pub fn scan_pre(
                 if let Some((ver, default)) = symver {
                     explicit_ver.insert(gidx as u32, (ver.to_vec(), default));
                 }
+            }
+        }
+    }
+
+    // --no-undefined-version: every EXACT name a version script mentions
+    // must correspond to a defined symbol (globs are exempt — they may
+    // match nothing). rustc passes this on every dylib it links.
+    if no_undefined_version && let Some(vs) = version_script {
+        for name in vs.exact_global_names() {
+            let defined = resolution.lookup(name).is_some_and(|g| {
+                !matches!(
+                    g.def,
+                    Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
+                )
+            });
+            if !defined {
+                bail!(
+                    "version script assigns version to undefined symbol `{}` (--no-undefined-version)",
+                    String::from_utf8_lossy(name)
+                );
             }
         }
     }

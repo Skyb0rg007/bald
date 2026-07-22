@@ -707,6 +707,40 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 73): coverage measured, and bald builds bald
+
+Two firsts, both revealing.
+
+**Code coverage, measured for the first time** (instrument-coverage
+over the full suite plus real workloads plus a differential batch):
+**64.3% of regions, 66.7% of lines overall** — and the distribution
+is the real story. The ELF core sits at 81-98% (resolve 94.5%,
+layout-dyn 96.0%, output 93.1%, cache 89.4%), with named weak spots:
+bald-gc 54.5%, output-apply 62.3%, lto 62.7%, version-script 73.2%.
+But the headline finding is environmental: **all 16 Mach-O tests and
+10 of 11 PE tests silently skip in this container** (their toolchains
+are absent), so those backends show 0-2% coverage while the suite
+reports green — a "passing" suite was executing zero backend code.
+Skip-as-pass is now a known hazard: coverage is the only detector we
+have for it. The uncovered ELF regions are the standing to-do list.
+
+**bald now builds bald.** scripts/selfhost.sh links the entire
+workspace with bald as the linker and proves the self-hosted binary
+produces byte-identical outputs. Getting there took three real
+lessons: modern rustc links with bundled rust-lld
+(-C link-self-contained=-linker opts out, but leaves -fuse-ld=lld, so
+the stage dir must answer to BOTH `ld` and `ld.lld`); rustc swallows
+the linker's stderr on success (probing blind); and — the dogfood
+payoff — rustc passes **--no-undefined-version** on every dylib link,
+which bald didn't accept. That flag is now implemented with GNU
+semantics (every EXACT version-script name must be defined; globs
+exempt), unlocking proc-macro dylib links. The round-72 aarch64 gate
+test was also retrofitted to clang cross-targeting so it genuinely
+executes here instead of skip-passing.
+
+Suite 237/0; refs identical; the coverage to-do list and the
+skip-as-pass hazard are the round's real deliverables.
+
 ## Update — 2026-07-21 (round 72): recovery and misuse — the last test tier
 
 Five behaviors that only matter when something goes WRONG, none

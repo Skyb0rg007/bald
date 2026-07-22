@@ -282,6 +282,7 @@ fn link(args: &args::Args) -> Result<()> {
         export_dynamic: args.export_dynamic,
         rpath: rpath_joined.as_deref(),
         version_script: args.version_script.as_ref(),
+        no_undefined_version: args.no_undefined_version,
         output_basename: args
             .output
             .file_name()

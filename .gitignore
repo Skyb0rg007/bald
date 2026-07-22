@@ -26,3 +26,5 @@ target
 /target
 /target-pgo*
 __pycache__/
+/target-cov/
+/target-selfhost/

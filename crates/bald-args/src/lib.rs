@@ -140,6 +140,9 @@ pub struct Args {
     /// Parsed --version-script: controls which defined globals are exported and
     /// assigns them symbol versions.
     pub version_script: Option<bald_version_script::VersionScript>,
+    /// --no-undefined-version: exact names in the version script that match
+    /// no defined symbol are errors (GNU semantics; rustc passes this).
+    pub no_undefined_version: bool,
     /// Content hash of aux inputs read at parse time (version scripts):
     /// folded into the null-link args hash so content edits re-link.
     pub aux_hash: u64,
@@ -215,6 +218,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut version_script: Option<bald_version_script::VersionScript> = None;
+    let mut no_undefined_version = false;
     let mut aux_hash: u64 = 0;
     let mut wrap: Vec<String> = Vec::new();
     let mut allow_multiple_def = false;
@@ -312,6 +316,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--no-export-dynamic" => export_dynamic = false,
             "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),
             "--version-script" => version_script = Some(load_version_script(&next(&arg)?, &mut aux_hash)?),
+            "--no-undefined-version" => no_undefined_version = true,
+            "--undefined-version" => no_undefined_version = false,
             "--wrap" => wrap.push(next(arg)?.to_string()),
             // -rpath-link only affects link-time DSO resolution (not recorded in
             // the output); our -L search already covers that, so consume + ignore.
@@ -505,6 +511,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         rpath,
         export_dynamic,
         version_script,
+        no_undefined_version,
         aux_hash,
         wrap,
         allow_multiple_def,

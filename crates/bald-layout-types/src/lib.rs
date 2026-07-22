@@ -642,6 +642,7 @@ pub struct Options<'a> {
     pub rpath: Option<&'a str>,
     /// --version-script: export filtering + symbol version assignment.
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub no_undefined_version: bool,
     /// Output file's base name — the base (filename) version's name when a
     /// version script defines versions and no -soname was given.
     pub output_basename: &'a str,

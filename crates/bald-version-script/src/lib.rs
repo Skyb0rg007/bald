@@ -56,6 +56,13 @@ pub struct VersionScript {
 }
 
 impl VersionScript {
+    /// Every EXACT (non-glob) `global:` name in the script, for
+    /// --no-undefined-version enforcement. Glob patterns are exempt by
+    /// GNU semantics — they may legitimately match nothing.
+    pub fn exact_global_names(&self) -> impl Iterator<Item = &[u8]> {
+        self.exact_global.keys().map(|k| k.as_slice())
+    }
+
     pub fn parse(text: &str) -> Result<VersionScript, String> {
         let toks = tokenize(text);
         let mut p = Parser { toks: &toks, pos: 0 };
