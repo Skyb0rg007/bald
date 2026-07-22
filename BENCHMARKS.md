@@ -707,6 +707,28 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-22: cache checksum considered and rejected
+
+Post-round-79 the obvious next hardening was a content checksum on
+the `.bald-cache` file. Rejected on the numbers, recorded so it isn't
+re-litigated without them:
+
+- The W6 cache is **15.5MB**; verifying it at load lands on the
+  null-link hot path (1.69M Ir total). At the ledger's fast-hash
+  rate (0.24 Ir/byte, the build-id FNV) that is ~3.7M Ir — roughly
+  **tripling the null link** and adding ~1ms of memory-bandwidth
+  work to a 2.8ms relink, paid on every rebuild forever.
+- The class is already triple-guarded: per-entry validators
+  (size/mtime/counts/strtab-len/symtab-hash) gate every served
+  table; the decoders are hardened with ~79M fuzz executions behind
+  them; round 72 proves 13 corruption patterns yield byte-identical
+  output. A checksum upgrades "corruption tolerated correctly" to
+  "corruption rejected earlier" — the same end state for the user.
+
+If corruption robustness ever needs real strengthening, the design
+to reach for is an index-only checksum (a few KB, negligible at
+load) — not the full-file hash.
+
 ## Update — 2026-07-22 (round 79): coverage-guided fuzzing — two real panics found and fixed
 
 The dumb mutation fuzzers (rounds 51+) never crashed bald. Coverage
