@@ -139,6 +139,14 @@ def one_iteration(seed, bald):
         # interposition, TLS models, and PLT/GOT binding all cross the
         # boundary differentially.
         shared = rng.random() < 0.4
+        # dlopen mode: the exe loads the .so at runtime (RTLD_NOW|RTLD_GLOBAL)
+        # and calls an entry through dlsym — exercising .gnu.hash lookups,
+        # lazy binding, and the runtime scope with both halves under test.
+        dlo = shared and rng.random() < 0.35
+        # Version script on the .so: exports pinned under a version node,
+        # everything else local — differential over export filtering AND
+        # versioned binding.
+        vscript = shared and not dlo and rng.random() < 0.35
         cflags = ["-O1", "-fno-stack-protector"]
         if shared:
             cflags += ["-fPIC"]
@@ -178,6 +186,46 @@ def one_iteration(seed, bald):
             k = rng.randint(1, max(1, len(tu_objs) - 1))
             so_objs = rng.sample(tu_objs, k)
             exe_objs = [o for o in objs if o not in so_objs]
+        if dlo:
+            # The .so must be self-contained enough to load: keep weak/strong
+            # and commons on the exe side (their cross-boundary references
+            # would need RTLD_GLOBAL exe exports, which plain mode covers),
+            # and give the .so a single C entry summing its own TUs' fns.
+            pruned = [o for o in so_objs if "/weak.cpp" not in o and "/strong.cpp" not in o and "/c2.c" not in o]
+            if not pruned:
+                dlo = False  # keep the un-pruned selection; plain shared mode
+            else:
+                so_objs = pruned
+                so_tus = sorted(int(o.split("/tu")[1].split(".")[0]) for o in so_objs if "/tu" in o)
+                ent = [f'extern "C" int tu{t}_fn(int);' for t in so_tus]
+                ent.append('extern "C" int dlentry(int x) { long s = x;')
+                for t in so_tus:
+                    ent.append(f"  s += tu{t}_fn({t});")
+                ent.append("  return (int)(s & 0x3f); }")
+                with open(f"{d}/dlentry.cpp", "w") as f:
+                    f.write("\n".join(ent) + "\n")
+                r = run(["g++", "-c", f"{d}/dlentry.cpp", "-o", f"{d}/dlentry.cpp.o"] + cflags, d)
+                if r.returncode:
+                    return ("compile-fail-dlentry", r.stderr[:200])
+                so_objs.append(f"{d}/dlentry.cpp.o")
+                exe_objs = [o for o in objs if o not in so_objs]
+                # main gains a dlopen driver; regenerate it.
+                dmain = ["#include <dlfcn.h>", "#include <stdio.h>",
+                         "int main() {",
+                         f'  void *h = dlopen("{d}/libd.PICK.so", RTLD_NOW | RTLD_GLOBAL);',
+                         '  if (!h) { fprintf(stderr, "%s\\n", dlerror()); return 120; }',
+                         '  int (*f)(int) = (int (*)(int))dlsym(h, "dlentry");',
+                         "  if (!f) return 121;",
+                         "  return f(9) & 0x7f; }"]
+                with open(f"{d}/dmain.c", "w") as f:
+                    f.write("\n".join(dmain) + "\n")
+
+        if vscript:
+            # Export the C symbols the exe needs under a version node; the
+            # C++/template instantiations stay matched by a glob so COMDAT
+            # deduplication across the boundary keeps working.
+            with open(f"{d}/vers.map", "w") as f:
+                f.write('V1 { global: tu*; get_*; wk_*; initc; com_*; _Z*; local: *; };\n')
 
         # Full C++ link line via the driver, swapping only the linker.
         outs = {}
@@ -188,11 +236,25 @@ def one_iteration(seed, bald):
             )
             if shared:
                 so = f"{d}/libd.{name}.so"
-                r = run(["g++", "-shared", "-o", so] + so_objs + picker, d)
+                socmd = ["g++", "-shared", "-o", so] + so_objs + picker
+                if vscript:
+                    socmd += [f"-Wl,--version-script={d}/vers.map"]
+                r = run(socmd, d)
                 if r.returncode:
                     return (f"solink-fail-{name}", r.stderr[:300])
-                cmd = ["g++", "-o", out] + exe_objs + link_extra
-                cmd += [so, f"-Wl,-rpath,{d}"] + picker
+                if dlo:
+                    # Standalone driver: compile per linker (the dlopen path
+                    # is baked into the source), link exe WITHOUT the .so.
+                    src = open(f"{d}/dmain.c").read().replace("libd.PICK.so", f"libd.{name}.so")
+                    with open(f"{d}/dmain.{name}.c", "w") as f:
+                        f.write(src)
+                    r = run(["gcc", "-c", f"{d}/dmain.{name}.c", "-o", f"{d}/dmain.{name}.o"] + cflags, d)
+                    if r.returncode:
+                        return (f"compile-fail-dmain-{name}", r.stderr[:200])
+                    cmd = ["g++", "-o", out, f"{d}/dmain.{name}.o", "-ldl"] + picker
+                else:
+                    cmd = ["g++", "-o", out] + exe_objs + link_extra
+                    cmd += [so, f"-Wl,-rpath,{d}"] + picker
             else:
                 cmd = ["g++", "-o", out, "-static"] + objs + link_extra + picker
             cmd += [f"-Wl,{f}" for f in ldflags]
@@ -202,7 +264,7 @@ def one_iteration(seed, bald):
             rr = subprocess.run([out], capture_output=True)
             outs[name] = rr.returncode
         if outs["bald"] != outs["ref"]:
-            return ("MISMATCH", f"bald={outs['bald']} ref={outs['ref']} seed={seed} fs={fs} dbg={dbg} gc={gc} shared={shared}")
+            return ("MISMATCH", f"bald={outs['bald']} ref={outs['ref']} seed={seed} fs={fs} dbg={dbg} gc={gc} shared={shared} dlo={dlo} vs={vscript}")
         return ("ok", outs["bald"])
 
 

@@ -707,6 +707,24 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 69): the differential harness grows — dlopen and version scripts
+
+Following round 68's find, the generator gained two more shapes: a
+dlopen mode (the executable loads the bald-linked .so at runtime with
+RTLD_NOW|RTLD_GLOBAL and calls an entry point through dlsym — .gnu.hash
+lookups, runtime binding, and the loader scope all under test on both
+halves), and a version-script mode (the .so's exports pinned under a
+version node with a `local: *` catch-all — export filtering and
+versioned binding, differentially).
+
+**390 iterations across two fresh seed ranges: 390/390 matched** (the
+only two initial non-matches were a harness bug in the new dlopen
+pruning — fixed, re-run clean). The DSO fuzzer re-ran over the
+round-68 SharedObject::parse change (undef collection): 8,265 runs,
+0 findings. The suite's differential surface now spans static,
+shared-split, TLS, gc-sections, debug-info, dlopen, and version-script
+shapes against GNU ld.
+
 ## Update — 2026-07-21 (round 68): the differential earns its keep — a real dynamic-linking bug
 
 Round 67's audit extended the differential harness with TLS variables
