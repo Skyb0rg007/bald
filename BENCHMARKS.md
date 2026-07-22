@@ -707,6 +707,41 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 68): the differential earns its keep — a real dynamic-linking bug
+
+Round 67's audit extended the differential harness with TLS variables
+and a SHARED-LIBRARY mode (a random subset of TUs becomes a .so,
+linked by each linker under test; weak/strong interposition, TLS
+models, and commons all cross the boundary). It found mismatches
+within its first 30 iterations — exit codes off by exactly the sum of
+the program's common symbols.
+
+The bug: a definition in the EXECUTABLE whose name a participating
+shared library also defines or references was never exported to the
+executable's dynsym without --export-dynamic. At runtime the library
+bound its own interposable copy while the executable used its
+internal one — a common written through the .so read as zero in
+main. GNU ld and mold auto-export exactly this set (any regular
+definition a DSO in the link touches); bald now does too, driven by
+newly-recorded DSO undefined-symbol lists plus their defs, with the
+same visibility and --exclude-libs gates as --export-dynamic, and
+with internal binding untouched (auto-exports are never preemptible
+within the executable).
+
+Validated: both failing seeds fixed; 60/60 differential iterations
+across static/shared/TLS/gc shapes; a pinned regression test where a
+bald-linked .so writes exe data and calls an exe function back with
+no --export-dynamic anywhere. Suite 232/0. W6/W8 reference outputs
+intentionally changed for the first time in the arc: mold's binary
+gains 16 dynsym entries (C++ template instantiations libstdc++ also
+defines), zero removed — the GNU-ld set — and the refs were
+regenerated and re-verified. Soak seed 68 clean.
+
+The moral for the ledger: the hand-written suite (231 tests at the
+time) had every FEATURE covered, and this still lived in the seam
+BETWEEN features — randomized differential testing against a
+reference implementation is the only harness that looks there.
+
 ## Update — 2026-07-21 (round 66): the scaling gap, diagnosed — and its fix falsified
 
 The parallel-scaling arc got its quiet-enough window. Instrumented
