@@ -956,6 +956,10 @@ pub struct ObjectFile {
     pub shstrtab: &'static [u8],
     pub symbols: &'static [Sym],
     pub strtab: &'static [u8],
+    /// SHT_SYMTAB_SHNDX extended section indices, parallel to `symbols`
+    /// (empty in the overwhelmingly common sub-64k-section case). Consult
+    /// through `sym_shndx`, never directly.
+    pub shndx_ext: &'static [u32],
     /// Index of the first global symbol in `symbols` (sh_info of .symtab).
     pub first_global: usize,
     /// For each section index, the relocations targeting it (empty if none).
@@ -1055,6 +1059,7 @@ impl ObjectFile {
         let shstrtab = section_data(data, sections, shstrndx, &name)?;
 
         let mut symtab: Option<&Shdr> = None;
+        let mut shndx_ext_hdr: Option<&Shdr> = None;
         let mut group_sections = Vec::new();
         let mut any_rela = false;
         let mut any_compressed = false;
@@ -1077,6 +1082,7 @@ impl ObjectFile {
             match shdr.sh_type {
                 SHT_NULL | SHT_NOBITS => continue,
                 SHT_SYMTAB => symtab = symtab.or(Some(shdr)),
+                SHT_SYMTAB_SHNDX => shndx_ext_hdr = shndx_ext_hdr.or(Some(shdr)),
                 SHT_RELA => any_rela = true,
                 SHT_GROUP => group_sections.push(i as u32),
                 _ => {}
@@ -1104,6 +1110,7 @@ impl ObjectFile {
         // The symbol table (at most one SHT_SYMTAB per object).
         let mut symbols: &'static [Sym] = &[];
         let mut strtab: &'static [u8] = &[];
+        let mut shndx_ext: &'static [u32] = &[];
         let mut first_global = 0usize;
         if let Some(shdr) = symtab {
             let count = (shdr.sh_size / size_of::<Sym>() as u64) as usize;
@@ -1113,16 +1120,39 @@ impl ObjectFile {
             // object can set it past the table, so clamp it. Every consumer
             // slices `symbols[first_global..]`, which must stay in bounds.
             first_global = (shdr.sh_info as usize).min(count);
-            // A defined symbol's st_shndx indexes the section (and hence
-            // per-file `placements`) table; a non-special index past the
-            // section count is malformed and would panic downstream.
-            if let Some(bad) = symbols
-                .iter()
-                .find(|s| s.st_shndx != SHN_UNDEF && s.st_shndx < SHN_LORESERVE && (s.st_shndx as usize) >= shnum)
-            {
+            // Extended section indices (>64k sections): a u32 per symtab
+            // entry; symbols whose st_shndx is SHN_XINDEX take their real
+            // index from it. Loaded before validation so XINDEX entries can
+            // be bounds-checked here, making sym_shndx() infallible.
+            if let Some(xh) = shndx_ext_hdr {
+                let count = (xh.sh_size / 4) as usize;
+                let tab = aligned_slice::<u32>(data, xh.sh_offset, count, "extended section indices")
+                    .with_context(|| format!("{name}: bad SHT_SYMTAB_SHNDX"))?;
+                if tab.len() < symbols.len() {
+                    bail!("{name}: SHT_SYMTAB_SHNDX shorter than the symbol table");
+                }
+                shndx_ext = tab;
+            }
+            // A defined symbol's section index (st_shndx, or its extended
+            // entry for SHN_XINDEX) indexes the section (and hence per-file
+            // `placements`) table; an index past the section count is
+            // malformed and would panic downstream.
+            if let Some((i, bad)) = symbols.iter().enumerate().find(|(i, s)| {
+                if s.st_shndx == SHN_XINDEX {
+                    shndx_ext.get(*i).is_none_or(|&x| x as usize >= shnum)
+                } else {
+                    s.st_shndx != SHN_UNDEF
+                        && s.st_shndx < SHN_LORESERVE
+                        && (s.st_shndx as usize) >= shnum
+                }
+            }) {
                 bail!(
-                    "{name}: symbol section index {} exceeds {} sections",
-                    bad.st_shndx,
+                    "{name}: symbol {i} section index {} exceeds {} sections",
+                    if bad.st_shndx == SHN_XINDEX {
+                        shndx_ext.get(i).copied().unwrap_or(u32::MAX)
+                    } else {
+                        bad.st_shndx as u32
+                    },
                     shnum
                 );
             }
@@ -1342,6 +1372,7 @@ impl ObjectFile {
             shstrtab,
             symbols,
             strtab,
+            shndx_ext,
             first_global,
             relas,
             group_sections,
@@ -1356,6 +1387,22 @@ impl ObjectFile {
     /// `shdr` is one of this file's headers (recovered by pointer offset —
     /// every hot caller passes `&self.sections[i]`). A synthetic Shdr from
     /// anywhere else falls back to the strtab scan, so the contract is
+    /// Effective section index of symbol `i`: st_shndx, or its
+    /// SHT_SYMTAB_SHNDX entry when st_shndx is SHN_XINDEX (>64k-section
+    /// objects). Parse bounds-checked every XINDEX entry against the
+    /// section count, so for defined symbols the result always indexes
+    /// `sections`/placements. Reserved indices (ABS/COMMON/UNDEF) pass
+    /// through unchanged, widened to u32.
+    #[inline]
+    pub fn sym_shndx(&self, i: usize) -> u32 {
+        let raw = self.symbols[i].st_shndx;
+        if raw == SHN_XINDEX {
+            self.shndx_ext[i]
+        } else {
+            raw as u32
+        }
+    }
+
     /// unchanged.
     #[inline]
     pub fn section_name(&self, shdr: &Shdr) -> &'static [u8] {

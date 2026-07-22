@@ -163,6 +163,9 @@ pub const SHT_RELA: u32 = 4;
 pub const SHT_NOBITS: u32 = 8;
 pub const SHT_NOTE: u32 = 7;
 pub const SHT_GROUP: u32 = 17;
+/// Extended section indices: a u32 per symtab entry, consulted when a
+/// symbol's st_shndx is SHN_XINDEX (objects with more than ~65k sections).
+pub const SHT_SYMTAB_SHNDX: u32 = 18;
 pub const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 
 // Section flags
