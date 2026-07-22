@@ -707,6 +707,66 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-22 (round 74): skip census + coverage burn-down
+
+Round 73 left two debts: silently-skipping tests, and the two
+worst-covered ELF crates. Both paid down.
+
+**Skip-as-pass is now permanently visible.** `scripts/test-all.sh` is
+the single validation entry point: full suite, then a census of every
+test body that bailed with "skipping: ..." (passing-test output
+suppression hid these entirely). Current census in this container: **34
+skip-passing bodies**, dominated by missing cross/osxcross/mingw
+toolchains (12 arm64-Mach-O, 8 PE, 4+4 aarch64/riscv64 g++-specific,
+plus singletons). A green suite now says exactly what it did NOT run.
+`--full` adds the differential sweep, the incremental soak, and the
+self-host build.
+
+**bald-gc: 54.5% → 78.8% of lines**, via four targeted tests, each of
+which found a genuinely unexercised behavior (not just unexercised
+lines):
+- `--gc-sections --defsym` — the fused resolve+gc arm is gated off by
+  defsyms, so this combination takes the monolithic `gc_sections`
+  fallback: ~390 lines (the whole tail of the crate) that NO test had
+  ever executed.
+- warm-cache relink — the cached gc-precompute decode path. First
+  attempt at this test was wrong in an instructive way: relinking
+  unchanged inputs null-links away without running gc at all, so the
+  test edits one object and byte-compares the warm relink against a
+  `BALD_CACHE=0` cold link of the same inputs.
+- a hand-rolled `.eh_frame` FDE whose pc_begin reloc binds a GLOBAL
+  symbol (no compiler emits this — gcc/clang/gas all use section
+  symbols — but the format allows it): exercises the dense
+  global-index translation in the FDE walk.
+- `SHF_GNU_RETAIN` (`__attribute__((retain))`) plus `.ctors` /
+  `.preinit_array` pinning: unreferenced sections that must survive
+  collection.
+
+**bald-output-apply: three real dynamic-TLS/PLT behaviors pinned**
+(62.3% → 63.9% lines on lib.rs — modest by count, but the misses were
+the point):
+- TLSLD kept in a shared library (local-dynamic against the module's
+  shared DTPMOD64 tls_index entry) — run through the real loader via
+  dlopen.
+- TLSDESC → IE relaxation for a DSO-defined thread-local. The first
+  version of this test silently exercised nothing: without `-fpic`,
+  gcc compiles extern-TLS-in-exe straight to initial-exec and never
+  emits TLSDESC. Coverage caught the vacuous test; with `-fpic` the
+  lea→mov rewrite is now confirmed executed and correct end-to-end.
+- aarch64 shared-lib `bl` to a preemptible export must land in .plt
+  (decoded from disassembly), with a JUMP_SLOT for the callee.
+
+Overall workspace coverage: **69.0% regions / 69.8% lines** (from
+64.3%/66.7%). Suite: **244 tests, 0 failures**. The remaining gc
+misses are debug-stats lines and deep branches of the monolithic
+fallback; the remaining apply misses are mostly aarch64/riscv64
+reloc variants where no execution environment exists here.
+
+The meta-lesson repeats round 63's: instrumentation that watches the
+watchers pays for itself. Two of seven new tests were initially
+vacuous (they passed while exercising nothing), and only the coverage
+counters said so.
+
 ## Update — 2026-07-21 (round 73): coverage measured, and bald builds bald
 
 Two firsts, both revealing.

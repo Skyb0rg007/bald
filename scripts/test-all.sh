@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# One entry point for the validation set.
+#
+# Default: the full cargo test suite with a SKIP CENSUS — test bodies that
+# bail early ("skipping: ...") are invisible in normal runs because passing
+# tests suppress their output, so a green suite can overstate what actually
+# ran (in a container without osxcross/mingw, every Mach-O and PE test
+# skip-passes). The census counts and lists them so a skip is a visible,
+# deliberate state instead of a silent pass.
+#
+# --full additionally runs the differential sweep (bald vs GNU ld on
+# randomized program shapes), the incremental soak, and the self-host build
+# (bald links bald, byte-identical to the reference link).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+FULL=0
+[ "${1:-}" = "--full" ] && FULL=1
+
+LOG=$(mktemp)
+trap 'rm -f "$LOG"' EXIT
+
+echo "== test suite =="
+cargo test --release -- --nocapture 2>&1 | tee "$LOG" \
+    | grep -E "^(test result|running [0-9]+ tests|error)" || true
+suite_rc=${PIPESTATUS[0]}
+
+echo
+echo "== skip census =="
+skips=$(grep -c "skipping:" "$LOG" || true)
+echo "test bodies that skip-passed: $skips"
+grep "skipping:" "$LOG" | sed 's/.*skipping/skipping/' | sort | uniq -c | sort -rn | sed 's/^/  /'
+
+if [ "$suite_rc" -ne 0 ]; then
+    echo
+    echo "SUITE FAILED (exit $suite_rc)"
+    grep -E "^test .* FAILED|panicked at" "$LOG" | head -20
+    exit "$suite_rc"
+fi
+
+if [ "$FULL" = 1 ]; then
+    echo
+    echo "== differential sweep (50 iterations vs GNU ld) =="
+    python3 scripts/difftest.py 50 || exit 1
+    echo
+    echo "== incremental soak =="
+    python3 scripts/soak-incremental.py || exit 1
+    echo
+    echo "== self-host =="
+    ./scripts/selfhost.sh || exit 1
+fi
+
+echo
+echo "ALL GREEN (skips above are visible, not hidden)"
