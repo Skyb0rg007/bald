@@ -209,7 +209,73 @@ class CppThrow(Target):
                "-o", "scratch.bin"]
         self.check_identity("out", scr)
 
+
+class GcStaticExe(StaticExe):
+    """StaticExe under --gc-sections: every file carries an UNUSED function
+    for gc to drop, and the patch machinery must keep its verdicts sound
+    when jobs are a subset of sections."""
+    def prep(self):
+        self.nops = [6, 6, 6]
+        self.cc("h.c", "int helper(int x) { return x + 1; }\n", self.FLAGS)
+        for i in range(3):
+            self.regen(i)
+        self.cc("main.c", self.MAIN, self.FLAGS)
+        self.link_args = [BALD, "--no-fork", "--incremental", "--gc-sections",
+                          "--stats", "-o", "out", "h.o", "f0.o", "f1.o", "f2.o", "main.o"]
+        r = run(self.link_args, self.dir)
+        assert r.returncode == 0, r.stderr
+
+    def regen(self, i):
+        call = "helper" if i == 1 else None
+        body = ("int helper(int);\n" if call else "") + func(f"f{i}", call, self.nops[i])
+        body += func(f"unused{i}", None, 4)  # gc fodder
+        self.cc(f"f{i}.c", body, self.FLAGS)
+
+    def check_identity(self, out, scratch_cmd):
+        scratch_cmd = scratch_cmd[:3] + ["--gc-sections"] + scratch_cmd[3:]
+        super().check_identity(out, scratch_cmd)
+
+
+class ArchiveExe(Target):
+    """One edited object lives inside an archive: member edits re-pack the
+    .a, whose note-level invalidation must force sound full links (members
+    carry no patch state)."""
+    FLAGS = ["-O1", "-ffunction-sections", "-fno-pic"]
+    MAIN = ('int f0(int); int g0(int);\n'
+            'void _start(void) { int r = f0(1) ^ g0(2);\n'
+            '__asm__ volatile("mov $60, %%eax; mov %0, %%edi; syscall"'
+            ' :: "r"(r) : "eax", "edi"); }\n')
+
+    def prep(self):
+        self.nops = [6, 6]
+        self.cc("f0.c", func("f0", None, self.nops[0]), self.FLAGS)
+        self.regen_member()
+        self.cc("main.c", self.MAIN, self.FLAGS)
+        self.link_args = [BALD, "--no-fork", "--incremental", "--stats",
+                          "-o", "out", "f0.o", "libt.a", "main.o"]
+        r = run(self.link_args, self.dir)
+        assert r.returncode == 0, r.stderr
+
+    def regen_member(self):
+        self.cc("g0.c", func("g0", None, self.nops[1]), self.FLAGS)
+        assert run(["ar", "rcs", "libt.a", "g0.o"], self.dir).returncode == 0
+
+    def cycle(self):
+        if random.random() < 0.5:
+            self.nops[0] = max(2, self.nops[0] + random.randrange(-2, 3))
+            self.cc("f0.c", func("f0", None, self.nops[0]), self.FLAGS)
+        else:
+            self.nops[1] = max(2, self.nops[1] + random.randrange(-2, 3))
+            self.regen_member()
+        r = run(self.link_args, self.dir)
+        assert r.returncode == 0, r.stderr
+        self.tally[verdict(r.stderr)] += 1
+        assert run(["./out"], self.dir).returncode is not None
+        self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
+                                    "scratch.bin", "f0.o", "libt.a", "main.o"])
+
 targets = [StaticExe("staticexe", 150), SharedLib("sharedlib", 100),
+           GcStaticExe("gcstatic", 80), ArchiveExe("archive", 60),
            DriverPie("driverpie", 60), CppThrow("cppthrow", 25)]
 for t in targets:
     t.prep()

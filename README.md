@@ -83,6 +83,14 @@ link against.
   output. Every cached table is revalidated per file (size, mtime_ns,
   and content probes over the symbol and section-name tables) — stricter
   than the mtime-only rules of the build system invoking the linker.
+  Stated trust boundary (shared with every mtime-based tool, make and
+  ninja included): a file rewritten with identical size AND identical
+  nanosecond mtime but different bytes is indistinguishable by stat and
+  will be trusted; timestamp churn with unchanged bytes, the case that
+  actually happens, is caught by content re-verification. Corruption of
+  the cache itself is harmless by construction — it is an untrusted
+  accelerator, and every corruption at worst forces a full relink
+  (test-enforced, including truncations and bit flips).
 - **Incremental relinking** — with the invariant that a fast path is
   taken only when the result is byte-identical to a full relink:
   - *Null links.* When nothing changed — including inputs whose

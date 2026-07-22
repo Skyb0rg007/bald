@@ -707,6 +707,37 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 72): recovery and misuse — the last test tier
+
+Five behaviors that only matter when something goes WRONG, none
+previously pinned:
+
+- **Tampered output**: truncated, same-length-corrupted, or deleted
+  output files (crashed links, disk trouble) recover byte-identical —
+  the output's own stat is part of the null proof and every tamper
+  shape forces the full path.
+- **Racing identical invocations**: four concurrent links on one
+  output, three rounds — identical inputs make interleaved writes
+  benign, the atomic cache rename never tears, and the post-race
+  relink stays correct.
+- **The aarch64 gate**: a patch-shaped aarch64 --incremental edit
+  takes the full path, never a patch verdict (skip-guarded on cross
+  tools; validates wherever they exist).
+- **Escape hatches**: BALD_NULL=0 and BALD_PATCH=0 actually force
+  full links, bytes identical.
+- **LTO's null veto**: an identical LTO relink never null-links (the
+  plugin's output isn't reproducible by a stat sweep).
+
+The soak also gained its two missing regimes: **--gc-sections**
+(verdicts turn conservative — 2 patches / 78 fulls — exactly the
+sound direction when jobs are a gc'd subset of sections) and
+**archive members** (member edits re-pack the .a and correctly force
+full links; loose-object edits still patch). Seed 72: 475 cycles
+across six targets, all byte-identical. Suite 237/0. README gains the
+stated mtime trust boundary (identical size + identical nanosecond
+mtime + different bytes is invisible to stat — the blind spot every
+mtime-based tool shares).
+
 ## Update — 2026-07-21 (round 71): interposition, eager binding, and a second (and third) referee
 
 The differential harness's last planned shapes, plus reference
