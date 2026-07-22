@@ -707,6 +707,29 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 71): interposition, eager binding, and a second (and third) referee
+
+The differential harness's last planned shapes, plus reference
+diversity:
+
+- **LD_PRELOAD interposition**: a preload library (built once by the
+  system toolchain, constant across both sides) redefines extern-C
+  functions from the generated program. The runtime must interpose
+  exactly the references each linker made preemptible — exe-internal
+  calls bind direct and keep their original behavior, the shared
+  library's cross-boundary calls interpose — and both linkers'
+  outputs run under the same preload and must agree on the checksum.
+- **-z now**: eager binding on the executable link, flushing out any
+  PLT/GOT shape a lazy resolver would paper over.
+- **--ref PATH**: the reference side can now be any linker binary,
+  staged the same -B way as bald.
+
+**300/300 matched this round: 150 vs GNU ld, 100 vs mold, 50 vs
+gold** — three independent referees, so a blind spot shared with any
+one of them no longer hides. The generator now covers static,
+shared-split, TLS, gc-sections, debug-info, dlopen, version-script,
+interposition, and eager-binding shapes.
+
 ## Update — 2026-07-21 (round 70): SHT_SYMTAB_SHNDX lands — >64k-section objects link
 
 The round-67 contract ("a clean diagnostic, never a silent mislink")

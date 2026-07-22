@@ -20,6 +20,9 @@ import tempfile
 
 BALD = "/home/user/bald/target/release/bald"
 REF = "ld"  # GNU ld from binutils
+# How the reference side is selected; main() replaces this with a -B staging
+# dir when --ref PATH names a specific linker binary (e.g. mold).
+REF_PICKER = ["-fuse-ld=bfd"]
 
 
 def gen_program(rng, d):
@@ -147,6 +150,16 @@ def one_iteration(seed, bald):
         # everything else local — differential over export filtering AND
         # versioned binding.
         vscript = shared and not dlo and rng.random() < 0.35
+        # LD_PRELOAD interposition: a preload library (built ONCE with the
+        # system linker, constant across both sides) redefines extern-C
+        # functions; the runtime must interpose exactly the references each
+        # linker made preemptible — exe-internal calls bind direct, the
+        # .so's cross-boundary calls interpose. Both outputs run under the
+        # same preload and must agree.
+        preload = shared and not dlo and rng.random() < 0.3
+        # Eager binding: -z now on the executable link flushes out
+        # PLT/GOT-shape bugs lazy resolution would paper over.
+        znow = shared and rng.random() < 0.3
         cflags = ["-O1", "-fno-stack-protector"]
         if shared:
             cflags += ["-fPIC"]
@@ -220,6 +233,19 @@ def one_iteration(seed, bald):
                 with open(f"{d}/dmain.c", "w") as f:
                     f.write("\n".join(dmain) + "\n")
 
+        preload_env = None
+        if preload:
+            n_interpose = 2 if rng.random() < 0.5 else 1
+            pre = []
+            for t in range(n_interpose):
+                pre.append(f'extern "C" int tu{t}_fn(int x) {{ return x * 3 + {500 + t}; }}')
+            with open(f"{d}/pre.cpp", "w") as f:
+                f.write("\n".join(pre) + "\n")
+            r = run(["g++", "-shared", "-fPIC", "-o", f"{d}/libpre.so", f"{d}/pre.cpp"], d)
+            if r.returncode:
+                return ("compile-fail-preload", r.stderr[:200])
+            preload_env = f"{d}/libpre.so"
+
         if vscript:
             # Export the C symbols the exe needs under a version node; the
             # C++/template instantiations stay matched by a glob so COMDAT
@@ -232,7 +258,7 @@ def one_iteration(seed, bald):
         for name, ld in (("bald", bald), ("ref", None)):
             out = f"{d}/out.{name}"
             picker = (
-                [f"-B{os.path.dirname(ld)}"] if ld else ["-fuse-ld=bfd"]
+                [f"-B{os.path.dirname(ld)}"] if ld else REF_PICKER
             )
             if shared:
                 so = f"{d}/libd.{name}.so"
@@ -255,16 +281,21 @@ def one_iteration(seed, bald):
                 else:
                     cmd = ["g++", "-o", out] + exe_objs + link_extra
                     cmd += [so, f"-Wl,-rpath,{d}"] + picker
+                if znow:
+                    cmd += ["-Wl,-z,now"]
             else:
                 cmd = ["g++", "-o", out, "-static"] + objs + link_extra + picker
             cmd += [f"-Wl,{f}" for f in ldflags]
             r = run(cmd, d)
             if r.returncode:
                 return (f"link-fail-{name}", r.stderr[:300])
-            rr = subprocess.run([out], capture_output=True)
+            renv = dict(os.environ)
+            if preload_env:
+                renv["LD_PRELOAD"] = preload_env
+            rr = subprocess.run([out], capture_output=True, env=renv)
             outs[name] = rr.returncode
         if outs["bald"] != outs["ref"]:
-            return ("MISMATCH", f"bald={outs['bald']} ref={outs['ref']} seed={seed} fs={fs} dbg={dbg} gc={gc} shared={shared} dlo={dlo} vs={vscript}")
+            return ("MISMATCH", f"bald={outs['bald']} ref={outs['ref']} seed={seed} fs={fs} dbg={dbg} gc={gc} shared={shared} dlo={dlo} vs={vscript} pre={preload} znow={znow}")
         return ("ok", outs["bald"])
 
 
@@ -277,6 +308,11 @@ def main():
         seed0 = int(args[args.index("--seed") + 1])
     if "--bald" in args:
         bald = args[args.index("--bald") + 1]
+    if "--ref" in args:
+        global REF_PICKER
+        rstage = tempfile.mkdtemp(prefix="difftest-ref")
+        os.symlink(args[args.index("--ref") + 1], f"{rstage}/ld")
+        REF_PICKER = [f"-B{rstage}"]
     # g++ -fuse-ld needs an `ld` named binary; stage one next to a symlink.
     stage = tempfile.mkdtemp(prefix="difftest-ld")
     os.symlink(bald, f"{stage}/ld")
