@@ -707,6 +707,65 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-22 (round 75): the quiet regression — PGO decay + a Bloom prescreen
+
+A standings re-check after seven rounds of correctness work found W6
+instructions at **494.2M against the round-64 ledger's 461.6M** —
+a +7.1% regression nobody announced. Where it came from matters more
+than the number:
+
+**Attribution by plain-build bisect** (no PGO, so profile noise can't
+lie; deltas only):
+- round-68 auto-export commit: **+7.6M** (the DSO-name walk itself is
+  only ~2.6M of that; the rest is collecting DSO undef lists at parse
+  and the 16 extra dynsym entries rippling through hash/versym/write —
+  semantic cost of a real bug fix, not waste),
+- round-70 SYMTAB_SHNDX commit: **+8.9M** (the `sym_shndx` accessor
+  indirection smeared across per-symbol parallel loops; no single
+  dominant site),
+- rounds 71–74: **±0** (test-only rounds are free, as they should be).
+
+That sums to +16.4M of code. The other **~16M was PGO decay**:
+`build-pgo.sh` builds with the COMMITTED profile, and nobody retrained
+it after rounds 67-74 reshaped hot paths. At round 64 the profile was
+worth 18.1M (479.7 plain → 461.6); by this round it was worth 1.9M
+(496.1 plain → 494.2). The round-64 ledger rule — retrain after
+reshaping hot functions — was violated by omission seven times.
+Retrained (and the corpus script now lives IN the repo as
+`scripts/pgo-corpus.sh` instead of tmpfs, where the last one
+evaporated): **494.2M → 468.0M (−5.3%)**.
+
+Second find, the measurement trap that keeps giving: the first
+standings batch showed bald "7× faster" on W1 — because best-of-N
+against a fixed output path lets bald null-link via its own cache from
+iteration 2 on. Real cold-link protocol (fresh output path AND cache
+file removed per iteration) is now in the ledger as the standard.
+First failed-retrain attempt also went unnoticed because `| tail`
+masked the exit code — the 11th harness trap, same family as the
+grep-pipe one.
+
+**The Bloom prescreen (−1.3M more).** The auto-export walk hashes
+every DSO-visible name into the global table; on W6 only 62 of ~11k
+unique names hit (0.6%). A 16-256KB Bloom bitmap over the global
+names, probed with an O(1) boundary-bytes tag before the full-name
+hash, screens the guaranteed misses. False negatives are impossible
+(same tag both sides), so the export set — and the output bytes — are
+provably unchanged; W5/W6/W8 byte-identical to refs confirm. Gated to
+walks big enough to amortize the build (skips it for typical
+few-DSO-symbol links). **Final: 466.7M, +1.1% over the ledger best**,
+the remainder being the semantic dynsym growth plus accessor smear
+that PGO mostly absorbs.
+
+Cold wall standings on this box (best of 7, honest protocol): W1
+1.65×, W5 1.37×, musl 1.48× — clear leads. W6/W8 swung between
+0.82× and 1.05× ACROSS BATCHES (wild itself varied 71.7→87.2ms on
+identical runs); this box's noise floor is wider than the margin, so
+no wall claim for W6/W8 this round — the instruction ledger is the
+standing metric until a quieter host shows up.
+
+Suite 244/0; differential sweep 40/40 matched; identity pinned on all
+three refs.
+
 ## Update — 2026-07-22 (round 74): skip census + coverage burn-down
 
 Round 73 left two debts: silently-skipping tests, and the two

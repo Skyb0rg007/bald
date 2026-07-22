@@ -17,6 +17,26 @@ use bald_reloc::{
 };
 use bald_resolve::{Definition, Resolution};
 
+/// O(1) name tag for the auto-export Bloom prescreen: length plus the
+/// boundary bytes, mixed with one multiply. Deliberately NOT a full-name
+/// hash — avoiding that scan for the ~99% of DSO names that cannot match
+/// a regular definition is the whole point.
+#[inline]
+fn quick_tag(name: &[u8]) -> u64 {
+    let n = name.len();
+    let (a, b) = if n >= 8 {
+        (
+            u64::from_le_bytes(name[..8].try_into().unwrap()),
+            u64::from_le_bytes(name[n - 8..].try_into().unwrap()),
+        )
+    } else {
+        let mut buf = [0u8; 8];
+        buf[..n].copy_from_slice(name);
+        (u64::from_le_bytes(buf), 0)
+    };
+    (a ^ b.rotate_left(32) ^ n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
 /// Split a possibly-versioned symbol name produced by `.symver`. GNU as
 /// encodes the version directly in the name: `foo@VER` is a non-default
 /// binding (matched only by an explicit version request), `foo@@VER` is the
@@ -196,12 +216,53 @@ pub fn scan_pre(
                 exports.push(gidx);
             }
         };
-        for dso in dsos {
-            for name in dso.defs.keys() {
-                consider(name);
+        // Virtually every DSO name misses the regular-definition table
+        // (62 of ~11k on the mold link), and each miss still pays a
+        // full-name hash inside lookup_idx. When the walk is big enough
+        // to matter, a Bloom bitmap over the global names — probed with
+        // the O(1) quick_tag — screens out guaranteed misses first.
+        // False positives just fall through to the exact lookup; false
+        // negatives are impossible (identical tag on both sides), so
+        // the export set is byte-for-byte what the plain walk produces.
+        let candidates: usize = dsos.iter().map(|d| d.defs.len() + d.undefs.len()).sum();
+        if candidates > 512 && candidates * 4 >= resolution.globals.len() {
+            let bits = (resolution.globals.len() * 16)
+                .next_power_of_two()
+                .clamp(1 << 17, 1 << 21);
+            let mask = bits - 1;
+            let mut bloom = vec![0u64; bits / 64];
+            for g in &resolution.globals {
+                let t = quick_tag(g.name);
+                let (b1, b2) = (t as usize & mask, (t >> 21) as usize & mask);
+                bloom[b1 / 64] |= 1 << (b1 % 64);
+                bloom[b2 / 64] |= 1 << (b2 % 64);
             }
-            for name in &dso.undefs {
-                consider(name);
+            let hit = |name: &[u8]| {
+                let t = quick_tag(name);
+                let (b1, b2) = (t as usize & mask, (t >> 21) as usize & mask);
+                bloom[b1 / 64] & (1 << (b1 % 64)) != 0
+                    && bloom[b2 / 64] & (1 << (b2 % 64)) != 0
+            };
+            for dso in dsos {
+                for name in dso.defs.keys() {
+                    if hit(name) {
+                        consider(name);
+                    }
+                }
+                for name in &dso.undefs {
+                    if hit(name) {
+                        consider(name);
+                    }
+                }
+            }
+        } else {
+            for dso in dsos {
+                for name in dso.defs.keys() {
+                    consider(name);
+                }
+                for name in &dso.undefs {
+                    consider(name);
+                }
             }
         }
     }

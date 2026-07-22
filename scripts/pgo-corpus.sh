@@ -1,0 +1,59 @@
+#!/bin/sh
+# PGO training corpus: the six benchmark workloads (cold, warm, cache-off)
+# plus the incremental ladder. $1 = instrumented bald (absolute path).
+set -e
+B=$1
+S=/tmp/claude-0/-home-user-bald/e06b07eb-9151-56c8-a535-5e4d7b1269be/scratchpad
+BENCH=/home/user/reference/bench
+T=$S/pgotrain
+rm -rf $T && mkdir -p $T
+
+# W1: many small objects
+cd $BENCH/w1
+$B -o $T/w1 s*.o main.o                 # cold (no cache yet)
+$B -o $T/w1 s*.o main.o                 # warm (null-link path)
+BALD_CACHE=0 $B -o $T/w1c s*.o main.o   # cache-off full link
+
+# W5: C++ -g archive-ish load
+cd $BENCH
+$B @$S/w5.rsp -o $T/w5
+$B @$S/w5.rsp -o $T/w5
+BALD_CACHE=0 $B @$S/w5.rsp -o $T/w5c
+
+# W6: mold self-link (dynamic, DSOs)
+cd /home/user/reference/mold/build
+$B @$BENCH/mold-link.rsp -o $T/w6
+$B @$BENCH/mold-link.rsp -o $T/w6
+BALD_CACHE=0 $B @$BENCH/mold-link.rsp -o $T/w6c
+
+# W8: mold with -ffunction-sections + --gc-sections
+$B @$BENCH/mold-fs-link.rsp -o $T/w8
+$B @$BENCH/mold-fs-link.rsp -o $T/w8
+BALD_CACHE=0 $B @$BENCH/mold-fs-link.rsp -o $T/w8c
+
+# musl static
+$B -o $T/musl /usr/lib/x86_64-linux-musl/crt1.o $BENCH/musl/main.o /usr/lib/x86_64-linux-musl/libc.a
+BALD_CACHE=0 $B -o $T/muslc /usr/lib/x86_64-linux-musl/crt1.o $BENCH/musl/main.o /usr/lib/x86_64-linux-musl/libc.a
+
+# Incremental ladder: prime / null / verified-null / patch-grow / patch-shrink
+cd $T
+cat > f.c <<'C'
+int value(int x) { return x + 5; }
+C
+cat > main.c <<'C'
+extern int value(int);
+void exit(int code) { __asm__ volatile("syscall" :: "a"(60), "D"(code)); __builtin_unreachable(); }
+void _start(void) { exit(value(37)); }
+C
+CFLAGS="-ffreestanding -fno-pic -fno-asynchronous-unwind-tables -O1 -ffunction-sections"
+cc -c $CFLAGS f.c -o f.o; cc -c $CFLAGS main.c -o main.o
+$B --incremental -o inc f.o main.o        # prime
+$B --incremental -o inc f.o main.o        # null
+touch f.o
+$B --incremental -o inc f.o main.o        # content-verified null
+printf 'int value(int x) { volatile int a = x; a += 9; return a + x - 4; }\n' > f.c
+cc -c $CFLAGS f.c -o f.o
+$B --incremental -o inc f.o main.o        # patch-grow
+printf 'int value(int x) { return x + 5; }\n' > f.c
+cc -c $CFLAGS f.c -o f.o
+$B --incremental -o inc f.o main.o        # patch-shrink
