@@ -7,3 +7,6 @@
 set -e
 cd "$(dirname "$0")/.."
 RUSTFLAGS="-Cprofile-use=$PWD/pgo/bald.profdata" cargo build --release "$@"
+# Stamp the PGO build so measurement tooling can detect when a plain
+# rebuild (e.g. cargo test --release) has clobbered the binary since.
+touch target/release/bald.pgo-stamp

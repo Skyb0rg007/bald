@@ -48,6 +48,13 @@ if [ "$FULL" = 1 ]; then
     echo
     echo "== self-host =="
     ./scripts/selfhost.sh || exit 1
+    echo
+    echo "== instruction-count gate =="
+    # NOTE: the suite above just rebuilt target/release/bald WITHOUT the
+    # PGO profile; the gate's stamp check will demand a build-pgo.sh run
+    # rather than measure the clobbered binary.
+    ./scripts/build-pgo.sh >/dev/null 2>&1
+    ./scripts/perf-gate.sh || exit 1
 fi
 
 echo

@@ -707,6 +707,35 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-22 (round 76): the regression gate — drift now announces itself
+
+Round 75 found 7.1% of instruction regression that had accumulated
+silently across seven rounds. This round makes that structurally
+impossible to repeat: `scripts/perf-gate.sh` callgrinds all five
+workloads under the ledger protocol (cold: cache-off, `--no-fork`)
+PLUS the W6 null-link fast path (warm cache, unchanged inputs — the
+relink users feel), and compares against baselines checked into
+`perf/baselines.txt`. Fails at +1.5%; flags −1.5% so improvements
+ratchet the baseline down in the same commit (`--update`).
+
+Checked-in baselines (Ir): W1 37.5M, W5 55.6M, **W6 466.7M**,
+W8 546.8M, musl 5.09M, **W6 null-link 1.69M**. Verified properties:
+- run-to-run determinism ±0.1% — the 1.5% tolerance has ~15× headroom;
+- the gate CAN fail: a planted 2%-lower w6 baseline fails with
+  "+1.9% REGRESSION", exit 1 — a gate that can't fail is round 74's
+  skip-as-pass wearing a new hat;
+- missing corpus or valgrind → loud SKIP with an explicit "nothing
+  was checked" line, exit 0;
+- **PGO stamp check**: `cargo test --release` silently replaces the
+  PGO binary with a plain build (this exact clobber produced phantom
+  regressions at the start of BOTH round 75 and this round —
+  target/release/bald measured 491.9M until rebuilt). build-pgo.sh
+  now stamps its output; the gate refuses a binary newer than its
+  stamp instead of measuring the wrong build.
+
+Wired into `test-all.sh --full` after the suite (with a build-pgo.sh
+first, precisely because the suite just clobbered the binary).
+
 ## Update — 2026-07-22 (round 75): the quiet regression — PGO decay + a Bloom prescreen
 
 A standings re-check after seven rounds of correctness work found W6
