@@ -707,6 +707,25 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-21 (round 70): SHT_SYMTAB_SHNDX lands — >64k-section objects link
+
+The round-67 contract ("a clean diagnostic, never a silent mislink")
+upgrades to full support. Parse loads the extended-index table as a
+validated parallel u32 array; two accessors — sym_shndx(i), and
+sym_real_shndx(i) as the XINDEX-aware form of the ubiquitous
+"defined in a real section" test — replaced 27 raw st_shndx index
+uses across layout, gc, both symtab writers, the apply-phase merge
+path, eh-frame, relocatable output, and resolve's comdat masking.
+The incremental patch machinery already auto-rejects such objects at
+the fingerprint (raw e_shnum reads 0), so no new interaction there.
+
+Landed in three pushed increments (parse table, then consumers) as
+container-restart insurance. The 65,400-section test object — entry
+path calling a function in one of the LAST sections, unreachable
+without the extension — links and runs exit-identical to GNU ld.
+Suite 232/0, W5/W6/W8 byte-identical (the refs double as proof the
+conversion is a no-op below 64k sections), differential 60/60.
+
 ## Update — 2026-07-21 (round 69): the differential harness grows — dlopen and version scripts
 
 Following round 68's find, the generator gained two more shapes: a
