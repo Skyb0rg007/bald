@@ -707,6 +707,32 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-22 (round 77): accessor diet falsified — PGO already paid that bill
+
+First experiment run THROUGH the new gate, and the gate earned its
+keep by killing it cheaply. Round 75's bisect showed the round-70
+`sym_shndx` accessor indirection costing +8.9M instructions in plain
+builds, smeared across per-symbol loops. The obvious fix: `&Sym`-based
+variants (`shndx_of`/`real_shndx_of`) that skip the re-index of
+`symbols[i]` — the record is already in the caller's hand — recovering
+the index by pointer arithmetic only on the rare SHN_XINDEX path.
+Nine hot sites converted (resolve, layout ×2, symtab write ×2,
+output-dyn ×2, apply, eh-frame), suite 244/0, refs byte-identical.
+
+Gate verdict: **a wash.** W6 +0.0%, W8 +0.0%, W1/W5 −0.2%,
+musl/null +0.2% — all inside rebuild noise. The retrained profile
+already absorbs the accessor overhead in the build we actually ship;
+the +8.9M only exists in plain builds nobody runs. Reverted rather
+than kept: the variants carry an unenforced aliasing contract ("sym
+must borrow from THIS object's slice", index recovered by pointer
+math) — a real maintenance cost buying an unmeasurable win. Same
+policy as the round-66 prefaulter: no measured benefit, no merge.
+
+What the round actually bought: the experiment took under an hour
+end-to-end because the gate answers "did it help" per-workload with
+±0.1% resolution. That loop — hypothesis, nine edits, gate, verdict,
+revert — is the machinery the ledger has needed since round 60.
+
 ## Update — 2026-07-22 (round 76): the regression gate — drift now announces itself
 
 Round 75 found 7.1% of instruction regression that had accumulated
