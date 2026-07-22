@@ -1665,7 +1665,13 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
     // as a misleading "undefined symbol" instead of the real diagnostic.
     let mut shnum = rd_u16(0x3c)? as usize;
     if shnum == 0 && shoff != 0 {
-        shnum = rd_u64(shoff + 0x20)? as usize;
+        // checked: a garbage e_shoff near usize::MAX must fail like any
+        // truncated read, not wrap around (debug builds panic on the
+        // overflow; release would alias a bogus low offset).
+        let ext = shoff
+            .checked_add(0x20)
+            .ok_or_else(|| anyhow::anyhow!("{name}: e_shoff overflows"))?;
+        shnum = rd_u64(ext)? as usize;
     }
     let shstrndx = rd_u16(0x3e)? as usize;
 

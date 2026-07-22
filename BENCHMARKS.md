@@ -707,6 +707,47 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-22 (round 79): coverage-guided fuzzing — two real panics found and fixed
+
+The dumb mutation fuzzers (rounds 51+) never crashed bald. Coverage
+guidance did, in minutes. New cargo-fuzz harnesses over the five parser
+surfaces (ObjectFile::parse, scan_member, parse_archive,
+SharedObject::parse, and the cache decoders via a hidden entry), ASAN
+on, seeded from real objects; ~80M total executions at 35-54k/s.
+
+**Finding 1 — the one that matters: a corrupted `.bald-cache` could
+PANIC the linker** (`decode_patch_blob`, cache.rs:416: slice OOB on a
+truncated blob). The cache file has no content checksum — header
+sanity only — so a torn write with plausible length fields reaches
+the decoder in production, and a panic there takes down the link
+instead of falling back cold. That violates the core invariant
+(every fast path degrades to a full link on any doubt). Round 72's
+random corruption tests never found it; the per-section length
+fields need specific garbage that coverage guidance synthesized
+quickly. Fixed: every region read in the decoder is now
+bounds-guarded up front; a bad length reads as "no cache".
+
+**Finding 2 — minor: `scan_member`'s >64k-section extension read
+`e_shoff + 0x20` unchecked**; a garbage e_shoff near usize::MAX
+panics debug builds on the add overflow and would alias a bogus low
+offset in release. Now a checked_add with a truncation-style error.
+
+parse_object, parse_archive, and shared_object survived their
+campaigns crash-free (their artifacts are all harness-leak OOMs — the
+arena APIs leak by design under fork-mode fuzzing). All four crash
+inputs are seeded into the committed corpora as regressions; both
+fixed targets re-fuzzed clean.
+
+Cost of the fix: zero measurable — gate all-green, w6null (the path
+that runs the patched decoder every warm relink) +0.1%, within
+noise. Suite 244/0; W5/W6/W8 byte-identical.
+
+One more false-negative lesson for the collection: the first crash
+replay after the fix reported "0 panics" — because the build had
+FAILED and the grep found no panic lines in compiler errors. Replays
+now assert on the runner's success line, not on the absence of
+crash lines.
+
 ## Update — 2026-07-22 (round 78): W8 surveyed (diffuse) + execute-what-you-link
 
 **The W8 profile pass came up empty, and that emptiness is the
