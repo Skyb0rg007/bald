@@ -1,0 +1,45 @@
+# Coverage-guided fuzzing of the input parsers (cargo fuzz, nightly).
+# Not a workspace member: builds only under `cargo fuzz`.
+[package]
+name = "bald-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bald-input = { path = "../crates/bald-input" }
+bald-dynamic = { path = "../crates/bald-dynamic" }
+
+[[bin]]
+name = "parse_object"
+path = "fuzz_targets/parse_object.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "scan_member"
+path = "fuzz_targets/scan_member.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "parse_archive"
+path = "fuzz_targets/parse_archive.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "shared_object"
+path = "fuzz_targets/shared_object.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "cache_decoders"
+path = "fuzz_targets/cache_decoders.rs"
+test = false
+doc = false
