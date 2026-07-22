@@ -707,6 +707,45 @@ layout 26 ms ×2.1 (merge dedup at scale, dynamic shape), resolve
 ~40× bigger here), extract's remaining 10 ms. Each is now a measured,
 named target rather than a suspicion.
 
+## Update — 2026-07-22 (round 78): W8 surveyed (diffuse) + execute-what-you-link
+
+**The W8 profile pass came up empty, and that emptiness is the
+finding.** 546.9M instructions annotated line-by-line: the top 20
+functions hold 57% and every one is a known-lean kernel — parse 8.2%
+(the biggest single item; W8's parse is ~2× W6's purely from
+-ffunction-sections multiplying section count and section-name bytes
+~10×), the AVX2 name scans, the gc mark (~34M, bit-packed rank/popcount
+dense-index machinery), memcpy at 0.29 Ir/byte. For calibration: W1
+before round 62 had a single memset at 12%. Nothing here clears the
+gate's ±0.2% resolution floor with a defensible cut, so no code
+changed. The +80M over W6 is data volume through lean paths, not
+waste.
+
+**The round's second half closed a real validation gap instead: we
+had never RUN what bald links.** Byte-identity to refs proves
+determinism, not correctness — round 68's auto-export bug produced
+byte-stable wrong outputs for weeks. New `scripts/corpus-check.sh`,
+three execute-what-you-link proofs, all passing:
+
+1. **Transitive linker test**: bald links mold (47MB C++), the
+   resulting linker RUNS, links a C program, that program runs —
+   and the binary it produces is byte-identical to what the
+   reference mold links. A linker linked by bald is
+   indistinguishable from the original.
+2. **sqlite as executable** (250k-line amalgamation — one huge
+   object, the opposite shape of mold's 700 small ones): linked by
+   bald, runs real SQL, `PRAGMA integrity_check` ok.
+3. **sqlite as shared library**: bald-linked .so loaded through the
+   real dynamic loader (ctypes), serves queries.
+
+The sqlite amalgamation is cached under
+`/home/user/reference/corpus/` (survives container rollbacks with the
+rest of /home/user/reference). Wired into `test-all.sh --full` before
+the perf gate; each part loud-skips when its corpus is missing. One
+bug found during scripting — in my SQL, not in bald (`sum(a*b)`
+missing its `FROM`): the corpus caught a test bug before it could
+cry wolf.
+
 ## Update — 2026-07-22 (round 77): accessor diet falsified — PGO already paid that bill
 
 First experiment run THROUGH the new gate, and the gate earned its

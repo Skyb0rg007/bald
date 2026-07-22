@@ -49,6 +49,9 @@ if [ "$FULL" = 1 ]; then
     echo "== self-host =="
     ./scripts/selfhost.sh || exit 1
     echo
+    echo "== execute-what-you-link corpus =="
+    ./scripts/corpus-check.sh || exit 1
+    echo
     echo "== instruction-count gate =="
     # NOTE: the suite above just rebuilt target/release/bald WITHOUT the
     # PGO profile; the gate's stamp check will demand a build-pgo.sh run
