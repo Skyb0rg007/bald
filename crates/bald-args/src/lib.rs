@@ -141,6 +141,9 @@ pub struct Args {
     /// Pack R_*_RELATIVE dynamic relocations into the compact RELR bitmap
     /// (.relr.dyn / DT_RELR). -z pack-relative-relocs / --pack-dyn-relocs=relr.
     pub pack_relative_relocs: bool,
+    /// Compress output `.debug_*` sections with zlib into the ELF
+    /// `SHF_COMPRESSED` format. --compress-debug-sections=zlib.
+    pub compress_debug_zlib: bool,
     /// Build a shared library (ET_DYN, no interpreter, exported dynsym,
     /// undefined symbols permitted).
     pub shared: bool,
@@ -230,6 +233,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut relro = true;
     let mut now = false;
     let mut pack_relative_relocs = false;
+    let mut compress_debug_zlib = false;
     let mut shared = false;
     let mut soname: Option<String> = None;
     let mut export_dynamic = false;
@@ -486,7 +490,16 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // Linker -O level and debug-section compression don't affect output
             // correctness for bald; accept and ignore.
             s if s.len() == 3 && s.starts_with("-O") && s.as_bytes()[2].is_ascii_digit() => {}
-            s if s.starts_with("--compress-debug-sections") || s.starts_with("--sort-section") => {}
+            // --compress-debug-sections[=zlib|none|zstd|zlib-gnu]. bald
+            // implements the zlib SHF_COMPRESSED format; a bare flag means
+            // zlib (GNU ld's default). Unsupported algorithms (zstd, the
+            // deprecated .zdebug_ zlib-gnu) fall back to no compression —
+            // opt-in and correctness-preserving to leave debug sections raw.
+            s if s == "--compress-debug-sections" => compress_debug_zlib = true,
+            s if s.starts_with("--compress-debug-sections=") => {
+                compress_debug_zlib = &s["--compress-debug-sections=".len()..] == "zlib";
+            }
+            s if s.starts_with("--sort-section") => {}
             s if s.starts_with("-rpath=") => rpath.push(s["-rpath=".len()..].to_string()),
             s if s.starts_with("--rpath=") => rpath.push(s["--rpath=".len()..].to_string()),
             s if s.starts_with("-rpath-link=") || s.starts_with("--rpath-link=") => {}
@@ -549,6 +562,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         relro,
         now,
         pack_relative_relocs,
+        compress_debug_zlib,
         shared,
         soname,
         rpath,

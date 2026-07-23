@@ -524,6 +524,19 @@ pub struct Shdr {
     pub sh_entsize: u64,
 }
 
+/// Elf64_Chdr: the compression header prepended to a `SHF_COMPRESSED`
+/// section's content. `ch_size`/`ch_addralign` are the section's ORIGINAL
+/// (uncompressed) size and alignment, so a loader/reader can allocate and
+/// place the inflated bytes; the compressed stream follows immediately.
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C)]
+pub struct Chdr {
+    pub ch_type: u32,
+    pub ch_reserved: u32,
+    pub ch_size: u64,
+    pub ch_addralign: u64,
+}
+
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub struct Sym {

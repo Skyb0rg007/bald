@@ -281,6 +281,7 @@ fn link(args: &args::Args) -> Result<()> {
         now: args.now,
         pack_relative_relocs: args.pack_relative_relocs,
         relr_hint: std::sync::atomic::AtomicU64::new(0),
+        compress_debug_zlib: args.compress_debug_zlib && !args.relocatable,
         shared: args.shared,
         soname: args.soname.as_deref(),
         export_dynamic: args.export_dynamic,
