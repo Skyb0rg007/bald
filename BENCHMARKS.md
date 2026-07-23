@@ -754,6 +754,52 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 82): reading wild's source — the gap, fully attributed
+
+We have wild's source; this round read it with a measurement in hand
+instead of an impression. System-wide page-frame accounting
+(/proc/vmstat deltas around each link, quiet box) on W6:
+
+    bald            42.5k pages allocated per link
+    bald BALD_CACHE=0    29.9k
+    wild            20.7k
+
+Same output file, twice the memory churn — THAT is why bald degrades
+more than wild when a host's fault path gets slow (yesterday's
+evening batches), and why single-core margins narrow under load. The
+gap decomposes exactly:
+
+- **12.6k pages: the .bald-cache write** (15.5MB file + serialization
+  in the forked teardown child). A feature wild doesn't have — it
+  buys the 1.7M-instruction warm relink (~280x less work than wild's
+  every-time cold link). Off the caller's critical path by design,
+  but real system work per cold link; on a 1-core CI box it competes
+  with whatever runs next. Documented trade, kept.
+- **~9.3k pages: structural** (W8: ~10.7k, gc tables added). The
+  biggest single piece is resolve's double store: shard-local
+  `Vec<Global>` tables plus the dense concatenation both live during
+  the merge — the whole global set materialized twice (~16MB
+  transient peak). Closing it needs either two-pass resolution
+  (double CPU on the hottest phase) or shard-indexed final storage
+  (+~2 Ir on every `globals[gidx]` access, millions per link — the
+  instruction gate would rightly fail it). Declined with numbers
+  rather than deferred vaguely.
+
+What wild's source actually showed, point by point: output written
+through a plain MmapMut like ours but with NO populate machinery
+(ours measured +11% in round 81 — we keep an advantage there);
+inputs mmap'd like our >4KB path; and their `prepopulate_maps`
+defaults to FALSE — the wild authors independently reached round
+81's conclusion about populate syscalls.
+
+Standing on today's quiet post-restart box, cold W6: bald 78-88ms,
+wild 87-91ms — bald ahead again, confirming yesterday's losses were
+host-state, not code. The remaining honest statement: bald buys its
+warm-relink dominance and instruction-lean hot paths with ~2x wild's
+per-link kernel memory work, and that bill only comes due on
+degraded hosts. No code changed this round; the map of why is the
+deliverable.
+
 ## Update — 2026-07-23 (round 81): the fault tax, attacked on its home turf
 
 The premise: a lot of real linking happens on exactly this kind of
