@@ -220,12 +220,13 @@ pub fn write(
     // with real work. The tail region is populated first: the symtab/strtab
     // assembly is serial, so it hurts the most per fault.
     let pop_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let pop_handle = {
+    let pop_enabled = !std::env::var_os("BALD_POPULATE").is_some_and(|v| v == "0");
+    let pop_handle = if !pop_enabled { None } else {
         let base = map.as_mut_ptr() as usize;
         let len = map.len();
         let content_len = symtab_off as usize;
         let stop = pop_stop.clone();
-        std::thread::spawn(move || {
+        Some(std::thread::spawn(move || {
             const POP_CHUNK: usize = 2 << 20;
             let run = |from: usize, to: usize| {
                 let mut off = from;
@@ -247,7 +248,7 @@ pub fn write(
             if run(page_floor, len) {
                 run(0, page_floor);
             }
-        })
+        }))
     };
     // Reused inode: the mapping shows the PREVIOUS output's bytes, not
     // fresh zero pages. Every byte a copy job covers is overwritten below;
@@ -795,7 +796,9 @@ pub fn write(
     // mapped while it runs — stop it and wait (it re-checks the flag every
     // chunk, so this waits at most one madvise call).
     pop_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    let _ = pop_handle.join();
+    if let Some(h) = pop_handle {
+        let _ = h.join();
+    }
     content_res?;
     dyn_eh_res?;
     if let Some(e) = copy_err.into_inner().unwrap() {

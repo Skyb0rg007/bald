@@ -754,6 +754,75 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 81): the fault tax, attacked on its home turf
+
+The premise: a lot of real linking happens on exactly this kind of
+box — THP-less, fault-expensive, noisy shared host — so "fastest"
+must include fastest HERE. Three experiments, measured with
+interleaved A/B batches (alternating configs within each round so
+host drift cancels), each landing differently:
+
+- **Arena carve-time MADV_POPULATE_WRITE: catastrophically
+  falsified.** One madvise per fresh 2MiB chunk should batch 512
+  faults into one syscall. On this host it took the expand phase
+  from 16ms to **5,849ms** — the process sat blocked at ×0.05 CPUs,
+  and the fault counts didn't even drop. The populate syscall on
+  anonymous memory IS the slow path on this host class; natural
+  faults are comparatively fine. This also finally explains round
+  66's prefaulter failure mechanistically.
+- **fallocate on the output file: falsified**, −10% (95.0 → 104.3ms
+  interleaved): this container's filesystem batches delayed
+  allocation better than upfront extent allocation.
+- **The existing output populate thread: confirmed +11%**
+  (106.2 vs 119.5ms with it disabled) — file-backed populate
+  overlapped with real work still wins even here. It now has the
+  documented escape hatch it lacked (`BALD_POPULATE=0`), which is
+  also how the A/B was run.
+
+Net code change: one env gate. Net knowledge change: the anon-populate
+door is closed with a mechanism, not a shrug; the one fault-tax
+mitigation that works on this host class is confirmed and guarded.
+Suite 245/0; W5/W6/W8 byte-identical; gate OK across all six
+baselines.
+
+## Update — 2026-07-23 (round 80): more programs — and the corpus paid out immediately
+
+The FIRST new program found a shipping bug. zlib's `make test`
+failed at runtime: `libz.so.1: undefined symbol: malloc, version
+ZLIB_1.2.0`.
+
+**The bug: versym index-space collision.** ELF has ONE index space
+shared by `.gnu.version_d` and `.gnu.version_r`. bald numbered
+version-script definition nodes from 2 AND needed-version records
+from 2. A shared library carrying BOTH — its own version script and
+versioned libc imports, zlib's exact shape — emitted colliding
+indices (readelf prints the tell: "(*both*)"), and the loader
+resolved `free@GLIBC_2.2.5` as `free@ZLIB_1.2.0` and refused to
+bind. Why nothing caught it: the 245-test suite and difftest's
+version-script shape link freestanding libraries that import no
+versioned libc symbols; verdefs and verneeds had never coexisted in
+one output. Fix: needed-version indices start after the verdef
+range. Second find in the same file: a shared library's UND imports
+carried the canonical-PLT st_value (an executable-only convention);
+now 0, matching GNU ld.
+
+Both pinned by a regression test (structural: no UND bound to an own
+version node, UND st_value 0; functional: dlopen through the real
+loader). zlib's full test suite passes.
+
+**The corpus now has seven execute-what-you-link proofs** (three
+fast from round 78 + four behind `corpus-check.sh --slow`):
+- zlib: configure + full make test (static + shared, the bug's home)
+- lua: interpreter runs coroutines/metatables (make, MYLDFLAGS)
+- GNU grep: full upstream suite — **190 pass / 0 fail**
+- CPython 3.12: `./configure && make` with bald linking the
+  interpreter AND its C-extension modules — **67 shared-object
+  modules, 0 failed imports**, json/hashlib/zlib round-trips pass
+- (sqlite exe, sqlite .so, transitive bald-linked-mold from round 78)
+
+Tarballs cached under /home/user/reference/corpus (survives
+container rollbacks). Loud-skip per part, as always.
+
 ## Update — 2026-07-22: cache checksum considered and rejected
 
 Post-round-79 the obvious next hardening was a content checksum on
