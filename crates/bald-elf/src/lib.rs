@@ -273,6 +273,11 @@ pub const DT_HASH: i64 = 4;
 pub const DT_STRTAB: i64 = 5;
 pub const DT_SYMTAB: i64 = 6;
 pub const DT_RELA: i64 = 7;
+// RELR compact relative relocations (DT_RELR / .relr.dyn).
+pub const DT_RELR: i64 = 0x24;
+pub const DT_RELRSZ: i64 = 0x23;
+pub const DT_RELRENT: i64 = 0x25;
+pub const SHT_RELR: u32 = 19;
 pub const DT_RELASZ: i64 = 8;
 pub const DT_RELAENT: i64 = 9;
 pub const DT_STRSZ: i64 = 10;
@@ -638,5 +643,174 @@ pub fn rtype_name(rtype: u32) -> String {
         R_X86_64_GOTPC32_TLSDESC => "R_X86_64_GOTPC32_TLSDESC".into(),
         R_X86_64_TLSDESC_CALL => "R_X86_64_TLSDESC_CALL".into(),
         n => format!("R_X86_64_<{n}>"),
+    }
+}
+
+/// Encode a set of relative-relocation target ADDRESSES into the RELR
+/// (DT_RELR) bitmap stream, as a Vec of 64-bit little-endian words.
+///
+/// RELR replaces `n` full RELATIVE entries (24 bytes each) with a compact
+/// stream: an "address" word (LSB=0) sets a cursor and applies a reloc
+/// there; a following "bitmap" word (LSB=1) applies relocs at the next 63
+/// 8-byte slots per set bit. The loader adds the load bias to whatever the
+/// slot already holds, so the linker must have written the link-time value
+/// in place (bald's apply does — R_*_64 writes S+A even in PIE).
+///
+/// `addrs` must be the relocation site addresses; they are sorted here.
+/// Every address MUST be 8-byte aligned (RELR relocates pointer slots);
+/// a misaligned address is a caller bug and is asserted in debug builds.
+/// The encoded WORD COUNT is invariant under a uniform shift of every
+/// address (it depends only on the gaps between consecutive sites), which
+/// is what lets the linker size `.relr.dyn` before final addresses exist.
+pub fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
+    addrs.sort_unstable();
+    let mut out: Vec<u64> = Vec::new();
+    let mut i = 0usize;
+    while i < addrs.len() {
+        let base = addrs[i];
+        debug_assert!(base % 8 == 0, "RELR address {base:#x} not 8-aligned");
+        // Emit the address word; it consumes addrs[i] and sets the cursor
+        // to the slot AFTER it.
+        out.push(base);
+        i += 1;
+        let mut cursor = base + 8;
+        // Greedily pack following addresses into bitmap words. Each bitmap
+        // covers [cursor, cursor + 63*8). Bit b (0-based over the 63 data
+        // bits) → cursor + b*8.
+        loop {
+            let mut bitmap: u64 = 0;
+            let window_end = cursor + 63 * 8;
+            while i < addrs.len() && addrs[i] < window_end {
+                let a = addrs[i];
+                debug_assert!(a % 8 == 0, "RELR address {a:#x} not 8-aligned");
+                let bit = (a - cursor) / 8;
+                bitmap |= 1u64 << bit;
+                i += 1;
+            }
+            if bitmap != 0 {
+                // Tag the bitmap word (LSB=1); the 63 data bits shift up.
+                out.push((bitmap << 1) | 1);
+                cursor = window_end;
+            } else {
+                // No address in this window: stop bitmapping, the next
+                // address (if any) starts a fresh address word.
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Reference decoder used only to prove `encode_relr` correct in tests:
+/// replays the RELR stream the way a loader would, returning the set of
+/// relocated addresses (without applying the bias).
+#[cfg(test)]
+fn decode_relr(words: &[u64]) -> Vec<u64> {
+    let mut out = Vec::new();
+    let mut cursor = 0u64;
+    for &w in words {
+        if w & 1 == 0 {
+            // address word
+            cursor = w;
+            out.push(cursor);
+            cursor += 8;
+        } else {
+            let mut bits = w >> 1;
+            let mut b = 0u64;
+            while bits != 0 {
+                if bits & 1 != 0 {
+                    out.push(cursor + b * 8);
+                }
+                bits >>= 1;
+                b += 1;
+            }
+            cursor += 63 * 8;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod relr_tests {
+    use super::*;
+
+    fn roundtrip(mut addrs: Vec<u64>) {
+        let mut sorted = addrs.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let words = encode_relr(&mut addrs);
+        let mut decoded = decode_relr(&words);
+        decoded.sort_unstable();
+        decoded.dedup();
+        assert_eq!(decoded, sorted, "RELR roundtrip mismatch for {sorted:?} -> {words:x?}");
+    }
+
+    #[test]
+    fn empty() {
+        assert!(encode_relr(&mut []).is_empty());
+    }
+
+    #[test]
+    fn single() {
+        roundtrip(vec![0x4000]);
+    }
+
+    #[test]
+    fn dense_run() {
+        // 100 consecutive pointer slots — should pack into ~2 words.
+        let v: Vec<u64> = (0..100).map(|i| 0x4000 + i * 8).collect();
+        roundtrip(v.clone());
+        let mut a = v.clone();
+        let words = encode_relr(&mut a);
+        assert!(words.len() < 10, "dense run did not compress: {} words", words.len());
+    }
+
+    #[test]
+    fn sparse() {
+        roundtrip(vec![0x4000, 0x8000, 0x10000, 0x100000]);
+    }
+
+    #[test]
+    fn gap_at_window_boundary() {
+        // Addresses straddling the 63*8 window edge exercise the multi-
+        // bitmap-word path off one address word.
+        let mut v = vec![0x4000];
+        for k in 1..130u64 {
+            v.push(0x4000 + k * 8);
+        }
+        v.push(0x4000 + 63 * 8); // duplicate-ish boundary slot
+        roundtrip(v);
+    }
+
+    #[test]
+    fn shift_invariant_size() {
+        // The core property the linker relies on: encoded word count is the
+        // same after a uniform shift of every address.
+        let base: Vec<u64> = vec![0x4000, 0x4008, 0x4010, 0x9000, 0x9040, 0x20000];
+        let mut a = base.clone();
+        let n0 = encode_relr(&mut a).len();
+        for shift in [0x1000u64, 0x100000, 0x8, 0x800000] {
+            let mut b: Vec<u64> = base.iter().map(|x| x + shift).collect();
+            assert_eq!(encode_relr(&mut b).len(), n0, "size changed under shift {shift:#x}");
+        }
+    }
+
+    #[test]
+    fn unsorted_input() {
+        roundtrip(vec![0x20000, 0x4000, 0x4010, 0x8000, 0x4008]);
+    }
+
+    #[test]
+    fn always_smaller_than_rela_for_runs() {
+        // A realistic clustered set: RELR bytes must beat 24*n RELA bytes.
+        let mut v: Vec<u64> = Vec::new();
+        for cluster in 0..50u64 {
+            for k in 0..40u64 {
+                v.push(0x10000 + cluster * 0x1000 + k * 8);
+            }
+        }
+        let n = v.len();
+        let words = encode_relr(&mut v);
+        assert!(words.len() * 8 < n * 24 / 4, "RELR not compact: {} words for {n} relocs", words.len());
     }
 }
