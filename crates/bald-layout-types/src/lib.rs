@@ -647,8 +647,8 @@ pub struct Options<'a> {
     /// `bald_layout::compute`. Atomic so `Options` stays `Sync` (it is shared
     /// across threads during concurrent pre-layout).
     pub relr_hint: std::sync::atomic::AtomicU64,
-    /// Compress output `.debug_*` sections with zlib (SHF_COMPRESSED).
-    pub compress_debug_zlib: bool,
+    /// Compress output `.debug_*` sections (SHF_COMPRESSED zlib/zstd).
+    pub compress_debug: bald_args::DebugCompress,
     pub shared: bool,
     pub soname: Option<&'a str>,
     /// Export all defined globals from an executable's dynsym (-E).

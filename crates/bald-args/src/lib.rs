@@ -46,6 +46,19 @@ pub enum BuildId {
     Hex(Vec<u8>),
 }
 
+/// Output debug-section compression, from `--compress-debug-sections`.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum DebugCompress {
+    /// Leave `.debug_*` sections uncompressed (the default, and the fallback
+    /// for `=none` and unsupported algorithms).
+    #[default]
+    None,
+    /// `SHF_COMPRESSED` with `ELFCOMPRESS_ZLIB` (`=zlib`, or the bare flag).
+    Zlib,
+    /// `SHF_COMPRESSED` with `ELFCOMPRESS_ZSTD` (`=zstd`).
+    Zstd,
+}
+
 impl BuildId {
     /// Descriptor length in bytes.
     pub fn len(&self) -> usize {
@@ -141,9 +154,9 @@ pub struct Args {
     /// Pack R_*_RELATIVE dynamic relocations into the compact RELR bitmap
     /// (.relr.dyn / DT_RELR). -z pack-relative-relocs / --pack-dyn-relocs=relr.
     pub pack_relative_relocs: bool,
-    /// Compress output `.debug_*` sections with zlib into the ELF
-    /// `SHF_COMPRESSED` format. --compress-debug-sections=zlib.
-    pub compress_debug_zlib: bool,
+    /// Compress output `.debug_*` sections into the ELF `SHF_COMPRESSED`
+    /// format. --compress-debug-sections=zlib|zstd.
+    pub compress_debug: DebugCompress,
     /// Build a shared library (ET_DYN, no interpreter, exported dynsym,
     /// undefined symbols permitted).
     pub shared: bool,
@@ -233,7 +246,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut relro = true;
     let mut now = false;
     let mut pack_relative_relocs = false;
-    let mut compress_debug_zlib = false;
+    let mut compress_debug = DebugCompress::None;
     let mut shared = false;
     let mut soname: Option<String> = None;
     let mut export_dynamic = false;
@@ -490,14 +503,18 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // Linker -O level and debug-section compression don't affect output
             // correctness for bald; accept and ignore.
             s if s.len() == 3 && s.starts_with("-O") && s.as_bytes()[2].is_ascii_digit() => {}
-            // --compress-debug-sections[=zlib|none|zstd|zlib-gnu]. bald
-            // implements the zlib SHF_COMPRESSED format; a bare flag means
-            // zlib (GNU ld's default). Unsupported algorithms (zstd, the
-            // deprecated .zdebug_ zlib-gnu) fall back to no compression —
+            // --compress-debug-sections[=zlib|zstd|none|zlib-gnu]. bald
+            // implements the zlib and zstd SHF_COMPRESSED formats; a bare flag
+            // means zlib (GNU ld's default). The deprecated .zdebug_ zlib-gnu
+            // (and anything unrecognized) falls back to no compression —
             // opt-in and correctness-preserving to leave debug sections raw.
-            s if s == "--compress-debug-sections" => compress_debug_zlib = true,
+            s if s == "--compress-debug-sections" => compress_debug = DebugCompress::Zlib,
             s if s.starts_with("--compress-debug-sections=") => {
-                compress_debug_zlib = &s["--compress-debug-sections=".len()..] == "zlib";
+                compress_debug = match &s["--compress-debug-sections=".len()..] {
+                    "zlib" => DebugCompress::Zlib,
+                    "zstd" => DebugCompress::Zstd,
+                    _ => DebugCompress::None,
+                };
             }
             s if s.starts_with("--sort-section") => {}
             s if s.starts_with("-rpath=") => rpath.push(s["-rpath=".len()..].to_string()),
@@ -562,7 +579,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         relro,
         now,
         pack_relative_relocs,
-        compress_debug_zlib,
+        compress_debug,
         shared,
         soname,
         rpath,

@@ -9,6 +9,7 @@ bytemuck.workspace = true
 libc.workspace = true
 memmap2.workspace = true
 miniz_oxide.workspace = true
+ruzstd.workspace = true
 rayon.workspace = true
 bald-args = { path = "../bald-args" }
 bald-elf = { path = "../bald-elf" }

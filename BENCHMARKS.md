@@ -5,6 +5,34 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-23 (round 97): --compress-debug-sections=zstd
+
+Adds the zstd variant (`ELFCOMPRESS_ZSTD`) alongside round 96's zlib. The flag
+became a mode (`DebugCompress::{None,Zlib,Zstd}`); the layout/writer machinery
+is shared — only the encoder and the `Chdr.ch_type` differ. `zstd` picks the
+`ELFCOMPRESS_ZSTD` header and a zstd stream, `zlib` the deflate one.
+
+**Stayed C-free.** bald already decompresses zstd INPUT sections via `ruzstd`
+(pure Rust). ruzstd 0.8.3 gained a pure-Rust ENCODER (`encoding::compress_to_vec`),
+so zstd output reuses a crate already in the tree — no `zstd-sys`/C toolchain,
+matching bald's no-`-sys`-deps stance (only `libc` for syscalls).
+
+**Tradeoff, stated honestly.** ruzstd's `Fastest` (≈ zstd level 1) is a basic
+encoder — its ratio trails miniz's zlib level 6. On sqlite `-g`: plain 4.09MB,
+zlib 2.57MB (−37%), zstd 3.08MB (−25%). So zstd here is for format
+compatibility / faster decompression (and matching a toolchain that expects
+zstd debug), NOT the best ratio; zlib stays the size-optimal choice until a
+stronger pure-Rust zstd level lands. Both honor the only-if-smaller gate.
+
+**Validation.** Both formats deterministic (fixed level → byte-identical across
+runs). readelf/gdb (binutils 2.42 / gdb 15.1, both zstd-aware) decode the ZSTD
+sections back to DWARF **byte-identical to the uncompressed build**; sqlite `-g`
+zstd links and runs. Suite 172 integration tests 0-fail (new zstd roundtrip +
+determinism test; the zlib tests still assert `.debug_info` AND `.debug_str`).
+Refs W5/W6/W8 byte-identical (off by default). corpus-check OK. Gate green
+after the routine PGO retrain (the mode enum + zstd branch shifted codegen;
+w1/w6/w8 were +1.5–2.2% stale, back to ≤+0.4%).
+
 ## Update — 2026-07-23 (round 96): --compress-debug-sections=zlib — new capability, shipped
 
 A capability wild/mold/gold have and bald didn't: compress output `.debug_*`

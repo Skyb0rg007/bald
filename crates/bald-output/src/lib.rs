@@ -1429,7 +1429,9 @@ pub fn compress_debug_sections(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &mut Layout,
+    zstd: bool,
 ) -> Vec<(u32, Vec<u8>)> {
+    let ch_type = if zstd { ELFCOMPRESS_ZSTD } else { ELFCOMPRESS_ZLIB };
     let (buckets, _) = build_jobs(files, layout, false);
     // Output sections that receive SHF_MERGE fragments (`.debug_str`,
     // `.debug_line_str`, `.comment`): these have no copy jobs, so they need
@@ -1492,9 +1494,15 @@ pub fn compress_debug_sections(
         if !ok {
             continue;
         }
-        let stream = miniz_oxide::deflate::compress_to_vec_zlib(&scratch, DEBUG_COMPRESS_LEVEL);
+        // A fixed level/algorithm keeps the deflate/zstd stream deterministic,
+        // so the whole link stays byte-identical across runs.
+        let stream = if zstd {
+            ruzstd::encoding::compress_to_vec(&scratch[..], ruzstd::encoding::CompressionLevel::Fastest)
+        } else {
+            miniz_oxide::deflate::compress_to_vec_zlib(&scratch, DEBUG_COMPRESS_LEVEL)
+        };
         let chdr = Chdr {
-            ch_type: ELFCOMPRESS_ZLIB,
+            ch_type,
             ch_reserved: 0,
             ch_size: osec.size,       // uncompressed length
             ch_addralign: osec.align, // ORIGINAL alignment

@@ -283,7 +283,11 @@ fn link(args: &args::Args) -> Result<()> {
         relr_hint: std::sync::atomic::AtomicU64::new(0),
         // Not under -r (the output is re-linked; debug stays raw) nor
         // --incremental (the patch path assumes fixed raw section slots).
-        compress_debug_zlib: args.compress_debug_zlib && !args.relocatable && !args.incremental,
+        compress_debug: if args.relocatable || args.incremental {
+            args::DebugCompress::None
+        } else {
+            args.compress_debug
+        },
         shared: args.shared,
         soname: args.soname.as_deref(),
         export_dynamic: args.export_dynamic,
@@ -493,10 +497,14 @@ fn link(args: &args::Args) -> Result<()> {
     // --compress-debug-sections=zlib: deflate the .debug_* sections into the
     // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
     // write. Empty (no-op) otherwise.
-    let debug_blobs = if opts.compress_debug_zlib {
-        output::compress_debug_sections(&files, &resolution, &mut layout)
-    } else {
-        Vec::new()
+    let debug_blobs = match opts.compress_debug {
+        args::DebugCompress::None => Vec::new(),
+        m => output::compress_debug_sections(
+            &files,
+            &resolution,
+            &mut layout,
+            m == args::DebugCompress::Zstd,
+        ),
     };
     timer.phase("compress-debug");
 
