@@ -5,6 +5,42 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-23 (round 93): standings re-check vs wild — bald leads 4/5, W8 the exception
+
+First full wall-clock standings since ICF (84–90) and RELR (91–92) landed.
+Production defaults (each linker's own fork/exit trick counted — we measure the
+latency the build observes), best-of-N cold, output + bald cache removed each
+run so bald cannot null-link (round-63 trap). Cross-linker Ir was tried and
+rejected: wild and mold each fork a worker, so a single callgrind summary
+can't capture their total and the comparison isn't apples-to-apples.
+
+| workload (real inputs)            | bald   | wild   | mold   | winner |
+|-----------------------------------|--------|--------|--------|--------|
+| W1  many-object static            | 19.3ms | 30.9ms | 33.1ms | **bald** |
+| W5  C++ -g archive (301 objs)     | 20.9ms | 26.3ms | 31.7ms | **bald** |
+| W6  mold self-link (dynamic/DSOs) | ~5.6ms | 70.6ms | 128ms  | **bald** (12×) |
+| W8  mold + -ffunction-sections/--gc-sections | 101ms | **83ms** | 121ms | wild |
+| musl static archive               | 7.1ms  | 11.1ms | 10.6ms | **bald** |
+
+bald leads four of five, crushingly on W6. Every bald output was executed
+(W6/W8 self-linked mold runs `--version`; W8 is byte-identical to its ref).
+
+**The W8 gap is real and it's teardown/fault-bound, not link work.** bald's W8
+*instruction* count is at baseline (perf-gate +0.4%), yet it trails wild in
+wall clock. The tell: bald `--no-fork` on W8 is **372ms** vs its 101ms default
+— ~271ms of that is teardown (munmap/free) the fork trick defers to the child.
+`-ffunction-sections` explodes the input into ~10× as many sections, so the
+link builds and then must tear down an order of magnitude more allocations;
+on this THP-less box that teardown is page-fault-dominated (rounds 66/81), and
+the fork only *hides* it from the parent — the machine still pays it. wild lays
+the same link out with far less allocation churn. This is distinct from the
+round-75 "within noise" reading: the min AND median separate cleanly, and the
+`--no-fork` 4.5× gap is unambiguous.
+
+Next target: **close W8** by cutting allocation/fault volume under
+`-ffunction-sections` (fewer, larger arena allocations; less per-section
+bookkeeping to free), so the machine — not just the parent — sees the win.
+
 ## Update — 2026-07-23 (round 92): RELR layout + writer integration — shipped
 
 The round-91 encoder now has its layout and writer. `-z pack-relative-relocs`
