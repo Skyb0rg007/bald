@@ -5,6 +5,48 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-23 (round 91): RELR compact relative relocations — encoder + integration blueprint
+
+RELR (DT_RELR) packs a PIE's `R_*_RELATIVE` relocations into a bitmap
+(~1 bit each vs 24 bytes). The opportunity is large: a `gcc -static-pie`
+probe carries 1,117 relative relocs; the mold binary carries **60,028**
+— ~1.4MB of `.rela.dyn` that RELR shrinks ~99%. Every modern distro
+ships PIE, so this is a real win.
+
+**Landed (round 91):** the algorithmically tricky core — `encode_relr`
+(address word + greedy 63-slot bitmap words) and the DT_RELR/RELRSZ/
+RELRENT/SHT_RELR constants — with 8 property tests: round-trip against a
+loader-model decoder, and the **shift-invariant word-count** property.
+Confirmed the hard prerequisite: bald's apply already writes the value
+in-place (`R_*_64` = S+A even in PIE, slot content == addend), so RELR
+needs NO apply changes. Also confirmed bald's existing relative-reloc
+handling is correct — dynamic-PIE and real `gcc -static-pie` outputs run
+correctly under ASLR across many runs.
+
+**Deferred (round 92), with the plan fully mapped:** the layout+writer
+integration has one real hazard — a circular dependency. `.relr.dyn` is
+read-only and precedes its RW-data targets, so its size shifts the very
+addresses its content encodes. The resolution (proven safe by the
+shift-invariance property): all relative-reloc targets live in ONE
+segment (the RW/RELRO data segment), and `.relr.dyn` is in a different
+(RO) segment before it, so its size shifts every target UNIFORMLY —
+leaving the encoded word count invariant. Integration therefore needs a
+localized two-pass inside `assign_addresses`: (1) place with `.relr.dyn`
+sized 0, (2) collect relative-reloc addresses + encode → word count N
+(correct despite wrong absolute addresses), (3) set `.relr.dyn` = N*8,
+(4) re-run the placement loop for correct final addresses. Plus: one
+shared `relr_addresses(...)` walk feeding the sizing pass AND the writer
+(the existing code warns a count/emit mismatch corrupts `.rela.dyn` —
+RELR must not add a second such fault line), `-z pack-relative-relocs` /
+`--pack-dyn-relocs=relr` args, DT_RELR emission, and `.rela.dyn` keeping
+only the non-relative relocs. Acceptance: static-PIE + dynamic-PIE
+through the real loader under ASLR, and the size-win measurement.
+
+Split deliberately: RELR is security-critical (a subtly wrong bitmap =
+ASLR crashes), so the encoder ships proven-correct first and the layout
+surgery lands against it rather than debugging algorithm and integration
+together.
+
 ## Update — 2026-07-18: input loading + pipeline overhaul
 
 Same-day interleaved A/B (old bald vs new bald alternating on the same
