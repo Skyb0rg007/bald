@@ -96,7 +96,7 @@ link against.
   representative address. `safe` honors SHT_LLVM_ADDRSIG so
   function-pointer identity survives (objects without the table are
   left alone, matching lld); `all` folds every identical body — the
-  mold self-link folds 20k sections, −11% text. Off by default and
+  mold self-link folds 24k sections, −18% text; x86-64 and aarch64. Off by default and
   byte-invisible when off.
   Stated trust boundary (shared with every mtime-based tool, make and
   ninja included): a file rewritten with identical size AND identical

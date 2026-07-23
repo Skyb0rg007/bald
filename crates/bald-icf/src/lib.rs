@@ -36,14 +36,22 @@ pub type Folds = Vec<((u32, u32), (u32, u32))>;
 
 const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 
-/// Bytes a relocation writes at its site, x86-64. The masked-content
-/// digest zeroes exactly these; anything unknown masks 4 conservatively.
-fn reloc_width(r_type: u32) -> usize {
-    match r_type {
-        R_X86_64_64 | R_X86_64_PC64 | 25 | 26 | 27 | 28 | 33 | 34 => 8, // GOTOFF64/GOTPC64/GOT64/GOTPCREL64/TPOFF64/DTPOFF64-class
-        12 | 13 => 2,
-        14 | 15 => 1,
-        _ => 4,
+/// Bytes a relocation writes at its site. The masked-content digest zeroes
+/// exactly these; anything unknown masks 4 conservatively. Widths mirror
+/// the per-arch apply so masking covers exactly the patched field.
+fn reloc_width(arch: Arch, r_type: u32) -> usize {
+    match arch {
+        Arch::Aarch64 => match r_type {
+            R_AARCH64_ABS64 => 8,
+            R_AARCH64_ABS16 | R_AARCH64_PREL16 => 2,
+            _ => 4, // every instruction relocation patches within one insn
+        },
+        _ => match r_type {
+            R_X86_64_64 | R_X86_64_PC64 | 25 | 26 | 27 | 28 | 33 | 34 => 8,
+            12 | 13 => 2,
+            14 | 15 => 1,
+            _ => 4,
+        },
     }
 }
 
@@ -236,6 +244,7 @@ pub fn compute(
     discarded: &[Option<Vec<bool>>],
     resolution: &Resolution,
     mode: IcfMode,
+    arch: Arch,
 ) -> Folds {
     if mode == IcfMode::None {
         return Vec::new();
@@ -360,7 +369,7 @@ pub fn compute(
             targets.reserve(relas.len());
             for r in relas {
                 let off = r.r_offset as usize;
-                let w = reloc_width(r.rtype());
+                let w = reloc_width(arch, r.rtype());
                 hash_gap(pos, off, &mut seed);
                 pos = off + w;
                 seed = h(seed, r.r_offset);
@@ -465,7 +474,7 @@ pub fn compute(
                         emit(p, ro, &mut seed);
                         seed = h(seed, (ro - start) as u64);
                         seed = h(seed, r.rtype() as u64);
-                        p = ro + reloc_width(r.rtype());
+                        p = ro + reloc_width(arch, r.rtype());
                     }
                     emit(p, end, &mut seed);
                 }
@@ -567,7 +576,7 @@ pub fn compute(
                 if ba.get(pos..off.min(ba.len())) != bb.get(pos..off.min(bb.len())) {
                     return false;
                 }
-                pos = off + reloc_width(x.rtype());
+                pos = off + reloc_width(arch, x.rtype());
             }
             ba.get(pos.min(ba.len())..) == bb.get(pos.min(bb.len())..)
         };
@@ -611,7 +620,7 @@ pub fn compute(
                     push(p, ro, &mut v);
                     v.extend_from_slice(&(ro - start).to_le_bytes());
                     v.push(r.rtype() as u8);
-                    p = ro + reloc_width(r.rtype());
+                    p = ro + reloc_width(arch, r.rtype());
                 }
                 push(p, end, &mut v);
                 Some(v)

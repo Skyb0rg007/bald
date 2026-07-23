@@ -754,6 +754,31 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 90): ICF on aarch64
+
+ICF was x86-64 only. The arch-specific surface turned out to be tiny:
+`reloc_width` (which bytes the masked-content digest zeroes) is the
+only thing that differs — everything else (partition refinement, FDE
+attribution, LSDA identity, merge-fragment tokens) is format-generic.
+Made `reloc_width` arch-aware (aarch64: ABS64=8, ABS16/PREL16=2, every
+instruction relocation=4 — mirroring the aarch64 apply), threaded
+`arch` into `compute`, and opened the gate to
+`X86_64 | Aarch64` (riscv64 stays out: its linker relaxation removes
+instruction bytes, so a folded section could be relaxed differently
+than its representative — unsafe by construction).
+
+Validated structurally, as the rest of the aarch64 suite (no qemu to
+run the binaries): byte-identical functions fold to one address across
+the leaf, CALL26-bearing, and FDE-carrying cases; a function calling a
+DIFFERENT target stays separate (the CALL26 relocation target
+discriminates through the same token machinery); the folded output is
+a valid AArch64 ELF llvm-objdump fully parses. The FDE/CFI and
+merge-reference identity that rounds 85-88 built carry over unchanged
+— same code path, different width table.
+
+x86-64 untouched: mold self-link still 23,982 folds, refs
+byte-identical, gate green. Suite 256/0.
+
 ## Update — 2026-07-23 (round 89): hygiene — ICF parsers fuzzed, standings hold
 
 Two checks after the five-round ICF arc, both clean.

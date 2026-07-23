@@ -432,13 +432,16 @@ fn link(args: &args::Args) -> Result<()> {
     // placement to the representative afterwards. x86-64 only for now
     // (relax/thunk re-layouts on other arches re-bin without fold state).
     let mut icf_folds: Vec<((u32, u32), (u32, u32))> = Vec::new();
-    if args.icf != bald_args::IcfArg::None && arch == bald_elf::Arch::X86_64 && !args.relocatable {
+    if args.icf != bald_args::IcfArg::None
+        && matches!(arch, bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64)
+        && !args.relocatable
+    {
         let mode = match args.icf {
             bald_args::IcfArg::Safe => bald_icf::IcfMode::Safe,
             bald_args::IcfArg::All => bald_icf::IcfMode::All,
             bald_args::IcfArg::None => unreachable!(),
         };
-        icf_folds = bald_icf::compute(&files, &discarded, &resolution, mode);
+        icf_folds = bald_icf::compute(&files, &discarded, &resolution, mode, arch);
         for &((f, s), _) in &icf_folds {
             discarded[f as usize]
                 .get_or_insert_with(|| vec![false; files[f as usize].sections.len()])
