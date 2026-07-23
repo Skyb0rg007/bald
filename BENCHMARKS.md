@@ -754,6 +754,45 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 88): the fold-volume gap closed — bald now out-folds mold
+
+The gap (bald −12.1% text vs mold −18.0%) turned out to be ONE bug,
+found by measuring instead of guessing. Section-size accounting
+localized it to `.text` (mold's code 2MB smaller; bald's `.rodata`
+already smaller). Candidate attrition was near-zero (47,162 of 47,179
+survived), so the equivalence RELATION was too fine: refinement
+grouped only 20,581 foldable vs mold's 23,023. Diffing the two
+linkers' actual fold sets (normalized names) gave 3,049 real misses,
+almost all C++ template clones referencing string literals.
+
+**The bug:** a named local symbol (`.LC0`) into a per-function
+`str1.1` merge section carries a `-4` PC-correction addend. The
+merge-fragment lookup used `st_value + addend` to locate the
+fragment — but for a NAMED symbol the fragment is at `st_value` and
+the addend is an addressing artifact (only a SECTION symbol's addend
+selects the fragment; this is exactly what the real merge-apply does,
+round 62). So `0 + (-4)` wrapped huge, the fragment lookup failed,
+and the fallback token embedded FILE identity — making two arch
+variants' identical `vector<char>::emplace_back` clones (referencing
+byte-equal error strings) look different. Fixed to split fragment
+locator (st_value for named, st_value+addend for section) from the
+addend, carried separately in the token.
+
+**Result: bald folds 23,982 sections, .text 19.91MB — SMALLER than
+mold's 20.64MB** (−21% vs bald's own no-ICF; mold −18%). Exceeding
+the reference demanded proof, not celebration: a runtime
+string-checksum test confirms equal-literal clones fold AND
+distinct-literal functions do NOT (exit 254, where a wrong fold gives
+67 — the earlier strlen version was a false alarm, constant-folded to
+`return 5`). Folded mold runs and links working programs; sqlite +
+C++ STL corpus pass under ICF; suite 255/0; refs byte-identical; gate
+green.
+
+The ICF arc's final state: correct across code/data/LSDA/CFI/merge-
+refs, and now the most aggressive folder of the three linkers on its
+own self-link, with every fold backed by exact byte+reloc+target
+verification.
+
 ## Update — 2026-07-23 (round 87): ICF at scale — the feature earns its keep on real code
 
 Rounds 84-86 proved ICF correct on CONSTRUCTED cases and the mold

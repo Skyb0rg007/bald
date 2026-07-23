@@ -64,9 +64,15 @@ enum Target {
     Cand(u32, u64),
     /// Non-merge, non-candidate target: identity token.
     Stable(u64),
-    /// Merge-section target: (file, shndx, byte offset). Compared and
-    /// hashed by fragment CONTENT + intra-fragment delta.
-    Merge(u32, u32, u64),
+    /// Merge-section target: (file, shndx, fragment byte offset, extra
+    /// addend). Compared/hashed by fragment CONTENT plus the extra addend.
+    /// The fragment offset is the SYMBOL's st_value for a named symbol
+    /// (the addend is then an addressing artifact carried separately) and
+    /// st_value+addend for a section symbol (the addend selects the
+    /// fragment) — mirroring the real merge-apply, so two clones
+    /// referencing equal string literals in per-function str1.1 sections
+    /// tokenize identically.
+    Merge(u32, u32, u64, u64),
 }
 
 struct Cand {
@@ -365,12 +371,15 @@ pub fn compute(
                     return None;
                 }
                 let add = r.r_addend as u64;
-                // (defining file, section, effective anchor) when the
-                // target resolves to a section, else a stable token.
+                // Resolve to (file, section, st_value, is_section_symbol),
+                // or a stable identity token. `is_section` decides whether
+                // a merge addend selects the fragment (section symbol) or
+                // is an addressing artifact applied after (named symbol).
                 let sec_target = if si_idx < obj.first_global {
+                    let sym = &obj.symbols[si_idx];
                     match obj.sym_real_shndx(si_idx) {
-                        Some(x) => Ok((fi, x, obj.symbols[si_idx].st_value.wrapping_add(add))),
-                        None => Err(h(h(2, obj.symbols[si_idx].st_value), add)),
+                        Some(x) => Ok((fi, x, sym.st_value, sym.sym_type() == STT_SECTION)),
+                        None => Err(h(h(2, sym.st_value), add)),
                     }
                 } else {
                     let gidx =
@@ -378,12 +387,11 @@ pub fn compute(
                     match resolution.globals[gidx as usize].def {
                         Definition::Section(sr) => {
                             let dobj = &files[sr.file as usize];
+                            let dsym = &dobj.symbols[sr.sym as usize];
                             match dobj.sym_real_shndx(sr.sym as usize) {
-                                Some(x) => Ok((
-                                    sr.file,
-                                    x,
-                                    dobj.symbols[sr.sym as usize].st_value.wrapping_add(add),
-                                )),
+                                Some(x) => {
+                                    Ok((sr.file, x, dsym.st_value, dsym.sym_type() == STT_SECTION))
+                                }
                                 None => Err(h(h(4, gidx as u64), add)),
                             }
                         }
@@ -391,17 +399,30 @@ pub fn compute(
                     }
                 };
                 let t = match sec_target {
-                    Ok((tf, tx, anchor)) => match cand_id.get(&(tf, tx)) {
-                        Some(&c) => Target::Cand(c, anchor),
-                        None => {
-                            let tshdr = &files[tf as usize].sections[tx as usize];
-                            if tshdr.sh_flags & SHF_MERGE != 0 {
-                                Target::Merge(tf, tx, anchor)
-                            } else {
-                                Target::Stable(h(h(h(1, tf as u64), tx as u64), anchor))
+                    Ok((tf, tx, stv, is_section)) => {
+                        // For a candidate/stable target the anchor folds the
+                        // addend in (it cancels between two identical refs).
+                        let anchor = stv.wrapping_add(add);
+                        match cand_id.get(&(tf, tx)) {
+                            Some(&c) => Target::Cand(c, anchor),
+                            None => {
+                                let tshdr = &files[tf as usize].sections[tx as usize];
+                                if tshdr.sh_flags & SHF_MERGE != 0 {
+                                    // Named symbol: fragment at st_value, addend
+                                    // is the addressing correction. Section
+                                    // symbol: addend selects the fragment.
+                                    let (frag_off, extra) = if is_section {
+                                        (stv.wrapping_add(add), 0)
+                                    } else {
+                                        (stv, add)
+                                    };
+                                    Target::Merge(tf, tx, frag_off, extra)
+                                } else {
+                                    Target::Stable(h(h(h(1, tf as u64), tx as u64), anchor))
+                                }
                             }
                         }
-                    },
+                    }
                     Err(tok) => Target::Stable(tok),
                 };
                 targets.push(t);
@@ -470,16 +491,19 @@ pub fn compute(
                     x = match *t {
                         Target::Cand(j, off) => h(h(x, class[j as usize]), off),
                         Target::Stable(s) => h(x, s),
-                        Target::Merge(tf, tx, off) => {
+                        Target::Merge(tf, tx, off, extra) => {
                             match merge_fragment(&files[tf as usize], tx, off) {
                                 Some((frag, delta)) => {
-                                    let mut fh = h(6, delta);
+                                    let mut fh = h(h(6, delta), extra);
                                     for &b in frag {
                                         fh = h(fh, b as u64);
                                     }
                                     h(x, fh)
                                 }
-                                None => h(x, h(h(7, tf as u64), h(tx as u64, off))),
+                                // Unlocatable fragment: fall back to a token
+                                // WITHOUT file identity (offset+extra only) so
+                                // clones across files can still match.
+                                None => h(x, h(h(7, off), extra)),
                             }
                         }
                     };
@@ -607,14 +631,18 @@ pub fn compute(
             (Target::Cand(p, po), Target::Cand(q, qo)) => {
                 class[*p as usize] == class[*q as usize] && po == qo
             }
-            (Target::Merge(pf, px, po), Target::Merge(qf, qx, qo)) => {
-                match (
-                    merge_fragment(&files[*pf as usize], *px, *po),
-                    merge_fragment(&files[*qf as usize], *qx, *qo),
-                ) {
-                    (Some((fa, da)), Some((fb, db))) => fa == fb && da == db,
-                    _ => false,
-                }
+            (Target::Merge(pf, px, po, pe), Target::Merge(qf, qx, qo, qe)) => {
+                pe == qe
+                    && match (
+                        merge_fragment(&files[*pf as usize], *px, *po),
+                        merge_fragment(&files[*qf as usize], *qx, *qo),
+                    ) {
+                        (Some((fa, da)), Some((fb, db))) => fa == fb && da == db,
+                        // Both unlocatable at the same offset: treat as equal
+                        // (the refinement token already agreed).
+                        (None, None) => po == qo,
+                        _ => false,
+                    }
             }
             _ => false,
         })
