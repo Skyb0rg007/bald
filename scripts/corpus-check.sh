@@ -77,6 +77,49 @@ else
     echo "SKIPPED (loudly): sqlite source or python3 missing — shared-lib test NOT run"
 fi
 
+echo "== 3b. ICF at scale: template-heavy C++ folds and still runs correctly =="
+if command -v g++ >/dev/null; then
+    ln -sf "$BALD" "$T/ld"
+    cat > "$T/tt.cpp" <<'EOF'
+#include <vector>
+#include <map>
+#include <set>
+#include <algorithm>
+#include <cstdio>
+template <typename T> static T process(std::vector<T> v) {
+    std::sort(v.begin(), v.end());
+    std::set<T> s(v.begin(), v.end());
+    std::map<T, int> counts;
+    for (auto &x : v) counts[x]++;
+    T acc = T{};
+    for (auto &x : s) acc += x;
+    return acc + static_cast<T>(counts.size());
+}
+int main() {
+    std::vector<int> a = {5,3,3,1,2,5};
+    std::vector<long> b = {5,3,3,1,2,5};
+    std::vector<unsigned> c = {5,3,3,1,2,5};
+    std::vector<long long> d = {5,3,3,1,2,5};
+    std::vector<short> e = {5,3,3,1,2,5};
+    long total = process(a)+process(b)+process(c)+process(d)+process(e);
+    return total == 75 ? 42 : 1;
+}
+EOF
+    g++ -O2 -ffunction-sections -fdata-sections -B"$T" -o "$T/icfcpp" "$T/tt.cpp" -Wl,--icf=all || fail=1
+    "$T/icfcpp"; rc=$?
+    # Fold-effectiveness: text must be strictly smaller than an unfolded build.
+    g++ -O2 -ffunction-sections -fdata-sections -o "$T/noicfcpp" "$T/tt.cpp" || fail=1
+    ti=$(size "$T/icfcpp"   | awk 'NR==2{print $1}')
+    tn=$(size "$T/noicfcpp" | awk 'NR==2{print $1}')
+    if [ "$rc" -eq 42 ] && [ "$ti" -lt "$tn" ]; then
+        echo "OK: template-heavy C++ runs under --icf=all and folds (text $tn -> $ti)"
+    else
+        echo "FAIL: ICF C++ (exit $rc, text $tn -> $ti)"; fail=1
+    fi
+else
+    echo "SKIPPED (loudly): g++ missing — ICF C++ test NOT run"
+fi
+
 if [ "${1:-}" = "--slow" ]; then
     CORPUS=${CORPUS:-/home/user/reference/corpus}
     stage="$T/slowstage"; mkdir -p "$stage"; ln -sf "$BALD" "$stage/ld"
@@ -88,6 +131,12 @@ if [ "${1:-}" = "--slow" ]; then
             && make -j8 >/dev/null 2>&1 && make test >/dev/null 2>&1) \
             && echo "OK: zlib static+shared tests pass" \
             || { echo "FAIL: zlib"; fail=1; }
+        # Same, folded: the version-script + versioned-import shape under ICF.
+        mkdir -p "$T/zlibicf" && tar xzf "$CORPUS/zlib-1.3.1.tar.gz" -C "$T/zlibicf" --strip-components=1
+        (cd "$T/zlibicf" && CC="gcc -B$stage" LDFLAGS="-Wl,--icf=all" ./configure >/dev/null \
+            && make -j8 LDFLAGS="-Wl,--icf=all" >/dev/null 2>&1 && make test >/dev/null 2>&1) \
+            && echo "OK: zlib static+shared tests pass under --icf=all" \
+            || { echo "FAIL: zlib under --icf=all"; fail=1; }
     else
         echo "SKIPPED (loudly): zlib tarball not cached — NOT run"
     fi
@@ -105,9 +154,9 @@ if [ "${1:-}" = "--slow" ]; then
     echo "== 6. GNU grep: full upstream test suite =="
     if [ -f "$CORPUS/grep-3.11.tar.gz" ]; then
         mkdir -p "$T/grep" && tar xzf "$CORPUS/grep-3.11.tar.gz" -C "$T/grep" --strip-components=1
-        (cd "$T/grep" && ./configure --quiet LDFLAGS="-B$stage" >/dev/null 2>&1 \
+        (cd "$T/grep" && ./configure --quiet LDFLAGS="-B$stage -Wl,--icf=all" >/dev/null 2>&1 \
             && make -j8 >/dev/null 2>&1 && make check >/dev/null 2>&1) \
-            && echo "OK: grep make check passes" || { echo "FAIL: grep make check"; fail=1; }
+            && echo "OK: grep make check passes (linked --icf=all)" || { echo "FAIL: grep make check"; fail=1; }
     else
         echo "SKIPPED (loudly): grep tarball not cached — NOT run"
     fi

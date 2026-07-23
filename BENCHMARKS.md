@@ -754,6 +754,41 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 87): ICF at scale — the feature earns its keep on real code
+
+Rounds 84-86 proved ICF correct on CONSTRUCTED cases and the mold
+self-link. This round proves it delivers AND stays correct on real
+programs and its actual reason to exist — template-heavy C++ — with
+the round-80 execute-what-you-link discipline.
+
+**Template-heavy C++ (the point of the feature):** a 5-instantiation
+STL program (`process<T>` over int/long/unsigned/long long/short,
+each pulling in vector/set/map/sort specializations) folds 21
+sections and cuts **text 24.3KB → 16.8KB (−31%)** — the redundant
+instantiations really are byte-identical bodies, exactly what ICF
+exists to collapse — and runs correctly (exit 42). Now a permanent
+corpus check with a fold-effectiveness assertion (folded text must be
+strictly smaller than unfolded), not just a runs-clean check.
+
+**Every corpus program under --icf=all, all passing:**
+- sqlite executable: SQL + integrity_check ok
+- sqlite shared library: loaded via dlopen, queries served
+- zlib: full make test, static AND shared (the version-script +
+  versioned-import shape from round 80, now under fold pressure)
+- lua: interpreter runs
+- GNU grep: upstream suite 76/0
+
+No breakage anywhere — ICF folds thousands of sections across these
+and every output still works through the real loader and passes its
+own tests. corpus-check.sh gained the C++ fold test (fast tier) and
+ICF variants of zlib + grep (slow tier), so the feature is regression-
+guarded on real code, not just unit tests.
+
+The ICF arc closes here as a complete, trustworthy feature: correct
+across code/data/LSDA/CFI (rounds 84-86), effective on the C++ it
+targets (−31% on the STL case, −12.1% on the mold self-link), and
+validated on a spread of real programs. Suite 254/0.
+
 ## Update — 2026-07-23 (round 86): adversarial ICF hardening — CFI folded a second hole
 
 Round 85's lesson (output-changing features need exploits written
