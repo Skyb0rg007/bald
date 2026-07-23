@@ -754,6 +754,31 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 89): hygiene — ICF parsers fuzzed, standings hold
+
+Two checks after the five-round ICF arc, both clean.
+
+**The ICF parsers fuzzed.** ICF added hand-rolled walkers over
+attacker-controlled bytes — `fde_index` (.eh_frame CIE/FDE
+traversal), `merge_fragment` (NUL/entsize fragment location), the
+SHT_LLVM_ADDRSIG ULEB128 decoder — none touched by round 79's
+campaign, which predated the feature. `scripts/fuzz.py` gained three
+`--icf=all/safe` link modes and fold-fodder in its corpus (identical
+twins + a distinct function + string-literal references), so a mutant
+reaches the fold refinement, FDE, and merge walkers. **~63,000 full-
+pipeline runs across 6 modes and 3 seeds: 0 crashes, panics, or
+hangs.** The defensive coding (`.ok()?`, `checked_*`, offset clamps)
+holds under mutation.
+
+**Standings unchanged from round 82.** Instruction gate green across
+all six baselines (W6 469.9M, W6-null 1.69M — the ICF arc added zero
+cost to the non-ICF path, as designed: folds run only with the flag).
+Wall on a mildly-loaded box: bald leads W1 1.72x, W5 1.13x, W8 1.04x,
+musl 1.69x; W6 parallel bald 92.2ms vs wild 82.6ms (0.90x) — the
+standing round-82 result (bald's ~2x kernel page work loses the
+parallel dynamic link under contention; single-core bald still leads).
+No regression across seven rounds of feature work.
+
 ## Update — 2026-07-23 (round 88): the fold-volume gap closed — bald now out-folds mold
 
 The gap (bald −12.1% text vs mold −18.0%) turned out to be ONE bug,

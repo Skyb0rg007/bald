@@ -28,6 +28,15 @@ def build_corpus():
         "int helper(int x){ return ext_fn(x) + x*2; }\n"
         "const char *msg = \"corpus string for the merge section\";\n"
         "int arr[10] = {1,2,3};\n"
+        # ICF fold fodder: identical twins + a distinct one + a string
+        # literal reference, so a mutant exercises the fold refinement,
+        # FDE, and merge-fragment walkers.
+        "int twin_a(int x){ return x*7+3; }\n"
+        "int twin_b(int x){ return x*7+3; }\n"
+        "int twin_c(int x){ return x*9+1; }\n"
+        "extern int use_str(const char*);\n"
+        "int refs_a(void){ return use_str(\"icf literal one\"); }\n"
+        "int refs_b(void){ return use_str(\"icf literal one\"); }\n"
     )
     seeds = {}
     for name, flags in [("pic", ["-fpic"]), ("np", ["-fno-pic"])]:
@@ -121,7 +130,12 @@ def main():
     if not os.path.exists(BALD):
         sys.exit(f"build the release binary first: cargo build --release ({BALD} missing)")
     seeds, good = build_corpus()
-    modes = [["@IN@"], ["@IN@", good], ["-shared", "@IN@"]]
+    # --icf=all/safe route mutants through the ICF parsers (fde_index,
+    # merge_fragment, addrsig ULEB decoder — hand-rolled walkers over
+    # attacker-controlled .eh_frame / merge / SHT_LLVM_ADDRSIG bytes).
+    modes = [["@IN@"], ["@IN@", good], ["-shared", "@IN@"],
+             ["--icf=all", "@IN@", good], ["--icf=safe", "@IN@", good],
+             ["--icf=all", "-shared", "@IN@"]]
     names = list(seeds)
     t0 = time.time(); n = 0; seen = {}
     while time.time() - t0 < budget:
