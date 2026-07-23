@@ -1396,6 +1396,10 @@ fn build_jobs(files: &[FileRef], layout: &Layout) -> (Vec<Vec<Job>>, usize) {
                 || p.out_sec == MERGE_SEC
                 || shdr.sh_type == SHT_NOBITS
                 || shdr.sh_size == 0
+                // --icf: a folded placement aliases its representative's
+                // range; the representative's job writes the bytes.
+                || (!layout.icf_folded.is_empty()
+                    && layout.icf_folded.contains(&(file_idx as u32, shndx as u32)))
             {
                 continue;
             }

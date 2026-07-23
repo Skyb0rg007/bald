@@ -754,6 +754,55 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 84): --icf — the C++ linker feature bald was missing
+
+Identical code folding, the language-driven feature both mold and
+wild ship and bald lacked: C++ template instantiation produces
+different-NAMED, byte-identical function bodies across TUs that
+COMDAT dedup (same-name, ODR) cannot touch. New `bald-icf` crate:
+classic partition refinement — seed class from relocation-masked
+content + relocation structure, iterate each class through its
+relocation targets' classes to a fixpoint, then verify final classes
+by EXACT comparison against the representative (a hash collision can
+cost a fold, never correctness). Folded sections ride the existing
+discard machinery through binning/scan/eh (no duplicate copy jobs,
+GOT demands, or FDEs), then their placements are rewritten to alias
+the representative — address assignment and both symtab writers need
+zero fold awareness.
+
+`--icf=safe` honors SHT_LLVM_ADDRSIG (clang's address-significance
+table): address-taken functions never fold, function-pointer
+equality survives; objects without the table (gcc) contribute no
+safe folds — lld's contract. `--icf=all` folds everything identical
+under the flag's documented pointer-identity caveat.
+
+**Results.** The mold self-link: **20,066 sections folded, text
+29.47MB → 26.23MB (−11%)**, and the folded linker WORKS — it runs
+and links a working program (transitive test). Calibration against
+mold's own --icf=all on the same inputs: mold reaches 24.17MB —
+bald v1 captures ~61% of mold's fold volume (mold also folds
+read-only data; the honest v2 target). sqlite links and passes its
+checks under --icf=all. Default-off is byte-invisible: refs
+identical, gate green (after the now-routine PGO retrain — the
+first gate run flagged w6null +1.6%, all stale-profile fit).
+
+Two bugs the feature's own tests caught before any user could:
+- crtn.o's `.fini` epilogue folded into its `.init` epilogue —
+  byte-identical, and both are FRAGMENTS the linker concatenates
+  positionally; `_dl_fini` jumped into the void. Candidates are now
+  `.text`/`.text.*` only, excluding partial-function sections
+  structurally (mold's rule too).
+- Overlapping relocation sites in real mold objects inverted a
+  masked-content gap slice → panic. Clamped; pathological reloc
+  layouts now just hash fewer bytes.
+
+Four regression tests pin: fold-and-keep-distinct (incl. the
+recursive case), byte-invisibility when off, safe-mode address
+significance, and C++ exceptions unwinding through folded frames
+with deduplicated FDEs. Suite 250/0. ICF vetoes the incremental
+fast paths (fold classes depend on content the patcher lets drift);
+x86-64 only for now.
+
 ## Update — 2026-07-23 (round 83): hunting a breakthrough — template linking falsified, cross-output reuse banked
 
 The hypothesis worth chasing: real builds link MANY binaries sharing

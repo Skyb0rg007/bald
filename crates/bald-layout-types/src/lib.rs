@@ -437,6 +437,11 @@ pub struct Layout {
     pub order: Vec<u32>,
     /// placements[file][shndx]
     pub placements: Vec<&'static mut [Placement]>,
+    /// --icf: sections folded into a representative. Their placements
+    /// ALIAS the representative's (symbol values resolve there), so the
+    /// copy-job builder must skip them — the representative writes the
+    /// bytes once.
+    pub icf_folded: rustc_hash::FxHashSet<(u32, u32)>,
     pub segments: Vec<Segment>,
     pub got: GotTable,
     pub got_sec: Option<u32>,

@@ -89,6 +89,15 @@ link against.
   (~14% wall at mold scale per sibling, byte-identical, safe under
   concurrent links — a racing or stale cache degrades to a full link,
   never a wrong output).
+  `--icf=all|safe` folds identical executable sections (C++ template
+  clones across TUs): partition refinement over relocation-masked
+  content, exact verification within final classes (a hash collision
+  can cost a fold, never correctness), duplicate FDEs dropped, one
+  representative address. `safe` honors SHT_LLVM_ADDRSIG so
+  function-pointer identity survives (objects without the table are
+  left alone, matching lld); `all` folds every identical body — the
+  mold self-link folds 20k sections, −11% text. Off by default and
+  byte-invisible when off.
   Stated trust boundary (shared with every mtime-based tool, make and
   ninja included): a file rewritten with identical size AND identical
   nanosecond mtime but different bytes is indistinguishable by stat and

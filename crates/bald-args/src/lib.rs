@@ -92,6 +92,14 @@ pub enum Bsymbolic {
     All,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum IcfArg {
+    #[default]
+    None,
+    Safe,
+    All,
+}
+
 pub struct Args {
     pub inputs: Vec<Input>,
     pub lib_dirs: Vec<PathBuf>,
@@ -105,6 +113,10 @@ pub struct Args {
     pub stats: bool,
     /// Discard unreferenced sections.
     pub gc_sections: bool,
+    /// --icf=all|safe|none: fold identical executable sections. "safe"
+    /// honors SHT_LLVM_ADDRSIG address-significance; "all" folds every
+    /// identical body (function-pointer identity may legally change).
+    pub icf: IcfArg,
     /// Forbid shared objects; prefer .a in -l search.
     pub static_mode: bool,
     /// PT_INTERP contents for dynamic executables.
@@ -203,6 +215,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut stats = false;
     let mut fork = true;
     let mut gc_sections = false;
+    let mut icf = IcfArg::None;
     let mut static_mode = false;
     let mut dynamic_linker = String::from("/lib64/ld-linux-x86-64.so.2");
     let mut pie = false;
@@ -400,6 +413,18 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             | "--print-gc-sections" | "--no-add-needed" | "--no-copy-dt-needed-entries"
             | "--warn-unresolved-symbols" | "--no-ld-generated-unwind-info" => {}
             "--gc-sections" => gc_sections = true,
+            "--icf=all" => icf = IcfArg::All,
+            "--icf=safe" => icf = IcfArg::Safe,
+            "--icf=none" | "--no-icf" => icf = IcfArg::None,
+            "--icf" => {
+                let m = next(&arg)?;
+                icf = match &*m {
+                    "all" => IcfArg::All,
+                    "safe" => IcfArg::Safe,
+                    "none" => IcfArg::None,
+                    other => bail!("unknown --icf mode: {other}"),
+                }
+            }
             "--no-gc-sections" => gc_sections = false,
             s if s.starts_with("--build-id=") => {
                 build_id = parse_build_id(&s["--build-id=".len()..])?
@@ -499,6 +524,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         stats,
         fork,
         gc_sections,
+        icf,
         static_mode,
         dynamic_linker,
         pie,

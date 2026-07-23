@@ -118,13 +118,14 @@ pub fn compute(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     pre: Option<bald_layout_bin::PreLayout>,
+    folds: &[((u32, u32), (u32, u32))],
 ) -> Result<Layout> {
     // Fast path: lay out once, with no relaxation or range-extension thunks.
     // The vast majority of links (and every x86-64 link) end here. Only this
     // first pass may consume precomputed layout work (built concurrently
     // with resolution in main) — relax/thunk re-layouts change its inputs.
     let empty = Deletions::default();
-    let layout = build(files, dsos, resolution, discarded, opts, None, &empty, pre)?;
+    let layout = build(files, dsos, resolution, discarded, opts, None, &empty, pre, folds)?;
     if opts.arch == Arch::Riscv64 {
         return relax_layout(files, dsos, resolution, discarded, opts, layout);
     }
@@ -151,7 +152,7 @@ pub fn compute(
     // at most one round per branch; the cap is a backstop.
     for _ in 0..64 {
         let islands = veneer::Islands { text, positions: &positions, counts: &counts };
-        let mut layout = build(files, dsos, resolution, discarded, opts, Some(&islands), &empty, None)?;
+        let mut layout = build(files, dsos, resolution, discarded, opts, Some(&islands), &empty, None, folds)?;
         let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
         if r.counts.iter().zip(&counts).all(|(routed, built)| routed <= built) {
             veneer::finalize(&mut layout, text, &positions, &counts, &r)?;
@@ -183,7 +184,7 @@ fn relax_layout(
     }
     let mut prev_total = usize::MAX;
     for _ in 0..16 {
-        let layout = build(files, dsos, resolution, discarded, opts, None, &dels, None)?;
+        let layout = build(files, dsos, resolution, discarded, opts, None, &dels, None, &[])?;
         let next = relax::plan(files, &layout)?;
         let total: usize = next.map.values().map(|v| v.dels.len()).sum();
         if next.map == dels.map {
@@ -198,7 +199,7 @@ fn relax_layout(
         dels = next;
     }
     // Converged-enough: rebuild once more with the final set.
-    build(files, dsos, resolution, discarded, opts, None, &dels, None)
+    build(files, dsos, resolution, discarded, opts, None, &dels, None, &[])
 }
 
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
@@ -213,6 +214,7 @@ fn build(
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
     pre: Option<bald_layout_bin::PreLayout>,
+    folds: &[((u32, u32), (u32, u32))],
 ) -> Result<Layout> {
     let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
     let mut t0 = std::time::Instant::now();
@@ -263,7 +265,17 @@ fn build(
     let shape =
         bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts, shape_pre)?;
     mark("shape");
-    let r = assign_addresses(files, resolution, bin, shape, opts, deletions);
+    // --icf: every phase so far treated folded sections as discarded (no
+    // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on
+    // their symbols must resolve INTO the representative: overwrite each
+    // folded placement with its representative's, so address assignment,
+    // symbol values, and the symtab writers need no fold awareness at all.
+    // Representatives are never themselves folded, so order is free.
+    for &((f, s), (rf, rs)) in folds {
+        let rep = bin.placements[rf as usize][rs as usize];
+        bin.placements[f as usize][s as usize] = rep;
+    }
+    let r = assign_addresses(files, resolution, bin, shape, opts, deletions, folds);
     mark("assign");
     r
 }
@@ -275,6 +287,7 @@ fn assign_addresses(
     shape: DynShape,
     opts: &Options,
     deletions: &Deletions,
+    folds: &[((u32, u32), (u32, u32))],
 ) -> Result<Layout> {
     let Options {
         arch,
@@ -778,6 +791,7 @@ fn assign_addresses(
     Ok(Layout {
         arch,
         e_flags: opts.e_flags,
+        icf_folded: folds.iter().map(|&(fs, _)| fs).collect(),
         outsecs,
         order,
         placements,

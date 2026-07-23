@@ -126,7 +126,9 @@ fn link(args: &args::Args) -> Result<()> {
     // inputs skip the biggest single CPU block of the link. The refreshed
     // cache is written by the teardown child after the parent is released.
     input::cache::init_for_output(&args.output);
-    input::cache::set_incremental(args.incremental && !args.relocatable);
+    input::cache::set_incremental(
+        args.incremental && !args.relocatable && args.icf == bald_args::IcfArg::None,
+    );
 
     // Side outputs make an invocation the null path can't reproduce by
     // doing nothing; a link that produces them never stores a null key.
@@ -376,7 +378,7 @@ fn link(args: &args::Args) -> Result<()> {
             // the name-heavy pre-pass is safe to keep; packing and the rest
             // of binning run inside layout against the final masks. Non-gc
             // links carry the whole BinCore straight through.
-            if args.gc_sections {
+            if args.gc_sections || args.icf != bald_args::IcfArg::None {
                 // The merge-fragment scan+dedup is gc-invariant AND
                 // resolution-independent, so it also fits this arm's
                 // window; the staged gc keeps its own window for the mark.
@@ -423,6 +425,40 @@ fn link(args: &args::Args) -> Result<()> {
         }
     }
     timer.phase("gc");
+    // --icf: fold identical executable sections. Runs on the post-gc masks
+    // (dead sections can't be representatives) and marks every folded
+    // section discarded — binning, the relocation scan, and eh_frame then
+    // treat it exactly like a dropped COMDAT loser; layout redirects its
+    // placement to the representative afterwards. x86-64 only for now
+    // (relax/thunk re-layouts on other arches re-bin without fold state).
+    let mut icf_folds: Vec<((u32, u32), (u32, u32))> = Vec::new();
+    if args.icf != bald_args::IcfArg::None && arch == bald_elf::Arch::X86_64 && !args.relocatable {
+        let mode = match args.icf {
+            bald_args::IcfArg::Safe => bald_icf::IcfMode::Safe,
+            bald_args::IcfArg::All => bald_icf::IcfMode::All,
+            bald_args::IcfArg::None => unreachable!(),
+        };
+        icf_folds = bald_icf::compute(&files, &discarded, &resolution, mode);
+        for &((f, s), _) in &icf_folds {
+            discarded[f as usize]
+                .get_or_insert_with(|| vec![false; files[f as usize].sections.len()])
+                [s as usize] = true;
+        }
+        if rdbg || std::env::var_os("BALD_ICF_STATS").is_some() {
+            eprintln!("main.icf: {} sections folded", icf_folds.len());
+            if std::env::var_os("BALD_ICF_STATS").is_some() {
+                for &((f, s), (rf, rs)) in &icf_folds {
+                    eprintln!(
+                        "  fold {}:{} -> {}:{}",
+                        files[f as usize].name,
+                        String::from_utf8_lossy(files[f as usize].section_name(&files[f as usize].sections[s as usize])),
+                        files[rf as usize].name,
+                        String::from_utf8_lossy(files[rf as usize].section_name(&files[rf as usize].sections[rs as usize])),
+                    );
+                }
+            }
+        }
+    }
 
     // -r/--relocatable: merge into one ET_REL object — bin sections
     // verbatim, keep the relocations, and stop before any address is
@@ -443,7 +479,7 @@ fn link(args: &args::Args) -> Result<()> {
         timer.phase("write");
         return Ok(());
     }
-    let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts, pre_core)?;
+    let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts, pre_core, &icf_folds)?;
     timer.phase("layout");
 
     if args.map_file.is_some() || args.print_map {

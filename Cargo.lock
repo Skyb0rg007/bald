@@ -31,6 +31,7 @@ dependencies = [
  "bald-eh-frame",
  "bald-elf",
  "bald-gc",
+ "bald-icf",
  "bald-input",
  "bald-layout",
  "bald-layout-bin",
@@ -111,6 +112,18 @@ dependencies = [
  "bald-input",
  "bald-resolve",
  "rayon",
+]
+
+[[package]]
+name = "bald-icf"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-resolve",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
