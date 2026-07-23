@@ -79,6 +79,9 @@ struct Cand {
     /// LSDA is part of the identity: its bytes and relocation targets
     /// join the digest, the refinement, and the exact verify.
     lsda: Option<u32>,
+    /// FDEs attributed to this section (usually one). Their CFI opcodes
+    /// and CIE join the digest and the exact verify.
+    fdes: Vec<FdeRef>,
     /// Masked-content + structure digest (round-0 class seed).
     seed: u64,
     /// One entry per relocation: the function's, then the LSDA's.
@@ -121,6 +124,78 @@ fn addrsig_sections(obj: &bald_input::ObjectFile) -> Option<Vec<bool>> {
         }
     }
     Some(sig)
+}
+
+/// One FDE attributed to a section, plus its CIE: byte ranges within the
+/// file's .eh_frame section. Identical machine code can carry DIFFERENT
+/// unwind rules (hand-written .cfi directives) — an exploit folding
+/// correct code into a bad-CFI representative aborted on a legitimate
+/// unwind — so the CFI opcodes join the fold identity.
+#[derive(Clone, Copy)]
+struct FdeRef {
+    eh_shndx: u32,
+    off: u32,
+    len: u32,
+    cie_off: u32,
+    cie_len: u32,
+}
+
+/// Per-section FDE attribution for one file: walk each .eh_frame section
+/// once, resolve every FDE's pc_begin relocation to its target section.
+/// Files whose .eh_frame does not parse cleanly return None — their
+/// sections are then ineligible (an FDE we cannot attribute could belong
+/// to any of them).
+fn fde_index(obj: &bald_input::ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
+    let mut map: FxHashMap<u32, Vec<FdeRef>> = FxHashMap::default();
+    for (ei, shdr) in obj.sections.iter().enumerate() {
+        if obj.section_name(shdr) != b".eh_frame" || shdr.sh_size == 0 {
+            continue;
+        }
+        let bytes = obj.section_bytes(ei).ok()?;
+        let relas = obj.relas_for(ei).ok()?;
+        let mut cies: FxHashMap<u32, u32> = FxHashMap::default(); // off -> len
+        let mut pos = 0usize;
+        while pos + 8 <= bytes.len() {
+            let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap());
+            if len == 0 {
+                break;
+            }
+            if len == u32::MAX {
+                return None; // 64-bit DWARF records: out of scope
+            }
+            let rec_end = pos.checked_add(4 + len as usize)?;
+            if rec_end > bytes.len() {
+                return None;
+            }
+            let id = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap());
+            if id == 0 {
+                cies.insert(pos as u32, 4 + len);
+            } else {
+                let cie_off = (pos as u32 + 4).checked_sub(id)?;
+                let cie_len = *cies.get(&cie_off)?;
+                // pc_begin's relocation sits at record offset 8.
+                let want = (pos + 8) as u64;
+                let r = relas
+                    .binary_search_by_key(&want, |r| r.r_offset)
+                    .ok()
+                    .map(|i| &relas[i])?;
+                let si = r.sym() as usize;
+                if si >= obj.symbols.len() {
+                    return None;
+                }
+                let target = obj.sym_real_shndx(si)?;
+                map.entry(target).or_default().push(FdeRef {
+                    eh_shndx: ei as u32,
+                    off: pos as u32,
+                    len: 4 + len,
+                    cie_off,
+                    cie_len,
+                });
+            }
+            pos = rec_end;
+        }
+    }
+    Some(map)
 }
 
 /// For a reference at byte `off` into a SHF_MERGE section: the enclosing
@@ -219,6 +294,8 @@ pub fn compute(
     // ".gcc_except_table.<suffix>" per file, keyed by suffix; the bare
     // ".gcc_except_table" (no -ffunction-sections) is unattributable, so
     // its presence makes the file's monolithic ".text" ineligible.
+    let fde_maps: Vec<Option<FxHashMap<u32, Vec<FdeRef>>>> =
+        files.par_iter().map(|obj| fde_index(obj)).collect();
     let lsda_maps: Vec<(FxHashMap<&'static [u8], u32>, bool)> = files
         .par_iter()
         .map(|obj| {
@@ -331,7 +408,48 @@ pub fn compute(
             }
             hash_gap(pos, bytes.len(), &mut seed);
             }
-            Some(Cand { file: fi, shndx: si, lsda, seed, targets })
+            // CFI identity: hash each attributed FDE's bytes and its CIE's
+            // bytes with relocation sites masked and offsets taken
+            // RELATIVE to the record. An unparseable .eh_frame made the
+            // whole file ineligible back in fde_index.
+            let fdes: Vec<FdeRef> = match &fde_maps[fi as usize] {
+                Some(m) => m.get(&si).cloned().unwrap_or_default(),
+                None => return None,
+            };
+            for f in &fdes {
+                let ebytes = obj.section_bytes(f.eh_shndx as usize).ok()?;
+                let erelas = obj.relas_for(f.eh_shndx as usize).ok()?;
+                for (ri, (roff, rlen)) in
+                    [(f.off, f.len), (f.cie_off, f.cie_len)].into_iter().enumerate()
+                {
+                    let is_fde = ri == 0;
+                    let (start, end) =
+                        (roff as usize, (roff as usize + rlen as usize).min(ebytes.len()));
+                    let mut p = start;
+                    let mut emit = |from: usize, to: usize, seed: &mut u64| {
+                        for i in from.min(to)..to {
+                            // Mask the FDE's CIE back-pointer (bytes 4..8):
+                            // self-relative, position-dependent.
+                            if is_fde && i >= start + 4 && i < start + 8 {
+                                continue;
+                            }
+                            *seed = h(*seed, ebytes[i] as u64);
+                        }
+                    };
+                    for r in erelas {
+                        let ro = r.r_offset as usize;
+                        if ro < start || ro >= end {
+                            continue;
+                        }
+                        emit(p, ro, &mut seed);
+                        seed = h(seed, (ro - start) as u64);
+                        seed = h(seed, r.rtype() as u64);
+                        p = ro + reloc_width(r.rtype());
+                    }
+                    emit(p, end, &mut seed);
+                }
+            }
+            Some(Cand { file: fi, shndx: si, lsda, fdes, seed, targets })
         })
         .collect();
 
@@ -436,6 +554,52 @@ pub fn compute(
             && !stream_equal(la, lb)
         {
             return false;
+        }
+        // CFI: same number of FDEs, each masked-byte-identical (record-
+        // relative reloc offsets and types included), CIEs likewise.
+        if ca.fdes.len() != cb.fdes.len() {
+            return false;
+        }
+        let masked_record =
+            |o: &bald_input::ObjectFile, f: &FdeRef, roff: u32, rlen: u32, is_fde: bool| {
+                let mut v: Vec<u8> = Vec::new();
+                let (Ok(ebytes), Ok(erelas)) =
+                    (o.section_bytes(f.eh_shndx as usize), o.relas_for(f.eh_shndx as usize))
+                else {
+                    return None;
+                };
+                let (start, end) =
+                    (roff as usize, (roff as usize + rlen as usize).min(ebytes.len()));
+                let mut p = start;
+                let mut push = |from: usize, to: usize, v: &mut Vec<u8>| {
+                    for i in from.min(to)..to {
+                        if is_fde && i >= start + 4 && i < start + 8 {
+                            continue; // FDE CIE back-pointer: position-dependent
+                        }
+                        v.push(ebytes[i]);
+                    }
+                };
+                for r in erelas {
+                    let ro = r.r_offset as usize;
+                    if ro < start || ro >= end {
+                        continue;
+                    }
+                    push(p, ro, &mut v);
+                    v.extend_from_slice(&(ro - start).to_le_bytes());
+                    v.push(r.rtype() as u8);
+                    p = ro + reloc_width(r.rtype());
+                }
+                push(p, end, &mut v);
+                Some(v)
+            };
+        for (fa, fb) in ca.fdes.iter().zip(cb.fdes.iter()) {
+            let ma = masked_record(oa, fa, fa.off, fa.len, true);
+            let mb = masked_record(ob, fb, fb.off, fb.len, true);
+            let ca_ = masked_record(oa, fa, fa.cie_off, fa.cie_len, false);
+            let cb_ = masked_record(ob, fb, fb.cie_off, fb.cie_len, false);
+            if ma.is_none() || ma != mb || ca_.is_none() || ca_ != cb_ {
+                return false;
+            }
         }
         // Targets: identical stable token, or same final class + offset.
         ca.targets.iter().zip(cb.targets.iter()).all(|(x, y)| match (x, y) {

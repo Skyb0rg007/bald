@@ -754,6 +754,47 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 86): adversarial ICF hardening — CFI folded a second hole
+
+Round 85's lesson (output-changing features need exploits written
+against their semantics) applied to ICF's remaining attack surface.
+Three probes constructed:
+
+**CFI divergence — a real hole, closed.** Two functions with
+byte-IDENTICAL machine code but DIFFERENT `.cfi` unwind directives
+(hand-written asm) legitimately exist; v2 folded them, and the folded
+twin unwound through the representative's FDE with wrong CFA rules —
+a legitimate exception `std::terminate`'d (constructed repro: abort
+where truth is 42). Fix: each candidate's attributed FDEs and their
+CIEs now join the digest and the exact verify. Walking `.eh_frame`
+for attribution surfaced a subtle sub-bug immediately: the FDE's
+CIE-back-pointer (record bytes 4..8) is the self-relative DISTANCE to
+the CIE, so it differs between two identical FDEs at different
+offsets — hashing it as content wrongly distinguished every twin and
+zeroed folds on ALL unwind-table-bearing functions (the common case;
+earlier ICF tests used `-fno-asynchronous-unwind-tables`). Masked
+like a relocation site; folds restored. This matches mold's FDE
+hashing and is stronger than lld (which refuses to fold
+unwind-bearing sections at all).
+
+**Function pointers through data (--icf=all): correct as-is.** Calls
+through `.data`-held pointers to folded twins land on the shared
+body — verified; the pointer-identity change is the flag's documented
+contract.
+
+**Shared-library folded exports via dlopen: correct as-is.** Two
+identical exported functions fold; both dynsym entries point at the
+one body; `dlsym` of each returns the shared address and both call
+correctly.
+
+Two new adversarial regression tests (wrong-CFI must not fold;
+unwind-table-bearing twins MUST fold — the regression guard), plus
+the round-85 catch-type and rodata tests. Suite 254/0; mold self-link
+20,453 folds (FDE identity cost 2 folds net), text −12.1%; refs
+byte-identical; gate green. The ICF trust story now covers code,
+data, exception tables, AND unwind rules — every dimension where
+identical bytes can carry different meaning.
+
 ## Update — 2026-07-23 (round 85): ICF v2 — a live correctness bug found by chasing the fold gap
 
 Chasing mold's larger fold volume paid off in an unexpected way. The
