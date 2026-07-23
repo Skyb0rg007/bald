@@ -5,6 +5,53 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-23 (round 92): RELR layout + writer integration — shipped
+
+The round-91 encoder now has its layout and writer. `-z pack-relative-relocs`
+(and `--pack-dyn-relocs=relr`) packs a PIE's `R_*_RELATIVE` relocations into
+`.relr.dyn` (DT_RELR) instead of `.rela.dyn`. Opt-in; every fast path and the
+default output are byte-for-byte unchanged (W5/W6/W8 refs still identical).
+
+**The two-pass, as blueprinted.** `.relr.dyn` sits in a RO segment before its
+RW targets, so its size shifts the very addresses it encodes — but the encoded
+word count is shift-invariant (all targets move uniformly). `bald_layout::compute`
+lays out once with `.relr.dyn` sized 0, calls the shared `relr_addresses` walk +
+`encode_relr` to get the word count, then re-lays-out with the exact size. The
+size hint rides out-of-band in an `AtomicU64` on `Options`, so `build` /
+`build_dynamic_shape` keep their pre-RELR signatures — the non-RELR path is one
+pass, unchanged. `relr_addresses` (in bald-reloc) is THE single source of which
+sites are relative, feeding both the sizing pass and the writer so a
+count/emit mismatch is impossible. glibc's loader gate is honored: a dynamic exe
+or `.so` using DT_RELR carries a bare `GLIBC_ABI_DT_RELR` verneed (so an old
+loader refuses rather than mis-relocating); static-pie self-relocates and needs
+none. If the marker is required but no linked DSO provides it, RELR falls back
+to `.rela.dyn`.
+
+**The ThinLTO trap — a `Vec` field cost +196K instructions on musl.** First
+integration passed every correctness check but blew the perf gate: musl +4.3%,
+entirely a single glibc `__memcpy_avx_unaligned_erms` (+195,755 Ir) in
+bald-input's archive-copy path — even though musl is a static link that runs
+ZERO RELR code. A field-by-field bisection pinned it: adding
+`provided_versions: Vec<&'static [u8]>` to `SharedObject` (a struct bald-input
+never even names) perturbed ThinLTO's whole-program codegen enough to flip that
+memcpy from inlined-SIMD to a glibc call. The field's *init* never runs on a
+static link — the compiled type change alone did it. Fix: store the one bit
+actually needed, `provides_relr_ver: bool`, computed at parse time. musl
+returned to the baseline exactly (memcpy 544K, was 739K). The broader w1/w6/w8
+staleness from the new dynamic-shape code was the routine PGO retrain (the
+profile predated the code). Ledger rule reaffirmed: **grow a hot shared struct
+by a `Vec` and you gamble the whole binary's codegen — carry the minimal type.**
+
+Gate green, no baseline ratchet: w1 +0.3%, w5 +0.2%, w6 +0.5%, w8 +0.4%,
+musl +0.0%, w6null +0.1%.
+
+**Validation.** Suite 169 integration tests 0-fail (3 new RELR: static-pie,
+dynamic-pie-with-marker, shared-lib-dlopen — each links via the gcc driver and
+runs, the executables 10/10 under ASLR). Encoder property tests (round 91)
+intact. Refs W5/W6/W8 byte-identical. corpus-check OK. Size win confirmed: the
+static-pie probe's `.relr.dyn` is 296 bytes vs the 528-byte `.rela.dyn` it
+replaces, and the test asserts `.relr.dyn < .rela.dyn` on every build.
+
 ## Update — 2026-07-23 (round 91): RELR compact relative relocations — encoder + integration blueprint
 
 RELR (DT_RELR) packs a PIE's `R_*_RELATIVE` relocations into a bitmap

@@ -1128,3 +1128,58 @@ pub fn target_of(gidx: Option<u32>, file_idx: u32, sym_idx: u32) -> GotTarget {
         None => GotTarget::Local(file_idx, sym_idx),
     }
 }
+
+/// The addresses of every R_*_RELATIVE dynamic relocation site, sorted,
+/// for RELR packing. THE SINGLE SOURCE for which sites are relative: both
+/// `.relr.dyn` sizing (the layout two-pass) and `.relr.dyn` content (the
+/// writer) call this, so the two can never disagree — an emit/size mismatch
+/// would corrupt the reloc stream. It mirrors the RELATIVE walks in
+/// `write_dynamic` exactly, keeping only the site address (the value is
+/// already written in place — apply writes S+A for R_*_64 even in PIE, so
+/// the loader's in-place bias add produces the final value).
+pub fn relr_addresses(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &Layout,
+) -> Result<Vec<u64>> {
+    let Some(d) = &layout.dynamic else {
+        return Ok(Vec::new());
+    };
+    let mut addrs: Vec<u64> = Vec::new();
+    // Absolute 64-bit data sites that resolve base-relative (PIE only).
+    if layout.pie {
+        for (fi, obj) in files.iter().enumerate() {
+            for &(shndx, ri) in &layout.abs64_sites[fi] {
+                let shndx = shndx as usize;
+                let pl = &layout.placements[fi][shndx];
+                let osec = &layout.outsecs[pl.out_sec as usize];
+                let rela = &obj.relas_for(shndx)?[ri as usize];
+                if base_relative_target(files, fi as u32, obj, resolution, Some(d), rela.sym()) {
+                    addrs.push(osec.addr + pl.offset + rela.r_offset);
+                }
+            }
+        }
+    }
+    // GOT `Addr` slots holding base-relative addresses (any PIC output).
+    for &(entry, goff) in &layout.got.entries {
+        let GotEntry::Addr(target) = entry else { continue };
+        let slot_at = layout.got_addr + goff;
+        match target {
+            GotTarget::Global(gidx) => {
+                if !d.glob_dat.contains(&gidx)
+                    && base_relative_global(files, resolution, Some(d), gidx)
+                {
+                    addrs.push(slot_at);
+                }
+            }
+            GotTarget::Local(f, sidx) => {
+                let sym = &files[f as usize].symbols[sidx as usize];
+                if !sym.is_abs() && !sym.is_undef() {
+                    addrs.push(slot_at);
+                }
+            }
+        }
+    }
+    addrs.sort_unstable();
+    Ok(addrs)
+}

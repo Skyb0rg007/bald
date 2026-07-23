@@ -111,7 +111,40 @@ fn is_relro(name: &[u8], now: bool) -> bool {
 }
 
 
+/// Layout entry. When `-z pack-relative-relocs` is set, relative dynamic
+/// relocations pack into `.relr.dyn` — whose encoded size depends on the
+/// addresses it encodes, which its own size shifts (it precedes every
+/// relative-reloc target in the one RW segment). That circularity resolves
+/// by a two-pass: `.relr.dyn` sized 0 for pass 1 gives the correct encoded
+/// WORD COUNT (invariant under the uniform shift its real size imposes),
+/// then pass 2 sizes it exactly and re-lays-out. The non-RELR path is a
+/// single `compute_inner` call, byte-for-byte the same code as before RELR;
+/// the size hint rides out-of-band in `opts.relr_hint` so the hot
+/// `build`/`build_dynamic_shape` signatures are untouched.
 pub fn compute(
+    files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &mut Resolution,
+    discarded: &[Option<Vec<bool>>],
+    opts: &Options,
+    pre: Option<bald_layout_bin::PreLayout>,
+    folds: &[((u32, u32), (u32, u32))],
+) -> Result<Layout> {
+    let l0 = compute_inner(files, dsos, resolution, discarded, opts, pre, folds)?;
+    if !opts.pack_relative_relocs || l0.dynamic.as_ref().and_then(|d| d.relr_dyn_sec).is_none() {
+        return Ok(l0);
+    }
+    let addrs = bald_layout_dyn::relr_addresses(files, resolution, &l0)?;
+    let relr_bytes = bald_elf::encode_relr(&mut addrs.clone()).len() as u64 * 8;
+    // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
+    // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
+    opts.relr_hint.store(relr_bytes, std::sync::atomic::Ordering::Relaxed);
+    let l1 = compute_inner(files, dsos, resolution, discarded, opts, None, folds);
+    opts.relr_hint.store(0, std::sync::atomic::Ordering::Relaxed);
+    l1
+}
+
+fn compute_inner(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &mut Resolution,

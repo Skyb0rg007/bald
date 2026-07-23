@@ -356,6 +356,7 @@ pub struct DynInfo {
     /// Number of exported symbols in .gnu.hash (copies + aliases).
     pub gnu_hash_nexports: u32,
     pub rela_dyn_sec: Option<u32>,
+    pub relr_dyn_sec: Option<u32>,
     pub rela_plt_sec: Option<u32>,
     pub plt_sec: Option<u32>,
     pub got_plt_sec: Option<u32>,
@@ -639,6 +640,13 @@ pub struct Options<'a> {
     pub build_id: Option<bald_args::BuildId>,
     pub relro: bool,
     pub now: bool,
+    pub pack_relative_relocs: bool,
+    /// Out-of-band size hint (bytes) for `.relr.dyn`, threaded through layout
+    /// without perturbing the hot-path signatures. 0 on pass 1 (the section is
+    /// sized to nothing); pass 2 sets it to the exact encoded size. See
+    /// `bald_layout::compute`. Atomic so `Options` stays `Sync` (it is shared
+    /// across threads during concurrent pre-layout).
+    pub relr_hint: std::sync::atomic::AtomicU64,
     pub shared: bool,
     pub soname: Option<&'a str>,
     /// Export all defined globals from an executable's dynsym (-E).

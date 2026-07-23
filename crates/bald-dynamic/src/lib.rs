@@ -38,6 +38,13 @@ pub struct SharedObject {
     pub undefs: Vec<&'static [u8]>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
+    /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
+    /// .gnu.version_d — a bare version no imported symbol references, but
+    /// which a dynamic output using DT_RELR must depend on so an old loader
+    /// refuses to map it rather than mis-relocating. A single bool (not the
+    /// full version-name list) keeps `SharedObject`'s layout minimal:
+    /// growing this hot struct perturbs ThinLTO's whole-program codegen.
+    pub provides_relr_ver: bool,
 }
 
 fn cast_slice<T: bytemuck::Pod>(
@@ -80,6 +87,7 @@ impl SharedObject {
         // Locate the version sections first so dynsym parsing can attach the
         // version name to each definition.
         let verdef_names = parse_verdef(data, sections)?;
+        let provides_relr_ver = verdef_names.values().any(|v| *v == b"GLIBC_ABI_DT_RELR");
         let versym: Option<&'static [u16]> = sections
             .iter()
             .find(|s| s.sh_type == SHT_GNU_VERSYM)
@@ -220,6 +228,7 @@ impl SharedObject {
         Ok(SharedObject {
             name,
             soname,
+            provides_relr_ver,
             defs,
             undefs,
             as_needed,

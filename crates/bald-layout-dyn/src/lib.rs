@@ -15,6 +15,7 @@ use bald_reloc::{
     base_relative_global, base_relative_target, interposable_gidx, scan_file,
     ScanResult,
 };
+pub use bald_reloc::relr_addresses;
 use bald_resolve::{Definition, Resolution};
 
 /// O(1) name tag for the auto-export Bloom prescreen: length plus the
@@ -360,11 +361,15 @@ pub fn build_dynamic_shape(
     opts: &Options,
     pre: Option<ScanPre>,
 ) -> Result<DynShape> {
+    // Out-of-band `.relr.dyn` size hint (see `bald_layout::compute`): 0 on
+    // pass 1, exact encoded byte size on pass 2.
+    let relr_hint = opts.relr_hint.load(std::sync::atomic::Ordering::Relaxed);
     let Options {
         interp,
         pie,
         relro,
         now,
+        pack_relative_relocs,
         shared,
         soname,
         rpath,
@@ -376,6 +381,21 @@ pub fn build_dynamic_shape(
         ..
     } = *opts;
     let pic = pie || shared;
+    // RELR needs the loader to support DT_RELR. glibc gates this behind a
+    // versioned dependency GLIBC_ABI_DT_RELR: a dynamic exe or shared lib
+    // MUST carry a verneed for it (so an old loader refuses rather than
+    // mis-loads); a static-pie self-relocates with no loader check. If a
+    // marker is required but no linked DSO provides it, RELR is unsafe and
+    // we fall back to .rela.dyn.
+    let relr_needs_marker = pack_relative_relocs && pic && (shared || !dsos.is_empty());
+    let relr_provider: Option<u32> = if relr_needs_marker {
+        dsos.iter().position(|d| d.provides_relr_ver).map(|i| i as u32)
+    } else {
+        None
+    };
+    // RELR is safe to emit when: requested + PIC, and either no marker is
+    // needed (static-pie) or a provider was found.
+    let relr_ok = pack_relative_relocs && pic && (!relr_needs_marker || relr_provider.is_some());
     let sdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
     let mut st0 = std::time::Instant::now();
     let mut smark = |what: &str| {
@@ -484,6 +504,7 @@ pub fn build_dynamic_shape(
             gnu_hash_symoffset: 0,
             gnu_hash_nexports: 0,
             rela_dyn_sec: None,
+            relr_dyn_sec: None,
             rela_plt_sec: None,
             plt_sec: None,
             got_plt_sec: None,
@@ -796,6 +817,21 @@ pub fn build_dynamic_shape(
                 }
             }
             versym.extend(std::iter::repeat_n(VER_NDX_GLOBAL, d.copy_aliases.len()));
+            // RELR bare version dependency: add GLIBC_ABI_DT_RELR to the
+            // providing DSO's verneed. No versym references it — it exists
+            // only so the loader verifies DT_RELR support before mapping.
+            if let Some(dso) = relr_provider {
+                const RELR_VER: &[u8] = b"GLIBC_ABI_DT_RELR";
+                seen.entry((dso, RELR_VER)).or_insert_with(|| {
+                    let i = next_ver;
+                    next_ver += 1;
+                    let name_off = d.dynstr.len() as u32;
+                    d.dynstr.extend_from_slice(RELR_VER);
+                    d.dynstr.push(0);
+                    per_dso.entry(dso).or_default().push((elf_hash(RELR_VER), i, name_off));
+                    i
+                });
+            }
             // Emit versioning if any import is versioned or we define our own
             // versions (a --version-script with named nodes).
             if next_ver > 2 || !d.verdefs.is_empty() {
@@ -1037,9 +1073,16 @@ pub fn build_dynamic_shape(
                 GotEntry::Addr(_) => 0,
             })
             .sum();
+        // RELR: R_*_RELATIVE relocs leave .rela.dyn and pack into
+        // .relr.dyn (DT_RELR). Only PIC outputs have relative relocs, and
+        // the encoded size is supplied by the layout two-pass (relr_hint);
+        // it is shift-invariant, so the pass-1 hint (0) yields the correct
+        // count that pass 2 sizes with.
+        let use_relr = relr_ok && relative_count > 0;
+        let relr_relative = if use_relr { relative_count } else { 0 };
         let n_rela_dyn = (d.glob_dat.len() + d.copies.len()) as u64
             + tls_reloc_count
-            + relative_count
+            + (relative_count - relr_relative)
             + irelative_count
             + symbolic_count;
         if n_rela_dyn > 0 {
@@ -1048,6 +1091,13 @@ pub fn build_dynamic_shape(
             o.align = 8;
             o.size = n_rela_dyn * 24;
             d.rela_dyn_sec = Some(s);
+        }
+        if use_relr {
+            let s = outsecs.get_sec(b".relr.dyn", SHF_ALLOC, SHT_RELR);
+            let o = &mut outsecs[s as usize];
+            o.align = 8;
+            o.size = relr_hint;
+            d.relr_dyn_sec = Some(s);
         }
         if !d.plt_syms.is_empty() {
             let n = d.plt_syms.len() as u64;
@@ -1121,6 +1171,7 @@ pub fn build_dynamic_shape(
             + d.runpath_off.is_some() as u64 // DT_RUNPATH
             + init_fini_tags
             + if n_rela_dyn > 0 { 3 } else { 0 }
+            + if use_relr { 3 } else { 0 } // DT_RELR RELRSZ RELRENT
             + if d.plt_sec.is_some() { 4 } else { 0 }
             + d.gnu_version_sec.is_some() as u64 // DT_VERSYM
             + if d.gnu_version_r_sec.is_some() { 2 } else { 0 } // VERNEED VERNEEDNUM

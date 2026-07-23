@@ -403,7 +403,17 @@ pub fn write_dynamic(
         // image (PIE): the loader adds the load bias. Order and predicates
         // mirror layout.rs's counting pass exactly.
         if layout.pie {
+            // When `.relr.dyn` is present these base-relative relocs pack
+            // there instead of into `.rela.dyn` (layout sized `.rela.dyn`
+            // without them). The classification walk still runs — it also
+            // collects the symbolic abs64 sites that DO stay in `.rela.dyn` —
+            // but the RELATIVE emission is suppressed here and re-materialized
+            // from `relr_addresses` into `.relr.dyn` below.
+            let relr_active = d.relr_dyn_sec.is_some();
             let mut emit_relative = |off: &mut usize, at: u64, value: u64| {
+                if relr_active {
+                    return;
+                }
                 let r = Rela {
                     r_offset: at,
                     r_info: layout.arch.r_relative() as u64,
@@ -563,6 +573,23 @@ pub fn write_dynamic(
         }
     }
 
+    // .relr.dyn: the base-relative sites (suppressed from .rela.dyn above)
+    // packed as a DT_RELR bitmap. `relr_addresses` is the SAME source layout
+    // sized the section from, so the encoded word count matches its size
+    // exactly (asserted). Encoding is shift-invariant, so the addresses here
+    // — final, post-pass-2 — pack into the same number of words.
+    if let Some(relr_sec) = d.relr_dyn_sec {
+        let mut addrs = bald_reloc::relr_addresses(files, resolution, layout)?;
+        let words = bald_elf::encode_relr(&mut addrs);
+        let rs = sec(relr_sec);
+        debug_assert_eq!(words.len() as u64 * 8, rs.size, "relr size mismatch");
+        let mut o = rs.offset as usize;
+        for w in &words {
+            out[o..o + 8].copy_from_slice(&w.to_le_bytes());
+            o += 8;
+        }
+    }
+
     // .gnu.version: one u16 per .dynsym entry (parallel to `dynsyms`).
     if let Some(vs) = d.gnu_version_sec {
         let off = sec(vs).offset as usize;
@@ -692,6 +719,13 @@ pub fn write_dynamic(
         dyns.push(Dyn { d_tag: DT_RELA, d_val: sec(rd).addr });
         dyns.push(Dyn { d_tag: DT_RELASZ, d_val: sec(rd).size });
         dyns.push(Dyn { d_tag: DT_RELAENT, d_val: 24 });
+    }
+    // DT_RELR: the compact relative-reloc bitmap. The loader applies these
+    // before DT_RELA, adding the load bias to each in-place value.
+    if let Some(rr) = d.relr_dyn_sec {
+        dyns.push(Dyn { d_tag: DT_RELR, d_val: sec(rr).addr });
+        dyns.push(Dyn { d_tag: DT_RELRSZ, d_val: sec(rr).size });
+        dyns.push(Dyn { d_tag: DT_RELRENT, d_val: 8 });
     }
     if let (Some(rp), Some(gp)) = (d.rela_plt_sec, d.got_plt_sec) {
         dyns.push(Dyn { d_tag: DT_JMPREL, d_val: sec(rp).addr });

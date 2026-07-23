@@ -279,6 +279,8 @@ fn link(args: &args::Args) -> Result<()> {
         build_id: args.build_id.clone(),
         relro: args.relro,
         now: args.now,
+        pack_relative_relocs: args.pack_relative_relocs,
+        relr_hint: std::sync::atomic::AtomicU64::new(0),
         shared: args.shared,
         soname: args.soname.as_deref(),
         export_dynamic: args.export_dynamic,

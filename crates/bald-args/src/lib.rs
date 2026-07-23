@@ -138,6 +138,9 @@ pub struct Args {
     /// Resolve all relocations at load time (BIND_NOW); makes .got.plt RELRO
     /// too (full RELRO).
     pub now: bool,
+    /// Pack R_*_RELATIVE dynamic relocations into the compact RELR bitmap
+    /// (.relr.dyn / DT_RELR). -z pack-relative-relocs / --pack-dyn-relocs=relr.
+    pub pack_relative_relocs: bool,
     /// Build a shared library (ET_DYN, no interpreter, exported dynsym,
     /// undefined symbols permitted).
     pub shared: bool,
@@ -226,6 +229,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut build_id: Option<BuildId> = None;
     let mut relro = true;
     let mut now = false;
+    let mut pack_relative_relocs = false;
     let mut shared = false;
     let mut soname: Option<String> = None;
     let mut export_dynamic = false;
@@ -361,6 +365,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 &mut execstack,
                 &mut relro,
                 &mut now,
+                &mut pack_relative_relocs,
                 &mut no_undefined,
                 &mut allow_multiple_def,
                 &mut max_page_size,
@@ -371,10 +376,21 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 &mut execstack,
                 &mut relro,
                 &mut now,
+                &mut pack_relative_relocs,
                 &mut no_undefined,
                 &mut allow_multiple_def,
                 &mut max_page_size,
             )?,
+            "--pack-dyn-relocs" => match &*next(arg)? {
+                "relr" => pack_relative_relocs = true,
+                "none" => pack_relative_relocs = false,
+                other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
+            },
+            s if s.starts_with("--pack-dyn-relocs=") => match &s["--pack-dyn-relocs=".len()..] {
+                "relr" => pack_relative_relocs = true,
+                "none" => pack_relative_relocs = false,
+                other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
+            },
             "-u" | "--undefined" | "--require-defined" => undefined.push(next(arg)?.to_string()),
             "--exclude-libs" => {
                 let v = next(&arg)?;
@@ -532,6 +548,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         build_id,
         relro,
         now,
+        pack_relative_relocs,
         shared,
         soname,
         rpath,
@@ -567,6 +584,7 @@ fn handle_z(
     execstack: &mut Option<bool>,
     relro: &mut bool,
     now: &mut bool,
+    pack_relative_relocs: &mut bool,
     no_undefined: &mut bool,
     allow_multiple_def: &mut bool,
     max_page_size: &mut Option<u64>,
@@ -577,6 +595,7 @@ fn handle_z(
         "relro" => *relro = true,
         "norelro" => *relro = false,
         "now" => *now = true,
+        "pack-relative-relocs" => *pack_relative_relocs = true,
         "lazy" => *now = false,
         "defs" => *no_undefined = true,
         "undefs" => *no_undefined = false,
