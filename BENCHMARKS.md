@@ -754,6 +754,43 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 83): hunting a breakthrough — template linking falsified, cross-output reuse banked
+
+The hypothesis worth chasing: real builds link MANY binaries sharing
+most inputs (`cargo test`, `make check` — fifty outputs, 95% common
+objects), and no mainstream linker exploits cross-output redundancy.
+Two ideas tested:
+
+**Template linking (cross-output patching): falsified with a
+mechanism.** The dream: link one test binary fully, produce siblings
+through the existing shape-preserving patcher by treating "same line,
+different driver object" as one-object drift. Groundwork held —
+output bytes are input-path-neutral (a driver renamed to a stable
+path links byte-identically), so template swaps are WELL-DEFINED. But
+the patcher's shape gate requires an unchanged relocation reference
+set, and real sibling drivers differ precisely by which library
+functions they call: the swap was silently served by a FULL link (the
+verdict marker, not the byte-compare, told the truth — identity holds
+trivially when the "patch" is a full link; round 63's lesson about
+checking the mechanism, not the outcome, applies to features too).
+Widening the shape envelope to changed reference sets means redoing
+resolution and layout — that IS a full link. Closed, not deferred.
+
+**Cross-output parse reuse: works TODAY, banked.** `BALD_CACHE=<one
+shared path>` across sibling links serves the parse-layer tables
+(name hashes, COMDAT signatures, gc edges, merge scans) to every
+binary in the build: **~14% wall per sibling at mold scale**
+(162.0ms vs 187.7ms cold on the current noisy box; the ratio is the
+robust claim). Byte-identical to cache-off links; 4 concurrent
+sibling links sharing one cache file verified byte-identical (racing
+writers degrade hit rate, never correctness — the round-72
+corruption guarantee doing its job). Pinned by a regression test;
+README documents the pattern. The null/patch records inside a shared
+file describe whichever output linked last and are identity-rejected
+by the others — by design, at the cost of thrash; a per-output
+sidecar plus shared parse store is the ergonomic upgrade if this
+pattern earns real use.
+
 ## Update — 2026-07-23 (round 82): reading wild's source — the gap, fully attributed
 
 We have wild's source; this round read it with a measurement in hand

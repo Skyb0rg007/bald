@@ -83,6 +83,12 @@ link against.
   output. Every cached table is revalidated per file (size, mtime_ns,
   and content probes over the symbol and section-name tables) — stricter
   than the mtime-only rules of the build system invoking the linker.
+  The cache also works ACROSS outputs: point several links of a
+  test-suite build at one file (`BALD_CACHE=/path/shared.cache`) and
+  sibling binaries sharing most inputs get their parse tables served
+  (~14% wall at mold scale per sibling, byte-identical, safe under
+  concurrent links — a racing or stale cache degrades to a full link,
+  never a wrong output).
   Stated trust boundary (shared with every mtime-based tool, make and
   ninja included): a file rewritten with identical size AND identical
   nanosecond mtime but different bytes is indistinguishable by stat and
