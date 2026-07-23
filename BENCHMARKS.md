@@ -5,6 +5,41 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-23 (round 95): W8 diet — investigated, no shippable Ir win (falsification)
+
+Profiled W8 to find the "gc-sections gap." Two findings, one of them a
+retraction of my own premise:
+
+1. **W8 is not `-ffunction-sections`-heavy — it's just `--gc-sections`.**
+   Function-by-function, W8 and W6 are *identical* on the shared work
+   (parse_impl 45.1M both, scan_file, apply_relocations, nul_len_avx2 all
+   equal): same input objects. W8's entire +80M Ir over W6 is the liveness
+   mark/sweep. So there is no per-section-count blowup to diet; the earlier
+   "10× sections" guess was wrong.
+
+2. **The gc path is Ir-tight; the one available micro-opt is contention-only,
+   invisible to the Ir gate, and unmeasurable on this box.** The gc cost is a
+   dense targets-table build (23M — resolve every referenced global to its
+   defining section, via `mid.peek_def` because gc runs *overlapped* with
+   `resolve_finish`, so the final resolution isn't available to read) plus a
+   compact-edge drain (10.5M). Both are inherent. The only lever found was a
+   test-before-test-and-set in `Live::mark` (skip the atomic RMW when the bit
+   is already set — correct because marking is monotone). Measured on
+   identical builds it *adds* +112K Ir (+0.02%): under single-threaded
+   callgrind there is no contention to avoid, so the extra relaxed load is
+   pure overhead. Its real benefit — less cache-line ping-pong on hot targets
+   during the parallel drain — only exists on many-core hardware and is
+   sub-millisecond against this 4-core box's ~80ms wall-clock noise. Not
+   shipped: an unmeasurable change that raises the gate's Ir is the wrong
+   trade under this project's discipline.
+
+Net: **no W8 Ir win banked.** Combined with round 94 (bald is at wall-clock
+parity with wild on W8), the honest conclusion is W8 needs no diet — its cost
+is fundamental `--gc-sections` work and bald is already competitive. Recorded
+so a future round doesn't re-chase it. The measurable opportunity remains where
+the margin is real: bald's reproducible ~35–40% lead over wild on small /
+many-object links (musl, W1).
+
 ## Update — 2026-07-23 (round 94): standings CORRECTION — round 93's large-link numbers were measurement artifacts
 
 Round 93 is wrong and this retracts its headline. Re-measuring with a proper
