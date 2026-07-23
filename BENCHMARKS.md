@@ -5,7 +5,52 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-23 (round 94): standings CORRECTION — round 93's large-link numbers were measurement artifacts
+
+Round 93 is wrong and this retracts its headline. Re-measuring with a proper
+**interleaved** harness (alternate bald/wild per sample, unique output path
+every run so nothing can null-link, 25 samples) tells a different, honest story.
+
+What round 93 got wrong:
+- **"W6 bald 5.6ms, 12× win" was an artifact.** Unreproducible — every clean
+  cold W6 link is ~80–100ms (matches the `--stats` phase sum and the fork
+  parent-return time). The 5.6ms run even reported its output as BROKEN. The
+  best-of-N harness latched onto a transient fast/broken run and I read it as a
+  real time. Rule (again): a wall-clock number that contradicts the phase-sum
+  is an artifact, not a win.
+- **The large-link margins vs wild are inside the box's noise**, exactly the
+  round-75 warning. Interleaved W6: bald min 96 / median 173ms vs wild min 99 /
+  median 176ms — a dead heat, and the 96→173ms spread on ONE linker dwarfs any
+  bald-vs-wild gap. Non-interleaved batches (all-bald-then-all-wild) drift with
+  system load and manufactured both round 93's fake win AND a fake 10–25% loss I
+  saw mid-investigation. Only interleaving cancels that drift.
+
+What actually holds up (interleaved, margin exceeds noise, reproducible):
+
+| workload            | bald (min/med)   | wild (min/med)   | verdict |
+|---------------------|------------------|------------------|---------|
+| musl static         | 6.6 / 7.7 ms     | 10.0 / 11.3 ms   | **bald wins ~35%** |
+| W1 many-object      | 17.9 / 19.3 ms   | 29.3 / 33.0 ms   | **bald wins ~40%** |
+| W5 C++ archive      | 23 / ~60 ms      | 20 / ~30 ms      | noise-bound (bald higher variance) |
+| W6 mold self-link   | 96 / 173 ms      | 99 / 176 ms      | **parity, within noise** |
+| W8 gc-sections      | ~95 / ~110 ms    | ~76 / ~82 ms*    | not resolvable by wall clock here |
+
+Honest conclusion: **bald decisively beats wild on small/many-object links;
+on the large mold-scale links the two are indistinguishable by wall clock on
+this shared THP-less container.** Round 93's "leads 4/5" is withdrawn.
+
+Consequence for the "W8 diet": chasing a wild wall-clock gap on W8 is not
+validatable here — there is no reliable gap to close. The box-independent
+lever that IS meaningful is bald's own **instruction + fault count** (what the
+perf-gate tracks). W8 is bald's heaviest workload (546M Ir; write phase alone
+~13k page faults, ~10.9MB of per-section layout allocation from
+`-ffunction-sections`), so an Ir/fault diet there is real work with a
+measurable target — just measured by callgrind/`--stats`, never by racing
+wild's wall clock on this machine. (*W8 wild numbers are non-interleaved and
+carry the same noise caveat.)
+
 ## Update — 2026-07-23 (round 93): standings re-check vs wild — bald leads 4/5, W8 the exception
+### (RETRACTED by round 94 — the large-link numbers below are measurement artifacts; see above.)
 
 First full wall-clock standings since ICF (84–90) and RELR (91–92) landed.
 Production defaults (each linker's own fork/exit trick counted — we measure the
