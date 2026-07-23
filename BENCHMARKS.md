@@ -26,20 +26,29 @@ to `Elf64_Chdr ++ zlib-stream`, sets `SHF_COMPRESSED`, and re-flows just the
 non-alloc file-offset suffix. The writer skips copy jobs for those sections and
 drops the prebuilt blob in; the shdr builder, `symtab_off`, and `e_shoff` all
 re-derive from the shrunken `file_data_end` automatically — the tuned write
-concurrency is untouched. `SHF_MERGE` debug sections (`.debug_str`,
-`.debug_line_str`) have no copy jobs and are left raw — an honest v1 limit
-(merge-debug compression is a follow-up).
+concurrency is untouched.
+
+**Merge sections too.** `.debug_str`/`.debug_line_str` are `SHF_MERGE` string
+sections with no copy jobs — their bytes come from the deduplicated-fragment
+loop, not `apply_relocations`. `compress_debug_sections` assembles those the
+same way the writer's merge loop does (owning occurrence of each fragment, no
+relocations) into the scratch buffer, so the compressed content matches
+byte-for-byte; the writer's merge loop then skips compressed targets. Since
+`.debug_str` is usually the largest debug section, this roughly doubles the
+win on C++: the probe went 119K→95K with job-sections only, 119K→60K
+(**−49%**) with `.debug_str` included.
 
 **Validation.** Determinism (fixed zlib level → byte-identical output across
 runs — the trust invariant holds). readelf transparently inflates the sections
-and the decoded DWARF is **byte-identical to the uncompressed build**; gdb
-resolves functions and line info; sqlite links, runs SQL + integrity check.
-Size wins: a `-g` C++ probe 119K→95K; **sqlite `-g` 4.09MB→2.64MB (−35%)** (7
-sections compressed, `.debug_str` left raw). Suite 171 integration tests
-0-fail (2 new: roundtrip + determinism). Refs W5/W6/W8 byte-identical
-(compression off by default). corpus-check OK. Gate green after the routine
-PGO retrain (the `build_jobs` signature gained a `record` flag; the profile
-predated it — w1/w6/w8 were +1.6–2.0% stale, back to ≤+0.2% retrained).
+and the decoded DWARF is **byte-identical to the uncompressed build** (strings
+included); gdb resolves functions and line info; sqlite links, runs SQL +
+integrity check. Size: `-g` C++ probe 119K→60K (−49%); sqlite `-g`
+4.09MB→2.57MB (−37%). Suite 171 integration tests 0-fail (2 new: roundtrip
+asserting `.debug_info` AND merge `.debug_str` compress, + determinism). Refs
+W5/W6/W8 byte-identical (compression off by default). corpus-check OK. Gate
+green (the round's first cut needed the routine PGO retrain after `build_jobs`
+gained a `record` flag — w1/w6/w8 were +1.6–2.0% stale, ≤+0.2% retrained; the
+merge extension needed no further retrain).
 
 ## Update — 2026-07-23 (round 95): W8 diet — investigated, no shippable Ir win (falsification)
 

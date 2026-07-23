@@ -456,8 +456,15 @@ pub fn write(
         if !fm.frags.iter().any(|f| f.owned) {
             continue;
         }
-        let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
         let osec = &layout.outsecs[fm.outsec as usize];
+        // A compressed .debug_str/.debug_line_str section's bytes come from
+        // its prebuilt blob (below), not the merge fragments — skip it so the
+        // uncompressed strings don't overwrite the blob and overrun the now
+        // smaller section.
+        if osec.flags & SHF_COMPRESSED != 0 {
+            continue;
+        }
+        let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
         for f in fm.frags {
             if !f.owned {
                 continue;
@@ -1424,6 +1431,11 @@ pub fn compress_debug_sections(
     layout: &mut Layout,
 ) -> Vec<(u32, Vec<u8>)> {
     let (buckets, _) = build_jobs(files, layout, false);
+    // Output sections that receive SHF_MERGE fragments (`.debug_str`,
+    // `.debug_line_str`, `.comment`): these have no copy jobs, so they need
+    // the merge path below to assemble their bytes.
+    let merge_targets: std::collections::HashSet<u32> =
+        layout.merge.values().map(|fm| fm.outsec).collect();
     let mut blobs: Vec<(u32, Vec<u8>)> = Vec::new();
     // Phase 1: assemble each candidate's relocated content and deflate it.
     // Purely an immutable read of `layout`.
@@ -1432,11 +1444,13 @@ pub fn compress_debug_sections(
             continue;
         }
         let jobs = &buckets[idx];
-        if jobs.is_empty() {
-            continue; // SHF_MERGE (.debug_str) or empty: leave raw
+        let is_merge = merge_targets.contains(&(idx as u32));
+        if jobs.is_empty() && !is_merge {
+            continue; // no content
         }
         let mut scratch = vec![0u8; osec.size as usize];
         let mut ok = true;
+        // Job-assembled sections (.debug_info, .debug_line, …): copy + relocate.
         for job in jobs {
             let rel = (job.out_off - osec.offset) as usize;
             let obj = &files[job.file as usize];
@@ -1450,6 +1464,29 @@ pub fn compress_debug_sections(
             if apply_relocations(job, dst, obj, resolution, layout, src).is_err() {
                 ok = false;
                 break;
+            }
+        }
+        // SHF_MERGE debug sections (.debug_str, .debug_line_str): the owning
+        // occurrence of each deduplicated fragment writes its bytes (merge
+        // strings carry no relocations), mirroring the writer's merge loop —
+        // so the assembled buffer matches what `write` would have emitted.
+        if ok && is_merge {
+            for ((fi, shndx), fm) in &layout.merge {
+                if fm.outsec != idx as u32 {
+                    continue;
+                }
+                let Ok(data) = files[*fi as usize].section_bytes(*shndx as usize) else {
+                    ok = false;
+                    break;
+                };
+                for f in fm.frags {
+                    if !f.owned {
+                        continue;
+                    }
+                    let d = f.out_off as usize;
+                    scratch[d..d + f.len as usize]
+                        .copy_from_slice(&data[f.in_off as usize..(f.in_off + f.len) as usize]);
+                }
             }
         }
         if !ok {
