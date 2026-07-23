@@ -54,21 +54,34 @@ fn h(mut x: u64, v: u64) -> u64 {
 }
 
 /// A relocation's target, pre-resolved once. `Cand` targets participate in
-/// refinement; `Stable` tokens never change across rounds.
+/// refinement; the others never change across rounds. The relocation
+/// addend is folded into the target (not the structure seed): a reference
+/// into a merge section consumes it selecting a fragment, and two TUs'
+/// references to the same string literal sit at unrelated offsets.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
-    /// (candidate index, offset within it): the referenced symbol's
-    /// st_value — the addend is already folded into the stable part.
+    /// (candidate index, effective anchor = st_value + addend).
     Cand(u32, u64),
+    /// Non-merge, non-candidate target: identity token.
     Stable(u64),
+    /// Merge-section target: (file, shndx, byte offset). Compared and
+    /// hashed by fragment CONTENT + intra-fragment delta.
+    Merge(u32, u32, u64),
 }
 
 struct Cand {
     file: u32,
     shndx: u32,
+    /// The function's associated .gcc_except_table section, when one
+    /// exists. Byte-identical functions catching DIFFERENT types differ
+    /// only here (the typeinfo lives in the LSDA, not the code) — folding
+    /// across that difference silently rewrites catch behavior, so the
+    /// LSDA is part of the identity: its bytes and relocation targets
+    /// join the digest, the refinement, and the exact verify.
+    lsda: Option<u32>,
     /// Masked-content + structure digest (round-0 class seed).
     seed: u64,
-    /// One entry per relocation, in table order.
+    /// One entry per relocation: the function's, then the LSDA's.
     targets: Vec<Target>,
 }
 
@@ -110,6 +123,33 @@ fn addrsig_sections(obj: &bald_input::ObjectFile) -> Option<Vec<bool>> {
     Some(sig)
 }
 
+/// For a reference at byte `off` into a SHF_MERGE section: the enclosing
+/// fragment's bytes and the intra-fragment delta. Merge dedup keys whole
+/// fragments, so two references are output-equivalent iff fragment CONTENT
+/// and delta both match — never by suffix (bald does not suffix-merge).
+fn merge_fragment(
+    obj: &bald_input::ObjectFile,
+    shndx: u32,
+    off: u64,
+) -> Option<(&'static [u8], u64)> {
+    let shdr = obj.sections.get(shndx as usize)?;
+    let bytes = obj.section_bytes(shndx as usize).ok()?;
+    let off = off as usize;
+    if off >= bytes.len() {
+        return None;
+    }
+    if shdr.sh_flags & SHF_STRINGS != 0 && shdr.sh_entsize <= 1 {
+        // NUL-delimited fragments: start = after the previous NUL.
+        let start = bytes[..off].iter().rposition(|&c| c == 0).map_or(0, |p| p + 1);
+        let end = start + bytes[start..].iter().position(|&c| c == 0)? + 1;
+        Some((&bytes[start..end], (off - start) as u64))
+    } else {
+        let ent = shdr.sh_entsize.max(1) as usize;
+        let start = off / ent * ent;
+        Some((bytes.get(start..start + ent)?, (off - start) as u64))
+    }
+}
+
 pub fn compute(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
@@ -139,17 +179,22 @@ pub fn compute(
                 .iter()
                 .enumerate()
                 .filter(|(si, s)| {
-                    // Whole functions only: .text / .text.*. This
-                    // structurally excludes .init/.fini, whose sections are
-                    // FRAGMENTS the linker concatenates positionally —
-                    // folding crtn.o's .fini epilogue into its .init
-                    // epilogue (byte-identical!) was the first thing --icf
-                    // tried on a real glibc link, and _dl_fini jumped into
-                    // the void.
+                    // Whole-function .text sections, and under `all` also
+                    // whole-object read-only data. The name gates matter:
+                    // .init/.fini are FRAGMENTS the linker concatenates
+                    // positionally — folding crtn.o's .fini epilogue into
+                    // its .init epilogue (byte-identical!) was the first
+                    // thing --icf tried on a real glibc link, and _dl_fini
+                    // jumped into the void. SHF_MERGE data has its own
+                    // fragment-level dedup and stays out.
                     let name = obj.section_name(s);
-                    (name == b".text" || name.starts_with(b".text."))
+                    let text = (name == b".text" || name.starts_with(b".text."))
+                        && s.sh_flags & SHF_EXECINSTR != 0;
+                    let rodata = mode == IcfMode::All
+                        && (name == b".rodata" || name.starts_with(b".rodata."))
+                        && s.sh_flags & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS) == 0;
+                    (text || rodata)
                         && s.sh_type == SHT_PROGBITS
-                        && s.sh_flags & SHF_EXECINSTR != 0
                         && s.sh_flags & SHF_ALLOC != 0
                         && s.sh_flags & SHF_WRITE == 0
                         && s.sh_size > 0
@@ -171,6 +216,25 @@ pub fn compute(
     if order.len() < 2 {
         return Vec::new();
     }
+    // ".gcc_except_table.<suffix>" per file, keyed by suffix; the bare
+    // ".gcc_except_table" (no -ffunction-sections) is unattributable, so
+    // its presence makes the file's monolithic ".text" ineligible.
+    let lsda_maps: Vec<(FxHashMap<&'static [u8], u32>, bool)> = files
+        .par_iter()
+        .map(|obj| {
+            let mut m: FxHashMap<&'static [u8], u32> = FxHashMap::default();
+            let mut bare = false;
+            for (si, s) in obj.sections.iter().enumerate() {
+                let name = obj.section_name(s);
+                if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
+                    m.insert(suffix, si as u32);
+                } else if name == b".gcc_except_table" {
+                    bare = true;
+                }
+            }
+            (m, bare)
+        })
+        .collect();
 
     // --- Per-candidate digest + resolved target list. A candidate whose
     // relocations can't be walked cleanly is simply not folded.
@@ -178,9 +242,26 @@ pub fn compute(
         .par_iter()
         .map(|&(fi, si)| {
             let obj = &files[fi as usize];
+            let shdr = &obj.sections[si as usize];
+            // Associated exception table (see Cand::lsda).
+            let name = obj.section_name(shdr);
+            let (lmap, bare_lsda) = &lsda_maps[fi as usize];
+            let lsda = match name.strip_prefix(b".text.") {
+                Some(suffix) => lmap.get(suffix).copied(),
+                None if name == b".text" && *bare_lsda => return None,
+                None => None,
+            };
+            let mut seed = h(0xB0_1D, 0);
+            // Section kind partitions the class space: exec and data
+            // candidates land in different output sections and must never
+            // alias each other.
+            seed = h(seed, shdr.sh_flags & SHF_EXECINSTR);
+            let mut targets = Vec::new();
+            for &stream in [Some(si), lsda].iter().flatten() {
+                let si = stream;
             let bytes = obj.section_bytes(si as usize).ok()?;
             let relas = obj.relas_for(si as usize).ok()?;
-            let mut seed = h(0xB0_1D, bytes.len() as u64);
+            seed = h(seed, bytes.len() as u64);
             // Masked content: hash the gaps between relocation sites.
             let mut pos = 0usize;
             let hash_gap = |from: usize, to: usize, seed: &mut u64| {
@@ -193,7 +274,7 @@ pub fn compute(
                     *seed = h(*seed, b as u64);
                 }
             };
-            let mut targets = Vec::with_capacity(relas.len());
+            targets.reserve(relas.len());
             for r in relas {
                 let off = r.r_offset as usize;
                 let w = reloc_width(r.rtype());
@@ -201,22 +282,18 @@ pub fn compute(
                 pos = off + w;
                 seed = h(seed, r.r_offset);
                 seed = h(seed, r.rtype() as u64);
-                seed = h(seed, r.r_addend as u64);
                 // Resolve the target once.
                 let si_idx = r.sym() as usize;
                 if si_idx >= obj.symbols.len() {
                     return None;
                 }
-                let t = if si_idx < obj.first_global {
+                let add = r.r_addend as u64;
+                // (defining file, section, effective anchor) when the
+                // target resolves to a section, else a stable token.
+                let sec_target = if si_idx < obj.first_global {
                     match obj.sym_real_shndx(si_idx) {
-                        Some(x) => {
-                            let v = obj.symbols[si_idx].st_value;
-                            match cand_id.get(&(fi, x)) {
-                                Some(&c) => Target::Cand(c, v),
-                                None => Target::Stable(h(h(h(1, fi as u64), x as u64), v)),
-                            }
-                        }
-                        None => Target::Stable(h(2, obj.symbols[si_idx].st_value)),
+                        Some(x) => Ok((fi, x, obj.symbols[si_idx].st_value.wrapping_add(add))),
+                        None => Err(h(h(2, obj.symbols[si_idx].st_value), add)),
                     }
                 } else {
                     let gidx =
@@ -225,26 +302,36 @@ pub fn compute(
                         Definition::Section(sr) => {
                             let dobj = &files[sr.file as usize];
                             match dobj.sym_real_shndx(sr.sym as usize) {
-                                Some(x) => {
-                                    let v = dobj.symbols[sr.sym as usize].st_value;
-                                    match cand_id.get(&(sr.file, x)) {
-                                        Some(&c) => Target::Cand(c, v),
-                                        None => Target::Stable(h(
-                                            h(h(3, sr.file as u64), x as u64),
-                                            v,
-                                        )),
-                                    }
-                                }
-                                None => Target::Stable(h(4, gidx as u64)),
+                                Some(x) => Ok((
+                                    sr.file,
+                                    x,
+                                    dobj.symbols[sr.sym as usize].st_value.wrapping_add(add),
+                                )),
+                                None => Err(h(h(4, gidx as u64), add)),
                             }
                         }
-                        _ => Target::Stable(h(5, gidx as u64)),
+                        _ => Err(h(h(5, gidx as u64), add)),
                     }
+                };
+                let t = match sec_target {
+                    Ok((tf, tx, anchor)) => match cand_id.get(&(tf, tx)) {
+                        Some(&c) => Target::Cand(c, anchor),
+                        None => {
+                            let tshdr = &files[tf as usize].sections[tx as usize];
+                            if tshdr.sh_flags & SHF_MERGE != 0 {
+                                Target::Merge(tf, tx, anchor)
+                            } else {
+                                Target::Stable(h(h(h(1, tf as u64), tx as u64), anchor))
+                            }
+                        }
+                    },
+                    Err(tok) => Target::Stable(tok),
                 };
                 targets.push(t);
             }
             hash_gap(pos, bytes.len(), &mut seed);
-            Some(Cand { file: fi, shndx: si, seed, targets })
+            }
+            Some(Cand { file: fi, shndx: si, lsda, seed, targets })
         })
         .collect();
 
@@ -265,6 +352,18 @@ pub fn compute(
                     x = match *t {
                         Target::Cand(j, off) => h(h(x, class[j as usize]), off),
                         Target::Stable(s) => h(x, s),
+                        Target::Merge(tf, tx, off) => {
+                            match merge_fragment(&files[tf as usize], tx, off) {
+                                Some((frag, delta)) => {
+                                    let mut fh = h(6, delta);
+                                    for &b in frag {
+                                        fh = h(fh, b as u64);
+                                    }
+                                    h(x, fh)
+                                }
+                                None => h(x, h(h(7, tf as u64), h(tx as u64, off))),
+                            }
+                        }
                     };
                 }
                 x
@@ -291,39 +390,51 @@ pub fn compute(
         let (ca, cb) = (cands[a as usize].as_ref().unwrap(), cands[b as usize].as_ref().unwrap());
         let (oa, ob) = (&files[ca.file as usize], &files[cb.file as usize]);
         let (sa, sb) = (&oa.sections[ca.shndx as usize], &ob.sections[cb.shndx as usize]);
-        if sa.sh_size != sb.sh_size || sa.sh_addralign != sb.sh_addralign {
+        if sa.sh_size != sb.sh_size
+            || sa.sh_addralign != sb.sh_addralign
+            || (sa.sh_flags ^ sb.sh_flags) & SHF_EXECINSTR != 0
+        {
             return false;
         }
-        let (ba, bb) = match (
-            oa.section_bytes(ca.shndx as usize),
-            ob.section_bytes(cb.shndx as usize),
-        ) {
-            (Ok(x), Ok(y)) => (x, y),
-            _ => return false,
-        };
-        let (ra, rb) = match (oa.relas_for(ca.shndx as usize), ob.relas_for(cb.shndx as usize)) {
-            (Ok(x), Ok(y)) => (x, y),
-            _ => return false,
-        };
-        if ra.len() != rb.len() || ca.targets.len() != cb.targets.len() {
+        if ca.targets.len() != cb.targets.len() || ca.lsda.is_some() != cb.lsda.is_some() {
             return false;
         }
-        // Bytes between relocation sites must match exactly.
-        let mut pos = 0usize;
-        for (x, y) in ra.iter().zip(rb.iter()) {
-            if x.r_offset != y.r_offset
-                || x.rtype() != y.rtype()
-                || x.r_addend != y.r_addend
-            {
+        // Bytes between relocation sites must match exactly, for the
+        // function stream AND (when present) the LSDA stream. The addend
+        // is deliberately NOT compared: it belongs to the target (merge
+        // references consume it selecting a fragment) and target equality
+        // is checked below under exactly those rules.
+        let stream_equal = |xa: u32, xb: u32| -> bool {
+            let (ba, bb) = match (oa.section_bytes(xa as usize), ob.section_bytes(xb as usize)) {
+                (Ok(x), Ok(y)) => (x, y),
+                _ => return false,
+            };
+            let (ra, rb) = match (oa.relas_for(xa as usize), ob.relas_for(xb as usize)) {
+                (Ok(x), Ok(y)) => (x, y),
+                _ => return false,
+            };
+            if ba.len() != bb.len() || ra.len() != rb.len() {
                 return false;
             }
-            let off = x.r_offset as usize;
-            if ba.get(pos..off.min(ba.len())) != bb.get(pos..off.min(bb.len())) {
-                return false;
+            let mut pos = 0usize;
+            for (x, y) in ra.iter().zip(rb.iter()) {
+                if x.r_offset != y.r_offset || x.rtype() != y.rtype() {
+                    return false;
+                }
+                let off = x.r_offset as usize;
+                if ba.get(pos..off.min(ba.len())) != bb.get(pos..off.min(bb.len())) {
+                    return false;
+                }
+                pos = off + reloc_width(x.rtype());
             }
-            pos = off + reloc_width(x.rtype());
+            ba.get(pos.min(ba.len())..) == bb.get(pos.min(bb.len())..)
+        };
+        if !stream_equal(ca.shndx, cb.shndx) {
+            return false;
         }
-        if ba.get(pos.min(ba.len())..) != bb.get(pos.min(bb.len())..) {
+        if let (Some(la), Some(lb)) = (ca.lsda, cb.lsda)
+            && !stream_equal(la, lb)
+        {
             return false;
         }
         // Targets: identical stable token, or same final class + offset.
@@ -331,6 +442,15 @@ pub fn compute(
             (Target::Stable(p), Target::Stable(q)) => p == q,
             (Target::Cand(p, po), Target::Cand(q, qo)) => {
                 class[*p as usize] == class[*q as usize] && po == qo
+            }
+            (Target::Merge(pf, px, po), Target::Merge(qf, qx, qo)) => {
+                match (
+                    merge_fragment(&files[*pf as usize], *px, *po),
+                    merge_fragment(&files[*qf as usize], *qx, *qo),
+                ) {
+                    (Some((fa, da)), Some((fb, db))) => fa == fb && da == db,
+                    _ => false,
+                }
             }
             _ => false,
         })

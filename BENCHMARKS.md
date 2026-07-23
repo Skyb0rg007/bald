@@ -754,6 +754,46 @@ byte-identity, three referees, and 79M fuzz executions all missed —
 because every prior input lacked the one feature combination zlib
 has had since 2003.
 
+## Update — 2026-07-23 (round 85): ICF v2 — a live correctness bug found by chasing the fold gap
+
+Chasing mold's larger fold volume paid off in an unexpected way. The
+fair comparison first (round 84's "61% of mold" compared outputs with
+DIFFERENT plain baselines — corrected): mold's own fold delta is
+−18.0% text, bald v1's was −12.1%. Three changes this round:
+
+**The correctness bug (v1, shipped one round, caught by adversarial
+test construction here):** two byte-identical functions catching
+DIFFERENT exception types differ only in their LSDA's typeinfo
+reference — the machine code is identical. v1 folded them; the folded
+twin then unwound through the representative's LSDA and its exception
+ESCAPED its own handler (constructed repro: exit 242 where truth is
+65). The LSDA is now part of the fold identity: each candidate's
+`.gcc_except_table.<suffix>` joins the digest, the refinement, and
+the exact verify (typeinfo targets discriminate through the same
+token machinery); a monolithic `.text` in an object with a bare
+`.gcc_except_table` is ineligible — unattributable. This is the same
+class of bug lld prevents by refusing LSDA-bearing sections and mold
+by hashing FDEs; bald now matches mold's stronger form.
+
+**Read-only data folding under `all`:** `.rodata`/`.rodata.*`
+(non-MERGE) candidates, with the exec bit partitioning the class
+space so a byte-identical function and const table can never alias.
+
+**Merge-reference tokens:** references into SHF_MERGE sections now
+compare by fragment CONTENT + intra-fragment delta (fragment start
+found by scanning to the previous NUL — suffix references never
+falsely equate), not by (file, section, offset) identity — two TUs
+referencing the same string literal no longer block a fold. The
+relocation addend moved from the structure digest into the target
+token where it belongs.
+
+mold self-link: 20,455 folds, text 29.47MB → 25.89MB (**−12.1%**;
+mold reaches −18.0% — the remaining gap is mold's more aggressive
+equivalence over data and FDE-carrying groups, banked as a known
+delta, not a mystery). Suite 252/0 with two new adversarial tests
+(catch-type divergence must not fold; identical rodata folds, kind
+partitioning holds); refs byte-identical; gate green.
+
 ## Update — 2026-07-23 (round 84): --icf — the C++ linker feature bald was missing
 
 Identical code folding, the language-driven feature both mold and
