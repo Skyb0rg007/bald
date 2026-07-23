@@ -5,6 +5,35 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-23 (round 98): capability soak — found + fixed a latent RELR bug
+
+Consolidation round after the ICF/RELR/compress sprint: a combination matrix
+(base, icf, relr, zlib, zstd, and every pairing up to icf+relr+compress) on a
+`-g -fPIE` C++ program that exercises all three — template instantiations to
+fold, function-pointer/string tables for relative relocs, DWARF to compress.
+Each combo is run under ASLR, checked for determinism (two links
+byte-identical), gdb line info, and bfd loadability.
+
+**The soak earned its keep — it caught a real bug no single-feature test saw.**
+Every RELR binary bald has produced since round 91 was **rejected by every
+bfd-based tool** — `gdb`, `objdump`, `strip`, `addr2line` all said "file format
+not recognized" — even though the kernel loaded and ran it perfectly (10/10
+under ASLR, which is all round 92 checked). Cause: the `.relr.dyn` section
+header had `sh_entsize = 0`; bfd requires `SHT_RELR` sections to carry
+`sh_entsize = 8` (as RELA=24, REL=16 do) and rejects the WHOLE file otherwise.
+The kernel maps via program headers and never reads section headers, so only a
+bfd tool exposes it — and RELR outputs aren't in the byte-identity refs, so the
+gate never saw it either. readelf even *masked* it, printing the corrected `08`.
+One-line fix: `SHT_RELR => (0, 0, 8)` in the shdr builder. This is why the
+combination soak matters: a feature can be "correct" by every runtime check and
+still emit a toolchain-hostile file.
+
+After the fix all 11 combinations pass — run=42, deterministic, gdb+objdump
+clean — including all three features stacked (icf + RELR + zlib/zstd). The RELR
+static-pie test now asserts `objdump -h` accepts the binary so this can't
+regress. Suite 172 tests 0-fail; refs W5/W6/W8 byte-identical; gate green (the
+one-arm change needed no retrain).
+
 ## Update — 2026-07-23 (round 97): --compress-debug-sections=zstd
 
 Adds the zstd variant (`ELFCOMPRESS_ZSTD`) alongside round 96's zlib. The flag

@@ -701,6 +701,11 @@ pub fn write(
             let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
                 SHT_DYNSYM => (dynstr_shndx, 1, 24),
                 SHT_RELA => (dynsym_shndx, 0, 24),
+                // .relr.dyn: 8-byte entries, no symbol table (relative only).
+                // sh_entsize MUST be 8 — bfd (gdb/objdump/strip) rejects the
+                // whole file as "not recognized" if a SHT_RELR section has
+                // entsize 0, even though the kernel loads it fine.
+                SHT_RELR => (0, 0, 8),
                 SHT_HASH => (dynsym_shndx, 0, 4),
                 SHT_GNU_HASH => (dynsym_shndx, 0, 0),
                 SHT_DYNAMIC => (dynstr_shndx, 0, 16),
