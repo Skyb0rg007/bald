@@ -281,7 +281,9 @@ fn link(args: &args::Args) -> Result<()> {
         now: args.now,
         pack_relative_relocs: args.pack_relative_relocs,
         relr_hint: std::sync::atomic::AtomicU64::new(0),
-        compress_debug_zlib: args.compress_debug_zlib && !args.relocatable,
+        // Not under -r (the output is re-linked; debug stays raw) nor
+        // --incremental (the patch path assumes fixed raw section slots).
+        compress_debug_zlib: args.compress_debug_zlib && !args.relocatable && !args.incremental,
         shared: args.shared,
         soname: args.soname.as_deref(),
         export_dynamic: args.export_dynamic,
@@ -485,8 +487,18 @@ fn link(args: &args::Args) -> Result<()> {
         timer.phase("write");
         return Ok(());
     }
-    let layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts, pre_core, &icf_folds)?;
+    let mut layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts, pre_core, &icf_folds)?;
     timer.phase("layout");
+
+    // --compress-debug-sections=zlib: deflate the .debug_* sections into the
+    // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
+    // write. Empty (no-op) otherwise.
+    let debug_blobs = if opts.compress_debug_zlib {
+        output::compress_debug_sections(&files, &resolution, &mut layout)
+    } else {
+        Vec::new()
+    };
+    timer.phase("compress-debug");
 
     if args.map_file.is_some() || args.print_map {
         let map = render_map(&files, &resolution, &layout);
@@ -501,7 +513,7 @@ fn link(args: &args::Args) -> Result<()> {
 
     // Phase 4: parallel copy + relocate into the output mmap.
     report_mem("pre-write");
-    output::write(&args.output, &files, &resolution, &layout, args.strip_all, &args.dynamic_linker)?;
+    output::write(&args.output, &files, &resolution, &layout, args.strip_all, &args.dynamic_linker, &debug_blobs)?;
     report_mem("post-write");
     timer.phase("write");
 

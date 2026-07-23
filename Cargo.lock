@@ -325,6 +325,7 @@ dependencies = [
  "bytemuck",
  "libc",
  "memmap2",
+ "miniz_oxide",
  "rayon",
 ]
 

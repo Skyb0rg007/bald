@@ -29,6 +29,11 @@ pub fn write(
     layout: &Layout,
     strip: bool,
     interp_path: &str,
+    // Pre-compressed `.debug_*` section blobs (Chdr + zlib stream), keyed by
+    // output-section index. Empty unless --compress-debug-sections=zlib. The
+    // matching sections carry SHF_COMPRESSED in `layout` (sized to the blob),
+    // and `build_jobs` skips them, so nothing else writes those bytes.
+    debug_blobs: &[(u32, Vec<u8>)],
 ) -> Result<()> {
     let dbg = std::env::var_os("BALD_WRITE_STATS").is_some();
     let mut t0 = std::time::Instant::now();
@@ -78,7 +83,7 @@ pub fn write(
             if dbg {
                 eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
-            let (mut buckets, total_jobs) = build_jobs(files, layout);
+            let (mut buckets, total_jobs) = build_jobs(files, layout, true);
             // Flatten the buckets into one ascending job list (moved onto
             // this arm so the gap partition below can see it).
             let mut bucket_order: Vec<u32> = (0..buckets.len() as u32)
@@ -463,6 +468,14 @@ pub fn write(
                 &data[f.in_off as usize..(f.in_off + f.len) as usize],
             );
         }
+    }
+
+    // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
+    // zlib stream) was assembled before the write; drop it in verbatim. The
+    // section carries no copy jobs, so this is the only writer of its bytes.
+    for (idx, blob) in debug_blobs {
+        let off = layout.outsecs[*idx as usize].offset as usize;
+        copy_bytes(&mut out[off..off + blob.len()], blob);
     }
 
     // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
@@ -1382,11 +1395,123 @@ fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
 /// instructions. The one exception is the init/fini arrays, whose
 /// placements were re-sorted by ctor priority; a bucket that comes out
 /// non-monotonic falls back to sorting just itself (checked by the caller).
-fn build_jobs(files: &[FileRef], layout: &Layout) -> (Vec<Vec<Job>>, usize) {
+/// zlib level for --compress-debug-sections. Fixed so the deflate output is
+/// deterministic — the whole link stays byte-identical across runs.
+const DEBUG_COMPRESS_LEVEL: u8 = 6;
+
+/// Compress job-assembled `.debug_*` output sections into the ELF
+/// `SHF_COMPRESSED` (zlib) format, mutating `layout` in place. Runs after
+/// `compute` and before `write`.
+///
+/// For each such section it assembles the fully-relocated bytes the write
+/// phase would produce (the same copy + `apply_relocations`) into a scratch
+/// buffer, deflates it, and — only when the result is smaller — rewrites the
+/// section to `Elf64_Chdr ++ zlib-stream`, sets `SHF_COMPRESSED`, shrinks its
+/// size, and re-flows the non-alloc file-offset suffix. Debug sections are
+/// NON-ALLOC (`sh_addr == 0`), so this changes no virtual address and no
+/// relocated byte of any section (cross-debug references are section-relative
+/// offsets, not file offsets); only the file offsets of the non-alloc tail —
+/// and, downstream, the metadata/section-header offsets the writer derives
+/// from `file_data_end` — move. `SHF_MERGE` debug sections (`.debug_str`,
+/// `.debug_line_str`) have no copy jobs and are left uncompressed.
+///
+/// Returns the blobs keyed by output-section index for the writer to emit. On
+/// ANY assembly error a section is left raw: compression is an opt-in size
+/// optimization, never a correctness dependency.
+pub fn compress_debug_sections(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &mut Layout,
+) -> Vec<(u32, Vec<u8>)> {
+    let (buckets, _) = build_jobs(files, layout, false);
+    let mut blobs: Vec<(u32, Vec<u8>)> = Vec::new();
+    // Phase 1: assemble each candidate's relocated content and deflate it.
+    // Purely an immutable read of `layout`.
+    for (idx, osec) in layout.outsecs.iter().enumerate() {
+        if osec.flags & SHF_ALLOC != 0 || osec.is_nobits() || !osec.name.starts_with(b".debug") {
+            continue;
+        }
+        let jobs = &buckets[idx];
+        if jobs.is_empty() {
+            continue; // SHF_MERGE (.debug_str) or empty: leave raw
+        }
+        let mut scratch = vec![0u8; osec.size as usize];
+        let mut ok = true;
+        for job in jobs {
+            let rel = (job.out_off - osec.offset) as usize;
+            let obj = &files[job.file as usize];
+            let shndx = job.shndx as usize;
+            let Ok(src) = obj.section_bytes(shndx) else {
+                ok = false;
+                break;
+            };
+            let dst = &mut scratch[rel..rel + job.size as usize];
+            copy_bytes(dst, &layout.deletions.relaxed(job.file, shndx as u32, src));
+            if apply_relocations(job, dst, obj, resolution, layout, src).is_err() {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let stream = miniz_oxide::deflate::compress_to_vec_zlib(&scratch, DEBUG_COMPRESS_LEVEL);
+        let chdr = Chdr {
+            ch_type: ELFCOMPRESS_ZLIB,
+            ch_reserved: 0,
+            ch_size: osec.size,       // uncompressed length
+            ch_addralign: osec.align, // ORIGINAL alignment
+        };
+        let mut blob = Vec::with_capacity(24 + stream.len());
+        blob.extend_from_slice(bytemuck::bytes_of(&chdr));
+        blob.extend_from_slice(&stream);
+        // GNU ld's rule: keep it only if it shrank. A section that would grow
+        // stays raw (no flag), so its normal copy jobs still run in `write`.
+        if (blob.len() as u64) < osec.size {
+            blobs.push((idx as u32, blob));
+        }
+    }
+    if blobs.is_empty() {
+        return blobs;
+    }
+    // Phase 2: rewrite the compressed sections' geometry.
+    for (idx, blob) in &blobs {
+        let osec = &mut layout.outsecs[*idx as usize];
+        osec.flags |= SHF_COMPRESSED;
+        osec.size = blob.len() as u64;
+    }
+    // Phase 3: re-flow the non-alloc file-offset suffix, mirroring the layout
+    // pass. The first non-alloc section's offset is unchanged (nothing before
+    // it shrank), so anchor the cursor there and re-place the rest.
+    let order = layout.order.clone();
+    let mut cursor: Option<u64> = None;
+    for i in order {
+        let osec = &mut layout.outsecs[i as usize];
+        if osec.flags & SHF_ALLOC != 0 {
+            continue;
+        }
+        if osec.is_nobits() {
+            if let Some(c) = cursor {
+                osec.offset = c;
+            }
+            continue;
+        }
+        let c = cursor.unwrap_or(osec.offset);
+        let o = align_up(c, osec.align.max(1));
+        osec.offset = o;
+        cursor = Some(o + osec.size);
+    }
+    if let Some(c) = cursor {
+        layout.file_data_end = c;
+    }
+    blobs
+}
+
+fn build_jobs(files: &[FileRef], layout: &Layout, record: bool) -> (Vec<Vec<Job>>, usize) {
     let mut buckets: Vec<Vec<Job>> = Vec::new();
     buckets.resize_with(layout.outsecs.len(), Vec::new);
     let mut total_jobs = 0usize;
-    let record = bald_input::cache::enabled();
+    let record = record && bald_input::cache::enabled();
     for (file_idx, obj) in files.iter().enumerate() {
         let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
         for (shndx, shdr) in obj.sections.iter().enumerate() {
@@ -1405,6 +1530,12 @@ fn build_jobs(files: &[FileRef], layout: &Layout) -> (Vec<Vec<Job>>, usize) {
             }
             let osec = &layout.outsecs[p.out_sec as usize];
             if osec.is_nobits() {
+                continue;
+            }
+            // A compressed .debug_* section's bytes come from its pre-built
+            // blob (memcpy'd in content_side), not from per-input-section
+            // copy jobs — skip them so nothing writes the uncompressed image.
+            if osec.flags & SHF_COMPRESSED != 0 {
                 continue;
             }
             let out_off = osec.offset + p.offset;

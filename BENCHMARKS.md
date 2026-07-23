@@ -5,6 +5,42 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-23 (round 96): --compress-debug-sections=zlib — new capability, shipped
+
+A capability wild/mold/gold have and bald didn't: compress output `.debug_*`
+sections into the ELF `SHF_COMPRESSED` (zlib) format. `-g` builds are huge;
+this cuts them substantially. Opt-in via `--compress-debug-sections[=zlib]`
+(was a silent no-op stub); unsupported algorithms (zstd, the deprecated
+`.zdebug_` zlib-gnu) fall back to no compression.
+
+**The circularity, resolved cheaply.** A debug section's compressed size
+depends on its *relocated* content, and that size shifts every later file
+offset — the same size↔offset knot as RELR. But debug sections are NON-ALLOC
+(`sh_addr == 0`), so compression changes **no virtual address and no relocated
+byte of any section** — cross-debug references are section-relative offsets,
+not file offsets. That means **no second layout pass** (unlike RELR): lay out
+once, then `compress_debug_sections` assembles each section's fully-relocated
+bytes (the same copy + `apply_relocations` the writer does, into scratch),
+deflates it, and — only when it shrank (GNU ld's rule) — rewrites the section
+to `Elf64_Chdr ++ zlib-stream`, sets `SHF_COMPRESSED`, and re-flows just the
+non-alloc file-offset suffix. The writer skips copy jobs for those sections and
+drops the prebuilt blob in; the shdr builder, `symtab_off`, and `e_shoff` all
+re-derive from the shrunken `file_data_end` automatically — the tuned write
+concurrency is untouched. `SHF_MERGE` debug sections (`.debug_str`,
+`.debug_line_str`) have no copy jobs and are left raw — an honest v1 limit
+(merge-debug compression is a follow-up).
+
+**Validation.** Determinism (fixed zlib level → byte-identical output across
+runs — the trust invariant holds). readelf transparently inflates the sections
+and the decoded DWARF is **byte-identical to the uncompressed build**; gdb
+resolves functions and line info; sqlite links, runs SQL + integrity check.
+Size wins: a `-g` C++ probe 119K→95K; **sqlite `-g` 4.09MB→2.64MB (−35%)** (7
+sections compressed, `.debug_str` left raw). Suite 171 integration tests
+0-fail (2 new: roundtrip + determinism). Refs W5/W6/W8 byte-identical
+(compression off by default). corpus-check OK. Gate green after the routine
+PGO retrain (the `build_jobs` signature gained a `record` flag; the profile
+predated it — w1/w6/w8 were +1.6–2.0% stale, back to ≤+0.2% retrained).
+
 ## Update — 2026-07-23 (round 95): W8 diet — investigated, no shippable Ir win (falsification)
 
 Profiled W8 to find the "gc-sections gap." Two findings, one of them a
