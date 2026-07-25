@@ -5,6 +5,74 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 113): the dedup characterised — it is doing real work, at cache-miss speed
+
+Round 112 closed both ways of spreading the merge dedup wider and concluded
+it could only be improved by doing less work. This round asks whether there
+is less work to do. There is not much.
+
+### Is the work redundant? Mostly not
+
+Whole-section dedup first, since Rust CGUs repeat: of the merge sections in
+the loose objects, 573 of 1031 are byte-identical duplicates — but they carry
+**0% of the bytes**. The repeat groups of 257 and 256 are `.comment`. The
+bulk (`.debug_str`) is unique per object, so collapsing identical sections
+would eliminate sections and almost no fragments.
+
+At fragment level the dedup is doing exactly what it exists for:
+
+    W10 fragments: unique 121,391  duplicate 298,665  (71% duplicate)
+
+420k fragments collapsing to 121k. The 71% that are duplicates MUST probe —
+that is how they find their representative's offset — so the only skippable
+work is the 29% that are unique, and knowing which those are requires
+building a uniqueness oracle during the scan.
+
+### What it costs, and why
+
+3.96 ms of wall across 8 shards over 420k fragments is ~75 ns per fragment of
+CPU. That is cache-miss speed, not compute: each shard's table holds ~52k
+entries at 40 bytes, well past L2, so nearly every probe misses. The entry is
+`(h: u64, ni: u32, frag: &[u8], out: u64)` — the fat slice alone is 16 of
+those 40 bytes.
+
+The two remaining ideas, both data-layout rather than parallelism:
+
+- **Shrink the entry.** Pointer + `u32` length instead of a fat slice, `u32`
+  offset, `u16` name index: 40 -> ~28 bytes, ~25% denser, maybe 10-15% fewer
+  misses.
+- **Skip the unique 29%.** Needs a per-shard uniqueness filter built during
+  the scan, which costs scan time to save dedup time.
+
+Neither is obviously worth more than ~0.5 ms, and both are in armB, which at
+6.4 ms is the limiter only until it drops below armA's 3.4.
+
+### Standings after increments 1 and 4
+
+| workload | bald | wild | mold |
+|---|---|---|---|
+| musl static | **2.96** | 5.15 | 5.03 |
+| W5 C++ -g | **6.40** | 9.53 | 9.61 |
+| W6 mold self-link | 27.16 | **22.37** | 52.49 |
+| W10 debug Rust | 41.35 | **27.90** | 51.41 |
+
+W10 was 47.78 when it was first measured (round 105) and is 41.35 now; the
+gap to wild is 1.63x -> 1.48x. W6 is unchanged at 1.21x — both shipped
+increments target archive-heavy and gc-heavy links, which W6 is neither.
+
+### Where the front half stands
+
+    armA  ~3.4 ms   resolve_mid 2.4 + gc_early 0.2 + max(resolve_finish 0.5,
+                    gc_drain 0.75)
+    armB   6.4 ms   classify 0.3 + merge scan 2.56 + merge dedup 3.96
+
+armB is the limiter by 3 ms, and its three parts are: a pre-pass that must
+precede it, a scan that is already parallel and bandwidth-shaped, and a dedup
+that is cache-miss-bound at 75 ns per fragment. `resolve` now runs at x13-14
+of 16 cpus — close enough to work-bound that further parallelism cannot help
+by construction, which is what rounds 110 and 112 kept demonstrating the hard
+way.
+
 ## Update — 2026-07-25 (round 112): increment 4 shipped (gc mark), increment 5 rejected twice over
 
 ### Shipped: work-stealing gc mark
