@@ -38,25 +38,50 @@ it** (below). Note also that 24 threads is *worse* than 16 cold and better
 warm: fault contention, the same effect that made 32 workers a loss in
 round 99.
 
-**Input loading: a trap, and a correction.** The first measurement said
-open+mmap+touch of W6's 710 inputs cost 4.17 ms single-threaded and got
-*worse* with threads (4.99 ms at 16) — `mmap_lock` is a write lock — and I
-was about to record "expand is at the kernel floor, nothing to win." It was
-wrong. **The microbenchmark unmapped each file and bald never does**: it keeps
-every input mapped for the life of the link. Almost the whole 4.17 ms was
-`munmap`. With the unmap removed:
+**Input loading: two harness traps in one measurement, and the corrected
+answer.** This took three attempts and both wrong versions are worth keeping,
+because each pointed at a different wrong conclusion.
+
+*Attempt 1* said open+mmap+touch of W6's 707 inputs cost 4.17 ms
+single-threaded and got *worse* with threads — "expand is at the kernel
+floor." But the microbenchmark **unmapped each file and bald never does**: it
+keeps every input mapped for the life of the link, so the number priced in
+work the linker does not do.
+
+*Attempt 2*, with the unmap removed, said 0.48 ms — "the kernel half of
+expand is half a millisecond, so its 4.12 ms is bald's own parse work, a
+target." That was published here and it was **nonsense**: the input paths in
+the response file are relative to mold's build directory, attempt 2 ran from
+the worktree, **every `open` failed and the loop measured an empty file
+list**. The giveaway was a later run of the same shape claiming 154 MB
+touched in 0.44 ms — 350 GB/s, which no machine here can do. A floor that
+looks too good is a bug, not a floor.
+
+*Attempt 3*, correct cwd, 707 files that actually open, 154 MB:
 
 | threads | 1 | 8 | 16 |
 |---|---|---|---|
-| open+mmap+touch every page, 710 files | **0.48** | 0.25 | 0.41 |
+| open+mmap+touch every page (no munmap) | 8.24 | 2.69 | **2.18** |
+| same, with munmap | 10.29 | — | 6.33 |
+| touch every cache line of every input byte | 19.48 | 7.69 | **7.02** |
 
-So the kernel half of `expand` is half a millisecond, and bald's 4.12 ms
-`expand` is ~3.6 ms of its *own* parse work — a real target, not a floor.
-`MAP_POPULATE` changes nothing (0.44 vs 0.43 ms): the page cache is warm and
-fault-around already maps ~16 pages per trap. Ledger entry: **a floor
-measurement must do exactly what the program does and nothing more** — the
-extra `munmap` in mine was 90% of the number and pointed at the wrong
-conclusion.
+bald's `expand` is 4.12 ms at 16 workers, between the 2.18 ms cost of merely
+mapping and faulting the inputs and the 7.02 ms cost of touching all of them.
+It is **bandwidth-bound on the string tables, and close to its floor** — the
+707 objects carry 15.7 MB of section headers, 6.8 MB of symtabs and **53.2 MB
+of string tables**, and parse must scan a name per global symbol and per
+section. That also explains the phase's 6.4x scaling: it saturates memory
+before it saturates cores. The remaining ~1.5 ms would have to come from
+reading fewer name bytes, which a cold link cannot avoid (the warm cache
+already serves exactly these tables — that is what it is for).
+
+Two ledger entries, then. **A floor measurement must do exactly what the
+program does and nothing more** (attempt 1's extra munmap was most of the
+number). And **a microbenchmark fed relative paths must be run from the
+directory they are relative to** — attempt 2 measured nothing at all and
+reported it as a result, which is worse than measuring the wrong thing.
+`MAP_POPULATE` was also compared under attempt 2's broken conditions; that
+comparison is withdrawn, not replaced.
 
 **Harness noise floor.** A vs A, the same binary twice, n=21 paired:
 
@@ -93,7 +118,7 @@ Per-phase at 16 workers on W6, with what each is bounded by:
 
 | phase | ms | bounded by |
 |---|---|---|
-| expand | 4.12 | bald's own parse work (kernel is 0.5) |
+| expand | 4.12 | memory bandwidth over 53 MB of string tables (map+fault alone is 2.18) |
 | extract | 1.24 | archive fixpoint, serial by nature |
 | resolve | 5.68 | merge scan 1.0 + fragment dedup 1.1 (8 shards) |
 | layout | ~4.3 | bin_finish 1.4-2.1, scan_pre 1.6 |

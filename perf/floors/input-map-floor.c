@@ -1,8 +1,17 @@
-// How much of `expand` is the kernel? Opens + mmaps + touches the header of
-// every file listed on stdin, with N threads. mmap takes the process-wide
-// mmap_lock for WRITE, so this is the part of input loading that cannot
-// parallelize no matter how the linker is written — worth knowing before
-// trying to make it faster.
+// How much of `expand` is the kernel? Opens + mmaps + touches every page of
+// every file listed on stdin, with N threads.
+//
+// RUN IT FROM THE DIRECTORY THE PATHS ARE RELATIVE TO. The W6/W8 response
+// files hold paths relative to mold's build directory; run this from
+// anywhere else and every open fails, the loop measures an empty list, and
+// it reports a beautiful sub-millisecond "floor" that is nothing at all.
+// Round 100 published such a number before catching it. Sanity-check the
+// implied bandwidth against the machine before believing any result.
+//
+// MAPTEST_UNMAP=1 adds a munmap per file — which bald does NOT do, since it
+// keeps every input mapped for the life of the link. That unmap was most of
+// the cost in the first version of this benchmark and pointed at the wrong
+// conclusion, so it is opt-in and off by default.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <pthread.h>
