@@ -151,7 +151,9 @@ fn link(args: &args::Args) -> Result<()> {
         return link_pe(args);
     }
 
-    let mut timer = Timer::new(args.stats);
+    // BALD_STATS matches --stats, for links whose argv a build system owns
+    // (the same escape hatch BALD_LAYOUT_STATS and BALD_GC_STATS provide).
+    let mut timer = Timer::new(args.stats || std::env::var_os("BALD_STATS").is_some());
 
     // Warm-relink hash cache: load the previous link's parse-derived name
     // hashes (validated per file — see bald_input::cache) so unchanged
@@ -435,7 +437,7 @@ fn link(args: &args::Args) -> Result<()> {
             let mut early = bald_gc::gc_early(&files, &mid, gp, &args.entry);
             let t_early = e_t.elapsed();
             let f_t = std::time::Instant::now();
-            let (resolution_res, t_finish) = rayon::join(
+            let (resolution_res, _) = rayon::join(
                 || {
                     let t = std::time::Instant::now();
                     let r = resolve_finish(mid);
