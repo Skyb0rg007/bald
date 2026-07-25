@@ -57,6 +57,28 @@ fn main() {
             }
             byte(0);
         }
+        // The LINKER is an input to the link. Without this, upgrading bald
+        // and relinking unchanged sources takes the null path — the stored
+        // proof covers every input file, every library-search probe and the
+        // output's own stat, but said nothing about the binary that produced
+        // it — and the build keeps the PREVIOUS bald's output. Found the hard
+        // way: a change to which symbols reach .symtab appeared to produce
+        // nondeterministic output, when in fact the first link had null-linked
+        // to the old bytes.
+        //
+        // Identity is the executable's size and mtime, the same stat-based
+        // standard the cache already applies to input files (a rewrite with
+        // identical size AND identical nanosecond mtime is indistinguishable
+        // — documented in the trust boundary, and not a case that occurs for
+        // a compiler-produced binary).
+        if let Ok(m) = std::fs::metadata("/proc/self/exe") {
+            use std::os::unix::fs::MetadataExt;
+            for v in [m.size(), m.mtime() as u64, m.mtime_nsec() as u64] {
+                for b in v.to_le_bytes() {
+                    byte(b);
+                }
+            }
+        }
         h ^ parsed.aux_hash
     };
     bald_input::cache::set_args_hash(args_hash);

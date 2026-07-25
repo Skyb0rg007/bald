@@ -1811,6 +1811,19 @@ fn collect_symtab(
                 if name.is_empty() {
                     continue;
                 }
+                // Compiler temporaries (the ELF local-label prefix `.L`:
+                // `.LC0` string constants, `.LFB`/`.LFE` frame bounds, jump
+                // tables) are assembler bookkeeping that survives into an
+                // object's symtab only because debug info or cross-section
+                // relocations reference them. EVERY other linker drops them:
+                // on the mold self-link GNU ld, mold and wild each emit 0
+                // while bald emitted 32,002 of the 32,117 present in the
+                // inputs — 28% of its whole symbol table, ~1 MB of output,
+                // and a visible difference in `nm` output against every
+                // other toolchain.
+                if name.starts_with(b".L") {
+                    continue;
+                }
                 let eff = obj.sym_shndx(i);
                 let shndx = if sym.is_abs() {
                     SHN_ABS
