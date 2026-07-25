@@ -5,6 +5,61 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 103): the traffic thesis is wrong too — ceiling 0.58 ms
+
+Round 102 closed the overlap idea and pointed at the successor: "the last
+~1.15x needs less memory traffic — a resolution design that doesn't scan
+every global's name on a cold link." **That is falsified, by roughly 9x.**
+
+The census first: 125,430 globals carrying 15.36 MB of name bytes, of which
+30,706 (24.5% of globals, 2.15 MB = 14.0% of bytes) sit in COMDAT sections
+that dedup discards — hashed at parse and then thrown away. That looked like
+the reducible slice, and a design existed for it (drop the parse-time table,
+Bloom-prescreen the extraction fixpoint on cheap tags, hash in phase 1 with
+the discard mask applied).
+
+Then the ceiling experiment, before building any of it: a throwaway binary
+that **skips global name hashing entirely** (wrong output, timing only).
+
+| configuration | expand (min of 7) |
+|---|---|
+| baseline | 4.277 ms |
+| no global name hashing | 4.066 ms |
+| no per-section name lengths | 3.790 ms |
+| neither | **3.698 ms** |
+
+Hashing all 125k global names is **0.21 ms**. Both name scans together are
+**0.58 ms** — 2% of a 26.8 ms link. The 14%-of-bytes slice the design would
+have recovered is worth **~0.07 ms**, for a restructure spanning three crates
+and the extraction fixpoint. Dead on arrival, and cheap to prove.
+
+Where `expand`'s 4.28 ms actually goes: **~2.18 ms is the kernel** (mapping
+and faulting 154 MB of inputs — the measured floor from round 100), 0.58 ms
+is the two name scans, and ~1.5 ms is structural parse work (the fused
+section-header walk, symtab validation, RELA mapping, arena allocation) over
+data that must be read regardless.
+
+So the honest correction to round 102: expand is not "bandwidth-bound on the
+string tables". It is **half kernel floor**, and its scanning is small. The
+17 GB/s figure was real but it was measuring the wrong thing — total bytes
+moved, most of them by the kernel faulting input pages, not by bald scanning
+names.
+
+**Standing conclusion after three closed leads** (phase overlap, deferred
+dedup, resolution traffic): every phase is within ~1.5 ms of a measured
+floor, and there is no single remaining target above ~0.5 ms that this round
+could find. bald is 1.15x behind wild on the mold self-link while doing 27%
+less total work, and 1.6-1.8x ahead on every small and mid-size link. The
+next honest step is not another optimisation round — it is deciding whether
+the large-link case is worth a redesign at all, given where the wins have
+actually come from.
+
+Method note, since it has now paid three times: **run the ceiling experiment
+before the redesign.** A binary that deletes the work entirely — accepting
+wrong output — takes minutes and bounds the prize exactly. All three of this
+session's abandoned designs would have cost days to discover the same thing
+by building them.
+
 ## Update — 2026-07-25 (round 102): the overlap idea, measured and closed
 
 Round 101 ended pointing at "pipeline input loading into resolution, which is
