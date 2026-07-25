@@ -491,7 +491,7 @@ pub const R_RISCV_SET_ULEB128: u32 = 60;
 pub const R_RISCV_SUB_ULEB128: u32 = 61;
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
+#[repr(C, packed)]
 pub struct Ehdr {
     pub e_ident: [u8; 16],
     pub e_type: u16,
@@ -510,7 +510,7 @@ pub struct Ehdr {
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
+#[repr(C, packed)]
 pub struct Shdr {
     pub sh_name: u32,
     pub sh_type: u32,

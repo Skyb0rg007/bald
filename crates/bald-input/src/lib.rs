@@ -1029,10 +1029,12 @@ impl ObjectFile {
             bail!("{name}: only 64-bit little-endian ELF is supported");
         }
         if ehdr.e_type != ET_REL {
-            bail!("{name}: not a relocatable object file (e_type={})", ehdr.e_type);
+            let e_type = ehdr.e_type;
+            bail!("{name}: not a relocatable object file (e_type={e_type})");
         }
         if Arch::from_machine(ehdr.e_machine).is_none() {
-            bail!("{name}: unsupported machine {} (only x86-64, aarch64, riscv64)", ehdr.e_machine);
+            let machine = ehdr.e_machine;
+            bail!("{name}: unsupported machine {machine} (only x86-64, aarch64, riscv64)");
         }
 
         // e_shnum == 0 means the real count is in section 0's sh_size.
@@ -1098,10 +1100,9 @@ impl ObjectFile {
                 .checked_add(shdr.sh_size as usize)
                 .is_some_and(|end| end <= data.len());
             if !fits {
+                let (off, size) = (shdr.sh_offset, shdr.sh_size);
                 bail!(
-                    "{name}: section {i} extends past the file (offset {}, size {}, file size {})",
-                    shdr.sh_offset,
-                    shdr.sh_size,
+                    "{name}: section {i} extends past the file (offset {off}, size {size}, file size {})",
                     data.len()
                 );
             }

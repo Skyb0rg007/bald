@@ -74,7 +74,10 @@ impl SharedObject {
     ) -> Result<Self> {
         let ehdr: &Ehdr = &cast_slice(data, 0, 1, "ELF header")?[0];
         if Arch::from_machine(ehdr.e_machine).is_none() {
-            bail!("{name}: shared object has unsupported machine {}", ehdr.e_machine);
+            // Copied to a local: `ehdr` is a packed ELF record, so the field
+            // cannot be borrowed (which formatting would do).
+            let machine = ehdr.e_machine;
+            bail!("{name}: shared object has unsupported machine {machine}");
         }
         let sections: &'static [Shdr] =
             cast_slice(data, ehdr.e_shoff, ehdr.e_shnum as usize, "section headers")
