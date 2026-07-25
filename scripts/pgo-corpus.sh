@@ -3,10 +3,15 @@
 # plus the incremental ladder. $1 = instrumented bald (absolute path).
 set -e
 B=$1
-S=/tmp/claude-0/-home-user-bald/e06b07eb-9151-56c8-a535-5e4d7b1269be/scratchpad
+# Scratch space: $BALD_SCRATCH if set, else a fresh temp dir. (This used to be
+# one session's hardcoded scratchpad path, which made the script unrunnable
+# anywhere else.)
+S=${BALD_SCRATCH:-$(mktemp -d)}
 BENCH=/home/user/reference/bench
 T=$S/pgotrain
 rm -rf $T && mkdir -p $T
+# W5's response file is generated, not committed with the corpus.
+[ -f "$S/w5.rsp" ] || (cd "$BENCH" && ls cpp-dbg/*.o > "$S/w5.rsp")
 
 # W1: many small objects
 cd $BENCH/w1
