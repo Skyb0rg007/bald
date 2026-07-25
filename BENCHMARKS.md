@@ -5,6 +5,82 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 102): the overlap idea, measured and closed
+
+Round 101 ended pointing at "pipeline input loading into resolution, which is
+where the rest of the gap is". This round measured that claim instead of
+implementing it, and it does not survive.
+
+### What holds
+
+wild really does overlap. Its `--time` top-level phases (parents only — the
+tree nests, and summing children double-counts) total **29.88 ms** against a
+~23 ms wall. So ~7 ms of wild's work happens concurrently with other work.
+
+### What doesn't
+
+bald's non-scaling fraction is not *serialization*, it is *memory*. Amdahl on
+the measured scaling — bald 107.5 -> 26.8 ms (4.01x), wild 136.4 -> 23.3
+(5.85x) — reads as ~20% serial for bald against ~11% for wild. But the phases
+that fail to scale are at measured memory floors, not waiting on a lock:
+
+- `expand` moves ~76 MB (15.7 MB section headers + 6.8 MB symtabs + the
+  scanned part of 53.2 MB of string tables) in 4.40 ms = **17 GB/s**, against
+  a 22 GB/s ceiling for touching those same files (`perf/floors/`).
+- `write`'s join writes ~54 MB against a cold-fault floor of ~4.6 ms/50 MB.
+
+**Overlapping bandwidth-bound work with more bandwidth-bound work buys
+nothing**, and every phase bald has left is memory-bound. Two experiments
+confirm it rather than one:
+
+1. **Deferred merge dedup** (built, measured, reverted). `dedup_frags` is
+   1.3 ms that only 8 shards can work on, sitting in binning's chain inside
+   the resolve window, whose output is not read until `bin_finish` a phase
+   later — the textbook overlap candidate. Moved to run against the
+   dynamic-shape pre-scan: `bin.fold` fell 2.62 -> 1.76 exactly as predicted,
+   and `layout.bin` rose 1.60 -> **2.93**. Net **-0.5 ms, a loss**. The model
+   was wrong in a specific way: `bin_finish`'s post-dedup work is ~1.3 ms, not
+   the ~0.6 ms assumed, so the dedup is on that arm's critical path wherever
+   it runs and only `scan_pre` (1.6 ms) can hide it. Byte-identical
+   throughout — the idea was sound, the arithmetic wasn't.
+2. **Fusing per-file classification into the parse** (analysed, not built).
+   `classify_all` (0.75 ms) and `bin.classify` (0.75 ms) re-walk all 245k
+   section headers that parse already touched, so moving them into expand's
+   per-file map looks free. It is blocked twice: `bald-layout-bin` depends on
+   `bald-input`, not the reverse, and `classify_all` needs the COMDAT discard
+   masks, which need every file parsed. Both are surmountable with work — but
+   the walks are themselves memory-bound, so they would compete with expand
+   for the same 22 GB/s rather than filling stalled cycles. Not attempted.
+
+### The honest position
+
+The remaining ~1.15x on the large links is bald sitting closer to this
+machine's memory system than wild does, while doing 27% less total work. That
+is not recoverable by scheduling; it needs **less memory traffic**, which
+means a resolution design that does not scan every global's name bytes on a
+cold link. The warm cache already does exactly that — and is why warm relinks
+are 27% cheaper — so the shape of the answer is known; making it apply to
+cold links is a design project, not a round.
+
+### Also this round
+
+- **`STT_FILE` symbols** (see the commit): comparing symbol types against GNU
+  ld showed bald matching on FUNC (-283), OBJECT (-7) and NOTYPE (-27) but
+  emitting **0 of 758 FILE symbols** — the source-file headings `nm` prints.
+  Now 752, and 83,014 symbols total against GNU ld's 83,323: within 0.4% in
+  every class. Cost neutral.
+- **W5, musl and W8 profiled for the first time** (rounds 99-101 profiled only
+  W6). W8 is structurally different: `resolve` 6.46 -> 8.06 and `layout.bin`
+  1.60 -> **3.29**, because on gc links the discard masks are rewritten after
+  resolve, so `bin_core` cannot be overlapped into the resolve window the way
+  a non-gc link overlaps it. ~1.7 ms that W6 hides and W8 pays.
+- A third **too-good-to-be-true measurement** caught: the STT_FILE change
+  first measured 7% *faster*, which is impossible for a change that only adds
+  symbols. Drift. Rebuilt from git, it is neutral. All three of this
+  session's phantom results were caught by checking the number against a
+  physical model of what the change could do — that check belongs in the
+  protocol, not in hindsight.
+
 ## Update — 2026-07-25 (round 101): the profile was lying — and a parity bug behind it
 
 Round 100 ended with "the rest is structural". It wasn't. Two real findings
