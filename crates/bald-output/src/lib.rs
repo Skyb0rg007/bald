@@ -1804,9 +1804,16 @@ fn collect_symtab(
             let mut n = 0usize;
             for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
                 let ty = sym.sym_type();
-                if ty == STT_FILE || ty == STT_SECTION || sym.is_undef() {
+                if ty == STT_SECTION || sym.is_undef() {
                     continue;
                 }
+                // STT_FILE carries the source file name and applies to the
+                // local symbols that follow it — what `nm` prints as the file
+                // heading. GNU ld emits 758 of them on the mold self-link and
+                // mold 752; bald emitted none, the one symbol class where it
+                // was BELOW its peers. Absolute by definition (SHN_ABS,
+                // value 0), so it takes the abs path below without consulting
+                // the layout.
                 let name = obj.sym_name(sym);
                 if name.is_empty() {
                     continue;
