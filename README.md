@@ -58,15 +58,22 @@ link against.
 - COMDAT group deduplication (C++ vague linkage)
 - Weak / common / duplicate / undefined symbol semantics with batch
   diagnostics
-- **Performance**: bald leads **wild** (the previous fastest) on
-  **every workload**, measured interleaved on the 4-core reference
-  container: 2000 objects 2.02×, musl static 1.68×, C++ -g 1.40×,
-  and the ~110 MB mold self-link 1.06× (1.03× with
-  `-ffunction-sections`) — plus **1.32× single-threaded** on that
-  largest link, where instruction-bound runners track work volume.
-  mold, lld, gold and bfd trail further (BENCHMARKS.md has the full
-  history, methodology, and the harness-trap ledger that keeps these
-  numbers honest). In the edit-compile-link loop bald is in a
+- **Performance**: on the 4-core reference container bald leads **wild**
+  (the previous fastest) on **every workload**, measured interleaved:
+  2000 objects 2.02×, musl static 1.68×, C++ -g 1.40×, and the
+  ~110 MB mold self-link 1.06× (1.03× with `-ffunction-sections`) —
+  plus **1.32× single-threaded** on that largest link, where
+  instruction-bound runners track work volume. On a **32-thread
+  desktop host** (i9-14900K) the split is sharper and not all in
+  bald's favour: musl static **1.76×**, 2000 objects **1.63×**, C++ -g
+  **1.54×**, but the mold self-link is a **loss** — wild 1.23× (1.36×
+  with `-ffunction-sections`). bald still does ~27% less work there
+  (it wins single-threaded) and loses on parallel scaling: it saturates
+  around 3× where wild reaches 6.25×. Round 99 in BENCHMARKS.md has the
+  diagnosis, what closed the gap from 1.6× to 1.23×, and what is left.
+  mold, lld, gold and bfd trail further on every host measured
+  (BENCHMARKS.md has the full history, methodology, and the
+  harness-trap ledger that keeps these numbers honest). In the edit-compile-link loop bald is in a
   different class: a cached repeat of the mold link is **2.8 ms** vs
   a ~60 ms wild relink (~21×), and one-object edits patch in place
   in ~3-12 ms (see incremental relinking below). Release builds use the committed PGO profile
@@ -74,7 +81,12 @@ link against.
   ~13% fewer instructions on small static links and ~2% on the largest,
   with wall-clock minimums improved on every workload. Resolution, layout, gc, symbol-table and
   build-id work are all rayon-parallel; `--stats` prints per-phase wall
-  times. **Warm relinks** — same or mostly-unchanged inputs, the shape
+  times. The pool defaults to one worker per physical core rather than
+  per hardware thread — on a 32-thread host that is worth 16-28% on
+  every workload, because an idle rayon worker spins and yields around
+  every serial stretch (16,211 `sched_yield` calls per link at 32
+  workers against 4,209 at 8). `--threads=N` / `--no-threads` override
+  it, as does `RAYON_NUM_THREADS`. **Warm relinks** — same or mostly-unchanged inputs, the shape
   of every edit-compile-link loop — additionally reuse the previous
   link's parse-derived tables (name hashes, COMDAT signatures, section
   name lengths, gc edge lists) from a validated cache beside the output

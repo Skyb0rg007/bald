@@ -5,6 +5,145 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 99): the many-core host — bald's scaling ceiling, found and partly fixed
+
+First measurements on a **big box**: i9-14900K (8 P-cores + 16 E-cores, 32
+logical), 125 GB RAM, THP in `madvise` mode, output on tmpfs. Every number
+below is interleaved (round-94 protocol), n=15-25, outputs executed. Caveat
+stated up front: this host runs a live desktop (~2.5 cores of Chrome/Electron
+and another agent throughout), so medians wander and only mins and *paired*
+ratios are trustworthy. Every accepted change here was judged by paired A/B
+plus a single-threaded callgrind Ir check, never by a bare median.
+
+**bald arrived at this box losing the large links for the first time.**
+
+| workload | bald before | wild | verdict then |
+|---|---|---|---|
+| musl static | 4.24 | 5.14 | bald 1.21x |
+| W1 many-object | 10.04 | 14.77 | bald 1.47x |
+| W5 C++ -g | 8.59 | 10.41 | bald 1.21x |
+| W6 mold self-link | 38.44 | 24.24 | **wild 1.59x** |
+| W8 + --gc-sections | 40.21 | 25.10 | **wild 1.60x** |
+
+The scaling curve says why, and it is not a work-volume problem:
+
+| threads | 1 | 2 | 4 | 8 | 16 | 24 | 32 |
+|---|---|---|---|---|---|---|---|
+| bald W6 | 107.5 | 66.6 | 49.3 | 39.4 | 35.7 | 36.8 | 41.1 |
+| wild W6 | 136.4 | 74.9 | 44.5 | 29.9 | 23.1 | 21.8 | 22.2 |
+
+Single-threaded bald still wins by **1.27x** — the instruction arc is intact.
+bald tops out at **3.0x and then goes backwards**; wild reaches 6.25x. The
+entire deficit is parallel efficiency.
+
+**Round 66's THP alibi is dead.** That round deferred this work with "on hosts
+that actually grant huge pages the fault count drops ~500x — re-measure there
+before touching this again." This host grants them (`AnonHugePages: 38912 kB`
+during a link, against the container's pinned 0). The ceiling is unchanged.
+THP was never the cause.
+
+Three real causes, measured:
+
+1. **Serial tails invisible at 4 cores.** At 32 threads `write.open+jobs` (the
+   copy-job build) cost 3.26 ms — *more* than its own single-threaded 2.07 ms.
+   `write.tail_side`, `layout.shape`, `shape.merge+classify` and `extract` all
+   sat at or below 1.0x. Roughly 10 ms of a 31 ms link was not scaling at all.
+2. **The idle-worker spin tax.** `strace -c` on one W6 link: **4,209
+   `sched_yield` at 8 threads, 16,211 at 32.** Every short serial stretch has
+   the other workers spinning and yielding around it, which is exactly why the
+   serial stretches got *slower* as the pool grew. Parallel bald burns 3-4x the
+   CPU of serial bald at 32 threads (round 66 measured +15% at 4).
+3. **The output copy is at the platform floor, not bald's.** A standalone
+   50 MB parallel memcpy into a fresh shared file mapping (`bwtest.c`, 64 KB
+   pieces like copy jobs) costs **4.16 ms at 16 threads** on this box — 24.3 ms
+   at 1 thread, 5.26 ms at 32. bald's whole content copy is 4.76 ms. The write
+   phase is fault-bound, one trap per 4 KB page with the kernel zeroing each
+   before we overwrite it, and there is ~0.6 ms available there, not 4.
+
+### Shipped
+
+- **`build_jobs` parallelized** — a counting sort: per-file job lists and
+  per-output-section counts in parallel, a prefix pass for exact destination
+  slots, then a parallel scatter straight into the flat list. Replaces the
+  serial push-into-buckets-then-append. 3.26 ms -> 1.34 ms, and it is *cheaper
+  single-threaded too* (the bucket vectors' growth and the append copies are
+  gone): W6 Ir -3.4%, W8 -3.9%, W1 -2.7%, W5 -2.0%.
+- **Global symbol compaction parallelized** — the count-then-push pair over
+  every global was ~1 ms of serial critical path and the reason
+  `collect_symtab` scaled only 2.1x. Same counting-sort shape. 2.08 -> 1.39 ms.
+  Origin recording now allocates only under `--incremental`.
+- **Worker-pool policy (`crates/bald/src/pool.rs`)** — one worker per physical
+  core (inferred from a single sysfs read; a per-CPU topology walk costs
+  ~150 us of syscalls, 5% of a 3 ms musl link, so the measurement must not cost
+  more than it saves). Hosts with <= 8 logical CPUs keep every CPU, so the
+  4-core CI container is untouched. Paired A/B of 16 workers vs 32, wall ratio:
+  **musl 0.72, W5 0.77, W7 0.72, W1 0.83, W6 0.84, W8 0.86** — every workload,
+  small and large. The plateau runs from ~16 to ~24 workers (16 vs 24 is a tie,
+  12 is 2-6% worse), so the policy only has to land inside it.
+- **`--threads=N` / `--no-threads`** accepted, as mold and lld spell them.
+  Previously an unknown-flag bail: a build system passing `--threads=8` failed
+  the link outright.
+- **PGO retrained** after reshaping those two hot functions (round 64's rule).
+  Worth another ~5% on W6/W8. `scripts/pgo-corpus.sh` also had one session's
+  hardcoded scratchpad path baked in, which made it unrunnable anywhere else;
+  it now takes `$BALD_SCRATCH` or a temp dir.
+
+Standings after, same protocol:
+
+| workload | bald | wild | mold | verdict |
+|---|---|---|---|---|
+| musl static | **3.02** | 5.31 | 5.17 | bald **1.76x** |
+| W1 many-object | **8.62** | 14.02 | 13.58 | bald **1.63x** |
+| W5 C++ -g | **6.50** | 9.99 | 9.70 | bald **1.54x** |
+| W6 mold self-link | 28.50 | **23.21** | 50.41 | wild 1.23x |
+| W8 + --gc-sections | 29.98 | **21.97** | 54.12 | wild 1.36x |
+
+Honest summary: the small and mid links now win by a wider margin than they
+ever did on the 4-core box, and **the large links are still losses** — the gap
+closed from 1.59x/1.60x to 1.23x/1.36x, it did not flip. bald leads mold on
+every row.
+
+### Falsified this round (so nobody re-treads them)
+
+- **Eager parallel populate of the output map** (`MADV_POPULATE_WRITE` fanned
+  over the pool before the copy, instead of the single trickle thread): 36.5 ms
+  vs 33.6 ms on W6. The 4-core-era verdict survives a 32-core host. Reverted.
+- **Deferring the output `munmap` into the teardown child** (`mem::forget` on
+  the mapping, ~1.2 ms of the critical path): **breaks every "link then run"**.
+  A writable shared mapping holds the inode's writecount, so the linked binary
+  gets `ETXTBSY` while the child lingers. The benchmark harness caught it on
+  the first run. The unmap stays on the critical path and now carries a comment
+  saying why.
+
+### Harness traps found (ledger)
+
+- **callgrind Ir is only box-independent at a fixed thread count.** rayon's
+  spin instructions land in the count: the musl link measures **5.7M Ir at 1
+  thread and 216.8M at 32**. `scripts/perf-gate.sh`'s committed baselines are
+  therefore unreproducible on a many-core host — and doubly so because the
+  corpus itself is regenerated per machine (different gcc, different musl
+  `libc.a`, different mold checkout), so the *inputs* differ too. Ir comparisons
+  must pin `RAYON_NUM_THREADS=1` and compare two binaries on ONE machine's
+  corpus; the checked-in numbers are the container's and were left alone.
+- **The W6/W8 response files carry their own `-o mold`.** A harness that puts
+  its `-o` before `@rsp` silently relinks mold's build tree instead of writing
+  its own output — it replaced the mold binary the benchmark then measured.
+  `-o` goes last.
+- **`lto_relink_never_takes_the_null_path` failed for want of lld**, which the
+  test passes as an inert `-fuse-ld=lld` (clang rejects the flag outright when
+  lld is absent). Now a loud skip like its neighbours.
+
+### Next, in order
+
+The write phase is at the platform floor; the remaining scaling deficit is
+spread across `expand` (~6 ms, 4.2x), `resolve` (5.9 ms, 4.6x — `bin.fold` is
+2.2 ms at 2.4x), `layout` (5.0 ms, 2.9x — `layout.shape` 1.5x with
+`shape.merge+classify` flat at 1.0x) and `extract` (1.5 ms, 1.8x). Underneath
+all of them is the structural difference: bald's phases are separated by hard
+barriers, so every serial stretch idles (and spins) the whole pool, while wild
+overlaps loading with layout. Closing the last 1.2-1.4x on the large links
+likely needs that overlap, not more micro-parallelism.
+
 ## Update — 2026-07-23 (round 98): capability soak — found + fixed a latent RELR bug
 
 Consolidation round after the ICF/RELR/compress sprint: a combination matrix
