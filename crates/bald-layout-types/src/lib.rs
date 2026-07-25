@@ -534,7 +534,7 @@ pub const BUILD_ID_LEN: usize = 20;
 /// One fragment of a mergeable input section: where it came from, where the
 /// deduplicated copy lives, and whether this input is the one that first
 /// defined it (the owner writes the output bytes; duplicates write nothing).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Zeroable)]
 pub struct MergeFrag {
     pub in_off: u32,
     pub out_off: u32,

@@ -204,6 +204,7 @@ dependencies = [
  "bald-args",
  "bald-elf",
  "bald-version-script",
+ "bytemuck",
  "rustc-hash",
 ]
 

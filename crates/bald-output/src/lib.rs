@@ -1649,7 +1649,7 @@ fn build_jobs(
                     Job { file: 0, shndx: 0, out_off: 0, size: 0, addr: 0 },
                 ),
             );
-            let counts = bald_input::arena_slice(nsec, 0u32);
+            let counts = bald_input::arena_slice_zeroed::<u32>(nsec);
             let mut n = 0usize;
             let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
             for (shndx, shdr) in obj.sections.iter().enumerate() {
@@ -1831,7 +1831,7 @@ fn collect_symtab(
                 (<Sym as bytemuck::Zeroable>::zeroed(), b"" as &'static [u8]),
             );
             let idxs = if record_origins {
-                bald_input::arena_slice(obj.first_global.min(obj.symbols.len()), 0u32)
+                bald_input::arena_slice_zeroed::<u32>(obj.first_global.min(obj.symbols.len()))
             } else {
                 &mut [] as &mut [u32]
             };
