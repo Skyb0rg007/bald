@@ -62,6 +62,19 @@ Confirmed twice on independent runs (0.897, 0.881) on a box whose absolute
 mins drifted 40.4 -> 54.8 ms for the *same* binary between them — which is
 exactly why the paired statistic is the one being quoted.
 
+Standings on W10 (direct exec, interleaved, n=15) after both increments:
+
+| linker | min | |
+|---|---:|---|
+| wild | 24.18 | |
+| **bald** | **35.09** | 1.45x behind (round 114: 1.56x) |
+| mold | 50.09 | |
+
+The gap closes by less than the 12% the A/B measured, because wild's own min
+moved 23.77 -> 24.18 between the two measurement sessions. The paired A/B is
+the statement about bald's change; the standings are the statement about
+where the link sits today, and both are quoted rather than the flattering one.
+
 ## Update — 2026-07-25 (round 115): .eh_frame parsed in parallel — layout's largest serial block removed
 
 Round 111's rule (find the phase with idle cores, then find the serial block
