@@ -2,7 +2,7 @@
 //! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
 //! the merged-fragment maps, and the final Layout.
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
@@ -583,41 +583,81 @@ impl FragMap {
     /// hot path.
     #[inline]
     pub fn map_offset(&self, in_off: u64) -> Result<u64> {
-        let bucket = self.bucket.get_or_init(|| {
-            let Some(last) = self.frags.last() else {
-                return &[];
-            };
-            let nb = (last.in_off as usize >> FRAG_BUCKET_SHIFT) + 1;
-            let mut b = vec![0u32; nb];
-            let mut fi = 0usize;
-            for (bi, slot) in b.iter_mut().enumerate() {
-                let lim = (bi as u64) << FRAG_BUCKET_SHIFT;
-                while fi + 1 < self.frags.len() && (self.frags[fi + 1].in_off as u64) <= lim {
-                    fi += 1;
-                }
-                *slot = fi as u32;
-            }
-            Vec::leak(b)
-        });
+        // The index is built once per merge section and read millions of
+        // times. Both the build and the error path are outlined so this is
+        // small enough to inline into the relocation applier — with the
+        // builder's closure sitting in the middle it was not, and the call
+        // cost more than the lookup.
+        let bucket = match self.bucket.get() {
+            Some(b) => *b,
+            None => self.build_bucket(),
+        };
         // Clamp offsets past the last bucket onto it: the forward walk
         // still lands on the last fragment at or below the target.
         let b = ((in_off >> FRAG_BUCKET_SHIFT) as usize).min(bucket.len().wrapping_sub(1));
         let Some(&start) = bucket.get(b) else {
-            bail!("reference to offset {in_off} does not fall inside any merge fragment");
+            return Err(no_frag(in_off));
         };
-        let mut i = start as usize;
-        while i + 1 < self.frags.len() && (self.frags[i + 1].in_off as u64) <= in_off {
+        // Walked as a slice iterator, not an index: the indexed form reloads
+        // the slice length and redoes the bounds check every step, which cost
+        // more than the comparison it guards. The average walk is 3 steps and
+        // this is the hottest line in the link.
+        let start = start as usize;
+        let mut i = start;
+        // The bound is written this way deliberately: it is the only form of
+        // the three tried that leaves the loop without a panic landing pad,
+        // and it measured 10-14M Ir better on a debug Rust link than either
+        // `frags[start + 1..]` or `frags.get(start + 1..).unwrap_or(&[])`.
+        for f in &self.frags[start.saturating_add(1).min(self.frags.len())..] {
+            if (f.in_off as u64) > in_off {
+                break;
+            }
             i += 1;
         }
-        let f = self.frags[i];
+        let Some(&f) = self.frags.get(i) else {
+            return Err(no_frag(in_off));
+        };
         // A target BEFORE the first fragment wraps the subtraction and
         // fails the length test, same as the old i == 0 rejection.
         let delta = in_off.wrapping_sub(f.in_off as u64);
         if delta < f.len as u64 {
             return Ok(f.out_off as u64 + delta);
         }
-        bail!("reference to offset {in_off} does not fall inside any merge fragment");
+        Err(no_frag(in_off))
     }
+
+    #[cold]
+    #[inline(never)]
+    fn build_bucket(&self) -> &'static [u32] {
+        self.bucket.get_or_init(|| {
+            let Some(last) = self.frags.last() else {
+                return &[];
+            };
+            let nb = (last.in_off as usize >> FRAG_BUCKET_SHIFT) + 1;
+            let mut b = vec![0u32; nb];
+            // Same shape as the lookup walk, and the same reason for writing
+            // it as a slice walk rather than an index: fi only ever advances,
+            // so the whole build is one pass over the fragments.
+            let mut fi = 0usize;
+            for (bi, slot) in b.iter_mut().enumerate() {
+                let lim = (bi as u64) << FRAG_BUCKET_SHIFT;
+                for f in &self.frags[fi.saturating_add(1).min(self.frags.len())..] {
+                    if (f.in_off as u64) > lim {
+                        break;
+                    }
+                    fi += 1;
+                }
+                *slot = fi as u32;
+            }
+            Vec::leak(b)
+        })
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn no_frag(in_off: u64) -> anyhow::Error {
+    anyhow::anyhow!("reference to offset {in_off} does not fall inside any merge fragment")
 }
 
 
