@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Paired A/B of two bald binaries over the benchmark corpus.
+
+    scripts/bench-ab.py <binary-A> <binary-B> w6,w8 21 [threads]
+
+Alternates A and B sample by sample (drift cancels), reports min / p10 /
+median for each plus the median of the per-pair ratio — the paired statistic
+is what survives a noisy box, since both arms see the same interference.
+Every output is executed and its exit code checked, so a fast-but-broken
+link fails loudly rather than winning the A/B.
+
+Snapshot the binary you are comparing against BEFORE editing (the workflow
+is: cp target/release/bald /tmp/base, change, rebuild with build-pgo.sh,
+A/B against /tmp/base). Round 99-100 accepted nothing on a bare median:
+on a busy host only mins and paired ratios mean anything.
+"""
+import os, subprocess, sys, time, statistics, glob
+
+BENCH = "/home/user/reference/bench"
+MOLDB = "/home/user/reference/mold/build"
+OUTD = "/dev/shm/bab"
+os.makedirs(OUTD, exist_ok=True)
+
+WL = {
+    "w6": (MOLDB, [f"@{BENCH}/mold-link.rsp"], None),
+    "w8": (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], None),
+    "w1": (f"{BENCH}/w1", sorted(glob.glob(f"{BENCH}/w1/s*.o")) + [f"{BENCH}/w1/main.o"], 17),
+    "w5": (f"{BENCH}/cpp-dbg", [f"{BENCH}/cpp-dbg/start.cpp.o"] +
+           sorted(glob.glob(f"{BENCH}/cpp-dbg/tu*.cpp.o")), 26),
+    "w7": (f"{BENCH}/fs", [f"{BENCH}/fs/start.cpp.o"] +
+           sorted(glob.glob(f"{BENCH}/fs/tu*.cpp.o")) + ["--gc-sections"], 26),
+    "musl": (BENCH, ["/usr/lib/x86_64-linux-musl/crt1.o", f"{BENCH}/musl/main.o",
+                     "/usr/lib/x86_64-linux-musl/libc.a"], 42),
+}
+
+
+def run(binary, wl, tag, threads=None):
+    cwd, args, expect = WL[wl]
+    out = f"{OUTD}/{wl}.{tag}"
+    env = dict(os.environ)
+    if threads:
+        env["RAYON_NUM_THREADS"] = str(threads)
+    t0 = time.perf_counter()
+    p = subprocess.run([binary] + args + ["-o", out], cwd=cwd, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ms = (time.perf_counter() - t0) * 1000
+    ok = p.returncode == 0
+    if ok and expect is not None:
+        ok = subprocess.run([out], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL).returncode == expect
+    for f in (out, out + ".bald-cache"):
+        try: os.unlink(f)
+        except FileNotFoundError: pass
+    return ms, ok
+
+
+def main():
+    a, b = sys.argv[1], sys.argv[2]
+    wls = sys.argv[3].split(",")
+    n = int(sys.argv[4]) if len(sys.argv) > 4 else 25
+    threads = int(sys.argv[5]) if len(sys.argv) > 5 else None
+    for wl in wls:
+        run(a, wl, "warm", threads); run(b, wl, "warm", threads)
+        ra, rb, bad = [], [], 0
+        for i in range(n):
+            first = (a, ra, "a") if i % 2 == 0 else (b, rb, "b")
+            second = (b, rb, "b") if i % 2 == 0 else (a, ra, "a")
+            for binary, acc, tag in (first, second):
+                ms, ok = run(binary, wl, f"{tag}{i}", threads)
+                acc.append(ms)
+                bad += 0 if ok else 1
+        ratios = sorted(y / x for x, y in zip(ra, rb))
+        sa, sb = sorted(ra), sorted(rb)
+        p10 = lambda v: v[max(0, len(v) // 10)]
+        print(f"=== {wl} (n={n}{', t=' + str(threads) if threads else ''}) "
+              f"{'BAD OUTPUTS: ' + str(bad) if bad else ''}")
+        print(f"    A {os.path.basename(a):16s} min {sa[0]:7.2f}  p10 {p10(sa):7.2f}  med {statistics.median(sa):7.2f}")
+        print(f"    B {os.path.basename(b):16s} min {sb[0]:7.2f}  p10 {p10(sb):7.2f}  med {statistics.median(sb):7.2f}")
+        print(f"    B/A  min {sb[0]/sa[0]:5.3f}   med {statistics.median(sb)/statistics.median(sa):5.3f}"
+              f"   paired-median {statistics.median(ratios):5.3f}")
+        sys.stdout.flush()
+
+
+main()

@@ -5,6 +5,121 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 100): the floors, measured — and one of them was wrong
+
+Round 99 closed the many-core gap from 1.59x to 1.23x. This round asks the
+question that should precede any further grinding: **which phases still have
+room, and which are already at the machine's floor?** Three microbenchmarks
+answer it, and they are checked in (`perf/floors/`) so the next round does not
+re-derive them.
+
+Shipped first: **the auto-export Bloom build, parallelized** (see the commit).
+A serial walk over all 62k globals — two dependent cache misses each — was
+1.8-2.1 ms, the largest single item left in the mold self-link once the write
+phase was fixed. Bit-sets are idempotent, so relaxed atomic ORs give a
+bit-identical map. 1.8-2.1 -> 0.31 ms; `scan_pre` 3.2-5.8 -> 1.6-1.7 ms.
+Paired A/B: W6 **0.955**, W8 **0.962** (W5 has no DSOs, so the path never runs
+there — correctly unaffected).
+
+### The floors
+
+**Output copy: at the floor.** A bare 50 MB parallel memcpy in 64 KB pieces
+into a fresh shared file mapping (`perf/floors/output-copy-floor.c`):
+
+| threads | 1 | 8 | 16 | 24 |
+|---|---|---|---|---|
+| cold (fresh pages) | 24.3 | 5.33 | **4.60** | 9.02 |
+| warm (already faulted) | — | 3.34 | **2.70** | 2.36 |
+
+bald's whole content copy is 4.85 ms against a 4.60 ms cold floor. The 1.9 ms
+cold/warm difference is the kernel's fault path — allocate a page, zero it,
+then let us overwrite it — and **no arrangement of populate threads recovers
+it** (below). Note also that 24 threads is *worse* than 16 cold and better
+warm: fault contention, the same effect that made 32 workers a loss in
+round 99.
+
+**Input loading: a trap, and a correction.** The first measurement said
+open+mmap+touch of W6's 710 inputs cost 4.17 ms single-threaded and got
+*worse* with threads (4.99 ms at 16) — `mmap_lock` is a write lock — and I
+was about to record "expand is at the kernel floor, nothing to win." It was
+wrong. **The microbenchmark unmapped each file and bald never does**: it keeps
+every input mapped for the life of the link. Almost the whole 4.17 ms was
+`munmap`. With the unmap removed:
+
+| threads | 1 | 8 | 16 |
+|---|---|---|---|
+| open+mmap+touch every page, 710 files | **0.48** | 0.25 | 0.41 |
+
+So the kernel half of `expand` is half a millisecond, and bald's 4.12 ms
+`expand` is ~3.6 ms of its *own* parse work — a real target, not a floor.
+`MAP_POPULATE` changes nothing (0.44 vs 0.43 ms): the page cache is warm and
+fault-around already maps ~16 pages per trap. Ledger entry: **a floor
+measurement must do exactly what the program does and nothing more** — the
+extra `munmap` in mine was 90% of the number and pointed at the wrong
+conclusion.
+
+**Harness noise floor.** A vs A, the same binary twice, n=21 paired:
+
+| workload | min ratio | median ratio | paired median |
+|---|---|---|---|
+| W6 | 0.997 | 0.998 | 1.004 |
+| W5 | 0.958 | 1.034 | 1.013 |
+| musl | 0.977 | 1.020 | 0.997 |
+
+On this (busy) host the large links resolve ~1%; the small ones only ~3-4%.
+Every claim in rounds 99-100 clears its workload's floor — and it is why the
+populate-crew result below was rejected rather than banked.
+
+### Falsified
+
+- **A 3-thread populate crew** sharing a cursor alongside the copy, replacing
+  the single trickle thread: paired 1.018 on W6, 0.969 on W8 — inside the
+  noise floor. Removed, along with round 99's `BALD_POPULATE=2` eager path.
+  Both fail for the same reason: the kernel serializes the fault path, so
+  threads on our side buy nothing.
+- **Huge pages for the global bump allocator's region** (`MADV_HUGEPAGE` on
+  the 8 GiB reservation; THP here is `madvise`-only, so it never got them):
+  W6 0.997, W5 1.004, musl 1.023 — neutral to slightly worse, and the fault
+  counts barely moved (expand 6682 vs 6840). The census explains why, and it
+  matters beyond this experiment: **bald's page faults are overwhelmingly
+  file-backed** — input mappings and the output mapping — which THP does not
+  cover on ext4 or tmpfs. Round 66 blamed the container's missing THP for the
+  scaling ceiling; round 99 showed the ceiling survives on a host that grants
+  THP, and this is the mechanism. Huge pages were never the lever.
+
+### Where the remaining 1.24x is
+
+Per-phase at 16 workers on W6, with what each is bounded by:
+
+| phase | ms | bounded by |
+|---|---|---|
+| expand | 4.12 | bald's own parse work (kernel is 0.5) |
+| extract | 1.24 | archive fixpoint, serial by nature |
+| resolve | 5.68 | merge scan 1.0 + fragment dedup 1.1 (8 shards) |
+| layout | ~4.3 | bin_finish 1.4-2.1, scan_pre 1.6 |
+| write | 8.87 | fault floor (copy 4.85 vs 4.60), symtab 1.4, unmap 1.0 |
+
+wild's own `--time` output sums to ~30 ms of phase work for a 22 ms link: it
+overlaps ~8 ms. bald's phases are separated by hard barriers and sum to what
+it costs. That, not any single loop, is the remaining gap — closing it means
+pipelining input loading into resolution, which is a design change, not a
+round.
+
+Standings, interleaved, n=15, output on tmpfs:
+
+| workload | bald | wild | mold |
+|---|---|---|---|
+| musl static | **3.02** | 5.31 | 5.17 |
+| W1 many-object | **8.62** | 14.02 | 13.58 |
+| W5 C++ -g | **6.38** | 9.84 | 9.59 |
+| W6 mold self-link | 27.05 | **21.81** | 51.69 |
+| W8 + --gc-sections | 27.67 | **21.92** | 51.87 |
+
+New tooling, so none of this has to be rebuilt next time: `scripts/bench-ab.py`
+(paired interleaved A/B of two binaries, outputs executed),
+`scripts/bench-stand.py` (interleaved standings vs wild and mold), and
+`perf/floors/` (the two microbenchmarks above).
+
 ## Update — 2026-07-25 (round 99): the many-core host — bald's scaling ceiling, found and partly fixed
 
 First measurements on a **big box**: i9-14900K (8 P-cores + 16 E-cores, 32
