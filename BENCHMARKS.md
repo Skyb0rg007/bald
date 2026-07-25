@@ -5,6 +5,51 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 114): the replay harness was in the measurement — W9/W10 ratios corrected
+
+Chasing 6.91 ms of W10's wall that the phase sum did not account for found a
+measurement fault, not a linker one.
+
+The W9/W10 workloads replay a wild `run-with` capture, which is a **bash
+script with ~350 arguments**. Driving it costs:
+
+| | ms |
+|---|---|
+| `bash run-with <no-op linker>` | **4.53** |
+| bare `bash -c true` | 0.82 |
+
+So every sample since round 104 carried ~4.5 ms of bash. It is added to every
+linker equally, so the A/B comparisons between bald versions are unaffected —
+both arms pay it. But it is a fixed ADDITIVE term, and adding a constant to
+both sides of a ratio pulls that ratio toward 1: it was flattering bald in
+every bald-vs-wild number on these two workloads.
+
+`scripts/bench_rwargs.py` extracts the capture's argv so a replay can exec the
+linker directly, verified byte-identical to the bash path.
+`scripts/bench-stand-rw.py` uses it.
+
+### Corrected standings
+
+| workload | bald | wild | mold | ratio (was) |
+|---|---|---|---|---|
+| W9 release Rust | 18.87 | **16.48** | 30.41 | **1.15x** (reported 1.35x) |
+| W10 debug Rust | 36.97 | **23.77** | 44.94 | **1.56x** (reported 1.48x) |
+
+W9 is much closer than believed and W10 further away. The corrected W10 gap
+is 1.56x against the 1.63x first measured in round 105, so the two shipped
+increments are worth ~4% there, not the ~11% the uncorrected numbers implied.
+
+The C/C++ workloads (W1/W5/W6/W8/musl) are driven directly by
+`bench-stand.py` and were never affected.
+
+### Ledger
+
+Fourth harness trap of this session, and the same shape as the others: the
+number was not wrong, the thing being measured was. The rule that would have
+caught it earlier — **measure the harness's own floor before trusting a
+workload built on it** — now sits with the other three (Ir depends on thread
+count; `-o` position in a response file; relative paths need the right cwd).
+
 ## Update — 2026-07-25 (round 113): the dedup characterised — it is doing real work, at cache-miss speed
 
 Round 112 closed both ways of spreading the merge dedup wider and concluded
