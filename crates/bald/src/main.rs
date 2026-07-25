@@ -420,7 +420,9 @@ fn link(args: &args::Args) -> Result<()> {
     type ArmA = (Option<resolve::ResolveMid>, Option<resolve::Resolution>, Option<bald_gc::GcEarly>);
     let (arm_a, pre_core) = rayon::join(
         || -> anyhow::Result<ArmA> {
+            let a_t = std::time::Instant::now();
             let mid = resolve::resolve_mid(&files, &discarded, phase1, args.allow_multiple_def);
+            let t_mid = a_t.elapsed();
             if !fused_gc {
                 return Ok((Some(mid), None, None));
             }
@@ -429,11 +431,28 @@ fn link(args: &args::Args) -> Result<()> {
                 .expect("gc precompute slot")
                 .take()
                 .expect("fused gate implies the precompute ran");
+            let e_t = std::time::Instant::now();
             let mut early = bald_gc::gc_early(&files, &mid, gp, &args.entry);
-            let (resolution_res, ()) = rayon::join(
-                || resolve_finish(mid),
+            let t_early = e_t.elapsed();
+            let f_t = std::time::Instant::now();
+            let (resolution_res, t_finish) = rayon::join(
+                || {
+                    let t = std::time::Instant::now();
+                    let r = resolve_finish(mid);
+                    (r, t.elapsed())
+                },
                 || bald_gc::gc_drain(&mut early, &files),
             );
+            let (resolution_res, t_finish) = (resolution_res.0, resolution_res.1);
+            if rdbg {
+                eprintln!(
+                    "armA.mid: {:.3} ms  armA.gc_early: {:.3} ms  armA.finish_join: {:.3} ms  (resolve_finish {:.3})",
+                    t_mid.as_secs_f64() * 1e3,
+                    t_early.as_secs_f64() * 1e3,
+                    f_t.elapsed().as_secs_f64() * 1e3,
+                    t_finish.as_secs_f64() * 1e3
+                );
+            }
             if rdbg {
                 eprintln!("main.finish+drain: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
             }

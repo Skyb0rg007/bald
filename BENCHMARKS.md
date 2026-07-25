@@ -5,6 +5,75 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 111): armA measured — the limiter is the gc mark, and both arms cap each other
+
+Round 110 redirected the rearchitect at armA and guessed its largest part
+was `resolve_finish`, which no round had broken down. Measured, that guess
+was wrong and the real answer is more useful.
+
+### armA on a debug Rust link
+
+| step | ms |
+|---|---|
+| `armA.mid` (resolve_mid) | 2.37 - 2.60 |
+| `armA.gc_early` | 0.16 - 0.20 |
+| `armA.finish_join` | 4.68 - 4.91 |
+| — of which `resolve_finish` | **0.42 - 0.56** |
+| — of which **`gc.arm_drain`** | **4.35 - 4.51** |
+
+`resolve_finish` is half a millisecond. **The gc mark traversal is the
+limiter of the limiter.**
+
+### The mark is already parallel — and that is the problem
+
+`drain_pre` is a hybrid: serial chase below a 128-node frontier, parallel
+rounds above it. Instrumented (`BALD_GC_STATS` now reports it):
+
+    gc.drain_nodes: serial 785  parallel 40461 in 30 rounds
+                    (avg 1348/round, smallest 143)
+
+**98% of nodes already take the parallel path**, so the frontier threshold
+is not the lever. But the rounds are chunked at a fixed 256, so an average
+round splits five ways and leaves 11 of 16 workers idle; the smallest round
+runs on one worker.
+
+Chunking to the frontier instead (several chunks per worker) took
+`arm_drain` **4.4 -> 4.17 ms** — and no further. 30 rounds at ~145 us for
+~1350 nodes is ~108 ns per node: these rounds are bound by their barrier and
+by edge-chasing latency, not by core count. 0.23 ms is 0.5% of the link,
+below this host's resolution, and the paired A/B could not see it (min
+1.025, medians 0.953 / 0.977). Not shipped; the reasoning is left in the
+code so the next attempt starts from it.
+
+### The structural finding: the arms cap each other
+
+armA is 7.4 ms (2.4 + 0.2 + 4.8) and armB is 6.4. **Any fix to armA alone is
+worth at most 1.0 ms**, because armB becomes the limiter — and round 110
+already showed the symmetric result, that a 1.5 ms cut to armB was worth
+nothing while armA was longer.
+
+So the front half cannot be improved one arm at a time. It needs either:
+
+- **both arms shrunk together** — the gc mark (4.4, needs a work-stealing
+  traversal rather than level-synchronous rounds) AND the merge dedup (4.1,
+  where 16 shards are already measured to save 1.5 ms); or
+- **work moved between arms** — with 7.4 against 6.4, rebalancing is worth
+  ~0.5 ms for no algorithmic work at all, and is the cheapest thing on this
+  list. What in armA could move to armB is unexamined.
+
+Estimated ceiling if both land: front half 15.5 -> ~12.5 ms on a debug Rust
+link, against wild's 9.7. That closes roughly half the remaining Rust gap
+and is several rounds of work.
+
+### Ledger note
+
+Three increments in a row (2, 2b, 3) were cancelled by measurements that
+cost minutes, after round 108's target list was ordered by item size. The
+ordering that matters is: **which arm is the limiter, and what is the
+largest item inside it** — re-derived after every increment that lands,
+because increment 1 changed which arm was longer and nothing noticed for two
+rounds.
+
 ## Update — 2026-07-25 (round 110): increment 3 investigated — the dedup is not on the critical path
 
 Round 109 named the merge dedup (4.1 ms, the largest remaining front-half
