@@ -5,6 +5,89 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 115): .eh_frame parsed in parallel — layout's largest serial block removed
+
+Round 111's rule (find the phase with idle cores, then find the serial block
+inside it) pointed at **layout**: 6.9 ms at **x6.7-7.3 cpus** of 12, the least
+utilised phase in the link. Breaking it down found `shape.eh_collect` at
+1.6-1.8 ms, and `bald_eh_frame::collect` was a plain serial double loop over
+every file x every section.
+
+### It was not the scan
+
+The loop visits **115,998 placements to find 1,012 .eh_frame sections**, which
+is the shape that made `ctor_sort` worth fixing in round 108. Not this time —
+instrumenting the two halves separately:
+
+| | ms |
+|---|---|
+| scanning 116k placements | 0.11 |
+| parsing 1,012 sections / 24,408 records | **1.59** |
+
+The work is genuinely in the parse, so the fix had to be parallelism, not a
+smaller scan. Worth the ten minutes it cost to check: the obvious-looking
+answer was the wrong one.
+
+### What is actually per-section
+
+Record parsing — walking records, resolving relocations, reading the CIE
+augmentation for the FDE pointer encoding — touches nothing outside its own
+section. The cross-section state is only three things: the CIE dedup table,
+the fragment order, and the running output offset.
+
+So: `parse_section()` turns one section into an ordered vector of records in
+parallel, then `collect()` folds those records **in input order** to dedup
+CIEs and assign fragment indices and offsets. The fold replays records in the
+order the serial walk visited them, so fragment order — and the output bytes —
+cannot change. This is the same split as `build_jobs` and `collect_symtab`:
+parallel gather, deterministic in-order assembly.
+
+### The single-thread check that changed the design
+
+The first version won 3.0% on W10 (paired median 0.970) and 2.7% on W5. But
+pinning the thread count showed where it came from:
+
+| threads | 1 | 2 | 4 | 12 |
+|---|---|---|---|---|
+| serial original | 1.658 | 1.831 | 1.642 | 1.712 |
+| parallel v1 | 2.148 | 1.597 | 0.963 | 0.687 |
+| parallel v2 | 1.763 | 1.293 | 0.773 | **0.569** |
+
+**All** of the win was parallelism; the restructure itself made single-threaded
+work 30% *slower*. That is the CI case — so it mattered. The cause was the
+record type: one per input record (24k of them), carrying its CIE dedup key,
+so ~56 bytes with an owned Vec inside, paid by every FDE when only one or two
+records per section are CIEs. Shrinking it to a flat 16 bytes with the keys in
+a side list (v2) cut the single-thread penalty from +30% to +6% and improved
+every other thread count as well.
+
+Also: the FDE pointer encoding is now parsed once per CIE instead of once per
+FDE. A link with 24k FDEs re-parsed its CIEs 24k times.
+
+### Result
+
+| mark (W10, min of 5 interleaved) | before | after |
+|---|---:|---:|
+| `shape.eh_collect` | 1.849 | **0.653** |
+| `layout.shape` | 3.886 | **2.681** |
+
+The 1.205 ms drop in `layout.shape` is the 1.196 ms drop in `eh_collect` —
+nothing else moved, which is what an isolated change should look like.
+`eh_collect` on the mold self-link: 0.582 -> 0.259 ms.
+
+### Ledger
+
+W6/W8 wall-clock A/B could not see this: the paired medians read 1.010/1.014
+in one run and 0.991/0.972 in the next, on a box whose W6 min drifted 27.3 ->
+32.9 ms between them. A 0.4 ms improvement is not visible under that. The
+phase marks were the signal, and they agreed across workloads and thread
+counts. When the box is noisier than the effect, measure the thing that
+changed, not the wall.
+
+Tooling: `BALD_STATS` now does what `--stats` does, so a link whose argv a
+build system owns can be profiled without hand-building a binary with stats
+forced on.
+
 ## Update — 2026-07-25 (round 114): the replay harness was in the measurement — W9/W10 ratios corrected
 
 Chasing 6.91 ms of W10's wall that the phase sum did not account for found a
