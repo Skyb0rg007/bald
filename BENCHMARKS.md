@@ -5,6 +5,67 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 118): the memset was doing a second job — a 20.75M Ir win that was 4.8% slower
+
+Round 117 left `memset` at 39.2M Ir (5.1%) with the source unidentified.
+`--separate-callers=3` found it: `arena_slice(len, ZERO)` calls whose
+destination is completely overwritten immediately afterwards. The fill is
+redundant by inspection, and the arena bump-allocates freshly mapped pages
+that are already zero — `arena_slice_zeroed` gets identical bytes for free.
+(The invariant is deliberate: `shrink_last` re-zeroes any dirtied tail it
+returns to the arena.)
+
+Converting every such site removed **20.75M Ir (-2.7%)**, took total Ir to
+745.1M, and produced output byte-identical on all seven workloads including a
+warm relink into a reused inode.
+
+It was also **4.8% slower on W10**, reproducibly — 1.027 and then 1.048 on
+two independent 25-pair A/Bs.
+
+### What the memset was actually for
+
+It was not only zeroing the destination. It was **faulting it in, in one
+sequential streaming pass**. Remove it and the first touch moves into the
+consumer — and the two biggest consumers here are counting-sort scatters,
+which touch the destination in shard order. The faults then arrive randomly:
+
+| | minor faults |
+|---|---:|
+| before | 46,801 |
+| all sites converted | 52,207 (**+12%**) |
+| converted only where the fill is sequential | 46,576 |
+
+### The rule this gives
+
+Whether a redundant zero-fill is worth removing depends on **how the
+destination is filled next**, not on whether the fill is redundant:
+
+- **sequential** consumer (the merge scan's per-section fragment vectors,
+  the symtab counts arrays) — take virgin pages, one pass instead of two;
+- **scatter** consumer (`bucket_by_shard`'s sorted output, the per-shard
+  fragment tables) — keep the explicit fill; it pre-faults the pages in
+  order and the instructions are cheaper than the faults.
+
+Both kinds now carry a comment saying which they are, because the code looks
+strictly redundant in the second case and will otherwise be "cleaned up"
+again.
+
+Final: Ir 765.9M -> **756.0M** (-1.3%), faults 46,801 -> **46,576**, wall min
+favouring it in four independent A/Bs (0.985, 0.979, 0.985, 0.897).
+
+### Ledger
+
+The exact mirror of round 117, one round later. There, wall clock could not
+see a real 1.74% Ir win. Here, Ir confidently reported a 2.7% win that was a
+4.8% loss. Neither instrument is the judge on its own: **Ir counts
+instructions, and page faults are not instructions.** The minor-fault counter
+already in the phase stats is what settled it, and it is the cheapest
+instrument of the three — it should be read on any change that alters when
+memory is first touched.
+
+Cumulative across rounds 117-118 on the debug Rust link: total Ir
+779.5M -> 756.0M (**-3.0%**).
+
 ## Update — 2026-07-25 (round 117): the hottest function nobody had looked at — and a bound that is worth 14M Ir
 
 Round 116 left `scan_pre` as layout's long arm (2.72 ms against `bin_finish`'s
