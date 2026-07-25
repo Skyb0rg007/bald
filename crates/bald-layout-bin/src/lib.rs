@@ -133,33 +133,30 @@ fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
     None
 }
 
+/// Scan every SHF_MERGE input section into fragments.
+///
+/// Cache recording is NOT done here. It used to be: one
+/// `record_mergescan` per section, each taking the record-index mutex AND
+/// the records mutex, from every worker at once. On the mold self-link
+/// that is 9391 sections x 2 contended locks, and it cost 2-5 ms of the
+/// link — invisible to every profile taken with BALD_CACHE=0, and paid in
+/// full by the default configuration. The scan now returns whether each
+/// section came from the cache, and the caller records the whole batch
+/// under one pair of locks.
 fn scan_merge_sections(
     files: &[FileRef],
     merge_inputs: &[(u32, u32)],
-) -> Result<Vec<ScanSec>> {
+) -> Result<Vec<(ScanSec, bool)>> {
     bald_input::par_collect_ok(merge_inputs
         .par_iter()
-        .map(|&(file_idx, shndx)| -> Result<ScanSec> {
+        .map(|&(file_idx, shndx)| -> Result<(ScanSec, bool)> {
             let obj = &files[file_idx as usize];
             // Warm path: the fragment boundaries, hashes (FxHasher —
             // unkeyed, deterministic), and shard sort are pure functions
             // of the section bytes, all pinned by the file's validated
             // cache entry.
-            let record = |sec: ScanSec, hit: bool| {
-                bald_input::cache::record_mergescan(
-                    obj.name,
-                    bald_input::cache::MergeScanSec {
-                        shndx,
-                        nfrags: sec.0.len() as u32,
-                        offsets: bytemuck::cast_slice(&sec.1[..]),
-                        frags: bytemuck::cast_slice(sec.0),
-                    },
-                    hit,
-                );
-            };
             if let Some(sec) = cached_merge_scan(obj.name, shndx) {
-                record(sec, true);
-                return Ok(sec);
+                return Ok((sec, true));
             }
             let shdr = &obj.sections[shndx as usize];
             let data = obj.section_bytes(shndx as usize)?;
@@ -215,8 +212,7 @@ fn scan_merge_sections(
                 }
                 {
                 let sec = bucket_by_shard(v);
-                record(sec, false);
-                Ok(sec)
+                Ok((sec, false))
             }
             } else {
                 let entsize = (shdr.sh_entsize as usize).max(1);
@@ -237,8 +233,7 @@ fn scan_merge_sections(
                 }
                 {
                 let sec = bucket_by_shard(v);
-                record(sec, false);
-                Ok(sec)
+                Ok((sec, false))
             }
             }
         }))
@@ -516,9 +511,35 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
             }
         }
     }
-    let scanned = scan_merge_sections(files, &merge_inputs)?;
+    let scanned = record_and_strip(files, &merge_inputs, scan_merge_sections(files, &merge_inputs)?);
     let dedup = dedup_frags(files, &merge_inputs, scanned);
     Ok(Prescanned { merge_inputs, dedup })
+}
+
+/// Hand the pass's scan tables to the warm-relink cache in ONE batch, then
+/// drop the per-section cache-hit flags. Every caller of
+/// `scan_merge_sections` funnels through here, so the recording is always
+/// the batched (single lock pair) form.
+fn record_and_strip(
+    files: &[FileRef],
+    merge_inputs: &[(u32, u32)],
+    scanned: Vec<(ScanSec, bool)>,
+) -> Vec<ScanSec> {
+    bald_input::cache::record_mergescan_batch(merge_inputs.iter().zip(scanned.iter()).map(
+        |(&(file_idx, shndx), &(sec, hit))| {
+            (
+                files[file_idx as usize].name,
+                bald_input::cache::MergeScanSec {
+                    shndx,
+                    nfrags: sec.0.len() as u32,
+                    offsets: bytemuck::cast_slice(&sec.1[..]),
+                    frags: bytemuck::cast_slice(sec.0),
+                },
+                hit,
+            )
+        },
+    ));
+    scanned.into_iter().map(|(sec, _)| sec).collect()
 }
 
 /// Everything about SHF_MERGE dedup that depends only on section CONTENT:
@@ -1284,6 +1305,8 @@ pub fn bin_core(
                 },
             );
             let (r, st) = r;
+            // Batched cache recording belongs to the scan, not the dedup.
+            let r = r.map(|v| record_and_strip(files, &merge_inputs, v));
             let dt = std::time::Instant::now();
             // Dedup here too: bin_core runs inside resolve's window on
             // non-gc links, so the whole content half of the merge phase
@@ -1624,7 +1647,8 @@ fn finish_bin(
         let pd: PreDedup = match prescanned {
             Some(pd) => pd,
             None => {
-                let scanned = scan_merge_sections(files, &merge_inputs)?;
+                let scanned =
+                    record_and_strip(files, &merge_inputs, scan_merge_sections(files, &merge_inputs)?);
                 dedup_frags(files, &merge_inputs, scanned)
             }
         };
