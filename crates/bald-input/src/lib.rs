@@ -2004,36 +2004,80 @@ pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static 
 /// files pass through, extracted lazy members get their full parse (in
 /// parallel), unextracted members are dropped, and shared objects split off
 /// into their own list (they contribute symbols, not contents).
+/// Parse slots for the extraction fixpoint's pipeline.
+///
+/// The drain is a serial worklist — on a Rust link it runs at ~2.2 of 16
+/// cores for several ms — and the very next thing the link does is parse the
+/// members it just marked live, which is pure parallel work depending only on
+/// each member's bytes. `select_live` fills these slots as it marks, so the
+/// parse happens INSIDE the drain's idle window instead of after it.
+///
+/// Slots are indexed by file, so the resulting order is exactly what the
+/// sequential pass produced; parsing is a pure function of the member's
+/// bytes, so the contents are identical too.
+pub struct PreParsed(Vec<std::sync::OnceLock<Result<&'static ObjectFile>>>);
+
+impl PreParsed {
+    pub fn new(n: usize) -> Self {
+        PreParsed((0..n).map(|_| std::sync::OnceLock::new()).collect())
+    }
+    /// Parse member `idx` into its slot. Called from the drain's scope.
+    pub fn fill(&self, idx: usize, name: &'static str, data: &'static [u8]) {
+        let _ = self.0[idx].set(parse_object(name, data).map(|o| &*o));
+    }
+    fn take(&self, idx: usize) -> Option<Result<&'static ObjectFile>> {
+        self.0[idx].get().map(|r| match r {
+            Ok(o) => Ok(*o),
+            // anyhow::Error is not Clone; re-raise with the same message.
+            Err(e) => Err(anyhow::anyhow!("{e:#}")),
+        })
+    }
+}
+
 pub fn materialize(
     loaded: Vec<LoadedFile>,
     live: &[bool],
+) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>)> {
+    materialize_pre(loaded, live, None)
+}
+
+pub fn materialize_pre(
+    loaded: Vec<LoadedFile>,
+    live: &[bool],
+    pre: Option<&PreParsed>,
 ) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>)> {
     let mut dsos = Vec::new();
     // `LoadedFile` is ~100 bytes; letting this grow by doubling re-copies
     // the whole table log(n) times.
     let mut objs = Vec::with_capacity(loaded.len());
-    for (f, &keep) in loaded.into_iter().zip(live) {
+    for (i, (f, &keep)) in loaded.into_iter().zip(live).enumerate() {
         if !keep {
             continue;
         }
         match f {
             LoadedFile::Dso(dso) => dsos.push(dso),
-            other => objs.push(other),
+            other => objs.push((i, other)),
         }
     }
     // Only extracted lazy members still need parsing; an all-eager list (the
     // common object-only link) skips the parallel pass and its barrier.
     // The dense table holds borrows of the arena-resident objects — nothing
     // is moved or copied out of the arena.
-    let objects: Vec<FileRef> = if objs.iter().any(|f| matches!(f, LoadedFile::Lazy { .. })) {
-        par_collect_ok(objs.into_par_iter().map(|f| match f {
+    let objects: Vec<FileRef> = if objs.iter().any(|(_, f)| matches!(f, LoadedFile::Lazy { .. })) {
+        par_collect_ok(objs.into_par_iter().map(|(i, f)| match f {
             LoadedFile::Eager(obj) => Ok(&*obj),
-            LoadedFile::Lazy { name, data, .. } => parse_object(name, data).map(|o| &*o),
+            // Served from the drain's pipeline when it got there first; the
+            // fallback keeps this correct if the pipeline is off or a slot
+            // was never filled.
+            LoadedFile::Lazy { name, data, .. } => match pre.and_then(|p| p.take(i)) {
+                Some(r) => r,
+                None => parse_object(name, data).map(|o| &*o),
+            },
             LoadedFile::Dso(_) => unreachable!(),
         }))?
     } else {
         objs.into_iter()
-            .map(|f| match f {
+            .map(|(_, f)| match f {
                 LoadedFile::Eager(obj) => &*obj,
                 _ => unreachable!(),
             })

@@ -219,11 +219,27 @@ fn link(args: &args::Args) -> Result<()> {
 
     // Phase 2: archive member extraction (reachability fixpoint over cheap
     // symbol summaries), then full parse of extracted members only.
-    let live = resolve::select_live(&loaded, &args.undefined);
+    // Pipeline the extraction fixpoint against the parse of what it extracts:
+    // the drain is serial and leaves most of the pool idle, and every member
+    // it marks needs a full parse next.
+    // Only worth it when there is enough archive material that extraction
+    // could plausibly produce real parse work. The musl link has a
+    // 1342-member libc.a but pulls 0.04 MB out of it; allocating a slot per
+    // member and entering the drain's scope cost it +2.2% instructions for
+    // nothing. Same threshold the drain uses to start spawning.
+    let lazy_bytes: usize = loaded
+        .iter()
+        .filter_map(|f| match f {
+            input::LoadedFile::Lazy { data, .. } => Some(data.len()),
+            _ => None,
+        })
+        .sum();
+    let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(loaded.len()));
+    let live = resolve::select_live_pipelined(&loaded, &args.undefined, pre.as_ref());
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
-    let (files, dsos) = input::materialize(loaded, &live)?;
+    let (files, dsos) = input::materialize_pre(loaded, &live, pre.as_ref())?;
     if rdbg {
         eprintln!("main.materialize: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
     }
