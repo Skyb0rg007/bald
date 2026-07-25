@@ -5,6 +5,63 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 116): the merge fragment copy parallelised — write goes x7.6 -> x10.9
+
+With layout's serial block gone (round 115), `write` became the largest pool
+of idle cores: 12-16 ms at **x7.1-8.4 cpus** of 12. Its existing marks were
+too coarse to say why — one of them spanned 165 lines — so four more went in.
+The answer was immediate:
+
+| step (W10) | ms |
+|---|---:|
+| GOT entries | 0.11 |
+| **deduplicated SHF_MERGE fragments** | **4.0-4.3** |
+| compressed debug blobs | 0.004 |
+| IPLT + dynamic relocs + veneers | 0.001 |
+
+One serial loop held all of it. The debug Rust link has **416,824 fragments
+across 1,460 input sections**; they were copied one at a time.
+
+Dedup guarantees exactly one owner per distinct fragment, so every write goes
+to a disjoint output range — the same property that lets the section copy run
+parallel through a raw base pointer. Reusing that pattern:
+
+| | before | after |
+|---|---:|---:|
+| `write.content.merge` | 4.1 ms | **1.5 ms** |
+| `write` phase utilisation | x7.6 | **x10.9** |
+
+W10 paired A/B for this increment alone: **0.887**.
+
+### The small-link scare that was not one
+
+W1 (2000 tiny C objects) looked 7-12% slower in the write phase across two
+runs. Counting the work explained why it might be real — W1 qualifies
+**1 merge entry with 2 fragments**, so it was paying a 12-thread pool wake-up
+for nothing — and a fragment-count gate went in to keep small links serial.
+
+But the gated binary then measured *worse* than the ungated one, which is
+incoherent: on W1 the gate takes the serial path, so the two are the same
+code. Medians were running at double the mins on that run. Callgrind settled
+it — **+0.0% Ir on all five loads** (w1, musl, w5, w6, w8), so the new code
+does not do more work on small links, and both "regressions" were the box.
+
+The gate stayed anyway: dispatching a pool for two fragments is pointless
+whatever the noise says, and Ir at one thread cannot see a wake-up. But it is
+in for the dispatch, not for a measured win — no claim is made for it.
+
+### Session standing on W10
+
+| | paired median vs session start |
+|---|---:|
+| round 115 (.eh_frame parallel) | 0.970 |
+| round 116 (merge copy parallel) | 0.887 |
+| both | **0.881** |
+
+Confirmed twice on independent runs (0.897, 0.881) on a box whose absolute
+mins drifted 40.4 -> 54.8 ms for the *same* binary between them — which is
+exactly why the paired statistic is the one being quoted.
+
 ## Update — 2026-07-25 (round 115): .eh_frame parsed in parallel — layout's largest serial block removed
 
 Round 111's rule (find the phase with idle cores, then find the serial block
