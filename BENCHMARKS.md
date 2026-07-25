@@ -5,6 +5,124 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 101): the profile was lying — and a parity bug behind it
+
+Round 100 ended with "the rest is structural". It wasn't. Two real findings
+followed, and neither came from reading more code: one came from questioning
+the *measurement configuration*, the other from questioning whether the
+benchmark comparison was *fair*.
+
+### The profiling configuration hid 2-5 ms
+
+Every `--stats` run in rounds 99-100 used `BALD_CACHE=0` — the perf-gate's
+cold-link protocol. The default configuration, which every standings number
+measures, was never profiled. With the cache on:
+
+| | BALD_CACHE=0 | cache on (default) |
+|---|---|---|
+| `bin.merge_scan` | 1.0 - 1.8 ms | **3.0 - 7.1 ms** |
+
+`record_mergescan` took the record-index mutex AND the records mutex **per
+merge section**, from inside the scan's `par_iter` — 9391 sections x 2
+contended locks across 16 workers. Batched into one lock pair after the
+parallel pass: **futex syscalls 1144 -> 481** (contended waits 403 -> 94),
+paired A/B W6 **0.966**, W8 **0.906**. Recording after the pass also makes
+each file's section order deterministic, where it had been whatever order
+the workers finished in.
+
+Ledger rule: **any phase whose behaviour depends on `BALD_CACHE` must be
+profiled both ways.** The gate's protocol is not the user's configuration.
+
+### bald was the only linker keeping compiler temporaries
+
+Asking why bald wrote 113,922 symbols where wild wrote 79,280:
+
+| linker | `.LC*` symbols emitted | total symbols |
+|---|---|---|
+| GNU ld | 0 | 83,323 |
+| mold | 0 | 92,572 |
+| wild | 0 | 79,630 |
+| **bald** | **32,002** | 114,264 |
+
+The inputs carry 32,117 `.L`-prefixed local labels — assembler bookkeeping
+(`.LC0` string constants, `.LFB`/`.LFE` frame bounds) that reaches an
+object's symtab only because debug info or cross-section relocations
+reference it. Every other linker drops them; bald copied them through. That
+was 28% of its symbol table, ~971 KB of output, and a visible `nm`
+difference against every other toolchain. Now 82,262 symbols against GNU
+ld's 83,323 — within 1%, where it had been 37% over. Ir **-1.1% W6, -0.9%
+W8**; output 50.27 -> 49.30 MB.
+
+### Which exposed a real cache bug
+
+Regenerating the references produced two different outputs from one binary.
+That looked like nondeterminism. It was not: **the null-link proof never
+included the linker itself**. It validates every input file's identity,
+every library-search probe, the command line and the output's own stat — but
+said nothing about the binary that produced the output. Upgrade bald, relink
+unchanged sources, and the build keeps the PREVIOUS bald's output. Any
+developer switching linker builds hits this; it is not a benchmark artifact.
+
+The executable's size and mtime now fold into the args hash — the same
+stat-based standard the cache already applies to inputs, one syscall at
+startup. Verified both directions: a changed linker forces a full relink, an
+unchanged one still null-links in 0.37 ms.
+
+### Also shipped
+
+`.init_array`/`.fini_array` contributions were found by scanning every
+placement of every file once per target section — 245k sections walked twice
+to collect a few dozen entries. Now one pass, and none at all when the
+output has neither array. Ir -0.2%; the wall effect is inside this host's
+noise floor, so the Ir number is the claim.
+
+### Falsified this round
+
+- **NSH = 16 for fragment dedup**: *slower* (1.34 -> 1.6-2.2 ms). Each shard
+  walks every section regardless of whether it owns fragments there, so
+  doubling the shard count doubles the empty visits. This also closes the
+  question round 100 deferred on output-layout grounds — for a better reason.
+- **Restricting shards to non-empty sections**: instructions flat, wall a
+  wash at the min. Reverted.
+- **Prefetching symbol names in the symtab scatter**: no win. Within a unit
+  the names are already in string-table order, so the hardware prefetcher
+  has them; it is not the pointer chase it looks like.
+- **PGO retrain** after this round's changes: paired 1.021 (W6) / 1.025 (W8)
+  — slightly worse. The committed profile was already adequate; restored.
+- **The 906 KB output-size gap vs wild** (`.text` +795 KB): real, but it is
+  41,625 input sections with 323 KB of alignment padding, and bald's output
+  (49.30 MB) now sits between wild's (48.39) and mold's (50.66) — bald is not
+  the outlier, and closing it would buy ~0.07 ms of write time. Closed on
+  payoff, not principle.
+
+### A measurement error worth recording
+
+Comparing cache-on against cache-off as two back-to-back *batches* showed a
+12 ms difference. Interleaved, sample by sample, it is a wash. That is
+exactly the drift trap round 94 documented, committed again by the same
+person who wrote it down. The interleaving discipline is not optional on a
+host with background load.
+
+### Standings
+
+| workload | bald | wild | mold |
+|---|---|---|---|
+| musl static | **2.98** | 5.31 | 5.07 |
+| W1 many-object | **8.62** | 14.02 | 13.58 |
+| W5 C++ -g | **6.44** | 9.01 | 9.55 |
+| W6 mold self-link | 27.31 | **23.32** | 53.60 |
+| W8 + --gc-sections | 28.21 | **23.10** | 53.41 |
+
+Per-phase at 16 workers (min of 15, cache on), with what bounds each:
+
+| phase | ms | bounded by |
+|---|---|---|
+| expand | 4.40 | memory bandwidth over 53 MB of string tables |
+| extract | 1.21 | archive fixpoint, serial by nature — **still unexamined** |
+| resolve | 6.46 | `bin.fold` 2.62 (merge scan + fragment dedup), `phase2` 1.67 |
+| layout | 3.74 | `bin` 1.60, `shape` 1.37 (serial dynsym/dynstr build) |
+| write | 8.19 | at the fault floor: the join writes ~54 MB, floor ~4.6 ms/50 MB |
+
 ## Update — 2026-07-25 (round 100): the floors, measured — and one of them was wrong
 
 Round 99 closed the many-core gap from 1.59x to 1.23x. This round asks the
