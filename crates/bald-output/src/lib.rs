@@ -16,8 +16,8 @@ use std::path::Path;
 use bald_elf::*;
 use bald_input::FileRef;
 use bald_layout_types::{
-    GotTarget, Layout, DROPPED, EHDR_SIZE, EH_FRAME_SEC, MERGE_SEC, PHDR_SIZE,
-    SHDR_SIZE,
+    FragMap, GotTarget, Layout, DROPPED, EHDR_SIZE, EH_FRAME_SEC, MERGE_SEC,
+    PHDR_SIZE, SHDR_SIZE,
 };
 use bald_output_apply::{apply_relocations, write32, write64, write_eh_frame, Job};
 use bald_output_dyn::write_dynamic;
@@ -454,35 +454,67 @@ pub fn write(
         }
     }
 
+    if dbg { eprintln!("write.content.got: {:.3} ms", ct0.elapsed().as_secs_f64()*1e3); }
     // --- Deduplicated SHF_MERGE fragments. Only the owning occurrence (the
     // input that first defined each distinct fragment) writes the bytes;
     // duplicates would overwrite identical content for nothing — on a
     // many-object link, thousands of identical `.comment` fragments.
-    for ((file_idx, shndx), fm) in &layout.merge {
-        if !fm.frags.iter().any(|f| f.owned) {
-            continue;
-        }
+    // Every owned fragment writes a distinct output range — dedup leaves
+    // exactly one owner per distinct fragment — so the inputs can be walked
+    // in parallel. On a debug link this is thousands of .debug_str sections
+    // and was the largest serial block left in the write phase.
+    // Entries with nothing to write are dropped while collecting, so the fan
+    // out is over sections that actually copy bytes — a 2000-object link has
+    // thousands of `.comment` inputs and one owner among them.
+    let merge_inputs: Vec<(&(u32, u32), &FragMap)> = layout
+        .merge
+        .iter()
+        .filter(|(_, fm)| {
+            // A compressed .debug_str/.debug_line_str section's bytes come
+            // from its prebuilt blob (below), not the merge fragments — skip
+            // it so the uncompressed strings don't overwrite the blob and
+            // overrun the now smaller section.
+            layout.outsecs[fm.outsec as usize].flags & SHF_COMPRESSED == 0
+                && fm.frags.iter().any(|f| f.owned)
+        })
+        .collect();
+    let write_merge = |((file_idx, shndx), fm): &(&(u32, u32), &FragMap)| -> Result<()> {
         let osec = &layout.outsecs[fm.outsec as usize];
-        // A compressed .debug_str/.debug_line_str section's bytes come from
-        // its prebuilt blob (below), not the merge fragments — skip it so the
-        // uncompressed strings don't overwrite the blob and overrun the now
-        // smaller section.
-        if osec.flags & SHF_COMPRESSED != 0 {
-            continue;
-        }
         let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
         for f in fm.frags {
             if !f.owned {
                 continue;
             }
             let dst = (osec.offset + f.out_off as u64) as usize;
-            copy_bytes(
-                &mut out[dst..dst + f.len as usize],
-                &data[f.in_off as usize..(f.in_off + f.len) as usize],
-            );
+            // SAFETY: fragment ranges are disjoint (one owner each) and lie
+            // inside the output section, as in the section copy above.
+            let dst =
+                unsafe { std::slice::from_raw_parts_mut((out_base + dst) as *mut u8, f.len as usize) };
+            copy_bytes(dst, &data[f.in_off as usize..(f.in_off + f.len) as usize]);
         }
+        Ok(())
+    };
+    // Handing this to the pool costs a wake-up whether or not there is work
+    // to do, and a 2000-object C link has exactly one owned `.comment` to
+    // write — measurably slower parallel. Debug links have hundreds of
+    // thousands of fragments and want every core.
+    const MERGE_PAR_MIN_FRAGS: usize = 2048;
+    let frags: usize = merge_inputs.iter().map(|(_, fm)| fm.frags.len()).sum();
+    if dbg {
+        eprintln!(
+            "  merge_inputs: {} entries (of {}), {} frags",
+            merge_inputs.len(),
+            layout.merge.len(),
+            frags
+        );
+    }
+    if frags < MERGE_PAR_MIN_FRAGS {
+        merge_inputs.iter().try_for_each(write_merge)?;
+    } else {
+        merge_inputs.par_iter().try_for_each(write_merge)?;
     }
 
+    if dbg { eprintln!("write.content.merge: {:.3} ms", ct0.elapsed().as_secs_f64()*1e3); }
     // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
     // zlib stream) was assembled before the write; drop it in verbatim. The
     // section carries no copy jobs, so this is the only writer of its bytes.
@@ -491,6 +523,7 @@ pub fn write(
         copy_bytes(&mut out[off..off + blob.len()], blob);
     }
 
+    if dbg { eprintln!("write.content.blobs: {:.3} ms", ct0.elapsed().as_secs_f64()*1e3); }
     // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
     // contents. The IRELATIVE records go in .rela.iplt for a static link
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
@@ -544,6 +577,7 @@ pub fn write(
         }
     }
 
+    if dbg { eprintln!("write.content.iplt: {:.3} ms", ct0.elapsed().as_secs_f64()*1e3); }
     // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
     // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
     // the applier redirected here; the stub bridges the remaining distance
