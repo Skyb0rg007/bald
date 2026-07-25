@@ -256,6 +256,12 @@ fn link(args: &args::Args) -> Result<()> {
     // precompute before the resolve/classify join even starts, so the
     // staged gc's target build never waits on it and the classify arm no
     // longer carries it in front of its own work.
+    // Utilisation of the prologue window (materialize + this join). An
+    // overlap only pays where cores are idle — the one number that separated
+    // increment 1 (extract at x2.2 cpus, paid) from rounds 102 and 106
+    // (memory-bound phases, did not).
+    let pro_w0 = std::time::Instant::now();
+    let pro_c0 = process_cpu_secs();
     let ((discarded, phase1), gc_pre) = rayon::join(
         || {
             rayon::join(
@@ -289,6 +295,14 @@ fn link(args: &args::Args) -> Result<()> {
             Some(r)
         },
     );
+    if rdbg {
+        let w = pro_w0.elapsed().as_secs_f64();
+        eprintln!(
+            "main.prologue_join: {:.3} ms  x{:.2} cpus",
+            w * 1e3,
+            if w > 0.0 { (process_cpu_secs() - pro_c0) / w } else { 0.0 }
+        );
+    }
     let mut discarded = discarded?;
     let gc_pre: Option<bald_gc::GcPre> = match gc_pre {
         Some(r) => Some(r?),

@@ -5,6 +5,74 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 109): increment 2 rejected — the prologue is saturated, the fold is unresolvable
+
+Two candidate increments, both settled by measurement rather than by
+building them badly.
+
+### The merge scan does NOT move (rejected for the cost of one number)
+
+Round 108 listed "merge scan runs right after parse, could overlap the
+prologue" as a target, conditional on the prologue having idle cores. It does
+not: **`main.prologue_join` is 1.39 ms at x12.23 cpus** on a debug Rust link
+(now reported under `BALD_RESOLVE_STATS`). Moving 2.1 ms of scan into a
+window with 12 of 16 cores already busy is rounds 102 and 106 again. Not
+attempted — one measurement, no code.
+
+### The parallel lazy-table fold: built, measured, reverted
+
+The extraction fixpoint's first-wins fold over archive symbol tables is a
+min-by-member-index reduce, so it shards safely. Built it: shard by the same
+high bits the Bloom slot uses (each shard then owns a disjoint, aligned run
+of Bloom words, no synchronisation), bucket entries with a counting sort so
+each shard sees its own in command-line order, build the eight tables in
+parallel.
+
+It works and it is not worth it:
+
+| workload | lazy symbols | serial fold | parallel fold |
+|---|---|---|---|
+| musl | 5,054 | 0.099 | 0.269 |
+| W6 mold self-link | 7,714 | ~0.30 | 0.424 |
+| W10 debug Rust | 45,035 | 0.798 | 0.469 |
+
+Only the largest table wins, by 0.33 ms — 0.8% of that link, below what this
+host resolves. Gating it by table size (serial under 16k symbols) then
+required keeping both builds, and the sharded `LazyTab` slowed the SERIAL
+path too: W9, which stays under the gate, measured 1.031. Paired A/Bs after
+the gate were contradictory (W10 min 0.951, paired-median 1.017). ~90 lines,
+two code paths and a threshold constant, for a win the box cannot see.
+Reverted.
+
+Two things worth keeping from it. The first attempt dropped the single
+table's `with_capacity`, so eight tables grew from empty and rehashed —
+W6 measured 1.051 until that was restored, a reminder that "same algorithm,
+more tables" silently changes allocation behaviour. And `extract` is now at
+**x10.06 cpus** after increment 1 (from x2.2), which is why its remaining
+serial pieces no longer pay to parallelise: the pipeline already fills the
+phase.
+
+### Standing state of the rearchitect
+
+| increment | status |
+|---|---|
+| 1. pipeline extract against member parsing | **shipped**, W10 -1.7 ms, W9 -1.5 ms |
+| 2. move the merge scan earlier | rejected — prologue at x12.23 cpus |
+| 2b. parallel lazy fold | built, rejected — 0.33 ms, unresolvable |
+| 3. merge dedup (4.1 ms, the largest item left) | open — see below |
+
+The remaining front-half item worth real effort is the merge dedup. Its
+probing is 3.0 ms of the 3.8 (round 106 measured the byte compare at 0.82),
+and it is capped at 8 shards because a shard defines the canonical offset
+order. The output-preserving design is to split it: a fully parallel
+detection pass that records, per fragment, the index of its first occurrence,
+then a cheap per-shard walk in canonical order that assigns offsets
+(`off[frag] = if rep == frag { new } else { off[rep] }`, and the
+representative always precedes its duplicates). That removes the probe from
+the assignment entirely and lets detection use any width. It is a ~150-line
+rewrite of `dedup_frags` with exact-offset preservation as the correctness
+bar — the next real increment, and not one to start at the end of a session.
+
 ## Update — 2026-07-25 (round 108): front-half rearchitect, increment 1 — pipelining extract
 
 The decision was taken to rearchitect the front half. This is the first
