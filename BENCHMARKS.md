@@ -5,6 +5,70 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 117): the hottest function nobody had looked at — and a bound that is worth 14M Ir
+
+Round 116 left `scan_pre` as layout's long arm (2.72 ms against `bin_finish`'s
+0.82 ms), and the plan was to attack `scan_files` inside it. Callgrind said
+not to bother: **scan_file is 21.5M Ir over 1,765,836 relocations — 12
+instructions per relocation.** There is no work to remove. The earlier "~250
+cycles per relocation" estimate was wall time on a pool shared with the other
+arm, divided by relocation count; it measured contention, not work.
+
+The same profile named the real target. `FragMap::map_offset` — resolving a
+reference into a deduplicated merge section — was **71.9M Ir, 9.2% of the
+entire link**, second only to `apply_relocations`, over 1,025,644 calls.
+**70 instructions per call** to find a fragment 3 steps away.
+
+Three separate faults, all visible only at line level:
+
+1. The lazy index builder's closure sat inline in the middle of the lookup,
+   making the function too large to inline into the applier — callgrind
+   listed the two separately, which is what gave it away.
+2. The error paths formatted their message inline in the hot body.
+3. Both walks were indexed loops (`while i + 1 < frags.len() && ...`), which
+   reload the slice length and redo the bounds check every step: **11
+   instructions per step** for a load, a compare and an increment.
+
+Outlining the builder and the error as `#[cold]`, then walking by slice:
+
+| | Ir |
+|---|---:|
+| lookup walk line | 45.1M -> **23.6M** |
+| total link | 779.5M -> **765.9M** (-1.74%) |
+
+### The bound form is worth more than the walk rewrite
+
+Three ways to express the same in-bounds slice, same output, same algorithm:
+
+| form | total Ir |
+|---|---:|
+| `frags[start.saturating_add(1).min(len)..]` | **768.8M** |
+| `frags.get(start + 1..).unwrap_or(&[])` | 779.4M |
+| `frags[start + 1..]` | 783.3M |
+
+A 14.5M Ir spread — 1.9% of the link — between three spellings of one
+expression. The saturating form is the only one that leaves the loop without
+a panic landing pad. This is the kind of thing that is invisible without a
+deterministic instrument, and it is why the ugly-looking bound has a comment
+on it rather than being "cleaned up" later.
+
+### Ledger: what to do when the wall cannot see it
+
+Wall clock could not resolve 1.74% on this box. The same pair of binaries,
+same workload, 21 interleaved pairs at 2 threads, run twice:
+
+| repeat | paired median |
+|---|---:|
+| 1 | 0.949 |
+| 2 | 1.072 |
+
+Twelve percent apart, opposite directions. W5 read 0.971 in one session and
+1.036 in the next. So the change is landed on **Ir alone**, with no wall win
+claimed — and Ir is the right judge here precisely because the change alters
+no thread behaviour and no memory access pattern; it only removes
+instructions. That matters most on the few-core CI containers, where the link
+is not memory-bound and instruction count converts to time.
+
 ## Update — 2026-07-25 (round 116): the merge fragment copy parallelised — write goes x7.6 -> x10.9
 
 With layout's serial block gone (round 115), `write` became the largest pool
