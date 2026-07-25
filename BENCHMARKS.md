@@ -5,6 +5,77 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 104): W9, a real Rust link — where bald stands worst
+
+Rounds 99-103 tuned against a corpus of C/C++ links. Nobody had ever
+benchmarked the workload most people actually run: **`cargo build` linking a
+Rust binary**. Captured with wild's `WILD_SAVE_BASE` (ripgrep 14.1.1, 68
+objects and rlibs, `--gc-sections`, 27 MB output), replayed through each
+linker, added to the corpus as **W9** and wired into
+`scripts/bench-stand.py`.
+
+| workload | bald | wild | mold |
+|---|---|---|---|
+| W6 mold self-link | 26.84 | **23.30** | 53.17 |
+| **W9 ripgrep (Rust)** | **26.24** | **19.50** | 35.42 |
+
+**bald stands worse here (1.35x behind wild) than on the flagship large link
+(1.15x)** — a result five rounds of tuning against the old corpus could not
+have shown. A Rust link is shaped differently: most input arrives as rlib
+archive members, so `extract` + `materialize` are ~20% of the link instead of
+~5%.
+
+What the profile says, and it is not what W6 says:
+
+| phase | W9 | cpus | note |
+|---|---|---|---|
+| startup | 0.75 | x0.03 | newly visible (below) |
+| expand | 1.47 | x9.1 | a third of W6's — fewer, smaller files |
+| **extract** | **2.11-2.36** | **x2.4** | 13 of 16 workers idle |
+| resolve | 6.26 | x7.9 | |
+| layout | 3.40 | x7.3 | |
+| write | 6.57 | x7.9 | |
+
+`extract` is the worst-utilised phase in the linker and the one phase no
+round had opened: `lazy_maps` 0.6-0.9 ms (a serial first-wins fold over the
+archive symbol tables — parallelisable as a min-by-member-index reduce, which
+is commutative), `drain` 1.1-1.8 ms (the extraction fixpoint, genuinely
+order-dependent: whether a member is pulled depends on `def_state` at that
+moment, so level-synchronous BFS could extract a different member set), and
+`seed_pass` 0.3-0.5 ms (already parallel).
+
+**bald's phases individually beat wild's on this link** — layout 3.40 vs
+8.49, write 6.57 vs 10.88, resolve+gc 6.26 vs 8.10 — and bald still loses,
+because wild's phases sum to 31.4 ms inside a 19.5 ms wall. Same structural
+story as W6, on a workload where the idle cores are real (a fixpoint waiting
+on pointer chases) rather than a saturated memory bus.
+
+### Total machine cost, measured for the first time
+
+The fork trick hides teardown from build latency, so `/usr/bin/time` on any of
+these linkers reports ~0 (it measures the early-exiting parent). With
+`--no-fork` on all three, the honest per-link cost of the Rust link:
+
+| linker | CPU (user+sys) | wall |
+|---|---|---|
+| **bald** | **0.20 s** | 0.050 |
+| wild | 0.22 s | 0.020 |
+| mold | 0.39 s | 0.040 |
+
+bald is the cheapest in total machine work — the "27% less work" property
+holds on Rust too — which settles a fair worry about the deferred teardown:
+it is ~25 ms of single-threaded `munmap`, cheap in CPU, and it does not steal
+from a parallel build.
+
+### `startup` is now a phase
+
+`--stats` reported phases summing to several ms below observed latency, and
+nothing accounted for the difference. Everything before the first phase —
+argument parsing, the early fork, the worker pool, cache init, the
+fast-relink probe — is now measured and printed as `startup`. On W9 it is
+**0.75 ms at x0.03 cpus**. Small, but it was invisible, and an unmeasured
+region is where the last three surprises came from.
+
 ## Update — 2026-07-25 (round 103): the traffic thesis is wrong too — ceiling 0.58 ms
 
 Round 102 closed the overlap idea and pointed at the successor: "the last

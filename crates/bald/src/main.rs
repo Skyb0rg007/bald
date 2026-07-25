@@ -19,7 +19,14 @@ static GLOBAL: bumpalloc::Bump = bumpalloc::Bump;
 use anyhow::Result;
 use std::time::Instant;
 
+/// Wall clock at process entry. `--stats` reports everything before the
+/// first phase — argument parsing, the early fork, the worker pool, cache
+/// init and the fast-relink probe — as `startup`, which is otherwise
+/// invisible: the phase sum can be several ms below the observed latency.
+static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
 fn main() {
+    let _ = START.set(Instant::now());
     // glibc serves every allocation past 128KB with a fresh mmap and
     // munmaps it on free — each table the link builds is faulted in page by
     // page and then, on kernels with init_on_free, zeroed again on release,
@@ -191,6 +198,7 @@ fn link(args: &args::Args) -> Result<()> {
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
+    timer.phase("startup");
     let raw = input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?;
     timer.phase("expand");
     let (raw, mut lto) = lto::run(raw, args)?;
@@ -979,7 +987,7 @@ fn process_cpu_secs() -> f64 {
 
 impl Timer {
     fn new(enabled: bool) -> Self {
-        let now = Instant::now();
+        let now = START.get().copied().unwrap_or_else(Instant::now);
         Timer {
             enabled,
             start: now,

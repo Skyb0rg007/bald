@@ -40,8 +40,35 @@ WORKLOADS = {
 
 LINKERS = {"bald": [BALD], "wild": [WILD], "mold": [MOLD]}
 
+# W9: a real Rust link (ripgrep), captured with wild's WILD_SAVE_BASE and
+# replayed through each linker. Rust links look nothing like the synthetic
+# corpus — most input arrives as rlib archive members, --gc-sections is on,
+# and `extract`/`materialize` become 20% of the link instead of 5%. Round 104
+# added it because bald's standing here (1.29x behind wild) is WORSE than on
+# the mold self-link (1.15x), which the older workloads never showed.
+RG_RUNWITH = f"{BENCH}/rg/run-with"
+
+
+def run_rg(linker, tag):
+    """W9 replays a captured link script; it sets its own arguments."""
+    out = f"{OUTD}/rg.{linker}.{tag}"
+    env = dict(os.environ, OUT=out)
+    t0 = time.perf_counter()
+    p = subprocess.run(["bash", RG_RUNWITH, LINKERS[linker][0]], env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    ms = (time.perf_counter() - t0) * 1000.0
+    ok = p.returncode == 0 and subprocess.run(
+        [out, "--version"], stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL).returncode == 0
+    for f in (out, out + ".bald-cache"):
+        try: os.unlink(f)
+        except FileNotFoundError: pass
+    return ms, ok
+
 
 def run_one(linker, wl, tag):
+    if wl == "rg":
+        return run_rg(linker, tag)
     cwd, args, needs_entry, verify = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
     cmd = list(LINKERS[linker])
