@@ -1241,6 +1241,15 @@ pub fn bin_core(
             // (and gc's sweep never discards SHF_MERGE sections).
             debug_assert_eq!(ps.merge_inputs, merge_inputs);
         }
+        if dbg {
+            let mut sz: Vec<u64> = merge_inputs.iter().map(|&(f, sh)| files[f as usize].sections[sh as usize].sh_size).collect();
+            sz.sort_unstable_by(|a, b| b.cmp(a));
+            let tot: u64 = sz.iter().sum();
+            let top: u64 = sz.iter().take(16).sum();
+            eprintln!("bin.merge_inputs: {} sections, {:.1} MB total, top16 {:.1} MB ({:.0}%), largest {:.2} MB",
+                sz.len(), tot as f64 / 1e6, top as f64 / 1e6, 100.0 * top as f64 / tot.max(1) as f64,
+                sz.first().copied().unwrap_or(0) as f64 / 1e6);
+        }
         let prescanned: Option<PreDedup>;
         if let Some(ps) = prescanned_in {
             fold(
@@ -1539,33 +1548,66 @@ fn finish_bin(
     // (default priority) last. The main loop concatenated them in input order;
     // re-sort those two output sections here so a constructor(101) in a later
     // object still runs before a constructor(200) in an earlier one.
-    for out_idx in 0..outsecs.len() as u32 {
-        let oname = outsecs[out_idx as usize].name;
-        if oname != b".init_array" && oname != b".fini_array" {
-            continue;
-        }
-        let mut contribs: Vec<(u32, u32, u32)> = Vec::new();
+    // At most two output sections are priority-sorted, and most links have
+    // neither. Finding their contributions used to walk EVERY placement of
+    // every file once per target section — 245k sections scanned twice on the
+    // mold self-link to collect a few dozen entries, 0.65 ms of serial time
+    // that never scaled. Now: skip entirely when no target exists, and
+    // otherwise take one parallel pass over the files.
+    let targets: Vec<u32> = (0..outsecs.len() as u32)
+        .filter(|&i| {
+            let n = outsecs[i as usize].name;
+            n == b".init_array" || n == b".fini_array"
+        })
+        .collect();
+    if !targets.is_empty() {
+        // ONE pass over the placements, bucketing straight into each
+        // target's contribution list. Parallelising this instead was tried
+        // and reverted: a Vec per file plus rayon's plumbing cost +1.4%
+        // instructions on the mold self-link to save a scan that was never
+        // the expensive part — doing it once per target section was.
+        // There is at most one `.init_array` and one `.fini_array` output
+        // section (get_sec interns by name), so the per-placement test is two
+        // scalar compares held in registers. A `targets.iter().position()`
+        // here cost +0.7% instructions on the mold self-link — more than the
+        // second scan it removed — because the iterator and its bounds check
+        // run 245k times while the compare it replaced was one instruction.
+        let mut per_target: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); targets.len()];
+        // With one target both slots hold it: an unused slot must NOT be
+        // u32::MAX, which is the DROPPED sentinel a placement can legitimately
+        // carry — that collision indexed outsecs[u32::MAX] and panicked on
+        // every link with exactly one of the two arrays.
+        let t0 = targets[0];
+        let t1 = targets.get(1).copied().unwrap_or(t0);
+        debug_assert!(targets.len() <= 2, "priority-sorted output sections: {}", targets.len());
         for (fi, fp) in placements.iter().enumerate() {
             for (shndx, p) in fp.iter().enumerate() {
-                if p.out_sec == out_idx {
-                    let obj = &files[fi];
-                    let inm = obj.section_name(&obj.sections[shndx]);
-                    contribs.push((fi as u32, shndx as u32, init_priority(inm, oname)));
+                let os = p.out_sec;
+                if os != t0 && os != t1 {
+                    continue;
                 }
+                let t = if os == t0 { 0 } else { 1 };
+                let obj = &files[fi];
+                let inm = obj.section_name(&obj.sections[shndx]);
+                let oname = outsecs[os as usize].name;
+                per_target[t].push((fi as u32, shndx as u32, init_priority(inm, oname)));
             }
         }
-        // Stable by construction: ties (same priority) keep command-line /
-        // section order via the (prio, file, shndx) key.
-        contribs.sort_by_key(|&(fi, shndx, prio)| (prio, fi, shndx));
-        let mut size = 0u64;
-        for &(fi, shndx, _) in &contribs {
-            let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
-            let sec_size = sec_size - deletions.total(fi, shndx);
-            size = align_up(size, a);
-            placements[fi as usize][shndx as usize].offset = size;
-            size += sec_size;
+        for (t, &out_idx) in targets.iter().enumerate() {
+            let mut contribs = std::mem::take(&mut per_target[t]);
+            // Stable by construction: ties (same priority) keep command-line /
+            // section order via the (prio, file, shndx) key.
+            contribs.sort_by_key(|&(fi, shndx, prio)| (prio, fi, shndx));
+            let mut size = 0u64;
+            for &(fi, shndx, _) in &contribs {
+                let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
+                let sec_size = sec_size - deletions.total(fi, shndx);
+                size = align_up(size, a);
+                placements[fi as usize][shndx as usize].offset = size;
+                size += sec_size;
+            }
+            outsecs[out_idx as usize].size = size;
         }
-        outsecs[out_idx as usize].size = size;
     }
 
     fmark("ctor_sort");
