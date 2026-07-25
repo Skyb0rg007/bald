@@ -5,6 +5,57 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 123): the rest of the copying, and a noise calibration worth more than the increment
+
+With `Sym` and `Rela` packed, the leftover misaligned copies were named by
+type: **`Shdr` 572 copies / 4.73 MB**, `Ehdr` 572 / 0.04 MB, `u32` 184 / ~0.
+One per object whose archive member landed on an odd-of-8 offset. Packing
+those two finishes the job:
+
+| | Ir | minor faults |
+|---|---:|---:|
+| Sym/Rela packed | 731.7M | 39,467 |
+| + Shdr/Ehdr | **728.0M** (-0.5%) | **38,407** (-2.7%) |
+
+Wall clock cannot see it. Five interleaved A/Bs straddle 1.000 in both
+directions — debug Rust 0.992 then 1.000, w5 0.966, w6 1.024, w1 1.005 —
+so this landed on the two deterministic instruments agreeing, and the honest
+summary is "strictly less work, no measurable time". Cumulative for rounds
+117-123: **779.5M -> 728.0M Ir (-6.6%)**.
+
+### The accident worth more than the result
+
+Mid-round a build failed *after* the binary was copied, so a stale binary was
+benchmarked against itself without either side knowing. Nine interleaved runs
+of **two byte-identical binaries** reported:
+
+| phase | apparent ratio |
+|---|---:|
+| resolve | 0.892 |
+| extract | 0.915 |
+| expand | 0.921 |
+| write | 0.972 |
+| layout | 1.039 |
+
+Up to **11% apparent difference from nothing at all** — and it looks exactly
+like a real result, complete with a plausible story (copies removed help the
+input phases, hot loops pay elsewhere).
+
+That is the same shape as the phase table published in round 122 to explain
+where the packing win came from. The direction there is corroborated by Ir and
+fault counts, and `extract` at 0.766 is larger than this noise band, but the
+`resolve` 1.040 and `write` 1.058 figures quoted in that round are **inside**
+it and should not have been reported as measurements. Round 122's conclusion
+stands on Ir, faults and four workloads' wall minima; its per-phase attribution
+of the cost does not.
+
+Two rules out of it, both now in force:
+- **`cmp` the binary against the baseline before benchmarking it.** A failed
+  build leaves the previous one in place and every downstream number is fiction.
+- **Phase minima are not an instrument below ~10% on this box.** Use them to
+  locate work, not to size it. Ir, fault counts, and full-link paired A/Bs are
+  what size it.
+
 ## Update — 2026-07-26 (round 122): 34 MB per link of copying, caused by `ar`'s 2-byte member alignment
 
 Chasing `memcpy` (58.1M Ir, 7.7%) started with a wrong guess and ended with
