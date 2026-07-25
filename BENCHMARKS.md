@@ -5,6 +5,56 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 120): expand's straggler found and measured — but no constant fixes it
+
+Applying the round-119 rule (find a genuinely serial block, or do less work)
+pointed at `expand`, the least-utilised phase at **x7.07 cpus of 12** and the
+one part of the link never examined this session.
+
+The work distribution explains the number exactly:
+
+    expand: 321 inputs -> 1663 raw; largest 301 (18.1%)
+            libcompiler_builtins-...rlib; top4 54.2%
+
+One input is 18.1% of the expansion work. No outer parallelism can finish
+faster than its largest single item, which caps speedup at 1/0.181 = 5.5x —
+and x7.07 is what that looks like with the rest overlapping.
+
+Archive members already fan out (`into_par_iter().with_min_len(32)`), so the
+chunk size is the lever. Sweeping it:
+
+| workload | 32 | 16 | 8 | 4 | 1 |
+|---|---:|---:|---:|---:|---:|
+| W10 debug Rust | 3.204 | 3.018 | **2.482** | 2.677 | 2.566 |
+| musl (one 1342-member archive) | **0.591** | 0.615 | 0.618 | 0.624 | |
+| W6 mold self-link | **4.407** | 4.696 | 4.707 | 4.782 | |
+
+At `min_len=8` W10's expand runs at **x11.01 cpus** against x8.08 at 32 — the
+balance is reachable. But the preference inverts across workloads, monotonically
+in both directions, so it is not noise: W10 wants 8, musl and W6 want 32.
+Shipping 8 would buy W10 0.72 ms and cost W6 0.30 ms.
+
+Nothing was landed. The obvious explanations do not survive the data — musl
+has 3 inputs and one huge archive and wants *coarse* chunks; W10 has 321
+inputs and wants *fine* ones, which is the opposite of "less outer
+parallelism needs finer inner splitting". Without a mechanism that predicts
+the direction, picking 8 is fitting a constant to one workload.
+
+### The fix this actually calls for
+
+The chunk size is a proxy for the real problem: **parallelism is nested
+per-input, so balance depends on how the work happens to be distributed
+across input arguments.** A two-phase expansion would not need the constant
+at all — parse archive headers in parallel (cheap, header-only), then fan out
+member scanning over *all* members of *all* archives as one flat work list,
+reassembling groups in argument order afterwards. That is balanced by
+construction for any distribution, and W10's x11.01 at min_len=8 is evidence
+the ceiling is worth reaching.
+
+Estimated at ~0.7 ms on W10 with no regression elsewhere, against roughly 80
+lines of restructuring in `expand_inputs`/`expand_path`. Left for a session
+with room to verify it properly rather than started and half-finished.
+
 ## Update — 2026-07-26 (round 119): rejected — the arm-balance model does not apply to arms that are themselves parallel
 
 Layout's join has looked lopsided since round 116: `bin_finish` 0.82 ms
