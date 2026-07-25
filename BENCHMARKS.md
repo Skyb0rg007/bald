@@ -5,6 +5,80 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 110): increment 3 investigated — the dedup is not on the critical path
+
+Round 109 named the merge dedup (4.1 ms, the largest remaining front-half
+item) as increment 3 and sketched a 150-line rewrite. Before writing it, the
+shard count was made a runtime value so both settings could be measured with
+ONE binary. That measurement cancelled the increment.
+
+### Step A: shard count made runtime (behaviour-neutral, then reverted)
+
+`NSH` was a compile-time constant baked into `ScanSec`'s array type and the
+merge-scan cache blob's stride. Made it a runtime value; every reference
+stayed byte-identical at the default of 8. Cost: **+0.9% to +2.3%
+instructions** (an atomic load in `shard_of`, which runs per fragment, plus
+a per-section arena allocation replacing a fixed array). Kept only long
+enough to measure.
+
+### Step B: what more shards actually buy
+
+With one binary and `BALD_SHARDS`, so nothing but the count differs:
+
+| | scan | dedup | sum |
+|---|---|---|---|
+| W10 debug Rust, 8 | 2.561 | 3.961 | 6.52 |
+| W10, 16 | 2.394 | **2.592** | **4.99** |
+| W10, 32 | 2.407 | 2.564 | 4.97 |
+| W6, 8 | 1.199 | 0.997 | 2.20 |
+| W6, 16 | 1.234 | 0.990 | 2.22 |
+
+16 shards take 1.53 ms out of the phase on a Rust debug link and are neutral
+on the mold self-link — better than round 105's compile-time trial suggested,
+which was confounded by other changes in flight.
+
+### Step C: and it buys nothing end to end
+
+| | paired A/B (16 vs 8 shards) |
+|---|---|
+| W10 | 0.996 |
+| W6 | 0.989 |
+| W5 | 0.993 |
+| musl | 0.971 |
+
+Direct check of why:
+
+| | resolve | armA (`finish+drain`) | armB (`arm2_total`) |
+|---|---|---|---|
+| W10, 8 shards | 9.214 | **9.002** | 6.425 |
+| W10, 16 shards | 9.662 | 9.620 | 6.971 |
+
+**armA is the limiter at 9.0 ms; armB is 6.4.** The dedup lives in armB, so
+1.5 ms out of armB changes nothing — `resolve` tracks armA, and measured
+slightly worse. Round 106 recorded these arms at 5.0 and 6.46; increment 1
+moved parse work out of `materialize` and changed the balance, and the
+priority list was never re-derived after it. It has been now.
+
+Everything from increment 3 is reverted. The 150-line dedup rewrite would
+have bought nothing.
+
+### What this changes about the rearchitect
+
+The front half is a two-arm join, and **only the longer arm matters**. The
+ordered target list in round 108 was by item size, which is the wrong order —
+`merge dedup 4.1` is the biggest item and is not on the critical path.
+
+The correct next target is armA: `resolve_mid` -> `gc_early` ->
+`join(resolve_finish, gc_drain)`. Its parts on W10 are `resolve.phase2`
+2.75, `gc.drain_total` 0.80, `gc.arm_fdes` 0.61, `resolve.merge` 0.28, with
+the balance in `resolve_finish` — which no round has yet broken down.
+
+A second, cheaper lever now exists that did not before: the two arms are
+6.4 and 9.0, so **moving ~1.3 ms of work from armA to armB balances them**
+and is worth ~1.3 ms without making anything faster. `classify_all` and the
+merge scan already sit in armB; what else could move there is an open
+question, and it is a scheduling change rather than an algorithmic one.
+
 ## Update — 2026-07-25 (round 109): increment 2 rejected — the prologue is saturated, the fold is unresolvable
 
 Two candidate increments, both settled by measurement rather than by
