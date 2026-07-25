@@ -5,6 +5,79 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 112): increment 4 shipped (gc mark), increment 5 rejected twice over
+
+### Shipped: work-stealing gc mark
+
+Round 111 identified armA's limiter as the gc mark (4.35-4.51 ms), already
+98% parallel but running as 30 synchronised rounds chunked at a fixed 256 —
+a typical round split five ways and left 11 of 16 workers idle. Each task now
+expands a batch and spawns its successors, carrying one batch itself so a
+deep narrow chase stays spawn-free.
+
+| | before | after |
+|---|---|---|
+| `gc.arm_drain` W10 | 4.35-4.51 | **0.745** |
+| `gc.arm_drain` W9 | 0.649 | **0.317** |
+| `resolve` W10 | 9.04-9.21 | **8.273** |
+
+Paired A/B **W8 (gc C++) 0.960**, W6 (no gc) 0.999 — a win where gc runs,
+neutral where it does not. Instructions flat.
+
+Correctness is structural: `live.mark` is an atomic test-and-set and
+`expand_pre` pushes only what it newly marked, so no node is expanded twice
+and the scope ends exactly at the fixpoint. The live set is a reachability
+closure — traversal order cannot change it. This is precisely the property
+the archive extraction fixpoint LACKS (there, order decides which member is
+pulled), which is why that loop stays serial and this one does not.
+
+End to end it is worth ~0.9 ms rather than the 3.6 ms it removes, because
+armB (6.4 ms) became the limiter — the cap round 111 predicted. The arm model
+has now predicted three outcomes in a row.
+
+### Rejected, again: more dedup shards
+
+With armB now the limiter, round 110's shelved measurement should have paid.
+Fixed `NSH = 16`:
+
+| | |
+|---|---|
+| armB (`arm2_total`) | 6.425 -> 5.369 |
+| `resolve` (interleaved) | 8.001 -> 7.385, at x11.17 -> x13.96 cpus |
+| W10 end to end (n=31) | **0.969 / 0.978 / 0.981** — a real ~2% win |
+| W5 / W8 / W6 | **1.071 / 1.038 / 1.018** — real losses |
+
+So 16 shards buy Rust ~2% and cost C/C++ 2-7%: the trade round 105 first saw,
+confirmed cleanly.
+
+The obvious answer is a volume-adaptive count, and it was built: 8 shards
+below 8 MB of merge input, 16 above, chosen once per link from the inputs so
+the layout stays deterministic — and, usefully, C/C++ links stay at 8, so
+their references never change. It works and it is still a loss. Isolating the
+machinery by comparing it against the fixed builds ON WORKLOADS WHERE IT
+PICKS THE SAME COUNT:
+
+| | paired |
+|---|---|
+| W6 (adaptive picks 8, same as before) | **1.039** |
+| W5 (picks 8) | **1.023** |
+
+The indirection and the per-section allocation that replace a compile-time
+constant cost 2-4% by themselves — more than the shard win they enable. Ir
+confirms it (+0.3% on the large links, +0.9% on W1) even after passing the
+count as a parameter instead of loading it per fragment.
+
+**Both forms are now rejected on measurement.** The merge dedup is only
+improvable by making it do less work, not by spreading it wider.
+
+### Ledger
+
+Two measurement errors of my own this round, both caught: a determinism
+check that globbed `.bald-cache` sidecars into `md5sum` and reported a
+phantom nondeterminism (`cmp` showed zero differing bytes), and a phase
+comparison run as two batches instead of interleaved, which inflated a
+0.6 ms difference into 1.8 ms. Interleave everything; glob nothing.
+
 ## Update — 2026-07-25 (round 111): armA measured — the limiter is the gc mark, and both arms cap each other
 
 Round 110 redirected the rearchitect at armA and guessed its largest part
