@@ -12,6 +12,7 @@
 //! Both mold and wild parse and rebuild .eh_frame for the same reasons.
 
 use anyhow::{bail, Context, Result};
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_input::{FileRef, ObjectFile};
@@ -130,32 +131,101 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
     Ok(fde_enc)
 }
 
-/// Parse and lay out all input .eh_frame sections. Sequential over files so
-/// CIE dedup and fragment order are deterministic.
+/// One parsed record, in input order. Everything here is derivable from the
+/// section alone; anything needing cross-section state (CIE dedup, fragment
+/// index, output offset) is left to the fold in `collect`.
+enum Rec {
+    Cie {
+        in_off: u32,
+        len: u32,
+        key: CieKey,
+    },
+    Fde {
+        in_off: u32,
+        len: u32,
+        /// Input offset of this FDE's CIE within the same section.
+        cie_off: u32,
+        pc_enc: u8,
+    },
+}
+
+/// Parse and lay out all input .eh_frame sections.
+///
+/// Record parsing is per-section and runs in parallel; CIE dedup, fragment
+/// order and output offsets are then folded in serially over the sections in
+/// input order, so the result is identical to a sequential walk.
 pub fn collect(
     files: &[FileRef],
     resolution: &Resolution,
     placements: &[&'static mut [Placement]],
 ) -> Result<EhFrames> {
+    let mut sections: Vec<(u32, u32)> = Vec::new();
+    for (file_idx, pl) in placements.iter().enumerate() {
+        for (shndx, placement) in pl.iter().enumerate() {
+            if placement.out_sec == EH_FRAME_SEC {
+                sections.push((file_idx as u32, shndx as u32));
+            }
+        }
+    }
+
+    let parsed: Vec<Result<Vec<Rec>>> = sections
+        .par_iter()
+        .map(|&(file_idx, shndx)| {
+            let obj = &files[file_idx as usize];
+            parse_section(resolution, placements, file_idx, shndx, obj)
+                .with_context(|| format!("{}: bad .eh_frame", obj.name))
+        })
+        .collect();
+
     let mut eh = EhFrames::default();
     let mut cie_dedup: FxHashMap<CieKey, u32> = FxHashMap::default();
-
-    for (file_idx, obj) in files.iter().enumerate() {
-        for (shndx, placement) in placements[file_idx].iter().enumerate() {
-            if placement.out_sec != EH_FRAME_SEC {
-                continue;
+    // Input offset of each kept-or-deduped CIE to its frag index, per section.
+    let mut local_cies: FxHashMap<u32, u32> = FxHashMap::default();
+    for (&(file_idx, shndx), recs) in sections.iter().zip(parsed) {
+        local_cies.clear();
+        for rec in recs? {
+            match rec {
+                Rec::Cie { in_off, len, key } => {
+                    let frag_idx = match cie_dedup.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            let idx = eh.frags.len() as u32;
+                            eh.frags.push(Frag {
+                                file: file_idx,
+                                shndx,
+                                in_off,
+                                len,
+                                out_off: eh.size,
+                                kind: FragKind::Cie,
+                            });
+                            eh.size += len as u64;
+                            e.insert(idx);
+                            idx
+                        }
+                    };
+                    local_cies.insert(in_off, frag_idx);
+                }
+                Rec::Fde {
+                    in_off,
+                    len,
+                    cie_off,
+                    pc_enc,
+                } => {
+                    let &cie = local_cies
+                        .get(&cie_off)
+                        .with_context(|| format!("FDE at {in_off}: CIE not found"))?;
+                    eh.frags.push(Frag {
+                        file: file_idx,
+                        shndx,
+                        in_off,
+                        len,
+                        out_off: eh.size,
+                        kind: FragKind::Fde { cie, pc_enc },
+                    });
+                    eh.size += len as u64;
+                    eh.fde_count += 1;
+                }
             }
-            collect_section(
-                &mut eh,
-                &mut cie_dedup,
-                files,
-                resolution,
-                placements,
-                file_idx as u32,
-                shndx as u32,
-                obj,
-            )
-            .with_context(|| format!("{}: bad .eh_frame", obj.name))?;
         }
     }
     if !eh.frags.is_empty() {
@@ -164,21 +234,21 @@ pub fn collect(
     Ok(eh)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn collect_section(
-    eh: &mut EhFrames,
-    cie_dedup: &mut FxHashMap<CieKey, u32>,
-    files: &[FileRef],
+/// Parse one .eh_frame section into records, in input order. Pure: touches
+/// only this section, so sections can be parsed in parallel.
+fn parse_section(
     resolution: &Resolution,
     placements: &[&'static mut [Placement]],
     file_idx: u32,
     shndx: u32,
     obj: &ObjectFile,
-) -> Result<()> {
+) -> Result<Vec<Rec>> {
     let data = obj.section_bytes(shndx as usize)?;
     let relas = obj.relas_for(shndx as usize)?;
-    // Map from input offset of each kept-or-deduped CIE to its frag index.
-    let mut local_cies: FxHashMap<u32, u32> = FxHashMap::default();
+    let mut out: Vec<Rec> = Vec::new();
+    // Input offset of each CIE in this section to its bytes and (once some
+    // FDE has needed it) its parsed FDE pointer encoding.
+    let mut local_cies: FxHashMap<u32, (&'static [u8], Option<u8>)> = FxHashMap::default();
     let mut pos: usize = 0;
 
     while pos + 4 <= data.len() {
@@ -213,31 +283,19 @@ fn collect_section(
                 bytes: record,
                 relocs,
             };
-            let frag_idx = match cie_dedup.entry(key) {
-                std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    let idx = eh.frags.len() as u32;
-                    eh.frags.push(Frag {
-                        file: file_idx,
-                        shndx,
-                        in_off: pos as u32,
-                        len: total as u32,
-                        out_off: eh.size,
-                        kind: FragKind::Cie,
-                    });
-                    eh.size += total as u64;
-                    e.insert(idx);
-                    idx
-                }
-            };
-            local_cies.insert(pos as u32, frag_idx);
+            out.push(Rec::Cie {
+                in_off: pos as u32,
+                len: total as u32,
+                key,
+            });
+            local_cies.insert(pos as u32, (record, None));
         } else {
             // FDE: find its CIE (cie_ptr counts back from the field at pos+4).
             let cie_off = (pos as u64 + 4)
                 .checked_sub(cie_ptr as u64)
                 .with_context(|| format!("FDE at {pos}: bad CIE pointer"))?;
-            let &cie_frag = local_cies
-                .get(&(cie_off as u32))
+            let cie = local_cies
+                .get_mut(&(cie_off as u32))
                 .with_context(|| format!("FDE at {pos}: CIE not found at offset {cie_off}"))?;
 
             // Drop FDEs whose function landed in a discarded section.
@@ -254,24 +312,26 @@ fn collect_section(
                 }
             }
 
-            let pc_enc = parse_cie_fde_enc(frag_bytes(files, &eh.frags[cie_frag as usize])?)?;
-            eh.frags.push(Frag {
-                file: file_idx,
-                shndx,
+            // Parsed once per CIE rather than once per FDE; a malformed CIE
+            // still fails on the first FDE that refers to it.
+            let pc_enc = match cie.1 {
+                Some(enc) => enc,
+                None => {
+                    let enc = parse_cie_fde_enc(cie.0)?;
+                    cie.1 = Some(enc);
+                    enc
+                }
+            };
+            out.push(Rec::Fde {
                 in_off: pos as u32,
                 len: total as u32,
-                out_off: eh.size,
-                kind: FragKind::Fde {
-                    cie: cie_frag,
-                    pc_enc,
-                },
+                cie_off: cie_off as u32,
+                pc_enc,
             });
-            eh.size += total as u64;
-            eh.fde_count += 1;
         }
         pos = end;
     }
-    Ok(())
+    Ok(out)
 }
 
 pub fn frag_bytes(files: &[FileRef], frag: &Frag) -> Result<&'static [u8]> {
