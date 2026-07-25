@@ -907,7 +907,12 @@ fn section_sym_value(
     }
     let shndx = match obj.sym_real_shndx(sym_idx) {
         Some(x) if (x as usize) < placements.len() => x as usize,
-        _ => bail!("unsupported section index {}", sym.st_shndx),
+        _ => {
+            // Copied to a local: `sym` is a packed ELF record, so the field
+            // cannot be borrowed (which formatting would do).
+            let shndx = sym.st_shndx;
+            bail!("unsupported section index {shndx}")
+        }
     };
     let p = &placements[shndx];
     if p.out_sec == MERGE_SEC {

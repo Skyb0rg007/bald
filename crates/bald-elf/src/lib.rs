@@ -538,7 +538,7 @@ pub struct Chdr {
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
+#[repr(C, packed)]
 pub struct Sym {
     pub st_name: u32,
     pub st_info: u8,
@@ -572,7 +572,7 @@ impl Sym {
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
+#[repr(C, packed)]
 pub struct Rela {
     pub r_offset: u64,
     pub r_info: u64,
