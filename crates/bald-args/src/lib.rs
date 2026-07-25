@@ -139,6 +139,9 @@ pub struct Args {
     /// Fork so the caller returns as soon as the output is written
     /// (teardown happens in the orphaned child). On by default.
     pub fork: bool,
+    /// Worker threads for the parallel phases (`--threads=N`, `--no-threads`).
+    /// `None` selects the default policy (see `bald::pool`).
+    pub threads: Option<usize>,
     /// Executable stack: Some(true/false) forces it; None auto-detects from
     /// input .note.GNU-stack sections (default non-executable).
     pub execstack: Option<bool>,
@@ -233,6 +236,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut strip_debug = false;
     let mut stats = false;
     let mut fork = true;
+    let mut threads: Option<usize> = None;
     let mut gc_sections = false;
     let mut icf = IcfArg::None;
     let mut static_mode = false;
@@ -307,6 +311,18 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-s" | "--strip-all" => strip_all = true,
             "-S" | "--strip-debug" => strip_debug = true,
             "--no-fork" => fork = false,
+            // Thread control, spelled as mold and lld spell it. Build systems
+            // do pass these through; an unknown-flag bail on `--threads=N`
+            // fails the link outright.
+            "--no-threads" => threads = Some(1),
+            "--threads" => threads = None,
+            s if s.starts_with("--threads=") => {
+                let v = &s["--threads=".len()..];
+                match v.parse::<usize>() {
+                    Ok(n) if n > 0 => threads = Some(n),
+                    _ => bail!("--threads: expected a positive count, got {v}"),
+                }
+            }
             "-v" | "--version" | "-V" => {
                 println!("bald {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
@@ -569,6 +585,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         strip_debug,
         stats,
         fork,
+        threads,
         gc_sections,
         icf,
         static_mode,
@@ -814,6 +831,20 @@ mod tests {
         assert!(p(&["a.o"]).unwrap().fork); // fork on by default
         assert!(!p(&["--no-fork", "a.o"]).unwrap().fork);
         assert!(p(&["--gc-sections", "a.o"]).unwrap().gc_sections);
+    }
+
+    #[test]
+    fn thread_count_flags() {
+        // Default: no request, the pool policy decides.
+        assert_eq!(p(&["a.o"]).unwrap().threads, None);
+        assert_eq!(p(&["--threads=8", "a.o"]).unwrap().threads, Some(8));
+        assert_eq!(p(&["--no-threads", "a.o"]).unwrap().threads, Some(1));
+        // Bare --threads is mold's "decide for me", not an error.
+        assert_eq!(p(&["--threads", "a.o"]).unwrap().threads, None);
+        // A build system passing these must never fail the link outright,
+        // but a nonsense count is worth rejecting loudly.
+        assert!(p(&["--threads=0", "a.o"]).is_err());
+        assert!(p(&["--threads=x", "a.o"]).is_err());
     }
 
     #[test]

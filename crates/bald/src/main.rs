@@ -9,6 +9,7 @@ use bald_pe_write as pe;
 use bald_output as output;
 use bald_resolve as resolve;
 mod lto;
+mod pool;
 mod subprocess;
 
 mod bumpalloc;
@@ -66,6 +67,8 @@ fn main() {
     } else {
         None
     };
+    // After the fork (threads do not survive it), before any rayon use.
+    pool::install(parsed.threads);
     match link(&parsed) {
         Ok(()) => {
             if let Some(fd) = done_fd {
