@@ -5,6 +5,73 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 106): the Rust gap, fully attributed — it is the front half, and it is diffuse
+
+Round 105 left `resolve` at 11.0 ms on W10 (debug Rust) against wild's 5.4,
+as the largest single gap in the project. This round attributes it
+completely. The answer is that there is no single hot spot to fix.
+
+### Where resolve's 11.0 ms goes (W10, min of 7)
+
+    prologue          4.01   materialize 2.50 + first join (dedup_comdats 1.02
+                             || phase1 0.93 || gc_precompute 1.47)
+    arm B (limiter)   6.46   classify 0.30 + merge scan 2.08 + merge dedup 4.1
+    arm A             5.0    resolve_mid (phase2 0.63, merge 0.28) + gc_early
+                             + join(resolve_finish, gc_drain 2.33)
+
+`prologue + max(armA, armB)` = 10.5, which is the phase. Two arms within
+1.5 ms of each other means fixing either one alone buys at most that
+difference.
+
+### The whole front half, against wild
+
+| | bald | wild |
+|---|---|---|
+| input loading | expand 3.20 | Open input files 1.77 + Load into symbol DB 2.51 |
+| archive extraction | extract 3.44 | (inside Load) |
+| resolve+gc+classify+merge | resolve 11.04 | Resolve 1.71 + alt 0.09 + Section resolution 1.32 + Find required sections 2.32 |
+| **front half total** | **17.7** | **9.7** |
+| layout | 8.05 | 9.34 |
+| write | 14.11 | 14.02 |
+
+bald's back half already **wins or ties**. The entire deficit is the front
+half, and it is spread across nine items of 1-4 ms each — merge dedup 4.1,
+materialize 2.5, gc_drain 2.3, merge scan 2.1, extract drain 1.8 (was 5.4
+before round 105), gc_precompute 1.5, lazy fold 0.85, dedup_comdats 1.0,
+phase1 0.9 — most of them already parallel, several at measured floors.
+
+wild's front half is smaller because it does **fewer passes**, not faster
+ones: COMDAT handling folded into symbol resolution, one traversal for
+required sections, one pass over input symbols. bald separates them.
+
+### Ceilings measured this round, so nobody re-derives them
+
+- **Merge dedup's byte comparison**: `e.2 == frag` compares fragment bytes on
+  every probe. Skipping it entirely (wrong output, timing only) takes dedup
+  3.82 -> 3.00 ms. The remaining 3.0 ms is hash-table probing, irreducible
+  without more shards — and more shards is round 105's rejected trade. A
+  confirm-hash to replace the compare would cost a second hash over 20.4 MB
+  in the scan, more than the 0.82 ms it saves.
+- **The lazy-table fold** (first-wins over archive symbol tables) is 0.845 ms
+  on W10, 0.099 ms on the musl archive link, and its allocation is 0.037 ms.
+  It is a min-by-member-index reduce, so it parallelises safely, but a shard
+  routing change to `LazyTab` for ~0.6 ms on one workload did not clear the
+  bar this round.
+- **Reusing the lazy scan's hashes in `materialize`** (the same waste round
+  105 fixed in the drain) needs the scan to emit a placeholder for weak
+  undefs first — it currently skips them, so its list is not 1:1 with the
+  globals a full parse hashes. Worth doing when someone touches that code.
+
+### Standing conclusion
+
+bald leads every small and mid link by 1.5-1.8x, and trails wild by 1.15x
+(mold self-link), 1.35x (release Rust) and 1.63x (debug Rust). The Rust
+deficit is entirely in the front half, it is diffuse, and closing it means
+merging passes rather than speeding them up — a design change to the
+expand/extract/resolve boundary, with the determinism of symbol resolution
+and COMDAT ordering to preserve. That is the decision to take before the
+next round, not another measurement.
+
 ## Update — 2026-07-25 (round 105): W10, the debug Rust link — and a cache that trusted the wrong thing
 
 W9 (round 104) showed bald standing worse on a release Rust link than on the
