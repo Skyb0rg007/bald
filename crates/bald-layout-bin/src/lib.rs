@@ -511,8 +511,27 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
             }
         }
     }
+    // The gc path's merge work is the same scan+dedup bin_core does, but it
+    // was unmarked, so on a gc link (every Rust link) the phase was invisible.
+    let dbg = std::env::var_os("BALD_BIN_STATS").is_some();
+    let t = std::time::Instant::now();
     let scanned = record_and_strip(files, &merge_inputs, scan_merge_sections(files, &merge_inputs)?);
+    let st = t.elapsed();
+    let t2 = std::time::Instant::now();
     let dedup = dedup_frags(files, &merge_inputs, scanned);
+    if dbg {
+        let bytes: u64 = merge_inputs
+            .iter()
+            .map(|&(f, sh)| files[f as usize].sections[sh as usize].sh_size)
+            .sum();
+        eprintln!(
+            "prescan.scan: {:.3} ms  prescan.dedup: {:.3} ms  ({} sections, {:.1} MB)",
+            st.as_secs_f64() * 1e3,
+            t2.elapsed().as_secs_f64() * 1e3,
+            merge_inputs.len(),
+            bytes as f64 / 1e6
+        );
+    }
     Ok(Prescanned { merge_inputs, dedup })
 }
 
