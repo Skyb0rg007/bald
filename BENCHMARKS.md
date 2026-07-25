@@ -5,6 +5,83 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 105): W10, the debug Rust link — and a cache that trusted the wrong thing
+
+W9 (round 104) showed bald standing worse on a release Rust link than on the
+C/C++ corpus. **W10 is the debug profile — the actual edit-compile-link loop
+bald's whole design targets** — captured the same way (ripgrep 14.1.1,
+`cargo build`, 308 objects and rlibs, 48 MB output).
+
+| workload | bald | wild | mold |
+|---|---|---|---|
+| W6 mold self-link | 26.84 | **23.30** | 53.17 |
+| W9 ripgrep release | 26.24 | **19.50** | 35.42 |
+| **W10 ripgrep debug** | **47.78** | **29.25** | 52.53 |
+
+**1.63x behind — bald's worst standing anywhere**, and on the workload it
+cares most about. Five rounds of tuning against C/C++ links never saw it.
+
+### Shipped: the drain stopped rehashing
+
+`extract` runs at x2.2 cpus on Rust links, and its fixpoint drain was
+**5.41 ms**, the single largest sub-item in the link. The drain folded each
+newly-extracted member's symbols into the definition state by calling
+`name_hash` and `name_confirm` per symbol — two full scans of each (long,
+mangled) name, on the serial drain thread. Those hashes had ALREADY been
+computed in parallel moments earlier, when `hashed_lazy` was built for the
+lazy symbol table; the drain threw them away and redid the work.
+`hashed_lazy[member]` is 1:1 with that member's symbols, so the values are
+identical by construction.
+
+  extract.drain  5.41 -> 1.80 ms      extract phase  5.67 -> 3.44 ms
+
+Paired A/B on W10: **0.951**. W9 0.992 (it extracts far fewer members).
+C/C++ workloads unaffected — Ir flat — which is exactly why the old corpus
+never surfaced it.
+
+### The bug that found itself
+
+Trialling a shard-count increase produced intermittent panics in the A/B
+harness, and chasing them found something worse than the experiment:
+
+  thread panicked at bald-layout-bin/src/lib.rs:684:
+  range start index 31 out of range for slice of length 0
+
+A cache written by one bald build, read by another. The merge-scan blob's
+stride is `(NSH + 1) * 4`; every validator in the cache checks the INPUTS —
+size, mtime, content probes — and **none of them notice that the linker
+changed**. The documented guarantee ("corruption is harmless by construction;
+at worst a full relink, test-enforced including truncations and bit flips")
+covers DAMAGED bytes. It does not cover a structurally different but
+self-consistent file, which is what a different build writes.
+
+The header now carries the writing binary's identity and a cache is served
+only to the binary that wrote it. This is the same hazard as round 101's
+null-link fix — that one covered the OUTPUT being stale, this one covers the
+TABLES being misshaped — and both come from the same blind spot: the cache
+validated everything about the inputs and nothing about the linker.
+
+### Measured and rejected: NSH 8 -> 16
+
+| | dedup | whole link (paired) |
+|---|---|---|
+| W10 debug Rust (20.4 MB merge data) | 4.37 -> 2.88 ms | — |
+| W6 (9391 sections, 0.7 MB) | 1.34 -> 1.25 ms | **1.044 (worse)** |
+| W5 | — | **1.038 (worse)** |
+
+The dedup wins and the link loses: doubling the shard count doubles the
+per-section counting sort in the *scan*, and W6's 9391 tiny merge sections
+make that fixed cost dominate. A volume-adaptive shard count would pay on
+both, but it makes output layout depend on input size — its own round.
+
+### Standing
+
+bald leads every small and mid link by 1.5-1.8x, trails wild by 1.15x on the
+mold self-link, 1.35x on a release Rust link and **1.63x on a debug Rust
+link**. The Rust gap is the one that matters for the stated goal, and it is
+the least explored: two of this round's three findings came from a workload
+that had never been run.
+
 ## Update — 2026-07-25 (round 104): W9, a real Rust link — where bald stands worst
 
 Rounds 99-103 tuned against a corpus of C/C++ links. Nobody had ever
