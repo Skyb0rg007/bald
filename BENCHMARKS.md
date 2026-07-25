@@ -5,6 +5,62 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 119): rejected — the arm-balance model does not apply to arms that are themselves parallel
+
+Layout's join has looked lopsided since round 116: `bin_finish` 0.82 ms
+against `scan_pre` 2.72 ms, with the whole phase at x8.2-8.6 cpus of 12. The
+obvious move is to fill the short arm — and `.eh_frame` collection (0.64 ms,
+sitting *after* the join in `layout.shape`) is a perfect candidate. It reads
+only each placement's `out_sec`, and the serial tail never writes that field:
+`bin_finish` contains no reference to `out_sec` at all, which is the same
+invariant the `scan_pre` arm already documents and relies on.
+
+Implemented as a nested join, it worked exactly as designed and was not worth
+keeping:
+
+| mark (W10, min of 5) | before | after |
+|---|---:|---:|
+| `shape.eh_collect` | 0.638 | **0.004** |
+| `layout.shape` | 3.168 | 2.699 |
+| `layout.bin_finish` | 0.543 | **0.924** |
+| `layout.bin` | 2.802 | 3.155 |
+| net | | **-0.116 ms** |
+
+The collection did vanish from `shape`. It reappeared as +0.38 ms on
+`bin_finish`.
+
+### Why — and what the model was getting wrong
+
+The two-arm model came from round 110 and has been re-derived after every
+increment since: *only the longer arm matters, so move work into the shorter
+one*. That is true when the arms are **serial** — one core each, and the
+short arm genuinely idles.
+
+These arms are not serial. `bin_finish`, `scan_pre` and `eh_collect` are all
+internally rayon-parallel and draw from the same 12-worker pool. There is no
+idle *arm*; there is only idle *pool capacity*, and the arms were already
+competing for it. Moving a parallel task earlier does not fill a hole — it
+redistributes the same work over the same workers, and the task it now runs
+beside gets fewer of them. 18% of the theoretical 0.64 ms prize survived,
+which is what redistribution rather than gap-filling looks like.
+
+So the rule needs a qualifier, and it is the one that decides whether an
+increment like this is worth attempting at all:
+
+- **serial arms** — arm balance holds; move work into the short arm.
+- **parallel arms sharing a pool** — arm balance says nothing. What matters
+  is total CPU work, and the only wins are doing less of it or raising
+  utilisation, not moving it between phases.
+
+Layout at x8.2-8.6 of 12 still has real idle capacity. But that headroom is
+not reachable by shuffling already-parallel work across the join; it needs
+either a serial block that can be parallelised (rounds 115-116, which is why
+those worked) or less work overall (rounds 117-118).
+
+Reverted: the unsafe placement views, the newly public `has_eh_frame`, and a
+parameter threaded through two crates are not worth 0.116 ms that this box
+cannot even measure.
+
 ## Update — 2026-07-26 (round 118): the memset was doing a second job — a 20.75M Ir win that was 4.8% slower
 
 Round 117 left `memset` at 39.2M Ir (5.1%) with the source unidentified.
