@@ -5,6 +5,54 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 121): round 120's own proposal, built and rejected — the barrier costs more than the balance
+
+Round 120 ended by proposing a two-phase expansion: parse archive headers in
+parallel, then scan every archive's members as one flat work list, "balanced
+by construction for any distribution". It was built. It is a regression, and
+the reasoning that produced it was wrong in a way worth writing down.
+
+| W10, interleaved n=9 | nested (shipped) | flat |
+|---|---:|---:|
+| `expand` min | 2.960 | 4.296 |
+| `expand` median | 4.258 | 9.746 |
+| whole-link min | 45.73 | 50.34 |
+
+Other workloads moved the other way — musl 0.896, W6 0.998, W1 0.973 — which
+is exactly what the balance argument predicted. The balance argument was just
+not the dominant term.
+
+### What the proposal missed
+
+Splitting expansion into "enumerate everything, then scan everything"
+introduces a **barrier**, and phase 1 is not cheap: on a debug Rust link ~300
+of the 321 inputs are plain objects, which phase 1 fully parses. So the link
+now parses 300 objects, waits for all of them, and only then starts scanning
+1663 archive members. The nested version has no barrier at all — one input's
+members are scanned while another input is still being mmap'd and parsed, and
+rayon overlaps the whole lot.
+
+Perfect balance within a phase is worth less than never idling between
+phases. That is the same lesson as round 119 from the opposite side: there,
+moving parallel work into a "short arm" gained almost nothing because the
+pool was shared; here, splitting work into two perfectly-balanced phases lost
+because the split itself serialised the boundary.
+
+### A correction to round 120's premise
+
+The straggler measurement stands — one rlib really is 18.1% of the expansion,
+and the member counts are what they are. But the **x7.07 cpus** that motivated
+the whole investigation does not reproduce. The same shipped binary measured
+x8.08 during the round-120 sweep and **x9.97** here, with `expand` itself
+ranging 2.28-3.20 ms across sessions. That figure was taken during a single
+loaded-box sample and was read as a structural property when it was partly
+load.
+
+So the phase is less under-utilised than round 120 claimed, the fix it
+proposed makes things worse, and the chunk-size constant it rejected remains
+the right call. Nothing to carry forward here except the negative result —
+which is the point of writing it down.
+
 ## Update — 2026-07-26 (round 120): expand's straggler found and measured — but no constant fixes it
 
 Applying the round-119 rule (find a genuinely serial block, or do less work)
