@@ -280,10 +280,28 @@ fn build(
             .iter()
             .map(|p| (p.as_ptr() as usize, p.len()))
             .collect();
+        // Time both arms: one `bin` mark over a join says nothing about which
+        // arm is the limiter, and they are very different workloads.
         let (bin_res, scan_res) = rayon::join(
-            || bald_layout_bin::bin_finish(files, resolution, opts, deletions, core),
-            || bald_layout_dyn::scan_pre(files, dsos, resolution, &views, &flags, opts),
+            || {
+                let t = std::time::Instant::now();
+                let r = bald_layout_bin::bin_finish(files, resolution, opts, deletions, core);
+                (r, t.elapsed())
+            },
+            || {
+                let t = std::time::Instant::now();
+                let r = bald_layout_dyn::scan_pre(files, dsos, resolution, &views, &flags, opts);
+                (r, t.elapsed())
+            },
         );
+        let ((bin_res, bt), (scan_res, st)) = (bin_res, scan_res);
+        if dbg {
+            eprintln!(
+                "layout.bin_finish: {:.3} ms  layout.scan_pre: {:.3} ms",
+                bt.as_secs_f64() * 1e3,
+                st.as_secs_f64() * 1e3
+            );
+        }
         (bin_res?, Some(scan_res?))
     } else {
         debug_assert!(pre.is_none());

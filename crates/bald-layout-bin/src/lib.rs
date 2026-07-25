@@ -1253,8 +1253,11 @@ pub fn bin_core(
             );
             prescanned = Some(ps.dedup);
         } else {
-            let ((), r) = rayon::join(
+            // The two arms and the dedup that follows are timed separately:
+            // one `fold` mark over all three hid which of them was the 2.3 ms.
+            let (ft, r) = rayon::join(
                 || {
+                    let t = std::time::Instant::now();
                     fold(
                         &mut outsecs,
                         &mut chunk_places,
@@ -1262,14 +1265,29 @@ pub fn bin_core(
                         &mut riscv_attr_place,
                         &mut has_eh_frame,
                         &mut sec_cache,
-                    )
+                    );
+                    t.elapsed()
                 },
-                || scan_merge_sections(files, &merge_inputs),
+                || {
+                    let t = std::time::Instant::now();
+                    let r = scan_merge_sections(files, &merge_inputs);
+                    (r, t.elapsed())
+                },
             );
+            let (r, st) = r;
+            let dt = std::time::Instant::now();
             // Dedup here too: bin_core runs inside resolve's window on
             // non-gc links, so the whole content half of the merge phase
             // stays off layout's critical path.
             prescanned = Some(dedup_frags(files, &merge_inputs, r?));
+            if dbg {
+                eprintln!(
+                    "bin.fold_serial: {:.3} ms  bin.merge_scan: {:.3} ms  bin.dedup_frags: {:.3} ms",
+                    ft.as_secs_f64() * 1e3,
+                    st.as_secs_f64() * 1e3,
+                    dt.elapsed().as_secs_f64() * 1e3
+                );
+            }
         }
 
         mark("fold");

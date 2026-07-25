@@ -111,6 +111,17 @@ pub fn scan_pre(
         ..
     } = *opts;
     let pic = pie || shared;
+    // scan_pre is the limiter of layout's bin/scan join, so its stages are
+    // marked individually (BALD_LAYOUT_STATS).
+    let pdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let mut pt0 = std::time::Instant::now();
+    let mut pmark = |what: &str| {
+        if pdbg {
+            let now = std::time::Instant::now();
+            eprintln!("scanpre.{what}: {:.3} ms", (now - pt0).as_secs_f64() * 1e3);
+            pt0 = now;
+        }
+    };
     let mut exports: Vec<u32> = Vec::new();
     let mut export_node: FxHashMap<u32, usize> = FxHashMap::default();
     // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
@@ -226,23 +237,40 @@ pub fn scan_pre(
         // negatives are impossible (identical tag on both sides), so
         // the export set is byte-for-byte what the plain walk produces.
         let candidates: usize = dsos.iter().map(|d| d.defs.len() + d.undefs.len()).sum();
+        if pdbg {
+            eprintln!(
+                "scanpre.autoexport: globals={} dso_candidates={} bloom={}",
+                resolution.globals.len(),
+                candidates,
+                candidates > 512 && candidates * 4 >= resolution.globals.len()
+            );
+        }
         if candidates > 512 && candidates * 4 >= resolution.globals.len() {
             let bits = (resolution.globals.len() * 16)
                 .next_power_of_two()
                 .clamp(1 << 17, 1 << 21);
             let mask = bits - 1;
-            let mut bloom = vec![0u64; bits / 64];
-            for g in &resolution.globals {
+            // Built in parallel with relaxed atomic ORs. Setting a bit is
+            // idempotent and order-free, so the bitmap is bit-identical to the
+            // serial fold — and the walk is two dependent cache misses per
+            // global (the globals array, then the name bytes), which is
+            // latency the pool can overlap. It was 1.8-2.1 ms serial on the
+            // mold self-link, the single largest item left in that link.
+            use std::sync::atomic::{AtomicU64, Ordering};
+            let bloom: Vec<AtomicU64> =
+                (0..bits / 64).map(|_| AtomicU64::new(0)).collect();
+            resolution.globals.par_iter().for_each(|g| {
                 let t = quick_tag(g.name);
                 let (b1, b2) = (t as usize & mask, (t >> 21) as usize & mask);
-                bloom[b1 / 64] |= 1 << (b1 % 64);
-                bloom[b2 / 64] |= 1 << (b2 % 64);
-            }
+                bloom[b1 / 64].fetch_or(1 << (b1 % 64), Ordering::Relaxed);
+                bloom[b2 / 64].fetch_or(1 << (b2 % 64), Ordering::Relaxed);
+            });
+            pmark("bloom_build");
             let hit = |name: &[u8]| {
                 let t = quick_tag(name);
                 let (b1, b2) = (t as usize & mask, (t >> 21) as usize & mask);
-                bloom[b1 / 64] & (1 << (b1 % 64)) != 0
-                    && bloom[b2 / 64] & (1 << (b2 % 64)) != 0
+                bloom[b1 / 64].load(Ordering::Relaxed) & (1 << (b1 % 64)) != 0
+                    && bloom[b2 / 64].load(Ordering::Relaxed) & (1 << (b2 % 64)) != 0
             };
             for dso in dsos {
                 for name in dso.defs.keys() {
@@ -268,6 +296,7 @@ pub fn scan_pre(
         }
     }
 
+    pmark("exports");
     // --- Preemptibility. An exported definition in a shared library can be
     // interposed at load time (LD_PRELOAD, link order), so references to it
     // must stay loader-mediated: calls through a PLT, GOT slots as GLOB_DAT,
@@ -316,7 +345,9 @@ pub fn scan_pre(
     // One dense flag byte per global answers every per-relocation predicate
     // below — the scan's hottest loads were the three-deep resolution
     // chains this replaces.
+    pmark("preempt+ifunc");
     let gflags = bald_reloc::build_global_flags(files, resolution, &preemptible);
+    pmark("gflags");
     // A fully static link has no interposable symbol anywhere; the scan's
     // fast path skips import collection wholesale on that basis.
     let has_interposable = gflags.iter().any(|&f| f & bald_reloc::GF_INTERPOSABLE != 0);
@@ -350,6 +381,7 @@ pub fn scan_pre(
     )?;
 
 
+    pmark("scan_files");
     Ok(ScanPre { exports, export_node, explicit_ver, preemptible, per_file_got })
 }
 
