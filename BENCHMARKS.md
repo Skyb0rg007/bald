@@ -5,6 +5,72 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 122): 34 MB per link of copying, caused by `ar`'s 2-byte member alignment
+
+Chasing `memcpy` (58.1M Ir, 7.7%) started with a wrong guess and ended with
+the best instruction win of the session.
+
+The guess was `copy_bytes`, which has a hand-rolled word loop below a 256-byte
+cutoff. A histogram killed it immediately: **171,314 calls, 43.1 MB, and 91.9%
+of them under 256 bytes** — only 13,801 calls reach memcpy at all, nowhere
+near 58.1M Ir. Cheap to check, and it stopped an afternoon of tuning a cutoff
+that was already right.
+
+`--separate-callers=3` found the real source: `ObjectFile::parse_impl`
+(23.4M Ir) and `aligned_slice` (3.8M). Instrumenting the cast:
+
+    aligned_slice: 16,895 aligned, 29,968 copied (63.9%), 34.05 MB copied
+
+**`ar` aligns archive members to even offsets.** ELF tables inside a member
+inherit that 2-byte alignment, `bytemuck::try_cast_slice::<Sym>` rejects
+anything under 8, and every rejected table is copied into an aligned arena
+buffer. A linker whose entire input path is zero-copy was copying 34 MB per
+link because of a 1970s archive format detail. (musl: 88.1% of casts copied.)
+
+`Sym` and `Rela` are `repr(C)`, u64-containing, padding-free. The *only*
+thing forcing the copy is their alignment of 8. `repr(C, packed)` sets it to
+1 and the cast always succeeds:
+
+| | before | after |
+|---|---:|---:|
+| casts copied | 29,968 (63.9%) | **1,328 (2.8%)** |
+| bytes copied | 34.05 MB | **4.77 MB** |
+| total Ir | 756.0M | **731.7M** (-3.2%) |
+| minor faults | 46,729 | **39,500** (-15%) |
+
+### The trade, stated honestly
+
+Unaligned access is not free everywhere, and the phase split shows exactly
+where it lands:
+
+| phase | ratio |
+|---|---:|
+| extract | **0.766** |
+| expand | 0.954 |
+| layout | 1.028 |
+| resolve | 1.040 |
+| write | 1.058 |
+
+The copies were in `extract`, so `extract` wins big; `resolve` and `write`
+pay 4-6% for unaligned field access in their hot loops. Summed phase minima
+come to only -0.5%, while the full-link A/B reads better than that — W10 min
+0.902 / paired 0.972, w6 0.984, musl 0.996 min / 0.974 paired, w5 0.968 min.
+Every workload's min improves, so it lands, but this is a 1-3% change and not
+the 3.2% the instruction count alone would suggest.
+
+Only x86-64 and aarch64 ever run this code (the riscv64 support is a *target*,
+not a host), and both take unaligned loads cheaply. The one hazard packing
+introduces — taking a reference to a field — is a compile error (E0793), not
+a silent bug, and there was exactly one such site in the tree.
+
+### Ledger
+
+Third instrument to disagree with the other two this session, and the pattern
+is now clear enough to state: **Ir counts work removed, faults count memory
+touched, and wall counts what the machine actually does with both.** Rounds
+117, 118 and 122 each had two of the three agree and one dissent, and the
+dissenter was right about something the others could not see. Read all three.
+
 ## Update — 2026-07-26 (round 121): round 120's own proposal, built and rejected — the barrier costs more than the balance
 
 Round 120 ended by proposing a two-phase expansion: parse archive headers in
