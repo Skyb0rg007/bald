@@ -5,6 +5,70 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 108): front-half rearchitect, increment 1 — pipelining extract
+
+The decision was taken to rearchitect the front half. This is the first
+increment, and it also establishes how the rest should be done: pick the
+target from utilisation data, prove correctness structurally rather than by
+testing, and gate on a measured discriminator.
+
+### Increment 1: the extraction fixpoint pipelines against member parsing
+
+`extract` runs at **x2.2 of 16 cpus** on a Rust link — the worst utilisation
+in the linker — and the phase immediately after it (`materialize`) parses
+exactly the members the drain just marked. Parsing is a pure function of a
+member's bytes, so each parse now starts the moment its member is marked,
+inside a `rayon::scope` that joins before the phase returns.
+
+| | before | after |
+|---|---|---|
+| W10 materialize | 2.50 | **0.09** |
+| W10 resolve | 11.04 | **8.74** |
+| W10 extract | 3.44 | 4.07 |
+| **W10 net** | | **-1.7 ms** |
+| W9 materialize | 1.92 | **0.06** |
+| W9 resolve | 6.26 | **4.32** |
+| **W9 net** | | **-1.5 ms** |
+
+Paired A/B: W10 **0.971** and 0.957 across two runs, W9 **0.986**. C/C++
+workloads unaffected (Ir flat, musl +0.2%).
+
+Correctness is structural, not incidental: slots are indexed by file so the
+order is what the sequential pass produced, and `materialize` parses any slot
+the pipeline did not fill, so partial engagement is correct by construction.
+W5/W6/W8 byte-identical; the debug Rust output is deterministic across runs.
+
+### The two gates, and why guessing them failed
+
+- **Spawn only after 8 MB of extracted members.** Ungated, the small links
+  paid 0.30 ms of scheduling to overlap a 0.13 ms `materialize`. Live volumes:
+  musl 29 members / 0.04 MB, mold self-link 59 / 2.0 MB, debug Rust 753 /
+  98 MB — three orders of magnitude apart, which is what makes the gate clean.
+- A first attempt gated on **member size** (spawn members >= 64 KB) and did
+  **not** discriminate at all: the mold link's archive members are large too.
+  Volume, not size, is the signal.
+- **Allocate the slot table only above 8 MB of archive material.** musl has a
+  1342-member `libc.a` and pulls 0.04 MB from it; a slot per member cost
+  +2.2% instructions for nothing. Now +0.2%.
+
+### Where the rearchitect goes next
+
+Increment 1 took the idle window that measurement actually identified. The
+remaining front-half items and what each needs:
+
+| target | ms (W10) | approach |
+|---|---|---|
+| merge dedup | 4.1 | volume-adaptive shard count (layout depends on input size — needs its own correctness argument) |
+| merge scan | 2.1 | content-only, mask-independent: could run right after parse, overlapping the prologue — but only if the prologue has idle cores, which is unverified |
+| gc drain | 2.3 | traversal, latency-bound; overlaps arm B today |
+| lazy fold | 0.85 | min-by-member-index reduce, parallelises safely |
+| materialize hash reuse | ~0.5 | needs the lazy scan to stop skipping weak undefs |
+
+The lesson from increments so far, including the two that failed (deferred
+dedup, round 102; classification fusion, round 106): **an overlap only pays
+where the profile shows idle cores.** `extract` at x2.2 cpus paid. The
+memory-bound phases did not, twice.
+
 ## Update — 2026-07-25 (round 107): the incremental case on Rust — measured, and it does not save bald
 
 Round 106 ended by asking which case bald should optimise. Answering that
