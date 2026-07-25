@@ -83,21 +83,16 @@ pub fn write(
             if dbg {
                 eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
-            let (mut buckets, total_jobs) = build_jobs(files, layout, true);
-            // Flatten the buckets into one ascending job list (moved onto
-            // this arm so the gap partition below can see it).
-            let mut bucket_order: Vec<u32> = (0..buckets.len() as u32)
-                .filter(|&i| !buckets[i as usize].is_empty())
-                .collect();
-            bucket_order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
-            let mut jobs: Vec<Job> = Vec::with_capacity(total_jobs);
+            // Jobs come back already flat and grouped by output section, in
+            // ascending output-offset order of the groups.
+            let (mut jobs, spans) = build_jobs(files, layout, true);
             let mut job_gaps: Vec<(u32, u32)> = Vec::new();
             let reused_hint = matches!(&file_res, Ok((_, true)));
             if reused_hint {
-                job_gaps.reserve(total_jobs);
+                job_gaps.reserve(jobs.len());
             }
-            for &i in &bucket_order {
-                let b = &mut buckets[i as usize];
+            for &(i, start, len) in &spans {
+                let b = &mut jobs[start as usize..(start + len) as usize];
                 if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
                     b.sort_unstable_by_key(|j| j.out_off);
                 }
@@ -123,14 +118,13 @@ pub fn write(
                         last.1 = (osec.offset + osec.size - prev_end) as u32;
                     }
                 }
-                jobs.append(b);
             }
             // Up-front zero list: the content region minus job-bearing
             // output-section spans, coalesced (a few dozen ranges).
             let mut upfront: Vec<(u64, u64)> = Vec::new();
             if reused_hint {
                 let mut cursor = 0u64;
-                for &i in &bucket_order {
+                for &(i, _, _) in &spans {
                     let osec = &layout.outsecs[i as usize];
                     if osec.offset > cursor {
                         upfront.push((cursor, osec.offset));
@@ -224,8 +218,25 @@ pub fn write(
     // delalloc locks serialize it), so it must only ever run concurrently
     // with real work. The tail region is populated first: the symtab/strtab
     // assembly is serial, so it hurts the most per fault.
+    let pop_mode = std::env::var_os("BALD_POPULATE")
+        .and_then(|v| v.to_str().and_then(|s| s.parse::<u8>().ok()))
+        .unwrap_or(1);
+    // BALD_POPULATE=2: fan the populate out over the pool BEFORE the copy
+    // instead of trickling it from one thread alongside. The 4-core-era note
+    // above measured that as a loss; on a many-core host the writers are the
+    // ones stalling on faults, so it is worth re-measuring per box.
+    if pop_mode == 2 {
+        let base = map.as_mut_ptr() as usize;
+        let len = map.len();
+        const POP_CHUNK: usize = 2 << 20;
+        let chunks: Vec<usize> = (0..len).step_by(POP_CHUNK).collect();
+        chunks.par_iter().for_each(|&off| {
+            let clen = POP_CHUNK.min(len - off);
+            unsafe { libc::madvise((base + off) as *mut _, clen, libc::MADV_POPULATE_WRITE) };
+        });
+    }
     let pop_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let pop_enabled = !std::env::var_os("BALD_POPULATE").is_some_and(|v| v == "0");
+    let pop_enabled = pop_mode == 1;
     let pop_handle = if !pop_enabled { None } else {
         let base = map.as_mut_ptr() as usize;
         let len = map.len();
@@ -1035,6 +1046,14 @@ pub fn write(
     // No msync: the page cache is coherent for any subsequent reader, and
     // the kernel writes dirty pages back on its own. An explicit flush would
     // serialize on disk I/O for no correctness benefit.
+    //
+    // The munmap DOES stay on the critical path, and must: a writable shared
+    // mapping holds the inode's writecount, so a build that links and then
+    // executes the output gets ETXTBSY until it is gone. Leaking it into the
+    // teardown child (tried, measured, reverted) made every "link then run"
+    // racy — the benchmark harness caught it immediately.
+    drop(map);
+    mark("unmap");
     Ok(())
 }
 
@@ -1437,7 +1456,12 @@ pub fn compress_debug_sections(
     zstd: bool,
 ) -> Vec<(u32, Vec<u8>)> {
     let ch_type = if zstd { ELFCOMPRESS_ZSTD } else { ELFCOMPRESS_ZLIB };
-    let (buckets, _) = build_jobs(files, layout, false);
+    let (all_jobs, spans) = build_jobs(files, layout, false);
+    // Index the spans by output section so each candidate can find its jobs.
+    let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
+    for &(sec, start, len) in &spans {
+        span_of[sec as usize] = (start, len);
+    }
     // Output sections that receive SHF_MERGE fragments (`.debug_str`,
     // `.debug_line_str`, `.comment`): these have no copy jobs, so they need
     // the merge path below to assemble their bytes.
@@ -1450,7 +1474,8 @@ pub fn compress_debug_sections(
         if osec.flags & SHF_ALLOC != 0 || osec.is_nobits() || !osec.name.starts_with(b".debug") {
             continue;
         }
-        let jobs = &buckets[idx];
+        let (jstart, jlen) = span_of[idx];
+        let jobs = &all_jobs[jstart as usize..(jstart + jlen) as usize];
         let is_merge = merge_targets.contains(&(idx as u32));
         if jobs.is_empty() && !is_merge {
             continue; // no content
@@ -1557,58 +1582,163 @@ pub fn compress_debug_sections(
     blobs
 }
 
-fn build_jobs(files: &[FileRef], layout: &Layout, record: bool) -> (Vec<Vec<Job>>, usize) {
-    let mut buckets: Vec<Vec<Job>> = Vec::new();
-    buckets.resize_with(layout.outsecs.len(), Vec::new);
-    let mut total_jobs = 0usize;
+/// Build the copy jobs, grouped by output section, ascending in file order
+/// within each group — the flat list the write phase consumes, plus one span
+/// `(outsec, start, len)` per non-empty group in ascending output-offset
+/// order.
+///
+/// This is a counting sort in three stages. Stage 1 fans out over input
+/// files: each file's kept sections become jobs in an arena slice, tagged
+/// with their output section and counted per output section. Stage 2 turns
+/// those per-file counts into exact destination slots (the prefix pass) —
+/// files × outsecs of integer adds, tens of microseconds. Stage 3 scatters
+/// every file's jobs straight into their final positions, in parallel and
+/// with no intermediate per-section vectors to append.
+///
+/// The serial push-then-append form this replaces was measured at 2-3 ms on
+/// the mold self-link and, being serial, got *slower* as the pool grew (the
+/// idle workers yield-spin around it: 2.07 ms at 1 thread, 3.26 ms at 32).
+/// The 4-core-era note that this loop was not worth parallelizing was true
+/// there and is not true on a many-core host.
+fn build_jobs(
+    files: &[FileRef],
+    layout: &Layout,
+    record: bool,
+) -> (Vec<Job>, Vec<(u32, u32, u32)>) {
+    let nsec = layout.outsecs.len();
     let record = record && bald_input::cache::enabled();
-    for (file_idx, obj) in files.iter().enumerate() {
-        let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
-        for (shndx, shdr) in obj.sections.iter().enumerate() {
-            let p = &layout.placements[file_idx][shndx];
-            if p.out_sec == DROPPED
-                || p.out_sec == EH_FRAME_SEC
-                || p.out_sec == MERGE_SEC
-                || shdr.sh_type == SHT_NOBITS
-                || shdr.sh_size == 0
-                // --icf: a folded placement aliases its representative's
-                // range; the representative's job writes the bytes.
-                || (!layout.icf_folded.is_empty()
-                    && layout.icf_folded.contains(&(file_idx as u32, shndx as u32)))
-            {
-                continue;
+
+    // Stage 1: per-file job lists (section order) + per-output-section counts.
+    let per_file: Vec<(&'static [(u32, Job)], &'static [u32])> = files
+        .par_iter()
+        .enumerate()
+        .map(|(file_idx, obj)| {
+            let out = bald_input::arena_slice(
+                obj.sections.len(),
+                (
+                    0u32,
+                    Job { file: 0, shndx: 0, out_off: 0, size: 0, addr: 0 },
+                ),
+            );
+            let counts = bald_input::arena_slice(nsec, 0u32);
+            let mut n = 0usize;
+            let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
+            for (shndx, shdr) in obj.sections.iter().enumerate() {
+                let p = &layout.placements[file_idx][shndx];
+                if p.out_sec == DROPPED
+                    || p.out_sec == EH_FRAME_SEC
+                    || p.out_sec == MERGE_SEC
+                    || shdr.sh_type == SHT_NOBITS
+                    || shdr.sh_size == 0
+                    // --icf: a folded placement aliases its representative's
+                    // range; the representative's job writes the bytes.
+                    || (!layout.icf_folded.is_empty()
+                        && layout.icf_folded.contains(&(file_idx as u32, shndx as u32)))
+                {
+                    continue;
+                }
+                let osec = &layout.outsecs[p.out_sec as usize];
+                if osec.is_nobits() {
+                    continue;
+                }
+                // A compressed .debug_* section's bytes come from its pre-built
+                // blob (memcpy'd in content_side), not from per-input-section
+                // copy jobs — skip them so nothing writes the uncompressed image.
+                if osec.flags & SHF_COMPRESSED != 0 {
+                    continue;
+                }
+                let out_off = osec.offset + p.offset;
+                // riscv relaxation shrinks the copied span (0 elsewhere).
+                let size = obj.section_geometry(shndx).0
+                    - layout.deletions.total(file_idx as u32, shndx as u32);
+                out[n] = (
+                    p.out_sec,
+                    Job {
+                        file: file_idx as u32,
+                        shndx: shndx as u32,
+                        out_off,
+                        size,
+                        addr: osec.addr + p.offset,
+                    },
+                );
+                counts[p.out_sec as usize] += 1;
+                n += 1;
+                if record {
+                    file_jobs.push((shndx as u32, out_off, size));
+                }
             }
-            let osec = &layout.outsecs[p.out_sec as usize];
-            if osec.is_nobits() {
-                continue;
+            if record && !file_jobs.is_empty() {
+                bald_input::cache::record_jobs(obj.name, file_jobs);
             }
-            // A compressed .debug_* section's bytes come from its pre-built
-            // blob (memcpy'd in content_side), not from per-input-section
-            // copy jobs — skip them so nothing writes the uncompressed image.
-            if osec.flags & SHF_COMPRESSED != 0 {
-                continue;
-            }
-            let out_off = osec.offset + p.offset;
-            // riscv relaxation shrinks the copied span (0 elsewhere).
-            let size = obj.section_geometry(shndx).0
-                - layout.deletions.total(file_idx as u32, shndx as u32);
-            buckets[p.out_sec as usize].push(Job {
-                file: file_idx as u32,
-                shndx: shndx as u32,
-                out_off,
-                size,
-                addr: osec.addr + p.offset,
-            });
-            if record {
-                file_jobs.push((shndx as u32, out_off, size));
-            }
-            total_jobs += 1;
-        }
-        if record && !file_jobs.is_empty() {
-            bald_input::cache::record_jobs(obj.name, file_jobs);
+            (&out[..n] as &'static [(u32, Job)], &counts[..] as &'static [u32])
+        })
+        .collect();
+
+    // Stage 2: totals per output section, group order, and each file's start
+    // slot within each group.
+    let mut totals = vec![0u32; nsec];
+    for (_, counts) in &per_file {
+        for (s, &c) in counts.iter().enumerate() {
+            totals[s] += c;
         }
     }
-    (buckets, total_jobs)
+    let mut order: Vec<u32> = (0..nsec as u32).filter(|&i| totals[i as usize] > 0).collect();
+    order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
+    let mut spans: Vec<(u32, u32, u32)> = Vec::with_capacity(order.len());
+    // Per-outsec base slot; unreached sections keep 0 and are never scattered.
+    let mut base = vec![0u32; nsec];
+    let mut cursor = 0u32;
+    for &i in &order {
+        base[i as usize] = cursor;
+        spans.push((i, cursor, totals[i as usize]));
+        cursor += totals[i as usize];
+    }
+    let total_jobs = cursor as usize;
+    // starts[file * nsec + outsec]: where this file's run for that section
+    // begins. Files are walked in command-line order so the runs concatenate
+    // in file order, matching the serial build.
+    let mut starts = vec![0u32; files.len() * nsec];
+    for (f, (_, counts)) in per_file.iter().enumerate() {
+        let row = f * nsec;
+        for (s, &c) in counts.iter().enumerate() {
+            starts[row + s] = base[s];
+            base[s] += c;
+        }
+    }
+
+    // Stage 3: scatter into the flat list. Each file writes a disjoint set of
+    // slots (the prefix sums make that so), and every slot in 0..total_jobs is
+    // written exactly once, so the vector is fully initialized on return.
+    let mut jobs: Vec<Job> = Vec::with_capacity(total_jobs);
+    struct JobsView(*mut Job);
+    // SAFETY: writers touch disjoint slots (disjointness argued above).
+    unsafe impl Sync for JobsView {}
+    impl JobsView {
+        // A method, not a field read: `view.0` inside the closure would
+        // capture the raw pointer itself (2021 disjoint capture) and lose the
+        // Sync wrapper.
+        fn ptr(&self) -> *mut Job {
+            self.0
+        }
+    }
+    let view = JobsView(jobs.as_mut_ptr());
+    per_file
+        .par_iter()
+        .enumerate()
+        .for_each(|(f, (list, _))| {
+            let mut cur: Vec<u32> = starts[f * nsec..(f + 1) * nsec].to_vec();
+            let ptr = view.ptr();
+            for &(sec, job) in list.iter() {
+                let slot = cur[sec as usize];
+                cur[sec as usize] += 1;
+                // SAFETY: `slot` is this file's next reserved slot for `sec`,
+                // inside the section's span and inside the allocation.
+                unsafe { ptr.add(slot as usize).write(job) };
+            }
+        });
+    // SAFETY: every slot below total_jobs was written exactly once above.
+    unsafe { jobs.set_len(total_jobs) };
+    (jobs, spans)
 }
 
 fn align_up(v: u64, align: u64) -> u64 {
@@ -1786,12 +1916,63 @@ fn collect_symtab(
             ))
         })
         .collect();
-    let n_globals = global_opts.iter().filter(|o| o.is_some()).count();
+    // Compact the Option table the same way: count per chunk in parallel,
+    // prefix-sum the chunk bases, then scatter. The serial count-then-push
+    // pair this replaces walked every global twice on one thread — ~1 ms of
+    // the write phase's critical path on a 200k-global link, and it was the
+    // reason `collect_symtab` scaled only 2.1x.
+    const CCHUNK: usize = 4096;
+    let counts: Vec<usize> = global_opts
+        .par_chunks(CCHUNK)
+        .map(|c| c.iter().filter(|o| o.is_some()).count())
+        .collect();
+    let mut starts: Vec<usize> = Vec::with_capacity(counts.len());
+    let mut acc = 0usize;
+    for &c in &counts {
+        starts.push(acc);
+        acc += c;
+    }
+    let n_globals = acc;
     let mut global_syms: Vec<(Sym, &'static [u8])> = Vec::with_capacity(n_globals);
-    let mut global_origins: Vec<Option<(u32, u32)>> = Vec::with_capacity(n_globals);
-    for (sym, name, origin) in global_opts.into_iter().flatten() {
-        global_syms.push((sym, name));
-        global_origins.push(origin);
+    // Origins only exist to support incremental patching; without recording
+    // they are a 200k-entry allocation nothing reads.
+    let mut global_origins: Vec<Option<(u32, u32)>> =
+        Vec::with_capacity(if record_origins { n_globals } else { 0 });
+    struct GlobView(*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>);
+    // SAFETY: chunk k owns slots starts[k]..starts[k]+counts[k], disjoint by
+    // construction, and every slot below n_globals is written exactly once.
+    unsafe impl Sync for GlobView {}
+    impl GlobView {
+        fn ptrs(&self) -> (*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>) {
+            (self.0, self.1)
+        }
+    }
+    let view = GlobView(global_syms.as_mut_ptr(), global_origins.as_mut_ptr());
+    global_opts
+        .par_chunks(CCHUNK)
+        .zip(starts.par_iter())
+        .for_each(|(chunk, &start)| {
+            let (syms, origins) = view.ptrs();
+            let mut i = start;
+            for entry in chunk.iter().flatten() {
+                let (sym, name, origin) = *entry;
+                // SAFETY: i stays inside this chunk's reserved run.
+                unsafe {
+                    syms.add(i).write((sym, name));
+                    if record_origins {
+                        origins.add(i).write(origin);
+                    }
+                }
+                i += 1;
+            }
+        });
+    // SAFETY: all n_globals slots were written above (origins only when the
+    // vector was reserved for them).
+    unsafe {
+        global_syms.set_len(n_globals);
+        if record_origins {
+            global_origins.set_len(n_globals);
+        }
     }
     (local_chunks, global_syms, local_idxs, global_origins)
 }

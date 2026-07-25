@@ -17,6 +17,7 @@ mod aarch64;
 mod riscv64;
 use bald_resolve::Resolution;
 
+#[derive(Clone, Copy)]
 pub struct Job {
     pub file: u32,
     pub shndx: u32,
