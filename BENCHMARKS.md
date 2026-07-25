@@ -69,6 +69,22 @@ no thread behaviour and no memory access pattern; it only removes
 instructions. That matters most on the few-core CI containers, where the link
 is not memory-bound and instruction count converts to time.
 
+### Open lead, with the evidence already gathered
+
+The same profile leaves `__memset_avx2_unaligned_erms` at **39.2M Ir (5.1%)**
+on W10, of which `--separate-callers=1` attributes **26.0M to a rayon parallel
+loop**. It is not either of the two zero-fills one would suspect: both the
+reused-inode sweep and the copy jobs' `lead`/`trail` padding fill are gated
+off when the output is a fresh inode, which is what the benchmark harness
+always produces. Roughly 300 MB is being zeroed somewhere inside parallel
+work and it is not yet clear where. Next step is `--separate-callers=2` or a
+`vec![0u8; ...]`/`arena_slice` audit of the parallel closures.
+
+Also worth noting for whoever picks this up: `apply_relocations` is now
+11.2% + 4.9% (the inlined `map_offset`) = **16.1% of the link**, comfortably
+the largest single thing left, and `scan_file` at 12 Ir per relocation is
+already lean enough not to be worth touching.
+
 ## Update — 2026-07-25 (round 116): the merge fragment copy parallelised — write goes x7.6 -> x10.9
 
 With layout's serial block gone (round 115), `write` became the largest pool
