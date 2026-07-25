@@ -218,25 +218,20 @@ pub fn write(
     // delalloc locks serialize it), so it must only ever run concurrently
     // with real work. The tail region is populated first: the symtab/strtab
     // assembly is serial, so it hurts the most per fault.
-    let pop_mode = std::env::var_os("BALD_POPULATE")
-        .and_then(|v| v.to_str().and_then(|s| s.parse::<u8>().ok()))
-        .unwrap_or(1);
-    // BALD_POPULATE=2: fan the populate out over the pool BEFORE the copy
-    // instead of trickling it from one thread alongside. The 4-core-era note
-    // above measured that as a loss; on a many-core host the writers are the
-    // ones stalling on faults, so it is worth re-measuring per box.
-    if pop_mode == 2 {
-        let base = map.as_mut_ptr() as usize;
-        let len = map.len();
-        const POP_CHUNK: usize = 2 << 20;
-        let chunks: Vec<usize> = (0..len).step_by(POP_CHUNK).collect();
-        chunks.par_iter().for_each(|&off| {
-            let clen = POP_CHUNK.min(len - off);
-            unsafe { libc::madvise((base + off) as *mut _, clen, libc::MADV_POPULATE_WRITE) };
-        });
-    }
+    // Two ways of going wider here were built, measured and rejected on a
+    // 32-thread host, both for the same reason — the kernel serializes the
+    // fault path (page allocation and the per-inode page-cache locks), so
+    // adding threads on our side buys nothing:
+    //   * populating the whole map on the rayon pool BEFORE the copy:
+    //     36.5 ms vs 33.6 ms on the mold self-link;
+    //   * a 3-thread populate crew sharing a cursor alongside the copy:
+    //     inside noise (paired ratio 1.018 on W6, 0.969 on W8).
+    // The measured floor says the same thing: a bare 50 MB parallel memcpy
+    // into a fresh shared mapping is 4.60 ms at 16 threads against 2.70 ms
+    // over pages already faulted, and no arrangement of populate threads
+    // recovers that 1.9 ms.
     let pop_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let pop_enabled = pop_mode == 1;
+    let pop_enabled = !std::env::var_os("BALD_POPULATE").is_some_and(|v| v == "0");
     let pop_handle = if !pop_enabled { None } else {
         let base = map.as_mut_ptr() as usize;
         let len = map.len();
