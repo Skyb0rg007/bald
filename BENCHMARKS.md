@@ -5,6 +5,86 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-25 (round 107): the incremental case on Rust — measured, and it does not save bald
+
+Round 106 ended by asking which case bald should optimise. Answering that
+needed the dev-loop and CI numbers, and getting them required correcting a
+measurement error of my own making.
+
+### The retraction
+
+A first pass appeared to show bald relinking a Rust binary in **7-9 ms
+against wild's 33-42 ms** — a 4-5x win on the edit-compile-link loop. It was
+wrong. wild's `WILD_SAVE_BASE` capture COPIES the inputs into the capture
+directory, so replaying a captured link always links identical bytes. The
+"relink after an edit" was bald's **null-link path** (nothing changed),
+measured twice. cargo never triggers that: it does not invoke the linker
+unless something changed.
+
+Corrected, using two captures (before and after a real source edit):
+
+| | bald | wild |
+|---|---|---|
+| cold Rust link | 55.5 | 35-46 |
+| **relink after an edit** | **53-58** | **35-46** |
+| repeat relink, nothing changed | 7.2 | ~33 |
+
+**bald is behind on the dev loop as well as cold.** The null-link path is
+genuinely fast and genuinely rare.
+
+### Why the cache misses on Rust
+
+Editing one file in the binary crate makes **258 of 314 inputs new paths**:
+Rust recompiles every codegen unit of that crate under a fresh hashed
+filename. bald's cache keys on path + mtime, so it misses all of them. The
+incremental machinery assumes make/ninja semantics — the same `.o` path
+rewritten in place — and Rust violates that by design.
+
+And the misses are almost entirely spurious: of 257 recompiled CGUs,
+**256 are byte-identical** across the edit. Only the edited unit differs.
+Content-addressed keys would turn ~82% miss into ~1% miss.
+
+### The ceiling that closes it anyway
+
+Before designing that, the prize was bounded — `BALD_NULL=0` forces a full
+link with every cache entry valid:
+
+| | bald |
+|---|---|
+| cold Rust link | 50.0 - 53.6 ms |
+| same link, every cache entry valid | **45.9 - 49.0 ms** |
+
+**A perfect cache is worth ~4-5 ms**, and generously so — the warm runs also
+get output-inode reuse, which is independent of key design. Per-phase, the
+table serving is ~1.6 ms (expand 4.05 -> 3.39, extract 4.34 -> 3.97, resolve
+12.71 -> 12.09) against 262 confirmed hits.
+
+So content-addressing is a ~1.6 ms optimisation, not a gap-closer. The cache
+serves parse-derived tables, and a Rust link's cost is the extraction
+fixpoint, gc, merge dedup and `materialize` — none of which it covers.
+
+The shared cross-output cache is in the same position: on this workload it
+delivered **262 table hits and no measurable time**, against a documented
+~14% per sibling at mold scale.
+
+### Where that leaves the decision
+
+Everything except one option is now bounded by measurement:
+
+| option | bound |
+|---|---|
+| incremental path | does not apply — cargo won't relink unchanged |
+| cache key redesign | <= 1.6 ms |
+| cheap cold-link wins (lazy fold, materialize hashes, adaptive shards) | ~2-3 ms |
+| merge dedup: more shards / drop the byte compare | rejected / 0.82 ms |
+| **front-half redesign** | the only lever sized to an 18 ms gap |
+
+bald's design won C/C++ links by doing 27% less work and hiding teardown.
+Rust breaks both assumptions: it renames every object on rebuild, defeating
+the cache, and its links are archive- and gc-heavy — the phases bald keeps
+separate and wild fuses. Winning Rust means becoming architecturally more
+like wild in the front half. That is a product decision, not a tuning round.
+
 ## Update — 2026-07-25 (round 106): the Rust gap, fully attributed — it is the front half, and it is diffuse
 
 Round 105 left `resolve` at 11.0 ms on W10 (debug Rust) against wild's 5.4,

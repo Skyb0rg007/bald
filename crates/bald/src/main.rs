@@ -201,6 +201,12 @@ fn link(args: &args::Args) -> Result<()> {
     timer.phase("startup");
     let raw = input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?;
     timer.phase("expand");
+    if std::env::var_os("BALD_CACHE_STATS").is_some() {
+        eprintln!(
+            "cache: {} per-file table hits",
+            bald_input::cache::LOOKUP_HIT.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
     let (raw, mut lto) = lto::run(raw, args)?;
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
