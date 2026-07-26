@@ -5,6 +5,55 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 124): standings after the packing work, and where the remaining Ir sits
+
+W10 (debug Rust, direct exec, interleaved, n=15) with load average 6.27:
+
+| linker | min | |
+|---|---:|---|
+| wild | 25.10 | |
+| **bald** | **34.84** | **1.39x behind** |
+| mold | 49.45 | |
+
+Trend across this session's measurement points — same-run ratios, which is the
+only fair comparison since wild's own min drifted 23.77 -> 25.10 as the box
+got busier:
+
+| | bald vs wild on W10 |
+|---|---:|
+| round 114 (harness corrected) | 1.56x |
+| after rounds 115-116 | 1.45x |
+| after rounds 117-123 | **1.39x** |
+
+Total instructions over the same span: **779.5M -> 728.0M (-6.6%)**.
+
+### What is left, and what is opaque
+
+| item | Ir | share |
+|---|---:|---:|
+| `apply_relocations` (incl. inlined `map_offset`) | 123.4M | **16.9%** |
+| memcpy, anonymous rayon frames | 24.2M | 3.3% |
+| memset, anonymous rayon frames | 16.3M | 2.2% |
+| memset, `bucket_by_shard` | 9.67M | 1.3% |
+| `scan_file` | 21.5M | 3.0% |
+
+`bucket_by_shard`'s memset is deliberate — round 118 kept it because it
+pre-faults a scatter destination, and removing it cost 4.8%.
+
+`apply_relocations` is the obvious target at 16.9%, but it is already ~51
+instructions per relocation across 1.69M relocations with no dominant line:
+the per-relocation checks are 3-6 Ir each, so it is a series of ~1% wins
+rather than a structural one. Worth doing, but only with an instrument that
+can see 1% — Ir can, this box's wall clock cannot.
+
+The two anonymous entries (40.5M Ir combined, 5.5%) resisted attribution:
+`--separate-callers=3` bottoms out in `bridge_producer_consumer::helper`
+because the bald closures are inlined into rayon's plumbing, so deeper caller
+separation will not name them either. Attributing them needs a different
+approach — a build with `#[inline(never)]` on candidate closures, or
+counters on the suspect allocation sites — not more callgrind depth. That is
+the most promising unexplored block left in the link.
+
 ## Update — 2026-07-26 (round 123): the rest of the copying, and a noise calibration worth more than the increment
 
 With `Sym` and `Rela` packed, the leftover misaligned copies were named by
