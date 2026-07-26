@@ -5,6 +5,45 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 129): the archive walk, shortened instead of sped up
+
+Round 128 failed to make the serial archive-header loop cheaper. This round
+takes the work off it instead.
+
+The chain is only needed for **boundaries**: each member's size field gives
+the next member's offset. Everything else the loop was doing — long-name table
+lookups, building the "<archive>(<member>)" display name, and for thin
+archives an open plus mmap of the member's own file — depends on nothing but
+the member itself.
+
+So pass one walks the chain reading only the size field, recording where each
+member starts, and pass two does the per-member work in parallel. Below 64
+members it stays serial; a thin archive drops to 8, because each of its
+members costs an open and an mmap.
+
+| musl, n=21 interleaved | before | after |
+|---|---:|---:|
+| `expand` min | 0.574 | **0.522** |
+| `expand` paired median | | **0.920** |
+| whole link paired median | | **0.971** |
+| callgrind Ir | 5,706,515 | **5,673,128** (-0.5%) |
+
+Ir is flat on w1/w5/w6/w8 — none of them are archive-bound — and minor faults
+moved 803 -> 823. Byte-identical on all seven workloads, tests green including
+the thin-archive and armap paths.
+
+### Two rounds, one loop, opposite outcomes
+
+Round 128 attacked the same 0.4 ms by making its 1342 allocations cheaper, and
+lost to glibc's tcache: fewer, larger operations beat many small ones only
+when the small ones are actually expensive, and free-list pops are not. Round
+129 attacked it by moving the same work to other cores, and won.
+
+The distinction worth keeping: **when a serial region is the critical path,
+ask what has to be serial before asking what is slow.** Here the answer was
+"the size field, and nothing else" — about fifteen instructions per member out
+of three hundred. The other 95% never needed to be there.
+
 ## Update — 2026-07-26 (round 128): batching 1342 mallocs into one buffer — rejected, and the sub-measurement that lied
 
 Round 127 left `expand` on the musl link at **x3.20 cpus**, and the reason is
