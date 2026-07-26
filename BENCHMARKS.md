@@ -137,6 +137,65 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-26 (round 140): the 1% list, actually tested
+
+Round 137-139 dismissed several small candidates by argument rather than
+measurement. Testing them found one argument that was flatly wrong — and no
+wins. Both halves are worth recording.
+
+### The wrong assumption
+
+`apply_relocations` does a `merge_sym[sym_idx]` load per relocation. It was
+dismissed with "nearly every file references the merged `.debug_str`, so a
+per-file hoist would never fire". Counting:
+
+| | files with any merge-section symbol |
+|---|---|
+| W10 (debug Rust) | 1007 / 1016 (99%) |
+| **W8 (mold self-link)** | **110 / 760 (14%)** |
+
+So on the mold self-link the hoist would fire for 86% of files, not never.
+The assumption was right for the workload it was formed on and wrong for the
+one it was applied to.
+
+**It still does not pay.** Hoisting it: Ir +0.3-0.4% on the small links (the
+extra `any()` pass costs) and flat on w6/w8; wall 1.000 / 1.005 / 1.041.
+`merge_sym` is one bool per symbol, so the table is cache-resident and
+skipping the load saves nothing measurable. Reverted — but the *reason* it
+does not pay is cache residency, not the frequency claim that was used to
+dismiss it.
+
+### Already optimal, with the numbers on record
+
+- **Per-relocation symbol bounds check** (5.08M Ir). Parse validates symbol
+  indices only for SHF_ALLOC-targeting relocations, which feed unchecked fast
+  paths, and deliberately exempts the debug relocation flood — 88% of
+  relocations on a -g C++ link — because eager validation measured ~1M
+  instructions and ~65k cache misses. The apply-side check covers exactly
+  those. Removing it moves a bounds check rather than removing one.
+- **`layout.assign`** (0.577 ms): already `par_iter` over globals and over
+  per-file value tables.
+- **`is_pinned`** (0.4% Ir, 1.7% of LL read misses): the misses are the first
+  touch of each object's `shstrtab`, and gc's precompute is what touches it
+  first. The names have to be read to know what is pinned.
+- **`digest_pre`**, **`c_str_hash2`**: closed in round 137.
+
+### NSHARDS, settled
+
+Left ambiguous on a loaded box in round-shards. Rebuilt from current HEAD (the
+first comparison used a binary predating three perf commits — invalid) and
+measured quiet: w6 0.977 then 1.015, w8 1.012, W10 1.001. Neutral to slightly
+worse; 16 stays.
+
+### What this says
+
+The 1% items are not sitting there waiting. Of six candidates, four are
+already at their design optimum with the supporting measurements written down,
+one is inherent to reading input, and one had a wrong justification but the
+right conclusion. That is a different claim from "there is nothing left" — the
+redesign candidates in round 137 remain — but it does mean the cheap sweep is
+done.
+
 ## Update — 2026-07-26 (round 139): the large-link gap is not bought quality
 
 A standing possibility behind the W6/W8/W10 losses: maybe bald is slower there
