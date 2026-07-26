@@ -81,6 +81,63 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-26 (round 137): count the redundancy before optimising the consumer
+
+Three changes, one observation: **a serial fold whose input is mostly
+duplicates is a producer problem, not a data-structure problem.**
+
+Layout's shape pass folds every file's scan output into the GOT table
+serially. Counting what it receives:
+
+| workload | offered | distinct |
+|---|---:|---:|
+| W10, GOT keys | 64,748 | 12,766 |
+| W8, import references | 159,555 | **296** |
+
+Every GOT reference to a symbol pushes a key and every import reference
+pushes a flag, so a file calling one import ten times offers ten identical
+entries. The scan that produces them is already per-file parallel, so it can
+drop them itself; keeping first occurrence leaves the global first-come slot
+assignment, and the output, unchanged.
+
+The third change is in the gc mark: ~800k edges each did an unconditional
+`fetch_or` on a shared live bitmap, taking a cache line exclusive twelve
+workers wide, mostly to find the bit already set. Bits are only ever set, so
+a relaxed load first is conclusive.
+
+Cumulative, paired medians:
+
+| workload | | |
+|---|---:|---|
+| W8 (self-link + gc) | **0.916** | min 0.940 |
+| W6 (self-link) | 0.984 | |
+| W5 (C++ -g) | 0.983 | |
+| musl | 1.000 | no gc, few imports |
+
+### The attempt that went the wrong way, and why it is instructive
+
+The fold looked like a hash-table problem, so the first attempt reserved
+capacity — growing from empty rehashes a dozen times inside a serial loop.
+That made it **14.8% slower**: reserving for 64,748 insertions when 12,766 are
+distinct gives a five-times-oversized table, and every lookup then pays the
+locality. The redundancy was the cause of both the rehashing and the cost;
+removing it fixed both, and pre-sizing only made the symptom worse.
+
+### Ir is the wrong instrument for this, and says so
+
+Ir is flat (+-0.1%) on all five callgrind loads for the dedup changes. Nothing
+is removed — the same hashing happens, in the parallel producer instead of the
+serial consumer. A change that moves work off a critical path is invisible to
+an instruction count, and that is not a defect in the change.
+
+### What is now closed in the write phase
+
+`digest_pre` (~0.8 ms) is the build-id hash: already `par_chunks`, gated on
+`--build-id=hash`, and its position in the join was already tuned (moving it
+measured a ~1 ms loss). `c_str_hash2` is 7.9% of instructions with ~0% of
+misses and its values must stay bit-identical for the warm-relink cache.
+Neither is a lead.
+
 ## Update — 2026-07-26 (round 136): final standings for this branch
 
 Current binary, all workloads, interleaved, n=15, every output executed
