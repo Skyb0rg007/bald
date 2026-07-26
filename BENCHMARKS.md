@@ -5,6 +5,51 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 125): the two unattributed blocks, identified — and both are real work
+
+Round 124 flagged 40.5M Ir (5.5%) of memcpy/memset that `--separate-callers`
+could not name, and proposed instrumentation. Neither instrumentation nor
+deeper separation was needed — the raw callgrind file records caller->callee
+edges *and* the source file of inlined bodies. Parsing it directly:
+
+| | Ir | calls | Ir/call | source |
+|---|---:|---:|---:|---|
+| memcpy | 22.27M | 21,535 | 1,034 | **`crates/bald-output/src/lib.rs`** |
+| memset | 29.34M | 35,126 | 835 | `core::ptr::write_bytes` (arena fills) |
+| memset | 9.67M | 3,276 | 2,952 | `bucket_by_shard` (named, deliberate) |
+| memcpy | 2.50M | 121,391 | 21 | `bald_output::write::{{closure}}` |
+
+`--separate-callers=8` still bottomed out in rayon plumbing because these
+closures are inlined with no symbol of their own; the *file* attribution was
+available the whole time and answers it in one pass. Worth knowing for next
+time: **when caller separation bottoms out, parse the raw file for `fl=`, not
+deeper `--separate-callers`.**
+
+### Both are work, not waste
+
+The 22.27M memcpy is `copy_bytes`'s large path in the write phase — 21,535
+calls averaging ~1.4 KB, which is the linker copying input section bytes to
+the output. That is the job. It cannot be removed, only made to copy fewer
+bytes, and the byte count is set by the input.
+
+The memset is arena fills, and the biggest named one is `bucket_by_shard` —
+kept deliberately in round 118 because it pre-faults a scatter destination and
+removing it cost 4.8%.
+
+One hypothesis was tested and killed on the way: the per-shard `MergeFrag`
+fill was assumed to be the anonymous memset. Converting it to virgin pages
+left memset **unchanged at 29,507,188 vs 29,507,216 Ir** — `arena_slice` with
+an all-zero fill of a 16-byte type is inlined by LLVM, never a memset call.
+Reverted (round 118 already showed the fill is worth keeping anyway).
+
+### Where that leaves the link
+
+With memcpy and memset both accounted for as real work, the only large
+reducible item left is `apply_relocations` at **16.9%** — and that is ~51
+instructions per relocation over 1.69M relocations with no dominant line, so
+it is a series of ~1% wins needing an instrument that can see 1%. On this box
+that means Ir, not wall clock.
+
 ## Update — 2026-07-26 (round 124): standings after the packing work, and where the remaining Ir sits
 
 W10 (debug Rust, direct exec, interleaved, n=15) with load average 6.27:
