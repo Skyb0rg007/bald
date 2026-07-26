@@ -81,6 +81,38 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-26 (round 138): correctness validation for the session's changes
+
+Byte-identity proves an output did not change. It does not prove the code is
+right on inputs the benchmark corpus does not contain — and this session
+changed machinery where that distinction matters: the ELF record types are now
+`repr(C, packed)` (every parse), archive header parsing was split into two
+passes, the gc live bitmap's mark path changed, and the GOT/import folds now
+dedup in the producer.
+
+So the harnesses that generate *new* inputs were run against the final binary:
+
+| harness | what it exercises | result |
+|---|---|---|
+| `difftest.py` (60 programs) | COMDAT winners, weak vs strong, commons, partially-referenced archives, gc-sections, debug info — behaviour vs **GNU ld** | **60/60 matched** |
+| `fuzz-archive.py` | mutated ar member headers, size/name fields, long-name table, magic | 22,031 runs, **0 findings** |
+| `fuzz-semantic.py` | semantic mutations of link inputs | 30,316 runs, **0 findings** |
+| `fuzz.py` | malformed object bytes | 23,910 runs, **0 findings** |
+| `corpus-check.sh` | bald links mold; that mold links a program byte-identically to reference mold; ICF at scale | **OK** |
+
+The transitive check is the strongest of these: a linker built by bald must be
+indistinguishable from the original, which exercises the whole pipeline
+through a second link rather than through a comparison.
+
+Two sqlite cases skipped loudly (amalgamation not present in this container) —
+recorded rather than silently passed.
+
+Worth pairing with the byte-identity result: the current binary is
+byte-identical to the session's starting binary on all nine corpora plus a
+shared-library link, *and* the generated-input harnesses are clean. The first
+says nothing changed on known inputs; the second says the changes hold on
+inputs nobody wrote down.
+
 ## Update — 2026-07-26 (round 137): count the redundancy before optimising the consumer
 
 Three changes, one observation: **a serial fold whose input is mostly
