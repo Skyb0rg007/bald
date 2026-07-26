@@ -5,6 +5,56 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 136): final standings for this branch
+
+Current binary, all workloads, interleaved, n=15, every output executed
+(load average 2.98):
+
+| workload | bald | wild | mold | vs wild |
+|---|---:|---:|---:|---|
+| musl static | **2.58** | 5.09 | 4.66 | **bald 1.97x faster** |
+| W1 (2000 objects) | **7.94** | 13.88 | 13.64 | **bald 1.75x faster** |
+| W5 (300 C++ -g) | **5.73** | 9.01 | 8.53 | **bald 1.57x faster** |
+| W6 (mold self-link) | 26.49 | **21.90** | 49.83 | bald 1.21x slower |
+| W8 (self-link + gc) | 26.54 | **22.35** | 51.38 | bald 1.19x slower |
+| W10 (debug Rust) | 31.89 | **23.91** | 45.90 | bald 1.33x slower |
+
+**bald beats mold on all six**, by 1.44x to 1.94x. Against wild it wins the
+three many-small-input links and loses the three large ones — the same
+signature round 126 described, unchanged in shape.
+
+Movement on the two workloads this branch targeted most, against round 126:
+
+| | round 126 | now |
+|---|---:|---:|
+| musl | 4.65 | **2.58** |
+| W10 vs wild | 1.37x | **1.33x** |
+
+The musl figure is larger than the sum of the increments measured for it
+(round 131 put the composed effect at 3.49 ms), and W5 also reads better than
+its individual A/Bs predicted. Some of that is machine state rather than
+code — these were taken at load 2.98 and round 126's at 0.28, which should
+push the other way, so the honest position is that the per-change paired A/Bs
+are the trustworthy attributions and these standings are the trustworthy
+snapshot of where the link sits.
+
+### Where the remaining large-link gap is
+
+Measured this session, per phase on W10, with what each is bound by:
+
+| block | ms | bound by |
+|---|---:|---|
+| gc mark (in resolve) | ~4.8 | memory; edge chase + bitmap atomics (improved r135) |
+| `resolve.phase2` | 3.1 | sharded hash tables, cache misses |
+| archive-extraction drain | 1.9 | **serial by definition** — pull order decides membership |
+| `apply_relocations` | ~5 | 51 Ir/reloc, no dominant line |
+| section copy (memcpy) | ~2 | the job itself |
+
+Nothing there is a missing optimisation of the kind this branch has been
+landing; each needs either a redesign (hash table, relocation dispatch) or is
+irreducible (copy volume, extraction order). That is the honest read on the
+1.33x.
+
 ## Update — 2026-07-26 (round 135): the gc mark's atomics — a win, and a locality idea that was not
 
 The gc mark is the largest single block in a debug Rust link (~4.8 ms, ~15%),
