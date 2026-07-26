@@ -5,6 +5,55 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 134): the new corpora audit the constant that motivated them
+
+The mid-size corpora were added so the pool-width regime could be re-measured.
+Re-measuring it on a **quiet box** (load 0.20-0.66, against 2.9-6.7 for
+everything in rounds 130-132) partly falsifies the data the constant was
+fitted to.
+
+| workload | inputs | bytes | best width (quiet) |
+|---|---:|---:|---|
+| musl-static | 3 args / 1345 files | ~4 MB, archive | **4** |
+| mid61 | 61 | 92 KB | 3-6 |
+| mid201 | 201 | 300 KB | **4-6** |
+| w5 (C++ -g) | 301 | 2.2 MB | **12** |
+| w1 | 2001 | 4 MB | 8-12 |
+
+Two corrections fall out:
+
+**musl's optimum is 4, not 6.** Round 133 measured 6 and used it to argue that
+argument count mis-sizes musl. On 21 samples per width with the box quiet, 4
+wins on both min (2.172) and median (4.618) — the shipped rule is right there,
+and round 133's complaint about it was noise.
+
+**mid201's optimum is 4-6, not 12.** That is the measurement that produced
+`INPUTS_PER_THREAD = 16` in round 132, and it does not survive a quiet box:
+t12 is now the *worst* width by median (5.104 against 4.253 at t4). The rule
+therefore over-provisions a 201-input link by about 20%.
+
+Note what this does and does not invalidate. Round 132's change replaced a
+cliff at 24 inputs with a smooth rule; mid201 got the full pool **before and
+after**, so the change is still a net improvement — it fixed mid61 (t4 2.870
+against t12 3.418, confirmed quiet) and left mid201 where it already was. The
+20% miss is pre-existing, not introduced.
+
+### The discriminator, finally visible
+
+mid201 and w5 have nearly the same input count (201 vs 301) and opposite
+optima (4-6 vs 12). What separates them is bytes per input — 1.5 KB against
+7 KB — i.e. **work**, not count. And bytes alone cannot decide either, because
+musl's 4 MB is mostly archive members that are summary-scanned and never
+parsed, so it behaves like a small link.
+
+So: work per input decides, archives break byte-counting, and neither is
+knowable from the command line. This is the third distinct attempt to find a
+cheap pre-expand proxy and the third to fail on a different workload. The
+conclusion stands from round 133 and is now better evidenced: **size the pool
+after `expand_inputs`**, where file count, byte total and archive membership
+are all known, using `ThreadPool::install` for the phases that follow. No
+further constant is worth fitting before that.
+
 ## Update — 2026-07-26 (round 133): the pool-width constant has no right value — stopping here deliberately
 
 Round 132 set the width at one worker per sixteen input arguments, floored at
