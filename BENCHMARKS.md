@@ -5,6 +5,46 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 133): the pool-width constant has no right value — stopping here deliberately
+
+Round 132 set the width at one worker per sixteen input arguments, floored at
+four. Probing the floor shows the floor is wrong too, and — more usefully —
+that no cheap function of the arguments can be right:
+
+| corpus | 1 thr | 2 | 3 | 4 | 6 | best |
+|---|---:|---:|---:|---:|---:|---|
+| 9 objects | 1.358 | **1.238** | 1.280 | 1.378 | 1.465 | 2 |
+| 61 objects | 1.747 | **1.561** | 1.616 | 2.200 | 3.256 | 2 |
+| musl-static (3 args) | 4.970 | 3.928 | 4.321 | 4.305 | **3.553** | 6 |
+
+**musl wants more threads than a 61-object link while having 3 arguments to
+its 61.** It expands to 1345 files, and argument count cannot express that.
+Bytes cannot either: 300 C++ TUs at 2.2 MB want 12, musl at ~4 MB wants 6, and
+61 objects at 92 KB want 2. The quantity that decides is parallelisable work,
+which depends on what is inside the inputs — symbol counts, debug sections,
+archive membership — none of which is known when the pool is built.
+
+Where the shipped rule lands against the measured optimum: correct on 201
+objects, 300 C++ TUs and musl's own argument-count bucket; 3% off on 2000
+objects; ~10% off on 9 objects; ~30% off on 61. Every one of those is a large
+improvement on the previous behaviour of "always the machine width", which was
+57% off on the 9-object link.
+
+### Why this stops here
+
+A third constant fitted to these six points would be fitting noise: the same
+61-object corpus measured 3.088 ms at 4 threads in one session and 2.200 ms in
+the next, and round 132 already burned a refinement on a corpus whose links
+were failing. The rule as it stands is monotonic, defensible from measurements
+on valid links, and never worse than the old behaviour.
+
+The principled fix is structural, not a better constant: **size the pool after
+`expand_inputs`, when the real file count and byte total are known**, instead
+of guessing from the command line. That needs the phases after expand to run
+inside an explicitly-sized pool (`ThreadPool::install`) rather than rayon's
+global one, since a global pool cannot be resized once built — a real
+refactor, and the right next move for anyone continuing here.
+
 ## Update — 2026-07-26 (round 132): benchmarking a link that fails — the corpus that invalidated its own result
 
 Round 130's pool sizing gave up past 24 inputs, so a 61-object link at 92 KB
