@@ -5,6 +5,62 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## What this branch changed
+
+76 commits on `claude/many-core-scaling`, 27 code files, +1849/-344. Every
+change below is byte-identical on w1/w5/w6/w7/w8/musl (and, since they exist,
+the three mid corpora and a shared-library link), with `test-all.sh` green.
+The final binary is byte-identical to the branch's starting point on all of
+them, and clean on `difftest.py` (60/60 vs GNU ld), three fuzzers (~76k runs)
+and `corpus-check.sh`.
+
+### Parallelised something that was serial
+
+| change | effect |
+|---|---|
+| `.eh_frame` parsed per section in parallel, folded in input order | `eh_collect` 1.85 -> 0.65 ms; W10 0.970 |
+| deduplicated SHF_MERGE fragments written in parallel | `content.merge` 4.1 -> 1.5 ms; W10 0.887; write x7.6 -> x10.9 cpus |
+| archive headers walked for boundaries only, members parsed in parallel | musl `expand` 0.920 |
+| GOT keys deduped in the parallel scan, not the serial fold | `merge+classify` 0.530, layout 0.912 |
+| import references and iplt targets likewise | W8 whole link 0.972 |
+
+### Did less work
+
+| change | effect |
+|---|---|
+| `Sym`/`Rela` packed so misaligned tables never copy | 34.05 MB -> 4.77 MB copied per link; Ir -3.2%; faults -15% |
+| `Shdr`/`Ehdr` likewise | Ir -0.5% |
+| `FragMap::map_offset`: cold paths outlined, walk by slice | link Ir 779.5M -> 765.9M |
+| virgin zero pages where the fill is sequential | Ir -1.3%, faults -2.7% |
+| gc live bitmap loads before the read-modify-write | W8 0.938 / 0.948 |
+
+### Stopped paying for threads that were not needed
+
+| change | effect |
+|---|---|
+| pool built only after the fast-relink check declines | musl null link 0.819 -> 0.178 ms |
+| pool width tracks input count, not machine width | musl 0.819; 61-object link 0.812 |
+
+### Correctness and tooling
+
+- `NSHARDS`/`SHARD_SHIFT` coupling is a build error, not a `debug_assert`
+  compiled out of release (it silently corrupted indices).
+- Warm-relink cache is served only to the binary that wrote it.
+- `STT_FILE` symbols emitted; `.L` locals dropped from `.symtab`.
+- Byte-identity references are write-once (`bench-setup.sh` used to overwrite
+  the oracle on every run).
+- `mid9`/`mid61`/`mid201` corpora, `BALD_STATS`, and direct-exec benchmark
+  harnesses.
+
+### Where it leaves the linker
+
+bald beats mold on all six workloads (1.44x-1.94x). Against wild it wins the
+three many-small-input links (musl 1.97x, W1 1.75x, W5 1.57x) and loses the
+three large ones (W6 1.21x, W8 1.19x, W10 1.33x, down from 1.56x). The
+remaining gap is not a backlog of missed optimisations — see round 137 for the
+per-block accounting of what is memory-bound, what is serial by definition,
+and what would need a redesign.
+
 ## How to measure this linker
 
 149 rounds of updates follow, newest first. This section is the distillation:
