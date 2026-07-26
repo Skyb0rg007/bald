@@ -5,6 +5,53 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 131): what rounds 127-130 did to the small-link path
+
+The four small-link rounds, measured end to end. musl-static cold link,
+min of 15:
+
+| | round 126 | now |
+|---|---:|---:|
+| **total** | 4.65 ms | **3.49 ms** (-25%) |
+
+That matches what the individual paired A/Bs predicted (0.971 x 0.819 ~ 0.80),
+which is the check worth doing: increments that do not compose usually mean one
+of them was noise.
+
+Phase by phase, and where the time went:
+
+| phase | before | now | |
+|---|---:|---:|---|
+| startup | 1.279 | **0.581** | pool sized to the link (round 130) |
+| expand | ~1.0 | **0.587** | archive members parsed in parallel (129) |
+| extract | 0.42 | 0.364 | |
+| write | 0.23 | 0.194 | |
+| layout | 0.52 | 0.146 | |
+| resolve | 0.17 | 0.115 | |
+
+The null-link path, separately, went 0.819 -> 0.178 ms (round 127).
+
+### On the standings number, with a caveat
+
+This run put musl at bald 3.49 against wild 8.70 — **2.49x** — where round 126
+measured 1.23x on a quiet box. Most of that swing is not bald: the load average
+was 2.90 here against 0.28 there, and wild's own min moved 5.71 -> 8.70 while
+bald's moved 4.65 -> 3.49. Interleaving cancels drift between linkers, but it
+does not make a linker that spawns more threads immune to a busy machine.
+
+So the honest claim is the one bald controls: **its own musl minimum improved
+25%**, by increments each verified independently. Whether that reads as 1.6x or
+2.5x against wild depends on the machine, and both numbers are recorded rather
+than the flattering one.
+
+### Where the small link stands now
+
+`startup` (0.581 ms) and `expand` (0.587 ms) are now the top two of a 2.11 ms
+sum, and both are close to their floor: startup is ~0.23 ms of argv/parse/hash
+plus a pool build that is ~0.25 ms fixed inside rayon, and expand is the
+archive's serial boundary chain plus parallel member work. Further gains here
+need a cheaper pool primitive than `build_global`, not better use of it.
+
 ## Update — 2026-07-26 (round 130): twelve threads is the wrong answer for a small link
 
 Round 127 found the pool costs ~0.25 ms plus ~25 us per thread and stopped
