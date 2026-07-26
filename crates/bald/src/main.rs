@@ -115,7 +115,7 @@ fn main() {
     const POOL_BEFORE_CHECK: usize = 48;
     let defer_pool = parsed.inputs.len() < POOL_BEFORE_CHECK;
     if !defer_pool {
-        pool::install_sized(parsed.threads, input_bytes_estimate(&parsed));
+        pool::install_sized(parsed.threads, parsed.inputs.len(), input_bytes_estimate(&parsed));
     }
     match link(&parsed, defer_pool) {
         Ok(()) => {
@@ -167,10 +167,13 @@ fn report_mem(tag: &str) {
 /// "is this link small", and it errs upward, so a mis-priced `-l` gives the
 /// link MORE threads rather than fewer.
 fn input_bytes_estimate(args: &args::Args) -> Option<u64> {
-    const MAX_PRICED: usize = 24;
+    // Only a handful of inputs is worth pricing: past that the count alone
+    // already says the link is not small, and the stats would cost more than
+    // they inform (one per input, on a link that may take 1.4 ms in total).
+    const MAX_PRICED: usize = 8;
     const LIB_NOMINAL: u64 = 2 << 20;
     if args.inputs.len() > MAX_PRICED {
-        return None; // many inputs: not a small link, and not worth the stats
+        return None;
     }
     let mut total = 0u64;
     for input in &args.inputs {
@@ -253,7 +256,7 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
     // The fast path declined, so the link is real: the pool is worth its
     // cost from here on.
     if defer_pool {
-        pool::install_sized(args.threads, input_bytes_estimate(args));
+        pool::install_sized(args.threads, args.inputs.len(), input_bytes_estimate(args));
     }
 
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
