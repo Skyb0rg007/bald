@@ -284,7 +284,7 @@ pub const PLT_ENTRY_SIZE: u64 = 16;
 
 
 /// How a relocation references an imported symbol.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImportKind {
     /// Direct code/data reference in an executable: canonical PLT (functions)
     /// or COPY relocation (data).

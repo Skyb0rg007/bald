@@ -311,6 +311,18 @@ fn scan_file_aarch64(
         let mut seen = rustc_hash::FxHashSet::default();
         keys.retain(|k| seen.insert(*k));
     }
+    // Same for the import references, where the redundancy is larger still:
+    // the mold self-link offers 159,555 of them for 296 distinct imports,
+    // and the fold's only use for each is to OR one flag. Dedup is by
+    // (import, kind) because the flags are per kind.
+    if imports.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        imports.retain(|e| seen.insert(*e));
+    }
+    if itargets.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        itargets.retain(|t| seen.insert(*t));
+    }
     Ok((keys, itargets, imports, abs64))
 }
 
@@ -435,6 +447,18 @@ fn scan_file_riscv64(
     if keys.len() > 8 {
         let mut seen = rustc_hash::FxHashSet::default();
         keys.retain(|k| seen.insert(*k));
+    }
+    // Same for the import references, where the redundancy is larger still:
+    // the mold self-link offers 159,555 of them for 296 distinct imports,
+    // and the fold's only use for each is to OR one flag. Dedup is by
+    // (import, kind) because the flags are per kind.
+    if imports.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        imports.retain(|e| seen.insert(*e));
+    }
+    if itargets.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        itargets.retain(|t| seen.insert(*t));
     }
     Ok((keys, itargets, imports, abs64))
 }
@@ -1130,6 +1154,18 @@ pub fn scan_file(
     if keys.len() > 8 {
         let mut seen = rustc_hash::FxHashSet::default();
         keys.retain(|k| seen.insert(*k));
+    }
+    // Same for the import references, where the redundancy is larger still:
+    // the mold self-link offers 159,555 of them for 296 distinct imports,
+    // and the fold's only use for each is to OR one flag. Dedup is by
+    // (import, kind) because the flags are per kind.
+    if imports.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        imports.retain(|e| seen.insert(*e));
+    }
+    if itargets.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        itargets.retain(|t| seen.insert(*t));
     }
     Ok((keys, itargets, imports, abs64))
 }
