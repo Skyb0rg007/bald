@@ -5,6 +5,59 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 128): batching 1342 mallocs into one buffer — rejected, and the sub-measurement that lied
+
+Round 127 left `expand` on the musl link at **x3.20 cpus**, and the reason is
+structural: archive member headers are a chain (each member's size gives the
+next offset), so the walk cannot be parallelised. With one archive supplying
+1342 of the link's inputs, that walk is the critical path.
+
+Instrumenting it: **0.33-0.44 ms for 1342 members — ~300 ns each** to parse a
+60-byte header. The culprit looked obvious: `join_member_name` builds
+"<archive>(<member>)" with a `String::with_capacity` + four pushes +
+`String::leak` **per member**, so a 1342-member archive does 1342 mallocs and
+1342 leaks inside a serial loop.
+
+Batching them into one buffer (append all names, record spans, leak once,
+slice each member out afterwards) measured the walk at **0.195-0.23 ms — 45%
+faster**, byte-identical on all seven workloads, tests green.
+
+It is still a regression, and three instruments say so:
+
+| instrument | verdict |
+|---|---|
+| callgrind Ir (musl) | 5,702,736 -> 5,726,824 (**+0.4%**) |
+| minor faults (musl) | 800 -> 828 |
+| `expand` phase, n=21 interleaved | min 1.071 -> 1.165, **paired median 1.030** |
+
+The whole-link A/B could not see it either way — W1, which contains no
+archives at all and cannot be affected, swung 1.022-1.050 in the same run,
+which is the noise floor.
+
+### Why batching lost
+
+glibc's tcache makes repeated small same-size allocations very cheap — near
+free-list pops. Against that, the batched version added a spans vector (1342
+entries), a second pass over every member to install the slices, and
+reallocation of a growing 40 KB buffer. It trades cheap operations for fewer
+but larger ones and loses.
+
+### The lesson is about the measurement, not the allocator
+
+The one signal that favoured the change was a timer *inside the region I was
+optimising*, and it was the only one that was wrong. A sub-measurement can
+improve while the phase containing it gets worse — work moves, allocator state
+changes, later passes pay for earlier savings. **A timer inside the thing you
+are changing is the least trustworthy instrument available, precisely because
+it cannot see what your change did to everything else.** Round 123 said phase
+minima cannot size an effect below ~10%; this says a sub-phase timer cannot
+adjudicate one at all.
+
+Reverted. The x3.20 utilisation on musl's `expand` stands as a real,
+unresolved limit: the header chain is inherently serial, and the fix would
+have to be reading member offsets from the archive symbol index instead of
+walking the chain — a different change, not a faster loop.
+
 ## Update — 2026-07-26 (round 127): startup was never profiled — and it is a third of a small link
 
 Every phase profile this session started at `expand`. `startup` sat there the
