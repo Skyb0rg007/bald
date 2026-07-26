@@ -5,6 +5,58 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 135): the gc mark's atomics — a win, and a locality idea that was not
+
+The gc mark is the largest single block in a debug Rust link (~4.8 ms, ~15%),
+and it is bound by memory rather than cores: ~40k nodes and ~800k edges, each
+edge an unconditional `fetch_or` on a shared live bitmap. Every one of those
+took a cache line **exclusive** across twelve workers — including the majority
+that found the bit already set.
+
+Bits are only ever set, never cleared, so a relaxed load is conclusive when it
+sees the bit. Loading first leaves the line shared and only falls through to
+the RMW when the bit is genuinely absent:
+
+| workload | paired median |
+|---|---:|
+| w8 (mold self-link, --gc-sections) | **0.938**, **0.948** on a repeat |
+| w7 (300 C++ TUs, --gc-sections) | 0.997 |
+| w6 (no gc) | 1.003 |
+| W10 (debug Rust) | 1.008 |
+
+The win scales with edge count and worker contention, which is why the large
+gc link moves and the small one does not.
+
+### The idea that failed: sorting the frontier
+
+The same batches touch `per_file[f]`, `targets[f]` and the live bitmap for
+whatever files their nodes happen to live in. Sorting each batch by file
+clusters all three, and the closure is order-independent so it is free to do.
+
+It is not free to do:
+
+| | run 1 | run 2 |
+|---|---:|---:|
+| w7 | 0.949 | 1.024 |
+| w8 | 0.990 | 0.998 |
+| W10 | — | 1.037 |
+
+Sorting ~40k seed nodes and re-sorting every spawned batch costs more than the
+locality returns. Reverted.
+
+### What cachegrind says is left there
+
+Simulated on the mold gc link: `bald_gc::is_pinned` is 0.4% of instructions
+but **1.7% of all last-level read misses** — 89,279 of them, a 16% miss rate
+on its reads, because it dereferences a section name out of each object's
+shstrtab. It is already byte-dispatched to fail fast; the misses are the
+pointer chase itself, not the comparisons. Worth knowing, but at 0.4% of
+instructions the ceiling is small.
+
+The larger miss population is in `bald-input` (19.5% of LL read misses), and
+that is object parsing touching mmap'd file pages for the first time —
+inherent to reading the inputs at all.
+
 ## Update — 2026-07-26 (round 134): the new corpora audit the constant that motivated them
 
 The mid-size corpora were added so the pool-width regime could be re-measured.
