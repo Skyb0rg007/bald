@@ -137,6 +137,33 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-26 (round 139): the large-link gap is not bought quality
+
+A standing possibility behind the W6/W8/W10 losses: maybe bald is slower there
+because it does *more* — deduplicating `.debug_str` harder, or emitting a
+tighter symbol table — and is paying time for a smaller binary. If so the gap
+would be a trade rather than a deficit.
+
+It is not. Output sizes, same inputs, same run:
+
+| | bald | wild | mold |
+|---|---:|---:|---:|
+| W10 (debug Rust) | 48,513,320 | **48,404,070** | 50,202,208 |
+| W8 (self-link + gc) | **48,167,856** | 48,385,518 | 49,494,136 |
+
+bald is 0.2% larger than wild on one and 0.4% smaller on the other — parity,
+inside the noise of layout choices. Both are 3-4% smaller than mold.
+
+So the three large-link losses are not bought with anything. bald produces the
+same binary as wild and takes longer to do it, and the per-block accounting in
+round 137 is the whole story: memory-bound copying, a serial extraction order,
+a relocation applier already at 51 instructions per relocation, and sharded
+hash tables in symbol resolution.
+
+That is worth stating plainly because the alternative reading — "bald trades
+speed for output quality on large links" — would have been a comfortable
+place to stop looking, and it is false.
+
 ## Update — 2026-07-26 (round 138): correctness validation for the session's changes
 
 Byte-identity proves an output did not change. It does not prove the code is
