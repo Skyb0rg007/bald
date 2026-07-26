@@ -15,9 +15,11 @@
 #   W8   $BENCH/mold-fs-link.rsp  same + --gc-sections
 #   refs $BENCH/refs/     bald reference outputs for byte-identity checks
 #
-# References are regenerated with the CURRENT bald: the oracle is
-# "identical across runs now, and byte-identical after future changes
-# that claim output-preserving semantics".
+# References are generated with the CURRENT bald the first time only, and
+# kept thereafter: the oracle is "identical across runs now, and
+# byte-identical after future changes that claim output-preserving
+# semantics". Re-running this script to add a workload must not overwrite
+# them — pass BALD_REFRESH_REFS=1 to re-baseline on purpose.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REF=/home/user/reference
@@ -205,8 +207,17 @@ log "building bald (release)"
 cargo build --release --manifest-path "$ROOT/Cargo.toml" >/dev/null 2>&1
 BALD="$ROOT/target/release/bald"
 mkdir -p "$BENCH/refs"
+# An existing reference is an ORACLE: it records what bald produced before
+# whatever change is being evaluated, so regenerating it silently destroys
+# the only evidence that a change was output-preserving. Adding a workload
+# (which is why this script usually gets re-run) must not do that. Set
+# BALD_REFRESH_REFS=1 to deliberately re-baseline.
 refgen() { # refgen <name> <workdir> <link args...>
     local name="$1" wd="$2"; shift 2
+    if [ -f "$BENCH/refs/$name.out" ] && [ -z "${BALD_REFRESH_REFS:-}" ]; then
+        echo "==> ref $name: kept ($(stat -c %s "$BENCH/refs/$name.out") bytes) — BALD_REFRESH_REFS=1 to rebaseline"
+        return 0
+    fi
     ( cd "$wd" &&
       "$BALD" --no-fork "$@" -o "$BENCH/refs/$name.out" &&
       "$BALD" --no-fork "$@" -o "$BENCH/refs/$name.check" &&
