@@ -5,6 +5,53 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 126): full standings on a quiet box — where bald wins and where it does not
+
+The box went quiet for the first time this session (load average 0.28 against
+the 2.8-11 everything else was measured under). Full corpus, interleaved,
+n=15, every output executed:
+
+| workload | bald | wild | mold | vs wild |
+|---|---:|---:|---:|---|
+| musl static (1342-member archive) | **4.65** | 5.71 | 5.67 | **bald 1.23x faster** |
+| W1 (2000 objects) | **8.40** | 14.61 | 15.45 | **bald 1.74x faster** |
+| W5 (300 C++ -g) | **7.97** | 14.12 | 18.48 | **bald 1.77x faster** |
+| W6 (mold self-link) | 25.46 | **21.57** | 49.40 | bald 1.18x slower |
+| W8 (mold self-link, --gc-sections) | 27.38 | **22.04** | 53.54 | bald 1.24x slower |
+| W10 (debug Rust) | 33.34 | **24.35** | 45.94 | bald 1.37x slower |
+
+(minima, ms. bald beats mold on every row, by 1.2-2.3x.)
+
+### The pattern is consistent, and it is a design signature
+
+bald wins **many-small-input** links outright — 2000 objects, 300 C++ TUs, a
+1342-member archive — by 1.2-1.8x. It loses **large monolithic** links —
+mold's own self-link and a debug Rust binary — by 1.18-1.37x.
+
+That is what bald's design predicts. Zero-copy mmap, per-file parallel parse,
+and the fork-early-exit teardown all scale with input *count*, and the fixed
+per-link overhead they avoid is a big share of a small link. On a link
+dominated by a few huge inputs with hundreds of megabytes of debug info, none
+of those advantages are load-bearing, and what matters instead is the per-byte
+cost of copying and relocating — which is where rounds 122-125 found bald
+spending 16.9% in `apply_relocations` and most of its remaining memcpy.
+
+### Session ledger
+
+| | W10 vs wild |
+|---|---:|
+| round 114 (after harness correction) | 1.56x |
+| after rounds 115-116 | 1.45x |
+| after rounds 117-123, quiet box | **1.37x** |
+
+Instructions over the same span: 779.5M -> 728.0M (**-6.6%**).
+
+The gap that remains on the large-link workloads is not a list of missing
+micro-optimisations — rounds 124-125 accounted for the top items and found
+`apply_relocations` at ~51 Ir/relocation and the remaining memcpy to be the
+section copy itself. Closing it needs a structural answer to per-byte cost on
+huge-debug-info links, not another 1%.
+
 ## Update — 2026-07-26 (round 125): the two unattributed blocks, identified — and both are real work
 
 Round 124 flagged 40.5M Ir (5.5%) of memcpy/memset that `--separate-callers`
