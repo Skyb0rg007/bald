@@ -97,8 +97,27 @@ fn main() {
         None
     };
     // After the fork (threads do not survive it), before any rayon use.
-    pool::install(parsed.threads);
-    match link(&parsed) {
+    //
+    // Building the pool costs ~0.25 ms plus ~25 us per thread, and on a null
+    // link of a small project that is nearly the whole link: the fast-path
+    // check itself measures 0.074 ms on a 3-input link against 0.59 ms to
+    // build a 12-thread pool it then barely uses. Below the cutoff the pool
+    // waits until the check has had its say, so an unchanged small project
+    // relinks without ever spawning a worker.
+    //
+    // The cutoff sits under the one in `cache::fast_relink`, which only
+    // reaches for rayon at 64 files or more; below that the check is serial
+    // and cannot trigger rayon's own lazy pool (which would size itself to
+    // the logical CPU count and make our later `build_global` a no-op).
+    // Above the cutoff the check's parallel stat sweep is worth far more
+    // than the pool costs — 2000 inputs measure 0.67 ms parallel against
+    // 2.34 ms serial.
+    const POOL_BEFORE_CHECK: usize = 48;
+    let defer_pool = parsed.inputs.len() < POOL_BEFORE_CHECK;
+    if !defer_pool {
+        pool::install(parsed.threads);
+    }
+    match link(&parsed, defer_pool) {
         Ok(()) => {
             if let Some(fd) = done_fd {
                 subprocess::notify_parent(fd);
@@ -139,15 +158,24 @@ fn report_mem(tag: &str) {
     }
 }
 
-fn link(args: &args::Args) -> Result<()> {
+fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
     // Route Mach-O inputs to the Mach-O backend. We detect the format by
     // peeking the magic of the first concrete input file.
+    //
+    // Neither backend goes through the ELF fast-path check below, so a
+    // deferred pool has to be installed before handing off.
     if first_input_is_macho(args) {
+        if defer_pool {
+            pool::install(args.threads);
+        }
         return link_macho(args);
     }
     // Route COFF inputs to the Windows PE backend (Phase 1: freestanding
     // objects → PE32+ executable).
     if first_input_is_coff(args) {
+        if defer_pool {
+            pool::install(args.threads);
+        }
         return link_pe(args);
     }
 
@@ -195,6 +223,11 @@ fn link(args: &args::Args) -> Result<()> {
             }
         }
         input::cache::FastVerdict::Full => {}
+    }
+    // The fast path declined, so the link is real: the pool is worth its
+    // cost from here on.
+    if defer_pool {
+        pool::install(args.threads);
     }
 
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
