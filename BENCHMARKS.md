@@ -5,6 +5,54 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 132): benchmarking a link that fails — the corpus that invalidated its own result
+
+Round 130's pool sizing gave up past 24 inputs, so a 61-object link at 92 KB
+still got the full pool. Closing that gap needed a mid-size workload, and the
+one reached for first was **invalid**.
+
+Slicing a prefix off the 2000-object corpus does not link. That corpus is a
+call chain — `step0` calls `step1` calls `step2` — so `s0..s58` reference
+`step59`, which is not there. Every "8 / 24 / 60 object" timing taken on it
+was of a link that **failed during resolve and never reached layout or
+write**, and those runs happily reported a clean-looking, monotonic result:
+4 threads best at every size. A refinement was built on it and measured a
+19% win before the failure surfaced — the exit code was never checked,
+because the harness that always checks it (round 94: *every output is
+executed*) was not being used for a corpus invented on the spot.
+
+### What valid links say
+
+Rebuilt as real corpora — each links clean and runs, returning its expected
+exit code — with the thread count forced on one binary:
+
+| corpus | 4 thr | 6 | 8 | 12 | best |
+|---|---:|---:|---:|---:|---|
+| 9 objects | **2.054** | 2.502 | 3.128 | 3.219 | 4 |
+| 61 objects | **3.088** | 3.290 | 3.329 | 3.403 | 4 |
+| 201 objects | 3.785 | 4.127 | 3.976 | **3.247** | 12 |
+
+The turn is between 61 and 201 inputs — not "4 always wins", which is what
+the broken corpus claimed. Width is now one worker per sixteen inputs,
+floored at 4, capped at the machine, and it picks the measured-best width at
+every point available (9, 61, 201 objects, musl-static, 300 C++ TUs, 2000
+objects) except the last, where it is 3% off.
+
+### Ledger
+
+The rule that caught this is the oldest one in this file and it was applied to
+the benchmark corpus but not to a synthetic one: **execute the output, check
+the exit code — including for workloads invented mid-investigation.** A failed
+link is fast and its timings look plausible; nothing about the numbers said
+they were fiction.
+
+Second-order note on the A/B that followed: with the fix in place, the
+paired comparison reported 0.854 on the 201-object corpus and 1.082 on the
+2000-object one, both of which pick the *same* width under both binaries and
+must be identical. That is a +-15% noise band on this box today, and it is why
+the claim above rests on the forced-thread-count sweep — one binary, one
+corpus, only the pool width changing — rather than on the A/B.
+
 ## Update — 2026-07-26 (round 131): what rounds 127-130 did to the small-link path
 
 The four small-link rounds, measured end to end. musl-static cold link,
