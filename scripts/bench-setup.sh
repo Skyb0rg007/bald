@@ -5,6 +5,9 @@
 # every workload and byte-identity reference reproducible:
 #
 #   W1   $BENCH/w1        2000 synthetic C objects (many-objects regime)
+#   MID  $BENCH/mid{9,61,201} same shape at small/mid sizes (pool-width
+#                        regime: the optimal worker count turns between 61
+#                        and 201 inputs — see BENCHMARKS.md round 132-133)
 #   musl $BENCH/musl      one object + musl libc.a  (archive regime)
 #   W5   $BENCH/cpp-dbg   300 C++ -g TUs, long mangled names
 #   W7   $BENCH/fs        same TUs, -ffunction-sections -fdata-sections
@@ -49,6 +52,37 @@ void _start(void) {
 EOF
     ( cd "$BENCH/w1" && ls *.c | xargs -P "$(nproc)" -n 32 cc -c -O1 )
 fi
+
+# --- MID: the same call chain at small and mid sizes ----------------------
+# The pool-width heuristic (bald/src/pool.rs) turns somewhere between 61 and
+# 201 inputs, and W1 cannot show it: slicing a prefix off W1 does NOT link,
+# because the chain's last object references a step that is not there. Each
+# size therefore gets its own self-contained chain whose main returns a
+# known exit code, so a run can verify the link actually worked — a failed
+# link is fast and its timings look entirely plausible (round 132).
+for MID in 9 61 201; do
+    if [ ! -f "$BENCH/mid$MID/main.o" ]; then
+        log "MID: generating $MID-object chain"
+        mkdir -p "$BENCH/mid$MID"
+        LAST=$((MID - 2))
+        for ((i = 0; i <= LAST; i++)); do
+            next=$((i + 1))
+            if ((next <= LAST)); then body="extern int step$next(int); return step$next(x + $i);"
+            else body="return x + $i;"
+            fi
+            printf 'int step%d(int x) { %s }\n' "$i" "$body" > "$BENCH/mid$MID/s$i.c"
+        done
+        cat > "$BENCH/mid$MID/main.c" <<'EOF'
+extern int step0(int);
+void _start(void) {
+    long code = step0(1) & 63;
+    __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"(code) : "rax", "rdi");
+    __builtin_unreachable();
+}
+EOF
+        ( cd "$BENCH/mid$MID" && ls *.c | xargs -P "$(nproc)" -n 32 cc -c -O1 )
+    fi
+done
 
 # --- musl workload --------------------------------------------------------
 if command -v musl-gcc >/dev/null 2>&1 && [ ! -f "$BENCH/musl/main.o" ]; then

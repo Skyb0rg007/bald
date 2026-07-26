@@ -31,6 +31,14 @@ WL = {
            sorted(glob.glob(f"{BENCH}/fs/tu*.cpp.o")) + ["--gc-sections"], 26),
     "musl": (BENCH, ["/usr/lib/x86_64-linux-musl/crt1.o", f"{BENCH}/musl/main.o",
                      "/usr/lib/x86_64-linux-musl/libc.a"], 42),
+    # Small and mid-size links: the worker-pool width turns between 61 and
+    # 201 inputs, and W1 cannot show it (a prefix of its call chain does not
+    # link at all — round 132). Each expects its own exit code, so a link
+    # that silently fails cannot pose as a fast one.
+    **{f"mid{n}": (f"{BENCH}/mid{n}",
+                   [f"{BENCH}/mid{n}/s{i}.o" for i in range(n - 1)] + [f"{BENCH}/mid{n}/main.o"],
+                   e)
+       for n, e in ((9, 29), (61, 43), (201, 61))},
 }
 
 
