@@ -5,6 +5,65 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 127): startup was never profiled — and it is a third of a small link
+
+Every phase profile this session started at `expand`. `startup` sat there the
+whole time at **x0.02 cpus**, entirely serial, and nobody had asked what was
+in it. On a quiet box:
+
+| workload | total | startup | share |
+|---|---:|---:|---:|
+| musl static | 3.779 ms | **1.279 ms** | **34%** |
+| W1 (2000 objects) | 6.661 ms | 0.973 ms | 15% |
+| W5 (300 C++ -g) | 5.080 ms | 0.747 ms | 15% |
+| W10 (debug Rust) | 31.7 ms | 1.067 ms | 3% |
+
+Breaking it down: argv + parse + args hash 0.232 ms, fork 0.11 ms, and
+**`pool::install` 0.77 ms** — building the rayon worker pool. It scales as
+~0.25 ms fixed plus ~25 us per thread (measured at 1, 4, 12 and 24 threads).
+
+### The null link was paying for twelve workers to do nothing
+
+| musl null link | pool build | check itself |
+|---|---:|---:|
+| 12 threads | 0.594 ms | **0.074 ms** |
+| 1 thread | 0.294 ms | 0.074 ms |
+
+An unchanged small project spent ~85% of its relink spawning workers it never
+used — `null-link` runs at **x0.07 cpus**.
+
+But the cutoff has to be careful, because the same is not true at scale:
+
+| W1 null link | pool build | check itself |
+|---|---:|---:|
+| 12 threads | 0.876 ms | **0.670 ms** |
+| 1 thread | 0.541 ms | 2.336 ms |
+
+At 2000 inputs the check's own stat sweep is 3.5x faster parallel, so the pool
+pays for itself several times over.
+
+### Fix
+
+Below 48 inputs the pool waits until the fast path has declined. The cutoff
+sits deliberately under `cache::fast_relink`'s existing threshold of 64 files,
+below which that check is *already* serial — so the deferred window cannot
+trigger rayon's lazy global pool, which would size itself to the logical CPU
+count and silently turn our later `build_global` into a no-op. That
+pre-existing threshold is what makes the change safe; without it this would
+need plumbing.
+
+**musl null link 0.819 -> 0.178 ms (4.6x).** Cold links unchanged, verified by
+phase utilisation rather than assumed: resolve x11.23 -> x11.33, write x9.91
+-> x10.65, i.e. still a 12-thread pool and not a 24-thread lazy one.
+
+### Ledger
+
+The lesson is about where profiles start, not about thread pools. Every
+breakdown this session began at the first phase mark, and the serial millisecond
+before it was invisible for twelve rounds — while being **a third of the musl
+link**, a workload where bald's lead over wild is only 1.23x. Profile from
+process entry, not from the first thing you instrumented.
+
 ## Update — 2026-07-26 (round 126): full standings on a quiet box — where bald wins and where it does not
 
 The box went quiet for the first time this session (load average 0.28 against
