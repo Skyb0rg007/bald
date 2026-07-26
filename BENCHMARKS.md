@@ -5,6 +5,51 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## Update — 2026-07-26 (round 130): twelve threads is the wrong answer for a small link
+
+Round 127 found the pool costs ~0.25 ms plus ~25 us per thread and stopped
+there. The obvious follow-up question — *is a full-width pool even worth it?* —
+had not been asked. Sweeping the thread count on cold links:
+
+| workload | 4 threads | 8 | 12 |
+|---|---:|---:|---:|
+| musl-static (3 inputs) | **2.281** | 2.392 | 2.644 |
+| 300 C++ TUs (301 inputs) | 7.309 | 6.274 | **6.249** |
+| 2000 objects (2001 inputs) | 9.954 | **8.436** | 8.688 |
+
+**musl is 14% faster with a third of the pool.** The build cost explains only
+~0.2 ms of the 0.36 ms gap; the rest is per-region wake-up and stealing
+overhead on phases that are individually tenths of a millisecond. The
+many-input links want every core, as expected.
+
+### Sizing it without over-fitting
+
+Argument count alone would mis-handle `--whole-archive` of one big library, so
+the estimate is **bytes**: stat the direct paths, charge a nominal 2 MB per
+`-l` rather than resolving it (resolving means the library-search probes
+`expand_inputs` is about to run anyway), and give up past 24 inputs — beyond
+that the link is not small and the stats would not pay for themselves. The
+estimate errs upward, so a mis-priced `-l` grants *more* threads, never fewer.
+An explicit `--threads` or `RAYON_NUM_THREADS` always wins.
+
+musl paired median **0.819** (min 4.001 -> 2.963). The large links are
+untouched by construction, and verified rather than assumed: w5 resolve
+x11.39 -> x11.41, w6 x10.16 -> x10.59 — still the full pool. Byte-identical
+on all seven workloads, tests green.
+
+### Ledger
+
+This is the fourth finding in a row from the same neglected millisecond
+(rounds 127-130), and each came from asking a question one level below the
+last: *what is in startup* -> *the pool* -> *is the pool needed on this path*
+-> *is it the right size*. The measurement that started it was free — the
+phase table had been printing `startup x0.02 cpus` all session.
+
+Small links are also where bald's competitive margin is thinnest: the round
+126 standings put it 1.23x ahead of wild on musl, the narrowest of the six
+workloads. This round is worth more there than anything done to the large-link
+path.
+
 ## Update — 2026-07-26 (round 129): the archive walk, shortened instead of sped up
 
 Round 128 failed to make the serial archive-header loop cheaper. This round
