@@ -5,6 +5,82 @@ its production defaults (fork tricks included), best-of-N wall time, and
 every output binary is **executed and its exit code verified** — a fast but
 broken link fails the row.
 
+## How to measure this linker
+
+149 rounds of updates follow, newest first. This section is the distillation:
+what each instrument can and cannot see, and the traps that have actually
+produced wrong conclusions here. Every claim below cost at least one round.
+
+### The instruments, and their blind spots
+
+| instrument | sees | cannot see | when it is the judge |
+|---|---|---|---|
+| paired A/B, interleaved | end-to-end truth | anything under the noise floor (5-15% here) | changes worth more than the floor |
+| callgrind Ir | instructions removed, deterministically | cache misses, page faults, contention, wake-ups | pure instruction-count changes |
+| minor faults (in `--stats`) | when memory is first touched | instruction cost | anything changing allocation or fill |
+| cachegrind `--cache-sim=yes` | miss counts per function | contention between cores | locality questions |
+| phase timings (`--stats`) | which phase owns the work | anything below ~10% | locating work, never sizing it |
+
+**Read at least two.** Rounds 117, 118 and 122 each had two instruments agree
+and one dissent, and each time the dissenter was right about something the
+others structurally could not see:
+
+- r117: Ir said -1.74%, wall could not resolve it. Ir was right.
+- r118: Ir said -2.7%, wall said +4.8% slower. **Wall was right** — the memset
+  being removed was also pre-faulting pages, and Ir does not count faults.
+- r122: Ir said -3.2%, wall said ~1-3%. Both right; the phase attribution
+  offered alongside them was noise (r123).
+
+### Traps that produced wrong answers here
+
+1. **Benchmarking a link that fails.** A failed link is fast and its timings
+   look plausible. Slicing a prefix off the W1 corpus does not link (call
+   chain), and a whole refinement was built on those numbers (r132). *Execute
+   every output and check its exit code — including corpora invented
+   mid-investigation.* `mid9/mid61/mid201` exist so that gap is fillable
+   properly.
+2. **Benchmarking a stale binary.** A failed `cargo build` leaves the previous
+   binary in place. Two byte-identical binaries then measured 11% apart across
+   phases, complete with a plausible story (r123). *`cmp` the new binary
+   against the baseline before trusting a number.*
+3. **Overwriting the oracle.** `bench-setup.sh` used to regenerate the
+   byte-identity references on every run, so re-running it to add a workload
+   silently rebaselined them to the binary under test (r-tooling fix). They
+   are now write-once; `BALD_REFRESH_REFS=1` to rebaseline deliberately.
+4. **A timer inside the thing you are changing.** It cannot see what the
+   change did to everything else. Batching 1342 allocations made its own
+   region 45% faster and the phase containing it slower (r128).
+5. **Sub-phase timers on a two-arm join.** `gc_drain`'s cost is split
+   unpredictably with the prologue precompute, so its "duration" is not a
+   quantity (r135).
+6. **Tuning on a loaded box.** Rounds 130-132 fitted a constant on load
+   average 2.9-6.7; a quiet-box audit falsified two of its three data points
+   (r134). Check `uptime` before fitting anything.
+
+### Attribution recipes
+
+- Which function: `callgrind_annotate --auto=yes`.
+- Which *caller*, when the function is generic or inlined:
+  `--separate-callers=N`. When that bottoms out in rayon plumbing (the closure
+  is inlined and has no symbol), **parse the raw callgrind file for `fl=`** —
+  the source file of an inlined body is recorded even when the frame names are
+  not (r125). Going deeper on `--separate-callers` will not help.
+- Miss-heavy vs instruction-heavy: cachegrind, comparing a function's Ir share
+  against its DLmr share. `is_pinned` is 0.4% of instructions and 1.7% of
+  last-level read misses; `c_str_hash2` is 7.9% of instructions and ~0% of
+  misses. They need opposite treatments.
+
+### What is worth optimising here
+
+- **Serial blocks inside a parallel phase** — the best wins of this branch
+  (rounds 115, 116, 129) were all "this is serial and does not need to be".
+- **Work that is redundant** (r117, r122) or **contended** (r135).
+- Arm-balance reasoning applies **only to serial arms**. Two internally
+  parallel arms share one pool: moving work between them redistributes rather
+  than fills (r119).
+- Not: constants fitted to one workload (r120, r133), or micro-optimisations
+  whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
 ## Update — 2026-07-26 (round 136): final standings for this branch
 
 Current binary, all workloads, interleaved, n=15, every output executed
