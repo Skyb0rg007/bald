@@ -115,7 +115,7 @@ fn main() {
     const POOL_BEFORE_CHECK: usize = 48;
     let defer_pool = parsed.inputs.len() < POOL_BEFORE_CHECK;
     if !defer_pool {
-        pool::install(parsed.threads);
+        pool::install_sized(parsed.threads, input_bytes_estimate(&parsed));
     }
     match link(&parsed, defer_pool) {
         Ok(()) => {
@@ -156,6 +156,32 @@ fn report_mem(tag: &str) {
         };
         eprintln!("mem[{tag}]: arena={:.1}MB  {}  {}", arena as f64 / 1e6, get("RssAnon"), get("VmHWM"));
     }
+}
+
+/// Rough total size of the link's inputs, for sizing the worker pool, or
+/// `None` when there are too many to price without paying for the stats.
+///
+/// Only the direct paths are stat'd; a `-l` is charged a nominal 2 MB rather
+/// than resolved, because resolving it means the library-search probes that
+/// `expand_inputs` is about to do anyway. The estimate only has to answer
+/// "is this link small", and it errs upward, so a mis-priced `-l` gives the
+/// link MORE threads rather than fewer.
+fn input_bytes_estimate(args: &args::Args) -> Option<u64> {
+    const MAX_PRICED: usize = 24;
+    const LIB_NOMINAL: u64 = 2 << 20;
+    if args.inputs.len() > MAX_PRICED {
+        return None; // many inputs: not a small link, and not worth the stats
+    }
+    let mut total = 0u64;
+    for input in &args.inputs {
+        total += match &input.kind {
+            bald_args::InputKind::File(p) => {
+                std::fs::metadata(p).map(|m| m.len()).unwrap_or(LIB_NOMINAL)
+            }
+            bald_args::InputKind::Lib(_) => LIB_NOMINAL,
+        };
+    }
+    Some(total)
 }
 
 fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
@@ -227,7 +253,7 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
     // The fast path declined, so the link is real: the pool is worth its
     // cost from here on.
     if defer_pool {
-        pool::install(args.threads);
+        pool::install_sized(args.threads, input_bytes_estimate(args));
     }
 
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
