@@ -300,6 +300,17 @@ fn scan_file_aarch64(
             }
         }
     }
+    // Dedup within the file, keeping first occurrence. Every GOT reference
+    // to a symbol pushes a key, so a file that calls one import ten times
+    // offers ten identical keys; a debug Rust link hands 64,748 of them to
+    // `GotTable::add` for 12,766 distinct entries. That fold is serial, and
+    // this runs per file inside the parallel scan — the same work, moved off
+    // the critical path. First-occurrence order is preserved, so the global
+    // slot assignment is unchanged.
+    if keys.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        keys.retain(|k| seen.insert(*k));
+    }
     Ok((keys, itargets, imports, abs64))
 }
 
@@ -413,6 +424,17 @@ fn scan_file_riscv64(
                 ),
             }
         }
+    }
+    // Dedup within the file, keeping first occurrence. Every GOT reference
+    // to a symbol pushes a key, so a file that calls one import ten times
+    // offers ten identical keys; a debug Rust link hands 64,748 of them to
+    // `GotTable::add` for 12,766 distinct entries. That fold is serial, and
+    // this runs per file inside the parallel scan — the same work, moved off
+    // the critical path. First-occurrence order is preserved, so the global
+    // slot assignment is unchanged.
+    if keys.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        keys.retain(|k| seen.insert(*k));
     }
     Ok((keys, itargets, imports, abs64))
 }
@@ -1097,6 +1119,17 @@ pub fn scan_file(
                 ),
             }
         }
+    }
+    // Dedup within the file, keeping first occurrence. Every GOT reference
+    // to a symbol pushes a key, so a file that calls one import ten times
+    // offers ten identical keys; a debug Rust link hands 64,748 of them to
+    // `GotTable::add` for 12,766 distinct entries. That fold is serial, and
+    // this runs per file inside the parallel scan — the same work, moved off
+    // the critical path. First-occurrence order is preserved, so the global
+    // slot assignment is unchanged.
+    if keys.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        keys.retain(|k| seen.insert(*k));
     }
     Ok((keys, itargets, imports, abs64))
 }
