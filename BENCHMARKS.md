@@ -137,6 +137,77 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-27 (round 146): the load-latency profile names the access — it is the build-id
+
+`perf mem record` (ldlat=30, both PMUs — r145's trap avoided), 15 W6 links
+with the cache off. This is the instrument r142 said was missing: it records
+each slow load's *address*, its latency, and which level served it.
+
+### The shape of the stalls
+
+| where the slow load was served | share of latency | samples |
+|---|---:|---:|
+| **LFB/MAB hit** | **74.5%** | 4509 |
+| RAM hit | 11.3% | 358 |
+| L3 hit | 10.5% | 771 |
+| L2 hit | 1.6% | 418 |
+| L3 miss | 1.1% | 153 |
+
+Three quarters of the stall weight is loads hitting a line **already in
+flight** — a miss the prefetcher or an earlier demand had started but not
+finished. Only 12% reaches RAM at all.
+
+That closes the question r141 and r142 were circling. bald is not
+pointer-chasing; its lines are on the way. It is consuming them faster than
+they arrive. No prefetch hint helps a line that is already being fetched
+(which is exactly why r142's experiment did nothing), and no locality
+rearrangement helps either. The lever is **touch fewer bytes**.
+
+### The access
+
+| site | share of all stalled-load latency |
+|---|---:|
+| **`bald-output/src/lib.rs:1259` — `digest_mix1`** | **15.17%** |
+| `core/ptr/mod.rs:547` (copy, inlined in a rayon closure) | 9.26% |
+| `memmove-vec-unaligned-erms.S:660` | 4.81% |
+| `nul_len_avx2` (avx2.rs:2102) | 3.34% |
+| `bald-elf/src/lib.rs:558` — `Sym::sym_type` | 3.16% |
+| `bald-elf/src/lib.rs:585` — `Rela::sym` | 2.14% |
+
+The single largest stalled-load site in a bald link is **the build-id content
+hash**, which streams the whole ~48 MB output back through the cores to digest
+bytes the linker itself wrote moments earlier.
+
+### Sized
+
+`--build-id=none`, production mode, n=11:
+
+| | CPU | wall (min) | wall (med) |
+|---|---:|---:|---:|
+| W6 | **0.938x** | 1.023x | 0.993x |
+| W10 | **0.813x** | 0.929x | 0.794x |
+
+6-19% of the link's CPU. Wall moves less because the digest is already
+overlapped against the metadata tail (r137's `digest_pre`), so it is mostly
+*hidden* CPU — the same category as the warm-relink cache in r145, and equally
+invisible to a wall-clock A/B.
+
+### The direction, not yet taken
+
+Fuse the digest into the write pass. The bytes are in L1 at the moment they
+are copied into the output mapping; hashing them there costs no memory traffic
+at all, against a full 48 MB streaming re-read now. The chunk scheme already
+keys each partial by its absolute chunk index specifically so partials can be
+computed out of order, so the *value* can in principle be preserved — but only
+if each writer's byte range lands on the 8-byte word boundaries the lanes are
+defined over, which sections do not guarantee. That is a redesign of the
+digest's data flow, not a patch, and it must hold the build-id value
+bit-identical or deliberately rebaseline `refs/`.
+
+Worth it: it is the largest single named memory cost in the link, and unlike
+everything r137 listed, it is not inherent — the linker is re-reading its own
+output.
+
 ## Update — 2026-07-27 (round 145): opening up layout — a sampling trap, and the cache's hidden CPU
 
 Going after `layout`'s locality (r144's pick, 4.3 ms at x9.30) turned up an
