@@ -137,6 +137,121 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-27 (round 141): bald executes half the instructions and loses anyway — the gap is misses per instruction
+
+Every round from 115 to 140 optimised **instructions**, and the ledger closed
+on "the large-link gap is memory-bound, serial by definition, or needs a
+redesign" (r137). The first half of that is right and the conclusion drawn
+from it was too pessimistic. Nobody had measured wild's instruction count.
+
+### The measurement nobody had taken
+
+callgrind, full cold links, both linkers. wild forks, so its child must be
+counted too — a fixed `--callgrind-out-file` silently reports the parent's
+4.3M and looks like a 200x win. Use `%p` and read both summaries.
+
+| workload | bald Ir | wild Ir | bald/wild | wall |
+|---|---:|---:|---:|---|
+| W1 (2000 objects) | 37.5M | 374.5M | **0.10x** | bald 1.86x faster |
+| W5 (300 C++ -g) | 55.6M | 493.3M | **0.11x** | bald 1.62x faster |
+| W6 (mold self-link) | 466.7M | 1,417.5M | **0.33x** | bald 1.21x slower |
+| W10 (debug Rust) | 840.4M | 1,690.3M | **0.50x** | bald 1.26x slower |
+
+bald does a **tenth** of wild's instructions on W1 and wins by only 1.86x. It
+does half on W10 and *loses*. Instruction count stopped predicting wall time
+somewhere in this corpus, and every instrument the ledger trusts most (Ir,
+`--separate-callers`, the perf gate) is blind to whatever replaced it.
+
+### What replaced it
+
+Single-threaded, so no spin and no scheduling can be blamed — user CPU from
+cgroup accounting, instructions from callgrind:
+
+| | bald ns/instr | wild ns/instr | bald costs |
+|---|---:|---:|---|
+| W1 | 0.320 | 0.025 | **12.6x** |
+| W6 | 0.342 | 0.074 | **4.6x** |
+| W10 | 0.188 | 0.087 | **2.2x** |
+
+cachegrind on W6, both single-threaded, says why:
+
+| | bald | wild | ratio |
+|---|---:|---:|---:|
+| I refs | 510.1M | 988.2M | 0.52x |
+| D refs | 199.8M | 413.8M | 0.48x |
+| **LL misses** | **6.45M** | **5.26M** | **1.23x** |
+| LL misses / 1k instr | 12.6 | 5.3 | **2.4x** |
+
+Half the instructions, half the data references, **more cache misses**. bald's
+instruction stream is denser in cold memory than wild's by 2.4x. That is the
+whole large-link gap, and it is why parallelism helps bald less: memory stalls
+do not scale with cores.
+
+It also explains the shape of the corpus. bald wins whenever the working set
+fits (W1's inputs are 3.1 MB, W5's 13.3 MB) and loses once it does not (W6
+113 MB, W10 259 MB). The turn is not input *count*, it is input *bytes*.
+
+### Where the misses are
+
+W6, single-threaded, LL read misses attributed by source file (parse `fl=`
+from the raw cachegrind file — rayon inlining defeats `cg_annotate`, r125):
+
+| file | DLmr | Ir | over-represented |
+|---|---:|---:|---:|
+| `bald-elf/src/lib.rs` | 15.0% | 1.8% | **8.3x** |
+| `core_arch/.../avx2.rs` | 10.9% | 0.8% | **13.6x** |
+| `bald-output/src/lib.rs` | 21.3% | 6.1% | 3.5x |
+| `bald-input/src/lib.rs` | 18.2% | 18.7% | 1.0x (mmap first touch — inherent) |
+| `memmove-vec-unaligned-erms.S` | 10.3% | 2.4% | the copy itself |
+
+The first two are **26% of all last-level read misses for 2.6% of the
+instructions**. That is not a redesign candidate; it is a locality bug with a
+known address.
+
+### What this changes
+
+The headroom is larger than the standings suggest, not smaller. bald already
+does a third of wild's work on W6; at wild's cost per instruction it would
+finish that link in roughly a third of wild's time. Nothing in r137's list
+(hash table redesign, relocation dispatch, extraction order) addresses misses
+per instruction, and the perf gate cannot see the axis that now matters —
+a change that trades instructions for locality reads as a **regression**
+there.
+
+### Also settled: the worker count, and a trap avoided
+
+`pool::threads()` computes physical cores as `logical / siblings(cpu0)`. On a
+hybrid CPU that is wrong: this i9-14900K has 8 SMT P-cores and 16 non-SMT
+E-cores, so 32/2 = **16 workers on a 24-physical-core box**. A wall-clock
+sweep duly showed 24 workers winning the large links by 5-9%.
+
+It is not a win. Repeating the sweep with an identical-arm noise control
+(`default` and `16 thr` are the same configuration) put the box's floor at
+3-7%, as large as the effect. cgroup CPU accounting settled it:
+
+| | CPU at 16 | CPU at 24 | wall |
+|---|---:|---:|---|
+| W6 | 388.3 ms | 481.0 ms (+24%) | 43.8 -> 38.7 |
+| W8 | 417.4 ms | 517.4 ms (+24%) | 41.7 -> 43.0 |
+| W10 | 372.9 ms | 472.0 ms (+27%) | 43.9 -> 44.5 |
+
+The extra eight workers burn a quarter more CPU and buy nothing — the spin tax
+this module was written to avoid. 16 stays. The miscount is real and worth
+fixing when it can be measured on a quiet box; on this evidence it changes
+nothing.
+
+### Tooling
+
+- `scripts/bench-cpu.py`: total CPU per link via cgroup accounting.
+  `/usr/bin/time` cannot do this — all three linkers fork their teardown, and
+  getrusage only counts waited-for children, so wild measures 0.00s for a
+  25 ms link. Reports the user/system split; sys is 27-44% for every linker
+  here and no instruction count sees it.
+- `scripts/bench-threads.py`: worker-count sweep under bench-stand.py's
+  protocol. Always include a duplicate arm as a noise control.
+- W10 restored and made regenerable (see `bench-setup.sh`); it is now a
+  response file driven by `bench-stand.py`, not a bash replay.
+
 ## Update — 2026-07-26 (round 140): the 1% list, actually tested
 
 Round 137-139 dismissed several small candidates by argument rather than
