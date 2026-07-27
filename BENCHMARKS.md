@@ -137,6 +137,90 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-27 (round 143): the PMU arrives — bald burns fewer cycles than wild and still loses
+
+Hardware counters now work on this box (`scripts/bench-perf.py`; see its
+docstring for the `CAP_PERFMON` setup and the two traps — the fork, and the
+hybrid PMU split). Rounds 141 and 142 were both arguing about a mechanism
+neither instrument could see. It can be seen now.
+
+### W6 and W10, cgroup-scoped, n=7
+
+| | bald | wild | mold |
+|---|---:|---:|---:|
+| **W6** cycles | **1,123M** | 1,658M | 2,716M |
+| instructions | **885M** | 1,799M | 1,725M |
+| IPC | 0.79 | **1.09** | 0.64 |
+| LLC-load-misses | **251k** | 456k | 923k |
+| page faults | 34.7k | **26.9k** | 35.5k |
+| **W10** cycles | **1,234M** | 1,640M | 2,868M |
+| instructions | **1,106M** | 1,777M | 1,752M |
+| IPC | 0.90 | **1.08** | 0.61 |
+| LLC-load-misses | **441k** | 611k | 1,063k |
+
+**bald burns 25-32% fewer cycles than wild and still loses the wall clock.**
+Not fewer instructions at more cycles each — fewer of *both*. Whatever the gap
+is, it is not the amount of work, and it is not DRAM traffic either: bald takes
+*fewer* last-level misses than wild in absolute terms.
+
+### Where the slots go (topdown)
+
+| W6, P-core issue slots | bald | wild |
+|---|---:|---:|
+| retiring | 20.5% | **34.1%** |
+| backend-bound | **60.9%** | 42.3% |
+| — of that, memory-bound | **68.9%** | 48.2% |
+| frontend-bound | 11.9% | 16.5% |
+| bad speculation | 6.7% | 7.1% |
+
+Composing the two backend rows: **42% of bald's issue slots are stalled on
+memory against wild's 20%.** On W10 it is 39% against 27%, and bald's bad
+speculation is also up (12.7% vs 8.5%) — mispredicts worth their own look.
+
+So round 141's instinct was right and its evidence was not. bald is memory
+bound, by a factor of two, and it is **L1/L2 latency, not DRAM** — the LLC
+miss counts say the data is arriving from mid-level cache, not memory. That is
+a different fix from anything r137 proposed.
+
+### The other half: occupancy
+
+Same runs, cycles divided by wall (harness overhead dilutes the absolute
+number; the ratio is the signal):
+
+| | bald | wild |
+|---|---:|---:|
+| W6 avg cores turning | 4.0 | **5.9** |
+| W10 | 4.4 | **6.1** |
+
+wild keeps ~1.4x as many cores busy. Combined with the cycle counts this is
+the whole standing: bald needs less machine and gets less of it. **At wild's
+occupancy and its own cycle count, bald would finish W6 in about 0.68x wild's
+time** — a 1.5x win rather than a 1.21x loss. That is the headroom claim r141
+made on bad evidence, restated on good evidence, and it now points at
+`BALD_STATS`' per-phase `cpus` column (x0.02 startup, x6.9 extract, x8.7
+expand) rather than at a locality hunt.
+
+### cachegrind, scored against the machine
+
+| W6, bald | cachegrind | hardware |
+|---|---:|---:|
+| last-level read misses | 4,520,911 | **251k-399k** |
+
+**Cachegrind overstates real misses by 12-18x here**, because it models no
+prefetcher and no L2. Round 142 argued this from one failed experiment; this
+is the number. Its miss profile should be read as a map of memory *traffic*
+and never as a map of stalls.
+
+### Standing instruction
+
+Three instruments, three jobs, and none substitutes for another:
+
+- **callgrind Ir** — did a change remove work? Exact, deterministic, and now
+  known to be insufficient on its own (r141).
+- **cachegrind** — where does the traffic go? Not where the time goes.
+- **perf topdown** — where do the cycles go? The only one that sees the
+  machine. Use it before proposing a memory fix, not after.
+
 ## Update — 2026-07-27 (round 142): cachegrind cannot see a prefetcher, and the miss ranking it produces is not a to-do list
 
 Round 141 ranked source files by last-level read misses, found
