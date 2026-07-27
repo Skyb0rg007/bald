@@ -36,6 +36,11 @@ WORKLOADS = {
     "w5":   (f"{BENCH}/cpp-dbg", W5, True, ("exit", 26)),
     "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], False, ("version",)),
     "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], False, ("version",)),
+    # W10: ripgrep's DEBUG link — the workload bald stands worst on. Captured
+    # as a self-contained response file (all inputs copied under rgd/, because
+    # rustc deletes the per-CGU objects the moment the link returns), so it
+    # survives a cargo clean and needs no bash replay harness (round 114).
+    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False, ("version",)),
 }
 
 LINKERS = {"bald": [BALD], "wild": [WILD], "mold": [MOLD]}

@@ -7,7 +7,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_rwargs as rwargs
 RW = sys.argv[1]; N = int(sys.argv[2]) if len(sys.argv) > 2 else 15
 OUTD = "/dev/shm/rwd"; os.makedirs(OUTD, exist_ok=True)
-L = {"bald": ["/home/user/bald-bigbox/target/release/bald"],
+BALD = os.environ.get("BALD", os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target/release/bald"))
+L = {"bald": [BALD],
      "wild": ["/home/user/reference/wild/target/release/wild"],
      "mold": ["/home/user/reference/mold/build/mold"]}
 names = list(L)

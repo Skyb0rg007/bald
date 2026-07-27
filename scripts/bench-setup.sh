@@ -172,6 +172,71 @@ if [ ! -f "$BENCH/fs/tu299.cpp.o" ]; then
     ( cd "$BENCH/fs" && ls *.cpp | xargs -P "$(nproc)" -I{} g++ -c -O2 -g -fno-exceptions -fno-stack-protector -ffunction-sections -fdata-sections -o {}.o {} )
 fi
 
+# --- W10: ripgrep DEBUG link ----------------------------------------------
+# The workload bald stands worst on (round 140: 1.26-1.33x behind wild).
+#
+# It used to be replayed from a wild `WILD_SAVE_BASE` capture living outside
+# this script, and it did not survive the container — exactly the failure this
+# script exists to prevent. It is now captured here, as a response file with
+# every input copied under $BENCH/rgd, for two reasons:
+#
+#   1. rustc deletes the per-CGU `*.rcgu.o` objects and its `symbols.o` /
+#      `raw-dylibs/` temp dir the instant the link returns, so a response file
+#      pointing at the paths rustc used is dead on arrival. They are copied
+#      out by a `cc` shim while the link is still running.
+#   2. a response file execs the linker directly. A `run-with` capture is a
+#      bash script whose own overhead (4.53 ms) is a fixed additive term on
+#      every sample, which pulls every ratio toward 1 (round 114).
+if [ -d "$REF/ripgrep" ] && [ ! -f "$BENCH/rgd/link.rsp" ]; then
+    log "W10: capturing the ripgrep debug link"
+    mkdir -p "$BENCH/rgd/obj"
+    CCLOG="$BENCH/rgd/cc-argv.log"; : > "$CCLOG"
+    cat > "$BENCH/rgd/cc-shim" <<SHIMEOF
+#!/usr/bin/env bash
+# Log rustc's cc argv and rescue the temp inputs before rustc unlinks them.
+{ printf '=== LINK\n'; for a in "\$@"; do printf '%s\n' "\$a"; done; } >> "$CCLOG"
+for a in "\$@"; do
+  case "\$a" in
+    /tmp/rustc*/symbols.o) cp -f "\$a" "$BENCH/rgd/symbols.o" ;;
+    /tmp/rustc*/raw-dylibs) rm -rf "$BENCH/rgd/raw-dylibs"; cp -a "\$a" "$BENCH/rgd/raw-dylibs" ;;
+    *.rcgu.o) cp -f "\$a" "$BENCH/rgd/obj/" ;;
+  esac
+done
+exec cc "\$@"
+SHIMEOF
+    chmod +x "$BENCH/rgd/cc-shim"
+    # Touching main forces a relink without recompiling the dependency graph.
+    ( cd "$REF/ripgrep" && touch crates/core/main.rs &&
+      RUSTFLAGS="-Clinker=$BENCH/rgd/cc-shim" cargo build >/dev/null 2>&1 )
+    RGD="$BENCH/rgd" python3 - <<'PYEOF'
+import os, re, shlex, subprocess, sys
+rgd = os.environ["RGD"]
+blocks = open(f"{rgd}/cc-argv.log").read().split("=== LINK\n")[1:]
+# The final binary's link is the one with the most inputs (build scripts link
+# a handful of objects; rg links 257 CGUs plus 51 rlibs).
+args = max((b.splitlines() for b in blocks), key=len)
+p = subprocess.run(["cc"] + args + ["-###"], capture_output=True, text=True)
+lines = [l for l in p.stderr.splitlines() if "collect2" in l or "/ld " in l]
+if not lines:
+    sys.exit("W10: could not recover the ld argv from cc -###")
+out, skip = [], False
+for a in shlex.split(lines[-1])[1:]:          # [1:] drops collect2 itself
+    if skip: skip = False; continue
+    if a in ("-plugin", "-o"): skip = True; continue
+    if a.startswith("-plugin-opt") or a.startswith("-fuse-ld="): continue
+    a = re.sub(r"/tmp/rustc[A-Za-z0-9]+", rgd, a)   # symbols.o, raw-dylibs
+    if a.endswith(".rcgu.o"):
+        a = os.path.join(rgd, "obj", os.path.basename(a))
+    out.append(a)
+missing = [a for a in out if a.startswith("/") and "." in os.path.basename(a)
+           and not os.path.exists(a)]
+if missing:
+    sys.exit(f"W10: {len(missing)} inputs not rescued, first: {missing[0]}")
+open(f"{rgd}/link.rsp", "w").write("\n".join(out) + "\n")
+print(f"==> W10: {len(out)} args, {len(os.listdir(rgd + '/obj'))} objects under {rgd}")
+PYEOF
+fi
+
 # --- W6 / W8: mold self-link response files -------------------------------
 # Capture the linker-level argv the compile driver would pass for mold's own
 # link, and store it as a response file usable from the mold build dir.
