@@ -137,7 +137,90 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
-## Update — 2026-07-27 (round 141): bald executes half the instructions and loses anyway — the gap is misses per instruction
+## Update — 2026-07-27 (round 142): cachegrind cannot see a prefetcher, and the miss ranking it produces is not a to-do list
+
+Round 141 ranked source files by last-level read misses, found
+`bald-elf/src/lib.rs` at 8.3x its instruction share and the AVX2 NUL scan at
+13.6x, and called them "a locality bug with a known address". Tested: no.
+
+### The experiment
+
+The strongest specific hypothesis the ranking supports: `c_str_hash2` reads
+each global's name at `strtab + st_name`, a **data-dependent** address the
+hardware prefetcher cannot compute until `st_name` itself lands. The symbol
+array streams, so a later symbol's `st_name` is free to read — prefetch the
+name it points at, `NAME_PREFETCH` symbols ahead, and the dependent stall
+becomes overlap. Two lines at `_MM_HINT_T0`, ~100-byte names, distance 8.
+
+Output stayed byte-identical on w5/w6/w8. Result, paired and interleaved:
+
+| | wall min | wall med | user CPU |
+|---|---:|---:|---:|
+| W6 | 1.082x | 1.003x | **1.024x** |
+| W10 | 1.019x | 1.023x | **1.000x** |
+| W5 | 0.938x | 0.948x | **1.028x** |
+
+Nothing, and user CPU (the stable number) drifts the wrong way by the cost of
+the prefetch instructions. Reverted.
+
+### Why: the access was never dependent
+
+Walking one of mold's larger objects: **99.7% of global symbols have a
+non-decreasing `st_name`, median forward delta 74 bytes.** String tables are
+built in symbol order, so iterating symbols walks the strtab front to back.
+It is a textbook sequential stream and the hardware streamer already had it.
+There was no stall to remove.
+
+### What that means for the instrument
+
+**cachegrind models no hardware prefetcher.** Every miss it reports is a miss
+against an idealised cache with no speculation, so a perfectly-streamed first
+touch and a random dependent chase are indistinguishable in its output — and
+they differ by roughly the whole memory latency in reality.
+
+Re-reading round 141's table with that in mind, *every* entry near the top is
+a sequential stream: the AVX2 scan walks strtab in order, `Rela::sym`/`rtype`
+stream the relocation array, `bald-input` is mmap first-touch in file order,
+and `memmove` is the copy itself. The ranking was measuring **traffic**, not
+stalls. It is a fine map of where the bytes go and a bad map of where the time
+goes.
+
+This is the same shape as r118 (Ir said -2.7%, wall said +4.8%, and the memset
+being removed was pre-faulting pages) and r135's frontier sort: an instrument
+that cannot see the machine's speculation will keep proposing work for it.
+
+### And the cost-per-instruction table is withdrawn
+
+Round 141 divided cgroup user CPU by callgrind Ir and reported bald's
+instructions costing 2.2-12.6x wild's. Two faults:
+
+1. **`--threads=1` does not make bald single-threaded.** `bald-output` runs a
+   dedicated `MADV_POPULATE_WRITE` helper (deliberately — see its comment:
+   populating on the rayon pool measured 16-40 ms *slower*). bald@1 measures
+   x1.4-x1.8 cores. That thread burns CPU faulting pages while executing
+   almost no instructions, which is exactly the shape of "expensive
+   instructions" — and it is the design working.
+2. **Instruction counts are not comparable across linkers.** bald's are
+   deliberately wider: AVX2 name scanning, PGO, packed tables sized so
+   misaligned copies never happen. One instruction doing 32 bytes of work
+   *should* cost more than one doing 8.
+
+Cross-linker Ir remains a real and striking fact — bald does a tenth of wild's
+instructions on W1 — but it prices neither work nor time, and nothing should
+be built on the ratio without an instrument that can see stalls. On this box
+that means perf counters, which need `perf_event_paranoid` below 4 and a
+`linux-tools` build matching the kernel; neither is present.
+
+### Ledger
+
+Fifth harness trap of this branch, and the first where the *instrument's model
+of the machine* was the fault rather than the harness around it. The rule to
+carry: **a miss count from a simulator with no prefetcher ranks traffic, and
+traffic is only a stall when the address is unpredictable.** Check whether the
+access is sequential before proposing to prefetch it — one walk of the offsets
+would have killed this idea before the build.
+
+## Update — 2026-07-27 (round 141): bald executes half the instructions and loses anyway
 
 Every round from 115 to 140 optimised **instructions**, and the ledger closed
 on "the large-link gap is memory-bound, serial by definition, or needs a
@@ -164,16 +247,15 @@ somewhere in this corpus, and every instrument the ledger trusts most (Ir,
 
 ### What replaced it
 
-Single-threaded, so no spin and no scheduling can be blamed — user CPU from
-cgroup accounting, instructions from callgrind:
+> **Corrected by round 142.** The per-instruction cost table that stood here
+> (bald "2.2-12.6x more expensive per instruction") was confounded twice over
+> and is withdrawn: `--threads=1` does not make bald single-threaded — the
+> `MADV_POPULATE_WRITE` helper in `bald-output` still runs, at x1.4-x1.8 cores
+> — and bald's instructions are deliberately wider (AVX2, PGO, packed
+> tables), so fewer-and-costlier is the design working, not a pathology. The
+> Ir table above and the cachegrind counts below are unaffected.
 
-| | bald ns/instr | wild ns/instr | bald costs |
-|---|---:|---:|---|
-| W1 | 0.320 | 0.025 | **12.6x** |
-| W6 | 0.342 | 0.074 | **4.6x** |
-| W10 | 0.188 | 0.087 | **2.2x** |
-
-cachegrind on W6, both single-threaded, says why:
+cachegrind on W6, both single-threaded:
 
 | | bald | wild | ratio |
 |---|---:|---:|---:|
@@ -182,14 +264,17 @@ cachegrind on W6, both single-threaded, says why:
 | **LL misses** | **6.45M** | **5.26M** | **1.23x** |
 | LL misses / 1k instr | 12.6 | 5.3 | **2.4x** |
 
-Half the instructions, half the data references, **more cache misses**. bald's
-instruction stream is denser in cold memory than wild's by 2.4x. That is the
-whole large-link gap, and it is why parallelism helps bald less: memory stalls
-do not scale with cores.
+Half the instructions, half the data references, **more cache misses in
+absolute terms**. That much is deterministic and survives round 142.
 
-It also explains the shape of the corpus. bald wins whenever the working set
-fits (W1's inputs are 3.1 MB, W5's 13.3 MB) and loses once it does not (W6
-113 MB, W10 259 MB). The turn is not input *count*, it is input *bytes*.
+What does not follow from it is "2.4x the misses per instruction, therefore
+stalls are the gap" — cachegrind models no hardware prefetcher, so a
+perfectly streamed miss and a dependent pointer chase count the same. See
+round 142.
+
+The corpus shape is still suggestive: bald wins whenever the input set is
+small (W1 3.1 MB, W5 13.3 MB) and loses once it is large (W6 113 MB, W10
+259 MB). The turn is input *bytes*, not input *count*.
 
 ### Where the misses are
 
@@ -204,19 +289,20 @@ from the raw cachegrind file — rayon inlining defeats `cg_annotate`, r125):
 | `bald-input/src/lib.rs` | 18.2% | 18.7% | 1.0x (mmap first touch — inherent) |
 | `memmove-vec-unaligned-erms.S` | 10.3% | 2.4% | the copy itself |
 
-The first two are **26% of all last-level read misses for 2.6% of the
-instructions**. That is not a redesign candidate; it is a locality bug with a
-known address.
+The first two are 26% of all last-level read misses for 2.6% of the
+instructions. That reads like a locality bug with a known address. **Round 142
+tested it and it is not one** — both are sequential streams the hardware
+prefetcher already covers, and this ranking cannot tell that kind of miss from
+a stalling one.
 
 ### What this changes
 
-The headroom is larger than the standings suggest, not smaller. bald already
-does a third of wild's work on W6; at wild's cost per instruction it would
-finish that link in roughly a third of wild's time. Nothing in r137's list
-(hash table redesign, relocation dispatch, extraction order) addresses misses
-per instruction, and the perf gate cannot see the axis that now matters —
-a change that trades instructions for locality reads as a **regression**
-there.
+Instruction count has stopped being a sufficient instrument, and the perf gate
+is built entirely on it. A change that trades instructions for locality reads
+as a **regression** there. That much stands regardless of round 142.
+
+The claim that went too far — "the headroom is a third of wild's time, go take
+it" — assumed the cost-per-instruction table, and goes with it.
 
 ### Also settled: the worker count, and a trap avoided
 
