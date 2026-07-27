@@ -137,6 +137,66 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-27 (round 147): the digest fusion, priced before it was built — and not built
+
+Round 146 named the build-id digest as the largest stalled-load site (15.17%
+of all load-latency weight) and proposed fusing it into the write pass.
+Pricing it first, with `BALD_WRITE_STATS` on W6:
+
+| mark | ms |
+|---|---:|
+| `write.content.copy` | 4.30-4.36 |
+| `write.content.got+merge+iplt` | 4.56-4.76 |
+| `write.tail_side` | 4.15-4.36 |
+| **`write.digest_pre`** | **0.51-0.59** |
+| **`write.digest`** | **0.50-0.60** |
+| whole `write` phase | 9.0-9.5 |
+| whole link | 26.0-27.7 |
+
+**The entire digest is ~1.1 ms of a 26 ms link.** Fusion targets `digest_pre`
+alone — 0.55 ms, or **2%** — and only if the fused version were free.
+
+Not built. 2% is inside this box's noise floor, and the change is not small:
+the content region has three writer populations (the ascending disjoint
+`jobs`, the merge outputs, and `dyn_eh_side`), so hashing a chunk at
+last-writer completion needs per-chunk counters covering all three. Miss one
+and the result is either a wrong build-id (the refs catch it) or a race (they
+do not). That is the wrong trade for 2%.
+
+### Why 15% of the stall weight is worth 2% of the wall
+
+`digest_pre` is `par_chunks` across the whole pool. It generates an enormous
+share of the link's stalled loads — it streams 35+ MB — and costs almost
+nothing, because those stalls are spread over twelve workers running
+concurrently with the other arm of a join.
+
+**Load-latency weight ranks where stalls happen, not what they cost.** A
+serial stall and a twelve-way-parallel stall of the same total weight differ
+by 12x in wall time, and `perf mem` cannot tell them apart.
+
+That is the third instrument on this branch to produce a ranking that is not a
+cost list, in three different ways:
+
+| instrument | ranks | blind to |
+|---|---|---|
+| cachegrind misses (r142) | memory **traffic** | the prefetcher; streamed vs chased |
+| single-PMU profile (r145) | cycles **on that PMU** | where the work actually ran |
+| `perf mem` weight (r146) | **stall latency** | whether the stall is on the critical path |
+
+The rule they all point at: **a profile ranks sites; only a timer or an A/B
+prices them.** Every one of these three cost a build or a round to learn, and
+each time the ranking looked authoritative because the numbers were real. They
+were real. They were also not wall time.
+
+### What the digest measurement does leave
+
+The `--build-id=none` figures in r146 stand — 6-19% of the link's CPU — and
+that is genuine, just nearly all *hidden* CPU rather than wall. Together with
+r145's warm-relink cache (8-10%), bald spends roughly a fifth of its CPU on
+work that no wall-clock benchmark on an idle box can see. That is free on this
+machine and is not free during a parallel build, which is where a linker
+actually runs.
+
 ## Update — 2026-07-27 (round 146): the load-latency profile names the access — it is the build-id
 
 `perf mem record` (ldlat=30, both PMUs — r145's trap avoided), 15 W6 links
