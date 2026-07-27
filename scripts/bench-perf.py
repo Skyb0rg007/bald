@@ -104,8 +104,11 @@ def run_one(cg, cgrel, linker, wl, tag, events):
             os.unlink(f)
         except FileNotFoundError:
             pass
-    cmd = list(LINKERS[linker])
-    if needs_entry and linker != "bald":
+    base, _, threads = linker.partition("@")
+    cmd = list(LINKERS[base])
+    if threads:
+        cmd.append(f"--thread-count={threads}" if base == "wild" else f"--threads={threads}")
+    if needs_entry and base != "bald":
         cmd += ["-e", "_start"]
     cmd += args + ["-o", out]
 

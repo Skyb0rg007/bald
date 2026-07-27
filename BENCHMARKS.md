@@ -137,6 +137,95 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-27 (round 144): occupancy and stalls are the same problem, and the phase map says so
+
+Round 143 read the standing as two mechanisms — bald stalls twice as much
+*and* keeps fewer cores busy — and pointed at the per-phase `cpus` column.
+Chasing that: they are one mechanism, and the phase map is not where the fix
+is.
+
+### The phase map, W6, pool = 16
+
+| phase | ms | cpus | idle core-ms | wall if it hit x16 |
+|---|---:|---:|---:|---:|
+| startup | 1.02 | **0.02** | 16.3 | -1.02 |
+| expand | 5.14 | 11.7 | 22.1 | -1.38 |
+| extract | 1.43 | **4.95** | 15.8 | -0.99 |
+| resolve | 8.00 | 11.25 | 38.0 | -2.37 |
+| layout | 4.30 | 9.30 | 28.8 | -1.80 |
+| write | 10.06 | **13.41** | 26.0 | -1.63 |
+| **total** | **30.1** | | **~150 of 482** | **-9.2** |
+
+69% occupancy. The idle is spread across every phase, not pooled in one
+fixable block — and the right-hand column is an upper bound nobody reaches.
+
+### `startup`: decomposed, and declined
+
+The one phase that is *entirely* serial, with all 16 cores idle. Splitting it
+by pool width isolates the cost:
+
+| workers | startup |
+|---|---:|
+| 1 | 0.356 ms |
+| 16 | 0.93 ms |
+| 32 | 1.30 ms |
+
+**~36 us per worker `clone()`, serial, and `build_global` then blocks until
+the last one is primed** (rayon's own doc says priming exists "for
+benchmarking purposes"). So 0.55 ms of a 30 ms link is spawning threads, and
+the remaining ~0.35 ms is process warm-up, not the fast-relink probe —
+`BALD_CACHE=0` does not move it.
+
+Not shipped. The fix is a `spawn_handler` fleet so the `clone()`s overlap,
+which bottoms out near sqrt(n) spawners: ~288 us against ~540 us, so ~250 us,
+or 0.8% of W6. And it buys that with a **hang**: if an inner spawn fails
+(EAGAIN), that worker never runs and `wait_until_primed` waits forever. Going
+through a non-global pool avoids the prime-wait and would capture the whole
+0.55 ms, but that means wrapping the link in `pool.install` and depending on
+rayon tolerating a worker that never arrives. A linker must not hang; 0.8% is
+not the price at which to find out.
+
+### Why the phase map is the wrong target anyway
+
+Raising the pool to 24 workers, with the PMU watching (round 143's harness):
+
+| W6 | 16 workers | 24 workers | wild |
+|---|---:|---:|---:|
+| cycles | 1,135M | **1,626M** (+43%) | 1,656M |
+| instructions | 937M | **1,279M** (+37%) | 1,798M |
+| P-core retiring | 20.1% | 26.5% | **36.0%** |
+| **E-core retiring** | 17.0% | **15.0%** | **24.4%** |
+| P-core backend, memory | 65.2% | 65.2% | 48.1% |
+
+The extra eight workers execute **342M more instructions** on an identical
+link. That is steal-loop overhead, not work. And E-core retiring goes *down*:
+the new workers stall exactly like the old ones. Occupancy was bought, and
+throughput per core was sold to buy it.
+
+Note the memory-bound fraction: **65.2% at both widths.** It does not move
+with contention, because it is not caused by contention.
+
+So the two mechanisms of r143 are one. bald's workers idle *because* they
+stall — each drains its queue slowly, so the pool runs dry and the phase
+`cpus` reads low. Adding workers adds stalling workers. **Occupancy is a
+symptom; the memory stalls are the disease**, and no scheduling change treats
+it.
+
+### Where that leaves the thread count
+
+Two clean wall sweeps put 24 workers at roughly 2-4% ahead on the large links,
+against an identical-arm noise floor of up to 3.4% — so a small real win, now
+priced: it costs 43% more cycles to get it. Declined again, on better grounds
+than r141's. 16 stays.
+
+### What is actually next
+
+Not the phase map. bald retires 17-20% of its issue slots where wild retires
+24-36%, and ~65% of its backend stalls are memory at every pool width. The
+target is the per-worker working set in `resolve`, `layout` and `write` —
+which is a data-structure question, and the first one this branch has faced
+that the PMU can score and the perf gate cannot.
+
 ## Update — 2026-07-27 (round 143): the PMU arrives — bald burns fewer cycles than wild and still loses
 
 Hardware counters now work on this box (`scripts/bench-perf.py`; see its
