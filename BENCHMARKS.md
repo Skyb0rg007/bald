@@ -137,6 +137,76 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-27 (round 145): opening up layout — a sampling trap, and the cache's hidden CPU
+
+Going after `layout`'s locality (r144's pick, 4.3 ms at x9.30) turned up an
+instrument trap first and a cost nobody had priced second.
+
+### The trap: sampling one PMU on a hybrid CPU
+
+`perf record -e cpu_core/cycles/` over 30 W6 links put
+`bald_input::cache::fingerprint` at **41.2%** and `cache::probe_hash` at 7.4%.
+Read as "half the link is the warm-relink cache" — which is wrong.
+
+`cpu_core` is the P-cores only, and on W6 they carry ~16% of bald's cycles
+(186M of 1,123M); the pool spends most of its life on the sixteen E-cores. So
+41% of a sixth is ~7%, not 41%. **On a hybrid part, a single-PMU profile is
+weighted by whichever cores that work happened to land on.** Record both, or
+read every percentage as "of this PMU".
+
+Corrected against the wall clock and cgroup CPU, production mode, n=11:
+
+| | W6 | W10 |
+|---|---:|---:|
+| CPU, cache off vs on | **0.894x** | **0.919x** |
+| wall, median | 1.009x | 0.924x |
+
+### The cost: ~8-10% of total CPU, invisible to every wall instrument
+
+The warm-relink cache is written by the forked teardown child *after the
+parent is released*, so it costs the wall clock nothing and no wall-clock A/B
+can see it. It is still 8-10% of the CPU every cold link burns — and on the
+benchmark corpus it is 100% waste, because the harness deletes the cache
+before every run, so each link fingerprints inputs for a relink that never
+happens.
+
+That is a deliberate trade and a good one (`w6null` relinks in 1.7M
+instructions), not a defect. But it has to be booked:
+
+- It is **in every cross-linker cycle and instruction count on this branch**,
+  including r143's. bald's 1,123M cycles against wild's 1,658M are ~1,030M
+  against 1,658M once the cache is out — bald does closer to *three fifths* of
+  wild's cycles on the link proper, not two thirds.
+- On a machine where a build already saturates the cores, hidden CPU is not
+  free; it is only free on an idle box. `bench-cpu.py` is the instrument that
+  sees it and wall clock never will.
+
+### Layout, opened up (W6)
+
+| block | ms |
+|---|---:|
+| `layout.bin` | 2.17-2.34 |
+| — `bin_finish` \|\| `scan_pre` | 1.76-1.98 \|\| 2.04-2.28 |
+| `layout.shape` | 1.96-2.37 |
+| — `merge+classify` | 0.71-1.48 |
+| — `eh_collect` | 0.67-0.82 |
+| — `relcount` | 0.19-0.40 |
+| `layout.assign` | 0.69-0.81 |
+
+`bucket_by_shard` (the per-section counting sort into shard order) is the top
+layout symbol at 2.3% of P-core cycles with the cache disabled — and note the
+r135 caveat applies to the table above: `bin_finish` and `scan_pre` are the
+two arms of one join, so neither number is a quantity on its own.
+
+**No locality fix shipped.** Nothing in `bucket_by_shard` is obviously wrong:
+its scatter is 16 write streams, which L1 and the TLB both hold comfortably,
+and the destination is already pre-filled precisely so its first touches fault
+in sequentially (the comment records 4.8% for that). Rounds 141 and 142 were
+both cases of proposing a memory fix from a ranking rather than from a
+mechanism; the next step here is a load-latency profile
+(`mem_load_retired.l2_miss` and friends) that names the *access*, not the
+function.
+
 ## Update — 2026-07-27 (round 144): occupancy and stalls are the same problem, and the phase map says so
 
 Round 143 read the standing as two mechanisms — bald stalls twice as much
