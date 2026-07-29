@@ -125,7 +125,6 @@ pub fn link(
         }
         placements.push(pls);
     }
-
     phase("macho-merge");
     // --- Resolve symbols. ---------------------------------------------------
     // Global defined symbols (N_SECT | N_EXT) keyed by name; commons collected
@@ -473,14 +472,39 @@ pub fn link(
     });
 
     // Order output sections: by segment, then code/data/zerofill within.
+    //
+    // The thread-local DATA sections are kept adjacent, initialised part
+    // first. dyld does not build a thread's TLS block by concatenating those
+    // sections — it takes the single span from the first to the last of them
+    // and copies that, so anything laid out in between becomes part of the
+    // block and every variable after the gap sits at the wrong offset. Here
+    // __thread_ptrs and __thread_vars are ordinary data and would otherwise
+    // sort in between (they are neighbours by name), which put 0xe0 of
+    // padding plus two unrelated sections inside the region. ld64 emits
+    // __thread_vars, then __thread_data, then __thread_bss for this reason.
+    //
+    // Grouping keeps the invariant the file-size computation relies on: every
+    // zerofill section still follows every non-zerofill one, because the only
+    // zerofill section in the thread-local group is its last member.
     let mut order: Vec<usize> = (0..out_secs.len()).collect();
     order.sort_by_key(|&i| {
         let s = &out_secs[i];
         let is_code = s.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
+        let ty = s.flags & SECTION_TYPE;
+        let tls_data = matches!(ty, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL);
+        let group = if is_code {
+            0u32 // code first within __TEXT
+        } else if tls_data {
+            2 // the thread-local region, kept whole
+        } else if s.zerofill {
+            3 // zerofill last within a segment
+        } else {
+            1
+        };
         (
             seg_rank(&s.segname),
-            if is_code { 0u32 } else { 1 }, // code before const within __TEXT
-            if s.zerofill { 1u32 } else { 0 }, // zerofill last within a segment
+            group,
+            u32::from(ty == S_THREAD_LOCAL_ZEROFILL), // initialised before zerofill
             s.sectname.clone(),
         )
     });
@@ -795,28 +819,30 @@ pub fn link(
         .iter()
         .position(|s| s.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES)
     {
-        // The region is the thread-local sections laid end to end in the order
-        // dyld assembles them — initialised data first, then zero-fill — and
-        // they need not be adjacent in the image. __thread_data and
-        // __thread_bss are typically separated by __thread_ptrs and
-        // __thread_vars, so subtracting a single base address gives every
-        // zero-fill variable an offset past the end of the region. Walk the
-        // sections instead and accumulate their sizes.
-        let mut tls_secs: Vec<(bool, u64, u64)> = out_secs
+        // dyld takes the region as the single span from the lowest to the
+        // highest thread-local data section, so an offset is just the distance
+        // from that base. The section ordering above is what makes the span
+        // hold nothing else; check it here rather than trust it, because the
+        // failure is silent — the image loads and every variable past the gap
+        // reads a neighbour's bytes.
+        let tls: Vec<(u64, u64)> = out_secs
             .iter()
             .filter(|s| {
                 matches!(s.flags & SECTION_TYPE, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL)
             })
-            .map(|s| (s.flags & SECTION_TYPE == S_THREAD_LOCAL_ZEROFILL, s.addr, s.size))
+            .map(|s| (s.addr, s.size))
             .collect();
-        tls_secs.sort_by_key(|&(zerofill, addr, _)| (zerofill, addr));
-        let mut regions: Vec<(u64, u64, u64)> = Vec::new(); // (addr, size, region offset)
-        let mut acc = 0u64;
-        for (_, addr, size) in tls_secs {
-            regions.push((addr, size, acc));
-            acc += size;
-        }
-        if !regions.is_empty() {
+        if let Some(tls_base) = tls.iter().map(|&(a, _)| a).min() {
+            let end = tls.iter().map(|&(a, sz)| a + sz).max().unwrap();
+            let sum: u64 = tls.iter().map(|&(_, sz)| sz).sum();
+            if end - tls_base != sum {
+                bail!(
+                    "thread-local sections are not contiguous: span {:#x} bytes but \
+                     {sum:#x} bytes of sections — dyld would copy the gap into every \
+                     thread's TLS block",
+                    end - tls_base
+                );
+            }
             let off = out_secs[vi].offset as usize;
             let size = out_secs[vi].size as usize;
             // 3 pointer-sized words per descriptor; the offset is the third.
@@ -827,10 +853,8 @@ pub fn link(
                 }
                 let v = u64::from_le_bytes(out[f..f + 8].try_into().unwrap());
                 // Only convert a real in-image address; a 0 is already relative.
-                if let Some(&(addr, _, region_off)) =
-                    regions.iter().find(|&&(a, sz, _)| v >= a && v < a + sz)
-                {
-                    out[f..f + 8].copy_from_slice(&(region_off + (v - addr)).to_le_bytes());
+                if v >= tls_base && v < end {
+                    out[f..f + 8].copy_from_slice(&(v - tls_base).to_le_bytes());
                 }
             }
         }

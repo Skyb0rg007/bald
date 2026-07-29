@@ -221,12 +221,29 @@ pub fn apply_relocs_arm64(
             | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => {
                 let off = (s & 0xfff) as u32;
                 let insn = read32(out, field);
-                // Scale for LDR/STR (bits 31-30 size, bit 26 V) if the encoded
-                // opcode is a load/store; otherwise it's an ADD immediate.
+                // The imm12 of an unsigned-offset LDR/STR counts ACCESS UNITS,
+                // not bytes, so the byte offset has to be shifted down by the
+                // access size. An ADD immediate counts bytes and is left alone.
+                //
+                // For the integer forms the shift is the size field alone. The
+                // SIMD&FP forms (V, bit 26) extend it with opc<1> (bit 23):
+                // a 128-bit `ldr q` encodes size = 00 with opc<1> = 1, so
+                // reading the size field on its own yields a shift of 0 and the
+                // byte offset is written unscaled — the hardware then multiplies
+                // it by 16. That put a 16-byte-aligned constant load 15/16ths of
+                // the way past its target, landing in whatever follows:
+                //
+                //   ldr q0, [x8, #0x5d00]   for a literal at page + 0x5d0
+                //
+                // which read a hole between __unwind_info and __DATA as if it
+                // were a vector constant, so `(0..5).map(|x| x * x)` collected
+                // [0, 0, 0, 0, 16].
                 let is_ldst = (insn & 0x3b00_0000) == 0x3900_0000;
                 let scaled = if is_ldst {
-                    let size = insn >> 30;
-                    off >> size
+                    let size = (insn >> 30) & 3;
+                    let simd = (insn >> 26) & 1 == 1;
+                    let shift = if simd { (((insn >> 23) & 1) << 2) | size } else { size };
+                    off >> shift
                 } else {
                     off
                 };
