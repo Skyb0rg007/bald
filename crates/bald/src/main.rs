@@ -16,7 +16,7 @@ mod bumpalloc;
 #[global_allocator]
 static GLOBAL: bumpalloc::Bump = bumpalloc::Bump;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::time::Instant;
 
 /// Wall clock at process entry. `--stats` reports everything before the
