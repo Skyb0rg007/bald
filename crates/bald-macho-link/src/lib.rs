@@ -917,13 +917,32 @@ pub fn collect_direct_binds(
                 let Some(ord) = import_ord(obj, *r, imports) else {
                     continue;
                 };
+                // Mach-O UNSIGNED relocations carry their addend IMPLICITLY, in
+                // the field itself — there is no explicit addend in the
+                // relocation record. Hardcoding 0 here silently dropped it, and
+                // dyld overwrites the field wholesale, so the addend was simply
+                // lost.
+                //
+                // C++ makes this fatal rather than cosmetic: a typeinfo's first
+                // word is `__ZTVN10__cxxabiv117__class_type_infoE + 16` (the
+                // vtable, past its two header words). Bound with addend 0 it
+                // pointed at the vtable's start, so virtual dispatch during the
+                // personality routine's type match ran two slots early and
+                // segfaulted — every C++ program that threw a class type
+                // crashed, while the unwind tables themselves were correct.
+                let bytes = obj.section_bytes(sec);
+                let off = r.r_address as usize;
+                let addend = bytes
+                    .get(off..off + 8)
+                    .map(|b| i64::from_le_bytes(b.try_into().unwrap()))
+                    .unwrap_or(0);
                 let field_addr = out_addr + r.r_address as u64;
                 binds.push(Bind {
                     seg: data_seg_idx,
                     seg_off: field_addr - data_vmaddr,
                     dylib_ordinal: ord,
                     name: obj.sym_name(&obj.symbols[r.symbolnum() as usize]).to_vec(),
-                    addend: 0,
+                    addend,
                     weak: false,
                 });
             }
