@@ -275,6 +275,11 @@ pub struct CommandInputs<'a> {
     pub bind_size: u32,
     pub export_off: u32,
     pub export_size: u32,
+    /// Emit LC_DYLD_CHAINED_FIXUPS + LC_DYLD_EXPORTS_TRIE instead of
+    /// LC_DYLD_INFO_ONLY.
+    pub chained: bool,
+    pub chained_off: u32,
+    pub chained_size: u32,
     pub symoff: u32,
     pub nsyms: u32,
     pub ndef: u32,
@@ -320,14 +325,19 @@ pub fn write_header_and_commands(
         } else {
             MH_DYLDLINK | MH_TWOLEVEL
         } | tlv_flag;
-        (MH_DYLIB, flags, 9 + c.dylib_names.len() as u32)
+        // +1 when chained: LC_DYLD_INFO_ONLY is one command, the chained
+        // scheme is two (fixups + exports trie). Getting this wrong does not
+        // truncate the file — the later commands are still written — it makes
+        // everything after them INVISIBLE, including LC_CODE_SIGNATURE, and
+        // arm64 kills an unsigned image with no diagnostic.
+        (MH_DYLIB, flags, 9 + c.chained as u32 + c.dylib_names.len() as u32)
     } else if c.dynamic_exe {
         // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
         // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
         (
             MH_EXECUTE,
             MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | tlv_flag,
-            10 + c.dylib_names.len() as u32 + 1,
+            10 + c.chained as u32 + c.dylib_names.len() as u32 + 1,
         )
     } else {
         // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
@@ -411,8 +421,25 @@ pub fn write_header_and_commands(
     };
     put(out, &mut off, bytemuck::bytes_of(&le));
 
-    // LC_DYLD_INFO_ONLY: rebase (+ export for a dylib, + bind for an exe).
-    if c.dylib || c.dynamic_exe {
+    // dyld metadata: either the classic opcode streams in one LC_DYLD_INFO_ONLY,
+    // or the two linkedit_data_commands the chained scheme uses. Both commands
+    // are emitted in the chained case even when the exports trie is empty, so
+    // the command count matches what sizeofcmds reserved.
+    if (c.dylib || c.dynamic_exe) && c.chained {
+        for (cmd, dataoff, size) in [
+            (LC_DYLD_CHAINED_FIXUPS, c.chained_off, c.chained_size),
+            (LC_DYLD_EXPORTS_TRIE, c.export_off, c.export_size),
+        ] {
+            let ld = LinkeditDataCommand {
+                cmd,
+                cmdsize: LINKEDIT_DATA_CMD_SIZE,
+                dataoff: if size > 0 { dataoff } else { 0 },
+                datasize: size,
+            };
+            put(out, &mut off, bytemuck::bytes_of(&ld));
+        }
+    }
+    if (c.dylib || c.dynamic_exe) && !c.chained {
         let di = DyldInfoCommand {
             cmd: LC_DYLD_INFO_ONLY,
             cmdsize: DYLD_INFO_CMD_SIZE,

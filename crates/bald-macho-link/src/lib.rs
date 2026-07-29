@@ -506,12 +506,19 @@ pub fn link(
         + DYSYMTAB_CMD_SIZE
         + BUILD_VERSION_CMD_SIZE
         + LINKEDIT_DATA_CMD_SIZE; // LC_CODE_SIGNATURE (arm64 is always signed)
+    // Chained fixups replace one 48-byte LC_DYLD_INFO_ONLY with TWO 16-byte
+    // linkedit_data_commands (fixups + exports trie), so both the size and the
+    // command COUNT change. This has to be settled before section layout,
+    // which is why it is an option rather than something inferred later.
+    let chained = has_dyld && opts.chained_fixups;
+    let dyld_meta_size =
+        if chained { 2 * LINKEDIT_DATA_CMD_SIZE } else { DYLD_INFO_CMD_SIZE };
     if dylib {
-        sizeofcmds += DYLD_INFO_CMD_SIZE + id_dylib_size + load_dylibs_size;
+        sizeofcmds += dyld_meta_size + id_dylib_size + load_dylibs_size;
     } else if dynamic_exe {
-        // __PAGEZERO, LC_DYLD_INFO, LC_LOAD_DYLINKER, LC_MAIN, LC_LOAD_DYLIB×n.
+        // __PAGEZERO, dyld metadata, LC_LOAD_DYLINKER, LC_MAIN, LC_LOAD_DYLIB×n.
         sizeofcmds += sizeof_seg(0)
-            + DYLD_INFO_CMD_SIZE
+            + dyld_meta_size
             + dylinker_size
             + MAIN_CMD_SIZE
             + load_dylibs_size;
@@ -770,6 +777,11 @@ pub fn link(
     let mut rebase_blob = Vec::new();
     let mut bind_blob = Vec::new();
     let mut export_blob = Vec::new();
+    let mut chained_blob = Vec::new();
+    // The fixup SITES, kept whichever encoding is used: the classic opcode
+    // streams and the chained-fixup chain are two renderings of the same list.
+    let mut all_rebases: Vec<Rebase> = Vec::new();
+    let mut all_binds: Vec<Bind> = Vec::new();
     // Ordered undefined imports for the symbol table (stubs, then GOT-only,
     // then direct binds) so the indirect table can reference them by index.
     let mut import_syms: Vec<Vec<u8>> = Vec::new();
@@ -793,7 +805,10 @@ pub fn link(
         for &slot_addr in &local_got_rebases {
             rebases.push(Rebase { seg: data_seg_idx, seg_off: slot_addr - data_vmaddr });
         }
-        rebase_blob = macho_dyld::encode_rebase(rebases);
+        all_rebases = rebases.clone();
+        if !chained {
+            rebase_blob = macho_dyld::encode_rebase(rebases);
+        }
     }
     if dylib {
         // Export every defined external symbol (image-relative address).
@@ -847,7 +862,65 @@ pub fn link(
             push_import(&direct.name, &mut import_syms, &mut import_seen);
             binds.push(direct);
         }
-        bind_blob = macho_dyld::encode_bind(&binds);
+        all_binds = binds.clone();
+        if !chained {
+            bind_blob = macho_dyld::encode_bind(&binds);
+        }
+    }
+
+    // --- chained fixups ----------------------------------------------------
+    //
+    // Same sites, different rendering: instead of an opcode program telling
+    // dyld where to write, each slot carries its own packed record and a
+    // `next` stride to the following fixup on its page. Writing the chain
+    // OVERWRITES the slot, so this must come after every other writer — the
+    // packed value replaces the address that was there, and for a rebase that
+    // address is where the target is read from.
+    if chained {
+        use macho_dyld::chained::{Fixup, FixupKind, Import, SegmentSpan};
+        let mut imports: Vec<Import> = Vec::new();
+        let mut import_ix: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+        let mut fixups: Vec<Fixup> = Vec::new();
+        for b in &all_binds {
+            let ix = *import_ix.entry(b.name.clone()).or_insert_with(|| {
+                imports.push(Import {
+                    name: b.name.clone(),
+                    lib_ordinal: b.dylib_ordinal,
+                    weak: b.weak,
+                });
+                (imports.len() - 1) as u32
+            });
+            fixups.push(Fixup {
+                offset: data_vmaddr + b.seg_off - base,
+                kind: FixupKind::Bind { import: ix, addend: b.addend },
+            });
+        }
+        for r in &all_rebases {
+            // The slot still holds the absolute address the earlier writers
+            // put there; the chained record wants it as a runtime offset.
+            let file_at = (data_fileoff + r.seg_off) as usize;
+            let cur = u64::from_le_bytes(out[file_at..file_at + 8].try_into().unwrap());
+            fixups.push(Fixup {
+                offset: data_vmaddr + r.seg_off - base,
+                kind: FixupKind::Rebase { target: cur.saturating_sub(base) },
+            });
+        }
+        // Segments in load-command order. __PAGEZERO is given a zero span: it
+        // is unmapped and can hold no fixups, and its real size (4 GiB) would
+        // otherwise allocate a page-start entry per page for nothing.
+        let mut spans: Vec<SegmentSpan> = Vec::new();
+        if !dylib {
+            spans.push(SegmentSpan { offset: 0, size: 0 }); // __PAGEZERO
+        }
+        spans.push(SegmentSpan { offset: 0, size: text_vmsize });
+        spans.push(SegmentSpan { offset: data_vmaddr - base, size: data_vmsize });
+        // __LINKEDIT gets a zero span for the same reason as __PAGEZERO: it
+        // holds metadata, never a fixed-up pointer. Its entry still has to
+        // exist, because dyld walks seg_info_offset[] parallel to the segment
+        // load commands.
+        spans.push(SegmentSpan { offset: (data_vmaddr - base) + data_vmsize, size: 0 });
+        chained_blob =
+            macho_dyld::chained::build(&mut out, &spans, &mut fixups, &imports, page);
     }
 
     // Symbol table: defined externals, then undefined imports (contiguous for
@@ -880,9 +953,13 @@ pub fn link(
     let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);
 
     // LINKEDIT layout: [rebase][bind][export][symtab][indirect][strtab].
+    // __LINKEDIT order. Classic: [rebase][bind][export][symtab][indirect][str].
+    // Chained:  [fixups][exports trie][symtab][indirect][str] — the opcode
+    // streams are gone, so their blobs are empty and contribute nothing.
     let rebase_off = linkedit_fileoff as u32;
     let bind_off = rebase_off + rebase_blob.len() as u32;
-    let export_off = bind_off + bind_blob.len() as u32;
+    let chained_off = bind_off + bind_blob.len() as u32;
+    let export_off = chained_off + chained_blob.len() as u32;
     let symoff = export_off + export_blob.len() as u32;
     let indirect_off = symoff + symtab_bytes.len() as u32;
     let stroff = indirect_off + indirect_bytes.len() as u32;
@@ -908,6 +985,7 @@ pub fn link(
     out.resize(file_end as usize, 0);
     out[rebase_off as usize..][..rebase_blob.len()].copy_from_slice(&rebase_blob);
     out[bind_off as usize..][..bind_blob.len()].copy_from_slice(&bind_blob);
+    out[chained_off as usize..][..chained_blob.len()].copy_from_slice(&chained_blob);
     out[export_off as usize..][..export_blob.len()].copy_from_slice(&export_blob);
     out[symoff as usize..][..symtab_bytes.len()].copy_from_slice(symtab_bytes);
     out[indirect_off as usize..][..indirect_bytes.len()].copy_from_slice(indirect_bytes);
@@ -948,6 +1026,9 @@ pub fn link(
         bind_size: bind_blob.len() as u32,
         export_off,
         export_size: export_blob.len() as u32,
+        chained,
+        chained_off,
+        chained_size: chained_blob.len() as u32,
         symoff,
         nsyms: nlists.len() as u32,
         ndef,

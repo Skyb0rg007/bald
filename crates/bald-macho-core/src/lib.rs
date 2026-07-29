@@ -79,6 +79,10 @@ pub struct MachoOpts<'a> {
     pub entry: &'a str,
     /// LC_ID_DYLIB install name for a dylib (defaults to the output path).
     pub install_name: Option<&'a str>,
+    /// Emit `LC_DYLD_CHAINED_FIXUPS` + `LC_DYLD_EXPORTS_TRIE` instead of the
+    /// classic `LC_DYLD_INFO_ONLY` opcode streams. ld64's default for years;
+    /// `-no_fixup_chains` turns it off.
+    pub chained_fixups: bool,
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).

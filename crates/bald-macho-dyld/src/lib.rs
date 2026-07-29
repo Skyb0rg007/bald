@@ -34,6 +34,7 @@ pub fn sleb(out: &mut Vec<u8>, mut v: i64) {
 }
 
 /// One pointer-sized location to rebase (slide by the load bias).
+#[derive(Clone)]
 pub struct Rebase {
     /// Output segment index (0-based, in load-command emission order).
     pub seg: u8,
@@ -72,6 +73,7 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> Vec<u8> {
 
 /// One imported symbol to bind at a pointer location.
 #[allow(dead_code)] // used once dylib imports land
+#[derive(Clone)]
 pub struct Bind {
     pub seg: u8,
     pub seg_off: u64,
