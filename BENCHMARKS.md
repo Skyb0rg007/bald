@@ -137,6 +137,52 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 153): --stats reaches Mach-O, and names the 92%
+
+Two loose threads closed, and the second one pays for itself immediately.
+
+**One symbol per coalesced weak definition.** Round 152 fixed the references
+but left every losing copy in the symbol table, so a vague-linkage name
+appeared once per defining TU at different addresses; ld64 emits one, and now
+so does bald. The losers' *bytes* are still laid out — dropping those needs
+subsection-level dead stripping (`MH_SUBSECTIONS_VIA_SYMBOLS`), which bald
+does not do, so it is left alone rather than half-done.
+
+**`--stats` was a silent no-op on this backend.** The Timer is constructed
+after the Mach-O dispatch has already returned, so the one path whose serial
+stretches most needed naming had no instrumentation at all. Built before the
+dispatch now and threaded through as a phase callback.
+
+The first warm 2000-object link it measured:
+
+| phase | wall | cpus |
+|---|---:|---:|
+| parse | **33.194 ms** | **x1.00** |
+| extract | 0.057 ms | x1.01 |
+| dylibs | 0.966 ms | x1.00 |
+| macho-merge | 0.558 ms | x1.00 |
+| macho-resolve | 0.244 ms | x1.00 |
+| macho-layout | 0.146 ms | x1.00 |
+| macho-relocate | 0.657 ms | x1.00 |
+| macho-linkedit | 0.229 ms | x3.57 |
+| macho-write | 0.168 ms | x6.67 |
+
+**Parsing is 92% of the link and perfectly serial** on a 10-core machine, and
+the only phases that use more than one core are the sub-millisecond ones.
+
+This corrects the emphasis of round 148. That round was right that the
+backend is serial — `rayon` appears in one of nine `bald-macho-*` crates —
+but it pointed at the writer building one `Vec<u8>`, and the writer is 0.168
+ms. The cost is in `macho_input::parse`, which does a serial `fs::read` (a
+full copy) per object where the ELF path mmaps in parallel. Layout,
+relocation and writing together are under 2 ms and are not worth touching.
+
+That also explains the shape of the Mach-O standings: bald's lead shrinks
+from 2.23x at 500 objects to 1.25x at 2000 because per-object parsing is
+linear and single-threaded, while ld64 and ld64.lld amortise a large fixed
+startup. Parallel parsing is the one change that would move that curve, and
+it is now measured rather than assumed.
+
 ## Update — 2026-07-29 (round 152): vague linkage — the bug only the combination showed
 
 With archives working, an integration test put four working features in one
