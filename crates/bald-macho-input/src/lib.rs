@@ -411,32 +411,47 @@ pub fn is_tbd(data: &[u8]) -> bool {
 /// A .tbd may hold several YAML documents: the first is the library itself,
 /// the rest are inlined re-exported libraries whose symbols the parent
 /// provides — so symbols from every document count (ld64 semantics).
-pub fn parse_tbd(path: &Path, arch: Option<&str>) -> Result<MachoDylib> {
+/// Parse a TAPI text stub, keeping only exports `keep` accepts.
+///
+/// libSystem.tbd carries ~10 400 symbols and a link references a few dozen.
+/// Materialising the rest cost ~1.2 ms per link — the largest single phase
+/// once input I/O was accounted for — and the cost scales with symbol count,
+/// so the filter is applied HERE rather than after collecting: a rejected
+/// symbol never allocates. `keep` returning true for everything reproduces
+/// the old behaviour exactly.
+pub fn parse_tbd(path: &Path, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) -> Result<MachoDylib> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text(&text, arch)
+    parse_tbd_text(&text, arch, keep)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
-fn parse_tbd_text(text: &str, arch: Option<&str>) -> Result<MachoDylib> {
+fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) -> Result<MachoDylib> {
     // Flow sequences ([ a, b, ... ]) may span lines; join them so every
     // key: value pair sits on one line.
+    // Copy in RUNS, not per character. The previous version walked
+    // `text.chars()` and pushed one at a time, which decodes and re-encodes
+    // every byte of a 337 KB stub (libSystem's) on every link. The three
+    // bytes that matter are ASCII, and an ASCII byte cannot occur inside a
+    // multi-byte UTF-8 sequence, so scanning bytes is safe and the slices
+    // between them are always on character boundaries.
+    let bytes = text.as_bytes();
     let mut joined = String::with_capacity(text.len());
     let mut depth = 0i32;
-    for c in text.chars() {
-        match c {
-            '[' => {
-                depth += 1;
-                joined.push(c);
+    let mut last = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'[' => depth += 1,
+            b']' => depth = (depth - 1).max(0),
+            b'\n' if depth > 0 => {
+                joined.push_str(&text[last..i]);
+                joined.push(' ');
+                last = i + 1;
             }
-            ']' => {
-                depth = (depth - 1).max(0);
-                joined.push(c);
-            }
-            '\n' if depth > 0 => joined.push(' '),
-            _ => joined.push(c),
+            _ => {}
         }
     }
+    joined.push_str(&text[last..]);
 
     let unquote = |s: &str| -> String {
         let s = s.trim();
@@ -504,27 +519,41 @@ fn parse_tbd_text(text: &str, arch: Option<&str>) -> Result<MachoDylib> {
             "symbols" | "weak-symbols" | "weak-def-symbols" | "thread-local-symbols"
                 if entry_live =>
             {
-                exports.extend(list(value).into_iter().map(String::into_bytes));
+                exports.extend(
+                    list(value).into_iter().map(String::into_bytes).filter(|n| keep(n)),
+                );
             }
             "objc-classes" if entry_live => {
                 for n in list(value) {
                     // v3+ lists bare class names; v2 already carries the
                     // leading underscore — normalize.
                     let n = n.strip_prefix('_').unwrap_or(&n).to_string();
-                    exports.push(format!("_OBJC_CLASS_$_{n}").into_bytes());
-                    exports.push(format!("_OBJC_METACLASS_$_{n}").into_bytes());
+                    for v in [
+                        format!("_OBJC_CLASS_$_{n}").into_bytes(),
+                        format!("_OBJC_METACLASS_$_{n}").into_bytes(),
+                    ] {
+                        if keep(&v) {
+                            exports.push(v);
+                        }
+                    }
                 }
             }
             "objc-ivars" if entry_live => {
                 for n in list(value) {
                     let n = n.strip_prefix('_').unwrap_or(&n).to_string();
-                    exports.push(format!("_OBJC_IVAR_$_{n}").into_bytes());
+                    let v = format!("_OBJC_IVAR_$_{n}").into_bytes();
+                    if keep(&v) {
+                        exports.push(v);
+                    }
                 }
             }
             "objc-eh-types" if entry_live => {
                 for n in list(value) {
                     let n = n.strip_prefix('_').unwrap_or(&n).to_string();
-                    exports.push(format!("_OBJC_EHTYPE_$_{n}").into_bytes());
+                    let v = format!("_OBJC_EHTYPE_$_{n}").into_bytes();
+                    if keep(&v) {
+                        exports.push(v);
+                    }
                 }
             }
             _ => {}
@@ -565,7 +594,7 @@ exports:
                 _malloc ]
 ...
 "#;
-        let d = parse_tbd_text(tbd, Some("x86_64")).unwrap();
+        let d = parse_tbd_text(tbd, Some("x86_64"), &|_| true).unwrap();
         assert_eq!(d.install_name, "/usr/lib/libSystem.B.dylib");
         let has = |n: &str| d.exports.iter().any(|e| e == n.as_bytes());
         assert!(has("_both") && has("_also_both"));
@@ -584,7 +613,7 @@ exports:
     objc-classes: [ NSObject ]
 ...
 "#;
-        let d = parse_tbd_text(tbd, Some("arm64")).unwrap();
+        let d = parse_tbd_text(tbd, Some("arm64"), &|_| true).unwrap();
         assert_eq!(d.install_name, "/usr/lib/libobjc.A.dylib");
         let has = |n: &str| d.exports.iter().any(|e| e == n.as_bytes());
         assert!(has("_objc_msgSend"));

@@ -1094,11 +1094,31 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             macho_layout::Arch::X86_64 => "x86_64",
         })
     });
+    // Which imported names could this link possibly ask a dylib for?
+    //
+    // Every object (including any archive member already pulled above) is
+    // parsed by now, so the undefined externals are known exactly — and a
+    // stub's remaining ~10k symbols can never be consulted. Passing the set
+    // down means they are never allocated. `import_ordinal` is only ever
+    // queried for names undefined in these objects, so nothing downstream can
+    // notice the difference.
+    // Borrowed, not owned: the names point into the objects' own mapped
+    // bytes, so building this set allocates nothing but the table.
+    let wanted: rustc_hash::FxHashSet<&[u8]> = objects
+        .iter()
+        .flat_map(|o| {
+            o.symbols
+                .iter()
+                .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef())
+                .map(|s| o.sym_name(s))
+        })
+        .collect();
+
     let mut dylibs = Vec::new();
     for (path, kind) in dylib_paths {
         dylibs.push(match kind {
             DylibKind::Binary => macho_input::parse_dylib(&path)?,
-            DylibKind::Tbd => macho_input::parse_tbd(&path, arch_name)?,
+            DylibKind::Tbd => macho_input::parse_tbd(&path, arch_name, &|n| wanted.contains(n))?,
         });
     }
     let opts = macho_layout::MachoOpts {

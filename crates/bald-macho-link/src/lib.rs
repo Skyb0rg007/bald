@@ -33,7 +33,7 @@ pub fn link(
     output: &Path,
     opts: &MachoOpts,
     objects: Vec<MachoObject>,
-    dylibs: Vec<MachoDylib>,
+    mut dylibs: Vec<MachoDylib>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<()> {
     let arch = objects
@@ -62,9 +62,12 @@ pub fn link(
     // Import map: exported symbol name -> 1-based dylib ordinal (its position
     // in the LC_LOAD_DYLIB list). First dylib to export a name wins.
     let mut import_ordinal: FxHashMap<Vec<u8>, i64> = FxHashMap::default();
-    for (di, dl) in dylibs.iter().enumerate() {
-        for name in &dl.exports {
-            import_ordinal.entry(name.clone()).or_insert((di + 1) as i64);
+    // MOVE the export names into the map rather than cloning each one: a
+    // single libSystem.tbd carries ~10k symbols, and nothing reads
+    // `exports` again (only install_name is used below).
+    for (di, dl) in dylibs.iter_mut().enumerate() {
+        for name in std::mem::take(&mut dl.exports) {
+            import_ordinal.entry(name).or_insert((di + 1) as i64);
         }
     }
     // The dylib ordinal to bind an undefined external against: the dylib that
