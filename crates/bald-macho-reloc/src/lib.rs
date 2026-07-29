@@ -396,6 +396,23 @@ pub fn reloc_target(
     if r.is_extern() {
         let sym = &obj.symbols[r.symbolnum() as usize];
         if sym.is_defined_sect() {
+            // A WEAK definition is C++ vague linkage: every translation unit
+            // that needs the entity emits its own copy, and all of them must
+            // collapse to one. Resolving to this object's copy because it
+            // happens to have one gives each TU a different address for the
+            // same entity — and for a typeinfo that breaks `catch`, because
+            // RTTI matching compares typeinfo identity. Two TUs sharing a
+            // `struct Err` produced two `__ZTI3Err`s and the exception went
+            // uncaught. `globals` already holds the coalesced winner.
+            //
+            // A strong local definition is unique by construction, and a
+            // non-external label is not in `globals` at all, so both keep the
+            // direct path.
+            if sym.is_weak_def() && sym.is_ext() {
+                if let Some(&def) = globals.get(obj.sym_name(sym)) {
+                    return Ok(final_addr(out_secs, placements, objects, def));
+                }
+            }
             // Locally defined (possibly a private label): address within this
             // object.
             let def = Def::Section {
