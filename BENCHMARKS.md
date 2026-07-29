@@ -137,6 +137,35 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 152): vague linkage — the bug only the combination showed
+
+With archives working, an integration test put four working features in one
+link: an archive member, a C++ exception thrown across a TU boundary, an
+inherited catch, and a thread-local. Every one passes alone. Together:
+
+    libc++abi: terminating due to uncaught exception of type Err
+
+**Weak definitions were not coalesced.** Every TU that needs a C++ entity
+with vague linkage — a typeinfo, a vtable, an inline function — emits its own
+weak copy, and all of them must collapse to one. bald *did* pick a winner for
+the symbol; it just never used it. `reloc_target` short-circuits any symbol
+defined in the referencing object straight to that object's own copy, which
+is correct for a strong definition (unique by construction) and wrong for a
+weak one. Two TUs sharing a `struct Err` therefore produced two `__ZTI3Err`
+objects at different addresses, the thrower and the catcher compared
+different typeinfos, and the exception escaped. ld64 emits one for the same
+inputs.
+
+References now resolve through the coalesced winner. The duplicate copy's
+bytes and symbol-table entry are still written — untidy against ld64's single
+entry, and worth addressing on its own, but no longer a correctness problem.
+
+The lesson is about test SHAPE rather than count. Six single-feature runtime
+tests all passed while this was broken, because the defect needs one TU to
+define a type and another to catch it. Coverage would not have shown it
+either: the lines involved were already executed. What found it was linking
+something that looked like a real program.
+
 ## Update — 2026-07-29 (round 151): static archives on the Mach-O path
 
 Round 150 named this the largest remaining macOS gap, and it was a gap rather
