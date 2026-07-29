@@ -281,6 +281,16 @@ pub fn write_header_and_commands(
     text_out: &[usize],
     data_out: &[usize],
 ) {
+    // dyld installs the real thread-local accessor only for images that
+    // ADVERTISE descriptors. Emitting a correct __thread_vars section is not
+    // enough: without this flag dyld never walks it, every descriptor keeps
+    // the __tlv_bootstrap placeholder, and the first access aborts in
+    // _tlv_bootstrap_error. ld64 sets it whenever such a section exists.
+    let has_tlv = out_secs
+        .iter()
+        .any(|s| s.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES);
+    let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 };
+
     // Every command set also ends with LC_CODE_SIGNATURE (+1).
     let (filetype, flags, ncmds) = if c.dylib {
         // TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, ID_DYLIB, BUILD,
@@ -290,19 +300,19 @@ pub fn write_header_and_commands(
             MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL
         } else {
             MH_DYLDLINK | MH_TWOLEVEL
-        };
+        } | tlv_flag;
         (MH_DYLIB, flags, 9 + c.dylib_names.len() as u32)
     } else if c.dynamic_exe {
         // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
         // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
         (
             MH_EXECUTE,
-            MH_DYLDLINK | MH_TWOLEVEL | MH_PIE,
+            MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | tlv_flag,
             10 + c.dylib_names.len() as u32 + 1,
         )
     } else {
         // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
-        (MH_EXECUTE, MH_NOUNDEFS, 8u32 + 1)
+        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, 8u32 + 1)
     };
     let hdr = MachHeader64 {
         magic: MH_MAGIC_64,

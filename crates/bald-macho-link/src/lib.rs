@@ -690,6 +690,50 @@ pub fn link(
         }
     }
 
+    // Rewrite each thread-local descriptor's third word from an ADDRESS to an
+    // OFFSET within the thread-local region.
+    //
+    // A tlv_descriptor is { thunk, key, offset }. The relocation on that third
+    // field names the thread-local's symbol, so applying it normally leaves
+    // the variable's linked address there — and dyld reads it as an offset
+    // into a region that is only a few bytes long, refusing to load the image:
+    //
+    //   dyld: malformed thread-local, offset=0x104670010 is larger than
+    //         total size=0x4
+    //
+    // ld64 stores 0 for the first variable in the region. The region begins at
+    // the first thread-local data section (__thread_data, or __thread_bss when
+    // there is no initialised data), and the descriptors are the only place
+    // this conversion applies.
+    if let Some(vi) = out_secs
+        .iter()
+        .position(|s| s.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES)
+    {
+        let tls_base = out_secs
+            .iter()
+            .filter(|s| {
+                matches!(s.flags & SECTION_TYPE, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL)
+            })
+            .map(|s| s.addr)
+            .min();
+        if let Some(tls_base) = tls_base {
+            let off = out_secs[vi].offset as usize;
+            let size = out_secs[vi].size as usize;
+            // 3 pointer-sized words per descriptor; the offset is the third.
+            for d in (0..size).step_by(24) {
+                let f = off + d + 16;
+                if f + 8 > off + size {
+                    break;
+                }
+                let v = u64::from_le_bytes(out[f..f + 8].try_into().unwrap());
+                // Only convert a real in-image address; a 0 is already relative.
+                if v >= tls_base {
+                    out[f..f + 8].copy_from_slice(&(v - tls_base).to_le_bytes());
+                }
+            }
+        }
+    }
+
     // Build __TEXT,__unwind_info from the objects' __compact_unwind records.
     if let Some(ui) = unwind_sec {
         write_unwind_info(
@@ -963,6 +1007,13 @@ pub fn collect_rebases(
         for (si, sec) in obj.sections.iter().enumerate() {
             let Some(pl) = placements[oi][si] else { continue };
             if out_secs[pl.out_sec].zerofill {
+                continue;
+            }
+            // A thread-local descriptor holds { thunk, key, offset }: the thunk
+            // is BOUND (to __tlv_bootstrap) and the offset is rewritten to a
+            // region-relative value after relocation — neither is a pointer
+            // dyld should slide, so nothing in this section is rebased.
+            if sec.sect_type() == S_THREAD_LOCAL_VARIABLES {
                 continue;
             }
             let out_addr = out_secs[pl.out_sec].addr + pl.offset;

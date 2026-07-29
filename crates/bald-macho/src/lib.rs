@@ -33,6 +33,11 @@ pub const MH_NOUNDEFS: u32 = 0x1;
 pub const MH_DYLDLINK: u32 = 0x4;
 pub const MH_TWOLEVEL: u32 = 0x80;
 pub const MH_PIE: u32 = 0x0020_0000;
+/// The image contains thread-local variable descriptors. dyld only walks
+/// `__DATA,__thread_vars` and installs the real accessor when this is set;
+/// without it every descriptor keeps the `__tlv_bootstrap` placeholder, which
+/// aborts (`_tlv_bootstrap_error`) the first time a thread-local is touched.
+pub const MH_HAS_TLV_DESCRIPTORS: u32 = 0x0080_0000;
 
 // --- Load commands ---------------------------------------------------------
 
