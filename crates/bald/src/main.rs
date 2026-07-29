@@ -1013,7 +1013,45 @@ fn cmdline_args() -> impl Iterator<Item = &'static str> {
                 .map(|s| &*String::leak(s)),
         ),
     };
-    iter.flat_map(expand_response)
+    expand_all(iter)
+}
+
+/// Options whose VALUE may legitimately begin with `@`, and which therefore
+/// must never have that value treated as a response file.
+///
+/// Mach-O install names and runpaths use the `@rpath` / `@loader_path` /
+/// `@executable_path` prefixes as a matter of course — `-install_name
+/// @rpath/libfoo.dylib` is how essentially every shipped dylib is built.
+/// Blind `@file` expansion ate the value and failed the link outright with
+/// "cannot open @rpath/libfoo.dylib", so bald could not produce a normally
+/// packaged dylib at all. ld64 accepts it; so do we now.
+///
+/// A GNU response file is only ever a STANDALONE argument, never the value of
+/// a preceding option, so skipping expansion here cannot lose a real one.
+const LITERAL_VALUE_OPTS: &[&str] = &[
+    "-install_name",
+    "--install_name",
+    "-dylib_install_name",
+    "-rpath",
+    "--rpath",
+    "-R",
+];
+
+/// Response-file expansion with one token of lookbehind, so the value of an
+/// option in `LITERAL_VALUE_OPTS` is passed through untouched.
+fn expand_all(
+    iter: impl Iterator<Item = &'static str>,
+) -> impl Iterator<Item = &'static str> {
+    let mut prev: Option<&'static str> = None;
+    iter.flat_map(move |a| {
+        let literal = prev.is_some_and(|p| LITERAL_VALUE_OPTS.contains(&p));
+        prev = Some(a);
+        if literal {
+            Box::new(std::iter::once(a)) as Box<dyn Iterator<Item = &'static str>>
+        } else {
+            expand_response(a)
+        }
+    })
 }
 
 /// GNU @file response-file expansion: an argument `@path` is replaced by the
@@ -1084,7 +1122,9 @@ fn expand_response(arg: &'static str) -> Box<dyn Iterator<Item = &'static str>> 
             out.push(&data[start..i]);
         }
     }
-    Box::new(out.into_iter().flat_map(expand_response))
+    // Recurse with the same lookbehind: a response file may itself contain
+    // `-install_name @rpath/…`.
+    Box::new(expand_all(out.into_iter()))
 }
 
 struct Timer {
