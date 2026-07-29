@@ -211,6 +211,20 @@ pub fn link(
                     if commons.contains_key(name) {
                         continue; // a common is defined in __common, not imported
                     }
+                    // Undefined HERE is not undefined in the link: another
+                    // object — usually an archive member pulled in for exactly
+                    // this reference — may define it. That check is implicit
+                    // for an executable, where a name no dylib exports gets no
+                    // ordinal and is dropped below. A dylib has no such filter:
+                    // `import_ord_of` hands out flat lookup for any name at
+                    // all, so every cross-object reference became an import
+                    // ALONGSIDE its own definition. The symbol was emitted
+                    // twice, N_SECT and N_UNDF, and dyld was asked to bind a
+                    // name the image itself defines — which is why rustc could
+                    // not load a bald-linked proc-macro dylib.
+                    if globals.contains_key(name) {
+                        continue;
+                    }
                     if import_ord_of(name).is_none() {
                         continue;
                     }
@@ -1379,6 +1393,23 @@ pub fn collect_rebases(
             if sec.sect_type() == S_THREAD_LOCAL_VARIABLES {
                 continue;
             }
+            // Debug data is not slid at runtime. A debugger reads these
+            // sections from the file and applies the slide itself, which is
+            // why ld64 emits no fixups for them at all.
+            //
+            // Rebasing them is not merely wasteful, it corrupts the image.
+            // Chained fixups thread every site on a page onto one chain whose
+            // `next` counts 4-byte strides, and DWARF puts its address fields
+            // at whatever offset the encoding lands on. An unrepresentable
+            // step truncates, the chain leaves the page, and dyld then reads
+            // arbitrary DWARF bytes as fixup entries: "fixup chain entry
+            // off end of page" and "out of range bind ordinal 398853 (max
+            // 191)". Every broken chain in a bald-linked proc-macro dylib was
+            // in __debug_info, __debug_line or an __apple_* accelerator table;
+            // the real data sections were intact.
+            if matches!(out_secs[pl.out_sec].segname.as_str(), "__DWARF" | "__LLVM") {
+                continue;
+            }
             let out_addr = out_secs[pl.out_sec].addr + pl.offset;
             for r in &sec.relocs {
                 if r.r_type() != ARM64_RELOC_UNSIGNED || r.field_width() != 8 {
@@ -1418,6 +1449,13 @@ pub fn collect_direct_binds(
         for (si, sec) in obj.sections.iter().enumerate() {
             let Some(pl) = placements[oi][si] else { continue };
             if out_secs[pl.out_sec].zerofill {
+                continue;
+            }
+            // Debug data is never fixed up at load time — same reason as in
+            // collect_rebases, and the accelerator tables reach undefined
+            // symbols, so they generate BINDS rather than rebases. Both kinds
+            // land on the same badly-aligned chains.
+            if matches!(out_secs[pl.out_sec].segname.as_str(), "__DWARF" | "__LLVM") {
                 continue;
             }
             let out_addr = out_secs[pl.out_sec].addr + pl.offset;
