@@ -919,8 +919,8 @@ pub fn link(
         // exist, because dyld walks seg_info_offset[] parallel to the segment
         // load commands.
         spans.push(SegmentSpan { offset: (data_vmaddr - base) + data_vmsize, size: 0 });
-        chained_blob =
-            macho_dyld::chained::build(&mut out, &spans, &mut fixups, &imports, page);
+        chained_blob = macho_dyld::chained::build(&mut out, &spans, &mut fixups, &imports, page)
+            .map_err(anyhow::Error::msg)?;
     }
 
     // Symbol table: defined externals, then undefined imports (contiguous for

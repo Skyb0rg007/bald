@@ -1129,7 +1129,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         },
         entry: &args.entry,
         install_name: args.soname.as_deref(),
-        chained_fixups: args.fixup_chains,
+        chained_fixups: !args.no_fixup_chains,
     };
     timer.phase("dylibs");
     macho_layout::link(&args.output, &opts, objects, dylibs, &mut |p| timer.phase(p))

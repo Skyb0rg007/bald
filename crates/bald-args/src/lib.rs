@@ -165,12 +165,11 @@ pub struct Args {
     pub shared: bool,
     /// DT_SONAME for a shared library (-soname / -h).
     pub soname: Option<String>,
-    /// `-fixup_chains`: emit LC_DYLD_CHAINED_FIXUPS instead of the classic
-    /// LC_DYLD_INFO opcode streams. OPT-IN for now — ld64 defaults it on, but
-    /// bald cannot until it emits LC_UUID, which dyld requires before it will
-    /// load a chained-fixups DYLIB ("missing LC_UUID load command").
-    /// Executables are complete and run.
-    pub fixup_chains: bool,
+    /// ld64's `-no_fixup_chains`: fall back to the classic LC_DYLD_INFO
+    /// opcode streams. Chained fixups are the DEFAULT, as in ld64; this is the
+    /// escape hatch, and the only thing that still exercises the opcode
+    /// encoders.
+    pub no_fixup_chains: bool,
     /// Colon-joined DT_RUNPATH loader search paths (-rpath / -R).
     pub rpath: Vec<String>,
     /// Export every defined global symbol into the dynamic symbol table of an
@@ -261,7 +260,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut soname: Option<String> = None;
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
-    let mut fixup_chains = false;
+    let mut no_fixup_chains = false;
     let mut version_script: Option<bald_version_script::VersionScript> = None;
     let mut no_undefined_version = false;
     let mut aux_hash: u64 = 0;
@@ -371,8 +370,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-soname" | "-h" | "--soname" => soname = Some(next(arg)?.to_string()),
             "-E" | "--export-dynamic" | "-export-dynamic" => export_dynamic = true,
             "--no-export-dynamic" => export_dynamic = false,
-            "-fixup_chains" => fixup_chains = true,
-            "-no_fixup_chains" => fixup_chains = false,
+            "-no_fixup_chains" => no_fixup_chains = true,
+            "-fixup_chains" => no_fixup_chains = false,
             "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),
             "--version-script" => version_script = Some(load_version_script(&next(&arg)?, &mut aux_hash)?),
             "--no-undefined-version" => no_undefined_version = true,
@@ -609,7 +608,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         shared,
         soname,
         rpath,
-        fixup_chains,
+        no_fixup_chains,
         export_dynamic,
         version_script,
         no_undefined_version,
