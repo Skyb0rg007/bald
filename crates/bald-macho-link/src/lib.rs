@@ -991,6 +991,22 @@ pub fn link(
 /// ld64.lld both emit 0755. The mode is also set explicitly after the write
 /// because `OpenOptions::mode` applies only when the file is *created*, and
 /// relinking over a previous output would otherwise keep its old mode.
+///
+/// It is a single serial `write_all` ON PURPOSE. Three alternatives were
+/// built and measured on a 60 MB output (round 159), and all three lost:
+///
+///   * assembling into a MAPPING of the output, as the ELF writer does,
+///     produces a byte-correct and `codesign`-valid file that the kernel then
+///     refuses to exec (SIGKILL) — macOS will not validate a signature on a
+///     vnode written through a writable mapping, though a copy of the same
+///     bytes runs. That rules the approach out regardless of speed;
+///   * parallel `pwrite` into disjoint ranges keeps the file exec-able but
+///     costs +12.9%;
+///   * parallelising the section copy that fills the buffer costs +8.9%,
+///     because first-touch faults serialise in the kernel.
+///
+/// The write path is at its floor on this machine. Re-measure before
+/// assuming otherwise.
 fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};

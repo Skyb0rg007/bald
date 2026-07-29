@@ -137,6 +137,50 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 159): the write pass cannot be moved — macOS says so
+
+Round 158 named the 9.6 ms write pass on a 60 MB output as the last item and
+guessed the fix: map the output and write straight into it, as the ELF writer
+does. Three approaches were built and measured. All three lost, and the first
+lost for a reason worth writing down.
+
+**Mapping the output produces a binary macOS refuses to run.** The
+restructure needed to try it is real work — the LINKEDIT blobs had to move
+ahead of the content so `file_end` is known before anything is laid down (they
+turn out to touch the output not at all, so the move is clean). With that
+done, the image is written through a `MmapMut` of the file. The result:
+
+    codesign -vvv h.mmap   ->  valid on disk, exit 0
+    ./h.mmap               ->  SIGKILL (137)
+    cp h.mmap h.copy && ./h.copy  ->  runs
+
+Byte-correct, signature-valid, and unexecutable. macOS will not validate a
+code signature on a vnode that was written through a writable mapping; a copy
+gets a clean inode and runs. Every one of the nine execution tests caught it —
+the structural tests were all still green, which is round 148's lesson
+arriving again from a different direction. **This is why ld64 writes with
+`write(2)`**, and it rules the approach out on correctness before speed enters
+the argument. It was also slower: 26.1 ms against 21.1.
+
+**Parallel `pwrite` keeps the file exec-able and costs +12.9%** (24.03 ->
+27.12 ms, paired). `write(2)` does not taint the vnode, so this route is at
+least legal — the page-cache write path simply does not parallelise here.
+
+**Parallelising the section copy costs +8.9%** (round 158, repeated here for
+completeness): first-touch faults serialise in the kernel.
+
+The restructure itself — LINKEDIT before content, one allocation at the final
+size instead of `vec![total_file]` plus a `resize` — measured **-0.1%**, i.e.
+nothing, and was reverted with everything else. Carrying a 149-line move
+through a heavily-tuned writer for no measured gain is exactly what round 147
+declined at 2%.
+
+What survives is the knowledge, recorded where the next person will look: a
+comment on `write_executable` saying it is a serial `write_all` on purpose,
+naming all three rejected alternatives and their numbers. **The Mach-O write
+path is at its floor on this machine**, for the same reason the input path is
+— the kernel, not the linker.
+
 ## Update — 2026-07-29 (round 158): SIMD is already spent; the parallel copy is a loss
 
 Asked where SIMD could help on macOS. The answer is: nowhere that is not
