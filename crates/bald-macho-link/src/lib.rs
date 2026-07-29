@@ -264,8 +264,16 @@ pub fn link(
     // These slots hold an in-image address, so they are rebased, not bound,
     // and they carry INDIRECT_SYMBOL_LOCAL in the indirect symbol table.
     let mut local_got_names: Vec<Vec<u8>> = Vec::new();
+    // The defining object for a slot whose symbol is not global — the same
+    // problem the TLVP table has, and the same remedy. An "external"
+    // relocation only means r_symbolnum indexes the symbol table; the symbol
+    // it names can still be local, and a local never reaches `globals`. The
+    // fill below resolved slots through `globals` alone and silently left
+    // those at zero, which is a null pointer in a table whose whole purpose
+    // is to be dereferenced.
+    let mut local_got_def: Vec<Option<Def>> = Vec::new();
     let mut local_got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
-    for obj in &objects {
+    for (oi, obj) in objects.iter().enumerate() {
         for sec in &obj.sections {
             for r in &sec.relocs {
                 // Every GOT-KIND relocation, and only those. Both spellings
@@ -301,9 +309,20 @@ pub fn link(
                 if !sym.is_defined_sect() && !globals.contains_key(name) {
                     continue;
                 }
-                if !local_got_idx.contains_key(name) {
-                    local_got_idx.insert(name.to_vec(), local_got_names.len());
-                    local_got_names.push(name.to_vec());
+                let def = sym.is_defined_sect().then(|| Def::Section {
+                    obj: oi,
+                    sect: (sym.n_sect as usize).saturating_sub(1),
+                    value: sym.n_value,
+                });
+                match local_got_idx.get(name) {
+                    // Seen only as undefined so far; take the definition.
+                    Some(&n) if local_got_def[n].is_none() => local_got_def[n] = def,
+                    Some(_) => {}
+                    None => {
+                        local_got_idx.insert(name.to_vec(), local_got_names.len());
+                        local_got_names.push(name.to_vec());
+                        local_got_def.push(def);
+                    }
                 }
             }
         }
@@ -316,7 +335,7 @@ pub fn link(
     let mut pers_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     let mut cu_entry_count = 0usize;
     let mut cu_lsda_count = 0usize;
-    for obj in &objects {
+    for (oi, obj) in objects.iter().enumerate() {
         for sec in &obj.sections {
             if sec.sectname != "__compact_unwind" {
                 continue;
@@ -353,6 +372,11 @@ pub fn link(
                         if !local_got_idx.contains_key(name) {
                             local_got_idx.insert(name.to_vec(), local_got_names.len());
                             local_got_names.push(name.to_vec());
+                            local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
+                                obj: oi,
+                                sect: (sym.n_sect as usize).saturating_sub(1),
+                                value: sym.n_value,
+                            }));
                         }
                     }
                 }
@@ -751,7 +775,7 @@ pub fn link(
     if let Some(gi) = got_sec {
         let base_off = out_secs[gi].offset as u64 + (got_names.len() * 8) as u64;
         for (n, name) in local_got_names.iter().enumerate() {
-            let Some(&def) = globals.get(name) else { continue };
+            let Some(def) = globals.get(name).copied().or(local_got_def[n]) else { continue };
             let addr = final_addr(&out_secs, &placements, &objects, def);
             let field = (base_off + (n * 8) as u64) as usize;
             out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
@@ -1139,6 +1163,18 @@ pub fn link(
             indirect.push(INDIRECT_SYMBOL_LOCAL);
         }
     }
+    // __thread_ptrs is an indirect-pointer section too (type
+    // S_THREAD_LOCAL_VARIABLE_POINTERS), so it needs its own run of entries
+    // and a reserved1 pointing at them. Left at zero, reserved1 aliased the
+    // stubs' range and every tool read the section against the wrong symbols:
+    // `nm` and dyld_info attributed the thread-local slots to whatever stub
+    // happened to sit at the same index. Each slot holds the address of a
+    // descriptor in THIS image, which is what INDIRECT_SYMBOL_LOCAL means.
+    if tlvp_sec.is_some() {
+        for _ in &tlvp_names {
+            indirect.push(INDIRECT_SYMBOL_LOCAL);
+        }
+    }
     let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);
 
     // LINKEDIT layout: [rebase][bind][export][symtab][indirect][strtab].
@@ -1193,6 +1229,10 @@ pub fn link(
     }
     if let Some(gi) = got_sec {
         out_secs[gi].reserved1 = ind_cursor;
+        ind_cursor += (got_names.len() + local_got_names.len()) as u32;
+    }
+    if let Some(ti) = tlvp_sec {
+        out_secs[ti].reserved1 = ind_cursor;
     }
 
     // --- Write header + load commands. -------------------------------------
