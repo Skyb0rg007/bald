@@ -137,6 +137,57 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 150): thread-locals; and what "more tests" actually found
+
+Asked what else to test, the useful move was to probe features rather than
+chase coverage percentages. Four probes, three answers and one more bug.
+
+**Thread-locals aborted at runtime**, while the structural test passed —
+correct `__thread_vars` with `S_THREAD_LOCAL_VARIABLES`, correct
+`__tlv_bootstrap` bind, correct access sequence. Two independent faults:
+
+  * `MH_HAS_TLV_DESCRIPTORS` was never set. dyld installs the real accessor
+    only for images that ADVERTISE descriptors; without it every descriptor
+    kept the placeholder and the first access died in `_tlv_bootstrap_error`.
+  * With that fixed dyld got far enough to reject the image outright —
+    *"malformed thread-local, offset=0x104670010 is larger than total
+    size=0x4"*. A `tlv_descriptor` is `{ thunk, key, offset }` and the
+    relocation on the third field names the variable's symbol, so applying it
+    normally left the linked ADDRESS where dyld wants an offset into the
+    thread-local region. It is now region-relative, and nothing in
+    `__thread_vars` is rebased any more: the thunk is bound, the offset is
+    not a pointer.
+
+Verified against ld64 with three variables (offsets 0, 8, 16 — distinct, not
+accidentally zero) and a second thread proving the copies are per-thread.
+
+**x86-64 output runs** — confirmed under Rosetta, and now tested. Every
+x86-64 test until now was structural, on a host that could not execute the
+result; given the arm64 backend shipped two runtime-only bugs, "it parses"
+was never evidence for this one either.
+
+**Links are deterministic** — now asserted, because determinism underwrites
+every byte-identity claim made about this backend and nothing else would
+notice a hash-ordered table leaking into the output.
+
+**Static archives are not supported on the Mach-O path.** `bald: libh.a: not
+a 64-bit Mach-O object`, and `-l<name>` searches only `.dylib` and `.tbd`,
+never `.a`. The ELF path has full archive support — lazy extraction driven by
+a reachability fixpoint — and the Mach-O path has none of it. This is the
+largest remaining functional gap on macOS and is unimplemented rather than
+broken.
+
+### A note on chasing coverage numbers
+
+`bald-macho-reloc` sat at 60.3% and looked like the obvious target. It is
+partly a measurement artifact: the crate is instantiated in several test
+binaries, and per-function output lists every copy — including ones in
+binaries that never link Mach-O and are 0% by construction. The merged
+per-file figure is the meaningful one. Feature probes found four real
+defects in this round and the previous one; the coverage percentage found
+none of them. `bald-macho-dyld` did move on its own merit, 93.4% → 98.4%,
+because dlopen exercises the export trie and bind opcodes for real.
+
 ## Update — 2026-07-29 (round 149): GOT slots for local definitions — C++ exceptions unwind
 
 Round 148 left one bug diagnosed and unfixed: throwing a **class** segfaulted
