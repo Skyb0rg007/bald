@@ -137,6 +137,195 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 148): first run on real macOS — two probes that could never pass, and a binary that could never run
+
+Every round before this one was measured on Linux. This one is an Apple M4
+(4 P + 6 E cores, 16 GB, macOS 26.1), which is the environment the note at
+the bottom of this file has been waiting for: *"a Mach-O benchmark is worth
+adding once a comparable macOS toolchain is available here."*
+
+**bald had never been built on macOS.** Five Linux-only seams, all in
+perf/plumbing rather than linker logic: `memfd_create` (now an unlinked
+temp file off-Linux), `MADV_HUGEPAGE` and `MADV_POPULATE_WRITE` (no Darwin
+equivalent — the populate crew is not *started* there rather than spun on a
+no-op), `__errno_location` (via `io::Error::last_os_error`), and glibc
+`mallopt`. These are the workspace's first `cfg(target_os)` uses.
+
+**The Mach-O and PE test probes were constant-false — on every host, since
+they were written.** Both spelled the same mistake:
+
+```
+clang -target arm64-apple-macos11 -x c -c - -o /dev/null -   # `-` TWICE
+→ clang: error: cannot specify -o when generating multiple output files
+```
+
+Two inputs plus `-o` is an error, so `have_tools()` returned false
+everywhere and all 16 Mach-O tests skip-passed; `pe.rs` had the identical
+defect and its 11 tests with it. Round 73 read the resulting zero coverage
+as "this container lacks osxcross/mingw". It was not the container. **27
+tests had never executed anywhere.** With the probes fixed, 16/16 Mach-O and
+9/11 PE tests run and pass here (the 2 PE failures were a broken test
+helper, below; 1 still skips for mingw/wine).
+
+**Executing the output — the oracle Linux never had — found two real bugs.**
+
+| bug | effect | reference linkers |
+|---|---|---|
+| output written 0644 | every Mach-O binary bald produced was `permission denied` | ld64 and ld64.lld both write 0755 |
+| file padded to the next 16K page | 15 897 bytes past the last segment; `codesign -v` → *"main executable failed strict validation"* | both end the file on the signature's last byte, 0 trailing |
+
+Both fixed. A bald-linked binary now runs (`hello`, exit 7, matching ld64)
+and `codesign -vvv` reports *valid on disk, satisfies its Designated
+Requirement*. The structural tests could not have caught either one: the
+CodeDirectory was internally consistent the whole time.
+
+**Six test bugs that were only ever hidden by the skips.** The signature
+test read the SuperBlob's blob-index offset at byte 20 instead of 16, so it
+used `0xfade0c02` — the CodeDirectory *magic* — as an offset. Two tests
+parsed `llvm-objdump --macho -s` as a byte dump when it prints 32-bit
+*words*, and matched unpadded addresses against zero-padded ones. `pe.rs`'s
+`read_at_rva` tested its accumulated `(va, off, size)` after every line,
+but the fields print VirtualSize → VirtualAddress → … → PointerToRawData,
+so it matched `.data`'s address holding `.text`'s file offset and read the
+wrong section entirely. In all six the linker was already correct.
+
+**Two fixtures were testing the compiler, not the linker.** A single-TU
+`__attribute__((ifunc))` puts the alias and its resolver at the same
+address, and clang 17 and 22 both fold every reference to the section
+symbol — the `STT_GNU_IFUNC` symbol never reaches a relocation, so no
+linker can know an IPLT is wanted. On that input `ld.lld` emits exactly what
+bald emits: nothing. Split across TUs (which is how glibc is built) bald
+produces `.iplt`, `.igot` and `R_AARCH64_IRELATIVE` correctly. Likewise a
+`static __thread` that is never written folds to a constant, leaving no
+TLSDESC sequence to keep; the fixture now has writers. These passed on
+Linux only because an older toolchain happened not to optimise.
+
+**Suite on macOS: 271 passed, 0 failed**, with a census of 173 skips — 172
+x86-64-Linux-ELF integration tests (this host cannot assemble or run them;
+they now skip *visibly* instead of failing) and 1 needing mingw/wine.
+
+### Coverage on macOS: the Mach-O backend, finally measured
+
+`-C instrument-coverage` over the whole suite. Round 73 measured these
+crates at **0-2%** — the number a permanently-false probe produces:
+
+| crate | regions | lines |
+|---|---:|---:|
+| bald-macho-unwind | 100.00% | 100.00% |
+| bald-macho-link | 97.92% | 97.96% |
+| bald-macho-sign | 97.28% | 100.00% |
+| bald-macho-dyld | 93.35% | 94.17% |
+| bald-macho-write | 92.83% | 95.07% |
+| bald-macho-input | 84.06% | 88.37% |
+| **bald-macho-reloc** | **60.32%** | 69.42% |
+| **bald-macho-core** | **58.33%** | 53.60% |
+| **bald-macho** | **43.33%** | 36.62% |
+
+The link driver, writer, signer and unwind builder are now genuinely
+covered. The three weak ones are the standing to-do list: `macho-reloc`
+(relocation kinds no fixture emits), `macho-core` and `macho` (format
+constants and accessors reached only by paths no test takes).
+
+**Workspace total on macOS is 54.27% regions / 56.39% lines — BELOW the
+69.0%/69.8% round 74 measured on Linux**, and that is expected rather than a
+regression: the 172 skipped x86-64 ELF tests are exactly the ones that cover
+the ELF core. On this host `bald-output-rel` is 0.00% (relocatable `-r`
+output is never exercised), `lto.rs` 2.09% (the plugin is Linux-only by
+construction), and resolve/reloc/output-apply sit at 33-36% against the
+94.5%/93.1% they reach on Linux. **macOS is not a substitute for the Linux
+suite; it is the only place the Mach-O half can be tested at all.** Both
+hosts are now load-bearing.
+
+### The first Mach-O benchmark
+
+`scripts/bench-macho.py`. arm64 call-chain corpora, every linker's output
+**executed** and its exit code checked before any timing is believed
+(round 132's rule), each linker exec'd directly (round 114's rule).
+
+| objects | bald | ld64.lld | ld (Apple, ld-1230.1) |
+|---:|---:|---:|---:|
+| 500 | **11.85 ms** | 24.72 ms (2.09x) | 26.38 ms (2.23x) |
+| 1000 | **21.21 ms** | 33.25 ms (1.57x) | 34.41 ms (1.62x) |
+| 2000 | **39.98 ms** | 49.49 ms (1.24x) | 50.02 ms (1.25x) |
+
+bald wins every size — and the lead **shrinks with scale**, which is the
+opposite of the ELF standings, where the many-object regime is where bald
+wins outright. bald is ~linear (1.79x, 1.88x per doubling); ld64.lld and
+ld64 are sub-linear (1.35x, 1.49x). They pay a large fixed startup that
+amortises; bald pays almost none and then more per object.
+
+The cause is structural, not mysterious: **the Mach-O backend is serial.**
+`rayon` appears in exactly one of the nine `bald-macho-*` crates — the
+signature hasher. Parse, layout, relocate and write are single-threaded, and
+the writer builds the whole image in one `Vec<u8>` and `write_all`s it,
+against the ELF path's parallel fused copy+relocate into the output mmap
+(`par_iter` across seven crates). On a 10-core M4 the Mach-O path is
+leaving most of the machine idle. That is where the next macOS work is.
+
+Two smaller findings: `--stats` is silently a **no-op** on Mach-O (the
+`Timer` is constructed after the backend dispatch returns), so the path that
+most needs phase instrumentation has none; and the argv fast path reads
+`/proc/self/cmdline`, so macOS falls back to `std::env::args` with a leaked
+`String` per argument — one allocation per object on a 2000-object link.
+
+The fork early-exit is **within noise here** (+0.26 ms median of 15 at 2000
+objects, ~0.7%). It earns its keep on Linux by hiding the unmapping of
+gigabytes of inputs; the Mach-O path has little to tear down.
+
+### Why mold and wild are absent from that table
+
+Neither can link Mach-O, so neither can produce a macOS binary:
+
+- **mold** — Homebrew's own caveat states it: *"Support for Mach-O targets
+  has been removed."* It still runs here as an ELF cross-linker.
+- **wild** — 0.9.0 has Mach-O behind `--features macho`. Rebuilt with it, it
+  rejects `-l`/`-L` (so it cannot reach libSystem) and fails a *three*-object
+  link with `Relocation -4294967840 outside of bounds`. It also selects the
+  output format from the host OS and rejects `--target`/`-m`, so on macOS it
+  cannot be pointed at ELF either. Unusable here in both directions.
+
+ld64 (Apple `ld-1230.1`) and `ld64.lld` are therefore the only valid Mach-O
+opponents, which is what the table uses.
+
+### ELF cross-links on Apple silicon — and a warm-cache trap
+
+mold does run here, so the ELF path can be compared on an M4 — the first
+non-x86-64 host these standings have seen. 500 aarch64-linux objects, every
+linker writing a **fresh output** each run:
+
+| linker | best | median | vs bald |
+|---|---:|---:|---:|
+| bald | **13.86 ms** | 14.94 ms | 1.00x |
+| ld.lld | 19.49 ms | 20.23 ms | 1.41x |
+| mold | 37.02 ms | 38.37 ms | 2.67x |
+
+Read mold's column with care: it is cross-linking from a host it is not
+tuned for, and that is not the configuration its own benchmarks use.
+
+The first version of this measurement was **wrong, and wrong in the
+direction that flattered bald** — it reported bald at 2.38 ms, a 16.10x lead
+over mold. Relinking identical inputs to the *same output path* is precisely
+what bald's fast-relink cache exists to short-circuit, so bald was serving a
+warm relink while mold and ld.lld did full links every iteration:
+
+| bald, 500 objects | best |
+|---|---:|
+| same output, cache on | 2.53 ms ← the invalid number |
+| `BALD_CACHE=0` | 6.60 ms |
+| fresh output each run (true cold link) | 13.86 ms |
+
+A 5.5x error. The Mach-O table above is unaffected and was re-checked:
+`link_macho` returns before `cache::init_for_output`, so that backend has no
+cache at all (no `.bald-cache` is written), and same-output vs fresh-output
+timings agree within noise (11.50 vs 11.68 ms at 500 objects).
+
+The generalisation for this file: round 132's rule was *verify the link
+actually happened*. That is not enough. **Verify that every linker in the
+row did the same amount of work** — a cache that makes one of them skip the
+job is as invisible, and as fatal, as a link that failed. bald's 2.55 ms
+warm relink is a real capability that mold and lld have no equivalent for;
+it just is not a number that belongs in the same column as their cold links.
+
 ## Update — 2026-07-27 (round 147): the digest fusion, priced before it was built — and not built
 
 Round 146 named the build-id digest as the largest stalled-load site (15.17%
@@ -7426,5 +7615,7 @@ now also does dynamic linking, PIE, shared libraries, symbol versioning,
 TLS, IFUNC, `-E`/`--export-dynamic`, and Mach-O (arm64 + x86-64) — so it
 no longer carries a feature deficit against the competitors on the common
 paths. Workload 3
-above already exercises the full dynamic path; a Mach-O benchmark is worth
-adding once a comparable macOS toolchain is available here.
+above already exercises the full dynamic path; the Mach-O benchmark this
+note used to ask for now exists — `scripts/bench-macho.py`, first run in
+round 148 on an Apple M4, where bald beats both ld64.lld and Apple's ld at
+500/1000/2000 objects.
