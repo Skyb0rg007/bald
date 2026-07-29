@@ -741,7 +741,14 @@ pub fn link(
     let n_slots = bald_macho_sign::n_code_slots(code_sig_off as u64);
     let code_sig_size = bald_macho_sign::signature_size(&sig_ident, n_slots) as u32;
     let linkedit_size = (code_sig_off + code_sig_size) as u64 - linkedit_fileoff;
-    let file_end = align_up(code_sig_off as u64 + code_sig_size as u64, page);
+    // The image ends exactly where the signature does — NOT at the next page
+    // boundary. Padding past the last segment leaves bytes no load command
+    // accounts for, and the kernel's strict validation rejects that:
+    // `codesign -v` reports "main executable failed strict validation" on an
+    // otherwise well-formed binary. Both ld64 and ld64.lld end the file on
+    // the signature's last byte (measured: 0 trailing bytes; bald padded
+    // 15897). Only __LINKEDIT's *vmsize* is page-rounded, which it already is.
+    let file_end = code_sig_off as u64 + code_sig_size as u64;
     out.resize(file_end as usize, 0);
     out[rebase_off as usize..][..rebase_blob.len()].copy_from_slice(&rebase_blob);
     out[bind_off as usize..][..bind_blob.len()].copy_from_slice(&bind_blob);
@@ -815,7 +822,28 @@ pub fn link(
     );
     out[code_sig_off as usize..][..sig.len()].copy_from_slice(&sig);
 
-    std::fs::write(output, &out)?;
+    write_executable(output, &out)?;
+    Ok(())
+}
+
+/// Write the finished image and make it runnable.
+///
+/// `fs::write` leaves the default 0644, so the link "succeeds" and the
+/// binary it produced cannot be executed — `permission denied`. ld64 and
+/// ld64.lld both emit 0755. The mode is also set explicitly after the write
+/// because `OpenOptions::mode` applies only when the file is *created*, and
+/// relinking over a previous output would otherwise keep its old mode.
+fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o755)
+        .open(output)?;
+    f.write_all(out)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o755))?;
     Ok(())
 }
 
