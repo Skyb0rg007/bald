@@ -140,6 +140,7 @@ pub fn write_unwind_info(
 #[allow(clippy::too_many_arguments)]
 pub fn build_symtab(
     out_secs: &[OutSec],
+    sec_order: &[usize],
     placements: &[Vec<Option<Placement>>],
     objects: &[MachoObject],
     common_syms: &[(Vec<u8>, u64, u8)],
@@ -149,7 +150,7 @@ pub fn build_symtab(
 ) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32) {
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
-    let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(out_secs, out_sec) as u8 };
+    let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(sec_order, out_sec) as u8 };
     for (oi, obj) in objects.iter().enumerate() {
         for sym in &obj.symbols {
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
@@ -231,23 +232,17 @@ pub fn build_symtab(
     (nlists, strtab, import_index, ndef)
 }
 
-/// 1-based output section number in emission order (__TEXT sects, then others).
-pub fn out_sec_number(out_secs: &[OutSec], target: usize) -> usize {
-    let mut n = 0usize;
-    // __TEXT sections first, then the rest, matching write_header order.
-    for pass in [true, false] {
-        for (i, s) in out_secs.iter().enumerate() {
-            let is_text = s.segname == "__TEXT";
-            if is_text != pass {
-                continue;
-            }
-            n += 1;
-            if i == target {
-                return n;
-            }
-        }
-    }
-    0
+/// 1-based output section number, given the section indices in the order the
+/// segments emit them (`text_out` then `data_out`).
+///
+/// This has to be driven by the emission order rather than recomputed from
+/// `out_secs`, because the two differ: the synthetic sections (__stubs, __got,
+/// __thread_ptrs) are appended to `out_secs` after the input-derived ones but
+/// emitted first within their segment. Deriving the number from `out_secs`
+/// order gave every symbol `n_sect = 1` — nominally __TEXT,__stubs — so `nm`
+/// typed them `S` instead of `T` and lldb could not resolve a single name.
+pub fn out_sec_number(order: &[usize], target: usize) -> usize {
+    order.iter().position(|&i| i == target).map_or(0, |p| p + 1)
 }
 
 // --- Field read/write helpers ----------------------------------------------

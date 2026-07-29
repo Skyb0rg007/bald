@@ -617,10 +617,13 @@ pub fn link(
 
     // Common symbols are now defined at their __common address. Record their
     // (name, address, section number) for the symbol table / exports too.
+    // Section numbers are positions in the order the segments emit their
+    // sections, which is these two lists back to back.
+    let sec_order: Vec<usize> = text_out.iter().chain(data_out.iter()).copied().collect();
     let mut common_syms: Vec<(Vec<u8>, u64, u8)> = Vec::new();
     if let Some(cs) = common_sec {
         let base_addr = out_secs[cs].addr;
-        let nsect = out_sec_number(&out_secs, cs) as u8;
+        let nsect = out_sec_number(&sec_order, cs) as u8;
         for (name, off) in &common_layout {
             let addr = base_addr + off;
             globals.insert(name.clone(), Def::Common { addr });
@@ -1032,7 +1035,7 @@ pub fn link(
     // the dysymtab index ranges). The indirect table references imports by
     // their symtab index.
     let (nlists, strtab, import_index, ndef) =
-        build_symtab(&out_secs, &placements, &objects, &common_syms, &import_syms, &import_set, &globals);
+        build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms, &import_set, &globals);
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 
     phase("macho-symtab");
