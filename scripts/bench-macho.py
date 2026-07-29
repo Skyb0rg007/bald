@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Mach-O link benchmark for macOS: bald vs ld64.lld vs Apple ld (ld-prime).
+
+BENCHMARKS.md has carried the note "a Mach-O benchmark is worth adding once a
+comparable macOS toolchain is available here" since the ELF standings were
+first written. This is that benchmark. It deliberately repeats the rules the
+ELF rounds paid for:
+
+  * exec each linker DIRECTLY. A bash `run-with` wrapper adds a fixed ~4.5 ms
+    to every sample, which pulls every ratio toward 1 (round 114).
+  * verify the link WORKED before believing a number. A failed link is fast
+    and its timings look entirely plausible (round 132). Every linker's
+    output is executed once and must return the workload's known exit code.
+  * report best-of-N and median. Best-of-N is the low-noise estimator; the
+    median says whether the best was a fluke.
+  * name the regime. These are many-input links, which is bald's design
+    target, not a claim about every link shape.
+
+Unlike the ELF harness this does NOT compare byte-identical outputs: the
+three linkers make different (all legal) layout choices, so only behaviour
+is comparable.
+
+Usage:
+    scripts/bench-macho.py [--n 500] [--runs 11] [--corpus DIR] [--keep]
+"""
+
+import argparse
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def expected_exit(n: int) -> int:
+    """What the linked chain must return: step0(1) accumulates one `val` per
+    object, so the result is (1 + n) & 63 — a function of the corpus size, not
+    a constant. Getting this wrong is the same class of error the exit-code
+    check exists to catch, so it is derived rather than hardcoded."""
+    return (1 + n) & 63
+
+
+def sdk_path() -> str:
+    return subprocess.run(
+        ["xcrun", "--show-sdk-path"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def build_corpus(d: Path, n: int) -> None:
+    """A chain of n objects that call each other, plus data and rodata.
+
+    The chain matters: it makes every object genuinely reachable, so no
+    linker can win by dropping work, and main returns a value derived from
+    the whole chain — a link that silently lost an object cannot produce it.
+    """
+    if (d / f"s{n - 1}.o").exists():
+        return
+    d.mkdir(parents=True, exist_ok=True)
+    print(f"==> generating {n} arm64 Mach-O objects in {d}")
+    for i in range(n):
+        nxt = i + 1
+        decl = f"extern int step{nxt}(int);" if nxt < n else ""
+        body = f"return step{nxt}(x + val{i});" if nxt < n else f"return x + val{i};"
+        (d / f"s{i}.c").write_text(
+            f"{decl}\n"
+            f"int val{i} = 1;\n"
+            f"static int h{i}(int x){{ int r=x; for(int j=0;j<10;j++) r=r*31+j; return r; }}\n"
+            f"int step{i}(int x){{ {body} }}\n"
+            f'const char msg{i}[] = "padding string for rodata content in object {i}";\n'
+        )
+    (d / "main.c").write_text(
+        "extern int step0(int);\nint main(void){ return step0(1) & 63; }\n"
+    )
+    srcs = sorted(str(p.name) for p in d.glob("*.c"))
+    subprocess.run(
+        ["xargs", "-P", str(os.cpu_count() or 4), "-n", "16",
+         "clang", "-target", "arm64-apple-macos11", "-c", "-O1"],
+        input="\n".join(srcs), text=True, cwd=d, check=True,
+    )
+
+
+def linkers(sdk: str, objs: list, out_stem: Path) -> dict:
+    """argv per linker. Each gets the minimal set it needs for the same job.
+
+    The flag sets differ because the drivers differ (bald infers the arch and
+    platform from the inputs; ld64 and lld want them spelled out). The WORK
+    is the same: same objects, same libSystem, same kind of output.
+    """
+    libdir = f"{sdk}/usr/lib"
+    common_ld64 = ["-syslibroot", sdk, "-arch", "arm64",
+                   "-platform_version", "macos", "15.0", "15.0"]
+    return {
+        "bald": [str(ROOT / "target/release/bald"), "-o", f"{out_stem}.bald",
+                 *objs, "-lSystem", "-L", libdir],
+        "bald --no-fork": [str(ROOT / "target/release/bald"), "--no-fork",
+                           "-o", f"{out_stem}.baldnf", *objs, "-lSystem", "-L", libdir],
+        "ld64.lld": ["ld64.lld", "-o", f"{out_stem}.lld", *objs,
+                     "-lSystem", "-L", libdir, *common_ld64],
+        "ld (Apple)": ["ld", "-o", f"{out_stem}.ld", *objs,
+                       "-lSystem", "-L", libdir, *common_ld64],
+    }
+
+
+def verify(name: str, argv: list, out: str, want: int) -> None:
+    """Link once, then RUN the result. Timing a broken link is the trap."""
+    r = subprocess.run(argv, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"{name}: link failed\n{r.stderr[:2000]}")
+    if not os.path.exists(out):
+        raise SystemExit(f"{name}: link reported success but wrote no {out}")
+    os.chmod(out, 0o755)
+    e = subprocess.run([out], capture_output=True).returncode
+    if e != want:
+        raise SystemExit(f"{name}: output ran with exit {e}, expected {want}")
+    print(f"    {name:<15} links, runs, exit={e}, {os.path.getsize(out):,} bytes")
+
+
+def bench(argv: list, runs: int) -> list:
+    subprocess.run(argv, capture_output=True)  # warm the page cache
+    samples = []
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        subprocess.run(argv, capture_output=True)
+        samples.append((time.perf_counter() - t0) * 1000.0)
+    return samples
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--n", type=int, default=500, help="objects in the corpus")
+    ap.add_argument("--runs", type=int, default=11)
+    ap.add_argument("--corpus", default=None)
+    ap.add_argument("--keep", action="store_true", help="keep linked outputs")
+    args = ap.parse_args()
+
+    for tool in ("clang", "ld", "ld64.lld"):
+        if shutil.which(tool) is None:
+            raise SystemExit(f"missing {tool}; ld64.lld comes from `brew install lld`")
+
+    sdk = sdk_path()
+    corpus = Path(args.corpus) if args.corpus else Path(
+        os.environ.get("TMPDIR", "/tmp")) / "bald-bench-macho" / f"w{args.n}"
+    build_corpus(corpus, args.n)
+
+    objs = ["main.o"] + sorted(
+        (p.name for p in corpus.glob("s*.o")), key=lambda s: int(s[1:-2])
+    )
+    out_stem = corpus / "out"
+
+    print(f"\n== corpus: {args.n} objects, {corpus}")
+    print(f"== host:   {os.uname().machine}, {os.cpu_count()} logical CPUs, SDK {Path(sdk).name}")
+    print(f"\n== correctness (every linker's output is executed)")
+    cmds = linkers(sdk, objs, out_stem)
+    outs = {"bald": f"{out_stem}.bald", "bald --no-fork": f"{out_stem}.baldnf",
+            "ld64.lld": f"{out_stem}.lld", "ld (Apple)": f"{out_stem}.ld"}
+    cwd = os.getcwd()
+    os.chdir(corpus)
+    try:
+        for name, argv in cmds.items():
+            verify(name, argv, outs[name], expected_exit(args.n))
+
+        print(f"\n== timing: best and median of {args.runs}")
+        results = {}
+        for name, argv in cmds.items():
+            s = bench(argv, args.runs)
+            results[name] = (min(s), statistics.median(s))
+        base = results["bald"][0]
+        print(f"    {'linker':<15} {'best':>9} {'median':>9}   vs bald")
+        for name, (b, m) in sorted(results.items(), key=lambda kv: kv[1][0]):
+            print(f"    {name:<15} {b:>7.2f}ms {m:>7.2f}ms   {b / base:>5.2f}x")
+    finally:
+        os.chdir(cwd)
+        if not args.keep:
+            for p in outs.values():
+                Path(p).unlink(missing_ok=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
