@@ -913,6 +913,73 @@ fn link_pe(args: &args::Args) -> Result<()> {
     Ok(())
 }
 
+/// Pull the archive members a link actually needs, and only those.
+///
+/// Classic lazy extraction: seed the wanted set with the undefined externals
+/// of the explicitly-listed objects, pull any member that defines one of them,
+/// and repeat with that member's own undefined externals until nothing new is
+/// wanted. Because it iterates to a fixpoint rather than making one ordered
+/// pass, members that reference each other in either direction resolve without
+/// the caller having to order the archives (GNU's `--start-group`).
+///
+/// A member is only consulted for symbols still undefined after the real
+/// objects, so an archive that happens to also define something a dylib
+/// exports does not get dragged in by that alone.
+fn extract_archive_members(
+    objects: &mut Vec<macho_input::MachoObject>,
+    members: Vec<macho_input::MachoObject>,
+) {
+    if members.is_empty() {
+        return;
+    }
+    let undefined = |o: &macho_input::MachoObject| -> Vec<Vec<u8>> {
+        o.symbols
+            .iter()
+            .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef() && !s.is_common())
+            .map(|s| o.sym_name(s).to_vec())
+            .collect()
+    };
+    // symbol -> index of the first member defining it. A common symbol counts:
+    // it satisfies a reference just as a section definition does.
+    let mut defines: rustc_hash::FxHashMap<Vec<u8>, usize> = Default::default();
+    for (i, m) in members.iter().enumerate() {
+        for s in &m.symbols {
+            if s.is_stab() || !s.is_ext() || !(s.is_defined_sect() || s.is_common()) {
+                continue;
+            }
+            defines.entry(m.sym_name(s).to_vec()).or_insert(i);
+        }
+    }
+
+    let mut wanted: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
+    let mut queue: Vec<Vec<u8>> = Vec::new();
+    for o in objects.iter() {
+        for n in undefined(o) {
+            if wanted.insert(n.clone()) {
+                queue.push(n);
+            }
+        }
+    }
+    let mut pulled = vec![false; members.len()];
+    while let Some(name) = queue.pop() {
+        let Some(&i) = defines.get(&name) else { continue };
+        if pulled[i] {
+            continue;
+        }
+        pulled[i] = true;
+        for n in undefined(&members[i]) {
+            if wanted.insert(n.clone()) {
+                queue.push(n);
+            }
+        }
+    }
+    for (i, m) in members.into_iter().enumerate() {
+        if pulled[i] {
+            objects.push(m);
+        }
+    }
+}
+
 fn link_macho(args: &args::Args) -> Result<()> {
     // Two passes: objects parse first so the target arch is known, then
     // dylibs — binary or TAPI text stubs (.tbd), which are what macOS SDKs
@@ -923,12 +990,29 @@ fn link_macho(args: &args::Args) -> Result<()> {
     }
     let mut objects = Vec::new();
     let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind)> = Vec::new();
+    // Archive members are parsed but NOT linked in: which ones are pulled is
+    // decided by the reachability fixpoint below.
+    let mut archive_members: Vec<macho_input::MachoObject> = Vec::new();
     let mut resolve_lib = |path: &std::path::Path| -> Result<()> {
         let data = std::fs::read(path)?;
         if macho_input::is_tbd(&data) {
             dylib_paths.push((path.to_path_buf(), DylibKind::Tbd));
         } else if macho_input::filetype(&data) == macho::MH_DYLIB {
             dylib_paths.push((path.to_path_buf(), DylibKind::Binary));
+        } else if data.starts_with(input::archive::ARCHIVE_MAGIC)
+            || data.starts_with(input::archive::THIN_MAGIC)
+        {
+            // A linker leaks by design (see bald-input): the members borrow
+            // the archive's bytes for the rest of the process.
+            let thin = data.starts_with(input::archive::THIN_MAGIC);
+            let bytes: &'static [u8] = Vec::leak(data);
+            let name: &'static str = String::leak(path.display().to_string());
+            for m in input::archive::parse_archive(name, bytes, thin)? {
+                archive_members.push(macho_input::parse_bytes(
+                    m.name.to_string(),
+                    m.data.to_vec(),
+                )?);
+            }
         } else {
             objects.push(macho_input::parse(path)?);
         }
@@ -938,9 +1022,12 @@ fn link_macho(args: &args::Args) -> Result<()> {
         match &input.kind {
             args::InputKind::File(path) => resolve_lib(std::path::Path::new(path))?,
             args::InputKind::Lib(name) => {
-                // -lfoo → libfoo.dylib, then libfoo.tbd, in the search path.
+                // -lfoo → libfoo.dylib, .tbd, then .a, in the search path.
+                // ld64 prefers a dylib over an archive of the same name, and
+                // an SDK ships .tbd stubs where the dylib itself is in the
+                // shared cache.
                 let found = args.lib_dirs.iter().find_map(|dir| {
-                    ["dylib", "tbd"]
+                    ["dylib", "tbd", "a"]
                         .iter()
                         .map(|ext| dir.join(format!("lib{name}.{ext}")))
                         .find(|p| p.exists())
@@ -952,6 +1039,7 @@ fn link_macho(args: &args::Args) -> Result<()> {
             }
         }
     }
+    extract_archive_members(&mut objects, archive_members);
     let arch_name = objects.first().and_then(|o| {
         macho_layout::Arch::from_cputype(o.cputype).map(|a| match a {
             macho_layout::Arch::Arm64 => "arm64",
