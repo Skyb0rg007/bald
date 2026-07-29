@@ -137,6 +137,58 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 149): GOT slots for local definitions — C++ exceptions unwind
+
+Round 148 left one bug diagnosed and unfixed: throwing a **class** segfaulted
+while throwing an `int` was fine. Fixed, on both architectures.
+
+**The rule bald was missing: a GOT-kind relocation does not require its target
+to be imported.** bald built GOT slots only for imports, so against a local
+definition it resolved the relocation to the *symbol* rather than to a slot
+holding the symbol's address — and the consumer indirects through whatever it
+is handed, so it read the symbol's first word instead of its address.
+
+C++ exception handling hits this two ways at once, which is why it took two
+attempts to get the scope right:
+
+| relocation | what it wants | C++ use |
+|---|---|---|
+| `POINTER_TO_GOT` / `X86_64_RELOC_GOT` | the slot's ADDRESS | LSDA type table (`indirect\|pcrel\|sdata4`) |
+| `GOT_LOAD_*` | load FROM the slot | vtable references, kept interposable |
+
+`Imports::local_got` holds the slots: after the import slots in `__got`,
+filled with the symbol's linked address, one rebase each (they are in-image
+pointers, so a slid image needs them fixed up), and `INDIRECT_SYMBOL_LOCAL`
+in the indirect symbol table, which has one entry per slot.
+
+**Two wrong scopes, both caught by measurement rather than reasoning.** The
+first keyed on `import_ref_kind` including `ImportRef::Call`, which handed
+every local `BRANCH26` — an ordinary direct call — a GOT slot, and changed the
+output of links that need none. The second narrowed to `POINTER_TO_GOT`
+alone; that passed the entire suite and broke only a fixture with
+inheritance, because vtable loads use `GOT_LOAD` against a local definition.
+The correct scope is `ImportRef::Got`, no more and no less. Both wrong
+versions are now pinned by tests.
+
+Verified **byte-identical** on the 500-object C corpus, hello and a dylib:
+links with no GOT-kind reference to a local definition are untouched. Against
+ld64 on a fixture with vtables, a virtual destructor, catch-by-base, multiple
+catch clauses and a pointer type: bald returns the same value, on arm64 and —
+under Rosetta — x86-64, which has the identical defect via
+`X86_64_RELOC_GOT`.
+
+Cost: **+0.12 ms, +1.0%** on the 500-object link (paired, median of 45) for
+one extra relocation pass. It could be folded into the existing import scan;
+it is left separate because the import scan is gated on `has_dyld` and the
+two concerns read better apart.
+
+A methodology note worth keeping. The first byte-identity check reported
+DIFFERS on links that should not have changed, and the difference was one
+byte plus the signature region. The cause was the comparison, not the code:
+bald's ad-hoc signature takes its CodeDirectory identifier from the output
+**file name**, so `out.before` and `out.after` can never be byte-identical.
+Same name, different directories.
+
 ## Update — 2026-07-29 (round 148): first run on real macOS — two probes that could never pass, and a binary that could never run
 
 Every round before this one was measured on Linux. This one is an Apple M4
@@ -227,8 +279,7 @@ word is `__ZTVN10__cxxabiv117__class_type_infoE + 16`; bound with addend 0
 it pointed at the vtable's start. ld64 emits 16 for the same input.
 
 **C++ exceptions segfault when a CLASS type is thrown** (`throw int` is
-fine). This one is found, diagnosed and NOT fixed — the test is `#[ignore]`d
-with the analysis. The LSDA type table uses the DWARF
+fine) — since fixed; see round 149 below. The LSDA type table uses the DWARF
 `indirect|pcrel|sdata4` encoding, so its entry must point at a GOT slot
 *holding* the typeinfo's address, and the object asks for exactly that with
 `ARM64_RELOC_POINTER_TO_GOT` against the locally-defined `__ZTI1B`. bald
@@ -243,10 +294,7 @@ defined symbol it resolves the relocation to the symbol itself:
 
 The personality routine dereferences it, reads the typeinfo's vtable pointer
 as if it were the typeinfo, and calls a virtual function on garbage — the
-same fault address every run. The fix is a *local* GOT: size `__got` for
-defined-symbol entries, fill them with the linked address, emit a rebase per
-slot for PIE, and mark them `INDIRECT_SYMBOL_LOCAL` in the indirect symbol
-table.
+same fault address every run. The fix is a *local* GOT — round 149.
 
 The lesson is the round's thesis restated. Structural verification said the
 unwind tables were byte-for-byte equivalent to ld64's — and they are. What
