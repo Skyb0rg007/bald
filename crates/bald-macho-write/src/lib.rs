@@ -330,18 +330,18 @@ pub fn write_header_and_commands(
         // truncate the file — the later commands are still written — it makes
         // everything after them INVISIBLE, including LC_CODE_SIGNATURE, and
         // arm64 kills an unsigned image with no diagnostic.
-        (MH_DYLIB, flags, 9 + c.chained as u32 + c.dylib_names.len() as u32)
+        (MH_DYLIB, flags, 10 + c.chained as u32 + c.dylib_names.len() as u32)
     } else if c.dynamic_exe {
         // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
         // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
         (
             MH_EXECUTE,
             MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | tlv_flag,
-            10 + c.chained as u32 + c.dylib_names.len() as u32 + 1,
+            11 + c.chained as u32 + c.dylib_names.len() as u32 + 1,
         )
     } else {
         // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
-        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, 8u32 + 1)
+        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, 9u32 + 1)
     };
     let hdr = MachHeader64 {
         magic: MH_MAGIC_64,
@@ -523,6 +523,14 @@ pub fn write_header_and_commands(
             put_load_dylib(out, &mut off, dep);
         }
     }
+
+    // LC_UUID, written as zeros here and filled in once the image is complete
+    // — the UUID is a digest OF the image, so it cannot be known yet. dyld
+    // identifies images by it, and without one a crash report says
+    // "<no uuid>" and cannot symbolicate.
+    put(out, &mut off, &LC_UUID.to_le_bytes());
+    put(out, &mut off, &UUID_CMD_SIZE.to_le_bytes());
+    put(out, &mut off, &[0u8; 16]);
 
     // LC_BUILD_VERSION (macOS 11.0).
     let bv = BuildVersionCommand {

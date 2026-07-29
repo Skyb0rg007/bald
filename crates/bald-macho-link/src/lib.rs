@@ -505,6 +505,7 @@ pub fn link(
         + SYMTAB_CMD_SIZE
         + DYSYMTAB_CMD_SIZE
         + BUILD_VERSION_CMD_SIZE
+        + UUID_CMD_SIZE
         + LINKEDIT_DATA_CMD_SIZE; // LC_CODE_SIGNATURE (arm64 is always signed)
     // Chained fixups replace one 48-byte LC_DYLD_INFO_ONLY with TWO 16-byte
     // linkedit_data_commands (fixups + exports trie), so both the size and the
@@ -1048,6 +1049,27 @@ pub fn link(
     };
     write_header_and_commands(&mut out, &cmds, &out_secs, &text_out, &data_out);
 
+    // Fill LC_UUID now the image is otherwise final.
+    //
+    // The UUID is a digest OF the image, so it cannot be written when the load
+    // command is laid out — it is emitted as zeros and patched here, with the
+    // signature (which hashes everything, this field included) still to come.
+    // Hashing the image with the field zeroed is what keeps it deterministic:
+    // the same inputs give the same UUID, and any change to the output changes
+    // it. dyld identifies images by this, and a crash report on a binary
+    // without one says "<no uuid>" and cannot symbolicate.
+    if let Some(at) = find_uuid_field(&out) {
+        let digest = bald_sha256::sha256(&out[..code_sig_off as usize]);
+        let mut uuid = [0u8; 16];
+        uuid.copy_from_slice(&digest[..16]);
+        // RFC 4122 version 4 / variant 1, which is what ld64 stamps too: the
+        // bytes are a hash rather than random, but tools expect a well-formed
+        // UUID and reject or mis-display one that is not.
+        uuid[6] = (uuid[6] & 0x0f) | 0x40;
+        uuid[8] = (uuid[8] & 0x3f) | 0x80;
+        out[at..at + 16].copy_from_slice(&uuid);
+    }
+
     // Ad-hoc code signature: hashes the finished file up to code_sig_off.
     let sig = bald_macho_sign::build(
         &sig_ident,
@@ -1063,6 +1085,28 @@ pub fn link(
     write_executable(output, &out)?;
     phase("macho-write");
     Ok(())
+}
+
+/// Byte offset of the 16-byte payload of the LC_UUID load command.
+///
+/// Walks the commands rather than trusting a computed position: the command
+/// set varies with output kind, chained-vs-classic fixups and dylib count, and
+/// a stale offset here would silently stamp the UUID over something else.
+fn find_uuid_field(out: &[u8]) -> Option<usize> {
+    let ncmds = u32::from_le_bytes(out.get(16..20)?.try_into().ok()?) as usize;
+    let mut off = 32usize;
+    for _ in 0..ncmds {
+        let cmd = u32::from_le_bytes(out.get(off..off + 4)?.try_into().ok()?);
+        let size = u32::from_le_bytes(out.get(off + 4..off + 8)?.try_into().ok()?) as usize;
+        if size < 8 {
+            return None;
+        }
+        if cmd == LC_UUID && off + 24 <= out.len() {
+            return Some(off + 8);
+        }
+        off += size;
+    }
+    None
 }
 
 /// Write the finished image and make it runnable.

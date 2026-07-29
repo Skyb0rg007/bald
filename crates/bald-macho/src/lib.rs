@@ -136,6 +136,8 @@ pub const X86_64_RELOC_TLV: u8 = 9;
 
 pub const LC_ID_DYLIB: u32 = 0xd;
 pub const LC_UUID: u32 = 0x1b;
+/// `uuid_command`: cmd + cmdsize + 16 raw bytes.
+pub const UUID_CMD_SIZE: u32 = 24;
 
 // --- Rebase opcodes (LC_DYLD_INFO rebase stream) ---------------------------
 
