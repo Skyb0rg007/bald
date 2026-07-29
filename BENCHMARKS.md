@@ -137,6 +137,66 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 156): the 78% was the kernel, and bald is at the floor
+
+Round 155 ended by guessing that `MachoSection`'s two owned `String`s were
+the next thing in `parse`. That guess was wrong, and this round is mostly
+about how it was shown to be wrong.
+
+**Profiling on macOS.** `samply` (installed with cargo) records short runs via
+`--iteration-count`, which is what a 17 ms link needs. Its default wall-clock
+samples were useless here — 94% sat in `libsystem_kernel` because idle rayon
+workers park there, and weighting by `threadCPUDelta` smeared the same
+problem differently. Forcing `--threads=1` removed the parked workers and
+still put **70% of samples in one `libsystem_kernel` address**. That is not
+idle time on a single-threaded run; it is system time in syscalls.
+
+**The decisive evidence was not the profiler.** Symbolication never resolved
+(raw addresses throughout), so the reading was confirmed by an experiment
+instead — link the SAME 2000 objects from one archive rather than 2001
+separate files, which the archive support from round 151 made possible:
+
+| input shape | link |
+|---|---:|
+| 2001 separate files | 17.81 ms |
+| 1 archive, identical members | **5.55 ms** |
+
+Same objects, all 2000 pulled, same output value. **Per-file overhead is 12.26
+ms — 69% of the link.** The `parse` phase drops from 12.1 ms to 0.85 ms when
+the bytes come from one file.
+
+**And that 12.26 ms is the floor.** `perf/floors/input-open-read-floor-macos.c`
+does nothing but open, pread and close the same 2001 files across 10 threads,
+mirroring `mmap_input`'s small-file path: **11.4-12.4 ms** warm. bald is
+within noise of what the kernel costs to look at those files at all.
+
+So the "78% of the link is parse" from round 155 was mostly not bald's code,
+and there is nothing left to win in that path for a many-small-files link.
+ld64 and ld64.lld pay the same toll — they take 50 ms on this corpus, so the
+toll is not what separates them.
+
+### What is actually left
+
+With I/O out of the way, the archive link's 4.93 ms breaks down as:
+
+| phase | wall | cpus |
+|---|---:|---:|
+| dylibs | **1.202 ms** | x1.00 |
+| macho-relocate | 0.827 ms | x1.00 |
+| parse | 0.852 ms | x4.67 |
+| macho-merge | 0.586 ms | x1.00 |
+| extract | 0.491 ms | x1.13 |
+| macho-linkedit | 0.293 ms | x3.42 |
+| macho-resolve | 0.260 ms | x1.00 |
+| macho-write | 0.237 ms | x4.61 |
+| macho-layout | 0.181 ms | x1.00 |
+
+The largest single item is now `dylibs`: parsing `libSystem.tbd`, a 337 KB /
+3828-line text stub, serially on every link. Everything below it is under a
+millisecond and single-threaded. That is the next candidate — but it is worth
+saying plainly that at this point the Mach-O backend's own work is ~5 ms on a
+2000-object link, and the link is dominated by a cost no linker avoids.
+
 ## Update — 2026-07-29 (round 155): the copy was mostly not where it looked
 
 Round 154 ended by naming the last big item: `MachoObject` owned a `Vec<u8>`,
