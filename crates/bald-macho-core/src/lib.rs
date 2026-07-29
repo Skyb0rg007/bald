@@ -143,6 +143,15 @@ pub struct Imports {
     pub names: rustc_hash::FxHashSet<Vec<u8>>,
     /// TLV descriptor name → its __thread_ptrs slot address.
     pub tlv: FxHashMap<Vec<u8>, u64>,
+    /// A GOT slot for a symbol DEFINED in this image, keyed by name.
+    ///
+    /// GOT slots are usually an import mechanism, but a relocation can ask for
+    /// one against a local definition — `ARM64_RELOC_POINTER_TO_GOT` in a C++
+    /// LSDA type table is the common case, because the DWARF
+    /// `indirect|pcrel|sdata4` encoding requires a slot to indirect through.
+    /// Such a slot holds the symbol's linked address and is rebased rather
+    /// than bound.
+    pub local_got: FxHashMap<Vec<u8>, u64>,
 }
 
 /// How an import is referenced: a call needs a stub, a GOT load needs a slot.

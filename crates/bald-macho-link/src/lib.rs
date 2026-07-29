@@ -220,6 +220,69 @@ pub fn link(
             }
         }
     }
+    // A GOT slot can also be wanted for a symbol DEFINED in this image.
+    //
+    // `ARM64_RELOC_POINTER_TO_GOT` says "store the (pc-relative) address of
+    // the GOT slot for this symbol", and nothing about it requires the symbol
+    // to be imported. C++ exception handling relies on that: the LSDA type
+    // table uses the DWARF `indirect|pcrel|sdata4` encoding, so its entries
+    // must point at a slot *holding* the typeinfo's address — and the typeinfo
+    // of a locally-defined class is itself local.
+    //
+    // Resolving such a relocation straight to the symbol (which is what
+    // happened before this existed) makes the personality routine dereference
+    // the typeinfo and use its vtable pointer AS the typeinfo, then call a
+    // virtual function on it. `throw 7` was fine; `throw SomeClass{}`
+    // segfaulted.
+    //
+    // These slots hold an in-image address, so they are rebased, not bound,
+    // and they carry INDIRECT_SYMBOL_LOCAL in the indirect symbol table.
+    let mut local_got_names: Vec<Vec<u8>> = Vec::new();
+    let mut local_got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    for obj in &objects {
+        for sec in &obj.sections {
+            for r in &sec.relocs {
+                // Every GOT-KIND relocation, and only those. Both spellings
+                // need a slot against a local definition:
+                //
+                //   POINTER_TO_GOT / RELOC_GOT  — store the slot's address.
+                //     A C++ LSDA type table indirects through it.
+                //   GOT_LOAD_*                  — load FROM the slot.
+                //     C++ reaches vtables this way so they stay interposable;
+                //     `big.o` below does it for __ZTV7Derived and the
+                //     destructor, both defined in that same object.
+                //
+                // Resolving either straight to the symbol is wrong in the same
+                // way: the consumer indirects through what it is handed, so it
+                // reads the symbol's first word instead of its address.
+                //
+                // NOT ImportRef::Call: a BRANCH26 to a local definition is an
+                // ordinary direct call wanting no slot at all, and giving it
+                // one changed the output of every link that needs none.
+                if !r.is_extern()
+                    || !matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Got))
+                {
+                    continue;
+                }
+                let sym = &obj.symbols[r.symbolnum() as usize];
+                let name = obj.sym_name(sym);
+                // Anything that is (or will be) an import keeps the import GOT.
+                if import_all.contains(name) || commons.contains_key(name) {
+                    continue;
+                }
+                // Defined here — either in one of this object's sections, or
+                // resolved to some other object's definition.
+                if !sym.is_defined_sect() && !globals.contains_key(name) {
+                    continue;
+                }
+                if !local_got_idx.contains_key(name) {
+                    local_got_idx.insert(name.to_vec(), local_got_names.len());
+                    local_got_names.push(name.to_vec());
+                }
+            }
+        }
+    }
+
     // Compact-unwind personalities (e.g. ___gxx_personality_v0) are referenced
     // through the GOT; discover them and assign a 1-based index. LSDAs are
     // local sections, resolved later.
@@ -322,13 +385,16 @@ pub fn link(
         });
         out_secs.len() - 1
     });
-    let got_sec = (!got_names.is_empty()).then(|| {
+    // Import slots first, then the local ones, so the indirect symbol table
+    // (which is a flat parallel array over the section's slots) stays in step.
+    let got_slots = got_names.len() + local_got_names.len();
+    let got_sec = (got_slots != 0).then(|| {
         out_secs.push(OutSec {
             segname: "__DATA".into(),
             sectname: "__got".into(),
             flags: S_NON_LAZY_SYMBOL_POINTERS,
             align_pow2: 3,
-            size: (got_names.len() * 8) as u64,
+            size: (got_slots * 8) as u64,
             addr: 0,
             offset: 0,
             zerofill: false,
@@ -494,6 +560,11 @@ pub fn link(
     for (n, name) in got_names.iter().enumerate() {
         imports.got.insert(name.clone(), got_addr + (n * 8) as u64);
     }
+    // Local slots follow the import slots in the same section.
+    let local_got_base = got_addr + (got_names.len() * 8) as u64;
+    for (n, name) in local_got_names.iter().enumerate() {
+        imports.local_got.insert(name.clone(), local_got_base + (n * 8) as u64);
+    }
     let tlvp_addr = tlvp_sec.map(|i| out_secs[i].addr).unwrap_or(0);
     for (n, name) in tlvp_names.iter().enumerate() {
         imports.tlv.insert(name.clone(), tlvp_addr + (n * 8) as u64);
@@ -565,6 +636,21 @@ pub fn link(
             let slot = imports.got[name];
             let field = (base_off + (n * stub_size) as u64) as usize;
             write_stub(&mut out, arch, field, stub_at, slot);
+        }
+    }
+
+    // Fill the local GOT slots with their symbols' linked addresses. Like the
+    // __thread_ptrs slots below they hold in-image pointers, so each one needs
+    // a rebase — dyld has nothing to bind here.
+    let mut local_got_rebases: Vec<u64> = Vec::new(); // slot vmaddr
+    if let Some(gi) = got_sec {
+        let base_off = out_secs[gi].offset as u64 + (got_names.len() * 8) as u64;
+        for (n, name) in local_got_names.iter().enumerate() {
+            let Some(&def) = globals.get(name) else { continue };
+            let addr = final_addr(&out_secs, &placements, &objects, def);
+            let field = (base_off + (n * 8) as u64) as usize;
+            out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
+            local_got_rebases.push(local_got_base + (n * 8) as u64);
         }
     }
 
@@ -645,6 +731,9 @@ pub fn link(
         for &(_, slot_addr) in &tlvp_rebases {
             rebases.push(Rebase { seg: data_seg_idx, seg_off: slot_addr - data_vmaddr });
         }
+        for &slot_addr in &local_got_rebases {
+            rebases.push(Rebase { seg: data_seg_idx, seg_off: slot_addr - data_vmaddr });
+        }
         rebase_blob = macho_dyld::encode_rebase(rebases);
     }
     if dylib {
@@ -719,6 +808,14 @@ pub fn link(
     if got_sec.is_some() {
         for name in &got_names {
             indirect.push(import_index[name]);
+        }
+        // The indirect table has one entry per slot in the section, so the
+        // local slots need entries too — but they name no undefined symbol.
+        // INDIRECT_SYMBOL_LOCAL is the marker for "this slot is a local
+        // pointer, there is no symtab index here"; without it the table would
+        // be short and every consumer would misread the section.
+        for _ in &local_got_names {
+            indirect.push(INDIRECT_SYMBOL_LOCAL);
         }
     }
     let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);

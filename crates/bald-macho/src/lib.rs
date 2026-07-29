@@ -78,6 +78,11 @@ pub const S_THREAD_LOCAL_REGULAR: u32 = 0x11;
 pub const S_THREAD_LOCAL_ZEROFILL: u32 = 0x12;
 pub const S_THREAD_LOCAL_VARIABLES: u32 = 0x13;
 pub const S_THREAD_LOCAL_VARIABLE_POINTERS: u32 = 0x14;
+
+/// Indirect-symbol-table marker for a slot that holds a pointer to something
+/// defined in this image: there is no undefined symbol behind it, so the entry
+/// carries this instead of a symbol table index.
+pub const INDIRECT_SYMBOL_LOCAL: u32 = 0x8000_0000;
 pub const S_ATTR_PURE_INSTRUCTIONS: u32 = 0x8000_0000;
 pub const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x0000_0400;
 

@@ -135,6 +135,22 @@ pub fn apply_relocs_arm64(
             }
             _ => None,
         };
+        // A GOT-kind relocation against a symbol DEFINED in this image gets a
+        // local GOT slot holding that symbol's address (see Imports::local_got).
+        // Without this the relocation resolved to the symbol itself, which is a
+        // different thing entirely: the consumer indirects through what it is
+        // given, so it read the symbol's first word instead of its address.
+        let local_got_target = if import_target.is_none() && r.is_extern() {
+            let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
+            match rtype {
+                ARM64_RELOC_GOT_LOAD_PAGE21
+                | ARM64_RELOC_GOT_LOAD_PAGEOFF12
+                | ARM64_RELOC_POINTER_TO_GOT => imports.local_got.get(name).copied(),
+                _ => None,
+            }
+        } else {
+            None
+        };
         // A TLVP reference resolves to the symbol's __thread_ptrs slot, then is
         // applied exactly like the corresponding GOT page/pageoff form.
         let tlv_target = if is_tlvp_reloc(Arch::Arm64, rtype) {
@@ -144,7 +160,7 @@ pub fn apply_relocs_arm64(
             None
         };
 
-        let target = match import_target.or(tlv_target) {
+        let target = match import_target.or(local_got_target).or(tlv_target) {
             Some(t) => t,
             None => reloc_target(out_secs, placements, objects, globals, obj, r)?,
         };
@@ -283,6 +299,16 @@ pub fn apply_relocs_x86_64(
             }
             _ => None,
         };
+        // A GOT relocation against a symbol DEFINED in this image resolves to
+        // its local GOT slot (see Imports::local_got and the arm64 twin of
+        // this in apply_relocs_arm64) — the C++ LSDA type table case.
+        if import_target.is_none()
+            && r.is_extern()
+            && matches!(rtype, X86_64_RELOC_GOT | X86_64_RELOC_GOT_LOAD)
+        {
+            let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
+            import_target = imports.local_got.get(name).copied();
+        }
         // TLV reference resolves to the descriptor's __thread_ptrs slot.
         if rtype == X86_64_RELOC_TLV {
             let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
