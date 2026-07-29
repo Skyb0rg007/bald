@@ -202,7 +202,11 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
         if defer_pool {
             pool::install(args.threads);
         }
-        return link_macho(args);
+        // The timer has to be built HERE, not below: the ELF path constructs
+        // it after this dispatch has already returned, which made --stats a
+        // silent no-op on Mach-O.
+        let mut timer = Timer::new(args.stats || std::env::var_os("BALD_STATS").is_some());
+        return link_macho(args, &mut timer);
     }
     // Route COFF inputs to the Windows PE backend (Phase 1: freestanding
     // objects → PE32+ executable).
@@ -980,7 +984,7 @@ fn extract_archive_members(
     }
 }
 
-fn link_macho(args: &args::Args) -> Result<()> {
+fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // Two passes: objects parse first so the target arch is known, then
     // dylibs — binary or TAPI text stubs (.tbd), which are what macOS SDKs
     // actually ship — with export lists filtered to that arch.
@@ -1039,7 +1043,9 @@ fn link_macho(args: &args::Args) -> Result<()> {
             }
         }
     }
+    timer.phase("parse");
     extract_archive_members(&mut objects, archive_members);
+    timer.phase("extract");
     let arch_name = objects.first().and_then(|o| {
         macho_layout::Arch::from_cputype(o.cputype).map(|a| match a {
             macho_layout::Arch::Arm64 => "arm64",
@@ -1062,7 +1068,8 @@ fn link_macho(args: &args::Args) -> Result<()> {
         entry: &args.entry,
         install_name: args.soname.as_deref(),
     };
-    macho_layout::link(&args.output, &opts, objects, dylibs)
+    timer.phase("dylibs");
+    macho_layout::link(&args.output, &opts, objects, dylibs, &mut |p| timer.phase(p))
 }
 
 /// The program arguments, borrowed for the life of the process. Reads
