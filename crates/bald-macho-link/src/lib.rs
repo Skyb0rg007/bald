@@ -22,11 +22,19 @@ pub use bald_macho_core::*;
 use bald_macho_reloc::*;
 use bald_macho_write::*;
 
+/// Link Mach-O inputs into `output`.
+///
+/// `phase` is called as each internal stage completes, so `--stats` can report
+/// the backend's breakdown. It exists because this path had no instrumentation
+/// at all: the `--stats` flag was accepted and silently did nothing here, since
+/// the ELF timer is constructed after the Mach-O dispatch has already returned
+/// — and this is the backend whose serial stretches most need naming.
 pub fn link(
     output: &Path,
     opts: &MachoOpts,
     objects: Vec<MachoObject>,
     dylibs: Vec<MachoDylib>,
+    phase: &mut dyn FnMut(&str),
 ) -> Result<()> {
     let arch = objects
         .first()
@@ -115,6 +123,7 @@ pub fn link(
         placements.push(pls);
     }
 
+    phase("macho-merge");
     // --- Resolve symbols. ---------------------------------------------------
     // Global defined symbols (N_SECT | N_EXT) keyed by name; commons collected
     // separately and placed into __DATA,__common as zerofill.
@@ -166,6 +175,7 @@ pub fn link(
         }
     }
 
+    phase("macho-resolve");
     // --- Discover imports and synthesize __stubs / __got. -------------------
     // For a dynamic executable, an undefined external that a dylib exports is
     // an import. How it is referenced decides its machinery: a call needs a
@@ -670,6 +680,7 @@ pub fn link(
         }
     }
 
+    phase("macho-layout");
     // Apply relocations.
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
@@ -741,6 +752,7 @@ pub fn link(
         )?;
     }
 
+    phase("macho-relocate");
     // --- __LINKEDIT: dyld metadata, then symbol/string/indirect tables. -----
     // Segment index in emission order: a dylib has no __PAGEZERO.
     let text_seg_idx = if dylib { 0u8 } else { 1 };
@@ -839,7 +851,7 @@ pub fn link(
     // the dysymtab index ranges). The indirect table references imports by
     // their symtab index.
     let (nlists, strtab, import_index, ndef) =
-        build_symtab(&out_secs, &placements, &objects, &common_syms, &import_syms, &import_set);
+        build_symtab(&out_secs, &placements, &objects, &common_syms, &import_syms, &import_set, &globals);
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 
     // Indirect symbol table: __stubs entries (in stub order), then __got.
@@ -963,7 +975,9 @@ pub fn link(
     );
     out[code_sig_off as usize..][..sig.len()].copy_from_slice(&sig);
 
+    phase("macho-linkedit");
     write_executable(output, &out)?;
+    phase("macho-write");
     Ok(())
 }
 

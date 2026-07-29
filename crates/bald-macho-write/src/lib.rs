@@ -137,6 +137,7 @@ pub fn write_unwind_info(
 }
 
 /// Is this extern relocation a reference to a dylib import?
+#[allow(clippy::too_many_arguments)]
 pub fn build_symtab(
     out_secs: &[OutSec],
     placements: &[Vec<Option<Placement>>],
@@ -144,6 +145,7 @@ pub fn build_symtab(
     common_syms: &[(Vec<u8>, u64, u8)],
     import_syms: &[Vec<u8>],
     import_ordinal: &FxHashMap<Vec<u8>, i64>,
+    globals: &FxHashMap<Vec<u8>, Def>,
 ) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32) {
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
@@ -154,6 +156,23 @@ pub fn build_symtab(
                 continue;
             }
             let sect = (sym.n_sect as usize).saturating_sub(1);
+            // A weak (vague-linkage) definition that lost coalescing must not
+            // appear: every TU needing the entity emitted a copy, references
+            // all resolve to the winner, and emitting the losers too gives the
+            // symbol table several entries for one name at different
+            // addresses. ld64 emits exactly one. (The losers' BYTES are still
+            // laid out — dropping those needs subsection-level dead stripping,
+            // which is a separate matter.)
+            if sym.is_weak_def() {
+                let won = matches!(
+                    globals.get(obj.sym_name(sym)),
+                    Some(&Def::Section { obj: o, sect: s, value: v })
+                        if o == oi && s == sect && v == sym.n_value
+                );
+                if !won {
+                    continue;
+                }
+            }
             let Some(pl) = placements[oi].get(sect).copied().flatten() else {
                 continue;
             };
