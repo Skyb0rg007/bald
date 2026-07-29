@@ -390,6 +390,18 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto" => {
                 let _ = next(arg)?;
             }
+            // Export filtering and ordering hints, one file argument each.
+            // Ignoring them exports more symbols than asked for and leaves
+            // functions in their natural order — larger or slower, not wrong.
+            // Consuming the argument is the part that matters: left unhandled,
+            // the FILE became the first input, and since format dispatch reads
+            // the first input's magic, a Mach-O link silently routed to the ELF
+            // backend and failed as "cannot find -lSystem (searched 0
+            // directories)". rustc passes -exported_symbols_list for every
+            // proc-macro dylib, so this blocked building any crate with one.
+            "-exported_symbols_list" | "-unexported_symbols_list" | "-order_file" => {
+                let _ = next(arg)?;
+            }
             "-no_fixup_chains" => no_fixup_chains = true,
             "-fixup_chains" => no_fixup_chains = false,
             "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),

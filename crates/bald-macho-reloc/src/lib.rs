@@ -112,7 +112,24 @@ pub fn apply_relocs_arm64(
             let from = reloc_target(out_secs, placements, objects, globals, obj, r)?;
             let to = reloc_target(out_secs, placements, objects, globals, obj, r2)?;
             let field = (out_base as i64 + r.r_address as i64) as usize;
-            let value = to as i64 - from as i64 + pending_addend;
+            // The pair's addend lives IN the field, and dropping it is not a
+            // rounding error — it is usually the whole distance. An FDE's
+            // pc_begin is `func - .`, which the assembler emits against the
+            // section-start label with the field holding -(offset of the field
+            // within the section):
+            //
+            //   SUBTRACTOR ltmp6 (0x3c8)  UNSIGNED ___rust_try (0x1a0)  field -0x168
+            //   value = (0x1a0 - 0x3c8) + (-0x168) = -0x390 = 0x1a0 - (0x3c8+0x168)
+            //
+            // Ignoring it left every FDE pointing at some other address: only
+            // 20 of 1406 pc_begin values in a Rust link landed on a function,
+            // against 1406 of 1406 for ld64.
+            let addend = match r.field_width() {
+                8 => i64::from_le_bytes(out[field..field + 8].try_into().unwrap()),
+                4 => i32::from_le_bytes(out[field..field + 4].try_into().unwrap()) as i64,
+                w => bail!("{}: SUBTRACTOR width {w}", obj.name),
+            };
+            let value = to as i64 - from as i64 + addend + pending_addend;
             match r.field_width() {
                 8 => out[field..field + 8].copy_from_slice(&(value as u64).to_le_bytes()),
                 4 => out[field..field + 4].copy_from_slice(&(value as i32 as u32).to_le_bytes()),

@@ -1053,7 +1053,13 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // SDK, so without these a toolchain-driven link cannot find
                 // libSystem at all.
                 let defaults: Vec<std::path::PathBuf> = {
-                    let root = args.syslibroot.clone().unwrap_or_default();
+                    // Rooted at "/" when there is no -syslibroot: joining onto
+                    // an empty path yields the RELATIVE "usr/lib", which
+                    // silently searches the working directory instead.
+                    let root = args
+                        .syslibroot
+                        .clone()
+                        .unwrap_or_else(|| std::path::PathBuf::from("/"));
                     ["usr/lib", "usr/local/lib"]
                         .iter()
                         .map(|d| root.join(d))
