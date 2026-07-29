@@ -330,17 +330,39 @@ pub fn link(
     // TLVP_LOAD reloc points at gets a slot in __DATA,__thread_ptrs holding
     // the descriptor's address. dyld reads the slot, calls the descriptor's
     // thunk, and returns the variable's per-thread address.
+    //
+    // A descriptor's symbol need not be global. An "external" relocation on
+    // Mach-O only means r_symbolnum indexes the symbol table, not that the
+    // symbol is exported, and a translation unit's own thread-locals are
+    // referenced this way while staying local — every thread-local in Rust's
+    // std is. Those never reach `globals`, so remember the defining object
+    // alongside the name: here is the last point at which a local symbol's
+    // identity is unambiguous. A local is only ever referenced from the object
+    // that defines it, so the referencing object is the defining one.
     let mut tlvp_names: Vec<Vec<u8>> = Vec::new();
+    let mut tlvp_local: Vec<Option<Def>> = Vec::new();
     let mut tlvp_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     if has_dyld {
-        for obj in &objects {
+        for (oi, obj) in objects.iter().enumerate() {
             for sec in &obj.sections {
                 for r in &sec.relocs {
                     if r.is_extern() && is_tlvp_reloc(arch, r.r_type()) {
-                        let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
-                        if !tlvp_idx.contains_key(name) {
-                            tlvp_idx.insert(name.to_vec(), tlvp_names.len());
-                            tlvp_names.push(name.to_vec());
+                        let sym = &obj.symbols[r.symbolnum() as usize];
+                        let name = obj.sym_name(sym);
+                        let def = sym.is_defined_sect().then(|| Def::Section {
+                            obj: oi,
+                            sect: (sym.n_sect as usize).saturating_sub(1),
+                            value: sym.n_value,
+                        });
+                        match tlvp_idx.get(name) {
+                            // Seen only as undefined so far; take the definition.
+                            Some(&n) if tlvp_local[n].is_none() => tlvp_local[n] = def,
+                            Some(_) => {}
+                            None => {
+                                tlvp_idx.insert(name.to_vec(), tlvp_names.len());
+                                tlvp_names.push(name.to_vec());
+                                tlvp_local.push(def);
+                            }
                         }
                     }
                 }
@@ -684,7 +706,11 @@ pub fn link(
         let base_addr = out_secs[ti].addr;
         for (n, name) in tlvp_names.iter().enumerate() {
             let field = (base_off + (n * 8) as u64) as usize;
-            if let Some(&def) = globals.get(name) {
+            // Exported definition first, then the object-local one recorded
+            // when the slot was allocated. A slot left at zero is a null
+            // descriptor: dyld loads it, calls through it, and the process
+            // dies on the first access to that variable.
+            if let Some(def) = globals.get(name).copied().or(tlvp_local[n]) {
                 let addr = final_addr(&out_secs, &placements, &objects, def);
                 out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
                 tlvp_rebases.push((field as u64, base_addr + (n * 8) as u64));
@@ -766,14 +792,28 @@ pub fn link(
         .iter()
         .position(|s| s.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES)
     {
-        let tls_base = out_secs
+        // The region is the thread-local sections laid end to end in the order
+        // dyld assembles them — initialised data first, then zero-fill — and
+        // they need not be adjacent in the image. __thread_data and
+        // __thread_bss are typically separated by __thread_ptrs and
+        // __thread_vars, so subtracting a single base address gives every
+        // zero-fill variable an offset past the end of the region. Walk the
+        // sections instead and accumulate their sizes.
+        let mut tls_secs: Vec<(bool, u64, u64)> = out_secs
             .iter()
             .filter(|s| {
                 matches!(s.flags & SECTION_TYPE, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL)
             })
-            .map(|s| s.addr)
-            .min();
-        if let Some(tls_base) = tls_base {
+            .map(|s| (s.flags & SECTION_TYPE == S_THREAD_LOCAL_ZEROFILL, s.addr, s.size))
+            .collect();
+        tls_secs.sort_by_key(|&(zerofill, addr, _)| (zerofill, addr));
+        let mut regions: Vec<(u64, u64, u64)> = Vec::new(); // (addr, size, region offset)
+        let mut acc = 0u64;
+        for (_, addr, size) in tls_secs {
+            regions.push((addr, size, acc));
+            acc += size;
+        }
+        if !regions.is_empty() {
             let off = out_secs[vi].offset as usize;
             let size = out_secs[vi].size as usize;
             // 3 pointer-sized words per descriptor; the offset is the third.
@@ -784,8 +824,10 @@ pub fn link(
                 }
                 let v = u64::from_le_bytes(out[f..f + 8].try_into().unwrap());
                 // Only convert a real in-image address; a 0 is already relative.
-                if v >= tls_base {
-                    out[f..f + 8].copy_from_slice(&(v - tls_base).to_le_bytes());
+                if let Some(&(addr, _, region_off)) =
+                    regions.iter().find(|&&(a, sz, _)| v >= a && v < a + sz)
+                {
+                    out[f..f + 8].copy_from_slice(&(region_off + (v - addr)).to_le_bytes());
                 }
             }
         }
