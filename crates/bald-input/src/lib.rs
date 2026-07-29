@@ -177,6 +177,22 @@ impl AlignArena {
     /// over-mapping one huge page and trimming both ends — THP only lands on
     /// naturally aligned ranges. The block is deliberately never unmapped
     /// (the arena hands out `&'static` ranges; a linker leaks by design).
+    /// Ask for transparent huge pages over a 2 MiB-aligned block.
+    ///
+    /// Linux-only: THP is what makes the alignment dance above worth two
+    /// `munmap`s. Darwin has no `madvise` equivalent to opt a mapping in
+    /// (its superpages are an mmap-time request that needs wired memory and
+    /// usually fails), and arm64 already pages at 16 KiB, so the TLB
+    /// pressure this hint relieves is a sixteenth of what it is on x86-64.
+    /// The alignment itself still helps locality, so the caller keeps it.
+    #[inline]
+    fn advise_huge(_addr: *mut libc::c_void, _size: usize) {
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::madvise(_addr, _size, libc::MADV_HUGEPAGE);
+        }
+    }
+
     fn map_block(bytes: usize) -> &'static mut [u8] {
         const HUGE: usize = 2 * 1024 * 1024;
         // Sub-huge requests (the staging buffer) skip the alignment dance:
@@ -221,7 +237,7 @@ impl AlignArena {
             if tail > 0 {
                 libc::munmap((addr + size) as *mut libc::c_void, tail);
             }
-            libc::madvise(addr as *mut libc::c_void, size, libc::MADV_HUGEPAGE);
+            Self::advise_huge(addr as *mut libc::c_void, size);
             std::slice::from_raw_parts_mut(addr as *mut u8, size)
         }
     }
@@ -814,12 +830,35 @@ pub(crate) fn current_nh_keys() -> &'static [u64; NH_KEY_WORDS] {
     nh_keys()
 }
 
+/// Fill `bytes` at `buf` with kernel entropy. False if the OS declined, which
+/// puts the caller on its own weaker fallback.
+fn os_random(buf: *mut libc::c_void, bytes: usize) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe { libc::getrandom(buf.cast(), bytes, 0) == bytes as isize }
+    }
+    // Darwin has no getrandom(2). getentropy(2) is the equivalent, capped at
+    // 256 bytes per call — far above the key size, but chunked so the cap can
+    // never silently truncate if NH_KEY_WORDS grows.
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut done = 0usize;
+        while done < bytes {
+            let n = (bytes - done).min(256);
+            if unsafe { libc::getentropy(buf.cast::<u8>().add(done).cast(), n) } != 0 {
+                return false;
+            }
+            done += n;
+        }
+        true
+    }
+}
+
 fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
     NH_KEYS.get_or_init(|| {
         let mut k = [0u64; NH_KEY_WORDS];
         let bytes = std::mem::size_of_val(&k);
-        let got = unsafe { libc::getrandom(k.as_mut_ptr().cast(), bytes, 0) };
-        if got != bytes as isize {
+        if !os_random(k.as_mut_ptr().cast(), bytes) {
             // Fallback entropy (containers without getrandom): ASLR + time.
             // Weaker, but the scheme degrades toward "hard to predict", never
             // toward wrong linking — equality still requires the length and

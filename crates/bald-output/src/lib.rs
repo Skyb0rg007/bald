@@ -22,6 +22,25 @@ use bald_layout_types::{
 use bald_output_apply::{apply_relocations, write32, write64, write_eh_frame, Job};
 use bald_output_dyn::write_dynamic;
 use bald_resolve::Resolution;
+
+/// Whether this OS can pre-fault a shared mapping for writing at all.
+///
+/// Linux does it with `MADV_POPULATE_WRITE`. Darwin has no equivalent —
+/// `MADV_WILLNEED` pages in for *reading* and leaves the write faults in
+/// place, so it would buy the populate crew nothing — and with no work to
+/// do, the crew is not started there rather than spun on a no-op.
+const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
+
+/// Fault a range in for writing, ahead of the writers that will touch it.
+/// Advisory: on failure the writers simply fault as they go.
+#[inline]
+fn populate_write(_addr: *mut libc::c_void, _len: usize) {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::madvise(_addr, _len, libc::MADV_POPULATE_WRITE);
+    }
+}
+
 pub fn write(
     path: &Path,
     files: &[FileRef],
@@ -231,7 +250,8 @@ pub fn write(
     // over pages already faulted, and no arrangement of populate threads
     // recovers that 1.9 ms.
     let pop_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let pop_enabled = !std::env::var_os("BALD_POPULATE").is_some_and(|v| v == "0");
+    let pop_enabled =
+        POPULATE_AVAILABLE && !std::env::var_os("BALD_POPULATE").is_some_and(|v| v == "0");
     let pop_handle = if !pop_enabled { None } else {
         let base = map.as_mut_ptr() as usize;
         let len = map.len();
@@ -248,9 +268,7 @@ pub fn write(
                     let clen = POP_CHUNK.min(to - off);
                     // Advisory: on failure (old kernel) writers fault as
                     // before.
-                    unsafe {
-                        libc::madvise((base + off) as *mut _, clen, libc::MADV_POPULATE_WRITE)
-                    };
+                    populate_write((base + off) as *mut _, clen);
                     off += clen;
                 }
                 true

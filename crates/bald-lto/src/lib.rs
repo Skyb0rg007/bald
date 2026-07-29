@@ -328,6 +328,37 @@ static HOOKS: Mutex<Hooks> = Mutex::new(Hooks {
 
 // --- host API ------------------------------------------------------------------
 
+/// An unnamed writable fd to stage a claimed file's bytes in.
+///
+/// The plugin API hands the plugin an fd plus an offset, and an archive
+/// member has no standalone file to open — so the bytes need a file of their
+/// own. Linux has `memfd_create` for exactly this; elsewhere an
+/// immediately-unlinked temp file is the same object with a slower birth.
+/// (The plugin itself is gold's `LLVMgold.so` and so Linux-only in practice;
+/// this seam exists so the crate still *builds* everywhere.)
+#[cfg(target_os = "linux")]
+fn anon_fd() -> Result<OwnedFd> {
+    let cname = CString::new("bald-lto-input")?;
+    let raw = unsafe { libc::memfd_create(cname.as_ptr(), 0) };
+    if raw < 0 {
+        bail!("memfd_create failed");
+    }
+    Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn anon_fd() -> Result<OwnedFd> {
+    let mut tmpl: Vec<u8> = b"/tmp/bald-lto-input.XXXXXX\0".to_vec();
+    let raw = unsafe { libc::mkstemp(tmpl.as_mut_ptr() as *mut c_char) };
+    if raw < 0 {
+        bail!("mkstemp failed");
+    }
+    // Unlink immediately: the open fd keeps the bytes alive, and nothing is
+    // left behind to clean up on any exit path.
+    unsafe { libc::unlink(tmpl.as_ptr() as *const c_char) };
+    Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) })
+}
+
 pub struct LtoPlugin {
     _dl: *mut c_void,
     /// CStrings the transfer vector points into; kept alive for the plugin.
@@ -426,14 +457,9 @@ impl LtoPlugin {
             state.claiming = Some(idx);
             state.claimed_current = false;
         }
-        // A memfd gives the plugin a real fd + offset 0 view of the bytes
-        // (archive members have no standalone file to open).
-        let cname = CString::new("bald-lto-input")?;
-        let raw = unsafe { libc::memfd_create(cname.as_ptr(), 0) };
-        if raw < 0 {
-            bail!("memfd_create failed");
-        }
-        let fd: OwnedFd = unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) };
+        // An anonymous fd gives the plugin a real fd + offset 0 view of the
+        // bytes (archive members have no standalone file to open).
+        let fd: OwnedFd = anon_fd()?;
         let mut written = 0usize;
         while written < data.len() {
             let n = unsafe {
