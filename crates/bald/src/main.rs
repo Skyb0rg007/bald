@@ -985,6 +985,40 @@ fn extract_archive_members(
 }
 
 fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
+    // Null-link fast path. Relinking after a one-file edit is the action a
+    // build performs most, and until now the Mach-O backend did the whole link
+    // every time — 6.84 ms against the ELF path's 2.38 ms on the same corpus,
+    // because it returned before the cache was ever initialised.
+    //
+    // The mechanism is the ELF one and is backend-agnostic: every input the
+    // last link consumed was recorded with its size and mtime, together with
+    // the argv hash and the output's own stat identity. If all of that still
+    // holds, the output on disk IS the output this invocation would produce,
+    // so the correct amount of work is none.
+    //
+    // Only the Null verdict is honoured. A Patch verdict describes an
+    // ELF-shaped in-place edit of the output and there is no Mach-O patcher,
+    // so it falls through to the full link.
+    input::cache::init_for_output(&args.output);
+    if matches!(input::cache::fast_relink(), input::cache::FastVerdict::Null) {
+        // The verdict rests on the output's size, mtime, inode and device —
+        // none of which a `chmod` touches, since that moves ctime only. So an
+        // output whose executable bit was cleared would be left that way, and
+        // for Mach-O that bit is load-bearing: a 0644 image cannot be run at
+        // all. Restoring it costs one stat and keeps the fast path's contract
+        // honest — the file on disk IS what this invocation would produce.
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(md) = std::fs::metadata(&args.output) {
+            if md.permissions().mode() & 0o111 != 0o111 {
+                let _ = std::fs::set_permissions(
+                    &args.output,
+                    std::fs::Permissions::from_mode(0o755),
+                );
+            }
+        }
+        timer.phase("null-link");
+        return Ok(());
+    }
     // Two passes: objects parse first so the target arch is known, then
     // dylibs — binary or TAPI text stubs (.tbd), which are what macOS SDKs
     // actually ship — with export lists filtered to that arch.
@@ -1011,12 +1045,20 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // ld64 prefers a dylib over an archive of the same name, and
                 // an SDK ships .tbd stubs where the dylib itself is in the
                 // shared cache.
-                let found = args.lib_dirs.iter().find_map(|dir| {
-                    ["dylib", "tbd", "a"]
-                        .iter()
-                        .map(|ext| dir.join(format!("lib{name}.{ext}")))
-                        .find(|p| p.exists())
-                });
+                // Every probe that missed is recorded too: if `libfoo.dylib`
+                // did not exist last time and does now, the link genuinely
+                // changes and the null path must not fire.
+                let mut found = None;
+                'search: for dir in &args.lib_dirs {
+                    for ext in ["dylib", "tbd", "a"] {
+                        let p = dir.join(format!("lib{name}.{ext}"));
+                        if p.exists() {
+                            found = Some(p);
+                            break 'search;
+                        }
+                        input::cache::note_miss(&p);
+                    }
+                }
                 match found {
                     Some(p) => paths.push(p),
                     None => anyhow::bail!("library -l{name} not found"),
@@ -1043,7 +1085,10 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // stages small ones into a thread-local arena, so the bytes
                 // are borrowed for the life of the process instead of copied
                 // into a Vec per object.
-                let data: &'static [u8] = input::mmap_input(path)?;
+                // _meta rather than plain mmap: it records the file in the
+                // null-link ledger with the identity the next invocation
+                // re-checks. Without that the fast path above can never fire.
+                let data: &'static [u8] = input::mmap_input_meta(path)?.0;
                 if macho_input::is_tbd(&data) {
                     Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd))
                 } else if macho_input::filetype(&data) == macho::MH_DYLIB {
