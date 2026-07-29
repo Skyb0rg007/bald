@@ -137,6 +137,60 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 158): SIMD is already spent; the parallel copy is a loss
+
+Asked where SIMD could help on macOS. The answer is: nowhere that is not
+already covered, and the measurement to prove it is short.
+
+**SHA-256 already uses the ARM crypto extensions.** `bald-sha256` dispatches
+on `is_aarch64_feature_detected!("sha2")`, and on this M4 (`FEAT_SHA256: 1`)
+the ignored `throughput` test reports **2844 MiB/s against 457 MiB/s scalar —
+6.2x**, engaged. This is the one bulk operation Mach-O forces that ELF does
+not: every image needs an ad-hoc signature over its whole content. It is also
+already parallel (`into_par_iter` over the page hashes), which is why
+`macho-linkedit` runs at x8.5 cpus on a large link.
+
+Everything else in the backend is scattered, branchy work — load-command
+walks, symbol tables, relocation application — where vector width has nothing
+to grip. The bulk copies are `copy_from_slice`, i.e. libc `memcpy`, which is
+already at memory bandwidth. There is no SIMD juice left.
+
+### But a large output tells a different story
+
+The corpora these rounds used produce a 315 KB image. A 60 MB one
+(300 TUs x 200 KB of initialised data) redistributes the cost completely:
+
+| phase | 315 KB output | 60 MB output |
+|---|---:|---:|
+| macho-layout (section copy) | 0.18 ms | **3.63 ms x1.00 cpus** |
+| macho-linkedit (incl. signature) | 0.27 ms | 3.64 ms x8.63 cpus |
+| macho-write | 0.20 ms | **9.56 ms x0.59 cpus** |
+
+Two serial costs, neither of them SIMD-shaped: a single-core memcpy of the
+image, and a second full pass writing the `Vec` to the file.
+
+**Parallelising the section copy was tried and is 8.9% SLOWER** (24.29 ->
+26.46 ms, paired, on the 60 MB link). Wall time for the phase went 3.63 ->
+6.41 ms while burning 45 ms of CPU instead of 3.6 ms. The cause is the one
+`bald-output` already documented for its populate experiments: first-touch
+page faults serialise in the kernel, so adding threads to a fault-bound
+memcpy buys contention, not throughput. Reverted; byte-identity confirmed
+first, so the revert is about speed alone.
+
+That leaves the 9.56 ms write pass as the real remaining item on large links.
+The ELF path avoids it by mmapping the output and writing straight into it;
+Mach-O cannot today, because `code_sig_off` — and therefore the file's final
+size — is not known until the symbol and string tables are built, well after
+the content is written. Fixing it means computing the LINKEDIT sizes before
+laying bytes down, which is a restructure of the writer rather than a patch,
+and is left for a round that can measure it properly.
+
+**A recurring trap, caught for the third time.** The first comparison of the
+parallel copy reported DIFFERS at byte 60 029 521. It was not a difference:
+the outputs were named `big.out` and `big.new`, and the ad-hoc signature takes
+its CodeDirectory identifier from the output **file name**, so `__LINKEDIT`
+differs whenever the names do. Same name, different directories — every time.
+
 ## Update — 2026-07-29 (round 157): a stub's 10 400 symbols, of which a link wants ~50
 
 Round 156 left `dylibs` as the largest bald-side phase — ~1.2 ms parsing
