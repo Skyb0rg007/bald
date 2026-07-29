@@ -1039,8 +1039,11 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         paths
             .par_iter()
             .map(|path| -> Result<Loaded> {
-                let data = std::fs::read(path)
-                    .with_context(|| format!("reading {}", path.display()))?;
+                // mmap rather than read: bald_input maps larger files and
+                // stages small ones into a thread-local arena, so the bytes
+                // are borrowed for the life of the process instead of copied
+                // into a Vec per object.
+                let data: &'static [u8] = input::mmap_input(path)?;
                 if macho_input::is_tbd(&data) {
                     Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd))
                 } else if macho_input::filetype(&data) == macho::MH_DYLIB {
@@ -1051,13 +1054,13 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     // A linker leaks by design (see bald-input): the members
                     // borrow the archive's bytes for the rest of the process.
                     let thin = data.starts_with(input::archive::THIN_MAGIC);
-                    let bytes: &'static [u8] = Vec::leak(data);
                     let name: &'static str = String::leak(path.display().to_string());
-                    let members = input::archive::parse_archive(name, bytes, thin)?;
+                    let members = input::archive::parse_archive(name, data, thin)?;
                     Ok(Loaded::Archive(
                         members
                             .into_par_iter()
-                            .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data.to_vec()))
+                            // m.data already borrows the archive's mapping.
+                            .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data))
                             .collect::<Result<Vec<_>>>()?,
                     ))
                 } else {

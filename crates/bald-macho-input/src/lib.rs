@@ -65,7 +65,15 @@ impl MachoSection {
 
 pub struct MachoObject {
     pub name: String,
-    pub data: Vec<u8>,
+    /// The object's bytes, BORROWED for the life of the process.
+    ///
+    /// Owning a `Vec` here meant a full copy of every input — `fs::read` per
+    /// object, which was most of what made parsing 79% of a Mach-O link. The
+    /// bytes now come from `mmap_input` (which reads small files straight
+    /// into a thread-local arena and maps larger ones) or, for an archive
+    /// member, are a subslice of the archive's own mapping. A linker leaks by
+    /// design; nothing here outlives the process.
+    pub data: &'static [u8],
     pub cputype: i32,
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
@@ -257,12 +265,12 @@ fn decode_export_trie(blob: &[u8], out: &mut Vec<Vec<u8>>) {
     walk(blob, 0, &[], out, 0, &mut budget);
 }
 
-pub fn parse(path: &Path) -> Result<MachoObject> {
-    let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_bytes(path.display().to_string(), data)
-}
+// NOTE: there is no `parse(path)` here on purpose. Mapping policy — mmap
+// versus a staged read, and who keeps the bytes alive — belongs to the
+// driver, which already owns it for every other input kind; this crate only
+// turns bytes into a MachoObject.
 
-pub fn parse_bytes(name: String, data: Vec<u8>) -> Result<MachoObject> {
+pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
     if !is_macho(&data) || data.len() < 32 {
         bail!("{name}: not a 64-bit Mach-O object");
     }
