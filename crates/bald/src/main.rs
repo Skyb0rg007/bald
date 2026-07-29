@@ -1048,8 +1048,19 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // Every probe that missed is recorded too: if `libfoo.dylib`
                 // did not exist last time and does now, the link genuinely
                 // changes and the null path must not fire.
+                // Explicit -L first, then the default paths ld64 searches
+                // under -syslibroot. `cc` never passes an explicit -L for the
+                // SDK, so without these a toolchain-driven link cannot find
+                // libSystem at all.
+                let defaults: Vec<std::path::PathBuf> = {
+                    let root = args.syslibroot.clone().unwrap_or_default();
+                    ["usr/lib", "usr/local/lib"]
+                        .iter()
+                        .map(|d| root.join(d))
+                        .collect()
+                };
                 let mut found = None;
-                'search: for dir in &args.lib_dirs {
+                'search: for dir in args.lib_dirs.iter().chain(defaults.iter()) {
                     for ext in ["dylib", "tbd", "a"] {
                         let p = dir.join(format!("lib{name}.{ext}"));
                         if p.exists() {

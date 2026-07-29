@@ -77,8 +77,22 @@ pub fn apply_relocs_arm64(
     // ARM64_RELOC_ADDEND carries an explicit addend for the *next* relocation.
     let mut pending_addend: i64 = 0;
 
-    // Relocations are stored most-significant first; process in file order.
-    let relocs: Vec<RelocationInfo> = sec.relocs.iter().rev().copied().collect();
+    // Process in FILE order — do not reverse.
+    //
+    // The array is emitted descending by address, and an earlier version
+    // reversed it to walk addresses upward. That silently broke every PAIRED
+    // relocation, because a pair's pseudo-entry comes first *in array order*,
+    // not at a lower address. A real rustc object has
+    //
+    //     [136] addr=0xe14c ADDEND(1560)
+    //     [137] addr=0xe14c PAGEOFF12     <- the entry the addend belongs to
+    //
+    // and after reversing, the PAGEOFF12 is seen before its ADDEND: the addend
+    // lands on whatever relocation follows, or is dropped. SUBTRACTOR/UNSIGNED
+    // pairs break the same way, which is how this surfaced — "SUBTRACTOR
+    // without its paired relocation" when such a pair sat at the end. Nothing
+    // else depends on address order: each relocation patches its own site.
+    let relocs: Vec<RelocationInfo> = sec.relocs.clone();
     let mut idx = 0;
     while idx < relocs.len() {
         let r = relocs[idx];
@@ -257,7 +271,8 @@ pub fn apply_relocs_x86_64(
     let sec = &obj.sections[si];
     let out_base = out_secs[pl.out_sec].offset as u64 + pl.offset;
     let out_addr = out_secs[pl.out_sec].addr + pl.offset;
-    let relocs: Vec<RelocationInfo> = sec.relocs.iter().rev().copied().collect();
+    // File order, for the pairing reason documented in apply_relocs_arm64.
+    let relocs: Vec<RelocationInfo> = sec.relocs.clone();
 
     let mut idx = 0;
     while idx < relocs.len() {

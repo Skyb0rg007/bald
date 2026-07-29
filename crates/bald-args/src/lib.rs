@@ -165,6 +165,11 @@ pub struct Args {
     pub shared: bool,
     /// DT_SONAME for a shared library (-soname / -h).
     pub soname: Option<String>,
+    /// ld64's `-syslibroot`: the SDK root that default library search paths
+    /// are taken relative to. The compiler driver passes this instead of an
+    /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
+    /// without it.
+    pub syslibroot: Option<PathBuf>,
     /// ld64's `-no_fixup_chains`: fall back to the classic LC_DYLD_INFO
     /// opcode streams. Chained fixups are the DEFAULT, as in ld64; this is the
     /// escape hatch, and the only thing that still exercises the opcode
@@ -261,6 +266,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
+    let mut syslibroot: Option<PathBuf> = None;
     let mut version_script: Option<bald_version_script::VersionScript> = None;
     let mut no_undefined_version = false;
     let mut aux_hash: u64 = 0;
@@ -370,6 +376,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-soname" | "-h" | "--soname" => soname = Some(next(arg)?.to_string()),
             "-E" | "--export-dynamic" | "-export-dynamic" => export_dynamic = true,
             "--no-export-dynamic" => export_dynamic = false,
+            "-syslibroot" => syslibroot = Some(PathBuf::from(next("-syslibroot")?)),
+            // Driver noise from `cc`. None of these changes what the output
+            // MEANS, so accepting and ignoring them is what lets a
+            // toolchain-driven link work at all:
+            //   -demangle/-no_deduplicate/-dynamic  ld64 defaults we already do
+            //   -lto_library/-mllvm                 LTO plumbing, one argument each
+            //   -dead_strip                         we do not dead-strip; the
+            //                                       output is larger, not wrong
+            "-demangle" | "-no_deduplicate" | "-dynamic" | "-dead_strip"
+            | "-no_dead_strip_inits_and_terms" | "-search_paths_first"
+            | "-headerpad_max_install_names" | "-ObjC" => {}
+            "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto" => {
+                let _ = next(arg)?;
+            }
             "-no_fixup_chains" => no_fixup_chains = true,
             "-fixup_chains" => no_fixup_chains = false,
             "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),
@@ -609,6 +629,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         soname,
         rpath,
         no_fixup_chains,
+        syslibroot,
         export_dynamic,
         version_script,
         no_undefined_version,

@@ -365,6 +365,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
             bail!("{name}: symbol section number {} out of range", sym.n_sect);
         }
     }
+    let is_arm64 = hdr.cputype == CPU_TYPE_ARM64;
     for sec in &sections {
         for r in &sec.relocs {
             // r_address is the patch site's offset within this section; keeping
@@ -377,6 +378,12 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
                 if r.symbolnum() >= nsyms {
                     bail!("{name}: relocation symbol index {} out of range", r.symbolnum());
                 }
+            } else if is_arm64 && r.r_type() == ARM64_RELOC_ADDEND {
+                // A PSEUDO-relocation: its r_symbolnum field is a 24-bit
+                // addend for the following relocation, not a symbol or section
+                // index, so the range check below does not apply to it. rustc
+                // emits these routinely — a real .rlib was the first input to
+                // hit it, with an addend of 1560 read as a section number.
             } else if r.symbolnum() > nsects {
                 bail!("{name}: relocation section index {} out of range", r.symbolnum());
             }
