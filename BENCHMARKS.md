@@ -137,6 +137,55 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 157): a stub's 10 400 symbols, of which a link wants ~50
+
+Round 156 left `dylibs` as the largest bald-side phase — ~1.2 ms parsing
+`libSystem.tbd` on every link. This time the hypothesis was tested before any
+code was written: a control stub with a tenth of the symbols parsed in a tenth
+of the time, so the cost is **per-symbol**, which rules out the file read and
+points at the ~10 400 names being materialised.
+
+Three changes, smallest first:
+
+- The flow-sequence join walked `text.chars()` and pushed one character at a
+  time, decoding and re-encoding all 337 KB. The three bytes it cares about
+  are ASCII and cannot appear inside a multi-byte sequence, so it scans bytes
+  and copies the runs between them.
+- The import map cloned every export name. Nothing reads `exports` afterwards
+  — only `install_name` — so the names are moved into the map instead.
+- `parse_tbd` takes a `keep` predicate and applies it **before allocating**.
+  By the time dylibs are parsed every object is known, archive extraction
+  included, so the set of names this link could ever ask a dylib for is exact.
+  The other ~10 350 symbols are never built. The set borrows the objects'
+  mapped bytes and allocates nothing but its table.
+
+`import_ordinal` is only ever queried for names undefined in those objects, so
+nothing downstream can observe the filtering, and a `-shared` link still falls
+back to flat lookup for anything unknown.
+
+Interleaved, n=100 per side:
+
+| workload | before | after | |
+|---|---:|---:|---:|
+| archive link (I/O-light) | 5.66 ms | **5.31 ms** | -6.1% |
+| 2001 loose files (realistic) | 17.86 ms | **17.46 ms** | -2.2% |
+
+The absolute saving is the same ~0.4 ms in both. The percentages differ only
+because the loose-file link is dominated by the per-file I/O of round 156,
+which no linker avoids.
+
+**A caveat on the phase number.** `dylibs` still reports ~1.17 ms, which looks
+like nothing changed. It is not comparable to round 156's: the wanted-set
+construction now sits inside that phase. Its minor-fault count fell from 38 to
+8, which is the allocations disappearing. The end-to-end A/B is the number
+that means anything — the third time this file has had to say that.
+
+Backend work on a 2000-object link is now **4.32 ms** (from 4.93). What is
+left is a flat spread — relocate 0.78, parse 0.74, dylibs 1.17 (mostly the set
+build), everything else under 0.3 — with no single item worth the risk of
+chasing. The Mach-O backend is done for now; the link is what the kernel
+charges to open the files.
+
 ## Update — 2026-07-29 (round 156): the 78% was the kernel, and bald is at the floor
 
 Round 155 ended by guessing that `MachoSection`'s two owned `String`s were
