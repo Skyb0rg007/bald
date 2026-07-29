@@ -3,6 +3,8 @@
 //! interprets these at load time to slide internal pointers (rebase), resolve
 //! imports (bind), and answer `dlsym`/two-level lookups (exports).
 
+pub mod chained;
+
 use bald_macho::*;
 
 pub fn uleb(out: &mut Vec<u8>, mut v: u64) {
