@@ -137,6 +137,38 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 151): static archives on the Mach-O path
+
+Round 150 named this the largest remaining macOS gap, and it was a gap rather
+than a bug: `-l<name>` searched only `.dylib` and `.tbd`, and a `.a` passed
+directly came back as "not a 64-bit Mach-O object". The ELF path has had lazy
+extraction since early on; Mach-O now shares it.
+
+**macOS `ar` writes the BSD variant**, which the shared parser did not read.
+Long names are `#1/<len>` in the header with the name occupying the first
+`<len>` bytes of the *body*, NUL-padded — and counted in the member size, so
+the contents begin after them. The armap is `__.SYMDEF` / `__.SYMDEF SORTED`
+carried under that same encoding, so recognising it to skip means peeking at
+the body rather than reading the header alone. GNU archives set no `#1/`
+prefix and take the original path unchanged.
+
+Touching a parser shared with ELF on a host where the ELF suite cannot run is
+the risk here, so the GNU path was verified directly: an aarch64 ELF program
+linked against an `llvm-ar --format=gnu` archive, armap skipped, referenced
+member pulled, unreferenced member absent.
+
+Extraction is the same fixpoint the ELF side uses — seed with the undefined
+externals of the listed objects, pull any member defining one, repeat with
+that member's own undefined externals. Mutually-recursive members therefore
+resolve in either archive order without `--start-group`, which the test
+exercises alongside lazy extraction and a 30-character member name in one
+link. A member is consulted only for symbols still undefined after the real
+objects, so an archive that also defines something a dylib exports is not
+dragged in by that alone.
+
+Byte-identical on the 500-object corpus, matches ld64 on the archive links,
+archive fuzzer clean. Suite: 283.
+
 ## Update — 2026-07-29 (round 150): thread-locals; and what "more tests" actually found
 
 Asked what else to test, the useful move was to probe features rather than
