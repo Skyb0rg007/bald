@@ -267,6 +267,7 @@ dependencies = [
  "bald-macho-write",
  "bald-sha256",
  "bytemuck",
+ "rayon",
  "rustc-hash",
 ]
 

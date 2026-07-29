@@ -693,24 +693,58 @@ pub fn link(
     }
 
     phase("macho-layout");
-    // Apply relocations.
-    for (oi, obj) in objects.iter().enumerate() {
-        for (si, sec) in obj.sections.iter().enumerate() {
-            let Some(pl) = placements[oi][si] else {
-                continue;
-            };
-            if out_secs[pl.out_sec].zerofill || sec.relocs.is_empty() {
-                continue;
-            }
-            match arch {
-                Arch::Arm64 => apply_relocs_arm64(
-                    &mut out, &out_secs, &placements, &objects, &globals, &imports, oi, si, pl,
-                )?,
-                Arch::X86_64 => apply_relocs_x86_64(
-                    &mut out, &out_secs, &placements, &objects, &globals, &imports, oi, si, pl,
-                )?,
+    // Apply relocations, in PARALLEL.
+    //
+    // Each input section patches only its own slot in the output, so the
+    // writes are disjoint and a raw-pointer view can hand every job the whole
+    // slice — the same argument the ELF writer's ContentView rests on.
+    //
+    // Note this is NOT the section copy, which measured 8.9% SLOWER when
+    // parallelised (round 158): that one runs over a FRESH buffer, and its
+    // cost is page faults, which serialise in the kernel no matter how many
+    // threads touch them. By the time relocations run, the copy has already
+    // faulted every page in, so this phase is doing arithmetic over resident
+    // memory and has nothing to serialise on.
+    {
+        use rayon::prelude::*;
+        struct OutView(*mut u8, usize);
+        // SAFETY: jobs write disjoint ranges — one per placed input section.
+        unsafe impl Sync for OutView {}
+        impl OutView {
+            /// SAFETY: callers must write only their own disjoint range.
+            #[allow(clippy::mut_from_ref)]
+            unsafe fn slice(&self) -> &mut [u8] {
+                unsafe { std::slice::from_raw_parts_mut(self.0, self.1) }
             }
         }
+        let view = OutView(out.as_mut_ptr(), out.len());
+        // Borrow the STRUCT, not its fields: disjoint closure capture would
+        // otherwise take the raw pointer directly and lose the Sync impl.
+        let view = &view;
+        // Built with plain loops: a `move` closure over `placements`/`out_secs`
+        // would try to take them by value.
+        let mut jobs: Vec<(usize, usize, Placement)> = Vec::new();
+        for (oi, obj) in objects.iter().enumerate() {
+            for (si, sec) in obj.sections.iter().enumerate() {
+                let Some(pl) = placements[oi][si] else { continue };
+                if out_secs[pl.out_sec].zerofill || sec.relocs.is_empty() {
+                    continue;
+                }
+                jobs.push((oi, si, pl));
+            }
+        }
+        jobs.into_par_iter().try_for_each(|(oi, si, pl)| -> Result<()> {
+            // SAFETY: this job owns `pl`'s range; no other job overlaps it.
+            let out = unsafe { view.slice() };
+            match arch {
+                Arch::Arm64 => apply_relocs_arm64(
+                    out, &out_secs, &placements, &objects, &globals, &imports, oi, si, pl,
+                ),
+                Arch::X86_64 => apply_relocs_x86_64(
+                    out, &out_secs, &placements, &objects, &globals, &imports, oi, si, pl,
+                ),
+            }
+        })?;
     }
 
     // Rewrite each thread-local descriptor's third word from an ADDRESS to an

@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bytemuck.workspace = true
 anyhow.workspace = true
+rayon.workspace = true
 bald-sha256 = { path = "../bald-sha256" }
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
