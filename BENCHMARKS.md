@@ -137,6 +137,62 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 160): a corpus that looks like C++, and where parallelism stops paying
+
+Rounds 154-159 tuned against 2000 synthetic C objects with FOUR symbols each.
+Real C++ has hundreds of symbols per TU, long mangled names and ~116
+relocations per object, and it puts the time somewhere else entirely. A
+200-TU C++ corpus (nested namespaces, templates, `-g`) is now the workload
+these numbers are quoted against.
+
+It answered a question asked directly — whether SIMD would help parsing — with
+a no: **parse is 1.56 ms of 8.69 ms and already runs at x7.20 cpus**. The
+serial phases were the target.
+
+**Relocation application parallelises; the section copy does not.** This looks
+like a contradiction of round 158 and is not. The copy runs over a FRESH
+buffer and is fault-bound, and faults serialise in the kernel. By the time
+relocations run, the copy has faulted every page in, so relocation is
+arithmetic over resident memory:
+
+    macho-relocate   1.161 ms x1.00 cpus  ->  0.338 ms x8.35 cpus   (-6.5% overall)
+
+**The dylibs phase had two serial halves**, the wanted-set walk over every
+symbol and the `.tbd` parses themselves. Both parallelised, the stubs into an
+ORDERED collection because a dylib's position is its `LC_LOAD_DYLIB` ordinal:
+
+    dylibs   1.852 ms x1.00 cpus  ->  1.242 ms x2.56 cpus   (-3.7% overall)
+
+**And then the finer phase marks caught a bottleneck this branch had
+created.** `LC_UUID` (round 159) added a flat single-threaded SHA-256 over the
+whole image; once everything else was parallel it was the largest item in the
+link — 2.33 ms at x1.00 — while the code signature hashed the same bytes at
+x7.8 moments later. Hashing per 64 KB chunk and combining the chunk digests
+keeps the UUID deterministic and costs a fifth of the time:
+
+    macho-commands   2.330 ms x1.00 cpus  ->  0.321 ms x8.02 cpus   (-10.7% overall)
+
+Cumulative on the C++ link: **9.68 ms -> 7.86 ms, -19%**, every step
+byte-identical except the UUID's own 48 bytes.
+
+### Where parallelism stops paying
+
+`macho-blobs` — collecting rebases and direct binds, which walks every
+relocation of every object — was the next serial phase at 0.66 ms. Making both
+collectors per-object-parallel **cost 1.7%** (n=100, paired). The phase's WALL
+time did not move at all (0.662 -> 0.640 ms, noise) while its CPU went from
+0.66 to 2.4 ms: a per-object `Vec`, a flatten, and rayon task overhead, spread
+over work that is roughly 28 ns per relocation to begin with.
+
+That sets a rough floor for this codebase: below about a millisecond of serial
+work, per-object fan-out costs more than it saves, however parallel the shape
+looks. Reverted.
+
+The remaining serial phases are `macho-layout` (0.48 ms — the section copy,
+which round 158 proved is fault-bound), `macho-resolve` (0.40 ms) and
+`macho-symtab` (0.24 ms). All three are under the floor this round just
+measured, so the next real win on this backend is not more threads.
+
 ## Update — 2026-07-29 (round 159): the write pass cannot be moved — macOS says so
 
 Round 158 named the 9.6 ms write pass on a 60 MB output as the last item and
