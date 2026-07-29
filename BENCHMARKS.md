@@ -167,7 +167,8 @@ tests had never executed anywhere.** With the probes fixed, 16/16 Mach-O and
 9/11 PE tests run and pass here (the 2 PE failures were a broken test
 helper, below; 1 still skips for mingw/wine).
 
-**Executing the output — the oracle Linux never had — found two real bugs.**
+**Executing the output — the oracle Linux never had — found two real bugs
+straight away** (three more followed once it became a test suite, below).
 
 | bug | effect | reference linkers |
 |---|---|---|
@@ -203,6 +204,54 @@ Linux only because an older toolchain happened not to optimise.
 **Suite on macOS: 271 passed, 0 failed**, with a census of 173 skips — 172
 x86-64-Linux-ELF integration tests (this host cannot assemble or run them;
 they now skip *visibly* instead of failing) and 1 needing mingw/wine.
+
+### Then the tests were made to RUN what they link — three more bugs
+
+The two above were found by executing bald's output once, by hand. Turning
+that into five tests (`tests/macho.rs`) found three more, none of which any
+structural check could see:
+
+**`-install_name @rpath/libfoo.dylib` failed the link outright** with
+"cannot open @rpath/libfoo.dylib". Every `@`-prefixed argument was expanded
+as a GNU response file *before* option parsing, so the value of
+`-install_name` was swallowed. `@rpath` / `@loader_path` /
+`@executable_path` are how essentially every shipped macOS dylib names
+itself, so bald could not build a normally packaged dylib at all. Fixed with
+one token of lookbehind; a response file is only ever a standalone argument,
+never an option's value, so nothing real is lost.
+
+**Direct pointer binds dropped their addend.** Mach-O UNSIGNED relocations
+carry the addend in the *field*, and `collect_direct_binds` hardcoded
+`addend: 0` while dyld overwrites the field wholesale. A typeinfo's first
+word is `__ZTVN10__cxxabiv117__class_type_infoE + 16`; bound with addend 0
+it pointed at the vtable's start. ld64 emits 16 for the same input.
+
+**C++ exceptions segfault when a CLASS type is thrown** (`throw int` is
+fine). This one is found, diagnosed and NOT fixed — the test is `#[ignore]`d
+with the analysis. The LSDA type table uses the DWARF
+`indirect|pcrel|sdata4` encoding, so its entry must point at a GOT slot
+*holding* the typeinfo's address, and the object asks for exactly that with
+`ARM64_RELOC_POINTER_TO_GOT` against the locally-defined `__ZTI1B`. bald
+creates GOT slots only for **imports** — bald-macho-reloc says so in a
+comment, "target is already the GOT slot address for imports" — so for a
+defined symbol it resolves the relocation to the symbol itself:
+
+| linker | field | + stored offset | = target |
+|---|---|---|---|
+| ld64 | 0x1000007a0 | 0x3870 | 0x100004010 — a GOT slot |
+| bald | 0x10000059c | 0x3a64 | 0x100004000 — `__ZTI1B` itself |
+
+The personality routine dereferences it, reads the typeinfo's vtable pointer
+as if it were the typeinfo, and calls a virtual function on garbage — the
+same fault address every run. The fix is a *local* GOT: size `__got` for
+defined-symbol entries, fill them with the linked address, emit a rebase per
+slot for PIE, and mark them `INDIRECT_SYMBOL_LOCAL` in the indirect symbol
+table.
+
+The lesson is the round's thesis restated. Structural verification said the
+unwind tables were byte-for-byte equivalent to ld64's — and they are. What
+was wrong was a relocation *into* the table that only a running throw could
+expose.
 
 ### Coverage on macOS: the Mach-O backend, finally measured
 
