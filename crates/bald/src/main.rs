@@ -1104,23 +1104,43 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // notice the difference.
     // Borrowed, not owned: the names point into the objects' own mapped
     // bytes, so building this set allocates nothing but the table.
-    let wanted: rustc_hash::FxHashSet<&[u8]> = objects
-        .iter()
-        .flat_map(|o| {
-            o.symbols
-                .iter()
-                .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef())
-                .map(|s| o.sym_name(s))
-        })
-        .collect();
+    // Built in parallel and merged: on a C++ link this walks every symbol of
+    // every object, which is the larger half of what this phase costs.
+    let wanted: rustc_hash::FxHashSet<&[u8]> = {
+        use rayon::prelude::*;
+        objects
+            .par_iter()
+            .map(|o| {
+                o.symbols
+                    .iter()
+                    .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef())
+                    .map(|s| o.sym_name(s))
+                    .collect::<rustc_hash::FxHashSet<&[u8]>>()
+            })
+            .reduce(rustc_hash::FxHashSet::default, |mut a, mut b| {
+                if a.len() < b.len() {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                a.extend(b);
+                a
+            })
+    };
 
-    let mut dylibs = Vec::new();
-    for (path, kind) in dylib_paths {
-        dylibs.push(match kind {
-            DylibKind::Binary => macho_input::parse_dylib(&path)?,
-            DylibKind::Tbd => macho_input::parse_tbd(&path, arch_name, &|n| wanted.contains(n))?,
-        });
-    }
+    // Each stub is hundreds of KB of text parsed independently, so parse them
+    // in parallel — but collect into an ordered Vec, because a dylib's
+    // position here IS its LC_LOAD_DYLIB ordinal and every bind refers to it.
+    let dylibs: Vec<macho_input::MachoDylib> = {
+        use rayon::prelude::*;
+        dylib_paths
+            .par_iter()
+            .map(|(path, kind)| match kind {
+                DylibKind::Binary => macho_input::parse_dylib(path),
+                DylibKind::Tbd => {
+                    macho_input::parse_tbd(path, arch_name, &|n| wanted.contains(n))
+                }
+            })
+            .collect::<Result<Vec<_>>>()?
+    };
     let opts = macho_layout::MachoOpts {
         kind: if args.shared {
             macho_layout::OutputKind::Dylib
