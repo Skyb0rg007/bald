@@ -1419,11 +1419,16 @@ pub fn collect_rebases(
                     continue; // bound, not rebased
                 }
                 let field_addr = out_addr + r.r_address as u64;
-                let (seg, seg_base) = if field_addr >= data_vmaddr {
-                    (data_seg_idx, data_vmaddr)
-                } else {
-                    (text_seg_idx, base)
-                };
+                // __TEXT is mapped read-only, so dyld cannot slide anything
+                // there and a rebase naming it is meaningless. The consumers
+                // here assume __DATA regardless of the segment recorded, so
+                // such an entry read a slot at data_fileoff + a __TEXT offset
+                // and then registered a fixup at that bogus __DATA address.
+                if field_addr < data_vmaddr {
+                    continue;
+                }
+                let (seg, seg_base) = (data_seg_idx, data_vmaddr);
+                let _ = text_seg_idx;
                 rebases.push(Rebase {
                     seg,
                     seg_off: field_addr - seg_base,
