@@ -323,3 +323,85 @@ mod tests {
         assert_eq!(blob.len() % 8, 0);
     }
 }
+
+/// `LC_FUNCTION_STARTS`: ULEB128 deltas between function addresses.
+///
+/// Each value is the distance from the previous function start, the first
+/// being the distance from the image base; a zero terminates the list and the
+/// blob is padded. Crash reporters and debuggers use it to attribute an
+/// address to a function in a STRIPPED image, where the symbol table is gone —
+/// which is exactly the situation bald's own crash reports were in while the
+/// Mach-O bugs of rounds 149-152 were being chased.
+///
+/// `addrs` are image-relative offsets; they are sorted and deduplicated here,
+/// so callers may pass them in any order.
+pub fn encode_function_starts(mut addrs: Vec<u64>) -> Vec<u8> {
+    addrs.sort_unstable();
+    addrs.dedup();
+    if addrs.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(addrs.len() + 8);
+    let mut prev = 0u64;
+    for a in addrs {
+        // A delta of 0 would terminate the list, which is why duplicates are
+        // removed above rather than encoded.
+        uleb(&mut out, a - prev);
+        prev = a;
+    }
+    out.push(0);
+    while out.len() % 8 != 0 {
+        out.push(0);
+    }
+    out
+}
+
+#[cfg(test)]
+mod function_starts_tests {
+    use super::encode_function_starts;
+
+    fn decode(b: &[u8]) -> Vec<u64> {
+        let (mut i, mut addr, mut out) = (0usize, 0u64, Vec::new());
+        while i < b.len() {
+            let (mut v, mut sh) = (0u64, 0u32);
+            loop {
+                let c = b[i];
+                i += 1;
+                v |= ((c & 0x7f) as u64) << sh;
+                sh += 7;
+                if c & 0x80 == 0 {
+                    break;
+                }
+            }
+            if v == 0 {
+                break;
+            }
+            addr += v;
+            out.push(addr);
+        }
+        out
+    }
+
+    /// The exact blob ld64 produced for a hello-world with one function at
+    /// image offset 0x460: `e0 08 00` then padding to 8 bytes.
+    #[test]
+    fn matches_ld64_for_a_single_function() {
+        let b = encode_function_starts(vec![0x460]);
+        assert_eq!(b.len(), 8, "padded to 8");
+        assert_eq!(&b[..3], &[0xe0, 0x08, 0x00]);
+        assert_eq!(decode(&b), vec![0x460]);
+    }
+
+    /// Deltas, not absolutes — and unsorted or duplicated input must not
+    /// produce a zero delta, which would silently truncate the list.
+    #[test]
+    fn sorts_dedups_and_round_trips() {
+        let b = encode_function_starts(vec![0x800, 0x100, 0x800, 0x4000, 0x100]);
+        assert_eq!(decode(&b), vec![0x100, 0x800, 0x4000]);
+    }
+
+    #[test]
+    fn empty_input_emits_nothing() {
+        assert!(encode_function_starts(Vec::new()).is_empty());
+    }
+}

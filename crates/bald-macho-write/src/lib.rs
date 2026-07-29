@@ -280,6 +280,8 @@ pub struct CommandInputs<'a> {
     pub chained: bool,
     pub chained_off: u32,
     pub chained_size: u32,
+    pub func_starts_off: u32,
+    pub func_starts_size: u32,
     pub symoff: u32,
     pub nsyms: u32,
     pub ndef: u32,
@@ -330,18 +332,18 @@ pub fn write_header_and_commands(
         // truncate the file — the later commands are still written — it makes
         // everything after them INVISIBLE, including LC_CODE_SIGNATURE, and
         // arm64 kills an unsigned image with no diagnostic.
-        (MH_DYLIB, flags, 10 + c.chained as u32 + c.dylib_names.len() as u32)
+        (MH_DYLIB, flags, 11 + c.chained as u32 + c.dylib_names.len() as u32)
     } else if c.dynamic_exe {
         // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
         // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
         (
             MH_EXECUTE,
             MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | tlv_flag,
-            11 + c.chained as u32 + c.dylib_names.len() as u32 + 1,
+            12 + c.chained as u32 + c.dylib_names.len() as u32 + 1,
         )
     } else {
         // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
-        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, 9u32 + 1)
+        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, 10u32 + 1)
     };
     let hdr = MachHeader64 {
         magic: MH_MAGIC_64,
@@ -522,6 +524,18 @@ pub fn write_header_and_commands(
         for dep in &c.dylib_names {
             put_load_dylib(out, &mut off, dep);
         }
+    }
+
+    // LC_FUNCTION_STARTS: emitted always, as ld64 does, so a stripped image
+    // can still be symbolicated. Empty is legal and means "no functions".
+    {
+        let fs = LinkeditDataCommand {
+            cmd: LC_FUNCTION_STARTS,
+            cmdsize: LINKEDIT_DATA_CMD_SIZE,
+            dataoff: if c.func_starts_size > 0 { c.func_starts_off } else { 0 },
+            datasize: c.func_starts_size,
+        };
+        put(out, &mut off, bytemuck::bytes_of(&fs));
     }
 
     // LC_UUID, written as zeros here and filled in once the image is complete

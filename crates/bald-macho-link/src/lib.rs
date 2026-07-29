@@ -506,6 +506,7 @@ pub fn link(
         + DYSYMTAB_CMD_SIZE
         + BUILD_VERSION_CMD_SIZE
         + UUID_CMD_SIZE
+        + LINKEDIT_DATA_CMD_SIZE // LC_FUNCTION_STARTS
         + LINKEDIT_DATA_CMD_SIZE; // LC_CODE_SIGNATURE (arm64 is always signed)
     // Chained fixups replace one 48-byte LC_DYLD_INFO_ONLY with TWO 16-byte
     // linkedit_data_commands (fixups + exports trie), so both the size and the
@@ -779,6 +780,31 @@ pub fn link(
     let mut bind_blob = Vec::new();
     let mut export_blob = Vec::new();
     let mut chained_blob = Vec::new();
+    // Function starts: every symbol that begins code, as image-relative
+    // offsets. Taken from the INPUT symbol tables rather than the output one,
+    // because locals belong here too — the table exists to symbolicate a
+    // stripped image, where the symbol table is gone. `L`-prefixed names are
+    // assembler temporaries (jump-table labels and the like), not functions.
+    let mut func_starts: Vec<u64> = Vec::new();
+    for (oi, obj) in objects.iter().enumerate() {
+        for sym in &obj.symbols {
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let sect = (sym.n_sect as usize).saturating_sub(1);
+            let Some(pl) = placements[oi].get(sect).copied().flatten() else { continue };
+            if out_secs[pl.out_sec].flags & S_ATTR_PURE_INSTRUCTIONS == 0 {
+                continue;
+            }
+            if obj.sym_name(sym).starts_with(b"L") {
+                continue;
+            }
+            let in_sec = &obj.sections[sect];
+            let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
+            func_starts.push(addr - base);
+        }
+    }
+    let func_starts_blob = macho_dyld::encode_function_starts(func_starts);
     // The fixup SITES, kept whichever encoding is used: the classic opcode
     // streams and the chained-fixup chain are two renderings of the same list.
     let mut all_rebases: Vec<Rebase> = Vec::new();
@@ -961,7 +987,8 @@ pub fn link(
     let bind_off = rebase_off + rebase_blob.len() as u32;
     let chained_off = bind_off + bind_blob.len() as u32;
     let export_off = chained_off + chained_blob.len() as u32;
-    let symoff = export_off + export_blob.len() as u32;
+    let func_starts_off = export_off + export_blob.len() as u32;
+    let symoff = func_starts_off + func_starts_blob.len() as u32;
     let indirect_off = symoff + symtab_bytes.len() as u32;
     let stroff = indirect_off + indirect_bytes.len() as u32;
     // The code signature sits last in __LINKEDIT, 16-byte aligned; it hashes
@@ -988,6 +1015,8 @@ pub fn link(
     out[bind_off as usize..][..bind_blob.len()].copy_from_slice(&bind_blob);
     out[chained_off as usize..][..chained_blob.len()].copy_from_slice(&chained_blob);
     out[export_off as usize..][..export_blob.len()].copy_from_slice(&export_blob);
+    out[func_starts_off as usize..][..func_starts_blob.len()]
+        .copy_from_slice(&func_starts_blob);
     out[symoff as usize..][..symtab_bytes.len()].copy_from_slice(symtab_bytes);
     out[indirect_off as usize..][..indirect_bytes.len()].copy_from_slice(indirect_bytes);
     out[stroff as usize..][..strtab.len()].copy_from_slice(&strtab);
@@ -1030,6 +1059,8 @@ pub fn link(
         chained,
         chained_off,
         chained_size: chained_blob.len() as u32,
+        func_starts_off,
+        func_starts_size: func_starts_blob.len() as u32,
         symoff,
         nsyms: nlists.len() as u32,
         ndef,
