@@ -83,6 +83,16 @@ pub struct MachoOpts<'a> {
     /// classic `LC_DYLD_INFO_ONLY` opcode streams. ld64's default for years;
     /// `-no_fixup_chains` turns it off.
     pub chained_fixups: bool,
+    /// `-exported_symbols_list`: when present, only these names are exported.
+    /// Entries may end in `*`, which ld64 treats as a prefix wildcard.
+    ///
+    /// This is not cosmetic for a dlopen'd plugin. rustc builds every
+    /// proc-macro dylib with a list naming one symbol, because the plugin is
+    /// loaded into a rustc that already contains its own copy of std, `syn`
+    /// and friends; exporting all 6451 of them instead of the single
+    /// `__rustc_proc_macro_decls_*` puts two definitions of the same names in
+    /// one flat namespace.
+    pub exported_symbols: Option<&'a [String]>,
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).

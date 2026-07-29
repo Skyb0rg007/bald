@@ -175,6 +175,8 @@ pub struct Args {
     /// escape hatch, and the only thing that still exercises the opcode
     /// encoders.
     pub no_fixup_chains: bool,
+    /// `-exported_symbols_list` contents: the only names to export.
+    pub exported_symbols: Option<Vec<String>>,
     /// Colon-joined DT_RUNPATH loader search paths (-rpath / -R).
     pub rpath: Vec<String>,
     /// Export every defined global symbol into the dynamic symbol table of an
@@ -266,6 +268,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
+    let mut exported_symbols: Option<Vec<String>> = None;
     let mut syslibroot: Option<PathBuf> = None;
     let mut version_script: Option<bald_version_script::VersionScript> = None;
     let mut no_undefined_version = false;
@@ -390,16 +393,31 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto" => {
                 let _ = next(arg)?;
             }
-            // Export filtering and ordering hints, one file argument each.
-            // Ignoring them exports more symbols than asked for and leaves
-            // functions in their natural order — larger or slower, not wrong.
-            // Consuming the argument is the part that matters: left unhandled,
-            // the FILE became the first input, and since format dispatch reads
-            // the first input's magic, a Mach-O link silently routed to the ELF
-            // backend and failed as "cannot find -lSystem (searched 0
-            // directories)". rustc passes -exported_symbols_list for every
-            // proc-macro dylib, so this blocked building any crate with one.
-            "-exported_symbols_list" | "-unexported_symbols_list" | "-order_file" => {
+            // Consuming the argument matters as much as honouring it: left
+            // unhandled, the FILE became the first input, and since format
+            // dispatch reads the first input's magic, a Mach-O link silently
+            // routed to the ELF backend and failed as "cannot find -lSystem
+            // (searched 0 directories)".
+            "-exported_symbols_list" => {
+                let path = next(arg)?.to_string();
+                let text = std::fs::read_to_string(&path).map_err(|e| {
+                    anyhow::anyhow!("cannot read -exported_symbols_list {path}: {e}")
+                })?;
+                // Fold the CONTENT in, like a version script: editing the list
+                // changes the output while the command line stays identical.
+                aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+                exported_symbols = Some(
+                    text.lines()
+                        .map(|l| l.split('#').next().unwrap_or("").trim())
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                );
+            }
+            // Ordering hints and negative export lists: ignoring the content
+            // leaves the natural order and exports more than asked — larger or
+            // slower, not wrong.
+            "-unexported_symbols_list" | "-order_file" => {
                 let _ = next(arg)?;
             }
             "-no_fixup_chains" => no_fixup_chains = true,
@@ -641,6 +659,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         soname,
         rpath,
         no_fixup_chains,
+        exported_symbols,
         syslibroot,
         export_dynamic,
         version_script,

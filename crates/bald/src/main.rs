@@ -83,7 +83,12 @@ fn main() {
         // identical size AND identical nanosecond mtime is indistinguishable
         // — documented in the trust boundary, and not a case that occurs for
         // a compiler-produced binary).
-        if let Ok(m) = std::fs::metadata("/proc/self/exe") {
+        // `current_exe`, not /proc/self/exe: there is no /proc on macOS, so
+        // this silently folded in nothing there and the exact failure the
+        // comment above describes — relinking with an upgraded bald and
+        // getting the previous binary's output — happened on every macOS
+        // build. Cost several debugging sessions before it was spotted.
+        if let Ok(m) = std::env::current_exe().and_then(std::fs::metadata) {
             use std::os::unix::fs::MetadataExt;
             for v in [m.size(), m.mtime() as u64, m.mtime_nsec() as u64] {
                 for b in v.to_le_bytes() {
@@ -1212,6 +1217,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         entry: &args.entry,
         install_name: args.soname.as_deref(),
         chained_fixups: !args.no_fixup_chains,
+        exported_symbols: args.exported_symbols.as_deref(),
     };
     timer.phase("dylibs");
     macho_layout::link(&args.output, &opts, objects, dylibs, &mut |p| timer.phase(p))

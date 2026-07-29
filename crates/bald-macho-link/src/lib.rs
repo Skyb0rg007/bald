@@ -998,6 +998,17 @@ pub fn link(
         for (name, addr, _) in &common_syms {
             exports.push(Export { name: name.clone(), addr: addr - base, weak: false });
         }
+        // -exported_symbols_list restricts the trie to the named symbols.
+        // A trailing `*` is a prefix wildcard, which is how ld64 reads it.
+        if let Some(list) = opts.exported_symbols {
+            exports.retain(|e| {
+                let name = std::str::from_utf8(&e.name).unwrap_or_default();
+                list.iter().any(|pat| match pat.strip_suffix('*') {
+                    Some(prefix) => name.starts_with(prefix),
+                    None => name == pat,
+                })
+            });
+        }
         export_blob = macho_dyld::encode_exports(exports);
     }
     if has_dyld {
