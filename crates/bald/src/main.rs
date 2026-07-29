@@ -16,7 +16,7 @@ mod bumpalloc;
 #[global_allocator]
 static GLOBAL: bumpalloc::Bump = bumpalloc::Bump;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::time::Instant;
 
 /// Wall clock at process entry. `--stats` reports everything before the
@@ -992,39 +992,20 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         Binary,
         Tbd,
     }
-    let mut objects = Vec::new();
-    let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind)> = Vec::new();
-    // Archive members are parsed but NOT linked in: which ones are pulled is
-    // decided by the reachability fixpoint below.
-    let mut archive_members: Vec<macho_input::MachoObject> = Vec::new();
-    let mut resolve_lib = |path: &std::path::Path| -> Result<()> {
-        let data = std::fs::read(path)?;
-        if macho_input::is_tbd(&data) {
-            dylib_paths.push((path.to_path_buf(), DylibKind::Tbd));
-        } else if macho_input::filetype(&data) == macho::MH_DYLIB {
-            dylib_paths.push((path.to_path_buf(), DylibKind::Binary));
-        } else if data.starts_with(input::archive::ARCHIVE_MAGIC)
-            || data.starts_with(input::archive::THIN_MAGIC)
-        {
-            // A linker leaks by design (see bald-input): the members borrow
-            // the archive's bytes for the rest of the process.
-            let thin = data.starts_with(input::archive::THIN_MAGIC);
-            let bytes: &'static [u8] = Vec::leak(data);
-            let name: &'static str = String::leak(path.display().to_string());
-            for m in input::archive::parse_archive(name, bytes, thin)? {
-                archive_members.push(macho_input::parse_bytes(
-                    m.name.to_string(),
-                    m.data.to_vec(),
-                )?);
-            }
-        } else {
-            objects.push(macho_input::parse(path)?);
-        }
-        Ok(())
-    };
+    // Inputs load in two passes: a serial one that turns every argument into
+    // a concrete path (a `-l` search is a handful of stats and must keep
+    // command-line order), then a PARALLEL one that reads and parses them.
+    //
+    // Parsing dominated this backend completely — 33.2 ms of a 36.2 ms
+    // 2000-object link, at x1.00 cpus on a 10-core machine, while every other
+    // phase was under 1 ms (round 153). Two causes, both here: the work was
+    // serial, and each input was read TWICE, once to classify it and again
+    // inside macho_input::parse. The classifying read now hands its bytes
+    // straight to parse_bytes.
+    let mut paths: Vec<std::path::PathBuf> = Vec::with_capacity(args.inputs.len());
     for input in &args.inputs {
         match &input.kind {
-            args::InputKind::File(path) => resolve_lib(std::path::Path::new(path))?,
+            args::InputKind::File(path) => paths.push(std::path::PathBuf::from(path)),
             args::InputKind::Lib(name) => {
                 // -lfoo → libfoo.dylib, .tbd, then .a, in the search path.
                 // ld64 prefers a dylib over an archive of the same name, and
@@ -1037,10 +1018,68 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                         .find(|p| p.exists())
                 });
                 match found {
-                    Some(p) => resolve_lib(&p)?,
+                    Some(p) => paths.push(p),
                     None => anyhow::bail!("library -l{name} not found"),
                 }
             }
+        }
+    }
+
+    enum Loaded {
+        Object(macho_input::MachoObject),
+        Dylib(std::path::PathBuf, DylibKind),
+        Archive(Vec<macho_input::MachoObject>),
+    }
+
+    // Order is load-bearing — first definition wins, and section layout
+    // follows input order — so this collects into an ordered Vec rather than
+    // pushing from the workers.
+    let loaded: Vec<Loaded> = {
+        use rayon::prelude::*;
+        paths
+            .par_iter()
+            .map(|path| -> Result<Loaded> {
+                let data = std::fs::read(path)
+                    .with_context(|| format!("reading {}", path.display()))?;
+                if macho_input::is_tbd(&data) {
+                    Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd))
+                } else if macho_input::filetype(&data) == macho::MH_DYLIB {
+                    Ok(Loaded::Dylib(path.clone(), DylibKind::Binary))
+                } else if data.starts_with(input::archive::ARCHIVE_MAGIC)
+                    || data.starts_with(input::archive::THIN_MAGIC)
+                {
+                    // A linker leaks by design (see bald-input): the members
+                    // borrow the archive's bytes for the rest of the process.
+                    let thin = data.starts_with(input::archive::THIN_MAGIC);
+                    let bytes: &'static [u8] = Vec::leak(data);
+                    let name: &'static str = String::leak(path.display().to_string());
+                    let members = input::archive::parse_archive(name, bytes, thin)?;
+                    Ok(Loaded::Archive(
+                        members
+                            .into_par_iter()
+                            .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data.to_vec()))
+                            .collect::<Result<Vec<_>>>()?,
+                    ))
+                } else {
+                    Ok(Loaded::Object(macho_input::parse_bytes(
+                        path.display().to_string(),
+                        data,
+                    )?))
+                }
+            })
+            .collect::<Result<Vec<_>>>()?
+    };
+
+    let mut objects = Vec::with_capacity(loaded.len());
+    let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind)> = Vec::new();
+    // Archive members are parsed but NOT linked in: which ones are pulled is
+    // decided by the reachability fixpoint below.
+    let mut archive_members: Vec<macho_input::MachoObject> = Vec::new();
+    for l in loaded {
+        match l {
+            Loaded::Object(o) => objects.push(o),
+            Loaded::Dylib(p, k) => dylib_paths.push((p, k)),
+            Loaded::Archive(ms) => archive_members.extend(ms),
         }
     }
     timer.phase("parse");
