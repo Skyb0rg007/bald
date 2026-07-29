@@ -137,6 +137,50 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 154): parallel input loading — the Mach-O link halves
+
+Round 153's instrumentation named the target precisely, so this round is the
+short one: do what it said.
+
+`parse` was 33.2 ms of a 36.2 ms 2000-object link at **x1.00 cpus**, and had
+two causes rather than one. The work was serial — and every input was read
+**twice**, once as raw bytes to classify it (object / dylib / .tbd / archive)
+and again inside `macho_input::parse`, which took a path and re-read it. The
+second read was invisible until the phase timings made the first one worth
+looking at.
+
+Inputs now load in two passes: a serial one resolving each argument to a
+concrete path (a `-l` search is a few stats and must keep command-line
+order), then a parallel one that reads, classifies and parses, handing the
+classifying read's bytes straight to `parse_bytes`. Archive members parse in
+parallel too.
+
+    parse   33.194 ms  x1.00 cpus   ->   13.733 ms  x8.77 cpus
+    total   36.218 ms               ->   17.427 ms
+
+| objects | bald before | bald after | ld64.lld | ld (Apple) |
+|---:|---:|---:|---:|---:|
+| 500 | 11.85 ms | **7.56 ms** | 24.27 ms (3.21x) | 26.14 ms (3.46x) |
+| 1000 | 21.21 ms | **10.86 ms** | 32.53 ms (2.99x) | 34.25 ms (3.15x) |
+| 2000 | 39.98 ms | **18.14 ms** | 49.78 ms (2.74x) | 50.71 ms (2.80x) |
+
+**The decay with scale is gone.** The lead used to shrink 2.23x → 1.62x →
+1.25x as the link grew, which was the signature of linear single-threaded
+per-object work; it is now 3.46x → 3.15x → 2.80x, near-flat.
+
+Order is load-bearing — first definition wins, section layout follows input
+order — so the workers collect into an ordered Vec rather than pushing.
+Byte-identical against the serial loader on four shapes: 500 and 2000 plain C
+objects, an archive + C++ exception link (which exercises weak coalescing),
+and a thread-local link. That check is the whole safety argument for the
+change and is worth more than the suite here, because a parallelism bug that
+reorders inputs would still produce a working binary.
+
+Parsing is still 79% of the link at 13.7 ms. What remains is the copy:
+`fs::read` into an owned `Vec` per object, where the ELF path mmaps.
+`MachoObject` owns its bytes, so removing it is a refactor rather than a
+tweak — the next thing to do here, and now the only large item left.
+
 ## Update — 2026-07-29 (round 153): --stats reaches Mach-O, and names the 92%
 
 Two loose threads closed, and the second one pays for itself immediately.
