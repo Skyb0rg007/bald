@@ -166,8 +166,28 @@ the argument. It was also slower: 26.1 ms against 21.1.
 27.12 ms, paired). `write(2)` does not taint the vnode, so this route is at
 least legal — the page-cache write path simply does not parallelise here.
 
-**Parallelising the section copy costs +8.9%** (round 158, repeated here for
-completeness): first-touch faults serialise in the kernel.
+**Parallelising the section copy costs +8.9%.** Challenged on whether that was
+the idea failing or the implementation, both questions were re-run in
+isolation — `perf/floors/output-write-floor-macos.c`, which needs no linker
+build and settles it in seconds:
+
+| copy 60 MB into a fresh buffer | |
+|---|---:|
+| serial | 3.65 ms |
+| parallel, 10 threads | 6.41 ms |
+| pre-fault (3.19) then parallel (1.47) | 4.66 ms |
+
+The copy is **fault-bound, not memcpy-bound**. Into already-faulted memory the
+parallel copy really is ~2.3x faster — the idea is sound in the abstract — but
+the faults on a fresh buffer serialise in the kernel, and fusing fault and copy
+into one serial pass beats separating them. No arrangement of threads wins,
+which is the same wall `bald-output` hit from the other side.
+
+The same probe prices the mapping honestly, which round 159's first pass did
+not: the mmap route was called slower on the strength of a single `--stats`
+run. In isolation it is **+31%** against an anonymous buffer plus `write(2)`.
+It loses on speed as well as on correctness; the earlier number happened to be
+directionally right for the wrong reason.
 
 The restructure itself — LINKEDIT before content, one allocation at the final
 size instead of `vec![total_file]` plus a `resize` — measured **-0.1%**, i.e.
