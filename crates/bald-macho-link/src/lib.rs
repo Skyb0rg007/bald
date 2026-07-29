@@ -315,11 +315,31 @@ pub fn link(
                 } else if within == 16 && r.is_extern() {
                     // personality field: a personality function referenced
                     // through the GOT (imported, or flat for a dylib).
-                    let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
-                    if has_dyld && import_ord_of(name).is_some() && !pers_idx.contains_key(name) {
+                    let sym = &obj.symbols[r.symbolnum() as usize];
+                    let name = obj.sym_name(sym);
+                    if !has_dyld || pers_idx.contains_key(name) {
+                        continue;
+                    }
+                    if import_ord_of(name).is_some() {
                         pers_idx.insert(name.to_vec(), pers_names.len());
                         pers_names.push(name.to_vec());
                         add_got(name, &mut got_names, &mut got_idx);
+                    } else if sym.is_defined_sect() || globals.contains_key(name) {
+                        // Defined in this image rather than imported, which is
+                        // where every Rust link lands: _rust_eh_personality
+                        // comes out of libstd, not a dylib. Requiring an import
+                        // ordinal here left the personality array empty, and an
+                        // __unwind_info with no personalities gives the unwinder
+                        // nothing to ask about a handler — catch_unwind then
+                        // fails phase 1 outright ("failed to initiate panic,
+                        // error 3"). The array holds image offsets of pointer
+                        // slots, so a local definition still needs one.
+                        pers_idx.insert(name.to_vec(), pers_names.len());
+                        pers_names.push(name.to_vec());
+                        if !local_got_idx.contains_key(name) {
+                            local_got_idx.insert(name.to_vec(), local_got_names.len());
+                            local_got_names.push(name.to_vec());
+                        }
                     }
                 }
             }
@@ -863,8 +883,19 @@ pub fn link(
     phase("macho-relocate");
     // Build __TEXT,__unwind_info from the objects' __compact_unwind records.
     if let Some(ui) = unwind_sec {
+        // Where each function's FDE ended up, for the DWARF-mode entries.
+        // Read from the OUTPUT section: pc_begin is only meaningful once the
+        // eh_frame relocations have been applied, which happened above.
+        let fde_at: FxHashMap<u64, u32> = out_secs
+            .iter()
+            .find(|s| s.sectname == "__eh_frame" && !s.zerofill)
+            .map(|s| {
+                let (o, n) = (s.offset as usize, s.size as usize);
+                bald_macho_unwind::fde_offsets(&out[o..o + n], s.addr).into_iter().collect()
+            })
+            .unwrap_or_default();
         write_unwind_info(
-            &mut out, ui, &out_secs, &placements, &objects, &imports, &pers_idx, base,
+            &mut out, ui, &out_secs, &placements, &objects, &imports, &pers_idx, &fde_at, base,
         )?;
     }
 

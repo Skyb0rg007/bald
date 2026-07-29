@@ -60,14 +60,17 @@ pub fn write_unwind_info(
     objects: &[MachoObject],
     imports: &Imports,
     pers_idx: &FxHashMap<Vec<u8>, usize>,
+    fde_at: &FxHashMap<u64, u32>,
     base: u64,
 ) -> Result<()> {
     use bald_macho_unwind::{encode, UnwindEntry};
     // Personalities array: GOT-slot image offset per discovered personality,
     // ordered by their assigned index.
+    // A personality is reached through a pointer slot either way: the import
+    // GOT when it comes from a dylib, the local GOT when it is defined here.
     let mut personalities = vec![0u32; pers_idx.len()];
     for (name, &i) in pers_idx {
-        if let Some(&slot) = imports.got.get(name) {
+        if let Some(&slot) = imports.got.get(name).or_else(|| imports.local_got.get(name)) {
             personalities[i] = (slot - base) as u32;
         }
     }
@@ -119,6 +122,21 @@ pub fn write_unwind_info(
                 .map(|v| v as u32);
                 if lsda_off.is_some() {
                     encoding |= UNWIND_HAS_LSDA;
+                }
+                // A DWARF-mode entry defers to an FDE, and its low 24 bits hold
+                // that FDE's offset in __eh_frame. The compiler writes zero
+                // there — it cannot know the output layout — so the field is
+                // the linker's to fill. Left at zero it points at the start of
+                // the section, which is a CIE, and the unwinder gives up before
+                // it can ask any personality about a handler.
+                if encoding & UNWIND_MODE_MASK == UNWIND_MODE_DWARF {
+                    // Only when the FDE is actually found. Most are not yet —
+                    // matching an FDE to its function still misses (19 of 1406
+                    // on a Rust link), so the rest keep what the compiler
+                    // wrote rather than being rewritten on a guess.
+                    if let Some(&o) = fde_at.get(&(func_off + base)) {
+                        encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
+                    }
                 }
                 end_off = end_off.max(func_off as u32 + length);
                 entries.push(UnwindEntry {

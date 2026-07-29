@@ -186,6 +186,13 @@ pub const UNWIND_HAS_LSDA: u32 = 0x4000_0000;
 pub const UNWIND_PERSONALITY_MASK: u32 = 0x3000_0000; // bits 28-29 (index 1..3)
 pub const UNWIND_PERSONALITY_SHIFT: u32 = 28;
 
+/// Compact-unwind mode, in bits 24-27. The DWARF mode is 3 on both arm64 and
+/// x86-64, and means "the real information is the FDE at this offset into
+/// __eh_frame", with the offset in the low 24 bits.
+pub const UNWIND_MODE_MASK: u32 = 0x0f00_0000;
+pub const UNWIND_MODE_DWARF: u32 = 0x0300_0000;
+pub const UNWIND_DWARF_OFFSET_MASK: u32 = 0x00ff_ffff;
+
 pub const UNWIND_SECOND_LEVEL_REGULAR: u32 = 2;
 pub const UNWIND_SECOND_LEVEL_COMPRESSED: u32 = 3;
 
