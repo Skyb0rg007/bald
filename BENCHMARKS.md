@@ -137,6 +137,58 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-29 (round 155): the copy was mostly not where it looked
+
+Round 154 ended by naming the last big item: `MachoObject` owned a `Vec<u8>`,
+so every input was copied, where the ELF path mmaps. Done — and the result is
+a useful correction to that prediction.
+
+Inputs are now borrowed `&'static [u8]`. The driver maps them with
+`mmap_input`, and archive members are subslices of the archive's own mapping
+instead of `to_vec()` copies. `parse(path)` is gone from bald-macho-input:
+mapping policy belongs to the driver, which already owns it for every other
+input kind.
+
+Paired and interleaved against the previous commit:
+
+| workload | delta |
+|---|---:|
+| 2000 separate object files | **-0.13 ms (-0.7%)** — noise |
+| 800-member archive | **-0.27 ms (-6.5%)** — real |
+
+`mmap_opened` explains the split: files under the probe size are staged into a
+thread-local arena via `pread`, so a 2 KB object's bytes are still copied,
+just not through the allocator. The corpus that motivated the change was the
+one it could not help. The archive path is where a copy actually disappeared,
+because every member had gone through `to_vec()`.
+
+**A measurement note, because the first attempt got this wrong.** Comparing
+two `--stats` runs taken minutes apart showed 17.4 ms → 15.7 ms and looked
+like a 10% win. The paired A/B says -0.7%. Phase timings are for finding
+*where* time goes; they are not an A/B harness, and thermal drift on this
+machine is larger than the effect being measured. The same mistake produced
+round 149's "8% regression" that was really 1.0%.
+
+Kept for the archive case and the lower footprint, not for the object-file
+case. Byte-identical on four shapes.
+
+### Where the Mach-O backend stands
+
+    2000-object link:  36.2 ms (round 153)  ->  17.5 ms
+    parse:             33.2 ms x1.00 cpus   ->  12.1 ms x8.12 cpus
+
+| objects | bald | ld64.lld | ld (Apple) |
+|---:|---:|---:|---:|
+| 500 | **7.38 ms** | 25.12 ms (3.40x) | 26.84 ms (3.64x) |
+| 2000 | **18.16 ms** | 50.74 ms (2.79x) | 50.94 ms (2.81x) |
+
+Parse is still ~78% of the link, and it is no longer obvious what is in it:
+the copy is gone from the archive path, the work is spread over 8 cores, and
+what remains has not been attributed. `MachoSection` carrying two owned
+`String`s (16k allocations on this corpus, cloned again into `OutSec`) is the
+next hypothesis, but it is a hypothesis — profiling it on macOS needs
+`sample`/Instruments, not the Linux perf tooling the other rounds used.
+
 ## Update — 2026-07-29 (round 154): parallel input loading — the Mach-O link halves
 
 Round 153's instrumentation named the target precisely, so this round is the
