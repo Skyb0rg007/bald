@@ -791,6 +791,7 @@ pub fn link(
         }
     }
 
+    phase("macho-relocate");
     // Build __TEXT,__unwind_info from the objects' __compact_unwind records.
     if let Some(ui) = unwind_sec {
         write_unwind_info(
@@ -798,7 +799,7 @@ pub fn link(
         )?;
     }
 
-    phase("macho-relocate");
+    phase("macho-unwind");
     // --- __LINKEDIT: dyld metadata, then symbol/string/indirect tables. -----
     // Segment index in emission order: a dylib has no __PAGEZERO.
     let text_seg_idx = if dylib { 0u8 } else { 1 };
@@ -984,6 +985,7 @@ pub fn link(
             .map_err(anyhow::Error::msg)?;
     }
 
+    phase("macho-blobs");
     // Symbol table: defined externals, then undefined imports (contiguous for
     // the dysymtab index ranges). The indirect table references imports by
     // their symtab index.
@@ -991,6 +993,7 @@ pub fn link(
         build_symtab(&out_secs, &placements, &objects, &common_syms, &import_syms, &import_set, &globals);
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 
+    phase("macho-symtab");
     // Indirect symbol table: __stubs entries (in stub order), then __got.
     let mut indirect: Vec<u32> = Vec::new();
     if stubs_sec.is_some() {
@@ -1124,7 +1127,7 @@ pub fn link(
     // it. dyld identifies images by this, and a crash report on a binary
     // without one says "<no uuid>" and cannot symbolicate.
     if let Some(at) = find_uuid_field(&out) {
-        let digest = bald_sha256::sha256(&out[..code_sig_off as usize]);
+        let digest = image_digest(&out[..code_sig_off as usize]);
         let mut uuid = [0u8; 16];
         uuid.copy_from_slice(&digest[..16]);
         // RFC 4122 version 4 / variant 1, which is what ld64 stamps too: the
@@ -1135,6 +1138,7 @@ pub fn link(
         out[at..at + 16].copy_from_slice(&uuid);
     }
 
+    phase("macho-commands");
     // Ad-hoc code signature: hashes the finished file up to code_sig_off.
     let sig = bald_macho_sign::build(
         &sig_ident,
@@ -1146,10 +1150,35 @@ pub fn link(
     );
     out[code_sig_off as usize..][..sig.len()].copy_from_slice(&sig);
 
-    phase("macho-linkedit");
+    phase("macho-sign");
     write_executable(output, &out)?;
     phase("macho-write");
     Ok(())
+}
+
+/// SHA-256 of the whole image, hashed in parallel.
+///
+/// A flat `sha256` over the image was the largest single item in the link once
+/// the other phases were parallelised — 1.7 ms of serial hashing on a 3.5 MB
+/// C++ image, while the code signature was hashing the SAME bytes at x7.8 cpus
+/// a moment later. The per-chunk hashes are combined by hashing their
+/// concatenation, which keeps the result a deterministic function of the
+/// content: the chunk size is fixed, so the same bytes always give the same
+/// digest.
+fn image_digest(data: &[u8]) -> [u8; 32] {
+    use rayon::prelude::*;
+    // Big enough that the per-task overhead disappears, small enough that a
+    // handful of megabytes still spreads over every core.
+    const CHUNK: usize = 1 << 16;
+    if data.len() <= CHUNK {
+        return bald_sha256::sha256(data);
+    }
+    let parts: Vec<[u8; 32]> = data.par_chunks(CHUNK).map(bald_sha256::sha256).collect();
+    let mut flat = Vec::with_capacity(parts.len() * 32);
+    for p in &parts {
+        flat.extend_from_slice(p);
+    }
+    bald_sha256::sha256(&flat)
 }
 
 /// Byte offset of the 16-byte payload of the LC_UUID load command.
