@@ -12,7 +12,13 @@ cd "$(dirname "$0")/.."
 PROF=$(mktemp -d)
 RUSTFLAGS="-Cprofile-generate=$PROF" cargo build --release --target-dir target-pgo
 for cmd in "$@"; do sh -c "$cmd"; done
-PROFDATA=$(ls "$HOME"/.rustup/toolchains/*/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata | head -1)
+# The profraw files carry the LLVM version of the rustc that BUILT the
+# instrumented binary, so the merge must use that same toolchain's
+# llvm-profdata. Globbing the toolchain dir and taking the first hit picked
+# whatever sorted first — here a 1.89-era Solana toolchain (LLVM 20) merging
+# profiles emitted by stable (LLVM 21). Ask rustc where it lives instead.
+PROFDATA="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata"
+[ -x "$PROFDATA" ] || { echo "no llvm-profdata in $(rustc --print sysroot) — rustup component add llvm-tools"; exit 1; }
 "$PROFDATA" merge -o pgo/bald.profdata "$PROF"/*.profraw
 rm -rf "$PROF"
 echo "wrote pgo/bald.profdata"
