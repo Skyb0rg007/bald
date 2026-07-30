@@ -480,6 +480,14 @@ fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) {
     }
     let mut name_cur = names_start;
     for i in 0..n {
+        // `n` is the member's own claim; the names region need not actually
+        // hold that many. When the last name runs to the end with no NUL,
+        // `end` is body.len() and `name_cur` becomes one PAST the end, so the
+        // next slice panicked. Stop instead: a short names region means the
+        // index is truncated, which is a bad library, not a crash.
+        if name_cur >= body.len() {
+            return;
+        }
         let o = offsets_start + i * 4;
         let moff = u32::from_be_bytes([body[o], body[o + 1], body[o + 2], body[o + 3]]) as u64;
         let end = body[name_cur..]

@@ -21,8 +21,15 @@ LOG=$(mktemp)
 trap 'rm -f "$LOG"' EXIT
 
 echo "== test suite =="
+# NO `|| true` here. With `set -o pipefail` the pipeline reports cargo's
+# failure even when grep matched, so `|| true` ran `true` — and PIPESTATUS is
+# rebuilt by every foreground pipeline, so it became (0). suite_rc read 0 and
+# a FAILING suite printed "ALL GREEN". The script sets -u and -o pipefail but
+# not -e, so a non-zero pipeline here does not exit early on its own; the
+# `|| true` was never needed for that, only for suppressing an exit code
+# nothing was reading.
 cargo test --release -- --nocapture 2>&1 | tee "$LOG" \
-    | grep -E "^(test result|running [0-9]+ tests|error)" || true
+    | grep -E "^(test result|running [0-9]+ tests|error)"
 suite_rc=${PIPESTATUS[0]}
 
 echo
