@@ -137,6 +137,244 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-07-30 (round 161): back on Linux — the merge costs nothing, the stale PGO profile cost 10%, and the fused SIMD kernel is a wash
+
+Rounds 148-160 were written on a MacBook, where `perf-gate.sh` and the
+benchmark corpus do not exist and every Mach-O round skipped them. This is the
+first Linux run since, with three jobs: prove the Mach-O work did not regress
+ELF, find out why the gate was red, and settle whether SIMD had anything left.
+
+### The Mach-O merge is clean on ELF
+
+Three files outside `crates/bald-macho*` changed in the whole merge —
+`bald-args`, `bald-input/src/cache.rs`, `bald/src/main.rs`, 149 lines — none in
+an ELF hot path. Suite green (88 visible skips, all macOS/cross-toolchain),
+`difftest.py` 100/100 vs GNU ld, the incremental soak 475 cycles over six
+target types every one byte-identical to a cold link, self-host byte-identical,
+`corpus-check.sh` OK.
+
+Measured, not only tested. Pinned A/B (`RAYON_NUM_THREADS=1`, one box, one
+corpus) of `1919b05` — the last pre-Mac commit — against HEAD:
+
+    w1 -5.8%   w5 +0.4%   w6 -0.3%   w8 -0.2%   musl +7.9%
+
+Both outliers are PGO artifacts rather than work: rebuilt WITHOUT the profile,
+the same pair is w1 **-0.02%** and musl **+0.39%**. Chasing that produced the
+round's only real win.
+
+### The committed PGO profile had gone stale — 10.6% on musl
+
+The profile (`fcb5897`, 2026-07-25) no longer matched HEAD. The pre-Mac binary
+still gained -6.8% from it on musl; HEAD gained nothing. Retrained on the same
+six-workload corpus, pinned at one thread:
+
+    musl  5,701,265 -> 5,096,781   -10.6%
+    w5   56,911,077 -> 54,992,508    -3.4%
+    w1   40,297,673 -> 39,528,107    -1.9%
+
+The binary also shrank 23.98 MB -> 21.11 MB. Two of the three then reproduce
+the round-76 container baselines to within noise (musl +0.08%, w5 **-1.1%**)
+once threads are pinned — a checked-in baseline from another machine turns out
+to be nearly reproducible after all, provided the thread count is fixed.
+
+`pgo-train.sh` picked its `llvm-profdata` by globbing the rustup toolchain dir
+and taking `head -1`, which here resolved to a 1.89-era Solana toolchain
+(LLVM 20) merging profraw emitted by stable (LLVM 21). It now asks
+`rustc --print sysroot`. Whether that mismatch caused the drift or merely
+coexisted with it is not established — the old profile predates the Solana
+toolchain's install.
+
+### SIMD, on a host that is not the one that closed the chapter
+
+Rounds 44-45 record "complete AVX-512 (F/BW/DQ/VL/VBMI)". **This box is an
+i9-14900K and has no AVX-512 at all** — Raptor Lake fuses it off; the flags are
+avx2, bmi2, gfni, vaes, vpclmulqdq, sha_ni. Their verdict ("no residual SIMD
+headroom... unless a future host has single-cycle gathers") was measured on
+different hardware, and the `vpermb`/`vpgatherdd` shapes they tried cannot even
+run here. That cuts against more headroom, not for it.
+
+**Widening the baseline buys nothing.** The binary is plain x86-64, so
+everything outside the two `#[target_feature]` functions is SSE2.
+`-Ctarget-cpu=x86-64-v3` + PGO, output byte-identical: **w8 -1.6%, w5 -0.4%**
+Ir, and wall clock inside the floor (mins 0.979-1.000, paired medians
+contradicting each other 0.940 to 1.027). The compiler finds nothing to
+vectorise because the hot code is not shaped for it — the top item is
+`parse_impl` at 8.4%, branchy header/symbol parsing. The bulk-byte work is
+already vector: bald's own AVX2 nul scan, glibc's AVX2 memcpy/memset, SHA-NI
+for SHA-256.
+
+Aggregated by source file, the 1-thread W8 profile puts 16.65% in
+`bald-input`, 7.22% in `bald-gc`, 5.18% in `bald-output`, 5.15% in
+`bald-layout-bin`, 4.55% in `bald-output-apply`, 4.37% in `bald-reloc` — and
+**28.4% in Rust core scaffolding**: `uint_macros` 6.90%, `slice/iter/macros`
+4.68%, `ptr/mod` 4.06%, `option` 3.95%, `ptr/non_null` 3.74%, `slice/index`
+3.53%, `slice/mod` 1.58%. The single hottest self-cost LINE in the link is
+`NonNull::eq`'s `self.as_ptr() == other.as_ptr()` at 3.53% — slice-iterator
+loop termination — with `Option`'s `match self` at 2.94% and `wrapping_mul`
+at 2.50%. That is the shape of the remaining instruction budget: not a kernel
+to vectorise, but indexing, iteration and `Option` spread thin over
+everything. Whether removing it would buy time is a separate question — these
+are single-cycle, well-predicted operations, so 28% of instructions is
+nowhere near 28% of cycles.
+
+Also: **`-Ctarget-cpu=native` dies under valgrind** ("Illegal instruction" on
+w8). A wider shipping baseline would silently break perf-gate and every
+callgrind measurement in this file.
+
+### The fused nul+hash kernel — the one shape 44/45 never tried, also a wash
+
+`c_str_hash2` read every name twice: `nul_len_avx2` for the terminator, then a
+word-at-a-time pass for both hash lanes. The ledger notes a fused *SWAR* scan
+lost to that split; an AVX2-fused version was never built. It is now. A
+NUL-free 32-byte block is exactly two `(w0,w1)` pairs of the scalar sequence,
+so consuming it in the vector loop leaves the word order — and both hash
+values — bit-identical; `NH_CHUNK_WORDS` being even and `pending` staying
+`None` through the pair loop is what makes that hold.
+`fused_hash_matches_separate_lanes` covers it exactly (every length 0..64
+crosses the block boundary, `pad=1` forces the runway-exhausted path).
+
+Two attempts, and the gap between them is the finding:
+
+    v1  state passed by &mut to a #[target_feature] helper   w8 +0.59%  w5 +0.69%
+    v2  one call, accumulators never leaving registers       w8 -0.24%  w5 +0.07%
+
+Wall clock on the non-PGO pair (n=21, paired) refuses v2 as well — **every min
+ratio is >= 1.000** (w5 1.012, w7 1.032, w8 1.003, w6 1.009) with paired
+medians mixed (1.006, 0.984, 0.993, 0.986). Reverted; byte-identity held
+throughout.
+
+**The lesson is the arithmetic between those two rows.** Fixing the interface
+was worth 0.84% and the fusion itself is worth 0.24% — the plumbing cost 3.5x
+the thing being optimised. The second pass was reading L1-hot bytes at about a
+cycle a load, so there was no memory traffic to recover, only loop control.
+This is round 44's "the microbench's scalar baseline was the artifact" in a new
+place: **before fusing two passes, establish that the pass being removed costs
+something.** The AVX2-fused shape is now falsified alongside the AVX-512 ones.
+
+### `panic = "abort"`: never tried, and this box cannot judge it
+
+Not in the profile and not in this file, unlike `lto = "fat"` and
+`codegen-units`. Setting it removes landing pads and unwind tables: the binary
+drops **23.98 MB -> 21.88 MB (-8.8%)**, output byte-identical, and Ir falls
+consistently on all three sizes of link:
+
+    w8  591,877,990 -> 585,534,995   -1.07%
+    w5   56,882,201 ->  56,580,236   -0.53%
+    musl  5,688,618 ->   5,647,901   -0.72%
+
+Under `bench-det.py` the change is a clean instruction-count win and nothing
+else: on W8 **Ir -1.077%** while LL misses move -0.031%, D1 -0.036% and page
+faults -0.006%, all inside their floors. Since the link is substantially
+memory- and fault-bound, an instruction win that leaves the memory picture
+untouched is worth well under 1% of time. (It also settles the scare in the
+trap below: the "8.8% slower" first A/B was noise, positively, not just
+doubtfully.)
+
+**Rejected anyway, and not for a measurement reason.** bald can panic — 158
+`unwrap`/`expect`/`unreachable!` sites outside inline test modules, and no
+`catch_unwind` in its own code, so a panic is fatal under either setting. The
+two `catch_unwind` calls in `tests/integration.rs` are inside Rust programs
+bald LINKS, asserting a bald-linked binary can unwind; they are not about
+bald's own strategy. What breaks is the fuzzers. `fuzz.py:classify()` tests
+`rc < 0` BEFORE `rc == 101 or b"panicked" in err`, so an aborting panic
+returns `SIGNAL6` and the panic branch is never reached — every panic would be
+reported as a signal. That erases the distinction between "a safe check fired
+on malformed input" and "the unsafe code is wrong", which for a linker built
+on mmap, `read_unaligned` and raw pointer arithmetic is the most valuable
+thing the ~76k fuzz runs (0 findings) currently tell us. Not worth <1% of
+instructions.
+
+Revisiting it means reordering `classify()` to test the panic message before
+the signal branch in `fuzz.py` and `fuzz-semantic.py`, and rewording both
+docstrings ("Rust unwind, exit 101"). Three lines, but a deliberate decision
+about the fuzzers' diagnostic power — not a side effect of a perf tweak.
+
+### The instrument is now the bottleneck
+
+Ir says W8's write phase is ~14% of instructions; `--stats` says it is ~47% of
+CPU (13.6 ms of 33 ms, x13.41 cpus, 16,747 faults). Both are right: the phase
+is fault- and memory-bound, so the one deterministic instrument in the kit is
+structurally blind to the largest consumer of time. Every candidate that
+touches the write path is therefore unmeasurable by Ir, and — per the trap
+below — currently unmeasurable by wall clock too.
+
+That, not a shortage of ideas, is what caps this round. The remaining
+instruction budget is diffuse (28% scaffolding, no kernel), and the remaining
+TIME budget sits in a phase Ir cannot see.
+
+### The fix is not a quiet box — `scripts/bench-det.py`
+
+A quiet box was the wrong ask. Two things replace it.
+
+**First, name the noise.** This is a 14900K: **P-cores 0-15 at 5.7 GHz,
+E-cores 16-31 at 4.4 GHz**, different microarchitectures. With the pool at 16
+workers on 32 logical CPUs, which core type a worker lands on is the
+scheduler's decision and it changes per run. An A/A test — `bench-ab.py` with
+the SAME binary in both arms, where every ratio must read 1.000 — puts the
+floor at **1.061 (W8 min) and 0.976 (W6 paired)** unpinned, and `taskset -c
+0-15` does not rescue it (1.021 / 0.961). Nothing under ~6% is judgeable by
+wall clock here, pinned or not.
+
+**Second, judge with instruments that do not care what else is running.**
+Simulation under valgrind is load-immune by construction. Same-run
+repeatability, measured:
+
+    Ir                     0.003%      page faults    ~1%
+    LL misses (DLmr+DLmw)  0.004%      D1 misses      ~2.4%
+    branch mispredicts     0.0007-0.44%  wall clock   ~6%
+
+LL misses are the point: W8 takes ~7.3M of them, and at nominal DRAM latency
+that is the same order as its entire instruction count in cycles. They are
+exactly what the fault- and memory-bound write phase spends, and they resolve
+**three orders of magnitude finer than wall clock**. `scripts/bench-det.py`
+prints the whole vector for two binaries with a per-metric floor; run it
+A-against-A first to calibrate (doing so is what set the branch-miss floor
+honestly, after an A/A returned +0.44% against an assumed 0.05%).
+
+What this does NOT cover: contention, wake-ups and thread placement, which are
+real and remain wall clock's business at >6% only. Everything below that is
+now judged on Ir, LL misses, branch misses and faults — which is enough to
+settle changes this round could not otherwise call, `panic = "abort"` being
+the first.
+
+### Harness traps found (ledger)
+
+- **W8's paired median is not reproducible to 15% on this box.** Two
+  back-to-back `bench-ab.py` runs of the SAME two binaries (n=25 each,
+  interleaved, nothing else running) gave paired-median **1.088 then 0.932** —
+  a 15% swing, with min and median agreeing with the paired figure *within*
+  each run and disagreeing *between* them. Interleaving does not cancel
+  whole-run drift. The practical rule this forces: three statistics agreeing
+  inside one run is NOT evidence, and no wall-clock claim below ~6% on W6/W8
+  should be made from a single A/B run. The A/A floor above is the calibrated
+  version of this; `bench-det.py` is the way around it. Round 45's "wash, again" verdicts and
+  this round's fusion rejection both rest on Ir, which is why they still
+  stand.
+- **The gate's red was the baselines, not a regression.** Every workload
+  "regressed" 20-790% against `perf/baselines.txt` — and the PRE-Mac binary
+  scored worse still on all six, which is the tell. Ir tracks rayon spin: w1
+  measures **40.3M at 1 thread, 195.8M at 16, 609.3M at 32**, against a
+  committed 37.5M. This confirms round 44's entry on a second host and adds the
+  number that makes it actionable: at one pinned thread the container's
+  baselines are reproducible here to within ~1% on musl and w5. The gate should
+  pin `RAYON_NUM_THREADS=1` rather than inherit the host's pool width.
+- **`fs::metadata("/proc/self/exe")` under valgrind stats VALGRIND**, not the
+  client. Valgrind intercepts `readlink` of that path but not `stat`, so the
+  pre-Mac `exe_identity()` differed between an untraced priming run and the
+  traced run, the warm cache was always rejected, and **`w6null` was measuring
+  a full link (1.18B Ir) rather than the null path it claims to.** The Mach-O
+  fix to `std::env::current_exe()` goes through the intercepted `readlink` and
+  repaired it by accident: w6null now measures 1.64M against a 1.69M baseline.
+  A fast-path benchmark must assert its verdict, not assume it.
+- **`--stats` changes argv, and argv is in the cache key.** Adding it to only
+  the measured half of a warm-relink A/B invalidates the cache and silently
+  turns the null link being measured into a full one. Cost one wrong diagnosis
+  this round.
+- **`perf-gate.sh` does not check the exit code of its w1 and w6null links**
+  (unlike `measure()`), so a failed link there counts as a measurement.
+- `perf_event_paranoid=4` here: no `perf record` without root, so per-function
+  attribution comes from callgrind.
+
 ## Update — 2026-07-29 (round 160): a corpus that looks like C++, and where parallelism stops paying
 
 Rounds 154-159 tuned against 2000 synthetic C objects with FOUR symbols each.
