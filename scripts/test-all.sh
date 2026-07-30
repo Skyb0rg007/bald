@@ -56,6 +56,9 @@ if [ "$FULL" = 1 ]; then
     echo "== differential sweep (PE, 30 iterations vs lld-link) =="
     python3 scripts/difftest-pe.py 30 || exit 1
     echo
+    echo "== differential sweep (Mach-O, 30 iterations vs ld64.lld) =="
+    python3 scripts/difftest-macho.py 30 || exit 1
+    echo
     # The fuzzers used to be manual, which is how the COFF reader reached
     # round 161 with no fuzzer at all and six reachable panics in it. A short
     # budget each is enough to catch a regression on the way in; the long
