@@ -218,6 +218,7 @@ def main():
     rng = random.Random(seed)
     root = tempfile.mkdtemp(prefix="bald-diffmacho-")
     bad = 0
+    skipped = 0
     for it in range(iters):
         d = os.path.join(root, f"it{it}")
         os.makedirs(d, exist_ok=True)
@@ -233,11 +234,13 @@ def main():
                 break
             objs.append(o)
         if not ok:
+            skipped += 1
             continue
         be, le = os.path.join(d, "bald.out"), os.path.join(d, "lld.out")
         rl = subprocess.run(LLD + ["-o", le] + objs, capture_output=True)
         if rl.returncode != 0:
-            continue  # reference declined this shape; nothing to compare against
+            skipped += 1
+            continue  # reference declined this shape
         rb = subprocess.run([bald, "--no-fork", "-o", be] + objs, capture_output=True)
         if rb.returncode != 0:
             print(f"[{it}] bald FAILED where ld64.lld succeeded ({opt})\n"
@@ -259,7 +262,11 @@ def main():
         if (it + 1) % 10 == 0:
             print(f"[{it+1}/{iters}] " + ("ok" if not bad else f"{bad} bad"))
             sys.stdout.flush()
-    print(f"\ndone: {iters - bad}/{iters} agreed with ld64.lld")
+    compared = iters - bad - skipped
+    print(f"\ndone: {compared}/{iters} compared and agreed with ld64.lld"
+          + (f" ({skipped} skipped: input did not build, or ld64.lld declined it)" if skipped else ""))
+    if compared == 0:
+        print("NOTHING WAS COMPARED — this is a loud skip, not a pass")
     if keep:
         print(f"inputs preserved in {root}")
     else:

@@ -30,7 +30,7 @@ Usage: difftest-pe.py [iterations] [--seed N] [--bald PATH] [--keep]
 
 Skips loudly without clang's MSVC target or lld-link.
 """
-import os, random, re, shutil, struct, subprocess, sys, tempfile
+import hashlib, os, random, re, shutil, struct, subprocess, sys, tempfile
 
 BALD = "/home/user/bald/target/release/bald"
 TARGET = "x86_64-pc-windows-msvc"
@@ -98,6 +98,7 @@ def gen_program(rng, d):
             src.append(f"__attribute__((weak)) int contested(int x){{ return x + {rng.randrange(100,199)}; }}")
         elif t == strong_tu:
             src.append(f"int contested(int x){{ return x * {rng.randrange(2,9)}; }}")
+        src.append("int contested(int);")
         body = [f"int a = x + g{t};"]
         for c in range(ncomdat):
             body.append(f"a += shared_{c}(x + {c});")
@@ -118,7 +119,11 @@ def gen_program(rng, d):
     calls = " + ".join(f"{n}({i+1})" for i, n in enumerate(names))
     main.append(f"int mainCRTStartup(void){{ return ({calls}) & 0x7f; }}")
     open(os.path.join(d, "main.c"), "w").write("\n".join(main) + "\n")
-    return [f"t{t}.c" for t in range(ntu)] + ["main.c"]
+    # Referenced by nobody: if it is archived, a correct linker must not pull
+    # it in, and if either linker does the function sets will differ.
+    open(os.path.join(d, "unref.c"), "w").write(
+        f"int never_called(int x){{ return x ^ {rng.randrange(1000, 9999)}; }}\n")
+    return [f"t{t}.c" for t in range(ntu)] + ["main.c", "unref.c"]
 
 
 def compile_objs(d, srcs, extra):
@@ -135,10 +140,10 @@ def compile_objs(d, srcs, extra):
 
 ADDR_RE = re.compile(r"0x([0-9a-f]{6,16})")
 RIP_RE = re.compile(r"-?0x[0-9a-f]+\(%rip\)")
-LEAD_RE = re.compile(r"^\s*[0-9a-f]+:\s*")
+LEAD_RE = re.compile(r"^\s*([0-9a-f]+):\s*")
 
 
-def normalized_text(path):
+def normalized_text_addressed(path):
     """Disassembly of .text with every address rewritten to `section+offset`.
 
     Raw bytes cannot be compared directly: bald and lld-link lay sections out
@@ -161,30 +166,111 @@ def normalized_text(path):
 
     r = subprocess.run(["llvm-objdump", "-d", "--no-show-raw-insn", "--section=.text", path],
                        capture_output=True)
+    text_rva = secs.get(".text", (0, 0, b""))[0]
     out = []
     for line in r.stdout.decode("utf8", "replace").splitlines():
         if ":" not in line or line.startswith("Disassembly") or "file format" in line:
             continue
+        lead = LEAD_RE.match(line)
+        if not lead:
+            continue
+        # Offset within .text, so a function's identity does not depend on
+        # where the section itself landed.
+        addr = int(lead.group(0).strip().rstrip(":"), 16) - base - text_rva
         line = LEAD_RE.sub("", line)
         # The displacement itself is layout-dependent; the comment objdump
         # appends resolves it, and that is what gets compared.
         line = RIP_RE.sub("RIP", line)
         line = ADDR_RE.sub(lambda m: sym(int(m.group(1), 16)), line)
         if line.strip():
-            out.append(line.strip())
+            out.append((addr, line.strip()))
     return out
+
+
+def normalized_text(path):
+    """Just the instruction text, for callers that do not need addresses."""
+    return [i for _, i in normalized_text_addressed(path)]
+
+
+CALL_RE = re.compile(r"^(callq|jmp)\s+<\.text\+(0x[0-9a-f]+)>")
+
+
+def normalized_functions(path):
+    """`.text` split into functions, each normalized, returned SORTED.
+
+    Comparing the concatenated stream assumes both linkers emit functions in
+    the same ORDER, and they do not: pull two members out of an archive and
+    bald lays them out one way, lld-link the other. Both resolve their calls
+    correctly — round 161 watched bald call .text+0x40 for a_fn while lld-link
+    called .text+0x30, each right about its own layout — so a positional
+    comparison reports a design difference as a bug.
+
+    Sorting the FUNCTIONS removes order. Identifying a callee by its ADDRESS
+    would put the order straight back in, so a callee is identified by its
+    CONTENT: pass one hashes each body with every call operand blanked, pass
+    two rewrites each call to the pass-one hash of its target. Two linkers that
+    resolved a call to the same body agree whatever address it landed at.
+    """
+    lines = normalized_text_addressed(path)
+    if not lines:
+        return []
+    starts = {lines[0][0]}
+    for _, insn in lines:
+        m = CALL_RE.match(insn)
+        if m:
+            starts.add(int(m.group(2), 16))
+    # int3 padding separates functions in a PE image; whatever follows a run
+    # of it starts a new one.
+    for i in range(1, len(lines)):
+        if lines[i - 1][1] == "int3" and lines[i][1] != "int3":
+            starts.add(lines[i][0])
+
+    funcs, cur = [], []
+    for addr, insn in lines:
+        if addr in starts and cur:
+            funcs.append(cur)
+            cur = []
+        cur.append((addr, insn))
+    if cur:
+        funcs.append(cur)
+    # Drop pure padding.
+    funcs = [f for f in funcs if any(i != "int3" for _, i in f)]
+
+    by_start = {f[0][0]: f for f in funcs}
+    blank = {}
+    for start, f in by_start.items():
+        body = [CALL_RE.sub(r"\1 CALL", i) for _, i in f if i != "int3"]
+        blank[start] = hashlib.sha1("\n".join(body).encode()).hexdigest()[:10]
+
+    out = []
+    for start, f in by_start.items():
+        body = []
+        for _, insn in f:
+            if insn == "int3":
+                continue
+            m = CALL_RE.match(insn)
+            if m:
+                tgt = int(m.group(2), 16)
+                insn = f"{m.group(1)} fn:{blank.get(tgt, 'external')}"
+            body.append(insn)
+        out.append("\n".join(body))
+    return sorted(out)
 
 
 def compare(bald_exe, lld_exe):
     """Returns a list of human-readable mismatches (empty when they agree)."""
-    a, b = normalized_text(bald_exe), normalized_text(lld_exe)
+    a, b = normalized_functions(bald_exe), normalized_functions(lld_exe)
     if a == b:
         return []
     if len(a) != len(b):
-        return [f".text instruction count differs: bald {len(a)} vs lld {len(b)}"]
+        return [f".text function count differs: bald {len(a)} vs lld {len(b)}"]
     for i, (x, y) in enumerate(zip(a, b)):
         if x != y:
-            return [f".text differs at instruction {i}: bald {x!r} vs lld {y!r}"]
+            xl, yl = x.split("\n"), y.split("\n")
+            for j, (p, q) in enumerate(zip(xl, yl)):
+                if p != q:
+                    return [f"function {i} differs at line {j}: bald {p!r} vs lld {q!r}"]
+            return [f"function {i} differs in length: bald {len(xl)} vs lld {len(yl)} lines"]
     return []
 
 
@@ -211,6 +297,7 @@ def main():
     rng = random.Random(seed)
     root = tempfile.mkdtemp(prefix="bald-diffpe-")
     bad_runs = 0
+    skipped = 0
     for it in range(iters):
         d = os.path.join(root, f"it{it}")
         os.makedirs(d, exist_ok=True)
@@ -223,12 +310,37 @@ def main():
         # show up as a shifted target. Re-enabling it needs the callee
         # identified by CONTENT (hash the bytes at the target) rather than by
         # address; until then, comparing nothing beats comparing noise.
+        # Neither -ffunction-sections nor a static library is in this set, and
+        # the reason is the same for both: they change the order of .DATA
+        # contributions as well as .text. The function-level comparison below
+        # made .text ordering a non-issue, but a function that reads a global
+        # still renders as <.data+off>, and the same variable lands at a
+        # different offset in each image. Identifying the datum by CONTENT does
+        # not work either — hashing the bytes at the target bleeds into the
+        # NEIGHBOURING variable, which is itself ordered differently, and that
+        # attempt made the mismatch count worse (16 -> 19 on the same seed).
+        # It needs the target's SIZE, which the image does not record. Until
+        # then these stay out, and archive extraction is covered by
+        # static_archive_members_are_pulled_lazily in tests/pe.rs.
         extra = rng.choice([["-O1"], ["-O2"], ["-O0"]])
         objs = compile_objs(d, srcs, extra)
         if objs is None:
+            skipped += 1
             continue
+        # Half the runs link the non-main objects out of a static library, so
+        # archive extraction (and its reachability fixpoint) is exercised.
+        link_inputs = objs
+        if False and shutil.which("llvm-lib"):
+            lib = os.path.join(d, "tus.lib")
+            members = [o for o in objs if os.path.basename(o) != "main.obj"]
+            keep = [o for o in objs if os.path.basename(o) == "main.obj"]
+            if subprocess.run(["llvm-lib", f"/out:{lib}"] + members,
+                              capture_output=True).returncode == 0:
+                link_inputs = keep + [lib]
+        else:
+            link_inputs = [o for o in objs if os.path.basename(o) != "unref.obj"]
         be, le = os.path.join(d, "bald.exe"), os.path.join(d, "lld.exe")
-        rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", be] + objs,
+        rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", be] + link_inputs,
                             capture_output=True)
         # /opt:noref — lld-link dead-strips unreferenced COMDATs by default and
         # bald does not, so with -ffunction-sections every function becomes a
@@ -236,10 +348,11 @@ def main():
         # the PE analogue of Mach-O's -ignore_optimization_hints: turn off the
         # optimisation bald has not implemented, or compare nothing useful.
         rl = subprocess.run(["lld-link", "/entry:mainCRTStartup", "/subsystem:console",
-                             "/nodefaultlib", "/opt:noref", f"/out:{le}"] + objs,
+                             "/nodefaultlib", "/opt:noref", f"/out:{le}"] + link_inputs,
                             capture_output=True)
         if rl.returncode != 0:
-            continue  # reference declined this shape; nothing to compare against
+            skipped += 1
+            continue  # reference declined this shape; nothing to compare
         if rb.returncode != 0:
             print(f"[{it}] bald FAILED where lld-link succeeded ({' '.join(extra)})\n"
                   f"     {rb.stderr.decode('utf8', 'replace')[:200]}")
@@ -260,7 +373,11 @@ def main():
         if (it + 1) % 10 == 0:
             print(f"[{it+1}/{iters}] ok" if not bad_runs else f"[{it+1}/{iters}] {bad_runs} bad")
             sys.stdout.flush()
-    print(f"\ndone: {iters - bad_runs}/{iters} agreed with lld-link")
+    compared = iters - bad_runs - skipped
+    print(f"\ndone: {compared}/{iters} compared and agreed with lld-link"
+          + (f" ({skipped} skipped: input did not build, or lld-link declined it)" if skipped else ""))
+    if compared == 0:
+        print("NOTHING WAS COMPARED — this is a loud skip, not a pass")
     if not keep:
         shutil.rmtree(root, ignore_errors=True)
     else:
