@@ -8,7 +8,7 @@
 //! dyld chained fixups.
 
 use anyhow::{bail, Result};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 
 use bald_macho::*;
@@ -130,6 +130,12 @@ pub fn link(
     // Global defined symbols (N_SECT | N_EXT) keyed by name; commons collected
     // separately and placed into __DATA,__common as zerofill.
     let mut globals: FxHashMap<Vec<u8>, Def> = FxHashMap::default();
+    // Which of those definitions is currently WEAK. Resolution depends on the
+    // weakness of the STORED definition as well as the incoming one, and
+    // tracking only the incoming one made "weak first, strong second" report a
+    // spurious duplicate — the order clang emits when a weak definition sits
+    // in an earlier translation unit than the strong one.
+    let mut weak_defs: FxHashSet<Vec<u8>> = FxHashSet::default();
     for (oi, obj) in objects.iter().enumerate() {
         for sym in &obj.symbols {
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
@@ -141,17 +147,21 @@ pub fn link(
                 sect: (sym.n_sect as usize).saturating_sub(1),
                 value: sym.n_value,
             };
-            // First strong definition wins; weak defs yield to strong.
+            // A strong definition beats a weak one whichever order they arrive
+            // in; two strong definitions are a duplicate; a weak one never
+            // displaces anything.
             match globals.get(&name) {
-                Some(_) if !sym.is_weak_def() => {
-                    // A second strong definition is a duplicate symbol.
-                    bail!(
-                        "duplicate symbol: {}",
-                        String::from_utf8_lossy(&name)
-                    );
+                Some(_) if sym.is_weak_def() => {}
+                Some(_) if weak_defs.remove(&name) => {
+                    globals.insert(name, def);
                 }
-                Some(_) => {}
+                Some(_) => {
+                    bail!("duplicate symbol: {}", String::from_utf8_lossy(&name));
+                }
                 None => {
+                    if sym.is_weak_def() {
+                        weak_defs.insert(name.clone());
+                    }
                     globals.insert(name, def);
                 }
             }

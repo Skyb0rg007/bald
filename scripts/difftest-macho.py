@@ -28,6 +28,17 @@ What this therefore does NOT test: bald's behaviour against an LOH-optimising
 linker. It tests symbol resolution, section placement and relocation
 arithmetic, which is what a differential is for.
 
+Weak and common symbols are deliberately absent from the generator, though a
+weak/strong pair is exactly what exposed a real bug (see
+weak_definition_yields_to_strong_in_either_order in tests/macho.rs). Two
+further LEGITIMATE differences make them unusable here: ld64.lld discards the
+atom of a weak definition that lost, where bald keeps its bytes in __text, and
+ld64.lld relaxes a GOT load of an image-local symbol into adrp+add where bald
+emits the indirection. Both change the instruction stream without either
+linker being wrong, and at this level of comparison that is indistinguishable
+from a resolution bug. They belong in targeted tests, and that is where they
+are.
+
 Usage: difftest-macho.py [iterations] [--seed N] [--bald PATH] [--keep]
 
 Skips loudly without clang's arm64-apple target or ld64.lld.
@@ -106,6 +117,11 @@ def normalized_text(path):
                        capture_output=True)
     out, page = [], {}
     for line in r.stdout.decode("utf8", "replace").splitlines():
+        # `--macho -d --section=` prints the disassembly, then repeats it under
+        # a "Contents of" header. Harmless (both sides doubled) but it doubled
+        # the work and put a header line in the instruction stream.
+        if line.startswith("Contents of"):
+            break
         s = LEAD_RE.sub("", line.strip())
         if not s or s.endswith(":") or s.startswith("Disassembly"):
             continue

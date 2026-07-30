@@ -83,6 +83,10 @@ def gen_program(rng, d):
     open(os.path.join(d, "sh.h"), "w").write("\n".join(hdr) + "\n")
 
     names = []
+    # A weak definition in TU0 that TU1 defines strongly: the linkers must
+    # agree on WHICH body the call site reaches, and picking the wrong one
+    # shows up as a different resolved target.
+    weak_tu, strong_tu = 0, min(1, ntu - 1)
     for t in range(ntu):
         src = ['#include "sh.h"']
         fn = f"tu{t}_fn"
@@ -90,6 +94,10 @@ def gen_program(rng, d):
         lit = "".join(rng.choice("abcdefghijklmnop") for _ in range(rng.randint(3, 12)))
         src.append(f'static const char s{t}[] = "{lit}";')
         src.append(f"int g{t} = {rng.randrange(0, 9999)};")
+        if t == weak_tu and ntu > 1:
+            src.append(f"__attribute__((weak)) int contested(int x){{ return x + {rng.randrange(100,199)}; }}")
+        elif t == strong_tu:
+            src.append(f"int contested(int x){{ return x * {rng.randrange(2,9)}; }}")
         body = [f"int a = x + g{t};"]
         for c in range(ncomdat):
             body.append(f"a += shared_{c}(x + {c});")
@@ -98,11 +106,13 @@ def gen_program(rng, d):
             src.append(f"int tu{t+1}_fn(int);")
             body.append(f"a += tu{t+1}_fn(x >> 1);" if t < ntu - 1 else "")
         body.append(f"a += (int)s{t}[0];")
+        body.append("a += contested(x);")
         src.append(f"int {fn}(int x){{ {' '.join(b for b in body if b)} return a; }}")
         open(os.path.join(d, f"t{t}.c"), "w").write("\n".join(src) + "\n")
 
     main = ['#include "sh.h"',
-            "__declspec(dllexport) int exported_thing = 5;"]
+            "__declspec(dllexport) int exported_thing = 5;",
+            "int contested(int);"]
     for n in names:
         main.append(f"int {n}(int);")
     calls = " + ".join(f"{n}({i+1})" for i, n in enumerate(names))
@@ -205,16 +215,29 @@ def main():
         d = os.path.join(root, f"it{it}")
         os.makedirs(d, exist_ok=True)
         srcs = gen_program(rng, d)
-        extra = rng.choice([["-O1"], ["-O2"], ["-O0"], ["-O1", "-ffunction-sections"],
-                            ["-O2", "-ffunction-sections", "-fdata-sections"]])
+        # No -ffunction-sections: it turns every function into its own COMDAT,
+        # and the two linkers then ORDER those sections differently (bald puts
+        # the first COMDAT it sees at the front of .text, lld-link does not).
+        # A PE image carries no symbol table, so <section+offset> cannot tell
+        # "ordered differently" from "resolved to the wrong function" — both
+        # show up as a shifted target. Re-enabling it needs the callee
+        # identified by CONTENT (hash the bytes at the target) rather than by
+        # address; until then, comparing nothing beats comparing noise.
+        extra = rng.choice([["-O1"], ["-O2"], ["-O0"]])
         objs = compile_objs(d, srcs, extra)
         if objs is None:
             continue
         be, le = os.path.join(d, "bald.exe"), os.path.join(d, "lld.exe")
         rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", be] + objs,
                             capture_output=True)
+        # /opt:noref — lld-link dead-strips unreferenced COMDATs by default and
+        # bald does not, so with -ffunction-sections every function becomes a
+        # COMDAT and the two .text sections legitimately differ in size. This is
+        # the PE analogue of Mach-O's -ignore_optimization_hints: turn off the
+        # optimisation bald has not implemented, or compare nothing useful.
         rl = subprocess.run(["lld-link", "/entry:mainCRTStartup", "/subsystem:console",
-                             "/nodefaultlib", f"/out:{le}"] + objs, capture_output=True)
+                             "/nodefaultlib", "/opt:noref", f"/out:{le}"] + objs,
+                            capture_output=True)
         if rl.returncode != 0:
             continue  # reference declined this shape; nothing to compare against
         if rb.returncode != 0:
