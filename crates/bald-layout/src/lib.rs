@@ -729,7 +729,11 @@ fn assign_addresses(
         Ok(())
         })(g);
         if let Err(e) = r {
-            *val_err.lock().unwrap() = Some(e);
+            // Poison is not propagated here or anywhere else in this file: a poisoned
+            // lock means another thread ALREADY panicked, and unwrapping would bury
+            // that first failure under a second one. Take the guard and let the
+            // original error surface.
+            *val_err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
         }
     });
     if let Some(e) = val_err.into_inner().unwrap() {

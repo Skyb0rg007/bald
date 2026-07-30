@@ -504,9 +504,13 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
             if !fused_gc {
                 return Ok((Some(mid), None, None));
             }
+            // Poison is not propagated here or anywhere else in this file: a
+            // poisoned lock means another thread ALREADY panicked, and
+            // unwrapping would bury that first failure under a second one.
+            // Take the guard and let the original error surface.
             let gp = gc_pre_slot
                 .lock()
-                .expect("gc precompute slot")
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take()
                 .expect("fused gate implies the precompute ran");
             let e_t = std::time::Instant::now();

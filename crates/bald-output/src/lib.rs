@@ -412,7 +412,11 @@ pub fn write(
                 apply_relocations(job, dst, obj, resolution, layout, src)
             })();
             if let Err(e) = r {
-                *copy_err.lock().unwrap() = Some(e);
+                // Poison is not propagated here or anywhere else in this file: a poisoned
+                // lock means another thread ALREADY panicked, and unwrapping would bury
+                // that first failure under a second one. Take the guard and let the
+                // original error surface.
+                *copy_err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
             }
         });
     if dbg {
@@ -1416,7 +1420,7 @@ static DEFERRED_UNLINK: std::sync::Mutex<Vec<std::path::PathBuf>> =
 
 /// Take the paths queued for post-notify deletion (see DEFERRED_UNLINK).
 pub fn take_deferred_unlinks() -> Vec<std::path::PathBuf> {
-    std::mem::take(&mut DEFERRED_UNLINK.lock().unwrap())
+    std::mem::take(&mut DEFERRED_UNLINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
 /// Rename any existing output aside (an O_TRUNC open would stall while the
@@ -1449,7 +1453,7 @@ fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
             tmp.push(format!(".bald-old-{}", std::process::id()));
             let tmp = std::path::PathBuf::from(tmp);
             if std::fs::rename(path, &tmp).is_ok() {
-                DEFERRED_UNLINK.lock().unwrap().push(tmp);
+                DEFERRED_UNLINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(tmp);
             }
         }
     }

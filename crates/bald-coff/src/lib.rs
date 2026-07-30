@@ -197,7 +197,11 @@ impl<'a> CoffObject<'a> {
         if data.len() < std::mem::size_of::<FileHeader>() {
             bail!("{name}: too small for a COFF header");
         }
-        let header: FileHeader = *bytemuck::from_bytes(&data[..20]);
+        // pod_read_unaligned, not from_bytes: `from_bytes` panics unless the
+        // slice is aligned for the type, and this one need not be — a COFF
+        // object inside an archive starts at whatever offset the member header
+        // left it at, not a 4-byte boundary.
+        let header: FileHeader = bytemuck::pod_read_unaligned(&data[..20]);
         if !matches!(
             header.machine,
             IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
@@ -211,10 +215,37 @@ impl<'a> CoffObject<'a> {
         let mut sections = Vec::with_capacity(nsec);
         for i in 0..nsec {
             let o = sec_off + i * 40;
-            let sh: SectionHeader = *bytemuck::from_bytes(
+            // Unaligned read: `sec_off` carries the object's own
+            // size_of_optional_header, so `o` lands wherever that field says —
+            // an odd value made `from_bytes` panic on alignment rather than
+            // report a bad object.
+            let sh: SectionHeader = bytemuck::pod_read_unaligned(
                 data.get(o..o + 40)
                     .with_context(|| format!("{name}: truncated section header {i}"))?,
             );
+            // A section that claims raw data must actually have it in the file.
+            // `section_data` already fails soft (an out-of-range slice yields
+            // &[]), but LAYOUT reserves size_of_raw_data whether the bytes
+            // exist or not — so a garbage size silently became image size, and
+            // a mutated header produced a ~13 GB output written to disk. That
+            // is a bad object, and the honest answer is to say so.
+            // Uninitialised (.bss-style) sections are exempt: their
+            // virtual_size legitimately exceeds anything stored in the file.
+            if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                && sh.pointer_to_raw_data != 0
+                && sh.size_of_raw_data != 0
+            {
+                let end = (sh.pointer_to_raw_data as usize)
+                    .checked_add(sh.size_of_raw_data as usize);
+                if end.is_none_or(|e| e > data.len()) {
+                    bail!(
+                        "{name}: section {i} claims {} bytes of raw data at {:#x}, past the {:#x}-byte object",
+                        sh.size_of_raw_data,
+                        sh.pointer_to_raw_data,
+                        data.len()
+                    );
+                }
+            }
             sections.push(sh);
         }
         // Symbol table + the string table immediately after it.
