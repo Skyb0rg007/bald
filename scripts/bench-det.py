@@ -17,6 +17,13 @@ repeatability measured in round 161 is:
     LL misses (DLmr/DLmw) 0.004%     page faults          ~1%
     D1 misses             ~2.4%      wall clock           ~6%
 
+Those figures are W8's. They do NOT transfer to small links: musl's Ir spans
+0.31% across five runs of the SAME binary, because fixed effects (ASLR moving
+the bump allocator's alignment padding) are a far larger fraction of a 5.7M
+run than of a 592M one. So the floor is measured, not assumed — arm A runs
+twice and the A/A' spread for that workload, in that session, is the bar a
+delta has to clear.
+
 LL misses are the point. Ir cannot see the write phase — ~47% of W8's CPU but
 ~14% of its instructions, because it is fault- and memory-bound — and LL
 misses are exactly what that phase spends. A change worth 1% of LL misses is
@@ -107,13 +114,19 @@ def faults(binary, wl, threads):
     return statistics.median(vals)
 
 
-# Repeatability measured in round 161; a delta under its metric's floor is not
-# a result. Wall clock's ~6% is why this script exists. Calibrate by running
-# this script A-against-A: on W5 that returns Ir, LL and D1 bit-identical,
-# faults +0.14%, and branch misses +0.44% — the indirect-mispredict term is
-# the loose one, so its floor is set from that run rather than from W8's
-# 0.0007% conditional-only figure.
-FLOOR = {"Ir": 0.05, "D1m": 2.5, "LLm": 0.05, "Bcm": 1.0, "flt": 1.5}
+# Floors are NOT hardcoded, because a hardcoded one was wrong. Round 161 set
+# Ir's floor at 0.05% from W8 (which repeats to 0.003%) and then reported a
+# musl change as WORSE at +0.235% — but the same binary run five times on musl
+# spans 0.31%, so the "regression" was noise. Small links carry fixed effects
+# (ASLR moving the bump allocator's alignment padding, chiefly) that are a
+# larger fraction of a 5.7M-instruction run than of a 592M one.
+#
+# So measure the floor instead of assuming it: arm A runs TWICE, and the A/A'
+# spread is that workload's empirical noise for this run. A delta only counts
+# when it clears the floor the very same session just measured. MIN_FLOOR is a
+# backstop for the metrics that really are bit-exact, so a lucky pair of
+# identical A runs cannot make a 0.001% delta look meaningful.
+MIN_FLOOR = {"Ir": 0.02, "D1m": 0.5, "LLm": 0.02, "Bcm": 0.5, "flt": 0.5}
 LABEL = {"Ir": "instructions", "D1m": "D1 misses", "LLm": "LL misses",
          "Bcm": "branch misses", "flt": "page faults"}
 
@@ -123,15 +136,20 @@ def main():
     wls = sys.argv[3].split(",") if len(sys.argv) > 3 else ["w8"]
     threads = int(sys.argv[4]) if len(sys.argv) > 4 else 1
     for wl in wls:
-        va, vb = sim(a, wl, threads), sim(b, wl, threads)
-        va["flt"], vb["flt"] = faults(a, wl, threads), faults(b, wl, threads)
+        # A twice: the second run measures this workload's own noise floor.
+        va, va2 = sim(a, wl, threads), sim(a, wl, threads)
+        vb = sim(b, wl, threads)
+        va["flt"], va2["flt"] = faults(a, wl, threads), faults(a, wl, threads)
+        vb["flt"] = faults(b, wl, threads)
         print(f"=== {wl} (t={threads})  A={os.path.basename(a)}  B={os.path.basename(b)}")
         for k in ("Ir", "LLm", "D1m", "Bcm", "flt"):
             x, y = va[k], vb[k]
+            noise = abs(va2[k] - x) * 100.0 / x if x else 0.0
+            floor = max(noise, MIN_FLOOR[k])
             d = (y - x) * 100.0 / x if x else 0.0
-            verdict = "" if abs(d) < FLOOR[k] else ("  <-- BETTER" if d < 0 else "  <-- WORSE")
+            verdict = "" if abs(d) < floor else ("  <-- BETTER" if d < 0 else "  <-- WORSE")
             print(f"    {LABEL[k]:>14s}  {x:>14,}  {y:>14,}  {d:+7.3f}%"
-                  f"  (floor {FLOOR[k]}%){verdict}")
+                  f"  (A/A floor {floor:.3f}%){verdict}")
         sys.stdout.flush()
 
 

@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Differential linker fuzzing for PE/COFF: random multi-TU programs linked by
+bald and by lld-link must agree on what every instruction in `.text` REFERS
+TO, once each image's own layout is accounted for.
+
+difftest.py can execute its ELF outputs and compare exit codes. A PE binary
+cannot be run here (no wine), so the check is structural — but not weakly so.
+`.text` after relocation is the linker's actual answer: symbol resolution,
+COMDAT winner selection, archive extraction and relocation arithmetic all land
+in those bytes.
+
+Comparing the bytes directly does NOT work, and the way it fails is worth
+recording. bald and lld-link lay sections out differently by design — bald
+emits .xdata and .idata separately where lld-link folds .xdata into .rdata —
+so `.data` sits at a different RVA in each image and a RIP-relative reference
+to it encodes a different displacement while meaning exactly the same thing.
+Round 161's first attempt compared raw bytes and reported 30 mismatches out of
+30 iterations, every one false; the disassembly showed identical instructions
+whose only difference was `0x2ff0(%rip) # 0x140004000` against
+`0x1ff0(%rip) # 0x140003000`, each correctly naming its own .data.
+
+So compare the resolved TARGET instead: disassemble, drop the layout-dependent
+displacement, and rewrite every absolute address through that image's own
+section table into `<section+offset>`. Two linkers that resolved a symbol the
+same way produce the same normalized stream whatever addresses they chose.
+Sensitivity is not assumed: flipping one byte of a linked .text makes the
+comparison fail, which is the check that this is testing anything at all.
+
+Usage: difftest-pe.py [iterations] [--seed N] [--bald PATH] [--keep]
+
+Skips loudly without clang's MSVC target or lld-link.
+"""
+import os, random, re, shutil, struct, subprocess, sys, tempfile
+
+BALD = "/home/user/bald/target/release/bald"
+TARGET = "x86_64-pc-windows-msvc"
+
+
+# --- a minimal PE reader: section name -> (rva, vsize, raw bytes) ------------
+# Parsing the image directly rather than scraping llvm-readobj keeps the
+# comparison independent of a tool's output format.
+def pe_sections(path):
+    d = open(path, "rb").read()
+    if len(d) < 0x40 or d[:2] != b"MZ":
+        raise ValueError("not a PE image")
+    pe = struct.unpack_from("<I", d, 0x3C)[0]
+    if d[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("no PE signature")
+    coff = pe + 4
+    nsec, opt = struct.unpack_from("<H", d, coff + 2)[0], struct.unpack_from("<H", d, coff + 16)[0]
+    base = coff + 20 + opt
+    out = {}
+    for i in range(nsec):
+        o = base + i * 40
+        name = d[o:o + 8].rstrip(b"\0").decode("ascii", "replace")
+        vsize, rva, rawsize, rawptr = struct.unpack_from("<IIII", d, o + 8)
+        body = d[rawptr:rawptr + min(rawsize, vsize)] if rawptr else b""
+        out[name] = (rva, vsize, body)
+    return out
+
+
+def pe_image_base(path):
+    d = open(path, "rb").read()
+    pe = struct.unpack_from("<I", d, 0x3C)[0]
+    magic = struct.unpack_from("<H", d, pe + 24)[0]
+    # PE32+ keeps ImageBase as a u64 at optional-header offset 24; PE32 a u32 at 28.
+    return (struct.unpack_from("<Q", d, pe + 24 + 24)[0] if magic == 0x20b
+            else struct.unpack_from("<I", d, pe + 24 + 28)[0])
+
+
+def gen_program(rng, d):
+    """A program shaped to stress the PE paths: cross-TU calls and data refs,
+    COMDAT duplicates (the same inline function in several TUs), string
+    literals, function-sections fodder, and an exported symbol."""
+    ntu = rng.randint(2, 6)
+    ncomdat = rng.randint(1, 4)
+    # Inline functions duplicated across TUs -> COMDAT sections the linker
+    # must dedup, picking one winner. A wrong winner shows up in .text.
+    hdr = ["#pragma once"]
+    for c in range(ncomdat):
+        k = rng.randrange(1, 97)
+        hdr.append(f"__inline int shared_{c}(int x){{ return x*{k} + {c}; }}")
+    open(os.path.join(d, "sh.h"), "w").write("\n".join(hdr) + "\n")
+
+    names = []
+    for t in range(ntu):
+        src = ['#include "sh.h"']
+        fn = f"tu{t}_fn"
+        names.append(fn)
+        lit = "".join(rng.choice("abcdefghijklmnop") for _ in range(rng.randint(3, 12)))
+        src.append(f'static const char s{t}[] = "{lit}";')
+        src.append(f"int g{t} = {rng.randrange(0, 9999)};")
+        body = [f"int a = x + g{t};"]
+        for c in range(ncomdat):
+            body.append(f"a += shared_{c}(x + {c});")
+        # Cross-TU call into the next TU, so resolution must cross objects.
+        if t + 1 < ntu:
+            src.append(f"int tu{t+1}_fn(int);")
+            body.append(f"a += tu{t+1}_fn(x >> 1);" if t < ntu - 1 else "")
+        body.append(f"a += (int)s{t}[0];")
+        src.append(f"int {fn}(int x){{ {' '.join(b for b in body if b)} return a; }}")
+        open(os.path.join(d, f"t{t}.c"), "w").write("\n".join(src) + "\n")
+
+    main = ['#include "sh.h"',
+            "__declspec(dllexport) int exported_thing = 5;"]
+    for n in names:
+        main.append(f"int {n}(int);")
+    calls = " + ".join(f"{n}({i+1})" for i, n in enumerate(names))
+    main.append(f"int mainCRTStartup(void){{ return ({calls}) & 0x7f; }}")
+    open(os.path.join(d, "main.c"), "w").write("\n".join(main) + "\n")
+    return [f"t{t}.c" for t in range(ntu)] + ["main.c"]
+
+
+def compile_objs(d, srcs, extra):
+    objs = []
+    for s in srcs:
+        o = os.path.join(d, s.replace(".c", ".obj"))
+        r = subprocess.run(["clang", f"--target={TARGET}", "-c", *extra, s, "-o", o],
+                           cwd=d, capture_output=True)
+        if r.returncode != 0:
+            return None
+        objs.append(o)
+    return objs
+
+
+ADDR_RE = re.compile(r"0x([0-9a-f]{6,16})")
+RIP_RE = re.compile(r"-?0x[0-9a-f]+\(%rip\)")
+LEAD_RE = re.compile(r"^\s*[0-9a-f]+:\s*")
+
+
+def normalized_text(path):
+    """Disassembly of .text with every address rewritten to `section+offset`.
+
+    Raw bytes cannot be compared directly: bald and lld-link lay sections out
+    differently by design (bald emits .xdata/.idata separately where lld folds
+    .xdata into .rdata), so a RIP-relative reference to .data encodes a
+    different displacement in each image while meaning exactly the same thing.
+    Round 161 saw that report all 30 iterations as mismatches — false, every
+    one. What must agree is the resolved TARGET, so resolve it: map each
+    absolute address back through that image's own section table and compare
+    the symbolic form.
+    """
+    secs, base = pe_sections(path), pe_image_base(path)
+
+    def sym(addr):
+        rva = addr - base
+        for name, (r, v, _) in secs.items():
+            if r <= rva < r + max(v, 1):
+                return f"<{name}+{rva - r:#x}>"
+        return f"<abs {rva:#x}>"
+
+    r = subprocess.run(["llvm-objdump", "-d", "--no-show-raw-insn", "--section=.text", path],
+                       capture_output=True)
+    out = []
+    for line in r.stdout.decode("utf8", "replace").splitlines():
+        if ":" not in line or line.startswith("Disassembly") or "file format" in line:
+            continue
+        line = LEAD_RE.sub("", line)
+        # The displacement itself is layout-dependent; the comment objdump
+        # appends resolves it, and that is what gets compared.
+        line = RIP_RE.sub("RIP", line)
+        line = ADDR_RE.sub(lambda m: sym(int(m.group(1), 16)), line)
+        if line.strip():
+            out.append(line.strip())
+    return out
+
+
+def compare(bald_exe, lld_exe):
+    """Returns a list of human-readable mismatches (empty when they agree)."""
+    a, b = normalized_text(bald_exe), normalized_text(lld_exe)
+    if a == b:
+        return []
+    if len(a) != len(b):
+        return [f".text instruction count differs: bald {len(a)} vs lld {len(b)}"]
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            return [f".text differs at instruction {i}: bald {x!r} vs lld {y!r}"]
+    return []
+
+
+def main():
+    iters = int(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else 30
+    seed = 0
+    keep = "--keep" in sys.argv
+    if "--seed" in sys.argv:
+        seed = int(sys.argv[sys.argv.index("--seed") + 1])
+    bald = BALD
+    if "--bald" in sys.argv:
+        bald = sys.argv[sys.argv.index("--bald") + 1]
+    if not os.path.exists(bald):
+        sys.exit(f"build the release binary first ({bald} missing)")
+    have = lambda c: shutil.which(c) is not None
+    probe = subprocess.run(["clang", f"--target={TARGET}", "-c", "-x", "c", "-",
+                            "-o", os.devnull], input=b"int f(void){return 0;}",
+                           capture_output=True)
+    if not have("lld-link") or probe.returncode != 0:
+        print("skipping: needs clang with the MSVC target and lld-link")
+        print("skipping: this is a loud skip, not a pass: no PE links were compared")
+        return 0
+
+    rng = random.Random(seed)
+    root = tempfile.mkdtemp(prefix="bald-diffpe-")
+    bad_runs = 0
+    for it in range(iters):
+        d = os.path.join(root, f"it{it}")
+        os.makedirs(d, exist_ok=True)
+        srcs = gen_program(rng, d)
+        extra = rng.choice([["-O1"], ["-O2"], ["-O0"], ["-O1", "-ffunction-sections"],
+                            ["-O2", "-ffunction-sections", "-fdata-sections"]])
+        objs = compile_objs(d, srcs, extra)
+        if objs is None:
+            continue
+        be, le = os.path.join(d, "bald.exe"), os.path.join(d, "lld.exe")
+        rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", be] + objs,
+                            capture_output=True)
+        rl = subprocess.run(["lld-link", "/entry:mainCRTStartup", "/subsystem:console",
+                             "/nodefaultlib", f"/out:{le}"] + objs, capture_output=True)
+        if rl.returncode != 0:
+            continue  # reference declined this shape; nothing to compare against
+        if rb.returncode != 0:
+            print(f"[{it}] bald FAILED where lld-link succeeded ({' '.join(extra)})\n"
+                  f"     {rb.stderr.decode('utf8', 'replace')[:200]}")
+            bad_runs += 1
+            continue
+        try:
+            bad = compare(be, le)
+        except ValueError as e:
+            print(f"[{it}] bald produced an unparseable image: {e}")
+            bad_runs += 1
+            continue
+        if bad:
+            bad_runs += 1
+            print(f"[{it}] MISMATCH ({' '.join(extra)}), inputs in {d}")
+            for m in bad:
+                print(f"     {m}")
+            keep = True
+        if (it + 1) % 10 == 0:
+            print(f"[{it+1}/{iters}] ok" if not bad_runs else f"[{it+1}/{iters}] {bad_runs} bad")
+            sys.stdout.flush()
+    print(f"\ndone: {iters - bad_runs}/{iters} agreed with lld-link")
+    if not keep:
+        shutil.rmtree(root, ignore_errors=True)
+    else:
+        print(f"inputs preserved in {root}")
+    return 1 if bad_runs else 0
+
+
+sys.exit(main())

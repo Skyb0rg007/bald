@@ -16,6 +16,9 @@ cd "$(dirname "$0")/.."
 
 FULL=0
 [ "${1:-}" = "--full" ] && FULL=1
+# Per-fuzzer budget in the --full sweep. Short by default so the gate stays
+# runnable; raise it for a real soak (FUZZ_SECS=300 scripts/test-all.sh --full).
+FUZZ_SECS=${FUZZ_SECS:-20}
 
 LOG=$(mktemp)
 trap 'rm -f "$LOG"' EXIT
@@ -49,6 +52,24 @@ if [ "$FULL" = 1 ]; then
     echo
     echo "== differential sweep (50 iterations vs GNU ld) =="
     python3 scripts/difftest.py 50 || exit 1
+    echo
+    echo "== differential sweep (PE, 30 iterations vs lld-link) =="
+    python3 scripts/difftest-pe.py 30 || exit 1
+    echo
+    # The fuzzers used to be manual, which is how the COFF reader reached
+    # round 161 with no fuzzer at all and six reachable panics in it. A short
+    # budget each is enough to catch a regression on the way in; the long
+    # soak-style runs stay manual. FUZZ_SECS raises the budget.
+    echo "== fuzz sweep (${FUZZ_SECS}s per fuzzer) =="
+    fuzz_fail=0
+    for f in fuzz.py fuzz-semantic.py fuzz-archive.py fuzz-dso.py fuzz-text.py \
+             fuzz-macho.py fuzz-macho-semantic.py fuzz-coff.py; do
+        printf '  %-24s ' "$f"
+        out=$(python3 "scripts/$f" "$FUZZ_SECS" 2>&1) || fuzz_fail=1
+        echo "$out" | tail -1
+        echo "$out" | grep -E "^(skipping|\[)" | head -3 | sed 's/^/      /'
+    done
+    [ "$fuzz_fail" = 0 ] || { echo "FUZZ SWEEP FAILED"; exit 1; }
     echo
     echo "== incremental soak =="
     python3 scripts/soak-incremental.py || exit 1
