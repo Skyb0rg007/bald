@@ -59,6 +59,20 @@ pub fn link(
     // A dylib or a dynamic executable carries dyld metadata (imports, binds).
     let has_dyld = dylib || dynamic_exe;
 
+    // One LC_LOAD_DYLIB per LIBRARY, not per file that named it.
+    //
+    // Two different files can carry the same install name — an explicit
+    // `-lSystem` resolving to the SDK's stub and an autolink request from an
+    // object resolving to another copy, say. Emitting both gave the image two
+    // LC_LOAD_DYLIBs for `/usr/lib/libSystem.B.dylib` and burned an ordinal on
+    // the duplicate. The install name is the library's identity to dyld, so
+    // that is what deduplicates; the first occurrence keeps its position,
+    // because ordinals are positions and every bind already refers to them.
+    {
+        let mut seen: FxHashSet<String> = FxHashSet::default();
+        dylibs.retain(|d| seen.insert(d.install_name.clone()));
+    }
+
     // Import map: exported symbol name -> 1-based dylib ordinal (its position
     // in the LC_LOAD_DYLIB list). First dylib to export a name wins.
     let mut import_ordinal: FxHashMap<Vec<u8>, i64> = FxHashMap::default();
