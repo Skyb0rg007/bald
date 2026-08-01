@@ -34,7 +34,15 @@ link did.
 
 Failures are classified, because one known bug otherwise masks every other:
 a target that fails with bald's default chained fixups but passes with
-`-no_fixup_chains` is that known bug, not a new one, and is reported apart.
+`-no_fixup_chains` is reported apart from a target that fails both ways.
+
+That split is a triage aid, NOT a claim about the cause. It was first read as
+"a bug in the chained-fixups writer", and that reading is wrong: on the LLVM
+link the classic build also fails once its layout shifts (adding one padding
+object to it turns a working binary into a killed one). What the two modes
+really differ in is the number of load commands, which moves __text by 16
+bytes and moves every address with it. So "passes with -no_fixup_chains"
+means "passes at that layout", not "the fixups are the problem".
 
 Usage: real-macho.py [--keep] [--only NAME]
 
@@ -320,7 +328,7 @@ def main():
             ok.append(name)
         elif nc[0] == ref[0] and nc[1] == ref[1]:
             print(f"  {name:12s} CHAINED   default={b[0]!r} but -no_fixup_chains is correct"
-                  f" — the known chained-fixups bug")
+                  f" — layout-sensitive; see the note at the top")
             chained_only.append(name)
         else:
             print(f"  {name:12s} FAILS     default={b[0]!r} nochain={nc[0]!r} (ref {ref[0]})")
@@ -330,8 +338,8 @@ def main():
             new_bugs.append(name)
             keep = True
 
-    print(f"\n{len(ok)} correct, {len(chained_only)} blocked by the known chained-fixups bug, "
-          f"{len(new_bugs)} failing another way")
+    print(f"\n{len(ok)} correct, {len(chained_only)} correct only with -no_fixup_chains, "
+          f"{len(new_bugs)} failing both ways")
     if chained_only:
         print(f"  chained-fixups only: {', '.join(chained_only)}")
     if new_bugs:
