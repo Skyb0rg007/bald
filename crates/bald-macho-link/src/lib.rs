@@ -750,7 +750,7 @@ pub fn link(
         addr += out_secs[i].size;
     }
     let data_vmsize = align_up(addr - data_vmaddr, page);
-    let data_filesize = align_up(data_filesz, page);
+    let _ = data_filesz; // superseded: the file now backs the whole segment
 
     // File offsets: __TEXT at 0, __DATA right after, __LINKEDIT after __DATA.
     for &i in &text_out {
@@ -764,7 +764,25 @@ pub fn link(
             out_secs[i].offset = (data_fileoff + (out_secs[i].addr - data_vmaddr)) as u32;
         }
     }
-    let linkedit_fileoff = data_fileoff + data_filesize;
+    // __LINKEDIT's file offset must clear __DATA's WHOLE vm span, not just the
+    // part with file content.
+    //
+    // __bss and __common are zerofill: they take vm space and no file space,
+    // so data_vmsize exceeds data_filesize. Starting __LINKEDIT at
+    // data_fileoff + data_filesize put its bytes at the file offsets that the
+    // zerofill vm range maps to, and the loader handed those bytes to the
+    // program as the initial contents of __bss. A C++ program then found a
+    // ManagedStatic's pointer already non-null, skipped constructing it, and
+    // dereferenced whatever the LINKEDIT blob happened to contain — a crash
+    // in a static initializer, before main, with no bad relocation anywhere.
+    //
+    // ld64 keeps the two in lockstep (its file-to-vm delta is constant across
+    // every segment); this does the same, at the cost of a zerofill-sized run
+    // of zero bytes in the file. Those bytes are what __bss is supposed to
+    // read.
+    let linkedit_fileoff = data_fileoff + data_vmsize;
+    // With the gap written out, the file backs the whole segment.
+    let data_filesize = data_vmsize;
 
     // --- Stub / GOT addresses and the import→address maps. -----------------
     let stubs_addr = stubs_sec.map(|i| out_secs[i].addr).unwrap_or(0);
