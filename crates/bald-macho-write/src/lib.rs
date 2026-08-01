@@ -173,10 +173,54 @@ pub fn build_symtab(
     import_syms: &[Vec<u8>],
     import_ordinal: &FxHashMap<Vec<u8>, i64>,
     globals: &FxHashMap<Vec<u8>, Def>,
-) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32) {
+    dylib: bool,
+    base: u64,
+) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32, u32) {
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
     let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(sec_order, out_sec) as u8 };
+    let mut push = |nlists: &mut Vec<Nlist64>, strtab: &mut Vec<u8>, name: &[u8], n_type: u8,
+                    n_sect: u8, n_value: u64| {
+        let strx = strtab.len() as u32;
+        strtab.extend_from_slice(name);
+        strtab.push(0);
+        nlists.push(Nlist64 { n_strx: strx, n_type, n_sect, n_desc: 0, n_value });
+    };
+
+    // LOCAL symbols first — the order LC_DYSYMTAB describes, and the reason
+    // this block cannot simply be appended.
+    //
+    // bald used to emit only defined EXTERNALS, so a static function was
+    // absent from the output entirely: `nm` showed nothing at its address and
+    // a backtrace through it symbolicated to whatever global happened to
+    // precede it. ld64 keeps them (they are what `t` and `s` mean in nm
+    // output) unless -x asks otherwise.
+    //
+    // `L`- and `l`-prefixed names are assembler temporaries, not program
+    // symbols: jump-table labels, literal pools, and the `ltmp0`/`ltmp1`
+    // section-start markers clang's integrated assembler leaves in every
+    // object. Both prefixes are the Mach-O convention for a temporary label
+    // and ld64 drops both — a real symbol from C, C++ or Swift arrives here
+    // with a leading underscore.
+    for (oi, obj) in objects.iter().enumerate() {
+        for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_stab() || sym.is_ext() || !sym.is_defined_sect() {
+                continue;
+            }
+            let name = obj.sym_name(sym);
+            if name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l") {
+                continue;
+            }
+            let sect = obj.sym_sect[syi] as usize;
+            let Some(pl) = placements[oi].get(sect).copied().flatten() else {
+                continue;
+            };
+            let in_sec = &objects[oi].sections[sect];
+            let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
+            push(&mut nlists, &mut strtab, name, N_SECT, n_sect_of(pl.out_sec), addr);
+        }
+    }
+    let nlocal = nlists.len() as u32;
     for (oi, obj) in objects.iter().enumerate() {
         for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
@@ -231,7 +275,35 @@ pub fn build_symtab(
             n_value: *addr,
         });
     }
-    let ndef = nlists.len() as u32;
+    // The image header symbol ld64 always synthesises. dladdr(), the
+    // _dyld_* image APIs and every crash-report symbolicator expect a name at
+    // the mach_header, and its absence is why bald's images reported one
+    // fewer symbol than ld64's on an otherwise identical link.
+    //
+    // Section 1 by construction: it is the first section emitted, which is
+    // the first of __TEXT, and the header sits at the image base below it.
+    // n_sect names __TEXT,__text explicitly rather than "section 1": the
+    // synthetic sections (__stubs, __got) are emitted FIRST within __TEXT, so
+    // section 1 is usually __stubs and the header symbol would be filed under
+    // it. ld64 reports "(__TEXT,__text)".
+    let text_n_sect = out_secs
+        .iter()
+        .position(|s| s.segname == "__TEXT" && s.sectname == "__text")
+        .map(|i| n_sect_of(i))
+        .unwrap_or(1);
+    let hdr_strx = strtab.len() as u32;
+    strtab.extend_from_slice(if dylib { b"__mh_dylib_header" } else { b"__mh_execute_header" });
+    strtab.push(0);
+    nlists.push(Nlist64 {
+        n_strx: hdr_strx,
+        n_type: N_SECT | N_EXT,
+        n_sect: text_n_sect,
+        // Looked up by name at runtime (dladdr, the _dyld_* image APIs), which
+        // is what tells `strip` to keep it.
+        n_desc: REFERENCED_DYNAMICALLY,
+        n_value: base,
+    });
+    let ndef = nlists.len() as u32 - nlocal;
 
     // Undefined imports: N_UNDF | N_EXT, two-level namespace ordinal in the
     // high byte of n_desc so dyld knows which dylib to bind from.
@@ -255,7 +327,7 @@ pub fn build_symtab(
             n_value: 0,
         });
     }
-    (nlists, strtab, import_index, ndef)
+    (nlists, strtab, import_index, nlocal, ndef)
 }
 
 /// 1-based output section number, given the section indices in the order the
@@ -305,6 +377,9 @@ pub struct CommandInputs<'a> {
     pub func_starts_size: u32,
     pub symoff: u32,
     pub nsyms: u32,
+    /// Locals come first in the symbol table; LC_DYSYMTAB's ranges
+    /// describe that split and dyld relies on it.
+    pub nlocal: u32,
     pub ndef: u32,
     pub nundef: u32,
     pub indirect_off: u32,
@@ -497,10 +572,10 @@ pub fn write_header_and_commands(
         cmd: LC_DYSYMTAB,
         cmdsize: DYSYMTAB_CMD_SIZE,
         ilocalsym: 0,
-        nlocalsym: 0,
-        iextdefsym: 0,
+        nlocalsym: c.nlocal,
+        iextdefsym: c.nlocal,
         nextdefsym: c.ndef,
-        iundefsym: c.ndef,
+        iundefsym: c.nlocal + c.ndef,
         nundefsym: c.nundef,
         tocoff: 0,
         ntoc: 0,

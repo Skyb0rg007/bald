@@ -1185,8 +1185,9 @@ pub fn link(
     // Symbol table: defined externals, then undefined imports (contiguous for
     // the dysymtab index ranges). The indirect table references imports by
     // their symtab index.
-    let (nlists, strtab, import_index, ndef) =
-        build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms, &import_set, &globals);
+    let (nlists, strtab, import_index, nlocal, ndef) =
+        build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms,
+                     &import_set, &globals, dylib, base);
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 
     phase("macho-symtab");
@@ -1312,6 +1313,7 @@ pub fn link(
         func_starts_size: func_starts_blob.len() as u32,
         symoff,
         nsyms: nlists.len() as u32,
+        nlocal,
         ndef,
         nundef: import_syms.len() as u32,
         indirect_off,

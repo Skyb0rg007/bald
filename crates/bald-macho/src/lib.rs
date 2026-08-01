@@ -110,6 +110,9 @@ pub const N_INDR: u8 = 0xa;
 /// n_desc reference/weak bits.
 pub const N_WEAK_REF: u16 = 0x0040;
 pub const N_WEAK_DEF: u16 = 0x0080;
+/// n_desc bit: the symbol is reached by name at runtime, so `strip` must keep
+/// it. ld64 sets it on the synthesized mach-header symbol.
+pub const REFERENCED_DYNAMICALLY: u16 = 0x0010;
 
 // --- arm64 relocation types (relocation_info.r_type) -----------------------
 

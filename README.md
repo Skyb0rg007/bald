@@ -17,21 +17,35 @@ import from dylibs, with stubs/GOT and non-lazy binds, `__unwind_info`
 for C++ exceptions, and an ad-hoc `LC_CODE_SIGNATURE` (required to run on
 arm64). Universal ("fat") inputs are unwrapped to this target's slice, so
 an SDK library like the five-slice `libclang_rt.osx.a` links the way the
-real linker takes it. Verified structurally with the LLVM binutils and
-differentially against `ld64.lld`.
+real linker takes it. The symbol table carries what ld64's does — the
+synthesized `__mh_execute_header`/`__mh_dylib_header`, local functions and
+local data, minus the assembler's `L`/`l` temporaries — so a backtrace
+through a `static` function resolves to its own name instead of the
+nearest preceding global. Verified structurally with the LLVM binutils and
+differentially against `ld64.lld`, both for the instruction stream and,
+separately, for the symbol table.
 
 `--icf=all` folds identical code here too, which takes more than it does
 on ELF: clang gives a translation unit ONE `__text`, so the sections are
 first cut into per-function atoms at their symbols (legal under
 `MH_SUBSECTIONS_VIA_SYMBOLS`) and folding runs over those. Equality is
-exact content plus a fixpoint over what the relocations resolve to, so
-mutually-recursive functions fold together and a hash collision can only
-cost a fold. `--icf=safe` folds nothing on Mach-O and says so by leaving
-the output identical: safe mode means "provably address-insignificant",
-and Mach-O carries no `SHT_LLVM_ADDRSIG` equivalent to prove it by.
-Checked by linking random multi-TU programs twice — with and without
-folding — and RUNNING both, since ld64 folds a different set and cannot
-serve as the oracle.
+exact content — Mach-O keeps the addend in the field, so equivalent atoms
+have identical bytes — plus a fixpoint over what the relocations resolve
+to, so mutually-recursive functions fold together. Content, relocation
+metadata and undefined-symbol names are compared exactly; local targets
+are compared by a 64-bit class hash, the assumption every production ICF
+makes. At scale it is worth a great deal on the shape C++ actually has:
+24 translation units of template clones fold `__text` 189,904 -> 69,400
+bytes (**-63%**), and at 48 TUs (-65%) the folded link is not slower but
+slightly FASTER — the analysis costs less than the copying and relocating
+it removes. `--icf=safe` folds nothing on Mach-O and says so by leaving
+the output byte-identical: safe mode means "provably
+address-insignificant", and Mach-O carries no `SHT_LLVM_ADDRSIG`
+equivalent to prove it by. Checked on **both arm64 and x86-64** by linking
+random multi-TU programs twice — with and without folding — and RUNNING
+both (x86-64 through Rosetta), since ld64 folds a different set and cannot
+serve as the oracle; half the programs throw and catch across folded code,
+which is where the unwind tables get their say.
 
 **Windows PE/COFF** support is in progress (x86-64 and **ARM64**). It reads COFF objects
 and import libraries and writes a loadable PE32+ executable: section
