@@ -32,7 +32,8 @@ Skips loudly without clang's MSVC target or lld-link.
 """
 import hashlib, os, random, re, shutil, struct, subprocess, sys, tempfile
 
-BALD = "/home/user/bald/target/release/bald"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BALD = os.path.join(ROOT, "target", "release", "bald")
 TARGET = "x86_64-pc-windows-msvc"
 
 

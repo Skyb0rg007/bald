@@ -18,7 +18,8 @@ import subprocess
 import sys
 import tempfile
 
-BALD = "/home/user/bald/target/release/bald"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BALD = os.path.join(ROOT, "target", "release", "bald")
 REF = "ld"  # GNU ld from binutils
 # How the reference side is selected; main() replaces this with a -B staging
 # dir when --ref PATH names a specific linker binary (e.g. mold).
@@ -299,6 +300,41 @@ def one_iteration(seed, bald):
         return ("ok", outs["bald"])
 
 
+def elf_host():
+    """Can this host actually run the comparison? Both sides must exist.
+
+    Without this the script ran anywhere and reported 0/50 MATCHED on macOS,
+    which reads as "bald disagrees with the reference on every program" when
+    the truth is "there is no ELF and no GNU ld here": `g++` is a clang shim
+    emitting Mach-O, and bald was being driven as the system linker with
+    Apple driver arguments (-lcrt0.o) it never claims to handle. A hard 0/50
+    also aborted test-all.sh --full before the PE and Mach-O differentials,
+    so the platform whose backends WERE testable went untested.
+
+    Probed, not inferred from sys.platform: a Linux container without
+    binutils is equally unable, and should say so rather than fail.
+    """
+    d = tempfile.mkdtemp(prefix="difftest-probe")
+    src = f"{d}/p.cpp"
+    open(src, "w").write("int main(void){ return 0; }\n")
+    r = subprocess.run(["g++", "-c", src, "-o", f"{d}/p.o"], capture_output=True)
+    if r.returncode != 0:
+        print("skipping: no working g++")
+        print("skipping: this is a loud skip, not a pass: no links were compared")
+        return False
+    if open(f"{d}/p.o", "rb").read(4) != b"\x7fELF":
+        print(f"skipping: g++ does not emit ELF on this host ({sys.platform})")
+        print("skipping: this is a loud skip, not a pass: no links were compared")
+        return False
+    r = subprocess.run(["g++", "-o", f"{d}/p", f"{d}/p.o"] + REF_PICKER,
+                       capture_output=True)
+    if r.returncode != 0:
+        print(f"skipping: the reference linker ({' '.join(REF_PICKER)}) cannot link here")
+        print("skipping: this is a loud skip, not a pass: no links were compared")
+        return False
+    return True
+
+
 def main():
     args = sys.argv[1:]
     n = int(args[0]) if args and args[0].isdigit() else 50
@@ -313,6 +349,8 @@ def main():
         rstage = tempfile.mkdtemp(prefix="difftest-ref")
         os.symlink(args[args.index("--ref") + 1], f"{rstage}/ld")
         REF_PICKER = [f"-B{rstage}"]
+    if not elf_host():
+        return 0
     # g++ -fuse-ld needs an `ld` named binary; stage one next to a symlink.
     stage = tempfile.mkdtemp(prefix="difftest-ld")
     os.symlink(bald, f"{stage}/ld")

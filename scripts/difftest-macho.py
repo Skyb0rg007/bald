@@ -45,7 +45,8 @@ Skips loudly without clang's arm64-apple target or ld64.lld.
 """
 import os, random, re, shutil, struct, subprocess, sys, tempfile
 
-BALD = "/home/user/bald/target/release/bald"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BALD = os.path.join(ROOT, "target", "release", "bald")
 TARGET = "arm64-apple-macos11"
 LLD = ["ld64.lld", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
        "-e", "_main", "-ignore_optimization_hints"]

@@ -274,6 +274,36 @@ class ArchiveExe(Target):
         self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
                                     "scratch.bin", "f0.o", "libt.a", "main.o"])
 
+def elf_x86_64_host():
+    """The ladder is x86-64 Linux ELF by construction — `_start` exits through
+    a raw `syscall` with %eax/%edi, and the targets link against a Linux libc.
+
+    Probed rather than assumed, and probed for the MACHINE and not just the
+    format: on arm64 macOS the first target died inside prep() on `unknown
+    register name 'eax'`, an assertion failure that aborted test-all.sh --full
+    before the self-host and corpus stages. A crash is not a verdict; a host
+    that cannot run the soak should say so and let the rest of the sweep run.
+    """
+    d = tempfile.mkdtemp(prefix="bald-soak-probe-")
+    with open(os.path.join(d, "p.c"), "w") as f:
+        f.write("int probe(void){ return 0; }\n")
+    r = subprocess.run(["cc", "-c", "p.c", "-o", "p.o"], cwd=d, capture_output=True)
+    if r.returncode != 0:
+        print("skipping: no working cc")
+        print("skipping: this is a loud skip, not a pass: the patch ladder was NOT soaked")
+        return False
+    hdr = open(os.path.join(d, "p.o"), "rb").read(20)
+    # e_machine is a halfword at 18; EM_X86_64 is 62.
+    if hdr[:4] != b"\x7fELF" or int.from_bytes(hdr[18:20], "little") != 62:
+        print(f"skipping: cc does not emit x86-64 ELF on this host ({sys.platform})")
+        print("skipping: this is a loud skip, not a pass: the patch ladder was NOT soaked")
+        return False
+    return True
+
+
+if not elf_x86_64_host():
+    sys.exit(0)
+
 targets = [StaticExe("staticexe", 150), SharedLib("sharedlib", 100),
            GcStaticExe("gcstatic", 80), ArchiveExe("archive", 60),
            DriverPie("driverpie", 60), CppThrow("cppthrow", 25)]
