@@ -25,6 +25,7 @@ nearest preceding global. Verified structurally with the LLVM binutils and
 differentially against `ld64.lld`, both for the instruction stream and,
 separately, for the symbol table.
 
+
 `--icf=all` folds identical code here too, which takes more than it does
 on ELF: clang gives a translation unit ONE `__text`, so the sections are
 first cut into per-function atoms at their symbols (legal under
@@ -36,9 +37,9 @@ metadata and undefined-symbol names are compared exactly; local targets
 are compared by a 64-bit class hash, the assumption every production ICF
 makes. At scale it is worth a great deal on the shape C++ actually has:
 24 translation units of template clones fold `__text` 189,904 -> 69,400
-bytes (**-63%**), and at 48 TUs (-65%) the folded link is not slower but
-slightly FASTER — the analysis costs less than the copying and relocating
-it removes. `--icf=safe` folds nothing on Mach-O and says so by leaving
+bytes (**-63%**). It is not free — on a 48-TU link folding costs about 29%
+more link time (4.17 -> 5.40 ms cold), which is the trade the flag exists
+to offer. `--icf=safe` folds nothing on Mach-O and says so by leaving
 the output byte-identical: safe mode means "provably
 address-insignificant", and Mach-O carries no `SHT_LLVM_ADDRSIG`
 equivalent to prove it by. Checked on **both arm64 and x86-64** by linking

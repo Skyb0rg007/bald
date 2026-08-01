@@ -119,12 +119,27 @@ def verify(name: str, argv: list, out: str, want: int) -> None:
     print(f"    {name:<15} links, runs, exit={e}, {os.path.getsize(out):,} bytes")
 
 
-def bench(argv: list, runs: int) -> list:
-    subprocess.run(argv, capture_output=True)  # warm the page cache
+def bench(argv: list, runs: int, env=None) -> list:  # env: Optional[dict], 3.9-compatible
+    """Time `runs` links, best-of used by the caller.
+
+    `env` is not optional decoration for bald: this loop re-runs the SAME
+    command to the SAME output with the SAME inputs, which is precisely the
+    condition bald's null-link fast path exists to detect. Without
+    BALD_CACHE=0 the warm-up run populates `<output>.bald-cache` and every
+    timed run afterwards is a cache hit doing no linking at all — 3.5 ms
+    against a real cold link's 17.1 ms on the 2000-object corpus, while
+    ld64.lld and ld, which have no such cache, do full work every time. The
+    resulting "9.7x" was comparing a cache lookup against two linkers. Cold
+    links here mean cache off, as they do in perf-gate.sh.
+    """
+    e = dict(os.environ)
+    if env:
+        e.update(env)
+    subprocess.run(argv, capture_output=True, env=e)  # warm the page cache
     samples = []
     for _ in range(runs):
         t0 = time.perf_counter()
-        subprocess.run(argv, capture_output=True)
+        subprocess.run(argv, capture_output=True, env=e)
         samples.append((time.perf_counter() - t0) * 1000.0)
     return samples
 
@@ -163,15 +178,26 @@ def main() -> int:
         for name, argv in cmds.items():
             verify(name, argv, outs[name], expected_exit(args.n))
 
-        print(f"\n== timing: best and median of {args.runs}")
+        print(f"\n== timing: COLD links, best and median of {args.runs}")
+        print("   (bald's cache is off here; a warm relink is reported separately below)")
         results = {}
         for name, argv in cmds.items():
-            s = bench(argv, args.runs)
+            cold = {"BALD_CACHE": "0"} if name.startswith("bald") else None
+            s = bench(argv, args.runs, cold)
             results[name] = (min(s), statistics.median(s))
         base = results["bald"][0]
         print(f"    {'linker':<15} {'best':>9} {'median':>9}   vs bald")
         for name, (b, m) in sorted(results.items(), key=lambda kv: kv[1][0]):
             print(f"    {name:<15} {b:>7.2f}ms {m:>7.2f}ms   {b / base:>5.2f}x")
+
+        # The warm path is a real and separately interesting number — it is
+        # what an edit-compile-link loop sees — but it is not a link, and
+        # putting it in the table above would compare it against linkers that
+        # cannot do it.
+        warm = bench(cmds["bald --no-fork"], args.runs)
+        print(f"\n== warm relink (unchanged inputs, cache on): "
+              f"best {min(warm):.2f}ms  median {statistics.median(warm):.2f}ms")
+        print("   This is the null-link fast path, NOT a link: no input is re-read.")
     finally:
         os.chdir(cwd)
         if not args.keep:
