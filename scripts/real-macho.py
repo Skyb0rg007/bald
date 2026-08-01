@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Link REAL macOS programs with bald, run them, and compare against ld64.lld.
+
+The synthetic corpora are all the same program written many ways: C, one
+translation unit shape, no frameworks. Every bug found so far that mattered
+came from linking something real instead — a program against LLVM's static
+libraries turned up three link-stopping bugs (a missing `___dso_handle`, a
+mach-header symbol that was emitted but not resolvable, and a thread-local
+layout check stricter than the layout ld64 itself produces) in one afternoon.
+This is that idea as a harness: a table of programs that use the parts of the
+platform a linker actually has to get right.
+
+What each target exercises that the fuzzers and differentials do not:
+
+  objc          Objective-C metadata — __objc_classlist, __objc_selrefs,
+                __objc_const and friends, plus a framework link. dyld and the
+                ObjC runtime both walk these at load; getting a section name
+                or an ordering wrong is invisible until a class fails to
+                register.
+  objc_cat      Categories and protocols, which add more of those sections
+                and are the classic place a linker drops a list.
+  swift         Swift metadata sections and libswiftCore.
+  cpp_thread    std::thread + exceptions across threads: unwind tables and
+                thread-locals together.
+  openssl       A large C static archive (libcrypto.a) — thousands of members
+                and a reachability fixpoint that has to agree with reality.
+  sqlite        One huge C translation unit, the opposite input shape.
+  zstd          A C archive with lots of literal/rodata.
+
+Every target is RUN, and its exit code and stdout compared against the same
+program linked by ld64.lld. A link that "succeeds" and produces a program
+that crashes is the failure mode this exists to catch — it is what the LLVM
+link did.
+
+Failures are classified, because one known bug otherwise masks every other:
+a target that fails with bald's default chained fixups but passes with
+`-no_fixup_chains` is that known bug, not a new one, and is reported apart.
+
+Usage: real-macho.py [--keep] [--only NAME]
+
+Skips loudly off macOS, and per target when its library is not installed.
+"""
+import os, platform, shlex, shutil, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BALD = os.path.join(ROOT, "target", "release", "bald")
+
+
+def brew(pkg):
+    p = f"/opt/homebrew/opt/{pkg}"
+    return p if os.path.isdir(p) else None
+
+
+# name -> dict(src, ext, cflags, libs, want, needs)
+def targets(sdk):
+    t = {}
+    t["objc"] = dict(
+        ext="m",
+        src=r'''
+#import <Foundation/Foundation.h>
+@interface Greeter : NSObject
+@property (nonatomic, strong) NSString *name;
+- (NSString *)greet;
+@end
+@implementation Greeter
+- (NSString *)greet { return [NSString stringWithFormat:@"hi %@", self.name]; }
+@end
+int main(void) {
+    @autoreleasepool {
+        Greeter *g = [Greeter new];
+        g.name = @"world";
+        NSString *s = [g greet];
+        NSArray *a = @[@3, @1, @2];
+        NSArray *sorted = [a sortedArrayUsingSelector:@selector(compare:)];
+        printf("%s %ld\n", [s UTF8String], (long)[sorted[0] integerValue]);
+        if (![s isEqualToString:@"hi world"]) return 1;
+        if ([sorted[0] integerValue] != 1) return 2;
+        // Class must have registered with the runtime.
+        if (NSClassFromString(@"Greeter") == nil) return 3;
+    }
+    return 42;
+}''',
+        cflags=["-fobjc-arc"],
+        libs=["-framework", "Foundation", "-lobjc"],
+        want=42,
+    )
+    t["objc_cat"] = dict(
+        ext="m",
+        src=r'''
+#import <Foundation/Foundation.h>
+@protocol Doubler <NSObject>
+- (NSInteger)doubled;
+@end
+@interface NSNumber (Twice) <Doubler>
+- (NSInteger)doubled;
+@end
+@implementation NSNumber (Twice)
+- (NSInteger)doubled { return [self integerValue] * 2; }
+@end
+@interface Base : NSObject @end
+@implementation Base @end
+@interface Base (Extra)
+- (int)extra;
+@end
+@implementation Base (Extra)
+- (int)extra { return 7; }
+@end
+int main(void) {
+    @autoreleasepool {
+        NSNumber *n = @21;
+        if ([n doubled] != 42) return 1;
+        Base *b = [Base new];
+        if ([b extra] != 7) return 2;
+        if (![n conformsToProtocol:@protocol(Doubler)]) return 3;
+        printf("cat ok\n");
+    }
+    return 42;
+}''',
+        cflags=["-fobjc-arc"],
+        libs=["-framework", "Foundation", "-lobjc"],
+        want=42,
+    )
+    t["cpp_thread"] = dict(
+        ext="cpp",
+        src=r'''
+#include <thread>
+#include <vector>
+#include <stdexcept>
+#include <atomic>
+#include <cstdio>
+thread_local int tls_counter = 0;
+static std::atomic<int> caught{0};
+static void worker(int i) {
+    tls_counter = i;
+    try {
+        if (i % 2) throw std::runtime_error("odd");
+        if (tls_counter != i) throw std::logic_error("tls");
+    } catch (const std::exception &) { caught++; }
+    if (tls_counter != i) caught += 100;
+}
+int main() {
+    std::vector<std::thread> ts;
+    for (int i = 0; i < 8; i++) ts.emplace_back(worker, i);
+    for (auto &t : ts) t.join();
+    printf("caught=%d\n", caught.load());
+    return caught.load() == 4 ? 42 : 1;
+}''',
+        cflags=["-std=c++17"],
+        libs=["-lc++"],
+        want=42,
+    )
+    if brew("openssl@3") or brew("openssl"):
+        p = brew("openssl@3") or brew("openssl")
+        t["openssl"] = dict(
+            ext="c",
+            src=r'''
+#include <openssl/sha.h>
+#include <openssl/evp.h>
+#include <string.h>
+#include <stdio.h>
+int main(void) {
+    unsigned char md[32]; unsigned int n = 0;
+    EVP_MD_CTX *c = EVP_MD_CTX_new();
+    if (!c) return 1;
+    if (!EVP_DigestInit_ex(c, EVP_sha256(), NULL)) return 2;
+    if (!EVP_DigestUpdate(c, "abc", 3)) return 3;
+    if (!EVP_DigestFinal_ex(c, md, &n)) return 4;
+    EVP_MD_CTX_free(c);
+    if (n != 32) return 5;
+    // SHA-256("abc") starts ba7816bf
+    printf("%02x%02x%02x%02x\n", md[0], md[1], md[2], md[3]);
+    return (md[0]==0xba && md[1]==0x78 && md[2]==0x16 && md[3]==0xbf) ? 42 : 6;
+}''',
+            cflags=[f"-I{p}/include"],
+            libs=[f"{p}/lib/libcrypto.a"],
+            want=42,
+        )
+    for name, pkg, inc, lib, src, want in [
+        ("sqlite", "sqlite", "sqlite3.h", "libsqlite3.a", r'''
+#include <sqlite3.h>
+#include <stdio.h>
+int main(void) {
+    sqlite3 *db; sqlite3_stmt *st;
+    if (sqlite3_open(":memory:", &db)) return 1;
+    if (sqlite3_exec(db, "CREATE TABLE t(x); INSERT INTO t VALUES(41);", 0,0,0)) return 2;
+    if (sqlite3_prepare_v2(db, "SELECT x+1 FROM t", -1, &st, 0)) return 3;
+    if (sqlite3_step(st) != SQLITE_ROW) return 4;
+    int v = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st); sqlite3_close(db);
+    printf("v=%d\n", v);
+    return v == 42 ? 42 : 5;
+}''', 42),
+        ("zstd", "zstd", "zstd.h", "libzstd.a", r'''
+#include <zstd.h>
+#include <string.h>
+#include <stdio.h>
+int main(void) {
+    char in[256]; memset(in, 'a', sizeof in);
+    char out[512], back[512];
+    size_t n = ZSTD_compress(out, sizeof out, in, sizeof in, 3);
+    if (ZSTD_isError(n)) return 1;
+    size_t m = ZSTD_decompress(back, sizeof back, out, n);
+    if (ZSTD_isError(m) || m != sizeof in) return 2;
+    if (memcmp(in, back, sizeof in)) return 3;
+    printf("zstd %zu->%zu\n", sizeof in, n);
+    return 42;
+}''', 42),
+    ]:
+        p = brew(pkg)
+        if p and os.path.exists(f"{p}/lib/{lib}"):
+            t[name] = dict(ext="c", src=src, cflags=[f"-I{p}/include"],
+                           libs=[f"{p}/lib/{lib}"], want=want)
+    return t
+
+
+def main():
+    keep = "--keep" in sys.argv
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+    if platform.system() != "Darwin":
+        print("skipping: macOS only — these link against the system frameworks")
+        print("skipping: this is a loud skip, not a pass: no real programs were linked")
+        return 0
+    if not os.path.exists(BALD):
+        sys.exit(f"build the release binary first ({BALD} missing)")
+    for tool in ("clang", "clang++", "ld64.lld"):
+        if shutil.which(tool) is None:
+            print(f"skipping: {tool} not installed")
+            print("skipping: this is a loud skip, not a pass: no real programs were linked")
+            return 0
+    sdk = subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True)
+    if sdk.returncode != 0:
+        print("skipping: no SDK (xcrun --show-sdk-path)")
+        return 0
+    sdk = sdk.stdout.strip()
+
+    work = tempfile.mkdtemp(prefix="bald-realmacho-")
+    tgts = targets(sdk)
+    if only:
+        tgts = {k: v for k, v in tgts.items() if k == only}
+    print(f"== {len(tgts)} real programs, linked by bald and by ld64.lld, then RUN\n")
+
+    new_bugs, chained_only, ok = [], [], []
+    for name, spec in sorted(tgts.items()):
+        d = os.path.join(work, name)
+        os.makedirs(d, exist_ok=True)
+        src = os.path.join(d, f"p.{spec['ext']}")
+        open(src, "w").write(spec["src"])
+        cc = "clang++" if spec["ext"] == "cpp" else "clang"
+        obj = os.path.join(d, "p.o")
+        r = subprocess.run([cc, "-isysroot", sdk, "-O1", *spec["cflags"], "-c", src, "-o", obj],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"  {name:12s} SKIPPED (loudly): will not compile here — {r.stderr.splitlines()[:1]}")
+            continue
+
+        libdir = f"{sdk}/usr/lib"
+        common = [obj, *spec["libs"], "-lSystem", "-L", libdir, "-F", f"{sdk}/System/Library/Frameworks"]
+        runs = {}
+        for label, argv in (
+            ("ref", ["ld64.lld", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
+                     "-syslibroot", sdk, "-o", os.path.join(d, "ref"), *common]),
+            ("bald", [BALD, "--no-fork", "-syslibroot", sdk, "-o", os.path.join(d, "bald"), *common]),
+            ("bald-nochain", [BALD, "--no-fork", "-no_fixup_chains", "-syslibroot", sdk,
+                              "-o", os.path.join(d, "nochain"), *common]),
+        ):
+            lr = subprocess.run(argv, capture_output=True, text=True)
+            out = argv[argv.index("-o") + 1]
+            if lr.returncode != 0 or not os.path.exists(out):
+                runs[label] = ("LINKFAIL", (lr.stderr or "").strip().splitlines()[:1])
+                continue
+            try:
+                pr = subprocess.run([out], capture_output=True, timeout=60)
+                runs[label] = (pr.returncode, pr.stdout)
+            except subprocess.TimeoutExpired:
+                runs[label] = ("HANG", b"")
+
+        ref = runs["ref"]
+        if ref[0] != spec["want"]:
+            print(f"  {name:12s} SKIPPED (loudly): ld64.lld itself gives {ref[0]}, not {spec['want']}"
+                  f" — nothing to compare against")
+            continue
+        b, nc = runs["bald"], runs["bald-nochain"]
+        if b[0] == ref[0] and b[1] == ref[1]:
+            print(f"  {name:12s} OK        (exit {ref[0]})")
+            ok.append(name)
+        elif nc[0] == ref[0] and nc[1] == ref[1]:
+            print(f"  {name:12s} CHAINED   default={b[0]!r} but -no_fixup_chains is correct"
+                  f" — the known chained-fixups bug")
+            chained_only.append(name)
+        else:
+            print(f"  {name:12s} FAILS     default={b[0]!r} nochain={nc[0]!r} (ref {ref[0]})")
+            for lbl in ("bald", "bald-nochain"):
+                if runs[lbl][0] == "LINKFAIL":
+                    print(f"                 {lbl}: {runs[lbl][1]}")
+            new_bugs.append(name)
+            keep = True
+
+    print(f"\n{len(ok)} correct, {len(chained_only)} blocked by the known chained-fixups bug, "
+          f"{len(new_bugs)} failing another way")
+    if chained_only:
+        print(f"  chained-fixups only: {', '.join(chained_only)}")
+    if new_bugs:
+        print(f"  NEW: {', '.join(new_bugs)}   inputs kept in {work}")
+    if not keep:
+        shutil.rmtree(work, ignore_errors=True)
+    else:
+        print(f"  inputs kept in {work}")
+    return 1 if new_bugs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

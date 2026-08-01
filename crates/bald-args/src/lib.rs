@@ -17,6 +17,10 @@ pub enum InputKind {
     /// `str` so it doubles as the object's display name without conversion.
     File(&'static str),
     Lib(String),
+    /// `-framework Foo`: resolved to `Foo.framework/Foo` (or its `.tbd` stub)
+    /// under the framework search paths. Positional like `-l`, and for the
+    /// same reason — which definition wins depends on where it appears.
+    Framework(String),
 }
 
 pub struct Input {
@@ -116,6 +120,8 @@ pub enum IcfArg {
 pub struct Args {
     pub inputs: Vec<Input>,
     pub lib_dirs: Vec<PathBuf>,
+    /// `-F`: where to look for `.framework` bundles, before the SDK defaults.
+    pub framework_dirs: Vec<PathBuf>,
     pub output: PathBuf,
     pub entry: String,
     /// Omit the output symbol table (-s; implies --strip-debug).
@@ -247,6 +253,7 @@ pub struct Args {
 pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut inputs = Vec::new();
     let mut lib_dirs = Vec::new();
+    let mut framework_dirs: Vec<PathBuf> = Vec::new();
     let mut output = PathBuf::from("a.out");
     let mut entry = String::from("_start");
     let mut strip_all = false;
@@ -322,6 +329,16 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-o" | "--output" => output = PathBuf::from(next("-o")?),
             "-e" | "--entry" => entry = next("-e")?.to_string(),
             "-L" | "--library-path" => lib_dirs.push(PathBuf::from(next("-L")?)),
+            "-F" => framework_dirs.push(PathBuf::from(next("-F")?)),
+            // -weak_framework differs only in how dyld treats a missing
+            // symbol at runtime; the search is the same, and bald does not
+            // yet distinguish weak imports here.
+            "-framework" | "-weak_framework" => inputs.push(Input {
+                kind: InputKind::Framework(next(&arg)?.to_string()),
+                as_needed,
+                whole_archive,
+                link_static,
+            }),
             "-l" | "--library" => inputs.push(Input {
                 kind: InputKind::Lib(next("-l")?.to_string()),
                 as_needed,
@@ -623,6 +640,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             s if s.starts_with("--soname=") => soname = Some(s["--soname=".len()..].to_string()),
             s if s.starts_with("-h") && s.len() > 2 => soname = Some(s[2..].to_string()),
+            s if s.starts_with("-F") => framework_dirs.push(PathBuf::from(&s[2..])),
             s if s.starts_with("-L") => lib_dirs.push(PathBuf::from(&s[2..])),
             s if s.starts_with("-l") => inputs.push(Input {
                 kind: InputKind::Lib(s[2..].to_string()),
@@ -646,6 +664,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     Ok(Args {
         inputs,
         lib_dirs,
+        framework_dirs,
         output,
         entry,
         strip_all,
@@ -857,6 +876,7 @@ mod tests {
             .map(|i| match &i.kind {
                 InputKind::File(p) => format!("F:{p}"),
                 InputKind::Lib(l) => format!("L:{l}"),
+                InputKind::Framework(f) => format!("W:{f}"),
             })
             .collect()
     }

@@ -244,6 +244,15 @@ pub fn filetype(data: &[u8]) -> u32 {
 pub struct MachoDylib {
     pub install_name: String,
     pub exports: Vec<Vec<u8>>,
+    /// `reexported-libraries` from a text stub: install names whose exports
+    /// this library republishes as its own.
+    ///
+    /// Following these is not optional. `Foundation.tbd` declares barely any
+    /// Objective-C classes itself — `NSArray`, `NSData`, `NSDictionary` and
+    /// most of the rest live in `CoreFoundation.tbd`, which Foundation
+    /// re-exports — so a link that stops at the first stub cannot resolve
+    /// `_OBJC_CLASS_$_NSArray` and no Objective-C program links.
+    pub reexported: Vec<String>,
 }
 
 pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
@@ -331,7 +340,7 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
         }
     }
 
-    Ok(MachoDylib { install_name, exports })
+    Ok(MachoDylib { install_name, exports, reexported: Vec::new() })
 }
 
 /// Walk an export trie, collecting the full exported symbol names.
@@ -631,22 +640,39 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
 
     let mut install_name: Option<String> = None;
     let mut exports: Vec<Vec<u8>> = Vec::new();
+    let mut reexported: Vec<String> = Vec::new();
     let mut in_exports = false; // inside an exports:/reexports: block
+    // `reexported-libraries` lists LIBRARY PATHS, not symbols, so it needs
+    // its own state rather than joining the exports blocks.
+    let mut in_reex_libs = false;
     let mut entry_live = true; // current "- targets/archs:" entry matches
 
     for raw in joined.lines() {
         let line = raw.trim_end();
         if line.starts_with("---") {
             in_exports = false; // new document; keep collecting symbols
+            in_reex_libs = false;
             continue;
         }
         let trimmed = line.trim_start();
         let top_level = !line.starts_with(' ') && !trimmed.starts_with('-');
         if top_level {
             in_exports = matches!(trimmed, "exports:" | "reexports:");
+            in_reex_libs = trimmed == "reexported-libraries:";
             if let Some(v) = trimmed.strip_prefix("install-name:") {
                 if install_name.is_none() {
                     install_name = Some(unquote(v));
+                }
+            }
+            continue;
+        }
+        if in_reex_libs {
+            let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+            if let Some((key, value)) = body.split_once(':') {
+                match key.trim() {
+                    "targets" | "archs" => entry_live = arch_matches(&list(value)),
+                    "libraries" if entry_live => reexported.extend(list(value)),
+                    _ => {}
                 }
             }
             continue;
@@ -709,6 +735,7 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
     let install_name =
         install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
     Ok(MachoDylib {
+        reexported,
         install_name,
         exports,
     })

@@ -1888,6 +1888,11 @@ pub fn expand_inputs(
                 InputKind::Lib(name) => {
                     leak_path(find_library(name, lib_dirs, static_mode || input.link_static)?)
                 }
+                // Frameworks are a Mach-O concept; reaching here means the
+                // link was routed to the ELF backend, which cannot use one.
+                InputKind::Framework(name) => {
+                    anyhow::bail!("-framework {name} is a Mach-O option, but this is an ELF link")
+                }
             };
             Ok((p, input.as_needed, input.whole_archive))
         })

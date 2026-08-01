@@ -191,7 +191,7 @@ fn input_bytes_estimate(args: &args::Args) -> Option<u64> {
             bald_args::InputKind::File(p) => {
                 std::fs::metadata(p).map(|m| m.len()).unwrap_or(LIB_NOMINAL)
             }
-            bald_args::InputKind::Lib(_) => LIB_NOMINAL,
+            bald_args::InputKind::Lib(_) | bald_args::InputKind::Framework(_) => LIB_NOMINAL,
         };
     }
     Some(total)
@@ -785,6 +785,37 @@ fn first_input_is_macho(args: &args::Args) -> bool {
     false
 }
 
+/// The stub file for a library's install name, under the SDK.
+///
+/// An SDK ships `.tbd` stubs, not the binaries — the real library is in the
+/// dyld shared cache — and the stub sits at the framework's top level rather
+/// than under `Versions/A`, so the install name needs rewriting rather than
+/// just rooting.
+fn tbd_for_install_name(
+    syslibroot: &Option<std::path::PathBuf>,
+    install: &str,
+) -> Option<std::path::PathBuf> {
+    let root = syslibroot.clone().unwrap_or_else(|| std::path::PathBuf::from("/"));
+    let rel = install.trim_start_matches('/');
+    let joined = root.join(rel);
+    let mut cands = vec![joined.with_extension("tbd"), joined.clone()];
+    // .../Foo.framework/Versions/A/Foo -> .../Foo.framework/Foo.tbd
+    if let Some(name) = std::path::Path::new(rel).file_name() {
+        let mut p = std::path::PathBuf::from(rel);
+        p.pop(); // Foo
+        if p.file_name().is_some_and(|v| v != "Versions") {
+            p.pop(); // A
+        }
+        if p.file_name().is_some_and(|v| v == "Versions") {
+            p.pop();
+            let base = root.join(&p).join(name);
+            cands.push(base.with_extension("tbd"));
+            cands.push(base);
+        }
+    }
+    cands.into_iter().find(|c| c.exists())
+}
+
 /// The cputype whose slice we want out of any universal input.
 ///
 /// Only ever consulted for universal files: a thin input carries its own
@@ -854,6 +885,10 @@ fn link_pe(args: &args::Args) -> Result<()> {
     for input in &args.inputs {
         match &input.kind {
             args::InputKind::File(p) => paths.push(std::path::PathBuf::from(p)),
+            // Frameworks are a Mach-O concept; a PE link cannot use one.
+            args::InputKind::Framework(name) => {
+                anyhow::bail!("-framework {name} is a Mach-O option, but this is a PE link")
+            }
             args::InputKind::Lib(name) => {
                 let found = args.lib_dirs.iter().find_map(|d| {
                     for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
@@ -1139,6 +1174,42 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     None => anyhow::bail!("library -l{name} not found"),
                 }
             }
+            args::InputKind::Framework(name) => {
+                // `Foo.framework/Foo`, with the SDK's `.tbd` stub preferred
+                // because that is all an SDK ships — the real binary lives in
+                // the dyld shared cache. Versions/Current is the layout of an
+                // installed framework rather than an SDK one.
+                let defaults: Vec<std::path::PathBuf> = {
+                    let root = args
+                        .syslibroot
+                        .clone()
+                        .unwrap_or_else(|| std::path::PathBuf::from("/"));
+                    ["System/Library/Frameworks", "Library/Frameworks"]
+                        .iter()
+                        .map(|d| root.join(d))
+                        .collect()
+                };
+                let mut found = None;
+                'fw: for dir in args.framework_dirs.iter().chain(defaults.iter()) {
+                    let base = dir.join(format!("{name}.framework"));
+                    for cand in [
+                        base.join(format!("{name}.tbd")),
+                        base.join(&name),
+                        base.join("Versions/Current").join(format!("{name}.tbd")),
+                        base.join("Versions/Current").join(&name),
+                    ] {
+                        if cand.exists() {
+                            found = Some(cand);
+                            break 'fw;
+                        }
+                        input::cache::note_miss(&cand);
+                    }
+                }
+                match found {
+                    Some(p) => paths.push(p),
+                    None => anyhow::bail!("framework {name} not found"),
+                }
+            }
         }
     }
 
@@ -1275,7 +1346,39 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             .map(|(path, kind)| match kind {
                 DylibKind::Binary => macho_input::parse_dylib(path, target_cputype),
                 DylibKind::Tbd => {
-                    macho_input::parse_tbd(path, arch_name, &|n| wanted.contains(n))
+                    let mut d = macho_input::parse_tbd(path, arch_name, &|n| wanted.contains(n))?;
+                    // Follow reexported-libraries. A re-exporting library
+                    // publishes those symbols as its own, so they belong in
+                    // THIS dylib's export set under THIS ordinal — which is
+                    // also what dyld does at runtime. Foundation is the case
+                    // that forces it: it declares almost no Objective-C
+                    // classes itself and re-exports CoreFoundation, so
+                    // without this `_OBJC_CLASS_$_NSArray` is undefined and
+                    // no Objective-C program links.
+                    let mut queue: Vec<String> = std::mem::take(&mut d.reexported);
+                    let mut seen: rustc_hash::FxHashSet<String> = Default::default();
+                    // Depth is bounded by the queue draining, but a stub that
+                    // re-exports itself (or a cycle through two) would spin;
+                    // `seen` is what stops that, and the cap bounds breadth on
+                    // a pathological SDK.
+                    let mut budget = 64usize;
+                    while let Some(install) = queue.pop() {
+                        if budget == 0 || !seen.insert(install.clone()) {
+                            continue;
+                        }
+                        budget -= 1;
+                        let Some(p) = tbd_for_install_name(&args.syslibroot, &install) else {
+                            continue;
+                        };
+                        let Ok(mut sub) =
+                            macho_input::parse_tbd(&p, arch_name, &|n| wanted.contains(n))
+                        else {
+                            continue;
+                        };
+                        d.exports.append(&mut sub.exports);
+                        queue.append(&mut sub.reexported);
+                    }
+                    Ok(d)
                 }
             })
             .collect::<Result<Vec<_>>>()?
