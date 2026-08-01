@@ -361,12 +361,30 @@ pub fn link(
                 let sym = &obj.symbols[r.symbolnum() as usize];
                 let name = obj.sym_name(sym);
                 // Anything that is (or will be) an import keeps the import GOT.
-                if import_all.contains(name) || commons.contains_key(name) {
+                if import_all.contains(name) {
                     continue;
                 }
-                // Defined here — either in one of this object's sections, or
-                // resolved to some other object's definition.
-                if !sym.is_defined_sect() && !globals.contains_key(name) {
+                // Defined here — in one of this object's sections, resolved to
+                // another object's definition, or a COMMON that this link will
+                // allocate in __common.
+                //
+                // A common belongs on this side of the line. It used to be
+                // skipped here alongside the imports, but it is not an import:
+                // bald allocates it itself, in __common, in this image. With no
+                // local GOT slot made for it, a GOT_LOAD relocation against it
+                // resolved to the variable's own address, so the program did
+                // `ldr x8, [the variable]` — loading the (zero) CONTENTS of an
+                // uninitialised global and using it as a pointer. openssl's
+                // `_global_engine_lock` is exactly that, and it stored through
+                // the null on the first call.
+                //
+                // `def` stays None for a common because its address is not
+                // assigned yet; the slot is filled later from `globals`, which
+                // has the allocated address by then.
+                if !sym.is_defined_sect()
+                    && !commons.contains_key(name)
+                    && !globals.contains_key(name)
+                {
                     continue;
                 }
                 let def = sym.is_defined_sect().then(|| Def::Section {
