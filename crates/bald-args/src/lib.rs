@@ -165,6 +165,11 @@ pub struct Args {
     pub shared: bool,
     /// DT_SONAME for a shared library (-soname / -h).
     pub soname: Option<String>,
+    /// ld64's `-arch`: what the compiler driver asked for. Only consulted to
+    /// pick a slice out of a universal ("fat") input, which must happen before
+    /// any object is parsed; the link's own target arch still comes from the
+    /// objects themselves.
+    pub arch: Option<String>,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -265,6 +270,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut compress_debug = DebugCompress::None;
     let mut shared = false;
     let mut soname: Option<String> = None;
+    let mut arch: Option<String> = None;
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -366,9 +372,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 soname = Some(next(arg)?.to_string())
             }
             "-arch" => {
-                // Accept and ignore the target arch selector (we infer from the
-                // input objects); consume its value.
-                next(&arg)?;
+                // The target arch is still INFERRED from the input objects —
+                // this only records what the driver asked for, because
+                // selecting a slice of a universal input has to happen before
+                // any object is parsed, and there is nothing else to go on
+                // when every input is universal.
+                arch = Some(next(&arg)?.to_string());
             }
             "-platform_version" => {
                 // clang's Mach-O driver passes: -platform_version <plat> <min> <sdk>
@@ -657,6 +666,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         compress_debug,
         shared,
         soname,
+        arch,
         rpath,
         no_fixup_chains,
         exported_symbols,

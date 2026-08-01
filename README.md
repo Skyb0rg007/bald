@@ -15,8 +15,10 @@ Also links **Mach-O** for macOS — arm64 (Apple Silicon) and x86-64 —
 producing executables, dylibs (`-dylib`), and dynamic executables that
 import from dylibs, with stubs/GOT and non-lazy binds, `__unwind_info`
 for C++ exceptions, and an ad-hoc `LC_CODE_SIGNATURE` (required to run on
-arm64). Verified structurally with the LLVM binutils and differentially
-against `ld64.lld`.
+arm64). Universal ("fat") inputs are unwrapped to this target's slice, so
+an SDK library like the five-slice `libclang_rt.osx.a` links the way the
+real linker takes it. Verified structurally with the LLVM binutils and
+differentially against `ld64.lld`.
 
 **Windows PE/COFF** support is in progress (x86-64 and **ARM64**). It reads COFF objects
 and import libraries and writes a loadable PE32+ executable: section

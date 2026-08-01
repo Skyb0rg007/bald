@@ -22,6 +22,28 @@ SRC = "extern int ext(int);\n__thread int tv = 3;\nint cv;\n" \
       "const char *s = \"macho corpus string\";\nint arr[8] = {1,2,3,4};\n"
 
 
+CPU_TYPE_X86_64, CPU_TYPE_ARM64 = 0x0100_0007, 0x0100_000c
+
+
+def make_fat(slices):
+    """A universal ("fat") file: a BIG-endian index, then each slice's bytes.
+
+    Built here rather than with `lipo` so the seed exists on any host that can
+    produce the thin objects — the Linux CI box included.
+    """
+    align = 0x4000
+    off, entries, placed = align, b"", []
+    for ct, sub, data in slices:
+        placed.append((off, data))
+        entries += struct.pack(">iiIII", ct, sub, off, len(data), 14)
+        off = (off + len(data) + align - 1) & ~(align - 1)
+    out = bytearray(struct.pack(">II", 0xcafebabe, len(slices)) + entries)
+    for o, d in placed:
+        out.extend(b"\0" * max(0, o - len(out)))
+        out[o:o + len(d)] = d
+    return bytes(out)
+
+
 def build_corpus():
     cpath = os.path.join(WORK, "m.c")
     open(cpath, "w").write(SRC)  # no #include: Linux headers break the Apple target
@@ -33,6 +55,13 @@ def build_corpus():
                            capture_output=True)
         if r.returncode == 0 and os.path.exists(o):
             seeds[name] = open(o, "rb").read()
+    # A universal wrapper is a SECOND reader — a big-endian index of offsets
+    # and sizes, all attacker-controlled — sitting in front of the Mach-O one,
+    # and it is reachable from the command line. Fuzzing the thin objects
+    # alone never reaches it.
+    if "m_arm64.o" in seeds and "m_x86.o" in seeds:
+        seeds["m_fat.o"] = make_fat([(CPU_TYPE_X86_64, 3, seeds["m_x86.o"]),
+                                     (CPU_TYPE_ARM64, 0, seeds["m_arm64.o"])])
     return seeds, os.path.join(WORK, "m_arm64.o")
 
 
@@ -44,6 +73,30 @@ def mutate(data):
     b = bytearray(data)
     if len(b) < 32:
         return bytes(b)
+    # A universal index gets a mutation of its own: SLIDE every slice by a
+    # byte or three, index and payload together.
+    #
+    # The interesting case is a slice that is still a perfectly good Mach-O
+    # and still inside the file, but no longer 4-aligned — that is what
+    # reaches the header reads, which took a slice's alignment for granted
+    # (every earlier caller was handed a page-aligned mapping) and panicked
+    # on it. Merely corrupting the offset does NOT get there: the slice then
+    # points at something whose magic no longer matches, and the parser
+    # rejects it long before the header is read. The payload has to move with
+    # the offset, which no byte-flip is ever going to manage by chance.
+    if b[:4] == b"\xca\xfe\xba\xbe" and len(b) > 28 and random.random() < 0.3:
+        try:
+            n = struct.unpack_from(">I", b, 4)[0]
+            offs = [struct.unpack_from(">I", b, 8 + i * 20 + 8)[0] for i in range(n)]
+            index_end = 8 + n * 20
+            if 0 < n <= 64 and index_end <= min(offs) <= len(b):
+                d = random.choice([1, 2, 3])
+                b[min(offs):min(offs)] = b"\0" * d
+                for i in range(n):
+                    struct.pack_into(">I", b, 8 + i * 20 + 8, offs[i] + d)
+                return bytes(b)
+        except Exception:
+            pass
     r = random.random()
     if r < 0.35:
         for _ in range(random.randint(1, 10)):
@@ -97,7 +150,10 @@ def classify(args, data, good):
 MODES = [["-arch", "arm64", "-dylib", "@IN@"],
          ["-arch", "arm64", "@IN@", "@GOOD@"],
          ["-arch", "x86_64", "-dylib", "@IN@"],
-         ["-arch", "arm64", "@IN@"]]
+         ["-arch", "arm64", "@IN@"],
+         # No -arch: the target is inferred from the first thin object, which
+         # is a different path through slice selection than the modes above.
+         ["@IN@", "@GOOD@"]]
 
 
 def main():

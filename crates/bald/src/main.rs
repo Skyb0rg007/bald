@@ -768,15 +768,64 @@ fn first_input_is_macho(args: &args::Args) -> bool {
         if let args::InputKind::File(path) = &input.kind {
             if let Ok(mut f) = std::fs::File::open(std::path::Path::new(path)) {
                 use std::io::Read;
-                let mut magic = [0u8; 4];
-                if f.read_exact(&mut magic).is_ok() {
-                    return macho_input::is_macho(&magic);
+                // 8, not 4: a universal file needs its magic AND slice count,
+                // and a link whose first input is universal is still a Mach-O
+                // link — reading 4 sent it down the ELF path instead.
+                // A short read is not a failure: `read`, not `read_exact`, so
+                // a file under 8 bytes is still classified on what it does
+                // have (read_exact would give up and call it ELF).
+                let mut magic = [0u8; 8];
+                if let Ok(n) = f.read(&mut magic) {
+                    return macho_input::is_macho(&magic[..n]) || macho_input::is_fat(&magic[..n]);
                 }
             }
             return false;
         }
     }
     false
+}
+
+/// The cputype whose slice we want out of any universal input.
+///
+/// Only ever consulted for universal files: a thin input carries its own
+/// cputype, and the link's target still comes from the objects.
+fn macho_target_cputype(args: &args::Args, paths: &[std::path::PathBuf]) -> i32 {
+    const HOST: i32 = if cfg!(target_arch = "aarch64") {
+        macho::CPU_TYPE_ARM64
+    } else {
+        macho::CPU_TYPE_X86_64
+    };
+    match args.arch.as_deref() {
+        Some("arm64" | "arm64e") => return macho::CPU_TYPE_ARM64,
+        Some("x86_64" | "x86_64h") => return macho::CPU_TYPE_X86_64,
+        // An -arch we do not model says nothing useful; keep looking.
+        _ => {}
+    }
+    for p in paths {
+        // 32 bytes: enough for a Mach-O header, and read only until the first
+        // thin object answers — normally the very first input.
+        let Ok(mut f) = std::fs::File::open(p) else {
+            continue;
+        };
+        use std::io::Read;
+        let mut hdr = [0u8; 32];
+        if f.read_exact(&mut hdr).is_err() {
+            continue;
+        }
+        // Fields read directly rather than through `filetype()`: that one
+        // goes via bytemuck::from_bytes, which PANICS on a slice not aligned
+        // to the header's 4 bytes, and this buffer is a 1-aligned stack
+        // array. Everywhere else it is handed a page-aligned mapping.
+        // cputype is at 4, filetype at 12 (mach_header_64).
+        let le32 = |o: usize| u32::from_le_bytes([hdr[o], hdr[o + 1], hdr[o + 2], hdr[o + 3]]);
+        if macho_input::is_macho(&hdr) && le32(12) == macho::MH_OBJECT {
+            let ct = le32(4) as i32;
+            if macho_layout::Arch::from_cputype(ct).is_some() {
+                return ct;
+            }
+        }
+    }
+    HOST
 }
 
 fn first_input_is_coff(args: &args::Args) -> bool {
@@ -1093,6 +1142,16 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         }
     }
 
+    // Which slice of a universal input do we want?
+    //
+    // The link's target arch is normally inferred from the first object, but
+    // that is circular here: a universal file cannot be parsed until the arch
+    // is known. Resolved in the order the information is trustworthy —
+    // the driver's -arch, then the first THIN Mach-O object on the line
+    // (drivers pass thin objects and universal libraries, so this is almost
+    // always input #1), then the host.
+    let target_cputype = macho_target_cputype(&args, &paths);
+
     enum Loaded {
         Object(macho_input::MachoObject),
         Dylib(std::path::PathBuf, DylibKind),
@@ -1115,6 +1174,15 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // null-link ledger with the identity the next invocation
                 // re-checks. Without that the fast path above can never fire.
                 let data: &'static [u8] = input::mmap_input_meta(path)?.0;
+                // A universal file is an index, not an input: unwrap it to the
+                // slice for this target and classify THAT. The slice may be an
+                // object, a dylib, or (as in libclang_rt.osx.a) a whole ar
+                // archive, so this has to happen before the dispatch below.
+                let data: &'static [u8] = if macho_input::is_fat(data) {
+                    macho_input::fat_slice(&path.display().to_string(), data, target_cputype)?
+                } else {
+                    data
+                };
                 if macho_input::is_tbd(&data) {
                     Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd))
                 } else if macho_input::filetype(&data) == macho::MH_DYLIB {
@@ -1205,7 +1273,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         dylib_paths
             .par_iter()
             .map(|(path, kind)| match kind {
-                DylibKind::Binary => macho_input::parse_dylib(path),
+                DylibKind::Binary => macho_input::parse_dylib(path, target_cputype),
                 DylibKind::Tbd => {
                     macho_input::parse_tbd(path, arch_name, &|n| wanted.contains(n))
                 }
