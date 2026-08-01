@@ -26,7 +26,16 @@ Two things this is careful about, both learned from real bugs:
     share an address, so the generator never compares function pointers; that
     is the documented contract of the flag, not a bug to find.
 
+BOTH ARCHITECTURES, because they exercise different code. arm64 relocations
+are almost all extern (symbol-referencing); x86-64 leans far more on
+SECTION-based ones, which is exactly the case the splitter treats
+conservatively — a target it cannot resolve to an atom leaves that section
+unsplit. Testing only the host architecture would leave the half where the
+rule actually fires unmeasured. x86-64 images run here through Rosetta;
+without it those iterations skip loudly rather than silently not happening.
+
 Usage: difftest-macho-icf.py [iterations] [--seed N] [--bald PATH] [--keep]
+                             [--arch arm64|x86_64]
 
 Skips loudly off a macOS arm64 host: the comparison is the program's
 behaviour, and that needs a loader that will run the image.
@@ -130,20 +139,46 @@ def main():
         return 0
     sdkp = sdk.stdout.decode().strip()
 
+    # Can x86-64 images actually be RUN here? Rosetta answers that, and the
+    # answer decides whether those iterations mean anything.
+    arches = ["arm64"]
+    probe = os.path.join(tempfile.mkdtemp(prefix="bald-icfrosetta-"), "p")
+    src = probe + ".c"
+    open(src, "w").write("int main(void){ return 42; }\n")
+    built = subprocess.run(
+        ["clang", "-target", "x86_64-apple-macos11", "-isysroot", sdkp, src, "-o", probe],
+        capture_output=True,
+    )
+    if built.returncode == 0 and subprocess.run([probe], capture_output=True).returncode == 42:
+        arches.append("x86_64")
+    else:
+        print("skipping: x86-64 images cannot run here (no Rosetta) — arm64 only")
+    only = sys.argv[sys.argv.index("--arch") + 1] if "--arch" in sys.argv else None
+    if only:
+        if only not in arches:
+            print(f"skipping: --arch {only} is not runnable on this host")
+            print("skipping: this is a loud skip, not a pass: no folded programs were run")
+            return 0
+        arches = [only]
+
     rng = random.Random(seed)
     root = tempfile.mkdtemp(prefix="bald-icfdiff-")
     bad = skipped = folded = 0
+    per_arch = {a: [0, 0] for a in arches}  # arch -> [compared, folded]
     for it in range(iters):
         d = os.path.join(root, f"it{it}")
         os.makedirs(d, exist_ok=True)
         use_cxx = rng.random() < 0.5
+        arch = rng.choice(arches)
         srcs = gen_program(rng, d, use_cxx)
         cc = "clang++" if use_cxx else "clang"
+        # -isysroot: an explicit -target finds no SDK headers on its own.
+        base = [cc, "-target", f"{arch}-apple-macos11", "-isysroot", sdkp]
         opt = rng.choice(["-O0", "-O1", "-O2"])
         objs, ok = [], True
         for s in srcs:
             o = os.path.join(d, s.rsplit(".", 1)[0] + ".o")
-            if subprocess.run([cc, opt, "-c", s, "-o", o], cwd=d, capture_output=True).returncode != 0:
+            if subprocess.run(base + [opt, "-c", s, "-o", o], cwd=d, capture_output=True).returncode != 0:
                 ok = False
                 break
             objs.append(o)
@@ -159,7 +194,8 @@ def main():
                 [bald, "--no-fork"] + extra + ["-o", out] + objs + libs, capture_output=True
             )
             if r.returncode != 0:
-                print(f"[{it}] bald FAILED ({label}, {opt}, {'c++' if use_cxx else 'c'})\n"
+                print(f"[{it}] bald FAILED ({label}, {arch}, {opt}, "
+                      f"{'c++' if use_cxx else 'c'})\n"
                       f"     {r.stderr.decode('utf8', 'replace')[:200]}")
                 results = None
                 bad += 1
@@ -174,12 +210,15 @@ def main():
         if prc != irc or pout != iout:
             bad += 1
             keep = True
-            print(f"[{it}] BEHAVIOUR DIFFERS ({opt}, {'c++' if use_cxx else 'c'}), inputs in {d}")
+            print(f"[{it}] BEHAVIOUR DIFFERS ({arch}, {opt}, "
+                  f"{'c++' if use_cxx else 'c'}), inputs in {d}")
             print(f"     plain: exit {prc} out {pout[:60]!r}")
             print(f"     icf:   exit {irc} out {iout[:60]!r}")
             continue
+        per_arch[arch][0] += 1
         if psz is not None and isz is not None and isz < psz:
             folded += 1
+            per_arch[arch][1] += 1
 
     if not keep:
         shutil.rmtree(root, ignore_errors=True)
@@ -188,6 +227,14 @@ def main():
     print(f"done: {ran - bad}/{ran} programs behaved identically with and without --icf=all")
     # A run where nothing ever folded would pass while testing nothing.
     print(f"      {folded}/{ran} actually got smaller (i.e. something was folded)")
+    for a in arches:
+        ran_a, fold_a = per_arch[a]
+        print(f"      {a}: {ran_a} compared, {fold_a} folded")
+        # Per-arch, not just overall: arm64 folding while x86-64 never does
+        # would otherwise read as a pass.
+        if ran_a and fold_a == 0:
+            print(f"FAILED: nothing folded on {a} — that architecture proved nothing")
+            return 1
     if ran and folded == 0:
         print("FAILED: no program folded anything — this proved nothing")
         return 1

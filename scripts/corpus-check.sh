@@ -134,7 +134,96 @@ EOF
     fi
 else
     echo "SKIPPED (loudly): no ELF-emitting g++ — this ELF-shaped ICF test NOT run"
-    echo "                 (Mach-O ICF is covered by difftest-macho-icf.py)"
+    echo "                 (part 3c below is the Mach-O equivalent)"
+fi
+
+echo "== 3c. ICF at scale, Mach-O: many TUs of template clones fold and still run =="
+# The counterpart to 3b, which cannot run here: it drives the GNU toolchain
+# and reads GNU `size`, whose line-2 $1 is .text. On Mach-O `size` reports
+# page-rounded SEGMENTS, so a fold of a few KB is invisible to it — that is
+# why this measures the __text SECTION with llvm-objdump instead.
+#
+# Scale matters and is the point of this part: the unit tests fold two
+# functions, and difftest-macho-icf.py folds a handful across a few TUs. This
+# links ~24 translation units of duplicated template instantiations, which is
+# the shape real C++ has, and asserts BOTH that the program still runs and
+# that the fold was material rather than incidental.
+if [ "$(uname -s)" = "Darwin" ] && command -v clang++ >/dev/null \
+   && command -v llvm-objdump >/dev/null && SDK=$(xcrun --show-sdk-path 2>/dev/null); then
+    M="$T/machoicf"; mkdir -p "$M"
+    NTU=24
+    # Every TU instantiates the same templates over the same types: the
+    # instantiations are identical bodies under different mangled names,
+    # which is exactly what ICF exists to collapse.
+    cat > "$M/shared.h" <<'EOF'
+#include <vector>
+#include <map>
+#include <set>
+#include <algorithm>
+template <typename T> T crunch(std::vector<T> v) {
+    std::sort(v.begin(), v.end());
+    std::set<T> s(v.begin(), v.end());
+    std::map<T, int> counts;
+    for (auto &x : v) counts[x]++;
+    T acc = T{};
+    for (auto &x : s) acc += x;
+    return acc + static_cast<T>(counts.size());
+}
+template <typename T> T fold2(std::vector<T> v) { return crunch<T>(v) * 2; }
+EOF
+    for i in $(seq 0 $((NTU - 1))); do
+        cat > "$M/tu$i.cpp" <<EOF
+#include "shared.h"
+namespace n$i {
+long run() {
+    std::vector<int> a = {5,3,3,1,2,5};
+    std::vector<long> b = {5,3,3,1,2,5};
+    std::vector<unsigned> c = {5,3,3,1,2,5};
+    std::vector<long long> d = {5,3,3,1,2,5};
+    return crunch(a) + crunch(b) + crunch(c) + crunch(d)
+         + fold2(a) + fold2(b) + fold2(c) + fold2(d);
+}
+}
+EOF
+    done
+    {
+        for i in $(seq 0 $((NTU - 1))); do echo "namespace n$i { long run(); }"; done
+        echo "int main(){ long t = 0;"
+        for i in $(seq 0 $((NTU - 1))); do echo "  t += n$i::run();"; done
+        echo '  return t % 251 == 0 ? 41 : 42; }'
+    } > "$M/main.cpp"
+
+    mok=1
+    for f in $(seq 0 $((NTU - 1))) main; do
+        case "$f" in main) src="$M/main.cpp";; *) src="$M/tu$f.cpp";; esac
+        clang++ -O2 -isysroot "$SDK" -c "$src" -o "$src.o" 2>/dev/null || mok=0
+    done
+    if [ "$mok" = 1 ]; then
+        MOBJS=$(ls "$M"/*.o)
+        # shellcheck disable=SC2086
+        "$BALD" --no-fork -o "$M/plain" $MOBJS -lc++ -lSystem -L "$SDK/usr/lib" || mok=0
+        # shellcheck disable=SC2086
+        "$BALD" --no-fork --icf=all -o "$M/icf" $MOBJS -lc++ -lSystem -L "$SDK/usr/lib" || mok=0
+    fi
+    if [ "$mok" = 1 ]; then
+        "$M/plain"; prc=$?
+        "$M/icf";   irc=$?
+        # llvm-objdump prints the size in hex; macOS awk has no strtonum, so
+        # the conversion is bash's own base-16 arithmetic.
+        tsize() { llvm-objdump --section-headers "$1" | awk '$2=="__text"{print $3}'; }
+        tp=$(( 16#$(tsize "$M/plain") )); ti=$(( 16#$(tsize "$M/icf") ))
+        pct=$(( (tp - ti) * 100 / (tp > 0 ? tp : 1) ))
+        if [ "$prc" -eq "$irc" ] && [ "$ti" -lt "$tp" ]; then
+            echo "OK: $NTU TUs of template clones run identically (exit $irc) and fold: __text $tp -> $ti (-$pct%)"
+        else
+            echo "FAIL: Mach-O ICF at scale (plain exit $prc, icf exit $irc, __text $tp -> $ti)"
+            fail=1
+        fi
+    else
+        echo "SKIPPED (loudly): the Mach-O C++ toolchain could not build this — NOT run"
+    fi
+else
+    echo "SKIPPED (loudly): not a macOS host with clang++/llvm-objdump — Mach-O ICF at scale NOT run"
 fi
 
 if [ "${1:-}" = "--slow" ]; then
