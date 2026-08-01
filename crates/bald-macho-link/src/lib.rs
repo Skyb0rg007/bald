@@ -196,6 +196,28 @@ pub fn link(
         }
     }
 
+    // `___dso_handle`: the linker defines it, at the mach header.
+    //
+    // It identifies the image to `__cxa_atexit`, so clang emits a reference
+    // from any translation unit with a static destructor — which is most C++
+    // of any size. No object defines it, and until now nothing here did
+    // either, so a real C++ link failed with "undefined symbol ___dso_handle"
+    // (the LLVM static libraries reference it from 49 objects).
+    //
+    // Inserted only if nothing defined it, so a program providing its own
+    // still wins. Not a common symbol: it allocates nothing, it names the
+    // header address. ld64 and ld64.lld both resolve it and emit no symbol
+    // table entry for it, which is what falling out of `globals` gives us.
+    globals.entry(b"___dso_handle".to_vec()).or_insert(Def::Common { addr: base });
+    // The mach-header symbol has to be RESOLVABLE too, not merely present in
+    // the output symbol table. It was written straight into the symbol table
+    // and never entered here, so an object referring to it — which is how a
+    // program finds its own header — failed to link with "undefined symbol
+    // __mh_execute_header" even though the finished image contained one.
+    globals
+        .entry(if dylib { b"__mh_dylib_header".to_vec() } else { b"__mh_execute_header".to_vec() })
+        .or_insert(Def::Common { addr: base });
+
     // Common (tentative) symbols: allocate one slot per name in __common,
     // largest size and alignment across objects win.
     let mut commons: FxHashMap<Vec<u8>, (u64, u32)> = FxHashMap::default();
@@ -939,13 +961,40 @@ pub fn link(
             .collect();
         if let Some(tls_base) = tls.iter().map(|&(a, _)| a).min() {
             let end = tls.iter().map(|&(a, sz)| a + sz).max().unwrap();
-            let sum: u64 = tls.iter().map(|&(_, sz)| sz).sum();
-            if end - tls_base != sum {
+            // What must hold is that nothing FOREIGN sits in the span, not
+            // that the sizes add up exactly.
+            //
+            // This used to demand the latter, and a real C++ link failed on
+            // it: 0x45 bytes of span against 0x41 bytes of sections, four
+            // bytes of alignment padding between __thread_data and
+            // __thread_bss. That padding is harmless — dyld copies
+            // [tls_base, end) as the template and every descriptor's offset
+            // is measured from tls_base, so the gap costs four bytes per
+            // thread and nothing else. Rejecting it turned a legal layout
+            // (any two thread-locals whose alignments differ) into a failed
+            // link.
+            //
+            // A section that is NOT thread-local landing inside the span is
+            // the actual bug the check exists for — __thread_vars among the
+            // data, say — because then a variable past it reads a
+            // neighbour's bytes, and the image still loads.
+            if let Some(bad) = out_secs.iter().find(|s| {
+                s.size > 0
+                    && !matches!(
+                        s.flags & SECTION_TYPE,
+                        S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+                    )
+                    && s.addr < end
+                    && s.addr + s.size > tls_base
+            }) {
                 bail!(
-                    "thread-local sections are not contiguous: span {:#x} bytes but \
-                     {sum:#x} bytes of sections — dyld would copy the gap into every \
-                     thread's TLS block",
-                    end - tls_base
+                    "{},{} lies inside the thread-local span {:#x}..{:#x} — dyld copies \
+                     that span into every thread's TLS block, so a variable past it \
+                     would read this section's bytes",
+                    bad.segname,
+                    bad.sectname,
+                    tls_base,
+                    end
                 );
             }
             let off = out_secs[vi].offset as usize;
