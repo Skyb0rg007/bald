@@ -59,6 +59,13 @@ if [ "$FULL" = 1 ]; then
     echo "== differential sweep (Mach-O, 30 iterations vs ld64.lld) =="
     python3 scripts/difftest-macho.py 30 || exit 1
     echo
+    # ICF has no reference linker to compare against — ld64 folds a different
+    # set — so the oracle is the program itself: same sources, linked with and
+    # without --icf=all, run both, compare. It also reports how many programs
+    # actually folded, because one that folded nothing proves nothing.
+    echo "== differential sweep (Mach-O ICF, 30 iterations, run with/without folding) =="
+    python3 scripts/difftest-macho-icf.py 30 || exit 1
+    echo
     # The fuzzers used to be manual, which is how the COFF reader reached
     # round 161 with no fuzzer at all and six reachable panics in it. A short
     # budget each is enough to catch a regression on the way in; the long

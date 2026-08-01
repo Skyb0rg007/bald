@@ -1290,6 +1290,11 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         install_name: args.soname.as_deref(),
         chained_fixups: !args.no_fixup_chains,
         exported_symbols: args.exported_symbols.as_deref(),
+        icf: match args.icf {
+            bald_args::IcfArg::None => bald_macho_icf::IcfMode::None,
+            bald_args::IcfArg::Safe => bald_macho_icf::IcfMode::Safe,
+            bald_args::IcfArg::All => bald_macho_icf::IcfMode::All,
+        },
     };
     timer.phase("dylibs");
     macho_layout::link(&args.output, &opts, objects, dylibs, &mut |p| timer.phase(p))

@@ -38,6 +38,10 @@ pub const MH_PIE: u32 = 0x0020_0000;
 /// without it every descriptor keeps the `__tlv_bootstrap` placeholder, which
 /// aborts (`_tlv_bootstrap_error`) the first time a thread-local is touched.
 pub const MH_HAS_TLV_DESCRIPTORS: u32 = 0x0080_0000;
+/// Every symbol in a section starts an independently-relocatable subsection
+/// (the assembler's `.subsections_via_symbols`). Set by clang on every object
+/// it emits; without it a section must be kept whole.
+pub const MH_SUBSECTIONS_VIA_SYMBOLS: u32 = 0x2000;
 
 // --- Load commands ---------------------------------------------------------
 

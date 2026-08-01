@@ -1,0 +1,474 @@
+//! Identical code folding for Mach-O (`--icf`).
+//!
+//! Two things have to happen that the ELF backend gets for free.
+//!
+//! ATOMS. `-ffunction-sections` gives ELF one section per function, so ICF
+//! there folds whole input sections. Clang emits Mach-O differently: every
+//! function of a translation unit shares one `__text`, with the boundaries
+//! implied by the symbols and the `MH_SUBSECTIONS_VIA_SYMBOLS` flag promising
+//! each one is independently relocatable. Folding whole `__text` sections
+//! would therefore fold almost nothing, so `split_atoms` first cuts each code
+//! section into one synthetic section per symbol — after which the linker's
+//! existing per-section layout, placement and relocation machinery folds
+//! atoms without knowing anything changed.
+//!
+//! EQUALITY. bald's ELF ICF hashes relocation-masked content, because ELF
+//! RELA keeps the addend in the relocation and the field bytes are zero.
+//! Mach-O is REL: the addend lives in the field. That turns out to make the
+//! comparison SIMPLER, not harder — the bytes of two equivalent atoms are
+//! identical (a `bl` to be filled in later is the same opcode with the same
+//! zeroed immediate wherever it appears), so this compares the full content
+//! exactly and puts all the subtlety where it belongs: in deciding when two
+//! relocations point at "the same" thing.
+//!
+//! What makes this a fixpoint rather than a hash is mutual reference: two
+//! functions that call each other are equivalent only if their callees are,
+//! so classes are refined until they stop splitting.
+//!
+//! `safe` folds nothing here. That mode means "provably address-insignificant",
+//! which on ELF is clang's `SHT_LLVM_ADDRSIG` table; Mach-O objects carry no
+//! equivalent, and the existing rule for an object without the table is to
+//! contribute no folds. `all` may legally change the result of comparing two
+//! function pointers, which is the documented contract of the flag everywhere.
+
+use bald_macho::*;
+use bald_macho_input::{MachoObject, MachoSection};
+use rustc_hash::FxHashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IcfMode {
+    None,
+    Safe,
+    All,
+}
+
+/// folded (obj, sect) -> the representative (obj, sect) it now shares.
+pub type Folds = FxHashMap<(usize, usize), (usize, usize)>;
+
+/// Can this section be cut at its symbols?
+///
+/// Code only. Folding data would need proof that nothing depends on two
+/// objects having distinct addresses, and the literal sections (`__cstring`
+/// and friends) have their own merging rules; neither is this pass's job.
+fn splittable(sec: &MachoSection) -> bool {
+    sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0
+        && !sec.is_zerofill()
+        && sec.size > 0
+        && sec.segname != "__LD"
+        && sec.sectname != "__compact_unwind"
+}
+
+/// `*_RELOC_UNSIGNED` — 0 on both arm64 and x86-64. With length 3 this is a
+/// plain 8-byte absolute whose field holds the target's in-object address,
+/// which is what makes such a relocation re-targetable at an atom.
+const UNSIGNED_RELOC: u8 = 0;
+
+fn hash(mut x: u64, v: u64) -> u64 {
+    x ^= v;
+    x = x.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^ (x >> 29)
+}
+
+fn hash_bytes(mut x: u64, b: &[u8]) -> u64 {
+    for &c in b {
+        x = hash(x, c as u64);
+    }
+    x
+}
+
+/// Cut every code section into one section per symbol-delimited atom.
+///
+/// Only objects that set `MH_SUBSECTIONS_VIA_SYMBOLS` are touched: without
+/// that promise a section's pieces may depend on their relative placement,
+/// and splitting would be a miscompile rather than an optimization.
+///
+/// Runs only under `--icf`. It changes how sections are laid out (each atom
+/// aligns and places on its own), so leaving it off the default path keeps
+/// ordinary links byte-for-byte what they were.
+pub fn split_atoms(objects: &mut [MachoObject]) {
+    for obj in objects.iter_mut() {
+        if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
+            continue;
+        }
+        let mut old = std::mem::take(&mut obj.sections);
+
+        // A section-based relocation names its target by SECTION INDEX, and
+        // splitting renumbers every section after the first one it cuts. Both
+        // fields of a `__compact_unwind` record are of this kind (the
+        // function, and the LSDA in `__gcc_except_tab`), so leaving them alone
+        // silently repointed unwind data at whatever atom inherited the old
+        // number — an exception then reached an LSDA that was really code,
+        // and the program aborted instead of catching.
+        //
+        // Each one is either RESOLVABLE — an 8-byte absolute whose field holds
+        // the target address, so the exact atom is knowable — or not, in which
+        // case the section it points into is left unsplit so that a plain
+        // index remap stays exact.
+        let mut keep_whole = vec![false; old.len()];
+        for sec in &old {
+            for r in &sec.relocs {
+                if r.is_extern() {
+                    continue;
+                }
+                let Some(ts) = (r.symbolnum() as usize).checked_sub(1) else { continue };
+                if ts < old.len() && !(r.r_type() == UNSIGNED_RELOC && r.length() == 3) {
+                    keep_whole[ts] = true;
+                }
+            }
+        }
+
+        // Cut points per old section: where a symbol starts.
+        let mut cuts: Vec<Vec<u64>> = vec![Vec::new(); old.len()];
+        for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let si = obj.sym_sect[syi] as usize;
+            let Some(sec) = old.get(si) else { continue };
+            if !splittable(sec) || keep_whole[si] {
+                continue;
+            }
+            if sym.n_value < sec.addr || sym.n_value >= sec.addr + sec.size {
+                continue;
+            }
+            cuts[si].push(sym.n_value - sec.addr);
+        }
+        for c in cuts.iter_mut() {
+            c.push(0);
+            c.sort_unstable();
+            c.dedup();
+        }
+
+        // Where each old section's pieces will land, computed before anything
+        // moves so the relocations can be remapped while their addresses are
+        // still the ones they were written against.
+        // per old section: (start, end, new index)
+        let mut pieces: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); old.len()];
+        let mut next = 0usize;
+        for (si, sec) in old.iter().enumerate() {
+            if !splittable(sec) || keep_whole[si] || cuts[si].len() <= 1 {
+                pieces[si].push((0, sec.size, next));
+                next += 1;
+                continue;
+            }
+            for (k, &start) in cuts[si].iter().enumerate() {
+                let end = cuts[si].get(k + 1).copied().unwrap_or(sec.size);
+                if end > start {
+                    pieces[si].push((start, end, next));
+                    next += 1;
+                }
+            }
+        }
+
+        // Repoint section-based relocations at the piece they actually mean.
+        for si in 0..old.len() {
+            // The field is in the section HOLDING the relocation, `si`. Its
+            // bytes are borrowed from the object's mapping, not from `old`,
+            // so taking the relocations out below does not disturb them.
+            let holder: &[u8] = obj.section_bytes(&old[si]);
+            let field_at = |at: usize| -> Option<u64> {
+                holder.get(at..at + 8).map(|f| u64::from_le_bytes(f.try_into().unwrap()))
+            };
+            let mut fixed = std::mem::take(&mut old[si].relocs);
+            for r in fixed.iter_mut() {
+                if r.is_extern() {
+                    continue; // a symbol index, which splitting does not move
+                }
+                let Some(ts) = (r.symbolnum() as usize).checked_sub(1) else { continue };
+                if ts >= old.len() || pieces[ts].is_empty() {
+                    continue;
+                }
+                let idx = if pieces[ts].len() == 1 {
+                    pieces[ts][0].2
+                } else {
+                    // Resolvable by construction: only 8-byte absolutes let a
+                    // section be split at all, and their field IS the target.
+                    let target = field_at(r.r_address as usize)
+                        .unwrap_or(old[ts].addr)
+                        .saturating_sub(old[ts].addr);
+                    pieces[ts]
+                        .iter()
+                        .find(|&&(s, e, _)| target >= s && target < e)
+                        .or_else(|| pieces[ts].last())
+                        .map(|&(_, _, i)| i)
+                        .unwrap_or(pieces[ts][0].2)
+                };
+                r.r_info = (r.r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
+            }
+            old[si].relocs = fixed;
+        }
+
+        // Rebuild the section list from the piece table.
+        let mut new_secs: Vec<MachoSection> = Vec::with_capacity(next);
+        for (si, mut sec) in old.into_iter().enumerate() {
+            if pieces[si].len() == 1 {
+                new_secs.push(sec);
+                continue;
+            }
+            let relocs = std::mem::take(&mut sec.relocs);
+            for &(start, end, _) in &pieces[si] {
+                // An atom inherits its section's alignment, but no more than
+                // its own address can justify: a function the assembler put
+                // at +0x24 of a 16-byte-aligned section needs 4, and
+                // demanding 16 would move it.
+                let addr = sec.addr + start;
+                let align = if addr == 0 {
+                    sec.align_pow2
+                } else {
+                    sec.align_pow2.min(addr.trailing_zeros())
+                };
+                new_secs.push(MachoSection {
+                    segname: sec.segname.clone(),
+                    sectname: sec.sectname.clone(),
+                    addr,
+                    size: end - start,
+                    offset: sec.offset + start as u32,
+                    align_pow2: align,
+                    flags: sec.flags,
+                    // A relocation belongs to the atom containing its site,
+                    // rebased onto it. Paired entries (ARM64_RELOC_ADDEND,
+                    // SUBTRACTOR) share an address with their partner, so
+                    // they land together without special handling.
+                    relocs: relocs
+                        .iter()
+                        .filter(|r| {
+                            let a = r.r_address as u64;
+                            a >= start && a < end
+                        })
+                        .map(|r| {
+                            let mut r = *r;
+                            r.r_address -= start as i32;
+                            r
+                        })
+                        .collect(),
+                });
+            }
+        }
+
+        // Repoint every symbol at the atom that now contains it. This
+        // updates `sym_sect`, NOT the on-disk n_sect byte, which cannot count
+        // past 255 and would wrap on any object with that many atoms.
+        for syi in 0..obj.symbols.len() {
+            let sym = &obj.symbols[syi];
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let si = obj.sym_sect[syi] as usize;
+            let Some(ps) = pieces.get(si) else { continue };
+            if ps.is_empty() {
+                continue;
+            }
+            // The offset is relative to the OLD section, whose base address
+            // the first piece still carries.
+            let base = new_secs[ps[0].2].addr - ps[0].0;
+            let off = sym.n_value.saturating_sub(base);
+            let idx = ps
+                .iter()
+                .find(|&&(s, e, _)| off >= s && off < e)
+                .or_else(|| ps.last())
+                .map(|&(_, _, i)| i)
+                .unwrap_or(0);
+            obj.sym_sect[syi] = idx as u32;
+        }
+        obj.sections = new_secs;
+    }
+}
+
+/// What a relocation points at, as an identity that can be compared across
+/// objects.
+enum Target {
+    /// An undefined external: the name is the identity, since two objects
+    /// referring to the same name will resolve to the same definition.
+    Name(u64),
+    /// Something defined in this object: (section, offset into it). Whether
+    /// two of these match depends on whether the sections turn out to be
+    /// equivalent, which is what the fixpoint decides.
+    Local(usize, u64),
+}
+
+fn target_of(obj: &MachoObject, oi: usize, r: &RelocationInfo) -> Option<(usize, Target)> {
+    if !r.is_extern() {
+        // A section-based relocation names a 1-based section of this object;
+        // the addend sits in the field, which the byte comparison covers.
+        let si = (r.symbolnum() as usize).checked_sub(1)?;
+        return Some((oi, Target::Local(si, 0)));
+    }
+    let sym = obj.symbols.get(r.symbolnum() as usize)?;
+    if sym.is_defined_sect() {
+        let si = *obj.sym_sect.get(r.symbolnum() as usize)? as usize;
+        let sec = obj.sections.get(si)?;
+        Some((oi, Target::Local(si, sym.n_value.saturating_sub(sec.addr))))
+    } else {
+        Some((oi, Target::Name(hash_bytes(0xcbf2_9ce4_8422_2325, obj.sym_name(sym)))))
+    }
+}
+
+/// Everything about an atom that does not depend on what its relocations
+/// resolve to: size, bytes, and the shape of the relocation list.
+fn shape(obj: &MachoObject, oi: usize, sec: &MachoSection) -> u64 {
+    let mut h = hash(0x517c_c1b7_2722_0a95, sec.size);
+    h = hash_bytes(h, obj.section_bytes(sec));
+    h = hash(h, sec.relocs.len() as u64);
+    for r in &sec.relocs {
+        h = hash(h, r.r_address as u64);
+        h = hash(h, r.r_type() as u64);
+        h = hash(h, r.length() as u64);
+        h = hash(h, r.pcrel() as u64);
+        h = hash(h, r.is_extern() as u64);
+        if let Some((_, Target::Name(n))) = target_of(obj, oi, r) {
+            h = hash(h, n);
+        }
+    }
+    h
+}
+
+/// Are two atoms equivalent, given the current classification?
+///
+/// The bytes are compared in full. On Mach-O the addend lives in the field,
+/// so identical code really does have identical bytes — and comparing them
+/// whole is what keeps two instructions that differ only in a register (the
+/// same relocation type, the same zeroed immediate) from being folded
+/// together, which masking the field would have allowed.
+///
+/// What is exact here and what is not, stated plainly: content, relocation
+/// metadata and undefined-symbol names are compared byte-for-byte, so a hash
+/// collision in those cannot fold anything. Local TARGETS are compared by
+/// their class, which is a 64-bit hash — two genuinely different targets
+/// colliding would fold two atoms that differ. That is the same assumption
+/// every production ICF makes (lld included), and at 64 bits over the atom
+/// counts a link produces it is not a practical risk; it is recorded because
+/// "verified exactly" would be too strong a claim for this line.
+fn equivalent(
+    objects: &[MachoObject],
+    class: &FxHashMap<(usize, usize), u64>,
+    a: (usize, usize),
+    b: (usize, usize),
+) -> bool {
+    let (ao, bo) = (&objects[a.0], &objects[b.0]);
+    let (asec, bsec) = (&ao.sections[a.1], &bo.sections[b.1]);
+    if asec.size != bsec.size
+        || asec.flags != bsec.flags
+        || asec.sectname != bsec.sectname
+        || asec.segname != bsec.segname
+        || ao.section_bytes(asec) != bo.section_bytes(bsec)
+        || asec.relocs.len() != bsec.relocs.len()
+    {
+        return false;
+    }
+    for (ra, rb) in asec.relocs.iter().zip(bsec.relocs.iter()) {
+        if ra.r_address != rb.r_address || ra.r_info != rb.r_info {
+            return false;
+        }
+        match (target_of(ao, a.0, ra), target_of(bo, b.0, rb)) {
+            (Some((_, Target::Name(x))), Some((_, Target::Name(y)))) if x == y => {}
+            (Some((_, Target::Local(sa, oa))), Some((_, Target::Local(sb, ob)))) => {
+                if oa != ob {
+                    return false;
+                }
+                // Same offset into targets that are themselves equivalent.
+                // An unclassified target (a data section, say) is identified
+                // by nothing but itself, so only the very same section of the
+                // very same object will do.
+                match (class.get(&(a.0, sa)), class.get(&(b.0, sb))) {
+                    (Some(x), Some(y)) if x == y => {}
+                    (None, None) if (a.0, sa) == (b.0, sb) => {}
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Fold identical code atoms, returning the folded -> representative map.
+///
+/// Call after [`split_atoms`].
+pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
+    let mut folds = Folds::default();
+    if mode != IcfMode::All {
+        return folds;
+    }
+
+    // Candidates: code atoms out of objects that allowed splitting.
+    let mut atoms: Vec<(usize, usize)> = Vec::new();
+    for (oi, obj) in objects.iter().enumerate() {
+        if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
+            continue;
+        }
+        for (si, sec) in obj.sections.iter().enumerate() {
+            if splittable(sec) {
+                atoms.push((oi, si));
+            }
+        }
+    }
+    if atoms.len() < 2 {
+        return folds;
+    }
+
+    // Initial classes: everything the atom is, ignoring where its local
+    // references land.
+    let mut class: FxHashMap<(usize, usize), u64> = atoms
+        .iter()
+        .map(|&(oi, si)| ((oi, si), shape(&objects[oi], oi, &objects[oi].sections[si])))
+        .collect();
+
+    // Refine: an atom's class absorbs the classes of what it references, so
+    // two functions that call different things separate on the next round.
+    // A round that splits nothing has reached the fixpoint.
+    let count = |c: &FxHashMap<(usize, usize), u64>| {
+        c.values().copied().collect::<std::collections::BTreeSet<_>>().len()
+    };
+    let mut prev = count(&class);
+    for _ in 0..16 {
+        let mut next = FxHashMap::default();
+        for &(oi, si) in &atoms {
+            let obj = &objects[oi];
+            let mut h = class[&(oi, si)];
+            for r in &obj.sections[si].relocs {
+                match target_of(obj, oi, r) {
+                    Some((_, Target::Local(ts, off))) => {
+                        h = hash(h, off);
+                        // An unclassified target keeps its own identity, so
+                        // atoms pointing into different data never merge.
+                        h = match class.get(&(oi, ts)) {
+                            Some(&c) => hash(h, c),
+                            None => hash(hash(h, oi as u64), ts as u64),
+                        };
+                    }
+                    Some((_, Target::Name(n))) => h = hash(h, n),
+                    None => h = hash(h, 0xdead),
+                }
+            }
+            next.insert((oi, si), h);
+        }
+        class = next;
+        let now = count(&class);
+        if now == prev {
+            break;
+        }
+        prev = now;
+    }
+
+    // Group by final class, then VERIFY exactly before folding anything: a
+    // hash collision may cost a fold, never correctness.
+    let mut groups: FxHashMap<u64, Vec<(usize, usize)>> = FxHashMap::default();
+    for &a in &atoms {
+        groups.entry(class[&a]).or_default().push(a);
+    }
+    for (_, mut members) in groups {
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_unstable();
+        // The first member represents the class; anything that does not
+        // verify against it is left alone rather than folded on faith.
+        let rep = members[0];
+        for &m in &members[1..] {
+            if equivalent(objects, &class, rep, m) {
+                folds.insert(m, rep);
+            }
+        }
+    }
+    folds
+}

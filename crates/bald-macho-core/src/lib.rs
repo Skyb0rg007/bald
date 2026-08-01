@@ -93,6 +93,10 @@ pub struct MachoOpts<'a> {
     /// `__rustc_proc_macro_decls_*` puts two definitions of the same names in
     /// one flat namespace.
     pub exported_symbols: Option<&'a [String]>,
+    /// `--icf`: fold identical code atoms. `Safe` folds nothing on Mach-O —
+    /// there is no address-significance table to prove it by (see
+    /// bald-macho-icf).
+    pub icf: bald_macho_icf::IcfMode,
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).

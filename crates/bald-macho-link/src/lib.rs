@@ -32,7 +32,7 @@ use bald_macho_write::*;
 pub fn link(
     output: &Path,
     opts: &MachoOpts,
-    objects: Vec<MachoObject>,
+    mut objects: Vec<MachoObject>,
     mut dylibs: Vec<MachoDylib>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<()> {
@@ -81,6 +81,23 @@ pub fn link(
     };
 
     // --- Merge input sections into output sections. -------------------------
+    // --- Identical code folding. --------------------------------------------
+    // Both steps run only under --icf. Splitting changes how sections are
+    // laid out (every atom aligns and places on its own), so an ordinary link
+    // stays byte-for-byte what it was.
+    // Gated on `All`, not merely on "some --icf": splitting is how folding is
+    // implemented, not something worth doing on its own, and `Safe` folds
+    // nothing on Mach-O (no address-significance table to prove it by). A
+    // mode that cannot fold must therefore leave the layout alone.
+    let folds = if opts.icf == bald_macho_icf::IcfMode::All {
+        bald_macho_icf::split_atoms(&mut objects);
+        bald_macho_icf::compute(&objects, opts.icf)
+    } else {
+        bald_macho_icf::Folds::default()
+    };
+    let objects = objects;
+    phase("macho-icf");
+
     let mut out_secs: Vec<OutSec> = Vec::new();
     let mut sec_index: FxHashMap<(String, String), usize> = FxHashMap::default();
     // placements[obj][sect] = Placement
@@ -91,6 +108,13 @@ pub fn link(
         for (si, sec) in obj.sections.iter().enumerate() {
             // Skip the Mach-O unwind bookkeeping sections for v1.
             if sec.segname == "__LD" || sec.sectname == "__compact_unwind" {
+                continue;
+            }
+            // A folded atom contributes no bytes and no size. It gets its
+            // representative's placement in a second pass below, once every
+            // representative has one — which is what makes every symbol in it
+            // and every reference to it resolve into the copy that was kept.
+            if folds.contains_key(&(oi, si)) {
                 continue;
             }
             let key = (sec.segname.clone(), sec.sectname.clone());
@@ -125,6 +149,10 @@ pub fn link(
         }
         placements.push(pls);
     }
+    // Second pass: point each folded atom at the copy that survived.
+    for (&(oi, si), &(ro, rs)) in &folds {
+        placements[oi][si] = placements[ro][rs];
+    }
     phase("macho-merge");
     // --- Resolve symbols. ---------------------------------------------------
     // Global defined symbols (N_SECT | N_EXT) keyed by name; commons collected
@@ -137,14 +165,14 @@ pub fn link(
     // in an earlier translation unit than the strong one.
     let mut weak_defs: FxHashSet<Vec<u8>> = FxHashSet::default();
     for (oi, obj) in objects.iter().enumerate() {
-        for sym in &obj.symbols {
+        for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
                 continue;
             }
             let name = obj.sym_name(sym).to_vec();
             let def = Def::Section {
                 obj: oi,
-                sect: (sym.n_sect as usize).saturating_sub(1),
+                sect: obj.sym_sect[syi] as usize,
                 value: sym.n_value,
             };
             // A strong definition beats a weak one whichever order they arrive
@@ -321,7 +349,7 @@ pub fn link(
                 }
                 let def = sym.is_defined_sect().then(|| Def::Section {
                     obj: oi,
-                    sect: (sym.n_sect as usize).saturating_sub(1),
+                    sect: obj.sym_sect[r.symbolnum() as usize] as usize,
                     value: sym.n_value,
                 });
                 match local_got_idx.get(name) {
@@ -384,7 +412,7 @@ pub fn link(
                             local_got_names.push(name.to_vec());
                             local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
                                 obj: oi,
-                                sect: (sym.n_sect as usize).saturating_sub(1),
+                                sect: obj.sym_sect[r.symbolnum() as usize] as usize,
                                 value: sym.n_value,
                             }));
                         }
@@ -418,7 +446,7 @@ pub fn link(
                         let name = obj.sym_name(sym);
                         let def = sym.is_defined_sect().then(|| Def::Section {
                             obj: oi,
-                            sect: (sym.n_sect as usize).saturating_sub(1),
+                            sect: obj.sym_sect[r.symbolnum() as usize] as usize,
                             value: sym.n_value,
                         });
                         match tlvp_idx.get(name) {
@@ -851,6 +879,15 @@ pub fn link(
                 if out_secs[pl.out_sec].zerofill || sec.relocs.is_empty() {
                     continue;
                 }
+                // A folded atom shares its representative's placement, so
+                // relocating it would patch the SAME bytes a second time.
+                // The results agree — that is what folding proved — but a
+                // pcrel field is computed from its own site, and two jobs
+                // writing one range is exactly the aliasing the parallel
+                // apply below assumes cannot happen.
+                if folds.contains_key(&(oi, si)) {
+                    continue;
+                }
                 jobs.push((oi, si, pl));
             }
         }
@@ -970,11 +1007,11 @@ pub fn link(
     // assembler temporaries (jump-table labels and the like), not functions.
     let mut func_starts: Vec<u64> = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
-        for sym in &obj.symbols {
+        for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_defined_sect() {
                 continue;
             }
-            let sect = (sym.n_sect as usize).saturating_sub(1);
+            let sect = obj.sym_sect[syi] as usize;
             let Some(pl) = placements[oi].get(sect).copied().flatten() else { continue };
             if out_secs[pl.out_sec].flags & S_ATTR_PURE_INSTRUCTIONS == 0 {
                 continue;
@@ -1024,12 +1061,12 @@ pub fn link(
         // Export every defined external symbol (image-relative address).
         let mut exports: Vec<Export> = Vec::new();
         for (oi, obj) in objects.iter().enumerate() {
-            for sym in &obj.symbols {
+            for (syi, sym) in obj.symbols.iter().enumerate() {
                 if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() || sym.is_private_ext()
                 {
                     continue;
                 }
-                let sect = (sym.n_sect as usize).saturating_sub(1);
+                let sect = obj.sym_sect[syi] as usize;
                 let Some(pl) = placements[oi].get(sect).copied().flatten() else {
                     continue;
                 };

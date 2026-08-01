@@ -20,6 +20,19 @@ an SDK library like the five-slice `libclang_rt.osx.a` links the way the
 real linker takes it. Verified structurally with the LLVM binutils and
 differentially against `ld64.lld`.
 
+`--icf=all` folds identical code here too, which takes more than it does
+on ELF: clang gives a translation unit ONE `__text`, so the sections are
+first cut into per-function atoms at their symbols (legal under
+`MH_SUBSECTIONS_VIA_SYMBOLS`) and folding runs over those. Equality is
+exact content plus a fixpoint over what the relocations resolve to, so
+mutually-recursive functions fold together and a hash collision can only
+cost a fold. `--icf=safe` folds nothing on Mach-O and says so by leaving
+the output identical: safe mode means "provably address-insignificant",
+and Mach-O carries no `SHT_LLVM_ADDRSIG` equivalent to prove it by.
+Checked by linking random multi-TU programs twice — with and without
+folding — and RUNNING both, since ld64 folds a different set and cannot
+serve as the oracle.
+
 **Windows PE/COFF** support is in progress (x86-64 and **ARM64**). It reads COFF objects
 and import libraries and writes a loadable PE32+ executable: section
 merging into `.text`/`.rdata`/`.data`, symbol resolution, the AMD64

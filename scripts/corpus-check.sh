@@ -78,7 +78,23 @@ else
 fi
 
 echo "== 3b. ICF at scale: template-heavy C++ folds and still runs correctly =="
+# This test is ELF-SHAPED, not a statement about where ICF exists: it drives
+# the GNU toolchain (-Wld,--icf=all through g++) and reads GNU `size` output,
+# where $1 of line 2 is .text. On Mach-O `size` reports page-rounded SEGMENTS
+# instead, so the fold assertion has no resolution at all — it read
+# "text 16384 -> 16384" and failed even once folding worked.
+# Mach-O ICF is real and covered elsewhere: crates/bald/tests/macho.rs for
+# the specific guarantees, and scripts/difftest-macho-icf.py for randomized
+# with/without-folding runs.
+elfcc=0
 if command -v g++ >/dev/null; then
+    printf 'int probe(void){return 0;}\n' > "$T/probe.c"
+    if g++ -c "$T/probe.c" -o "$T/probe.o" 2>/dev/null \
+       && [ "$(head -c 4 "$T/probe.o" | tail -c 3)" = "ELF" ]; then
+        elfcc=1
+    fi
+fi
+if [ "$elfcc" = 1 ]; then
     ln -sf "$BALD" "$T/ld"
     cat > "$T/tt.cpp" <<'EOF'
 #include <vector>
@@ -117,7 +133,8 @@ EOF
         echo "FAIL: ICF C++ (exit $rc, text $tn -> $ti)"; fail=1
     fi
 else
-    echo "SKIPPED (loudly): g++ missing — ICF C++ test NOT run"
+    echo "SKIPPED (loudly): no ELF-emitting g++ — this ELF-shaped ICF test NOT run"
+    echo "                 (Mach-O ICF is covered by difftest-macho-icf.py)"
 fi
 
 if [ "${1:-}" = "--slow" ]; then

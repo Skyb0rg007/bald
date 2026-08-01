@@ -153,7 +153,11 @@ MODES = [["-arch", "arm64", "-dylib", "@IN@"],
          ["-arch", "arm64", "@IN@"],
          # No -arch: the target is inferred from the first thin object, which
          # is a different path through slice selection than the modes above.
-         ["@IN@", "@GOOD@"]]
+         ["@IN@", "@GOOD@"],
+         # --icf=all reaches the atom splitter, which does index arithmetic on
+         # symbol values, section numbers and relocation addresses straight out
+         # of the file — every one of them attacker-controlled here.
+         ["-arch", "arm64", "--icf=all", "@IN@", "@GOOD@"]]
 
 
 def main():

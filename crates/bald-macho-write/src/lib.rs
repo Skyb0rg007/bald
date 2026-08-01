@@ -28,7 +28,7 @@ pub fn resolve_cu_pointer(
         if sym.is_defined_sect() {
             let def = Def::Section {
                 obj: oi,
-                sect: (sym.n_sect as usize).saturating_sub(1),
+                sect: obj.sym_sect[r.symbolnum() as usize] as usize,
                 value: sym.n_value,
             };
             final_addr(out_secs, placements, objects, def)
@@ -148,6 +148,14 @@ pub fn write_unwind_info(
         }
     }
     entries.sort_by_key(|e| e.func_off);
+    // Folding gives several functions one address, and each kept its own
+    // __compact_unwind record — so the same func_off can arrive more than
+    // once. The format is a table searched by address; duplicate keys make
+    // the second entry unreachable at best, and the encoder's second-level
+    // pages assume strictly increasing offsets. Equivalent code has
+    // equivalent unwind, so keeping the first is not a choice between two
+    // answers.
+    entries.dedup_by_key(|e| e.func_off);
     let blob = encode(&entries, &personalities, end_off);
     let off = out_secs[unwind_sec].offset as usize;
     out[off..off + blob.len()].copy_from_slice(&blob);
@@ -170,11 +178,11 @@ pub fn build_symtab(
     let mut strtab = vec![0u8]; // index 0 is the empty string
     let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(sec_order, out_sec) as u8 };
     for (oi, obj) in objects.iter().enumerate() {
-        for sym in &obj.symbols {
+        for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
                 continue;
             }
-            let sect = (sym.n_sect as usize).saturating_sub(1);
+            let sect = obj.sym_sect[syi] as usize;
             // A weak (vague-linkage) definition that lost coalescing must not
             // appear: every TU needing the entity emitted a copy, references
             // all resolve to the winner, and emitting the losers too gives the

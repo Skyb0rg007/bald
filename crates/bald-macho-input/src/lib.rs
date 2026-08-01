@@ -82,6 +82,15 @@ pub struct MachoObject {
     pub flags: u32,
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
+    /// Which section each symbol is defined in, 0-based, parallel to
+    /// `symbols`. Meaningful only where `is_defined_sect()`.
+    ///
+    /// Not read off `n_sect`, which is a BYTE. Splitting `__text` into atoms
+    /// for `--icf` routinely gives an object more than 255 sections, and the
+    /// on-disk field cannot count that high — it would wrap and point symbols
+    /// at unrelated atoms. This is the linker's own numbering, and the only
+    /// one anything downstream should use.
+    pub sym_sect: Vec<u32>,
     /// Symbol string table (the LC_SYMTAB stroff blob).
     pub strtab_off: usize,
     pub strtab_len: usize,
@@ -523,6 +532,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
         data,
         cputype: hdr.cputype,
         flags: hdr.flags,
+        sym_sect: symbols.iter().map(|s| (s.n_sect as u32).saturating_sub(1)).collect(),
         sections,
         symbols,
         strtab_off,

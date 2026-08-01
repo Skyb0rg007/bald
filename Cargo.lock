@@ -38,6 +38,7 @@ dependencies = [
  "bald-layout-types",
  "bald-lto",
  "bald-macho",
+ "bald-macho-icf",
  "bald-macho-input",
  "bald-macho-link",
  "bald-output",
@@ -231,6 +232,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-icf",
  "bald-macho-input",
  "bytemuck",
  "rustc-hash",
@@ -241,6 +243,15 @@ name = "bald-macho-dyld"
 version = "0.1.0"
 dependencies = [
  "bald-macho",
+]
+
+[[package]]
+name = "bald-macho-icf"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-input",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -260,6 +271,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-core",
  "bald-macho-dyld",
+ "bald-macho-icf",
  "bald-macho-input",
  "bald-macho-reloc",
  "bald-macho-sign",
