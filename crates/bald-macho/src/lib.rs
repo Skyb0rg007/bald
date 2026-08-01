@@ -50,6 +50,11 @@ pub const LC_SEGMENT_64: u32 = 0x19;
 pub const LC_SYMTAB: u32 = 0x2;
 pub const LC_DYSYMTAB: u32 = 0xb;
 pub const LC_LOAD_DYLIB: u32 = 0xc;
+/// Libraries an object asks to be linked with ("autolinking"). Swift and
+/// clang modules emit these instead of making the user name every runtime
+/// library; the payload is a count followed by that many NUL-terminated
+/// argument strings, e.g. `-lswiftCore` or `-framework`, `IOKit`.
+pub const LC_LINKER_OPTION: u32 = 0x2d;
 pub const LC_LOAD_DYLINKER: u32 = 0xe;
 pub const LC_UNIXTHREAD: u32 = 0x5;
 pub const LC_MAIN: u32 = 0x28 | LC_REQ_DYLD;

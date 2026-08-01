@@ -82,6 +82,14 @@ pub struct MachoObject {
     pub flags: u32,
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
+    /// Arguments from this object's `LC_LINKER_OPTION` commands, one Vec per
+    /// command (`["-lswiftCore"]`, or `["-framework", "IOKit"]`).
+    ///
+    /// Swift depends on these entirely: `swiftc` names only `-lswiftCore` on
+    /// the link line and expects the linker to pull the rest from the
+    /// objects. Ignoring them left every Swift program with undefined
+    /// `__swift_FORCE_LOAD_$_*` symbols.
+    pub linker_options: Vec<Vec<String>>,
     /// Which section each symbol is defined in, 0-based, parallel to
     /// `symbols`. Meaningful only where `is_defined_sect()`.
     ///
@@ -426,6 +434,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
     }
 
     let mut sections: Vec<MachoSection> = Vec::new();
+    let mut linker_options: Vec<Vec<String>> = Vec::new();
     let mut symbols: Vec<Nlist64> = Vec::new();
     let mut strtab_off = 0usize;
     let mut strtab_len = 0usize;
@@ -476,6 +485,28 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
                         relocs,
                     });
                     so += 80;
+                }
+            }
+            LC_LINKER_OPTION => {
+                // count, then that many NUL-terminated strings, padded to
+                // cmdsize. Bounds come from cmdsize, which was checked above.
+                let n = read_at::<u32>(&data, off + 8, "LC_LINKER_OPTION count")? as usize;
+                let mut p = off + 12;
+                let end = off + cmdsize;
+                let mut args = Vec::with_capacity(n.min(16));
+                for _ in 0..n.min(64) {
+                    if p >= end {
+                        break;
+                    }
+                    let rest = &data[p..end];
+                    let len = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+                    if len > 0 {
+                        args.push(String::from_utf8_lossy(&rest[..len]).into_owned());
+                    }
+                    p += len + 1;
+                }
+                if !args.is_empty() {
+                    linker_options.push(args);
                 }
             }
             LC_SYMTAB => {
@@ -541,6 +572,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
         data,
         cputype: hdr.cputype,
         flags: hdr.flags,
+        linker_options,
         sym_sect: symbols.iter().map(|s| (s.n_sect as u32).saturating_sub(1)).collect(),
         sections,
         symbols,
@@ -639,6 +671,14 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
     };
 
     let mut install_name: Option<String> = None;
+    // Which spelling the objc-class lists use. tbd v2 wrote class names with
+    // the leading underscore already attached (`_NSObject`); v3 and later
+    // write them bare (`NSObject`). Stripping unconditionally is wrong for
+    // any class whose name genuinely BEGINS with an underscore — Swift's
+    // runtime is full of them (`_TtCs12_SwiftObject`), and turning that into
+    // `_OBJC_CLASS_$_TtCs12_SwiftObject` left every Swift program with an
+    // undefined symbol.
+    let mut tbd_version = 4u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
     let mut reexported: Vec<String> = Vec::new();
     let mut in_exports = false; // inside an exports:/reexports: block
@@ -652,6 +692,13 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
         if line.starts_with("---") {
             in_exports = false; // new document; keep collecting symbols
             in_reex_libs = false;
+            // `--- !tapi-tbd-v2` / `-v3`; a bare `--- !tapi-tbd` carries its
+            // version in the `tbd-version:` key below.
+            if let Some(v) = line.split("!tapi-tbd-v").nth(1) {
+                if let Ok(n) = v.trim().parse::<u32>() {
+                    tbd_version = n;
+                }
+            }
             continue;
         }
         let trimmed = line.trim_start();
@@ -659,6 +706,11 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
         if top_level {
             in_exports = matches!(trimmed, "exports:" | "reexports:");
             in_reex_libs = trimmed == "reexported-libraries:";
+            if let Some(v) = trimmed.strip_prefix("tbd-version:") {
+                if let Ok(n) = v.trim().parse::<u32>() {
+                    tbd_version = n;
+                }
+            }
             if let Some(v) = trimmed.strip_prefix("install-name:") {
                 if install_name.is_none() {
                     install_name = Some(unquote(v));
@@ -697,9 +749,13 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
             }
             "objc-classes" if entry_live => {
                 for n in list(value) {
-                    // v3+ lists bare class names; v2 already carries the
-                    // leading underscore — normalize.
-                    let n = n.strip_prefix('_').unwrap_or(&n).to_string();
+                    // Only v2 attached the underscore; later versions mean it
+                    // literally (see `tbd_version`).
+                    let n = if tbd_version <= 2 {
+                        n.strip_prefix('_').unwrap_or(&n).to_string()
+                    } else {
+                        n
+                    };
                     for v in [
                         format!("_OBJC_CLASS_$_{n}").into_bytes(),
                         format!("_OBJC_METACLASS_$_{n}").into_bytes(),
@@ -712,7 +768,11 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
             }
             "objc-ivars" if entry_live => {
                 for n in list(value) {
-                    let n = n.strip_prefix('_').unwrap_or(&n).to_string();
+                    let n = if tbd_version <= 2 {
+                        n.strip_prefix('_').unwrap_or(&n).to_string()
+                    } else {
+                        n
+                    };
                     let v = format!("_OBJC_IVAR_$_{n}").into_bytes();
                     if keep(&v) {
                         exports.push(v);
@@ -721,7 +781,11 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
             }
             "objc-eh-types" if entry_live => {
                 for n in list(value) {
-                    let n = n.strip_prefix('_').unwrap_or(&n).to_string();
+                    let n = if tbd_version <= 2 {
+                        n.strip_prefix('_').unwrap_or(&n).to_string()
+                    } else {
+                        n
+                    };
                     let v = format!("_OBJC_EHTYPE_$_{n}").into_bytes();
                     if keep(&v) {
                         exports.push(v);

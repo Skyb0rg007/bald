@@ -149,6 +149,38 @@ int main() {
         libs=["-lc++"],
         want=42,
     )
+    if shutil.which("swiftc"):
+        t["swift"] = dict(
+            ext="swift",
+            src=r'''
+import Foundation
+class Counter {
+    var n: Int = 0
+    func bump(_ by: Int) -> Int { n += by; return n }
+}
+protocol Describable { func describe() -> String }
+extension Counter: Describable { func describe() -> String { "Counter(\(n))" } }
+func run() -> Int32 {
+    let c = Counter()
+    _ = c.bump(20); _ = c.bump(22)
+    let arr = [3, 1, 2].sorted()
+    let dict = ["a": 1, "b": 2]
+    guard arr == [1, 2, 3] else { return 1 }
+    guard dict["b"] == 2 else { return 2 }
+    guard c.describe() == "Counter(42)" else { return 3 }
+    guard (c as Describable).describe() == c.describe() else { return 4 }
+    print("swift ok")
+    return Int32(c.n)
+}
+exit(run())
+''',
+            cflags=[],
+            # Only -lswiftCore is named: everything else the runtime needs
+            # arrives through the objects' LC_LINKER_OPTION autolink requests,
+            # which is exactly the path this target exists to cover.
+            libs=["-L/usr/lib/swift", "-lswiftCore", "-framework", "Foundation"],
+            want=42,
+        )
     if brew("openssl@3") or brew("openssl"):
         p = brew("openssl@3") or brew("openssl")
         t["openssl"] = dict(
@@ -245,10 +277,13 @@ def main():
         os.makedirs(d, exist_ok=True)
         src = os.path.join(d, f"p.{spec['ext']}")
         open(src, "w").write(spec["src"])
-        cc = "clang++" if spec["ext"] == "cpp" else "clang"
         obj = os.path.join(d, "p.o")
-        r = subprocess.run([cc, "-isysroot", sdk, "-O1", *spec["cflags"], "-c", src, "-o", obj],
-                           capture_output=True, text=True)
+        if spec["ext"] == "swift":
+            cmd = ["swiftc", "-c", src, "-o", obj]
+        else:
+            cc = "clang++" if spec["ext"] == "cpp" else "clang"
+            cmd = [cc, "-isysroot", sdk, "-O1", *spec["cflags"], "-c", src, "-o", obj]
+        r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             print(f"  {name:12s} SKIPPED (loudly): will not compile here — {r.stderr.splitlines()[:1]}")
             continue

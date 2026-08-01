@@ -785,6 +785,84 @@ fn first_input_is_macho(args: &args::Args) -> bool {
     false
 }
 
+/// Resolve `-l<name>` to a file, or None.
+fn find_lib(
+    name: &str,
+    lib_dirs: &[std::path::PathBuf],
+    syslibroot: &Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let root = syslibroot.clone().unwrap_or_else(|| std::path::PathBuf::from("/"));
+    let defaults: Vec<std::path::PathBuf> =
+        ["usr/lib", "usr/local/lib"].iter().map(|d| root.join(d)).collect();
+    for dir in search_dirs(syslibroot, lib_dirs).iter().chain(defaults.iter()) {
+        for ext in ["dylib", "tbd", "a"] {
+            let p = dir.join(format!("lib{name}.{ext}"));
+            if p.exists() {
+                return Some(p);
+            }
+            input::cache::note_miss(&p);
+        }
+    }
+    None
+}
+
+/// Resolve `-framework <name>` to a file, or None.
+fn find_framework(
+    name: &str,
+    fw_dirs: &[std::path::PathBuf],
+    syslibroot: &Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let root = syslibroot.clone().unwrap_or_else(|| std::path::PathBuf::from("/"));
+    let defaults: Vec<std::path::PathBuf> = ["System/Library/Frameworks", "Library/Frameworks"]
+        .iter()
+        .map(|d| root.join(d))
+        .collect();
+    for dir in search_dirs(syslibroot, fw_dirs).iter().chain(defaults.iter()) {
+        let base = dir.join(format!("{name}.framework"));
+        for cand in [
+            base.join(format!("{name}.tbd")),
+            base.join(name),
+            base.join("Versions/Current").join(format!("{name}.tbd")),
+            base.join("Versions/Current").join(name),
+        ] {
+            if cand.exists() {
+                return Some(cand);
+            }
+            input::cache::note_miss(&cand);
+        }
+    }
+    None
+}
+
+/// Search directories for a `-L`/`-F` path, honouring `-syslibroot`.
+///
+/// ld64 re-roots search paths under the SDK, and it has to: a modern macOS
+/// has no `/usr/lib/swift/libswiftCore.dylib` on disk at all — the runtime
+/// lives in the dyld shared cache and only the SDK carries a `.tbd` stub. So
+/// `swiftc`'s `-L/usr/lib/swift` means `<sdk>/usr/lib/swift`, and taking it
+/// literally finds nothing and fails the link.
+///
+/// The re-rooted path is tried first and the literal one kept as a fallback,
+/// which costs a stat on a miss and keeps a `-L` pointing at a real directory
+/// outside the SDK working.
+fn search_dirs(
+    syslibroot: &Option<std::path::PathBuf>,
+    dirs: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::with_capacity(dirs.len() * 2);
+    for d in dirs {
+        if let Some(root) = syslibroot {
+            if !d.starts_with(root) {
+                if let Ok(rel) = d.strip_prefix("/") {
+                    out.push(root.join(rel));
+                }
+            }
+        }
+        out.push(d.clone());
+    }
+    out
+}
+
 /// The stub file for a library's install name, under the SDK.
 ///
 /// An SDK ships `.tbd` stubs, not the binaries — the real library is in the
@@ -1137,75 +1215,16 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // -lfoo → libfoo.dylib, .tbd, then .a, in the search path.
                 // ld64 prefers a dylib over an archive of the same name, and
                 // an SDK ships .tbd stubs where the dylib itself is in the
-                // shared cache.
-                // Every probe that missed is recorded too: if `libfoo.dylib`
-                // did not exist last time and does now, the link genuinely
-                // changes and the null path must not fire.
-                // Explicit -L first, then the default paths ld64 searches
-                // under -syslibroot. `cc` never passes an explicit -L for the
-                // SDK, so without these a toolchain-driven link cannot find
-                // libSystem at all.
-                let defaults: Vec<std::path::PathBuf> = {
-                    // Rooted at "/" when there is no -syslibroot: joining onto
-                    // an empty path yields the RELATIVE "usr/lib", which
-                    // silently searches the working directory instead.
-                    let root = args
-                        .syslibroot
-                        .clone()
-                        .unwrap_or_else(|| std::path::PathBuf::from("/"));
-                    ["usr/lib", "usr/local/lib"]
-                        .iter()
-                        .map(|d| root.join(d))
-                        .collect()
-                };
-                let mut found = None;
-                'search: for dir in args.lib_dirs.iter().chain(defaults.iter()) {
-                    for ext in ["dylib", "tbd", "a"] {
-                        let p = dir.join(format!("lib{name}.{ext}"));
-                        if p.exists() {
-                            found = Some(p);
-                            break 'search;
-                        }
-                        input::cache::note_miss(&p);
-                    }
-                }
-                match found {
+                // shared cache. Every probe that missed is recorded too: if
+                // `libfoo.dylib` did not exist last time and does now, the
+                // link genuinely changes and the null path must not fire.
+                match find_lib(name, &args.lib_dirs, &args.syslibroot) {
                     Some(p) => paths.push(p),
                     None => anyhow::bail!("library -l{name} not found"),
                 }
             }
             args::InputKind::Framework(name) => {
-                // `Foo.framework/Foo`, with the SDK's `.tbd` stub preferred
-                // because that is all an SDK ships — the real binary lives in
-                // the dyld shared cache. Versions/Current is the layout of an
-                // installed framework rather than an SDK one.
-                let defaults: Vec<std::path::PathBuf> = {
-                    let root = args
-                        .syslibroot
-                        .clone()
-                        .unwrap_or_else(|| std::path::PathBuf::from("/"));
-                    ["System/Library/Frameworks", "Library/Frameworks"]
-                        .iter()
-                        .map(|d| root.join(d))
-                        .collect()
-                };
-                let mut found = None;
-                'fw: for dir in args.framework_dirs.iter().chain(defaults.iter()) {
-                    let base = dir.join(format!("{name}.framework"));
-                    for cand in [
-                        base.join(format!("{name}.tbd")),
-                        base.join(&name),
-                        base.join("Versions/Current").join(format!("{name}.tbd")),
-                        base.join("Versions/Current").join(&name),
-                    ] {
-                        if cand.exists() {
-                            found = Some(cand);
-                            break 'fw;
-                        }
-                        input::cache::note_miss(&cand);
-                    }
-                }
-                match found {
+                match find_framework(name, &args.framework_dirs, &args.syslibroot) {
                     Some(p) => paths.push(p),
                     None => anyhow::bail!("framework {name} not found"),
                 }
@@ -1293,6 +1312,53 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             Loaded::Object(o) => objects.push(o),
             Loaded::Dylib(p, k) => dylib_paths.push((p, k)),
             Loaded::Archive(ms) => archive_members.extend(ms),
+        }
+    }
+
+    // AUTOLINKING. Objects carry LC_LINKER_OPTION commands naming libraries
+    // they need, and the compiler relies on the linker to honour them:
+    // `swiftc` passes only -lswiftCore and leaves the other dozen runtime
+    // libraries to these, so ignoring them left every Swift program with
+    // undefined `__swift_FORCE_LOAD_$_*` symbols. Clang modules use the same
+    // mechanism.
+    //
+    // Resolved AFTER the explicit inputs and appended, so an explicitly named
+    // library keeps its position and precedence. Duplicates are dropped —
+    // every object of a Swift program repeats the same requests.
+    {
+        let mut seen: rustc_hash::FxHashSet<String> = dylib_paths
+            .iter()
+            .map(|(p, _)| p.display().to_string())
+            .collect();
+        let mut wanted_opts: Vec<Vec<String>> = Vec::new();
+        for o in objects.iter().chain(archive_members.iter()) {
+            for opt in &o.linker_options {
+                wanted_opts.push(opt.clone());
+            }
+        }
+        for opt in wanted_opts {
+            let resolved = match opt.split_first() {
+                Some((flag, rest)) if flag == "-framework" => rest
+                    .first()
+                    .and_then(|n| find_framework(n, &args.framework_dirs, &args.syslibroot)),
+                Some((flag, _)) if flag.starts_with("-l") => {
+                    find_lib(&flag[2..], &args.lib_dirs, &args.syslibroot)
+                }
+                // Anything else (e.g. -weak-l..., -needed_framework) is not
+                // modelled; skipping it can only cost a library, and an
+                // unresolved symbol will say so by name.
+                _ => None,
+            };
+            if let Some(p) = resolved {
+                if seen.insert(p.display().to_string()) {
+                    let kind = if macho_input::is_tbd(input::mmap_input(&p)?) {
+                        DylibKind::Tbd
+                    } else {
+                        DylibKind::Binary
+                    };
+                    dylib_paths.push((p, kind));
+                }
+            }
         }
     }
     timer.phase("parse");
