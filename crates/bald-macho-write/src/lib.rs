@@ -355,6 +355,11 @@ pub struct CommandInputs<'a> {
     pub dynamic_exe: bool,
     pub install_name: &'a str,
     pub bundle: bool,
+    /// `-flat_namespace`: clears MH_TWOLEVEL in the header flags.
+    pub flat_namespace: bool,
+    /// LC_ID_DYLIB versions; `None` keeps ld64's 1.0.0 default.
+    pub compatibility_version: Option<u32>,
+    pub current_version: Option<u32>,
     /// Parallel to `dylib_names`: emit LC_LOAD_WEAK_DYLIB instead.
     pub weak_dylibs: Vec<bool>,
     pub dylib_names: Vec<String>,
@@ -423,14 +428,17 @@ pub fn write_header_and_commands(
     let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 };
 
     // Every command set also ends with LC_CODE_SIGNATURE (+1).
+    // -flat_namespace: dyld resolves by name across every loaded image, which
+    // is precisely what MH_TWOLEVEL says the image does NOT do.
+    let two_level = if c.flat_namespace { 0 } else { MH_TWOLEVEL };
     let (filetype, flags, ncmds) = if c.dylib {
         // TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, ID_DYLIB, BUILD,
         // CODE_SIGNATURE, and one LC_LOAD_DYLIB per dependency. A dylib with
         // no undefined symbols keeps MH_NOUNDEFS; imports clear it.
         let flags = if c.nundef == 0 {
-            MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL
+            MH_NOUNDEFS | MH_DYLDLINK | two_level
         } else {
-            MH_DYLDLINK | MH_TWOLEVEL
+            MH_DYLDLINK | two_level
         } | tlv_flag;
         // +1 when chained: LC_DYLD_INFO_ONLY is one command, the chained
         // scheme is two (fixups + exports trie). Getting this wrong does not
@@ -451,7 +459,7 @@ pub fn write_header_and_commands(
         // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
         (
             MH_EXECUTE,
-            MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | tlv_flag,
+            MH_DYLDLINK | two_level | MH_PIE | tlv_flag,
             12 + c.chained as u32 + c.dylib_names.len() as u32 + c.rpaths.len() as u32 + 1,
         )
     } else {
@@ -619,8 +627,8 @@ pub fn write_header_and_commands(
             cmdsize,
             name_off: 24,
             timestamp: 1,
-            current_version: 0x1_0000,       // 1.0.0
-            compatibility_version: 0x1_0000, // 1.0.0
+            current_version: c.current_version.unwrap_or(0x1_0000),
+            compatibility_version: c.compatibility_version.unwrap_or(0x1_0000),
         };
         put(out, &mut off, bytemuck::bytes_of(&idc));
         put(out, &mut off, name);

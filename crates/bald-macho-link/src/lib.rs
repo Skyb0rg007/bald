@@ -99,13 +99,25 @@ pub fn link(
         }
     }
     // The dylib ordinal to bind an undefined external against: the dylib that
-    // exports it, or — for a shared library — a flat load-time lookup. An
-    // executable must resolve every symbol, so unknown names are not imports.
+    // exports it, or a flat load-time lookup for anything left over.
+    //
+    // Flat lookup is available ONLY when asked for. In a two-level namespace —
+    // what bald emits by default — every import records the dylib it came
+    // from, so a name no dylib exports cannot be bound and the link must fail.
+    // Handing dylibs flat lookup unconditionally, which is what this used to
+    // do, meant no dylib or bundle ever reported an undefined symbol: a
+    // missing library or a misspelled name linked cleanly and failed at
+    // dlopen instead, where ld64 fails at build time.
+    //
+    // `-undefined dynamic_lookup` is how a caller opts in, and a Python C
+    // extension is the reason it exists: it calls into the interpreter that
+    // will dlopen it, so its symbols cannot resolve at link time.
+    let flat_ok = opts.undefined_dynamic;
     let import_ord_of = |name: &[u8]| -> Option<i64> {
         import_ordinal
             .get(name)
             .copied()
-            .or(if dylib { Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64) } else { None })
+            .or(if flat_ok { Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64) } else { None })
     };
 
     // --- Merge input sections into output sections. -------------------------
@@ -1510,6 +1522,9 @@ pub fn link(
 
     // --- Write header + load commands. -------------------------------------
     let cmds = CommandInputs {
+        flat_namespace: opts.flat_namespace,
+        compatibility_version: opts.compatibility_version,
+        current_version: opts.current_version,
         dylib,
         dynamic_exe,
         install_name: &install_name,

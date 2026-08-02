@@ -1531,6 +1531,10 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         exported_symbols: args.exported_symbols.as_deref(),
         rpaths: &args.rpath,
         dead_strip: args.dead_strip,
+        undefined_dynamic: args.undefined_dynamic,
+        flat_namespace: args.flat_namespace,
+        compatibility_version: args.compatibility_version,
+        current_version: args.current_version,
         // -s implies dropping locals too.
         discard_locals: args.discard_locals || args.strip_all,
         icf: match args.icf {
@@ -1539,6 +1543,33 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             bald_args::IcfArg::All => bald_macho_icf::IcfMode::All,
         },
     };
+    // Xcode passes -dependency_info on every link and reads the file back to
+    // decide what to rebuild; without it the build either errors or rebuilds
+    // blindly. The format is a flat sequence of records, each an opcode byte
+    // followed by a NUL-terminated path, and was read off ld64's own output:
+    //   0x00 the linker's version string
+    //   0x10 an input that was found (0x11 marks one that was not; bald has
+    //        already failed the link by then, so it never writes that)
+    //   0x40 the output
+    if let Some(dep) = &args.dependency_info {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut rec = |op: u8, path: &str| {
+            buf.push(op);
+            buf.extend_from_slice(path.as_bytes());
+            buf.push(0);
+        };
+        rec(0x00, &format!("bald {}", env!("CARGO_PKG_VERSION")));
+        for (path, _, _) in &paths {
+            // Absolute, like ld64: the consumer resolves these against its own
+            // working directory, which is not necessarily ours.
+            let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            rec(0x10, &abs.display().to_string());
+        }
+        rec(0x40, &args.output.display().to_string());
+        std::fs::write(dep, &buf)
+            .map_err(|e| anyhow::anyhow!("cannot write -dependency_info {}: {e}", dep.display()))?;
+    }
+
     timer.phase("dylibs");
     let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, w)| *w).collect();
     macho_layout::link(&args.output, &opts, objects, dylibs, &weak_dylibs, &mut |p| timer.phase(p))

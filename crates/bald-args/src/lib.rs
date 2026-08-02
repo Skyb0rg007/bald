@@ -189,6 +189,19 @@ pub struct Args {
     pub objc_load: bool,
     /// `-x` / `--discard-all`: omit local symbols from the output table.
     pub discard_locals: bool,
+    /// `-undefined dynamic_lookup` (or `-flat_namespace`): a symbol nothing
+    /// defines is bound by dyld at runtime instead of failing the link.
+    pub undefined_dynamic: bool,
+    /// `-flat_namespace`: resolve by name across all images rather than by
+    /// (image, name).
+    pub flat_namespace: bool,
+    /// `-compatibility_version` / `-current_version`, as the packed
+    /// `xxxx.yy.zz` LC_ID_DYLIB encoding. `None` keeps ld64's 1.0.0 default.
+    pub compatibility_version: Option<u32>,
+    pub current_version: Option<u32>,
+    /// `-dependency_info <path>`: where to write the file Xcode reads back to
+    /// decide what needs rebuilding.
+    pub dependency_info: Option<PathBuf>,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -295,6 +308,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut bundle = false;
     let mut objc_load = false;
     let mut discard_locals = false;
+    let mut undefined_dynamic = false;
+    let mut flat_namespace = false;
+    let mut compatibility_version: Option<u32> = None;
+    let mut current_version: Option<u32> = None;
+    let mut dependency_info: Option<PathBuf> = None;
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -441,13 +459,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     link_static,
                 });
             }
-            // `-map <path>`: a link map. bald writes none, but the argument
-            // MUST be consumed — the `-m<emulation>` prefix rule below would
-            // otherwise read this as `-m ap` and fail the link with
-            // "unsupported emulation ap", which is a baffling error for
-            // someone who just asked for a map.
-            "-map" => {
-                next("-map")?;
+            // Mach-O flags beginning with `-m` MUST be claimed here, ahead of
+            // the `-m<emulation>` prefix rule below, which would otherwise
+            // read `-map` as `-m ap` and fail with "unsupported emulation ap"
+            // — a baffling error for someone who just asked for a map.
+            // `-multiply_defined suppress` reported "unsupported emulation
+            // ultiply_defined" for the same reason.
+            //
+            //   -map                       a link map; bald writes none
+            //   -multiply_defined          bald already takes the first
+            //                              definition and does not warn
+            //   -max_default_common_align  an alignment CAP; ignoring it can
+            //                              only over-align, never under-align
+            "-map" | "-multiply_defined" | "-max_default_common_align" => {
+                next(arg)?;
             }
             "-dylib" | "--dylib" => shared = true,
             // A bundle is a dylib that nobody links against: same image
@@ -488,9 +513,56 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-demangle" | "-no_deduplicate" | "-dynamic"
             | "-no_dead_strip_inits_and_terms" | "-search_paths_first"
             | "-headerpad_max_install_names" => {}
-            "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto" => {
+            "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto"
+            // -dylib_file <install_name:path> only redirects where a dylib is
+            // READ from at link time; nothing about it reaches the output.
+            | "-dylib_file"
+            // LTO cache location, and diagnostics that print to stderr rather
+            // than changing the image.
+            | "-cache_path_lto" | "-add_ast_path" => {
                 let _ = next(arg)?;
             }
+            // Diagnostics: these ask the linker to REPORT more, not to build
+            // anything different.
+            "-t" | "-why_load" | "-whyload" | "-warn_unused_dylibs"
+            | "-print_statistics" | "-no_warn_duplicate_libraries"
+            | "-warn_duplicate_libraries" => {}
+            // Two-level namespace is what bald already emits (MH_TWOLEVEL).
+            "-twolevel_namespace" => {}
+            // A flat namespace means dyld resolves by name across all images
+            // rather than by (image, name). bald cannot record which dylib to
+            // bind against for a name it did not find, which is exactly what
+            // flat lookup asks for, so the treatment is the same one
+            // `-undefined dynamic_lookup` gets.
+            "-flat_namespace" => {
+                flat_namespace = true;
+                undefined_dynamic = true;
+            }
+            // What to do with a symbol no input defines and no dylib exports.
+            //   error          the default: fail the link
+            //   dynamic_lookup bind it at RUNTIME by flat lookup — how every
+            //                  Python C extension is linked, since the symbols
+            //                  it calls live in the interpreter that loads it
+            //   suppress/warning  ld64 accepts these only with -flat_namespace,
+            //                  and both mean "do not fail"; same treatment
+            "-undefined" | "--undefined-treatment" => {
+                let t = next(arg)?.to_string();
+                match t.as_str() {
+                    "error" => undefined_dynamic = false,
+                    "dynamic_lookup" | "suppress" | "warning" => undefined_dynamic = true,
+                    other => bail!("unknown -undefined treatment: {other}"),
+                }
+            }
+            // Dylib versions, recorded in LC_ID_DYLIB. CMake passes both for
+            // every versioned shared library it builds, so erroring on them
+            // fails the link of any such project.
+            "-compatibility_version" => compatibility_version = Some(parse_dylib_version(&next(arg)?)?),
+            "-current_version" => current_version = Some(parse_dylib_version(&next(arg)?)?),
+            // Export nothing: the same mechanism as an empty -exported_symbols_list.
+            "-no_exported_symbols" => exported_symbols = Some(Vec::new()),
+            // Xcode passes -dependency_info on every link and reads the file
+            // back to decide what to rebuild. See `write_dependency_info`.
+            "-dependency_info" => dependency_info = Some(PathBuf::from(next(arg)?)),
             // Consuming the argument matters as much as honouring it: left
             // unhandled, the FILE became the first input, and since format
             // dispatch reads the first input's magic, a Mach-O link silently
@@ -766,6 +838,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         soname,
         arch,
         dead_strip,
+        undefined_dynamic,
+        flat_namespace,
+        compatibility_version,
+        current_version,
+        dependency_info,
         bundle,
         objc_load,
         discard_locals,
@@ -834,6 +911,36 @@ fn handle_z(
         _ => {} // other -z keywords: not yet meaningful, ignore
     }
     Ok(())
+}
+
+/// Parse a Mach-O dylib version (`x[.y[.z]]`) into its packed form.
+///
+/// The encoding is 16 bits of major and 8 each of minor and patch, so the
+/// ranges are not the same and a value that overflows its field would silently
+/// corrupt the next one — `1.0.256` must be rejected, not wrapped.
+fn parse_dylib_version(v: &str) -> Result<u32> {
+    let mut parts = v.split('.');
+    let mut field = |max: u32, what: &str| -> Result<u32> {
+        match parts.next() {
+            None | Some("") => Ok(0),
+            Some(t) => {
+                let n: u32 = t
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("bad dylib version \"{v}\": {what} is not a number"))?;
+                if n > max {
+                    bail!("bad dylib version \"{v}\": {what} must be 0..={max}");
+                }
+                Ok(n)
+            }
+        }
+    };
+    let major = field(0xffff, "major")?;
+    let minor = field(0xff, "minor")?;
+    let patch = field(0xff, "patch")?;
+    if parts.next().is_some() {
+        bail!("bad dylib version \"{v}\": expected at most x.y.z");
+    }
+    Ok((major << 16) | (minor << 8) | patch)
 }
 
 /// Accept a linker emulation name for one of bald's supported targets.
