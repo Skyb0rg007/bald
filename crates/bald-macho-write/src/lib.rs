@@ -350,6 +350,7 @@ pub struct CommandInputs<'a> {
     pub dylib: bool,
     pub dynamic_exe: bool,
     pub install_name: &'a str,
+    pub bundle: bool,
     pub dylib_names: Vec<String>,
     /// `-rpath` entries, emitted as LC_RPATH.
     pub rpaths: Vec<String>,
@@ -430,7 +431,15 @@ pub fn write_header_and_commands(
         // truncate the file — the later commands are still written — it makes
         // everything after them INVISIBLE, including LC_CODE_SIGNATURE, and
         // arm64 kills an unsigned image with no diagnostic.
-        (MH_DYLIB, flags, 11 + c.chained as u32 + c.dylib_names.len() as u32 + c.rpaths.len() as u32)
+        (
+            if c.bundle { MH_BUNDLE } else { MH_DYLIB },
+            flags,
+            // A bundle omits LC_ID_DYLIB.
+            11 - c.bundle as u32
+                + c.chained as u32
+                + c.dylib_names.len() as u32
+                + c.rpaths.len() as u32,
+        )
     } else if c.dynamic_exe {
         // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
         // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
@@ -595,7 +604,8 @@ pub fn write_header_and_commands(
     put(out, &mut off, bytemuck::bytes_of(&dst));
 
     // LC_ID_DYLIB (dylibs): the install name other images record as NEEDED.
-    if c.dylib {
+    // A bundle has none — nothing links against it, it is dlopen'd by path.
+    if c.dylib && !c.bundle {
         let name = c.install_name.as_bytes();
         let cmdsize = align_u32(24 + name.len() as u32 + 1, 8);
         let idc = DylibCommand {

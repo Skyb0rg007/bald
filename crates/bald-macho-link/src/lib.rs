@@ -47,7 +47,11 @@ pub fn link(
     }
     let page = arch.page();
     let stub_size = arch.stub_size();
-    let dylib = opts.kind == OutputKind::Dylib;
+    // A bundle shares the dylib layout in every respect that matters here —
+    // base 0, exports, rebases, no LC_MAIN — and differs only in filetype and
+    // in carrying no LC_ID_DYLIB, since nothing links against it by name.
+    let bundle = opts.kind == OutputKind::Bundle;
+    let dylib = opts.kind == OutputKind::Dylib || bundle;
     // An executable is "dynamic" (has a dyld dependency, LC_MAIN, binds) when
     // it links against shared libraries; otherwise it's a static UNIXTHREAD
     // image. A dylib always carries dyld metadata.
@@ -740,7 +744,8 @@ pub fn link(
         if chained { 2 * LINKEDIT_DATA_CMD_SIZE } else { DYLD_INFO_CMD_SIZE };
     let rpaths_sz = rpaths_size(&opts.rpaths);
     if dylib {
-        sizeofcmds += dyld_meta_size + id_dylib_size + load_dylibs_size + rpaths_sz;
+        sizeofcmds += dyld_meta_size + load_dylibs_size + rpaths_sz
+            + if bundle { 0 } else { id_dylib_size };
     } else if dynamic_exe {
         // __PAGEZERO, dyld metadata, LC_LOAD_DYLINKER, LC_MAIN, LC_LOAD_DYLIB×n.
         sizeofcmds += sizeof_seg(0)
@@ -1423,6 +1428,7 @@ pub fn link(
         dylib,
         dynamic_exe,
         install_name: &install_name,
+        bundle,
         dylib_names: dylibs.iter().map(|d| d.install_name.clone()).collect(),
         rpaths: opts.rpaths.to_vec(),
         sizeofcmds,

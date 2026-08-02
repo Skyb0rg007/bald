@@ -1450,7 +1450,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             .collect::<Result<Vec<_>>>()?
     };
     let opts = macho_layout::MachoOpts {
-        kind: if args.shared {
+        kind: if args.bundle {
+            macho_layout::OutputKind::Bundle
+        } else if args.shared {
             macho_layout::OutputKind::Dylib
         } else {
             macho_layout::OutputKind::Executable

@@ -178,6 +178,8 @@ pub struct Args {
     pub arch: Option<String>,
     /// ld64's `-dead_strip`: drop code nothing reaches.
     pub dead_strip: bool,
+    /// ld64's `-bundle`: emit MH_BUNDLE rather than MH_DYLIB.
+    pub bundle: bool,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -281,6 +283,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut soname: Option<String> = None;
     let mut arch: Option<String> = None;
     let mut dead_strip = false;
+    let mut bundle = false;
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -388,6 +391,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // Mach-O spellings: -dylib builds a shared library; -install_name
             // is its recorded id (the DT_SONAME analogue).
             "-dylib" | "--dylib" => shared = true,
+            // A bundle is a dylib that nobody links against: same image
+            // structure, different filetype, and no install name is required.
+            "-bundle" => {
+                shared = true;
+                bundle = true;
+            }
             "-install_name" | "--install_name" | "-dylib_install_name" => {
                 soname = Some(next(arg)?.to_string())
             }
@@ -691,6 +700,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         soname,
         arch,
         dead_strip,
+        bundle,
         rpath,
         no_fixup_chains,
         exported_symbols,

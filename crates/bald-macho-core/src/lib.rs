@@ -72,6 +72,9 @@ pub enum OutputKind {
     Executable,
     /// Shared library (MH_DYLIB, base 0, LC_ID_DYLIB, exports + rebases).
     Dylib,
+    /// Loadable module (MH_BUNDLE): laid out exactly like a dylib, but
+    /// dlopen'd rather than linked against, so it carries no LC_ID_DYLIB.
+    Bundle,
 }
 
 pub struct MachoOpts<'a> {
