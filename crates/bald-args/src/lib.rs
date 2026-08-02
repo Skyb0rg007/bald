@@ -562,7 +562,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             // Diagnostics: these ask the linker to REPORT more, not to build
             // anything different.
-            "-t" | "-why_load" | "-whyload" | "-warn_unused_dylibs"
+            // -arch_multiple only asks the linker to PREFIX its diagnostics
+            // with the architecture, because the driver is running it once
+            // per arch and lipo'ing the results. It is passed on every
+            // multi-architecture link and on no other, which is how a flag
+            // audit driven by single-arch builds missed it entirely.
+            "-arch_multiple"
+            | "-t" | "-why_load" | "-whyload" | "-warn_unused_dylibs"
             | "-print_statistics" | "-no_warn_duplicate_libraries"
             | "-warn_duplicate_libraries" => {}
             // Two-level namespace is what bald already emits (MH_TWOLEVEL).
