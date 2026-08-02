@@ -1529,12 +1529,6 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             // image otool reports as "does not match segment". Refusing is
             // better than emitting that quietly; the common uses
             // (__TEXT,__info_plist and friends) are unaffected.
-            if seg != "__TEXT" && seg != "__DATA" {
-                return Err(anyhow::anyhow!(
-                    "-sectcreate {seg},{sect}: bald can only add sections to \
-                     __TEXT or __DATA, not a new segment"
-                ));
-            }
             let data = std::fs::read(path)
                 .map_err(|e| anyhow::anyhow!("cannot read -sectcreate {}: {e}", path.display()))?;
             Ok((seg.clone(), sect.clone(), data))
@@ -1563,6 +1557,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         current_version: args.current_version,
         sectcreate: &sectcreate,
         sectalign: &args.sectalign,
+        segprot: &args.segprot,
         headerpad: args.headerpad,
         headerpad_max: args.headerpad_max,
         // -s implies dropping locals too.

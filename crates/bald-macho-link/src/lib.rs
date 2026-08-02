@@ -1040,7 +1040,7 @@ pub fn link(
         }
     }
     // The emitted segments, which layout above has now fixed.
-    let data_segs: Vec<SegOut> = data_seg_names
+    let mut data_segs: Vec<SegOut> = data_seg_names
         .iter()
         .zip(data_groups.iter())
         .zip(seg_spans.iter())
@@ -1063,6 +1063,17 @@ pub fn link(
             members: members.clone(),
         })
         .collect();
+    // -segprot overrides whatever the defaults chose. Applied last, so it
+    // wins over the SG_READ_ONLY treatment __DATA_CONST gets above — the
+    // caller asking for particular protections means it.
+    for (name, mx, ip) in opts.segprot {
+        for sg in data_segs.iter_mut().filter(|s| &s.name == name) {
+            sg.maxprot = *mx;
+            sg.initprot = *ip;
+        }
+    }
+    let data_segs = data_segs;
+
     // __LINKEDIT's file offset must clear __DATA's WHOLE vm span, not just the
     // part with file content.
     //

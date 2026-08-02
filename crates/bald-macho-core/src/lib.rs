@@ -122,6 +122,8 @@ pub struct MachoOpts<'a> {
     pub sectcreate: &'a [(String, String, Vec<u8>)],
     /// `-sectalign`: (segment, section, power-of-two alignment) minimums.
     pub sectalign: &'a [(String, String, u32)],
+    /// `-segprot`: (segment, maxprot, initprot) overrides.
+    pub segprot: &'a [(String, i32, i32)],
     /// `-headerpad`: bytes reserved after the load commands.
     pub headerpad: Option<u64>,
     /// `-headerpad_max_install_names`: reserve MAXPATHLEN per install name.

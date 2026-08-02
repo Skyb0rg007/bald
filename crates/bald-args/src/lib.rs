@@ -204,6 +204,8 @@ pub struct Args {
     pub dependency_info: Option<PathBuf>,
     /// `-sectcreate <seg> <sect> <file>`: extra sections taken from files.
     pub sectcreate: Vec<(String, String, PathBuf)>,
+    /// `-segprot <seg> <max> <init>`: protection overrides, as VM_PROT bits.
+    pub segprot: Vec<(String, i32, i32)>,
     /// `-sectalign <seg> <sect> <n>`: minimum alignment, as a power of two.
     pub sectalign: Vec<(String, String, u32)>,
     /// `-order_file`: symbol names, in the order their code should be laid out.
@@ -328,6 +330,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut dependency_info: Option<PathBuf> = None;
     let mut sectcreate: Vec<(String, String, PathBuf)> = Vec::new();
     let mut sectalign: Vec<(String, String, u32)> = Vec::new();
+    let mut segprot: Vec<(String, i32, i32)> = Vec::new();
     let mut unexported_symbols: Option<Vec<String>> = None;
     let mut order_file: Option<Vec<String>> = None;
     let mut headerpad: Option<u64> = None;
@@ -616,6 +619,16 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     bail!("-sectalign {seg},{sect}: alignment {v} is not a power of two");
                 }
                 sectalign.push((seg, sect, n.trailing_zeros()));
+            }
+            // -segprot <segment> <maxprot> <initprot>: override a segment's
+            // protections, each spelled as some of "rwx" (or "-"/"none" for
+            // no access). Used to make a -sectcreate'd blob non-writable, or
+            // to keep one writable that would otherwise not be.
+            "-segprot" => {
+                let seg = next(arg)?.to_string();
+                let mx = parse_prot(&next(arg)?)?;
+                let ip = parse_prot(&next(arg)?)?;
+                segprot.push((seg, mx, ip));
             }
             "-sectcreate" | "-segcreate" => {
                 let seg = next(arg)?.to_string();
@@ -937,6 +950,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         dependency_info,
         sectcreate,
         sectalign,
+        segprot,
         unexported_symbols,
         order_file,
         headerpad,
@@ -1009,6 +1023,23 @@ fn handle_z(
         _ => {} // other -z keywords: not yet meaningful, ignore
     }
     Ok(())
+}
+
+/// Parse a segment protection: some of `r`, `w`, `x`, or `-`/`none`.
+fn parse_prot(v: &str) -> Result<i32> {
+    if v == "-" || v.eq_ignore_ascii_case("none") {
+        return Ok(0);
+    }
+    let mut p = 0;
+    for c in v.chars() {
+        p |= match c {
+            'r' | 'R' => 1, // VM_PROT_READ
+            'w' | 'W' => 2, // VM_PROT_WRITE
+            'x' | 'X' => 4, // VM_PROT_EXECUTE
+            other => bail!("-segprot: {other:?} is not one of r, w, x"),
+        };
+    }
+    Ok(p)
 }
 
 /// Parse a Mach-O dylib version (`x[.y[.z]]`) into its packed form.
