@@ -54,6 +54,30 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
 
 
+def llvm_cflags():
+    out = subprocess.run(["llvm-config", "--cxxflags"], capture_output=True, text=True).stdout
+    # -fno-exceptions/-fno-rtti come through here; keep them, they match how
+    # the libraries were built.
+    return shlex.split(out.strip())
+
+
+def llvm_libs():
+    def cfg(*a):
+        return shlex.split(
+            subprocess.run(["llvm-config", *a], capture_output=True, text=True).stdout.strip()
+        )
+    # llvm-config --ldflags mixes DRIVER flags in with linker ones
+    # (-Wl,-search_paths_first and friends); a linker invoked directly does
+    # not understand those, and ld64.lld refuses the whole link over them.
+    # -L/opt/homebrew/lib: llvm-config names -lzstd et al without saying where
+    # Homebrew put them.
+    ld = [x for x in cfg("--ldflags") if not x.startswith("-Wl,")]
+    return (ld + ["-L/opt/homebrew/lib"]
+            + cfg("--libs", "core", "aarch64codegen", "aarch64asmparser", "aarch64desc",
+                  "aarch64info", "passes", "analysis", "target", "codegen", "--link-static")
+            + cfg("--system-libs", "--link-static") + ["-lc++"])
+
+
 def brew(pkg):
     p = f"/opt/homebrew/opt/{pkg}"
     return p if os.path.isdir(p) else None
@@ -187,6 +211,63 @@ exit(run())
             # arrives through the objects' LC_LINKER_OPTION autolink requests,
             # which is exactly the path this target exists to cover.
             libs=["-L/usr/lib/swift", "-lswiftCore", "-framework", "Foundation"],
+            want=42,
+        )
+    # A genuinely large C++ link: LLVM's static libraries are ~770 MB of
+    # archives and produce a ~190 MB image. Nothing else here is within two
+    # orders of magnitude of that, and the bugs it found (a missing
+    # ___dso_handle, a mach-header symbol that resolved nowhere, an
+    # over-strict thread-local check, and __LINKEDIT's bytes leaking into
+    # __bss) were all invisible at small scale.
+    #
+    # NOTE on the manager declaration order below: it is LLVM's documented
+    # one — lam, fam, cam, mam — so that the ModuleAnalysisManager is
+    # destroyed FIRST. Declared the other way round its proxy results outlive
+    # the FunctionAnalysisManager they point at, which is a use-after-free in
+    # the PROGRAM. That reads exactly like a linker bug (heap corruption at
+    # teardown, works under one linker and not another, because the layout
+    # decides whether the stale read faults) and cost a long investigation
+    # here before it was recognised. If this target ever crashes in a
+    # destructor, suspect this file first.
+    if shutil.which("llvm-config"):
+        t["llvm"] = dict(
+            ext="cpp",
+            src=r'''
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/Verifier.h"
+#include "llvm/Support/TargetSelect.h"
+#include "llvm/Passes/PassBuilder.h"
+#include <cstdio>
+using namespace llvm;
+int main() {
+    InitializeNativeTarget();
+    InitializeNativeTargetAsmPrinter();
+    LLVMContext ctx;
+    auto m = std::make_unique<Module>("m", ctx);
+    IRBuilder<> b(ctx);
+    auto *fty = FunctionType::get(b.getInt32Ty(), {b.getInt32Ty()}, false);
+    auto *f = Function::Create(fty, Function::ExternalLinkage, "sq", m.get());
+    auto *bb = BasicBlock::Create(ctx, "e", f);
+    b.SetInsertPoint(bb);
+    b.CreateRet(b.CreateMul(f->getArg(0), f->getArg(0)));
+    if (verifyFunction(*f)) return 1;
+    LoopAnalysisManager lam;
+    FunctionAnalysisManager fam;
+    CGSCCAnalysisManager cam;
+    ModuleAnalysisManager mam;
+    PassBuilder pb;
+    pb.registerModuleAnalyses(mam); pb.registerFunctionAnalyses(fam);
+    pb.registerCGSCCAnalyses(cam); pb.registerLoopAnalyses(lam);
+    pb.crossRegisterProxies(lam, fam, cam, mam);
+    pb.buildPerModuleDefaultPipeline(OptimizationLevel::O2).run(*m, mam);
+    printf("llvm ok\n");
+    return 42;
+}
+''',
+            cflags=llvm_cflags(),
+            libs=llvm_libs(),
             want=42,
         )
     if brew("openssl@3") or brew("openssl"):
