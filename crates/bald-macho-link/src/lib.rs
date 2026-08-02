@@ -282,6 +282,35 @@ pub fn link(
         }
     }
 
+    // WEAK IMPORTS. A symbol declared `__attribute__((weak_import))` may be
+    // absent at runtime: dyld binds it to zero and the program tests the
+    // address before using it. Without the marking dyld treats the symbol as
+    // required and REFUSES TO LOAD the image at all — measured as a process
+    // that aborts where it should have returned normally.
+    //
+    // ld64's rule, followed here: the import is weak only if EVERY reference
+    // to it is weak. One strong reference makes the symbol required, because
+    // that caller will dereference it unconditionally.
+    let weak_imports: FxHashSet<Vec<u8>> = {
+        let mut strong: FxHashSet<&[u8]> = FxHashSet::default();
+        let mut weak: FxHashSet<Vec<u8>> = FxHashSet::default();
+        for obj in &objects {
+            for sym in &obj.symbols {
+                if sym.is_stab() || !sym.is_ext() || !sym.is_undef() {
+                    continue;
+                }
+                let name = obj.sym_name(sym);
+                if sym.n_desc & N_WEAK_REF != 0 {
+                    weak.insert(name.to_vec());
+                } else {
+                    strong.insert(name);
+                }
+            }
+        }
+        weak.retain(|n| !strong.contains(n.as_slice()));
+        weak
+    };
+
     phase("macho-resolve");
     // --- Discover imports and synthesize __stubs / __got. -------------------
     // For a dynamic executable, an undefined external that a dylib exports is
@@ -1248,11 +1277,11 @@ pub fn link(
                 dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
                 name: name.clone(),
                 addend: 0,
-                weak: false,
+                weak: weak_imports.contains(name),
             });
         }
         for (di, direct) in
-            collect_direct_binds(&out_secs, &placements, &objects, &import_set, data_seg_idx, data_vmaddr)?
+            collect_direct_binds(&out_secs, &placements, &objects, &import_set, data_seg_idx, data_vmaddr, &weak_imports)?
                 .into_iter()
                 .enumerate()
         {
@@ -1679,6 +1708,7 @@ pub fn collect_direct_binds(
     imports: &FxHashMap<Vec<u8>, i64>,
     data_seg_idx: u8,
     data_vmaddr: u64,
+    weak: &FxHashSet<Vec<u8>>,
 ) -> Result<Vec<Bind>> {
     let mut binds = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
@@ -1728,7 +1758,9 @@ pub fn collect_direct_binds(
                     dylib_ordinal: ord,
                     name: obj.sym_name(&obj.symbols[r.symbolnum() as usize]).to_vec(),
                     addend,
-                    weak: false,
+                    weak: weak.contains(
+                        obj.sym_name(&obj.symbols[r.symbolnum() as usize]),
+                    ),
                 });
             }
         }
