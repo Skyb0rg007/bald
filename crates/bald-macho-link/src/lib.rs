@@ -605,9 +605,48 @@ pub fn link(
             if sec.sectname != "__compact_unwind" {
                 continue;
             }
-            cu_entry_count += (sec.size / 32) as usize;
+            // Only the records whose FUNCTION survives. The section is sized
+            // from this count before layout and filled afterwards, and
+            // `write_unwind_info` already drops an entry whose function has
+            // no placement — so counting every record reserved space for
+            // functions that were dead-stripped and left it as padding.
+            // On a Rust link that was 18 KB reserved against ld64's 6 KB,
+            // most of the difference being nothing at all.
+            //
+            // A record's function is the relocation at offset 0 of its
+            // 32-byte entry. Anything that cannot be resolved counts as live:
+            // the reservation must never be short.
+            let record_live = |at: u64| -> bool {
+                let Some(r) = sec.relocs.iter().find(|r| r.r_address as u64 == at) else {
+                    return true;
+                };
+                let ts = if r.is_extern() {
+                    let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { return true };
+                    if !sym.is_defined_sect() {
+                        return true;
+                    }
+                    obj.sym_sect.get(r.symbolnum() as usize).copied().unwrap_or(0) as usize
+                } else {
+                    match (r.symbolnum() as usize).checked_sub(1) {
+                        Some(v) => v,
+                        None => return true,
+                    }
+                };
+                live.as_ref().is_none_or(|l| l[oi].get(ts).copied().unwrap_or(true))
+            };
+            let mut live_records: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
+            for k in 0..(sec.size / 32) {
+                if record_live(k * 32) {
+                    live_records.insert(k * 32);
+                    cu_entry_count += 1;
+                }
+            }
             for r in &sec.relocs {
                 let within = (r.r_address as u64) % 32;
+                let record = (r.r_address as u64) - within;
+                if !live_records.contains(&record) {
+                    continue;
+                }
                 if within == 24 {
                     cu_lsda_count += 1; // lsda field
                 } else if within == 16 && r.is_extern() {
