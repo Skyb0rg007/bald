@@ -60,6 +60,10 @@ pub const LC_LOAD_DYLIB: u32 = 0xc;
 /// argument strings, e.g. `-lswiftCore` or `-framework`, `IOKit`.
 pub const LC_LINKER_OPTION: u32 = 0x2d;
 pub const LC_LOAD_DYLINKER: u32 = 0xe;
+/// A dependency that may be ABSENT at runtime. dyld loads the image anyway
+/// and binds every symbol from it to zero, which is what lets a program test
+/// `if (&some_api)` for a framework that does not exist on older systems.
+pub const LC_LOAD_WEAK_DYLIB: u32 = 0x18 | LC_REQ_DYLD;
 /// `-rpath`: a directory dyld searches when a dependency's install name
 /// starts with `@rpath`. Required by anything that ships its libraries beside
 /// itself, which on macOS is most of it.

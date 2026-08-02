@@ -257,10 +257,17 @@ pub fn check_i32(v: i64) -> Result<()> {
 /// which is bound instead).
 #[allow(clippy::too_many_arguments)]
 pub fn put_load_dylib(out: &mut [u8], off: &mut usize, name: &str) {
+    put_load_dylib_kind(out, off, name, false)
+}
+
+/// As `put_load_dylib`, but `weak` emits LC_LOAD_WEAK_DYLIB — the dependency
+/// may be missing at runtime and dyld binds its symbols to zero instead of
+/// refusing to load the image.
+pub fn put_load_dylib_kind(out: &mut [u8], off: &mut usize, name: &str, weak: bool) {
     let n = name.as_bytes();
     let cmdsize = align_u32(24 + n.len() as u32 + 1, 8);
     let dc = DylibCommand {
-        cmd: LC_LOAD_DYLIB,
+        cmd: if weak { LC_LOAD_WEAK_DYLIB } else { LC_LOAD_DYLIB },
         cmdsize,
         name_off: 24,
         timestamp: 2,

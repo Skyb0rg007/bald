@@ -936,7 +936,7 @@ fn tbd_for_install_name(
 ///
 /// Only ever consulted for universal files: a thin input carries its own
 /// cputype, and the link's target still comes from the objects.
-fn macho_target_cputype(args: &args::Args, paths: &[(std::path::PathBuf, bool)]) -> i32 {
+fn macho_target_cputype(args: &args::Args, paths: &[(std::path::PathBuf, bool, bool)]) -> i32 {
     const HOST: i32 = if cfg!(target_arch = "aarch64") {
         macho::CPU_TYPE_ARM64
     } else {
@@ -948,7 +948,7 @@ fn macho_target_cputype(args: &args::Args, paths: &[(std::path::PathBuf, bool)])
         // An -arch we do not model says nothing useful; keep looking.
         _ => {}
     }
-    for (p, _) in paths {
+    for (p, _, _) in paths {
         // 32 bytes: enough for a Mach-O header, and read only until the first
         // thin object answers — normally the very first input.
         let Ok(mut f) = std::fs::File::open(p) else {
@@ -1248,11 +1248,12 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // (path, whole_archive): -force_load and -all_load make an archive
     // contribute every member instead of only the reachable ones, and that is
     // per-input, so the flag has to travel with the path.
-    let mut paths: Vec<(std::path::PathBuf, bool)> = Vec::with_capacity(args.inputs.len());
+    // (path, whole_archive, weak)
+    let mut paths: Vec<(std::path::PathBuf, bool, bool)> = Vec::with_capacity(args.inputs.len());
     for input in &args.inputs {
         match &input.kind {
             args::InputKind::File(path) => {
-                paths.push((std::path::PathBuf::from(path), input.whole_archive))
+                paths.push((std::path::PathBuf::from(path), input.whole_archive, input.weak))
             }
             args::InputKind::Lib(name) => {
                 // -lfoo → libfoo.dylib, .tbd, then .a, in the search path.
@@ -1262,13 +1263,13 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // `libfoo.dylib` did not exist last time and does now, the
                 // link genuinely changes and the null path must not fire.
                 match find_lib(name, &args.lib_dirs, &args.syslibroot) {
-                    Some(p) => paths.push((p, input.whole_archive)),
+                    Some(p) => paths.push((p, input.whole_archive, input.weak)),
                     None => anyhow::bail!("library -l{name} not found"),
                 }
             }
             args::InputKind::Framework(name) => {
                 match find_framework(name, &args.framework_dirs, &args.syslibroot) {
-                    Some(p) => paths.push((p, input.whole_archive)),
+                    Some(p) => paths.push((p, input.whole_archive, input.weak)),
                     None => anyhow::bail!("framework {name} not found"),
                 }
             }
@@ -1287,7 +1288,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
 
     enum Loaded {
         Object(macho_input::MachoObject),
-        Dylib(std::path::PathBuf, DylibKind),
+        Dylib(std::path::PathBuf, DylibKind, bool),
         Archive(Vec<macho_input::MachoObject>),
         /// -force_load / -all_load: every member joins the link outright.
         WholeArchive(Vec<macho_input::MachoObject>),
@@ -1302,7 +1303,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         use rayon::prelude::*;
         paths
             .par_iter()
-            .map(|(path, whole)| -> Result<Loaded> {
+            .map(|(path, whole, weak)| -> Result<Loaded> {
                 // mmap rather than read: bald_input maps larger files and
                 // stages small ones into a thread-local arena, so the bytes
                 // are borrowed for the life of the process instead of copied
@@ -1321,9 +1322,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     data
                 };
                 if macho_input::is_tbd(&data) {
-                    Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd))
+                    Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd, *weak))
                 } else if macho_input::filetype(&data) == macho::MH_DYLIB {
-                    Ok(Loaded::Dylib(path.clone(), DylibKind::Binary))
+                    Ok(Loaded::Dylib(path.clone(), DylibKind::Binary, *weak))
                 } else if data.starts_with(input::archive::ARCHIVE_MAGIC)
                     || data.starts_with(input::archive::THIN_MAGIC)
                 {
@@ -1365,14 +1366,14 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     };
 
     let mut objects = Vec::with_capacity(loaded.len());
-    let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind)> = Vec::new();
+    let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool)> = Vec::new();
     // Archive members are parsed but NOT linked in: which ones are pulled is
     // decided by the reachability fixpoint below.
     let mut archive_members: Vec<macho_input::MachoObject> = Vec::new();
     for l in loaded {
         match l {
             Loaded::Object(o) => objects.push(o),
-            Loaded::Dylib(p, k) => dylib_paths.push((p, k)),
+            Loaded::Dylib(p, k, w) => dylib_paths.push((p, k, w)),
             Loaded::Archive(ms) => archive_members.extend(ms),
             Loaded::WholeArchive(ms) => objects.extend(ms),
             Loaded::ObjcArchive(objc, rest) => {
@@ -1395,7 +1396,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     {
         let mut seen: rustc_hash::FxHashSet<String> = dylib_paths
             .iter()
-            .map(|(p, _)| p.display().to_string())
+            .map(|(p, _, _)| p.display().to_string())
             .collect();
         let mut wanted_opts: Vec<Vec<String>> = Vec::new();
         for o in objects.iter().chain(archive_members.iter()) {
@@ -1423,7 +1424,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     } else {
                         DylibKind::Binary
                     };
-                    dylib_paths.push((p, kind));
+                    dylib_paths.push((p, kind, false));
                 }
             }
         }
@@ -1476,7 +1477,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         use rayon::prelude::*;
         dylib_paths
             .par_iter()
-            .map(|(path, kind)| match kind {
+            .map(|(path, kind, _)| match kind {
                 DylibKind::Binary => macho_input::parse_dylib(path, target_cputype),
                 DylibKind::Tbd => {
                     let mut d = macho_input::parse_tbd(path, arch_name, &|n| wanted.contains(n))?;
@@ -1539,7 +1540,8 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         },
     };
     timer.phase("dylibs");
-    macho_layout::link(&args.output, &opts, objects, dylibs, &mut |p| timer.phase(p))
+    let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, w)| *w).collect();
+    macho_layout::link(&args.output, &opts, objects, dylibs, &weak_dylibs, &mut |p| timer.phase(p))
 }
 
 /// The program arguments, borrowed for the life of the process. Reads

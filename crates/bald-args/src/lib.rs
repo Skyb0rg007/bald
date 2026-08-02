@@ -31,6 +31,10 @@ pub struct Input {
     /// --whole-archive was in effect: every member of a resulting archive is
     /// pulled into the link unconditionally, not just on-demand.
     pub whole_archive: bool,
+    /// `-weak_framework` / `-weak_library` / `-weak-l`: the dependency may be
+    /// missing at runtime, so it is recorded as LC_LOAD_WEAK_DYLIB and every
+    /// symbol taken from it is a weak import.
+    pub weak: bool,
     /// -Bstatic (a.k.a. -dn/-non_shared) was in effect: resolve this -l against
     /// lib<name>.a only, ignoring any lib<name>.so. Positional, toggled off by
     /// -Bdynamic. Compiler drivers (notably rustc) bracket their static rlibs
@@ -329,6 +333,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             inputs.push(Input {
                 kind: InputKind::File(arg),
                 as_needed,
+                weak: false,
                 whole_archive,
                 link_static,
             });
@@ -349,12 +354,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-framework" | "-weak_framework" => inputs.push(Input {
                 kind: InputKind::Framework(next(&arg)?.to_string()),
                 as_needed,
+                weak: arg == "-weak_framework",
                 whole_archive,
                 link_static,
             }),
             "-l" | "--library" => inputs.push(Input {
                 kind: InputKind::Lib(next("-l")?.to_string()),
                 as_needed,
+                weak: false,
                 whole_archive,
                 link_static,
             }),
@@ -402,6 +409,21 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // names ONE archive, so the flag has to attach to that input
             // rather than to a region of the command line.
             "-all_load" => whole_archive = true,
+            // A library whose absence at runtime is tolerated.
+            "-weak_library" => inputs.push(Input {
+                kind: InputKind::File(next("-weak_library")?),
+                as_needed,
+                weak: true,
+                whole_archive,
+                link_static,
+            }),
+            s2 if s2.starts_with("-weak-l") => inputs.push(Input {
+                kind: InputKind::Lib(s2["-weak-l".len()..].to_string()),
+                as_needed,
+                weak: true,
+                whole_archive,
+                link_static,
+            }),
             // ld64's -ObjC: pull every archive member that defines an
             // Objective-C class or category, even if nothing references it.
             // A category adds methods to a class that already exists, so
@@ -414,6 +436,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 inputs.push(Input {
                     kind: InputKind::File(p),
                     as_needed,
+                weak: false,
                     whole_archive: true,
                     link_static,
                 });
@@ -699,6 +722,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("-l") => inputs.push(Input {
                 kind: InputKind::Lib(s[2..].to_string()),
                 as_needed,
+                weak: false,
                 whole_archive,
                 link_static,
             }),
@@ -706,6 +730,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             _ => inputs.push(Input {
                 kind: InputKind::File(arg),
                 as_needed,
+                weak: false,
                 whole_archive,
                 link_static,
             }),

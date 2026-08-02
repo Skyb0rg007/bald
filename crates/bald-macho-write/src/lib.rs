@@ -355,6 +355,8 @@ pub struct CommandInputs<'a> {
     pub dynamic_exe: bool,
     pub install_name: &'a str,
     pub bundle: bool,
+    /// Parallel to `dylib_names`: emit LC_LOAD_WEAK_DYLIB instead.
+    pub weak_dylibs: Vec<bool>,
     pub dylib_names: Vec<String>,
     /// `-rpath` entries, emitted as LC_RPATH.
     pub rpaths: Vec<String>,
@@ -633,8 +635,8 @@ pub fn write_header_and_commands(
     // LC_LOAD_DYLIB per dependency (dylibs; dynamic executables emit theirs
     // alongside the dyld/main commands below).
     if c.dylib {
-        for dep in &c.dylib_names {
-            put_load_dylib(out, &mut off, dep);
+        for (i, dep) in c.dylib_names.iter().enumerate() {
+            put_load_dylib_kind(out, &mut off, dep, c.weak_dylibs.get(i).copied().unwrap_or(false));
         }
         for rp in &c.rpaths {
             put_rpath(out, &mut off, rp);
@@ -700,8 +702,8 @@ pub fn write_header_and_commands(
         put(out, &mut off, bytemuck::bytes_of(&main));
 
         // LC_LOAD_DYLIB per dependency (ordinal = position in this list).
-        for dep in &c.dylib_names {
-            put_load_dylib(out, &mut off, dep);
+        for (i, dep) in c.dylib_names.iter().enumerate() {
+            put_load_dylib_kind(out, &mut off, dep, c.weak_dylibs.get(i).copied().unwrap_or(false));
         }
         // LC_RPATH after them: dyld reads the whole list regardless of order,
         // and keeping the dylibs contiguous keeps their ordinals obvious.

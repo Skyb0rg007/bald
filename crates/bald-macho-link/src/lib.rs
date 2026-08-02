@@ -34,6 +34,7 @@ pub fn link(
     opts: &MachoOpts,
     mut objects: Vec<MachoObject>,
     mut dylibs: Vec<MachoDylib>,
+    weak_dylibs: &[bool],
     phase: &mut dyn FnMut(&str),
 ) -> Result<()> {
     let arch = objects
@@ -72,9 +73,18 @@ pub fn link(
     // the duplicate. The install name is the library's identity to dyld, so
     // that is what deduplicates; the first occurrence keeps its position,
     // because ordinals are positions and every bind already refers to them.
+    let mut weak_dylib: Vec<bool> = Vec::with_capacity(dylibs.len());
     {
         let mut seen: FxHashSet<String> = FxHashSet::default();
-        dylibs.retain(|d| seen.insert(d.install_name.clone()));
+        let mut i = 0usize;
+        dylibs.retain(|d| {
+            let keep = seen.insert(d.install_name.clone());
+            if keep {
+                weak_dylib.push(weak_dylibs.get(i).copied().unwrap_or(false));
+            }
+            i += 1;
+            keep
+        });
     }
 
     // Import map: exported symbol name -> 1-based dylib ordinal (its position
@@ -291,6 +301,15 @@ pub fn link(
     // ld64's rule, followed here: the import is weak only if EVERY reference
     // to it is weak. One strong reference makes the symbol required, because
     // that caller will dereference it unconditionally.
+    // Every symbol taken from a `-weak_framework` / `-weak_library` is a weak
+    // import, whatever the referencing object said: the whole library may be
+    // absent, so none of its symbols can be required.
+    let weak_ordinals: FxHashSet<i64> = weak_dylib
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| **w)
+        .map(|(i, _)| (i + 1) as i64)
+        .collect();
     let weak_imports: FxHashSet<Vec<u8>> = {
         let mut strong: FxHashSet<&[u8]> = FxHashSet::default();
         let mut weak: FxHashSet<Vec<u8>> = FxHashSet::default();
@@ -308,6 +327,14 @@ pub fn link(
             }
         }
         weak.retain(|n| !strong.contains(n.as_slice()));
+        // ...plus everything a weak library provides.
+        if !weak_ordinals.is_empty() {
+            for (name, ord) in &import_ordinal {
+                if weak_ordinals.contains(ord) {
+                    weak.insert(name.clone());
+                }
+            }
+        }
         weak
     };
 
@@ -1458,6 +1485,7 @@ pub fn link(
         dynamic_exe,
         install_name: &install_name,
         bundle,
+        weak_dylibs: weak_dylib.clone(),
         dylib_names: dylibs.iter().map(|d| d.install_name.clone()).collect(),
         rpaths: opts.rpaths.to_vec(),
         sizeofcmds,
