@@ -140,7 +140,6 @@ pub fn link(
     } else {
         bald_macho_icf::Folds::default()
     };
-    let objects = objects;
     // A dylib must keep every exported definition: its whole purpose is to be
     // called by name from outside, and nothing in this image refers to those.
     let live = opts.dead_strip.then(|| {
@@ -155,6 +154,13 @@ pub fn link(
         .collect();
         bald_macho_icf::compute_live(&objects, &cands, dylib)
     });
+    // With liveness known, the unwind tables can drop the entries describing
+    // functions that did not survive. This has to happen before sections are
+    // merged, since it changes their sizes.
+    if let Some(live) = &live {
+        bald_macho_icf::prune_eh_frame(&mut objects, live);
+    }
+    let objects = objects;
     phase("macho-icf");
 
     let mut out_secs: Vec<OutSec> = Vec::new();

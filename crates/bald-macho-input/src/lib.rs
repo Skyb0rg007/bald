@@ -48,6 +48,11 @@ pub struct MachoSection {
     pub align_pow2: u32,
     pub flags: u32,
     pub relocs: Vec<RelocationInfo>,
+    /// Bytes that REPLACE the object's own, when the linker has rewritten the
+    /// section. `__eh_frame` pruning is the only user: dropping the FDEs of
+    /// stripped functions changes the contents, not just which of them are
+    /// used, so the section can no longer be a window onto the input file.
+    pub rewritten: Option<Vec<u8>>,
 }
 
 impl MachoSection {
@@ -116,7 +121,10 @@ impl MachoObject {
     }
 
     /// Raw bytes of a section (empty for zerofill).
-    pub fn section_bytes(&self, sec: &MachoSection) -> &[u8] {
+    pub fn section_bytes<'a>(&'a self, sec: &'a MachoSection) -> &'a [u8] {
+        if let Some(b) = &sec.rewritten {
+            return b;
+        }
         if sec.is_zerofill() || sec.size == 0 {
             return &[];
         }
@@ -483,6 +491,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
                         align_pow2: sc.align.min(15),
                         flags: sc.flags,
                         relocs,
+                        rewritten: None,
                     });
                     so += 80;
                 }
