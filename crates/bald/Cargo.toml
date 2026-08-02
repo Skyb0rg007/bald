@@ -26,6 +26,7 @@ bald-layout-bin = { path = "../bald-layout-bin" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-link = { path = "../bald-macho-link" }
+bald-macho-lto = { path = "../bald-macho-lto" }
 anyhow.workspace = true
 bytemuck.workspace = true
 libc.workspace = true

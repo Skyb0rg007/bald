@@ -763,6 +763,20 @@ fn render_map(
 }
 
 /// Peek the first concrete input file to see if it is a Mach-O object.
+/// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
+///
+/// clang passes `-lto_library` on every link it drives, so this is only for a
+/// linker invoked directly. `xcrun -f clang` locates the active toolchain.
+fn default_lto_library() -> Option<std::path::PathBuf> {
+    let out = std::process::Command::new("xcrun").args(["-f", "clang"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let clang = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let p = std::path::Path::new(&clang).parent()?.parent()?.join("lib/libLTO.dylib");
+    p.exists().then_some(p)
+}
+
 fn first_input_is_macho(args: &args::Args) -> bool {
     // Walk the inputs until one ANSWERS, rather than deciding on the first
     // file whatever it is.
@@ -796,6 +810,14 @@ fn first_input_is_macho(args: &args::Args) -> bool {
         let m = &magic[..n];
         if macho_input::is_macho(m) || macho_input::is_fat(m) {
             return true;
+        }
+        // `-flto` objects are PURE BITCODE: nothing in them says Mach-O, so
+        // dispatching on magic sent the whole link to the ELF backend, which
+        // then reported "cannot find -lSystem". Bitcode says nothing about
+        // the target either, so it settles nothing on its own — but on a host
+        // that produces Mach-O it must not settle the question the wrong way.
+        if bald_macho_lto::is_bitcode(m) {
+            return cfg!(target_os = "macos");
         }
         if m.starts_with(input::archive::ARCHIVE_MAGIC) || m.starts_with(input::archive::THIN_MAGIC)
         {
@@ -1294,6 +1316,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         WholeArchive(Vec<macho_input::MachoObject>),
         /// -ObjC: (members with ObjC metadata, the rest).
         ObjcArchive(Vec<macho_input::MachoObject>, Vec<macho_input::MachoObject>),
+        /// An LTO input: bitcode, compiled to a real object once every one of
+        /// them is known and the set of symbols to preserve can be computed.
+        Bitcode(&'static [u8]),
     }
 
     // Order is load-bearing — first definition wins, and section layout
@@ -1321,6 +1346,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 } else {
                     data
                 };
+                if bald_macho_lto::is_bitcode(data) {
+                    return Ok(Loaded::Bitcode(data));
+                }
                 if macho_input::is_tbd(&data) {
                     Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd, *weak))
                 } else if macho_input::filetype(&data) == macho::MH_DYLIB {
@@ -1370,10 +1398,12 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // Archive members are parsed but NOT linked in: which ones are pulled is
     // decided by the reachability fixpoint below.
     let mut archive_members: Vec<macho_input::MachoObject> = Vec::new();
+    let mut bitcode: Vec<&'static [u8]> = Vec::new();
     for l in loaded {
         match l {
             Loaded::Object(o) => objects.push(o),
             Loaded::Dylib(p, k, w) => dylib_paths.push((p, k, w)),
+            Loaded::Bitcode(d) => bitcode.push(d),
             Loaded::Archive(ms) => archive_members.extend(ms),
             Loaded::WholeArchive(ms) => objects.extend(ms),
             Loaded::ObjcArchive(objc, rest) => {
@@ -1430,6 +1460,53 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         }
     }
     timer.phase("parse");
+    // --- Link-time optimisation. -------------------------------------------
+    //
+    // Every bitcode input is compiled together into ONE Mach-O object, which
+    // then joins the link as an ordinary one. Doing it here, rather than as
+    // each input is read, is what allows the preserve set below to be
+    // computed from the whole command line.
+    if !bitcode.is_empty() {
+        let lib = args.lto_library.clone().or_else(default_lto_library).ok_or_else(|| {
+            anyhow::anyhow!(
+                "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
+            )
+        })?;
+        // What must survive optimisation. libLTO is otherwise free to
+        // internalise a definition and delete it, and the link then fails on
+        // a symbol the bitcode plainly defined.
+        //
+        //  * anything a NON-bitcode object still refers to;
+        //  * the entry point;
+        //  * for a dylib, everything it could export — its whole purpose is
+        //    to be called by name from outside, and nothing in this image
+        //    refers to those.
+        let mut preserve: Vec<Vec<u8>> = Vec::new();
+        for obj in &objects {
+            for sym in &obj.symbols {
+                if !sym.is_stab() && sym.is_ext() && sym.is_undef() {
+                    preserve.push(obj.sym_name(sym).to_vec());
+                }
+            }
+        }
+        preserve.push(format!("_{}", args.entry).into_bytes());
+        preserve.push(b"_main".to_vec());
+        if args.shared {
+            for d in &bitcode {
+                preserve.extend(bald_macho_lto::module_defined_symbols(&lib, d)?);
+            }
+        }
+        preserve.sort_unstable();
+        preserve.dedup();
+
+        let obj = bald_macho_lto::compile(&lib, &bitcode, &preserve)?;
+        // The result is an ordinary Mach-O object. Leaked for the same reason
+        // every other input is: the parsed object borrows these bytes.
+        let leaked: &'static [u8] = Box::leak(obj.into_boxed_slice());
+        objects.push(macho_input::parse_bytes("<lto>".to_string(), leaked)?);
+        timer.phase("lto");
+    }
+
     extract_archive_members(&mut objects, archive_members);
     timer.phase("extract");
     let arch_name = objects.first().and_then(|o| {

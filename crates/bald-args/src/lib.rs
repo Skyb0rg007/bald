@@ -204,6 +204,8 @@ pub struct Args {
     pub dependency_info: Option<PathBuf>,
     /// `-sectcreate <seg> <sect> <file>`: extra sections taken from files.
     pub sectcreate: Vec<(String, String, PathBuf)>,
+    /// `-lto_library <path>`: the libLTO to compile bitcode inputs with.
+    pub lto_library: Option<PathBuf>,
     /// `-alias <symbol> <alias>`: extra external names for existing symbols.
     pub aliases: Vec<(String, String)>,
     /// `-segprot <seg> <max> <init>`: protection overrides, as VM_PROT bits.
@@ -334,6 +336,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut sectalign: Vec<(String, String, u32)> = Vec::new();
     let mut segprot: Vec<(String, i32, i32)> = Vec::new();
     let mut aliases: Vec<(String, String)> = Vec::new();
+    let mut lto_library: Option<PathBuf> = None;
     let mut unexported_symbols: Option<Vec<String>> = None;
     let mut order_file: Option<Vec<String>> = None;
     let mut headerpad: Option<u64> = None;
@@ -551,7 +554,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 );
             }
             "-headerpad_max_install_names" => headerpad_max = true,
-            "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto"
+            // The LTO library BELONGS to the compiler that produced the
+            // bitcode — bitcode is only compatible with its own vintage — so
+            // the path the driver gives is the one to use.
+            "-lto_library" => lto_library = Some(PathBuf::from(next(arg)?)),
+            "-mllvm" | "-final_output" | "-object_path_lto"
             // -dylib_file <install_name:path> only redirects where a dylib is
             // READ from at link time; nothing about it reaches the output.
             | "-dylib_file"
@@ -974,6 +981,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         sectalign,
         segprot,
         aliases,
+        lto_library,
         unexported_symbols,
         order_file,
         headerpad,
