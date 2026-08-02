@@ -546,13 +546,27 @@ fn is_root_section(sec: &MachoSection) -> bool {
 /// DATA IS NOT CUT INTO ATOMS, and the remaining ~1.9x is mostly that: a
 /// whole object's `__const` lives or dies together, so one referenced vtable
 /// keeps every other in the same translation unit, and through them the code
-/// they point at. Cutting data at symbol boundaries the way code is cut was
-/// tried and REVERTED — it links a Rust binary that segfaults, while the
-/// other eight real programs stay correct, so something in Rust's data is
-/// reached in a way symbol boundaries do not model. Whoever picks this up
-/// again: `scripts/real-macho.py` catches it on the rust target within a
-/// minute, and the split itself is one predicate (`can_split`) away; the open
-/// question is which references it breaks, not how to make the cut.
+/// they point at.
+///
+/// Cutting data at symbol boundaries was tried and REVERTED. Bisected by
+/// section, `__const` is the one that breaks: splitting it links a Rust
+/// binary that segfaults, while `__data`, `__cfstring` and `__objc_const`
+/// are fine. It is NOT a liveness problem — forcing far more to stay live
+/// (propagating through `__eh_frame`, which inflates the binary to 3.6 MB)
+/// still segfaults, so the split itself produces a wrong image.
+///
+/// The likely mechanism, for whoever resumes: a relocation naming a symbol
+/// PLUS AN ADDEND that reaches past that symbol's atom. bald resolves such a
+/// reference as (symbol's new address + addend), which is only right while
+/// the neighbours stay adjacent; once the atoms are placed separately the
+/// addend lands in whatever now follows. Constant pools are full of exactly
+/// that shape. Fixing it means resolving an out-of-range addend through the
+/// TARGET ADDRESS to the atom that actually contains it, the way ld64 does,
+/// rather than through the named symbol — which is also why `keep_whole`
+/// already refuses to split a section reached by a non-8-byte section-based
+/// relocation, and why that guard is not sufficient for extern references.
+/// `scripts/real-macho.py` catches the regression on the rust target within
+/// a minute.
 ///
 /// The other measured gaps against ld64 on that link, for whoever wants them:
 /// `__eh_frame` is kept whole (+65 KB) because FDEs are CIE-delimited records
