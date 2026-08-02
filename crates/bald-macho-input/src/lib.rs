@@ -80,6 +80,9 @@ pub struct MachoObject {
     /// design; nothing here outlives the process.
     pub data: &'static [u8],
     pub cputype: i32,
+    /// Distinguishes arm64e from plain arm64, which changes the pointer
+    /// format the image must use.
+    pub cpusubtype: i32,
     /// mach_header_64.flags. `MH_SUBSECTIONS_VIA_SYMBOLS` is the one that
     /// matters: it is the compiler's promise that every symbol in a section
     /// starts an independently-relocatable subsection, which is what makes
@@ -609,6 +612,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
         name,
         data,
         cputype: hdr.cputype,
+        cpusubtype: hdr.cpusubtype,
         flags: hdr.flags,
         linker_options,
         sym_sect: symbols.iter().map(|s| (s.n_sect as u32).saturating_sub(1)).collect(),

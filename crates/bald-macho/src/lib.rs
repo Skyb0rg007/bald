@@ -18,6 +18,10 @@ pub const MH_MAGIC_64: u32 = 0xfeed_facf;
 pub const CPU_ARCH_ABI64: i32 = 0x0100_0000;
 pub const CPU_TYPE_X86_64: i32 = 0x0100_0007; // CPU_ARCH_ABI64 | 7
 pub const CPU_TYPE_ARM64: i32 = 0x0100_000c; // CPU_ARCH_ABI64 | 12
+/// arm64e: arm64 with pointer authentication. A distinct cpusubtype rather
+/// than a distinct cputype, and images built for it must use the
+/// authenticated chained-pointer format.
+pub const CPU_SUBTYPE_ARM64E: i32 = 2;
 pub const CPU_SUBTYPE_X86_64_ALL: i32 = 3;
 pub const CPU_SUBTYPE_ARM64_ALL: i32 = 0;
 

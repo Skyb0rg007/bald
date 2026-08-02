@@ -1001,6 +1001,14 @@ pub fn link(
     // linkedit_data_commands (fixups + exports trie), so both the size and the
     // command COUNT change. This has to be settled before section layout,
     // which is why it is an option rather than something inferred later.
+    // arm64e is a distinct cpusubtype of arm64, and its images must use the
+    // authenticated chained-pointer format. Taken from the inputs, which is
+    // where every other target property comes from.
+    // The capability bits in the high byte carry the pointer-auth ABI
+    // version, so the subtype has to be masked before comparing. Any object
+    // settles it: a link mixing arm64 and arm64e is already rejected.
+    let arm64e = matches!(arch, Arch::Arm64)
+        && objects.iter().any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E);
     let chained = has_dyld && opts.chained_fixups;
     let dyld_meta_size =
         if chained { 2 * LINKEDIT_DATA_CMD_SIZE } else { DYLD_INFO_CMD_SIZE };
@@ -1698,6 +1706,7 @@ pub fn link(
             fixups.push(Fixup {
                 offset: seg_addr(b.seg).0 + b.seg_off - base,
                 kind: FixupKind::Bind { import: ix, addend: b.addend },
+                auth: None,
             });
         }
         for r in &all_rebases {
@@ -1709,6 +1718,7 @@ pub fn link(
             fixups.push(Fixup {
                 offset: sg_vmaddr + r.seg_off - base,
                 kind: FixupKind::Rebase { target: cur.saturating_sub(base) },
+                auth: None,
             });
         }
         // Segments in load-command order. __PAGEZERO is given a zero span: it
@@ -1727,7 +1737,8 @@ pub fn link(
         // exist, because dyld walks seg_info_offset[] parallel to the segment
         // load commands.
         spans.push(SegmentSpan { offset: (data_vmaddr - base) + data_vmsize, size: 0 });
-        chained_blob = macho_dyld::chained::build(&mut out, &spans, &mut fixups, &imports, page)
+        chained_blob =
+            macho_dyld::chained::build(&mut out, &spans, &mut fixups, &imports, page, arm64e)
             .map_err(anyhow::Error::msg)?;
     }
 
