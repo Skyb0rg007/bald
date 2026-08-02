@@ -475,6 +475,53 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
 
 // --- dead stripping ---------------------------------------------------------
 
+/// Must this section survive regardless of what refers to it?
+///
+/// Rooting every non-code section is the safe answer and the useless one: on
+/// a Rust link it leaves __DATA at 11.9 MB against ld64's 16 KB, because
+/// anything reachable from any data survives. What actually has to be rooted
+/// is the data that something OUTSIDE the relocation graph reaches:
+///
+///   - Objective-C metadata. The runtime finds classes, categories and
+///     protocols by SCANNING sections for them at load time, not by
+///     referring to symbols, so nothing in the graph says they are reachable.
+///     Strip `__objc_classlist` and the class silently never registers.
+///   - Initialiser and terminator lists, which dyld calls.
+///   - Thread-local descriptors, which dyld walks to set up the TLV template.
+///   - Anything the compiler marked `.no_dead_strip`, which is its way of
+///     saying exactly this.
+///   - The unwind sections, which are KEPT but deliberately do not propagate
+///     (see the note in the propagation loop) — their records die with their
+///     function instead.
+///
+/// Everything else — ordinary `__const`, `__data`, `__bss`, literals — is
+/// live only if something reaches it.
+fn is_root_section(sec: &MachoSection) -> bool {
+    if sec.flags & S_ATTR_NO_DEAD_STRIP != 0 || sec.segname == "__LD" {
+        return true;
+    }
+    if sec.sectname.starts_with("__objc_") {
+        return true;
+    }
+    matches!(
+        sec.sectname.as_str(),
+        "__mod_init_func"
+            | "__mod_term_func"
+            | "__init_offsets"
+            | "__thread_vars"
+            | "__thread_data"
+            | "__thread_bss"
+            | "__thread_ptrs"
+            | "__compact_unwind"
+            | "__eh_frame"
+            // The C++ exception tables. Nothing in the graph reaches these
+            // except the unwind records, which do not propagate, so without
+            // this a live function loses its LSDA and the first throw hits
+            // std::terminate.
+            | "__gcc_except_tab"
+    )
+}
+
 /// Which atoms are reachable, as `live[obj][section]`.
 ///
 /// `-dead_strip` was accepted and ignored, so bald kept every atom every input
@@ -527,12 +574,7 @@ pub fn compute_live(
 
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
-            let code = sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
-            // Roots: everything that is not code, anything the compiler
-            // marked no-dead-strip, and the unwind bookkeeping (whose
-            // relocations are what keep a function's unwind entry attached to
-            // it).
-            if !code || sec.flags & S_ATTR_NO_DEAD_STRIP != 0 || sec.segname == "__LD" {
+            if is_root_section(sec) {
                 mark(&mut live, &mut work, (oi, si));
             }
         }
@@ -577,7 +619,27 @@ pub fn compute_live(
     while let Some((oi, si)) = work.pop() {
         let obj = &objects[oi];
         let Some(sec) = obj.sections.get(si) else { continue };
-        if sec.sectname == "__compact_unwind" || sec.sectname == "__eh_frame" {
+        if sec.sectname == "__eh_frame" {
+            continue;
+        }
+        if sec.sectname == "__compact_unwind" {
+            // Not all of a compact-unwind record is a back-reference. Each
+            // 32-byte record is { function, length+encoding, personality,
+            // lsda }, and only the FUNCTION at offset 0 is the edge that
+            // would keep every function alive. The personality routine at +16
+            // is a real dependency — it is ordinary code that nothing else
+            // may reference — so those edges are followed.
+            for r in &sec.relocs {
+                if (r.r_address as u64) % 32 == 0 || !r.is_extern() {
+                    continue;
+                }
+                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
+                if let Some(v) = defs.get(obj.sym_name(sym)) {
+                    for a in v.clone() {
+                        mark(&mut live, &mut work, a);
+                    }
+                }
+            }
             continue;
         }
         for r in &sec.relocs {

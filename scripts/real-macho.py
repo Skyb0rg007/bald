@@ -442,8 +442,7 @@ def main():
         if rr and rr[0] == 42 and rb and rb[0] == 42:
             grow = rb[1] / rr[1] if rr[1] else 0
             print(f"  {'rust':12s} OK        (exit 42; bald {rb[1]/1e6:.1f} MB vs rustc "
-                  f"{rr[1]/1e6:.2f} MB = {grow:.0f}x — bald's -dead_strip keeps all "
-                  f"DATA, so unreferenced data survives)")
+                  f"{rr[1]/1e6:.2f} MB = {grow:.1f}x rustc's own link)")
             ok.append("rust")
         elif rr and rr[0] != 42:
             print(f"  {'rust':12s} SKIPPED (loudly): rustc itself gives {rr[0]}, not 42")
@@ -475,6 +474,13 @@ def main():
             ("ref", ["ld64.lld", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
                      "-syslibroot", sdk, "-o", os.path.join(d, "ref"), *common]),
             ("bald", [BALD, "--no-fork", "-syslibroot", sdk, "-o", os.path.join(d, "bald"), *common]),
+            # -dead_strip is where a linker most easily removes something the
+            # program still needs, and Objective-C is the worst case: the
+            # runtime finds classes and categories by scanning sections, so a
+            # wrongly-stripped list fails silently at load rather than at link
+            # time. Every target is therefore also linked WITH the flag.
+            ("bald-strip", [BALD, "--no-fork", "-dead_strip", "-syslibroot", sdk,
+                            "-o", os.path.join(d, "stripped"), *common]),
             ("bald-nochain", [BALD, "--no-fork", "-no_fixup_chains", "-syslibroot", sdk,
                               "-o", os.path.join(d, "nochain"), *common]),
         ):
@@ -495,6 +501,12 @@ def main():
                   f" — nothing to compare against")
             continue
         b, nc = runs["bald"], runs["bald-nochain"]
+        ds = runs.get("bald-strip")
+        if ds and (ds[0] != ref[0] or ds[1] != ref[1]):
+            print(f"  {name:12s} FAILS     -dead_strip changed behaviour: {ds[0]!r} (ref {ref[0]})")
+            new_bugs.append(name + " (-dead_strip)")
+            keep = True
+            continue
         if b[0] == ref[0] and b[1] == ref[1]:
             print(f"  {name:12s} OK        (exit {ref[0]})")
             ok.append(name)
