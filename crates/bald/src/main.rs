@@ -1561,6 +1561,8 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         current_version: args.current_version,
         sectcreate: &sectcreate,
         sectalign: &args.sectalign,
+        headerpad: args.headerpad,
+        headerpad_max: args.headerpad_max,
         // -s implies dropping locals too.
         discard_locals: args.discard_locals || args.strip_all,
         icf: match args.icf {

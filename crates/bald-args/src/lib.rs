@@ -206,6 +206,11 @@ pub struct Args {
     pub sectcreate: Vec<(String, String, PathBuf)>,
     /// `-sectalign <seg> <sect> <n>`: minimum alignment, as a power of two.
     pub sectalign: Vec<(String, String, u32)>,
+    /// `-headerpad <hex>`: bytes to reserve after the load commands.
+    pub headerpad: Option<u64>,
+    /// `-headerpad_max_install_names`: reserve enough for every install name
+    /// in the image to be rewritten to a maximum-length path.
+    pub headerpad_max: bool,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -319,6 +324,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut dependency_info: Option<PathBuf> = None;
     let mut sectcreate: Vec<(String, String, PathBuf)> = Vec::new();
     let mut sectalign: Vec<(String, String, u32)> = Vec::new();
+    let mut headerpad: Option<u64> = None;
+    let mut headerpad_max = false;
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -513,12 +520,25 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // toolchain-driven link work at all:
             //   -demangle/-no_deduplicate/-dynamic  ld64 defaults we already do
             //   -lto_library/-mllvm                 LTO plumbing, one argument each
-            //   -dead_strip                         we do not dead-strip; the
-            //                                       output is larger, not wrong
             "-dead_strip" => dead_strip = true,
             "-demangle" | "-no_deduplicate" | "-dynamic"
-            | "-no_dead_strip_inits_and_terms" | "-search_paths_first"
-            | "-headerpad_max_install_names" => {}
+            | "-no_dead_strip_inits_and_terms" | "-search_paths_first" => {}
+            // Room reserved between the load commands and the first section,
+            // so install_name_tool can rewrite an install name to a LONGER
+            // path in place. Without it that rewrite fails, which is what
+            // Homebrew's relocation step and most macOS packaging do.
+            //
+            // ld64 reads the size as HEXADECIMAL, with or without an 0x
+            // prefix: `-headerpad 20` reserves 32 bytes, not 20.
+            "-headerpad" => {
+                let v = next(arg)?.to_string();
+                let t = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")).unwrap_or(&v);
+                headerpad = Some(
+                    u64::from_str_radix(t, 16)
+                        .map_err(|_| anyhow::anyhow!("-headerpad {v}: not a hexadecimal size"))?,
+                );
+            }
+            "-headerpad_max_install_names" => headerpad_max = true,
             "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto"
             // -dylib_file <install_name:path> only redirects where a dylib is
             // READ from at link time; nothing about it reaches the output.
@@ -879,6 +899,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         dependency_info,
         sectcreate,
         sectalign,
+        headerpad,
+        headerpad_max,
         bundle,
         objc_load,
         discard_locals,

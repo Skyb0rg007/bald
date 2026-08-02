@@ -860,7 +860,30 @@ pub fn link(
     } else {
         sizeofcmds += sizeof_seg(0) /* __PAGEZERO */ + unixthread_size;
     }
-    let header_and_cmds = 32 + sizeofcmds as u64;
+    // Room between the load commands and the first section. install_name_tool
+    // rewrites an install name IN PLACE, so making one longer needs slack that
+    // was reserved at link time; without it the rewrite fails outright, and
+    // that rewrite is what Homebrew's relocation step and most macOS
+    // packaging depend on.
+    //
+    // `-headerpad_max_install_names` asks for enough that EVERY name in the
+    // image could become a maximum-length path: MAXPATHLEN per install-name
+    // load command, which is one per dependent dylib plus the image's own
+    // LC_ID_DYLIB. Measured against ld64.lld, which reserves 1024 for an
+    // executable with one dylib, 3072 with three, and 2048 for a dylib with
+    // one dependency.
+    const MAXPATHLEN: u64 = 1024;
+    let headerpad = {
+        let explicit = opts.headerpad.unwrap_or(0);
+        let max = if opts.headerpad_max {
+            let names = dylibs.len() as u64 + u64::from(dylib && !bundle);
+            names * MAXPATHLEN
+        } else {
+            0
+        };
+        explicit.max(max)
+    };
+    let header_and_cmds = 32 + sizeofcmds as u64 + headerpad;
 
     // __TEXT layout: sections begin after the header+commands.
     let mut addr = base + header_and_cmds;
