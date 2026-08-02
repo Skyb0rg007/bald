@@ -442,7 +442,8 @@ def main():
         if rr and rr[0] == 42 and rb and rb[0] == 42:
             grow = rb[1] / rr[1] if rr[1] else 0
             print(f"  {'rust':12s} OK        (exit 42; bald {rb[1]/1e6:.1f} MB vs rustc "
-                  f"{rr[1]/1e6:.2f} MB = {grow:.0f}x — bald ignores -dead_strip)")
+                  f"{rr[1]/1e6:.2f} MB = {grow:.0f}x — bald's -dead_strip keeps all "
+                  f"DATA, so unreferenced data survives)")
             ok.append("rust")
         elif rr and rr[0] != 42:
             print(f"  {'rust':12s} SKIPPED (loudly): rustc itself gives {rr[0]}, not 42")

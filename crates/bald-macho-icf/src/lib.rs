@@ -472,3 +472,136 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
     }
     folds
 }
+
+// --- dead stripping ---------------------------------------------------------
+
+/// Which atoms are reachable, as `live[obj][section]`.
+///
+/// `-dead_strip` was accepted and ignored, so bald kept every atom every input
+/// offered. On a Rust program that is a 25x size difference against rustc's own
+/// link (13.2 MB vs 0.52 MB) — correct output, just all of std in it.
+///
+/// The rule is reachability from roots, and the roots are chosen to be SAFE
+/// rather than minimal, because the cost of being wrong is asymmetric: a
+/// missing atom is a crash in someone's program, an extra one is bytes.
+/// Specifically, every non-code section is a root. That keeps all data,
+/// including the ObjC metadata (`__objc_classlist`, `__objc_selrefs`, the
+/// category and protocol lists) that the runtime walks at load time by
+/// scanning sections rather than by referring to symbols — nothing in the
+/// relocation graph would tell us those are reachable. Their relocations then
+/// pull in the code they name, so an ObjC method stays live because its class
+/// list points at it.
+///
+/// What that leaves strippable is unreferenced CODE, which on a Rust or C++
+/// link is where the bulk sits.
+pub fn compute_live(
+    objects: &[MachoObject],
+    entry_candidates: &[Vec<u8>],
+    keep_all_globals: bool,
+) -> Vec<Vec<bool>> {
+    let mut live: Vec<Vec<bool>> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
+
+    // name -> every atom defining it. Liveness does not need the precision of
+    // real symbol resolution (which definition wins); marking every candidate
+    // live is conservative in the right direction.
+    let mut defs: FxHashMap<&[u8], Vec<(usize, usize)>> = FxHashMap::default();
+    for (oi, obj) in objects.iter().enumerate() {
+        for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let si = obj.sym_sect[syi] as usize;
+            if si < obj.sections.len() {
+                defs.entry(obj.sym_name(sym)).or_default().push((oi, si));
+            }
+        }
+    }
+
+    let mut work: Vec<(usize, usize)> = Vec::new();
+    let mut mark = |live: &mut Vec<Vec<bool>>, work: &mut Vec<(usize, usize)>, a: (usize, usize)| {
+        if !live[a.0][a.1] {
+            live[a.0][a.1] = true;
+            work.push(a);
+        }
+    };
+
+    for (oi, obj) in objects.iter().enumerate() {
+        for (si, sec) in obj.sections.iter().enumerate() {
+            let code = sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
+            // Roots: everything that is not code, anything the compiler
+            // marked no-dead-strip, and the unwind bookkeeping (whose
+            // relocations are what keep a function's unwind entry attached to
+            // it).
+            if !code || sec.flags & S_ATTR_NO_DEAD_STRIP != 0 || sec.segname == "__LD" {
+                mark(&mut live, &mut work, (oi, si));
+            }
+        }
+        // Symbols the compiler pinned, and — for a dylib, or any link that
+        // keeps its globals — every exported definition.
+        for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let pinned = sym.n_desc & N_NO_DEAD_STRIP != 0;
+            let exported = keep_all_globals && sym.is_ext() && !sym.is_private_ext();
+            if pinned || exported {
+                let si = obj.sym_sect[syi] as usize;
+                if si < obj.sections.len() {
+                    mark(&mut live, &mut work, (oi, si));
+                }
+            }
+        }
+    }
+    // The entry point. This takes the same CANDIDATE LIST the entry-address
+    // lookup uses (`_<entry>`, `_main`, the bare forms), not a single name:
+    // the default entry is `_start`, a Mach-O executable's entry is really
+    // `_main`, and rooting only the former marks nothing live and strips the
+    // entire program.
+    for cand in entry_candidates {
+        if let Some(v) = defs.get(cand.as_slice()) {
+            for a in v.clone() {
+                mark(&mut live, &mut work, a);
+            }
+        }
+    }
+
+    // Propagate across relocations.
+    //
+    // UNWIND DATA IS NOT A ROOT for propagation, though it stays in the image.
+    // `__compact_unwind` holds one record per function, each relocating to
+    // that function, and `__eh_frame` likewise: following those edges marks
+    // every function in every pulled-in object live and strips nothing. The
+    // records instead die with their function — the writers resolve each one
+    // through the function's placement, and a stripped function has none, so
+    // its entry is dropped when __unwind_info is built.
+    while let Some((oi, si)) = work.pop() {
+        let obj = &objects[oi];
+        let Some(sec) = obj.sections.get(si) else { continue };
+        if sec.sectname == "__compact_unwind" || sec.sectname == "__eh_frame" {
+            continue;
+        }
+        for r in &sec.relocs {
+            if r.is_extern() {
+                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
+                if sym.is_defined_sect() {
+                    if let Some(&ts) = obj.sym_sect.get(r.symbolnum() as usize) {
+                        if (ts as usize) < obj.sections.len() {
+                            mark(&mut live, &mut work, (oi, ts as usize));
+                        }
+                    }
+                }
+                // A reference by NAME can land in another object.
+                if let Some(v) = defs.get(obj.sym_name(sym)) {
+                    for &a in v {
+                        mark(&mut live, &mut work, a);
+                    }
+                }
+            } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1) {
+                if ts < obj.sections.len() {
+                    mark(&mut live, &mut work, (oi, ts));
+                }
+            }
+        }
+    }
+    live
+}

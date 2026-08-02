@@ -1460,6 +1460,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         chained_fixups: !args.no_fixup_chains,
         exported_symbols: args.exported_symbols.as_deref(),
         rpaths: &args.rpath,
+        dead_strip: args.dead_strip,
         icf: match args.icf {
             bald_args::IcfArg::None => bald_macho_icf::IcfMode::None,
             bald_args::IcfArg::Safe => bald_macho_icf::IcfMode::Safe,

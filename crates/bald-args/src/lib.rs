@@ -176,6 +176,8 @@ pub struct Args {
     /// any object is parsed; the link's own target arch still comes from the
     /// objects themselves.
     pub arch: Option<String>,
+    /// ld64's `-dead_strip`: drop code nothing reaches.
+    pub dead_strip: bool,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -278,6 +280,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut shared = false;
     let mut soname: Option<String> = None;
     let mut arch: Option<String> = None;
+    let mut dead_strip = false;
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -413,7 +416,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             //   -lto_library/-mllvm                 LTO plumbing, one argument each
             //   -dead_strip                         we do not dead-strip; the
             //                                       output is larger, not wrong
-            "-demangle" | "-no_deduplicate" | "-dynamic" | "-dead_strip"
+            "-dead_strip" => dead_strip = true,
+            "-demangle" | "-no_deduplicate" | "-dynamic"
             | "-no_dead_strip_inits_and_terms" | "-search_paths_first"
             | "-headerpad_max_install_names" | "-ObjC" => {}
             "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto" => {
@@ -686,6 +690,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         shared,
         soname,
         arch,
+        dead_strip,
         rpath,
         no_fixup_chains,
         exported_symbols,

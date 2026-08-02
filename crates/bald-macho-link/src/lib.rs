@@ -103,13 +103,32 @@ pub fn link(
     // implemented, not something worth doing on its own, and `Safe` folds
     // nothing on Mach-O (no address-significance table to prove it by). A
     // mode that cannot fold must therefore leave the layout alone.
-    let folds = if opts.icf == bald_macho_icf::IcfMode::All {
+    // Both --icf and -dead_strip work on ATOMS, so either one triggers the
+    // split; doing it once serves both.
+    let want_atoms = opts.icf == bald_macho_icf::IcfMode::All || opts.dead_strip;
+    if want_atoms {
         bald_macho_icf::split_atoms(&mut objects);
+    }
+    let folds = if opts.icf == bald_macho_icf::IcfMode::All {
         bald_macho_icf::compute(&objects, opts.icf)
     } else {
         bald_macho_icf::Folds::default()
     };
     let objects = objects;
+    // A dylib must keep every exported definition: its whole purpose is to be
+    // called by name from outside, and nothing in this image refers to those.
+    let live = opts.dead_strip.then(|| {
+        let cands: Vec<Vec<u8>> = [
+            format!("_{}", opts.entry),
+            "_main".to_string(),
+            opts.entry.to_string(),
+            "main".to_string(),
+        ]
+        .iter()
+        .map(|s| s.as_bytes().to_vec())
+        .collect();
+        bald_macho_icf::compute_live(&objects, &cands, dylib)
+    });
     phase("macho-icf");
 
     let mut out_secs: Vec<OutSec> = Vec::new();
@@ -129,6 +148,14 @@ pub fn link(
             // representative has one — which is what makes every symbol in it
             // and every reference to it resolve into the copy that was kept.
             if folds.contains_key(&(oi, si)) {
+                continue;
+            }
+            // -dead_strip: an atom nothing reaches contributes no bytes and no
+            // address. Every reference to it is gone by construction, so it
+            // simply never gets a placement — which is also what keeps its
+            // symbols out of the output table and its unwind entry out of
+            // __unwind_info.
+            if live.as_ref().is_some_and(|l| !l[oi][si]) {
                 continue;
             }
             let key = (sec.segname.clone(), sec.sectname.clone());
@@ -783,8 +810,15 @@ pub fn link(
     // of zero bytes in the file. Those bytes are what __bss is supposed to
     // read.
     let linkedit_fileoff = data_fileoff + data_vmsize;
-    // With the gap written out, the file backs the whole segment.
-    let data_filesize = data_vmsize;
+    // filesize stays the CONTENT size, not the vm size.
+    //
+    // Only the file OFFSET of what follows has to clear the zerofill; __DATA
+    // must still declare that the file backs just its initialised part, so
+    // dyld zero-fills the rest instead of the file carrying it. Setting
+    // filesize = vmsize made a Rust binary 13 MB against rustc's 0.5 MB —
+    // 11.9 MB of it literal zeros for __bss — because every zerofill byte
+    // became a file byte.
+    let data_filesize = align_up(data_filesz, page);
 
     // --- Stub / GOT addresses and the import→address maps. -----------------
     let stubs_addr = stubs_sec.map(|i| out_secs[i].addr).unwrap_or(0);

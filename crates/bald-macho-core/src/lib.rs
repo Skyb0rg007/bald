@@ -99,6 +99,8 @@ pub struct MachoOpts<'a> {
     pub icf: bald_macho_icf::IcfMode,
     /// `-rpath`: directories dyld searches for `@rpath/...` dependencies.
     pub rpaths: &'a [String],
+    /// `-dead_strip`: drop atoms nothing reaches.
+    pub dead_strip: bool,
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).

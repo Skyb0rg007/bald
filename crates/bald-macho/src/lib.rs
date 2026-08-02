@@ -103,6 +103,10 @@ pub const S_THREAD_LOCAL_VARIABLE_POINTERS: u32 = 0x14;
 pub const INDIRECT_SYMBOL_LOCAL: u32 = 0x8000_0000;
 pub const S_ATTR_PURE_INSTRUCTIONS: u32 = 0x8000_0000;
 pub const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x0000_0400;
+/// The section must survive dead stripping whether or not anything refers to
+/// it (`.no_dead_strip`). Compilers set it on things reached by means the
+/// linker cannot see — ObjC metadata, initializers registered at runtime.
+pub const S_ATTR_NO_DEAD_STRIP: u32 = 0x1000_0000;
 
 // --- nlist n_type ----------------------------------------------------------
 
@@ -122,6 +126,8 @@ pub const N_WEAK_DEF: u16 = 0x0080;
 /// n_desc bit: the symbol is reached by name at runtime, so `strip` must keep
 /// it. ld64 sets it on the synthesized mach-header symbol.
 pub const REFERENCED_DYNAMICALLY: u16 = 0x0010;
+/// n_desc bit: this symbol's atom must survive dead stripping.
+pub const N_NO_DEAD_STRIP: u16 = 0x0020;
 
 // --- arm64 relocation types (relocation_info.r_type) -----------------------
 
