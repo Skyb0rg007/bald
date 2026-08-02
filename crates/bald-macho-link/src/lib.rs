@@ -993,6 +993,8 @@ pub fn link(
     // Fill __thread_ptrs slots with their TLV descriptor addresses, and record
     // the slot locations to rebase (they hold in-image pointers).
     let mut tlvp_rebases: Vec<(u64, u64)> = Vec::new(); // (slot file offset, slot vmaddr)
+    // (slot index, symbol) for thread-locals imported from another image.
+    let mut tlvp_imports: Vec<(usize, Vec<u8>)> = Vec::new();
     if let Some(ti) = tlvp_sec {
         let base_off = out_secs[ti].offset as u64;
         let base_addr = out_secs[ti].addr;
@@ -1006,6 +1008,14 @@ pub fn link(
                 let addr = final_addr(&out_secs, &placements, &objects, def);
                 out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
                 tlvp_rebases.push((field as u64, base_addr + (n * 8) as u64));
+            } else if import_ord_of(name).is_some() {
+                // A thread-local defined in ANOTHER image. There is no address
+                // to write and nothing to rebase: dyld has to bind the slot to
+                // the descriptor over there, and the export is flagged
+                // per-thread so it knows what that means. Leaving it out is
+                // what the comment above warns of — the slot stays null, dyld
+                // calls through it, and the process dies on the first access.
+                tlvp_imports.push((n, name.clone()));
             }
         }
     }
@@ -1307,6 +1317,18 @@ pub fn link(
                 weak: weak_imports.contains(name),
             });
         }
+        // Imported thread-local descriptors: one bind per __thread_ptrs slot.
+        for (n, name) in &tlvp_imports {
+            push_import(name, &mut import_syms, &mut import_seen);
+            binds.push(Bind {
+                seg: data_seg_idx,
+                seg_off: (tlvp_addr + (*n * 8) as u64) - data_vmaddr,
+                dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
+                name: name.clone(),
+                addend: 0,
+                weak: weak_imports.contains(name),
+            });
+        }
         for (di, direct) in
             collect_direct_binds(&out_secs, &placements, &objects, &import_set, data_seg_idx, data_vmaddr, &weak_imports)?
                 .into_iter()
@@ -1415,8 +1437,15 @@ pub fn link(
     // happened to sit at the same index. Each slot holds the address of a
     // descriptor in THIS image, which is what INDIRECT_SYMBOL_LOCAL means.
     if tlvp_sec.is_some() {
-        for _ in &tlvp_names {
-            indirect.push(INDIRECT_SYMBOL_LOCAL);
+        // ...except a slot bound to another image's descriptor, which names
+        // the imported symbol like any other indirect entry.
+        let imported: FxHashMap<usize, &Vec<u8>> =
+            tlvp_imports.iter().map(|(n, name)| (*n, name)).collect();
+        for n in 0..tlvp_names.len() {
+            match imported.get(&n).and_then(|name| import_index.get(*name)) {
+                Some(&ix) => indirect.push(ix),
+                None => indirect.push(INDIRECT_SYMBOL_LOCAL),
+            }
         }
     }
     let indirect_bytes: &[u8] = bytemuck::cast_slice(&indirect);
