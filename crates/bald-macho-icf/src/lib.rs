@@ -555,6 +555,11 @@ fn is_root_section(sec: &MachoSection) -> bool {
 /// (propagating through `__eh_frame`, which inflates the binary to 3.6 MB)
 /// still segfaults, so the split itself produces a wrong image.
 ///
+/// RETESTED after the extern-UNSIGNED addend fix, since "an addend reaching
+/// past its symbol's atom" was the standing hypothesis and that fix made
+/// addends work. It still segfaults, so the addend handling was not the
+/// cause and the hypothesis below is still only a hypothesis.
+///
 /// The likely mechanism, for whoever resumes: a relocation naming a symbol
 /// PLUS AN ADDEND that reaches past that symbol's atom. bald resolves such a
 /// reference as (symbol's new address + addend), which is only right while
