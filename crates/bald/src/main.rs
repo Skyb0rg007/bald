@@ -1291,6 +1291,8 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         Archive(Vec<macho_input::MachoObject>),
         /// -force_load / -all_load: every member joins the link outright.
         WholeArchive(Vec<macho_input::MachoObject>),
+        /// -ObjC: (members with ObjC metadata, the rest).
+        ObjcArchive(Vec<macho_input::MachoObject>, Vec<macho_input::MachoObject>),
     }
 
     // Order is load-bearing — first definition wins, and section layout
@@ -1335,7 +1337,23 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                             // m.data already borrows the archive's mapping.
                             .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data))
                             .collect::<Result<Vec<_>>>()?;
-                    Ok(if *whole { Loaded::WholeArchive(parsed) } else { Loaded::Archive(parsed) })
+                    if *whole {
+                        Ok(Loaded::WholeArchive(parsed))
+                    } else if args.objc_load {
+                        // -ObjC: a member carrying Objective-C metadata joins
+                        // the link outright; the rest stay on-demand.
+                        // Recognised by section, because a category defines no
+                        // symbol anyone refers to — that is the whole problem.
+                        let (objc, rest): (Vec<_>, Vec<_>) = parsed.into_iter().partition(|o| {
+                            o.sections.iter().any(|s| {
+                                s.sectname.starts_with("__objc_")
+                                    || s.sectname == "__cfstring"
+                            })
+                        });
+                        Ok(Loaded::ObjcArchive(objc, rest))
+                    } else {
+                        Ok(Loaded::Archive(parsed))
+                    }
                 } else {
                     Ok(Loaded::Object(macho_input::parse_bytes(
                         path.display().to_string(),
@@ -1357,6 +1375,10 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             Loaded::Dylib(p, k) => dylib_paths.push((p, k)),
             Loaded::Archive(ms) => archive_members.extend(ms),
             Loaded::WholeArchive(ms) => objects.extend(ms),
+            Loaded::ObjcArchive(objc, rest) => {
+                objects.extend(objc);
+                archive_members.extend(rest);
+            }
         }
     }
 

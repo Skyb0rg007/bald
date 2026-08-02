@@ -180,6 +180,9 @@ pub struct Args {
     pub dead_strip: bool,
     /// ld64's `-bundle`: emit MH_BUNDLE rather than MH_DYLIB.
     pub bundle: bool,
+    /// ld64's `-ObjC`: load archive members carrying Objective-C metadata
+    /// whether or not anything references them.
+    pub objc_load: bool,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -284,6 +287,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut arch: Option<String> = None;
     let mut dead_strip = false;
     let mut bundle = false;
+    let mut objc_load = false;
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -395,6 +399,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // names ONE archive, so the flag has to attach to that input
             // rather than to a region of the command line.
             "-all_load" => whole_archive = true,
+            // ld64's -ObjC: pull every archive member that defines an
+            // Objective-C class or category, even if nothing references it.
+            // A category adds methods to a class that already exists, so
+            // nothing ever refers to the member by symbol and normal archive
+            // extraction leaves it out — the program then fails at runtime
+            // with an unrecognised selector.
+            "-ObjC" => objc_load = true,
             "-force_load" => {
                 let p = next("-force_load")?;
                 inputs.push(Input {
@@ -450,7 +461,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-dead_strip" => dead_strip = true,
             "-demangle" | "-no_deduplicate" | "-dynamic"
             | "-no_dead_strip_inits_and_terms" | "-search_paths_first"
-            | "-headerpad_max_install_names" | "-ObjC" => {}
+            | "-headerpad_max_install_names" => {}
             "-lto_library" | "-mllvm" | "-final_output" | "-object_path_lto" => {
                 let _ = next(arg)?;
             }
@@ -723,6 +734,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         arch,
         dead_strip,
         bundle,
+        objc_load,
         rpath,
         no_fixup_chains,
         exported_symbols,
