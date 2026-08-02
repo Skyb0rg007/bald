@@ -164,6 +164,23 @@ pub fn write_unwind_info(
 
 /// Is this extern relocation a reference to a dylib import?
 #[allow(clippy::too_many_arguments)]
+/// One offset per distinct name in the string table.
+///
+/// The empty name is index 0, which the table already starts with.
+fn intern(strtab: &mut Vec<u8>, map: &mut FxHashMap<Vec<u8>, u32>, name: &[u8]) -> u32 {
+    if name.is_empty() {
+        return 0;
+    }
+    if let Some(&x) = map.get(name) {
+        return x;
+    }
+    let x = strtab.len() as u32;
+    strtab.extend_from_slice(name);
+    strtab.push(0);
+    map.insert(name.to_vec(), x);
+    x
+}
+
 pub fn build_symtab(
     out_secs: &[OutSec],
     sec_order: &[usize],
@@ -176,12 +193,19 @@ pub fn build_symtab(
     dylib: bool,
     base: u64,
     discard_locals: bool,
+    // Emit a debug map (N_SO/N_OSO/N_FUN stabs) for objects carrying DWARF.
+    debug_map: bool,
     // -exported_symbols_list: the only names that stay EXTERNAL. Anything
     // else defined here becomes a local symbol.
     exported: Option<&[String]>,
 ) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32, u32) {
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
+    // One copy of each name. The debug map names every function a second
+    // time (as N_FUN) and the empty string many times over, so without this
+    // a Rust link carried 181 KB of strings where ld64 needed 93 KB — with
+    // FEWER symbols. Several nlist entries sharing one offset is ordinary.
+    let mut interned: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
     // Restricting the EXPORT TRIE was not enough: the trie is what dyld binds
     // against, but `nm -g`, `dlsym` on a flat-namespace image, and anything
     // reading the symbol table still saw every global. On one link that left
@@ -197,11 +221,14 @@ pub fn build_symtab(
         })
     };
     let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(sec_order, out_sec) as u8 };
-    let mut push = |nlists: &mut Vec<Nlist64>, strtab: &mut Vec<u8>, name: &[u8], n_type: u8,
-                    n_sect: u8, n_value: u64| {
-        let strx = strtab.len() as u32;
-        strtab.extend_from_slice(name);
-        strtab.push(0);
+    let mut push = |nlists: &mut Vec<Nlist64>,
+                    strtab: &mut Vec<u8>,
+                    interned: &mut FxHashMap<Vec<u8>, u32>,
+                    name: &[u8],
+                    n_type: u8,
+                    n_sect: u8,
+                    n_value: u64| {
+        let strx = intern(strtab, interned, name);
         nlists.push(Nlist64 { n_strx: strx, n_type, n_sect, n_desc: 0, n_value });
     };
 
@@ -213,7 +240,82 @@ pub fn build_symtab(
     let hdr_name: &[u8] = if dylib { b"__mh_dylib_header" } else { b"__mh_execute_header" };
     let hdr_is_local = !is_exported(hdr_name);
 
-    // LOCAL symbols first — the order LC_DYSYMTAB describes, and the reason
+    // THE DEBUG MAP comes first of all, because LC_DYSYMTAB describes the
+    // table as locals-then-externals with a fixed boundary and stabs count as
+    // locals.
+    //
+    // ld64 does not copy DWARF into the linked image. It emits stabs naming
+    // each object file (N_OSO) and the source it came from (N_SO), with one
+    // N_FUN pair per function giving the address it ended up at, and the
+    // debugger reads the DWARF out of the objects on demand. That is what
+    // `dsymutil` consumes to build a .dSYM.
+    //
+    // bald copied the DWARF sections into the output instead. Debugging
+    // worked, but the image was nearly twice the size it should be (33 KB
+    // against ld64's 17 KB for a two-line program), the sections landed in
+    // __DATA while still naming __DWARF, and dsymutil had nothing to read.
+    if debug_map && !discard_locals {
+        for (oi, obj) in objects.iter().enumerate() {
+            let has_dwarf = obj.sections.iter().any(|s| s.segname == "__DWARF");
+            if !has_dwarf {
+                continue;
+            }
+            // Where the compile unit says it came from; the object's own path
+            // is a serviceable stand-in when the DWARF cannot be read.
+            let src = bald_macho_input::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
+            push(&mut nlists, &mut strtab, &mut interned, src.as_bytes(), N_SO, 0, 0);
+            // N_OSO names the object to read DWARF from. Its value is a
+            // timestamp ld64 uses to detect a stale object; 0 disables that
+            // check, which is what keeps the output reproducible.
+            let strx = intern(&mut strtab, &mut interned, obj.name.as_bytes());
+            nlists.push(Nlist64 { n_strx: strx, n_type: N_OSO, n_sect: 0, n_desc: 1, n_value: 0 });
+
+            // One entry per defined symbol, mapping it to where it landed.
+            // A function needs its SIZE too, which is the second N_FUN with
+            // an empty name — taken from the gap to the next symbol in the
+            // same input section, since that is what the atom occupies.
+            let mut by_sect: FxHashMap<usize, Vec<(u64, usize)>> = FxHashMap::default();
+            for (syi, sym) in obj.symbols.iter().enumerate() {
+                if sym.is_stab() || !sym.is_defined_sect() {
+                    continue;
+                }
+                let name = obj.sym_name(sym);
+                if name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l") {
+                    continue;
+                }
+                by_sect.entry(obj.sym_sect[syi] as usize).or_default().push((sym.n_value, syi));
+            }
+            let mut sects: Vec<usize> = by_sect.keys().copied().collect();
+            sects.sort_unstable();
+            for si in sects {
+                let Some(in_sec) = obj.sections.get(si) else { continue };
+                let Some(pl) = placements[oi].get(si).copied().flatten() else { continue };
+                let mut syms = by_sect.remove(&si).unwrap_or_default();
+                syms.sort_unstable();
+                let is_code = in_sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
+                for (k, &(value, syi)) in syms.iter().enumerate() {
+                    let sym = &obj.symbols[syi];
+                    let name = obj.sym_name(sym);
+                    let addr = out_secs[pl.out_sec].addr + pl.offset + (value - in_sec.addr);
+                    let n_sect = n_sect_of(pl.out_sec);
+                    if is_code {
+                        let end = syms
+                            .get(k + 1)
+                            .map(|&(v, _)| v)
+                            .unwrap_or(in_sec.addr + in_sec.size);
+                        push(&mut nlists, &mut strtab, &mut interned, name, N_FUN, n_sect, addr);
+                        push(&mut nlists, &mut strtab, &mut interned, b"", N_FUN, 0, end.saturating_sub(value));
+                    } else if sym.is_ext() {
+                        push(&mut nlists, &mut strtab, &mut interned, name, N_GSYM, n_sect, addr);
+                    }
+                }
+            }
+            // Closes the compile unit.
+            push(&mut nlists, &mut strtab, &mut interned, b"", N_SO, 1, 0);
+        }
+    }
+
+    // LOCAL symbols next — the order LC_DYSYMTAB describes, and the reason
     // this block cannot simply be appended.
     //
     // bald used to emit only defined EXTERNALS, so a static function was
@@ -250,7 +352,7 @@ pub fn build_symtab(
             };
             let in_sec = &objects[oi].sections[sect];
             let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
-            push(&mut nlists, &mut strtab, name, N_SECT, n_sect_of(pl.out_sec), addr);
+            push(&mut nlists, &mut strtab, &mut interned, name, N_SECT, n_sect_of(pl.out_sec), addr);
         }
     }
     // The mach header symbol is synthesized rather than read from an input, so
@@ -260,9 +362,7 @@ pub fn build_symtab(
     // describes the table as locals-then-externals and `nlocal` is fixed on
     // the next line.
     if hdr_is_local {
-        let hdr_strx = strtab.len() as u32;
-        strtab.extend_from_slice(hdr_name);
-        strtab.push(0);
+        let hdr_strx = intern(&mut strtab, &mut interned, hdr_name);
         nlists.push(Nlist64 {
             n_strx: hdr_strx,
             n_type: N_SECT,
@@ -304,9 +404,7 @@ pub fn build_symtab(
             let in_sec = &objects[oi].sections[sect];
             let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
             let name = obj.sym_name(sym);
-            let strx = strtab.len() as u32;
-            strtab.extend_from_slice(name);
-            strtab.push(0);
+            let strx = intern(&mut strtab, &mut interned, name);
             nlists.push(Nlist64 {
                 n_strx: strx,
                 n_type: N_SECT | N_EXT,
@@ -318,9 +416,7 @@ pub fn build_symtab(
     }
     // Common (tentative) symbols, defined at their __common address.
     for (name, addr, nsect) in common_syms {
-        let strx = strtab.len() as u32;
-        strtab.extend_from_slice(name);
-        strtab.push(0);
+        let strx = intern(&mut strtab, &mut interned, name);
         nlists.push(Nlist64 {
             n_strx: strx,
             n_type: N_SECT | N_EXT,
@@ -341,9 +437,7 @@ pub fn build_symtab(
     // section 1 is usually __stubs and the header symbol would be filed under
     // it. ld64 reports "(__TEXT,__text)".
     if !hdr_is_local {
-        let hdr_strx = strtab.len() as u32;
-        strtab.extend_from_slice(hdr_name);
-        strtab.push(0);
+        let hdr_strx = intern(&mut strtab, &mut interned, hdr_name);
         nlists.push(Nlist64 {
             n_strx: hdr_strx,
             n_type: N_SECT | N_EXT,

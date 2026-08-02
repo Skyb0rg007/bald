@@ -140,6 +140,16 @@ pub const N_NO_DEAD_STRIP: u16 = 0x0020;
 // --- arm64 relocation types (relocation_info.r_type) -----------------------
 
 pub const ARM64_RELOC_UNSIGNED: u8 = 0;
+/// Debug-map stabs. ld64 emits these instead of copying DWARF into the image:
+/// N_SO names the source file, N_OSO the object to read DWARF from, and the
+/// N_FUN pairs map each function to the address it was linked at. `dsymutil`
+/// and lldb read them to find debug info in the original objects.
+pub const N_GSYM: u8 = 0x20;
+pub const N_FUN: u8 = 0x24;
+pub const N_STSYM: u8 = 0x26;
+pub const N_SO: u8 = 0x64;
+pub const N_OSO: u8 = 0x66;
+
 pub const ARM64_RELOC_SUBTRACTOR: u8 = 1;
 pub const ARM64_RELOC_BRANCH26: u8 = 2;
 pub const ARM64_RELOC_PAGE21: u8 = 3;

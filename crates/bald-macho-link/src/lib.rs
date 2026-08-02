@@ -174,7 +174,10 @@ pub fn link(
             // ld64 does not copy them through. bald was, at 23 KB on a Rust
             // link, and they landed in __DATA while still naming __LLVM —
             // which otool reports as "does not match segment".
-            if sec.segname == "__LLVM" {
+            // DWARF is not copied either, for the same reason: the debug map
+            // in the symbol table points at the objects it lives in, which is
+            // what ld64 emits and what dsymutil reads.
+            if sec.segname == "__LLVM" || sec.segname == "__DWARF" {
                 continue;
             }
             // A folded atom contributes no bytes and no size. It gets its
@@ -1489,7 +1492,7 @@ pub fn link(
     let (nlists, strtab, import_index, nlocal, ndef) =
         build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms,
                      &import_set, &globals, dylib, base, opts.discard_locals,
-                     opts.exported_symbols);
+                     true, opts.exported_symbols);
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 
     phase("macho-symtab");
