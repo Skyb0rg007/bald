@@ -1690,6 +1690,24 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
 
+    // -r asks for a RELOCATABLE object: sections concatenated with their
+    // relocations kept and rewritten rather than resolved, symbols merged,
+    // and MH_OBJECT emitted. That is a different output mode, not a variation
+    // on this one — bald implements it for ELF (bald-output-rel) and not yet
+    // for Mach-O.
+    //
+    // Said plainly here because the alternative is worse than a missing
+    // feature: the flag used to be ignored, so the link continued as an
+    // executable and failed with "entry symbol `_start` (or _main) not
+    // found" — a message about a symbol the caller never expected to need,
+    // for a request the linker had silently dropped.
+    if args.relocatable {
+        anyhow::bail!(
+            "-r (relocatable output) is not implemented for Mach-O; \
+             it is supported for ELF"
+        );
+    }
+
     let opts = macho_layout::MachoOpts {
         kind: if args.bundle {
             macho_layout::OutputKind::Bundle
