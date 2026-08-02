@@ -1439,6 +1439,10 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             }
         }
     }
+    // Counted before autolinking appends to the list, so a -r link can warn
+    // about a dylib the USER named without complaining about the ones an
+    // object's own LC_LINKER_OPTION asked for.
+    let explicit_dylibs = dylib_paths.len();
 
     // AUTOLINKING. Objects carry LC_LINKER_OPTION commands naming libraries
     // they need, and the compiler relies on the linker to honour them:
@@ -1587,6 +1591,23 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
 
     extract_archive_members(&mut objects, archive_members);
     timer.phase("extract");
+
+    // -r asks for a RELOCATABLE object: sections concatenated with their
+    // relocations kept and rewritten rather than applied, symbols merged, and
+    // MH_OBJECT emitted. That is a different output mode, not a variation on
+    // the one below, so it takes over here — before any dylib is parsed, since
+    // a partial link binds nothing and has no use for one.
+    if args.relocatable {
+        if explicit_dylibs > 0 {
+            // What ld64 does, and worth saying: naming a dylib in a partial
+            // link is almost always a command line meant for a final one.
+            eprintln!("bald: warning: -r ignores dynamic libraries on the command line");
+        }
+        bald_macho_rel::write(&args.output, &objects)?;
+        timer.phase("write");
+        return Ok(());
+    }
+
     let arch_name = objects.first().and_then(|o| {
         macho_layout::Arch::from_cputype(o.cputype).map(|a| match a {
             macho_layout::Arch::Arm64 => "arm64",
@@ -1689,24 +1710,6 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             Ok((seg.clone(), sect.clone(), data))
         })
         .collect::<Result<Vec<_>>>()?;
-
-    // -r asks for a RELOCATABLE object: sections concatenated with their
-    // relocations kept and rewritten rather than resolved, symbols merged,
-    // and MH_OBJECT emitted. That is a different output mode, not a variation
-    // on this one — bald implements it for ELF (bald-output-rel) and not yet
-    // for Mach-O.
-    //
-    // Said plainly here because the alternative is worse than a missing
-    // feature: the flag used to be ignored, so the link continued as an
-    // executable and failed with "entry symbol `_start` (or _main) not
-    // found" — a message about a symbol the caller never expected to need,
-    // for a request the linker had silently dropped.
-    if args.relocatable {
-        anyhow::bail!(
-            "-r (relocatable output) is not implemented for Mach-O; \
-             it is supported for ELF"
-        );
-    }
 
     let opts = macho_layout::MachoOpts {
         kind: if args.bundle {

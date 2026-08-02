@@ -42,6 +42,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link",
  "bald-macho-lto",
+ "bald-macho-rel",
  "bald-output",
  "bald-output-rel",
  "bald-pe-write",
@@ -290,6 +291,18 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+]
+
+[[package]]
+name = "bald-macho-rel"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-input",
+ "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]

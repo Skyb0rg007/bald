@@ -27,6 +27,14 @@ What each target exercises that the fuzzers and differentials do not:
   sqlite        One huge C translation unit, the opposite input shape.
   zstd          A C archive with lots of literal/rodata.
 
+Every target is also linked a second time THROUGH `-r`: merged with a
+companion object into one relocatable object, which is then linked and run.
+That is the only coverage `-r` gets against Objective-C metadata, Swift
+runtime sections, thread-locals and unwind tables, and it is where the
+relocation rewriting — the one part of the linker that has to get relocations
+right twice — is exercised on real inputs. ld64.lld has no Mach-O `-r`, so
+the oracle is the program's own behaviour, not a byte comparison.
+
 Every target is RUN, and its exit code and stdout compared against the same
 program linked by ld64.lld. A link that "succeeds" and produces a program
 that crashes is the failure mode this exists to catch — it is what the LLVM
@@ -519,6 +527,37 @@ def main():
 
         libdir = f"{sdk}/usr/lib"
         common = [obj, *spec["libs"], "-lSystem", "-L", libdir, "-F", f"{sdk}/System/Library/Frameworks"]
+
+        # -r on the same program: merge it with a second object into ONE
+        # relocatable object, then link THAT instead. Everything the final
+        # link needs has to survive the merge — section placement, the symbol
+        # table, and above all the relocations, which are rewritten rather
+        # than applied and so are the only ones in the linker written twice.
+        #
+        # The companion object is what makes it a real test: with a single
+        # input, every merged section has one contributor and nothing moves.
+        # It carries code, data and a string so __text, __data and __cstring
+        # each get a second contributor at a non-zero offset.
+        pad_src = os.path.join(d, "pad.c")
+        open(pad_src, "w").write(
+            'static const char pad_s[] = "pad";\n'
+            "int pad_d[3] = {1,2,3};\n"
+            "int bald_pad_fn(int x){ return x + pad_d[1] + pad_s[0]; }\n"
+        )
+        pad_obj = os.path.join(d, "pad.o")
+        partial = os.path.join(d, "partial.o")
+        pr = subprocess.run(["clang", "-isysroot", sdk, "-O1", "-c", pad_src, "-o", pad_obj],
+                            capture_output=True, text=True)
+        rr = subprocess.run([BALD, "--no-fork", "-r", obj, pad_obj, "-o", partial],
+                            capture_output=True, text=True)
+        partial_common = None
+        if pr.returncode == 0 and rr.returncode == 0 and os.path.exists(partial):
+            partial_common = [partial, *spec["libs"], "-lSystem", "-L", libdir,
+                              "-F", f"{sdk}/System/Library/Frameworks"]
+        else:
+            print(f"  {name:12s} -r LINKFAIL: {(rr.stderr or pr.stderr).strip().splitlines()[:1]}")
+            new_bugs.append(name + " (-r)")
+
         runs = {}
         for label, argv in (
             ("ref", ["ld64.lld", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
@@ -533,7 +572,15 @@ def main():
                             "-o", os.path.join(d, "stripped"), *common]),
             ("bald-nochain", [BALD, "--no-fork", "-no_fixup_chains", "-syslibroot", sdk,
                               "-o", os.path.join(d, "nochain"), *common]),
+            # The inputs are appended below, because they are the PARTIAL
+            # object rather than the program's own.
+            ("bald-partial", [BALD, "--no-fork", "-syslibroot", sdk,
+                              "-o", os.path.join(d, "partial_exe")]),
         ):
+            if label == "bald-partial":
+                if partial_common is None:
+                    continue
+                argv = argv + partial_common
             lr = subprocess.run(argv, capture_output=True, text=True)
             out = argv[argv.index("-o") + 1]
             if lr.returncode != 0 or not os.path.exists(out):
@@ -559,6 +606,12 @@ def main():
             print(f"  {name:12s} KNOWN-BROKEN  bald={b[0]!r} (ref {ref[0]}) "
                   f"— see the note at the top of this file")
             known.append(name)
+            continue
+        pt = runs.get("bald-partial")
+        if pt and (pt[0] != ref[0] or pt[1] != ref[1]):
+            print(f"  {name:12s} FAILS     -r changed behaviour: {pt[0]!r} (ref {ref[0]})")
+            new_bugs.append(name + " (-r)")
+            keep = True
             continue
         if ds and (ds[0] != ref[0] or ds[1] != ref[1]):
             print(f"  {name:12s} FAILS     -dead_strip changed behaviour: {ds[0]!r} (ref {ref[0]})")
