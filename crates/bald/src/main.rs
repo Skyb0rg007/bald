@@ -764,22 +764,60 @@ fn render_map(
 
 /// Peek the first concrete input file to see if it is a Mach-O object.
 fn first_input_is_macho(args: &args::Args) -> bool {
+    // Walk the inputs until one ANSWERS, rather than deciding on the first
+    // file whatever it is.
+    //
+    // An archive answers nothing by itself: `!<arch>` is the same magic on
+    // every platform. Stopping there sent a Mach-O link whose first input was
+    // a static library — `-force_load libfoo.a`, or just `libfoo.a` written
+    // before the objects — to the ELF backend, which then failed with
+    // "cannot find -lSystem". So an archive is skipped and the next input
+    // consulted; if every input is an archive, the first member's magic
+    // decides.
+    let mut first_archive: Option<std::path::PathBuf> = None;
     for input in &args.inputs {
-        if let args::InputKind::File(path) = &input.kind {
-            if let Ok(mut f) = std::fs::File::open(std::path::Path::new(path)) {
-                use std::io::Read;
-                // 8, not 4: a universal file needs its magic AND slice count,
-                // and a link whose first input is universal is still a Mach-O
-                // link — reading 4 sent it down the ELF path instead.
-                // A short read is not a failure: `read`, not `read_exact`, so
-                // a file under 8 bytes is still classified on what it does
-                // have (read_exact would give up and call it ELF).
-                let mut magic = [0u8; 8];
-                if let Ok(n) = f.read(&mut magic) {
-                    return macho_input::is_macho(&magic[..n]) || macho_input::is_fat(&magic[..n]);
+        let args::InputKind::File(path) = &input.kind else {
+            // -l / -framework: a framework can only be Mach-O.
+            if matches!(input.kind, args::InputKind::Framework(_)) {
+                return true;
+            }
+            continue;
+        };
+        let Ok(mut f) = std::fs::File::open(std::path::Path::new(path)) else {
+            continue;
+        };
+        use std::io::Read;
+        // 8, not 4: a universal file needs its magic AND slice count, and a
+        // link whose first input is universal is still a Mach-O link.
+        // A short read is not a failure: `read`, not `read_exact`, so a file
+        // under 8 bytes is still classified on what it does have.
+        let mut magic = [0u8; 8];
+        let Ok(n) = f.read(&mut magic) else { continue };
+        let m = &magic[..n];
+        if macho_input::is_macho(m) || macho_input::is_fat(m) {
+            return true;
+        }
+        if m.starts_with(input::archive::ARCHIVE_MAGIC) || m.starts_with(input::archive::THIN_MAGIC)
+        {
+            first_archive.get_or_insert_with(|| std::path::PathBuf::from(path));
+            continue;
+        }
+        // Anything else that parses as a magic — ELF, COFF — settles it.
+        return false;
+    }
+    // Only archives: ask the first one's first member.
+    if let Some(p) = first_archive {
+        if let Ok(data) = std::fs::read(&p) {
+            let thin = data.starts_with(input::archive::THIN_MAGIC);
+            if let Ok(members) = input::archive::parse_archive(
+                String::leak(p.display().to_string()),
+                Box::leak(data.into_boxed_slice()),
+                thin,
+            ) {
+                if let Some(m) = members.first() {
+                    return macho_input::is_macho(m.data) || macho_input::is_fat(m.data);
                 }
             }
-            return false;
         }
     }
     false
@@ -898,7 +936,7 @@ fn tbd_for_install_name(
 ///
 /// Only ever consulted for universal files: a thin input carries its own
 /// cputype, and the link's target still comes from the objects.
-fn macho_target_cputype(args: &args::Args, paths: &[std::path::PathBuf]) -> i32 {
+fn macho_target_cputype(args: &args::Args, paths: &[(std::path::PathBuf, bool)]) -> i32 {
     const HOST: i32 = if cfg!(target_arch = "aarch64") {
         macho::CPU_TYPE_ARM64
     } else {
@@ -910,7 +948,7 @@ fn macho_target_cputype(args: &args::Args, paths: &[std::path::PathBuf]) -> i32 
         // An -arch we do not model says nothing useful; keep looking.
         _ => {}
     }
-    for p in paths {
+    for (p, _) in paths {
         // 32 bytes: enough for a Mach-O header, and read only until the first
         // thin object answers — normally the very first input.
         let Ok(mut f) = std::fs::File::open(p) else {
@@ -1207,10 +1245,15 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // serial, and each input was read TWICE, once to classify it and again
     // inside macho_input::parse. The classifying read now hands its bytes
     // straight to parse_bytes.
-    let mut paths: Vec<std::path::PathBuf> = Vec::with_capacity(args.inputs.len());
+    // (path, whole_archive): -force_load and -all_load make an archive
+    // contribute every member instead of only the reachable ones, and that is
+    // per-input, so the flag has to travel with the path.
+    let mut paths: Vec<(std::path::PathBuf, bool)> = Vec::with_capacity(args.inputs.len());
     for input in &args.inputs {
         match &input.kind {
-            args::InputKind::File(path) => paths.push(std::path::PathBuf::from(path)),
+            args::InputKind::File(path) => {
+                paths.push((std::path::PathBuf::from(path), input.whole_archive))
+            }
             args::InputKind::Lib(name) => {
                 // -lfoo → libfoo.dylib, .tbd, then .a, in the search path.
                 // ld64 prefers a dylib over an archive of the same name, and
@@ -1219,13 +1262,13 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // `libfoo.dylib` did not exist last time and does now, the
                 // link genuinely changes and the null path must not fire.
                 match find_lib(name, &args.lib_dirs, &args.syslibroot) {
-                    Some(p) => paths.push(p),
+                    Some(p) => paths.push((p, input.whole_archive)),
                     None => anyhow::bail!("library -l{name} not found"),
                 }
             }
             args::InputKind::Framework(name) => {
                 match find_framework(name, &args.framework_dirs, &args.syslibroot) {
-                    Some(p) => paths.push(p),
+                    Some(p) => paths.push((p, input.whole_archive)),
                     None => anyhow::bail!("framework {name} not found"),
                 }
             }
@@ -1246,6 +1289,8 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         Object(macho_input::MachoObject),
         Dylib(std::path::PathBuf, DylibKind),
         Archive(Vec<macho_input::MachoObject>),
+        /// -force_load / -all_load: every member joins the link outright.
+        WholeArchive(Vec<macho_input::MachoObject>),
     }
 
     // Order is load-bearing — first definition wins, and section layout
@@ -1255,7 +1300,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         use rayon::prelude::*;
         paths
             .par_iter()
-            .map(|path| -> Result<Loaded> {
+            .map(|(path, whole)| -> Result<Loaded> {
                 // mmap rather than read: bald_input maps larger files and
                 // stages small ones into a thread-local arena, so the bytes
                 // are borrowed for the life of the process instead of copied
@@ -1285,13 +1330,12 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     let thin = data.starts_with(input::archive::THIN_MAGIC);
                     let name: &'static str = String::leak(path.display().to_string());
                     let members = input::archive::parse_archive(name, data, thin)?;
-                    Ok(Loaded::Archive(
-                        members
+                    let parsed = members
                             .into_par_iter()
                             // m.data already borrows the archive's mapping.
                             .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data))
-                            .collect::<Result<Vec<_>>>()?,
-                    ))
+                            .collect::<Result<Vec<_>>>()?;
+                    Ok(if *whole { Loaded::WholeArchive(parsed) } else { Loaded::Archive(parsed) })
                 } else {
                     Ok(Loaded::Object(macho_input::parse_bytes(
                         path.display().to_string(),
@@ -1312,6 +1356,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             Loaded::Object(o) => objects.push(o),
             Loaded::Dylib(p, k) => dylib_paths.push((p, k)),
             Loaded::Archive(ms) => archive_members.extend(ms),
+            Loaded::WholeArchive(ms) => objects.extend(ms),
         }
     }
 

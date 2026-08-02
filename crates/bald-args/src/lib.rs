@@ -390,6 +390,28 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-shared" | "--shared" | "-Bshareable" => shared = true,
             // Mach-O spellings: -dylib builds a shared library; -install_name
             // is its recorded id (the DT_SONAME analogue).
+            // Mach-O whole-archive spellings. GNU ld's --whole-archive is a
+            // positional toggle; ld64's -all_load is global and -force_load
+            // names ONE archive, so the flag has to attach to that input
+            // rather than to a region of the command line.
+            "-all_load" => whole_archive = true,
+            "-force_load" => {
+                let p = next("-force_load")?;
+                inputs.push(Input {
+                    kind: InputKind::File(p),
+                    as_needed,
+                    whole_archive: true,
+                    link_static,
+                });
+            }
+            // `-map <path>`: a link map. bald writes none, but the argument
+            // MUST be consumed — the `-m<emulation>` prefix rule below would
+            // otherwise read this as `-m ap` and fail the link with
+            // "unsupported emulation ap", which is a baffling error for
+            // someone who just asked for a map.
+            "-map" => {
+                next("-map")?;
+            }
             "-dylib" | "--dylib" => shared = true,
             // A bundle is a dylib that nobody links against: same image
             // structure, different filetype, and no install name is required.
