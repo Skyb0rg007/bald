@@ -617,11 +617,6 @@ fn is_root_section(sec: &MachoSection) -> bool {
             | "__thread_ptrs"
             | "__compact_unwind"
             | "__eh_frame"
-            // The C++ exception tables. Nothing in the graph reaches these
-            // except the unwind records, which do not propagate, so without
-            // this a live function loses its LSDA and the first throw hits
-            // std::terminate.
-            | "__gcc_except_tab"
     )
 }
 
@@ -672,6 +667,113 @@ pub fn compute_live(
             let si = obj.sym_sect[syi] as usize;
             if si < obj.sections.len() {
                 defs.entry(obj.sym_name(sym)).or_default().push((oi, si));
+            }
+        }
+    }
+
+    // A function's exception table, keyed by the function's atom.
+    //
+    // `__gcc_except_tab` used to be a ROOT, because nothing in the relocation
+    // graph reaches it: the only references are from unwind records, and
+    // those deliberately do not propagate — an FDE points at every function,
+    // so following those edges keeps everything. Rooting it whole meant every
+    // LSDA an input offered survived, including those of functions that were
+    // stripped.
+    //
+    // The edge that IS meaningful runs the other way: a compact-unwind record
+    // names its function at offset 0 and its LSDA at offset 24, so an entry
+    // here makes the table live exactly when its function is. Rooting is what
+    // that replaces; getting it wrong costs a live function its LSDA, and the
+    // first throw reaches std::terminate instead of the handler.
+    let mut lsda_of: FxHashMap<(usize, usize), Vec<(usize, usize)>> = FxHashMap::default();
+    for (oi, obj) in objects.iter().enumerate() {
+        for sec in obj.sections.iter().filter(|s| s.sectname == "__compact_unwind") {
+            let atom_of = |r: &RelocationInfo| -> Option<usize> {
+                if r.is_extern() {
+                    let sym = obj.symbols.get(r.symbolnum() as usize)?;
+                    if !sym.is_defined_sect() {
+                        return None;
+                    }
+                    obj.sym_sect.get(r.symbolnum() as usize).map(|&v| v as usize)
+                } else {
+                    (r.symbolnum() as usize).checked_sub(1)
+                }
+            };
+            for k in 0..(sec.size / 32) {
+                let at = k * 32;
+                let func = sec.relocs.iter().find(|r| r.r_address as u64 == at).and_then(&atom_of);
+                let lsda =
+                    sec.relocs.iter().find(|r| r.r_address as u64 == at + 24).and_then(&atom_of);
+                if let (Some(f), Some(l)) = (func, lsda) {
+                    lsda_of.entry((oi, f)).or_default().push((oi, l));
+                }
+            }
+        }
+    }
+
+    // The same edge, from the OTHER place unwind data records it. A Rust
+    // object's compact-unwind records carry no LSDA at all — its frames are
+    // DWARF, and the table is named by the FDE's augmentation instead. Indexing
+    // only the compact-unwind form dropped every LSDA in such a link, which
+    // is not a link error: the program runs until it throws.
+    //
+    // Inside an FDE both the function and the table are stored as differences
+    // (a SUBTRACTOR paired with an UNSIGNED). The function is the pair at +8,
+    // the pc_begin field; any later pair is the table.
+    for (oi, obj) in objects.iter().enumerate() {
+        let subtractor = if obj.cputype == CPU_TYPE_X86_64 {
+            X86_64_RELOC_SUBTRACTOR
+        } else {
+            ARM64_RELOC_SUBTRACTOR
+        };
+        for sec in obj.sections.iter().filter(|s| s.sectname == "__eh_frame") {
+            let bytes = obj.section_bytes(sec);
+            let atom_of = |r: &RelocationInfo| -> Option<usize> {
+                if r.is_extern() {
+                    let sym = obj.symbols.get(r.symbolnum() as usize)?;
+                    if !sym.is_defined_sect() {
+                        return None;
+                    }
+                    obj.sym_sect.get(r.symbolnum() as usize).map(|&v| v as usize)
+                } else {
+                    (r.symbolnum() as usize).checked_sub(1)
+                }
+            };
+            let mut at = 0usize;
+            while at + 8 <= bytes.len() {
+                let len =
+                    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+                if len == 0 {
+                    break;
+                }
+                let end = match at.checked_add(4).and_then(|v| v.checked_add(len)) {
+                    Some(e) if e <= bytes.len() => e,
+                    _ => break,
+                };
+                let is_cie =
+                    u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) == 0;
+                if !is_cie {
+                    let mut refs: Vec<(i32, usize)> = sec
+                        .relocs
+                        .iter()
+                        .filter(|r| {
+                            let a = r.r_address as usize;
+                            a >= at && a < end && r.r_type() != subtractor
+                        })
+                        .filter_map(|r| atom_of(r).map(|t| (r.r_address, t)))
+                        .collect();
+                    refs.sort_unstable();
+                    if let Some(&(_, func)) = refs.first() {
+                        for &(_, other) in &refs[1..] {
+                            if obj.sections.get(other).is_some_and(|s| {
+                                s.sectname == "__gcc_except_tab"
+                            }) {
+                                lsda_of.entry((oi, func)).or_default().push((oi, other));
+                            }
+                        }
+                    }
+                }
+                at = end;
             }
         }
     }
@@ -742,6 +844,11 @@ pub fn compute_live(
     // through the function's placement, and a stripped function has none, so
     // its entry is dropped when __unwind_info is built.
     while let Some((oi, si)) = work.pop() {
+        if let Some(tables) = lsda_of.get(&(oi, si)).cloned() {
+            for a in tables {
+                mark(&mut live, &mut parent, &mut work, (oi, si), a);
+            }
+        }
         let obj = &objects[oi];
         let Some(sec) = obj.sections.get(si) else { continue };
         if sec.sectname == "__eh_frame" {
