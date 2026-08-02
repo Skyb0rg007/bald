@@ -555,10 +555,29 @@ fn is_root_section(sec: &MachoSection) -> bool {
 /// (propagating through `__eh_frame`, which inflates the binary to 3.6 MB)
 /// still segfaults, so the split itself produces a wrong image.
 ///
-/// RETESTED after the extern-UNSIGNED addend fix, since "an addend reaching
-/// past its symbol's atom" was the standing hypothesis and that fix made
-/// addends work. It still segfaults, so the addend handling was not the
-/// cause and the hypothesis below is still only a hypothesis.
+/// WHY THIS MATTERS, measured on the Rust link: bald is 0.98 MB against
+/// rustc's 0.52 MB, and roughly 79% of that 458 KB gap traces to this one
+/// thing — 176 KB of extra `__text`, 90 KB of extra `__const`, and 97 KB of
+/// symbol-table strings which are simply the names OF that extra code (1356
+/// names bald keeps and ld64 does not, 98,635 bytes, 909 of them external).
+/// It is by a distance the most valuable size fix available.
+///
+/// THREE HYPOTHESES HAVE BEEN TRIED AND DISPROVEN, so the next attempt can
+/// skip them:
+///   1. The root set is too small — no: forcing far more to stay live
+///      (propagating through `__eh_frame`, inflating the binary to 3.6 MB)
+///      still segfaults.
+///   2. Extern UNSIGNED relocations were dropping their addends — that was a
+///      real bug and is fixed, and splitting still segfaults afterwards.
+///   3. An addend reaching PAST its symbol's atom needed resolving by target
+///      address the way ld64 does — implemented experimentally
+///      (`addr_in_object`), and it still segfaults.
+///
+/// The current failure is early Rust runtime startup:
+/// `std::sys::pal::unix::stack_overflow::thread_info::set_current_info`
+/// dereferences a garbage pointer before `main`, so something the runtime
+/// reads out of `__const` during init is wrong. Bisect from there rather than
+/// from the linker side.
 ///
 /// The likely mechanism, for whoever resumes: a relocation naming a symbol
 /// PLUS AN ADDEND that reaches past that symbol's atom. bald resolves such a
