@@ -50,6 +50,57 @@ Skips loudly off macOS, and per target when its library is not installed.
 """
 import os, platform, shlex, shutil, subprocess, sys, tempfile
 
+RUST_SRC = r"""
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+thread_local! { static TLS_COUNT: std::cell::Cell<i32> = std::cell::Cell::new(0); }
+
+#[derive(Debug)]
+struct Boom(i32);
+impl std::fmt::Display for Boom {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "boom {}", self.0) }
+}
+impl std::error::Error for Boom {}
+
+fn fallible(x: i32) -> Result<i32, Box<dyn std::error::Error>> {
+    if x < 0 { return Err(Box::new(Boom(x))); }
+    Ok(x * 2)
+}
+
+fn main() {
+    let mut m: HashMap<String, i32> = HashMap::new();
+    for i in 0..100 { m.insert(format!("k{i}"), i); }
+    assert_eq!(m.len(), 100);
+    assert_eq!(m["k42"], 42);
+
+    let shared = Arc::new(Mutex::new(0i32));
+    let hs: Vec<_> = (0..8).map(|i| {
+        let s = Arc::clone(&shared);
+        thread::spawn(move || {
+            TLS_COUNT.with(|c| c.set(i));
+            *s.lock().unwrap() += i;
+            TLS_COUNT.with(|c| c.get())
+        })
+    }).collect();
+    let sum: i32 = hs.into_iter().map(|h| h.join().unwrap()).sum();
+    assert_eq!(sum, 28);
+    assert_eq!(*shared.lock().unwrap(), 28);
+
+    assert!(fallible(-1).is_err());
+    assert_eq!(fallible(21).unwrap(), 42);
+
+    // Unwinding through Rust's own landing pads, which is the part that needs
+    // __unwind_info and the personality routine to be right.
+    let caught = std::panic::catch_unwind(|| { panic!("expected"); }).is_err();
+    assert!(caught, "catch_unwind failed");
+
+    println!("rust ok");
+    std::process::exit(42);
+}
+"""
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
 
@@ -361,6 +412,45 @@ def main():
     print(f"== {len(tgts)} real programs, linked by bald and by ld64.lld, then RUN\n")
 
     new_bugs, chained_only, ok = [], [], []
+    # rustc drives the whole link itself (it knows where its rlibs and its
+    # own runtime live), so this one is staged the way selfhost.sh stages the
+    # ELF self-host: a directory holding an `ld` that IS bald, handed to the
+    # compiler with -B. rustc also links with `-Wl,-dead_strip`, which is how
+    # the 25x size difference below shows up.
+    if shutil.which("rustc") and (only is None or only == "rust"):
+        rd = os.path.join(work, "rust")
+        os.makedirs(rd, exist_ok=True)
+        stage = os.path.join(rd, "stage")
+        os.makedirs(stage, exist_ok=True)
+        for nm in ("ld", "ld.lld"):
+            lp = os.path.join(stage, nm)
+            if not os.path.exists(lp):
+                os.symlink(BALD, lp)
+        src = os.path.join(rd, "p.rs")
+        open(src, "w").write(RUST_SRC)
+        res = {}
+        for label, extra in (("ref", []), ("bald", ["-C", "linker=cc", f"-C", f"link-arg=-B{stage}"])):
+            out = os.path.join(rd, label)
+            r = subprocess.run(["rustc", "-O", *extra, "-o", out, src],
+                               capture_output=True, text=True, cwd=rd)
+            if r.returncode != 0 or not os.path.exists(out):
+                res[label] = ("LINKFAIL", (r.stderr or "").strip().splitlines()[-1:])
+                continue
+            p2 = subprocess.run([out], capture_output=True, timeout=120)
+            res[label] = (p2.returncode, os.path.getsize(out))
+        rr, rb = res.get("ref"), res.get("bald")
+        if rr and rr[0] == 42 and rb and rb[0] == 42:
+            grow = rb[1] / rr[1] if rr[1] else 0
+            print(f"  {'rust':12s} OK        (exit 42; bald {rb[1]/1e6:.1f} MB vs rustc "
+                  f"{rr[1]/1e6:.2f} MB = {grow:.0f}x — bald ignores -dead_strip)")
+            ok.append("rust")
+        elif rr and rr[0] != 42:
+            print(f"  {'rust':12s} SKIPPED (loudly): rustc itself gives {rr[0]}, not 42")
+        else:
+            print(f"  {'rust':12s} FAILS     bald={rb[0] if rb else '?'} (ref {rr[0] if rr else '?'})")
+            new_bugs.append("rust")
+            keep = True
+
     for name, spec in sorted(tgts.items()):
         d = os.path.join(work, name)
         os.makedirs(d, exist_ok=True)
