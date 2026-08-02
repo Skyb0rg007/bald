@@ -477,13 +477,17 @@ pub fn apply_relocs_x86_64(
 /// contains it.
 ///
 /// Splitting a section into atoms breaks the assumption that `symbol + addend`
-/// stays inside the symbol's own piece. LLVM's GlobalMerge pass is the shape
-/// that matters: it packs several globals into one `_MergedGlobals` blob and
-/// reaches the members as `_MergedGlobals + offset`. Once the pieces are
-/// placed separately, "the symbol's new address + offset" lands in whatever
-/// now follows it. Resolving the ADDRESS instead — find the atom holding the
-/// target, then offset within that — is what ld64 does, and it is what makes
-/// splitting data safe at all.
+/// stays inside the symbol's own piece: once the pieces can be placed
+/// separately, "the symbol's new address + offset" lands in whatever now
+/// follows it. Resolving the ADDRESS instead — find the atom holding the
+/// target, then offset within it — is what ld64 does.
+///
+/// HARDENING, NOT A FIX FOR ANYTHING OBSERVED. Atoms from one section are
+/// currently laid out adjacently and in order, so an addend that reaches past
+/// its own atom still lands on the right bytes by accident. Disabling this
+/// breaks no test and no real program. It is kept because the layout property
+/// it relies on is incidental rather than guaranteed, and the failure it
+/// would cause is a silently wrong address.
 pub fn addr_in_object(
     out_secs: &[OutSec],
     placements: &[Vec<Option<Placement>>],

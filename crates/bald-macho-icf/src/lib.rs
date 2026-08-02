@@ -219,9 +219,14 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 // places keep it. An absolute stores the target ADDRESS in
                 // the field. An `adrp`/`add` pair stores neither — the field
                 // is instruction encoding, and the offset came in the ADDEND
-                // above. Reading the field regardless is how splitting
-                // `__const` picked arbitrary atoms for every pointer that
-                // code reaches through a merged global.
+                // above; reading the field for one of those interprets
+                // instruction bits as an address.
+                //
+                // Hardening: clang names the target of such a pair with an
+                // EXTERN relocation in every case observed, and those are
+                // skipped above, so this arm is not known to be reachable.
+                // It is written the correct way rather than the way that
+                // happens not to be exercised.
                 let target = match addend {
                     Some((_, a)) => a,
                     None => field_at(r.r_address as usize, r.field_width())
