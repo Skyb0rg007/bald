@@ -1319,6 +1319,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         /// An LTO input: bitcode, compiled to a real object once every one of
         /// them is known and the set of symbols to preserve can be computed.
         Bitcode(&'static [u8]),
+        /// An archive holding bitcode members: (Mach-O members, bitcode
+        /// members, whole-archive).
+        ArchiveBitcode(Vec<macho_input::MachoObject>, Vec<(String, &'static [u8])>, bool),
     }
 
     // Order is load-bearing — first definition wins, and section layout
@@ -1361,11 +1364,24 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     let thin = data.starts_with(input::archive::THIN_MAGIC);
                     let name: &'static str = String::leak(path.display().to_string());
                     let members = input::archive::parse_archive(name, data, thin)?;
-                    let parsed = members
+                    // A member built with -flto is BITCODE, not Mach-O. Parsing
+                    // it as Mach-O fails the whole link ("not a 64-bit Mach-O
+                    // object"), which is what any static library built with LTO
+                    // does — the normal result of `ar` over -flto objects.
+                    let (bc, mach): (Vec<_>, Vec<_>) =
+                        members.into_iter().partition(|m| bald_macho_lto::is_bitcode(m.data));
+                    let bc: Vec<(String, &'static [u8])> =
+                        bc.into_iter().map(|m| (m.name.to_string(), m.data)).collect();
+                    let parsed = mach
                             .into_par_iter()
                             // m.data already borrows the archive's mapping.
                             .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data))
                             .collect::<Result<Vec<_>>>()?;
+                    if !bc.is_empty() {
+                        // Whole-archive and -ObjC take every member; otherwise
+                        // the fixpoint below decides which are needed.
+                        return Ok(Loaded::ArchiveBitcode(parsed, bc, *whole));
+                    }
                     if *whole {
                         Ok(Loaded::WholeArchive(parsed))
                     } else if args.objc_load {
@@ -1399,11 +1415,22 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // decided by the reachability fixpoint below.
     let mut archive_members: Vec<macho_input::MachoObject> = Vec::new();
     let mut bitcode: Vec<&'static [u8]> = Vec::new();
+    // Bitcode archive members, pulled in only if the link needs them.
+    let mut bitcode_members: Vec<(String, &'static [u8])> = Vec::new();
     for l in loaded {
         match l {
             Loaded::Object(o) => objects.push(o),
             Loaded::Dylib(p, k, w) => dylib_paths.push((p, k, w)),
             Loaded::Bitcode(d) => bitcode.push(d),
+            Loaded::ArchiveBitcode(ms, bc, whole) => {
+                if whole {
+                    archive_members.extend(ms);
+                    bitcode.extend(bc.into_iter().map(|(_, d)| d));
+                } else {
+                    archive_members.extend(ms);
+                    bitcode_members.extend(bc);
+                }
+            }
             Loaded::Archive(ms) => archive_members.extend(ms),
             Loaded::WholeArchive(ms) => objects.extend(ms),
             Loaded::ObjcArchive(objc, rest) => {
@@ -1466,12 +1493,59 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // then joins the link as an ordinary one. Doing it here, rather than as
     // each input is read, is what allows the preserve set below to be
     // computed from the whole command line.
-    if !bitcode.is_empty() {
+    if !bitcode.is_empty() || !bitcode_members.is_empty() {
         let lib = args.lto_library.clone().or_else(default_lto_library).ok_or_else(|| {
             anyhow::anyhow!(
                 "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
             )
         })?;
+        // Which bitcode ARCHIVE members the link actually needs. An archive
+        // member joins only when it defines something still wanted, and a
+        // bitcode member has no Mach-O symbol table to decide that from —
+        // libLTO is the only thing that can say what it defines.
+        //
+        // To a fixpoint, because one bitcode member may need another, exactly
+        // as ordinary members do.
+        if !bitcode_members.is_empty() {
+            let mut wanted: rustc_hash::FxHashSet<Vec<u8>> = objects
+                .iter()
+                .flat_map(|o| {
+                    o.symbols
+                        .iter()
+                        .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef() && !s.is_common())
+                        .map(|s| o.sym_name(s).to_vec())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for d in &bitcode {
+                wanted.extend(bald_macho_lto::module_symbols(&lib, d)?.undefined);
+            }
+            let syms: Vec<bald_macho_lto::ModuleSymbols> = bitcode_members
+                .iter()
+                .map(|(_, d)| bald_macho_lto::module_symbols(&lib, d))
+                .collect::<Result<Vec<_>>>()?;
+            let mut taken = vec![false; bitcode_members.len()];
+            loop {
+                let mut progress = false;
+                for (i, s) in syms.iter().enumerate() {
+                    if taken[i] || !s.defined.iter().any(|n| wanted.contains(n)) {
+                        continue;
+                    }
+                    taken[i] = true;
+                    progress = true;
+                    wanted.extend(s.undefined.iter().cloned());
+                }
+                if !progress {
+                    break;
+                }
+            }
+            for (i, take) in taken.iter().enumerate() {
+                if *take {
+                    bitcode.push(bitcode_members[i].1);
+                }
+            }
+        }
+
         // What must survive optimisation. libLTO is otherwise free to
         // internalise a definition and delete it, and the link then fails on
         // a symbol the bitcode plainly defined.
@@ -1499,12 +1573,16 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         preserve.sort_unstable();
         preserve.dedup();
 
-        let obj = bald_macho_lto::compile(&lib, &bitcode, &preserve)?;
-        // The result is an ordinary Mach-O object. Leaked for the same reason
-        // every other input is: the parsed object borrows these bytes.
-        let leaked: &'static [u8] = Box::leak(obj.into_boxed_slice());
-        objects.push(macho_input::parse_bytes("<lto>".to_string(), leaked)?);
-        timer.phase("lto");
+        // An archive whose bitcode nobody needs leaves nothing to compile.
+        if !bitcode.is_empty() {
+            let obj = bald_macho_lto::compile(&lib, &bitcode, &preserve)?;
+            // The result is an ordinary Mach-O object. Leaked for the same
+            // reason every other input is: the parsed object borrows these
+            // bytes.
+            let leaked: &'static [u8] = Box::leak(obj.into_boxed_slice());
+            objects.push(macho_input::parse_bytes("<lto>".to_string(), leaked)?);
+            timer.phase("lto");
+        }
     }
 
     extract_archive_members(&mut objects, archive_members);
