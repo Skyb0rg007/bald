@@ -577,7 +577,7 @@ fn is_root_section(sec: &MachoSection) -> bool {
 /// The rule is reachability from roots, and the roots are chosen to be SAFE
 /// rather than minimal, because the cost of being wrong is asymmetric: a
 /// missing atom is a crash in someone's program, an extra one is bytes.
-/// Specifically, every non-code section is a root. That keeps all data,
+/// Specifically, every non-code atom is a root. That keeps all data,
 /// including the ObjC metadata (`__objc_classlist`, `__objc_selrefs`, the
 /// category and protocol lists) that the runtime walks at load time by
 /// scanning sections rather than by referring to symbols — nothing in the
@@ -585,49 +585,140 @@ fn is_root_section(sec: &MachoSection) -> bool {
 /// pull in the code they name, so an ObjC method stays live because its class
 /// list points at it.
 ///
-/// What that leaves strippable is unreferenced CODE, plus whole data sections
-/// that nothing reaches. On a Rust link that is 13.1 MB -> 0.98 MB, against
-/// rustc's own 0.52 MB.
+/// Data IS cut into atoms (see `can_split`), so "every non-code atom is a
+/// root" is far cheaper than it sounds: a live constant keeps itself, not
+/// every other constant its translation unit happened to define. Before that,
+/// one referenced vtable kept every other in the same object and, through
+/// them, all the code they pointed at — worth 123 KB on the Rust link, and
+/// `__const` went from 90 KB over ld64 to 7 KB.
 ///
-/// DATA IS NOT CUT INTO ATOMS, and the remaining ~1.9x is mostly that: a
-/// whole object's `__const` lives or dies together, so one referenced vtable
-/// keeps every other in the same translation unit, and through them the code
-/// they point at.
+/// What remains against ld64 on that link is roughly 335 KB, and it is NOT
+/// this: 172 KB is `__text`, 65 KB is `__eh_frame` kept whole, 23 KB is
+/// `__LLVM,__bitcode` copied through, and 12 KB is `__unwind_info`.
 ///
-/// Cutting data at symbol boundaries was tried and REVERTED. Bisected by
-/// section, `__const` is the one that breaks: splitting it links a Rust
-/// binary that segfaults, while `__data`, `__cfstring` and `__objc_const`
-/// are fine. It is NOT a liveness problem — forcing far more to stay live
-/// (propagating through `__eh_frame`, which inflates the binary to 3.6 MB)
-/// still segfaults, so the split itself produces a wrong image.
-///
-/// WHY THIS MATTERS, measured on the Rust link: bald is 0.98 MB against
-/// rustc's 0.52 MB, and roughly 79% of that 458 KB gap traces to this one
-/// thing — 176 KB of extra `__text`, 90 KB of extra `__const`, and 97 KB of
-/// symbol-table strings which are simply the names OF that extra code (1356
-/// names bald keeps and ld64 does not, 98,635 bytes, 909 of them external).
-/// It is by a distance the most valuable size fix available.
-///
-/// THREE HYPOTHESES HAVE BEEN TRIED AND DISPROVEN, so the next attempt can
-/// skip them:
-///   1. The root set is too small — no: forcing far more to stay live
-///      (propagating through `__eh_frame`, inflating the binary to 3.6 MB)
-///      still segfaults.
-///   2. Extern UNSIGNED relocations were dropping their addends — that was a
-///      real bug and is fixed, and splitting still segfaults afterwards.
-///   3. An addend reaching PAST its symbol's atom needed resolving by target
-///      address the way ld64 does — implemented experimentally
-///      (`addr_in_object`), and it still segfaults.
-///
-/// Splitting data was blocked for a long time by a Rust binary that
-/// segfaulted in early runtime startup. Two bugs in the renumbering pass
-/// above were the cause, and both are invisible while only code is split:
-///
-///  * `ARM64_RELOC_ADDEND` keeps its addend in `r_symbolnum`, the same field
-///    a section-based relocation uses for a section index. The pass rewrote
-///    it as an index, silently changing addends.
-///  * An `adrp`/`add` pair does not store its target in the field the way an
-///    absolute does. Reading the field anyway yields instruction encoding,
-///    so every pointer reached through a merged global (LLVM's GlobalMerge
-///    packs several globals into one `_MergedGlobals` blob and addresses the
-///    members by offset) selected an arbitrary atom.
+pub fn compute_live(
+    objects: &[MachoObject],
+    entry_candidates: &[Vec<u8>],
+    keep_all_globals: bool,
+) -> Vec<Vec<bool>> {
+    let mut live: Vec<Vec<bool>> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
+
+    // name -> every atom defining it. Liveness does not need the precision of
+    // real symbol resolution (which definition wins); marking every candidate
+    // live is conservative in the right direction.
+    let mut defs: FxHashMap<&[u8], Vec<(usize, usize)>> = FxHashMap::default();
+    for (oi, obj) in objects.iter().enumerate() {
+        for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let si = obj.sym_sect[syi] as usize;
+            if si < obj.sections.len() {
+                defs.entry(obj.sym_name(sym)).or_default().push((oi, si));
+            }
+        }
+    }
+
+    let mut work: Vec<(usize, usize)> = Vec::new();
+    let mut mark = |live: &mut Vec<Vec<bool>>, work: &mut Vec<(usize, usize)>, a: (usize, usize)| {
+        if !live[a.0][a.1] {
+            live[a.0][a.1] = true;
+            work.push(a);
+        }
+    };
+
+    for (oi, obj) in objects.iter().enumerate() {
+        for (si, sec) in obj.sections.iter().enumerate() {
+            if is_root_section(sec) {
+                mark(&mut live, &mut work, (oi, si));
+            }
+        }
+        // Symbols the compiler pinned, and — for a dylib, or any link that
+        // keeps its globals — every exported definition.
+        for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let pinned = sym.n_desc & N_NO_DEAD_STRIP != 0;
+            let exported = keep_all_globals && sym.is_ext() && !sym.is_private_ext();
+            if pinned || exported {
+                let si = obj.sym_sect[syi] as usize;
+                if si < obj.sections.len() {
+                    mark(&mut live, &mut work, (oi, si));
+                }
+            }
+        }
+    }
+    // The entry point. This takes the same CANDIDATE LIST the entry-address
+    // lookup uses (`_<entry>`, `_main`, the bare forms), not a single name:
+    // the default entry is `_start`, a Mach-O executable's entry is really
+    // `_main`, and rooting only the former marks nothing live and strips the
+    // entire program.
+    for cand in entry_candidates {
+        if let Some(v) = defs.get(cand.as_slice()) {
+            for a in v.clone() {
+                mark(&mut live, &mut work, a);
+            }
+        }
+    }
+
+    // Propagate across relocations.
+    //
+    // UNWIND DATA IS NOT A ROOT for propagation, though it stays in the image.
+    // `__compact_unwind` holds one record per function, each relocating to
+    // that function, and `__eh_frame` likewise: following those edges marks
+    // every function in every pulled-in object live and strips nothing. The
+    // records instead die with their function — the writers resolve each one
+    // through the function's placement, and a stripped function has none, so
+    // its entry is dropped when __unwind_info is built.
+    while let Some((oi, si)) = work.pop() {
+        let obj = &objects[oi];
+        let Some(sec) = obj.sections.get(si) else { continue };
+        if sec.sectname == "__eh_frame" {
+            continue;
+        }
+        if sec.sectname == "__compact_unwind" {
+            // Not all of a compact-unwind record is a back-reference. Each
+            // 32-byte record is { function, length+encoding, personality,
+            // lsda }, and only the FUNCTION at offset 0 is the edge that
+            // would keep every function alive. The personality routine at +16
+            // is a real dependency — it is ordinary code that nothing else
+            // may reference — so those edges are followed.
+            for r in &sec.relocs {
+                if (r.r_address as u64) % 32 == 0 || !r.is_extern() {
+                    continue;
+                }
+                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
+                if let Some(v) = defs.get(obj.sym_name(sym)) {
+                    for a in v.clone() {
+                        mark(&mut live, &mut work, a);
+                    }
+                }
+            }
+            continue;
+        }
+        for r in &sec.relocs {
+            if r.is_extern() {
+                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
+                if sym.is_defined_sect() {
+                    if let Some(&ts) = obj.sym_sect.get(r.symbolnum() as usize) {
+                        if (ts as usize) < obj.sections.len() {
+                            mark(&mut live, &mut work, (oi, ts as usize));
+                        }
+                    }
+                }
+                // A reference by NAME can land in another object.
+                if let Some(v) = defs.get(obj.sym_name(sym)) {
+                    for &a in v {
+                        mark(&mut live, &mut work, a);
+                    }
+                }
+            } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1) {
+                if ts < obj.sections.len() {
+                    mark(&mut live, &mut work, (oi, ts));
+                }
+            }
+        }
+    }
+    live
+}
