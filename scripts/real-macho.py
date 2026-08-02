@@ -44,6 +44,18 @@ really differ in is the number of load commands, which moves __text by 16
 bytes and moves every address with it. So "passes with -no_fixup_chains"
 means "passes at that layout", not "the fixups are the problem".
 
+KNOWN-BROKEN targets report but do not fail the run, so the harness stays
+usable as a gate while a real defect stays visible. Today that is
+`swift_dynamic`: a Swift DYNAMIC cast (`any as? SomeProtocol`) fails in a
+bald-linked binary and works in an ld64-linked one, from the same object
+file. What has been ruled out: the `__swift5_*` sections are all present, in
+__TEXT, with byte-identical flags, alignment and sizes to ld64's, and the
+conformance descriptor's three relative pointers each resolve into the same
+kind of section (protocol and typeref into __TEXT,__constg_swiftt, the
+witness table into __DATA,__const where ld64 uses __DATA_CONST,__const
+because bald has no __DATA_CONST). Static protocol use — the `swift` target
+below — works, so this is specifically the runtime's conformance lookup.
+
 Usage: real-macho.py [--keep] [--only NAME]
 
 Skips loudly off macOS, and per target when its library is not installed.
@@ -127,6 +139,11 @@ def llvm_libs():
             + cfg("--libs", "core", "aarch64codegen", "aarch64asmparser", "aarch64desc",
                   "aarch64info", "passes", "analysis", "target", "codegen", "--link-static")
             + cfg("--system-libs", "--link-static") + ["-lc++"])
+
+
+# Targets whose failure is a KNOWN, characterised defect: reported every run
+# so it cannot be forgotten, but not counted as a regression.
+KNOWN_BROKEN = {"swift_dynamic"}
 
 
 def brew(pkg):
@@ -321,6 +338,31 @@ int main() {
             libs=llvm_libs(),
             want=42,
         )
+    if shutil.which("swiftc"):
+        t["swift_dynamic"] = dict(
+            ext="swift",
+            src=r'''
+import Foundation
+protocol Describable { func describe() -> String }
+class Widget: Describable {
+    var n: Int = 0
+    func describe() -> String { "Widget(\(n))" }
+}
+func run() -> Int32 {
+    let w = Widget(); w.n = 42
+    // The dynamic cast: resolved by the runtime scanning __swift5_proto,
+    // not by anything the compiler emitted a reference to.
+    let any: Any = w
+    guard let d = any as? Describable else { return 1 }
+    guard d.describe() == "Widget(42)" else { return 2 }
+    return Int32(w.n)
+}
+exit(run())
+''',
+            cflags=[],
+            libs=["-L/usr/lib/swift", "-lswiftCore", "-framework", "Foundation"],
+            want=42,
+        )
     if brew("openssl@3") or brew("openssl"):
         p = brew("openssl@3") or brew("openssl")
         t["openssl"] = dict(
@@ -411,7 +453,7 @@ def main():
         tgts = {k: v for k, v in tgts.items() if k == only}
     print(f"== {len(tgts)} real programs, linked by bald and by ld64.lld, then RUN\n")
 
-    new_bugs, chained_only, ok = [], [], []
+    new_bugs, chained_only, ok, known = [], [], [], []
     # rustc drives the whole link itself (it knows where its rlibs and its
     # own runtime live), so this one is staged the way selfhost.sh stages the
     # ELF self-host: a directory holding an `ld` that IS bald, handed to the
@@ -502,6 +544,14 @@ def main():
             continue
         b, nc = runs["bald"], runs["bald-nochain"]
         ds = runs.get("bald-strip")
+        # A known-broken target is classified before anything else, so its
+        # defect is reported once rather than re-diagnosed as whichever
+        # comparison happens to notice it first.
+        if name in KNOWN_BROKEN and b[0] != ref[0]:
+            print(f"  {name:12s} KNOWN-BROKEN  bald={b[0]!r} (ref {ref[0]}) "
+                  f"— see the note at the top of this file")
+            known.append(name)
+            continue
         if ds and (ds[0] != ref[0] or ds[1] != ref[1]):
             print(f"  {name:12s} FAILS     -dead_strip changed behaviour: {ds[0]!r} (ref {ref[0]})")
             new_bugs.append(name + " (-dead_strip)")
@@ -523,7 +573,7 @@ def main():
             keep = True
 
     print(f"\n{len(ok)} correct, {len(chained_only)} correct only with -no_fixup_chains, "
-          f"{len(new_bugs)} failing both ways")
+          f"{len(new_bugs)} failing both ways, {len(known)} known-broken")
     if chained_only:
         print(f"  chained-fixups only: {', '.join(chained_only)}")
     if new_bugs:
