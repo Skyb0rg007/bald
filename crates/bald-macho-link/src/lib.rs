@@ -1033,7 +1033,12 @@ pub fn link(
     // one dependency.
     const MAXPATHLEN: u64 = 1024;
     let headerpad = {
-        let explicit = opts.headerpad.unwrap_or(0);
+        // ld64 reserves 32 bytes even when nothing asks for it, which is
+        // enough for a modest install-name change. Reserving none meant
+        // install_name_tool failed on any binary not built with an explicit
+        // -headerpad, where ld64 leaves a little room.
+        const DEFAULT_HEADERPAD: u64 = 32;
+        let explicit = opts.headerpad.unwrap_or(DEFAULT_HEADERPAD);
         let max = if opts.headerpad_max {
             let names = dylibs.len() as u64 + u64::from(dylib && !bundle);
             names * MAXPATHLEN
