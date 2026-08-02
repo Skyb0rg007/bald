@@ -202,6 +202,8 @@ pub struct Args {
     /// `-dependency_info <path>`: where to write the file Xcode reads back to
     /// decide what needs rebuilding.
     pub dependency_info: Option<PathBuf>,
+    /// `-sectcreate <seg> <sect> <file>`: extra sections taken from files.
+    pub sectcreate: Vec<(String, String, PathBuf)>,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -313,6 +315,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut compatibility_version: Option<u32> = None;
     let mut current_version: Option<u32> = None;
     let mut dependency_info: Option<PathBuf> = None;
+    let mut sectcreate: Vec<(String, String, PathBuf)> = Vec::new();
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -563,6 +566,16 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // Xcode passes -dependency_info on every link and reads the file
             // back to decide what to rebuild. See `write_dependency_info`.
             "-dependency_info" => dependency_info = Some(PathBuf::from(next(arg)?)),
+            // -sectcreate <segment> <section> <file>: put a file's bytes in the
+            // output as a section of their own. This is how a macOS command
+            // line tool carries its Info.plist (__TEXT,__info_plist), which
+            // codesigning and entitlements read back out of the binary.
+            "-sectcreate" | "-segcreate" => {
+                let seg = next(arg)?.to_string();
+                let sect = next(arg)?.to_string();
+                let path = PathBuf::from(next(arg)?);
+                sectcreate.push((seg, sect, path));
+            }
             // Consuming the argument matters as much as honouring it: left
             // unhandled, the FILE became the first input, and since format
             // dispatch reads the first input's magic, a Mach-O link silently
@@ -843,6 +856,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         compatibility_version,
         current_version,
         dependency_info,
+        sectcreate,
         bundle,
         objc_load,
         discard_locals,

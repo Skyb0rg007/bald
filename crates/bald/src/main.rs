@@ -1517,6 +1517,30 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             })
             .collect::<Result<Vec<_>>>()?
     };
+    // -sectcreate contents, read before the link so a missing file fails here
+    // rather than half way through writing the output.
+    let sectcreate: Vec<(String, String, Vec<u8>)> = args
+        .sectcreate
+        .iter()
+        .map(|(seg, sect, path)| -> Result<_> {
+            // bald emits a fixed set of segments (__PAGEZERO, __TEXT, __DATA,
+            // __LINKEDIT), so a section asking for any other one would be
+            // written into __DATA while still naming its own segment — an
+            // image otool reports as "does not match segment". Refusing is
+            // better than emitting that quietly; the common uses
+            // (__TEXT,__info_plist and friends) are unaffected.
+            if seg != "__TEXT" && seg != "__DATA" {
+                return Err(anyhow::anyhow!(
+                    "-sectcreate {seg},{sect}: bald can only add sections to \
+                     __TEXT or __DATA, not a new segment"
+                ));
+            }
+            let data = std::fs::read(path)
+                .map_err(|e| anyhow::anyhow!("cannot read -sectcreate {}: {e}", path.display()))?;
+            Ok((seg.clone(), sect.clone(), data))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
     let opts = macho_layout::MachoOpts {
         kind: if args.bundle {
             macho_layout::OutputKind::Bundle
@@ -1535,6 +1559,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         flat_namespace: args.flat_namespace,
         compatibility_version: args.compatibility_version,
         current_version: args.current_version,
+        sectcreate: &sectcreate,
         // -s implies dropping locals too.
         discard_locals: args.discard_locals || args.strip_all,
         icf: match args.icf {

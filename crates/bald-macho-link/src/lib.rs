@@ -634,6 +634,30 @@ pub fn link(
         out_secs.len() - 1
     });
 
+    // -sectcreate sections: contents come from a file rather than from any
+    // input object, so they carry no relocations and no symbols. They are
+    // ordinary output sections in every other respect.
+    let sectcreate_secs: Vec<(usize, &[u8])> = opts
+        .sectcreate
+        .iter()
+        .map(|(seg, sect, data)| {
+            out_secs.push(OutSec {
+                segname: seg.clone(),
+                sectname: sect.clone(),
+                flags: S_REGULAR,
+                align_pow2: 0,
+                size: data.len() as u64,
+                addr: 0,
+                offset: 0,
+                zerofill: false,
+                reserved1: 0,
+                reserved2: 0,
+                parts: Vec::new(),
+            });
+            (out_secs.len() - 1, data.as_slice())
+        })
+        .collect();
+
     let unwind_size = bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, pers_names.len());
     let unwind_sec = (unwind_size > 0).then(|| {
         out_secs.push(OutSec {
@@ -974,6 +998,11 @@ pub fn link(
             let dst = os.offset as usize + off as usize;
             out[dst..dst + bytes.len()].copy_from_slice(bytes);
         }
+    }
+
+    for &(si, data) in &sectcreate_secs {
+        let at = out_secs[si].offset as usize;
+        out[at..at + data.len()].copy_from_slice(data);
     }
 
     // Emit stub entries (arm64: adrp x16, got@page; ldr x16, [x16, off]; br x16).

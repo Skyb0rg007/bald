@@ -114,6 +114,8 @@ pub struct MachoOpts<'a> {
     /// `-compatibility_version` / `-current_version` for LC_ID_DYLIB.
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
+    /// `-sectcreate`: (segment, section, contents) to emit verbatim.
+    pub sectcreate: &'a [(String, String, Vec<u8>)],
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).
