@@ -128,6 +128,31 @@ pub struct MachoOpts<'a> {
     pub headerpad_max: bool,
 }
 
+/// One output segment: a named, page-aligned span holding some of the output
+/// sections.
+///
+/// bald used to emit a fixed set — __PAGEZERO, __TEXT, __DATA, __LINKEDIT —
+/// with the two interesting ones hardcoded everywhere from address assignment
+/// to which segment index a rebase names. Describing them as data instead is
+/// what lets __DATA_CONST exist: the writable data an image never changes
+/// after dyld has applied its fixups belongs in a segment that can then be
+/// made read-only, which is what ld64 does and what leaves a bald-linked
+/// image with more writable pages than it needs.
+#[derive(Clone)]
+pub struct SegOut {
+    pub name: String,
+    pub vmaddr: u64,
+    pub vmsize: u64,
+    pub fileoff: u64,
+    pub filesize: u64,
+    pub maxprot: i32,
+    pub initprot: i32,
+    /// segment_command_64.flags, e.g. SG_READ_ONLY for __DATA_CONST.
+    pub flags: u32,
+    /// Indices into `out_secs`, in emission order.
+    pub members: Vec<usize>,
+}
+
 /// A merged output section (all input sections sharing a seg/sect name).
 pub struct OutSec {
     pub segname: String,

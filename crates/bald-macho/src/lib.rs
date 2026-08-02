@@ -82,6 +82,10 @@ pub const LC_DYLD_EXPORTS_TRIE: u32 = 0x33 | LC_REQ_DYLD;
 
 // --- VM protection ---------------------------------------------------------
 
+/// segment_command_64.flags: dyld applies this segment's fixups and then
+/// removes write permission. What makes __DATA_CONST worth having.
+pub const SG_READ_ONLY: u32 = 0x10;
+
 pub const VM_PROT_READ: i32 = 0x1;
 pub const VM_PROT_WRITE: i32 = 0x2;
 pub const VM_PROT_EXECUTE: i32 = 0x4;

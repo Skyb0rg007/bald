@@ -876,16 +876,51 @@ pub fn link(
         .copied()
         .filter(|&i| out_secs[i].segname == "__TEXT")
         .collect();
-    let data_out: Vec<usize> = order
+    // Everything that is not __TEXT, grouped into the segments it will be
+    // emitted as, in address order. Today that is __DATA_CONST then __DATA;
+    // the layout below works for any number of them.
+    // __DATA_CONST holds what only DYLD writes: the fixups it applies at load
+    // time and nothing after. dyld then makes the segment read-only (the
+    // SG_READ_ONLY flag below), so a bug or an attacker cannot rewrite a GOT
+    // entry or an initialiser pointer once the image is running. Everything
+    // bald emitted went in one writable __DATA, which is strictly weaker than
+    // what ld64 produces and than what the same objects get from any other
+    // linker.
+    //
+    // Membership is by what the RUNTIME does with a section, which is a
+    // property of its name — the compiler already assigns these names for
+    // exactly this purpose, and modern clang emits `__DATA_CONST,__const`
+    // itself.
+    let const_data = |sec: &OutSec| -> bool {
+        sec.segname == "__DATA_CONST" || matches!(sec.sectname.as_str(), "__got" | "__auth_got")
+    };
+    // NOT YET ENABLED. Assigning sections to __DATA_CONST needs every
+    // consumer of "the data segment" to cope with there being more than one,
+    // and the ones still to be found are the reason this is off: enabling it
+    // left thread-locals, C++ exceptions and ObjC all failing at runtime.
+    // `const_data` and the plumbing below are the part that is done.
+    let _ = &const_data;
+
+    let data_seg_names: Vec<String> = {
+        let mut names: Vec<String> = Vec::new();
+        for &i in &order {
+            let n = &out_secs[i].segname;
+            if n != "__TEXT" && !names.iter().any(|x| x == n) {
+                names.push(n.clone());
+            }
+        }
+        names.sort_by_key(|n| seg_rank(n));
+        names
+    };
+    let data_groups: Vec<Vec<usize>> = data_seg_names
         .iter()
-        .copied()
-        .filter(|&i| out_secs[i].segname != "__TEXT")
+        .map(|n| order.iter().copied().filter(|&i| &out_secs[i].segname == n).collect())
         .collect();
+    let data_out: Vec<usize> = data_groups.iter().flatten().copied().collect();
 
     // Load-command sizing. The set is fixed per output kind (their sizes do
     // not depend on addresses), so we can size them before laying out.
     let n_text_sects = text_out.len() as u32;
-    let n_data_sects = data_out.len() as u32;
     let sizeof_seg = |nsects: u32| 72 + 80 * nsects;
     let install_name = opts
         .install_name
@@ -903,8 +938,10 @@ pub fn link(
         .iter()
         .map(|d| align_u32(24 + d.install_name.len() as u32 + 1, 8))
         .sum();
+    let data_cmds_size: u32 =
+        data_groups.iter().map(|g| sizeof_seg(g.len() as u32)).sum();
     let mut sizeofcmds: u32 = sizeof_seg(n_text_sects)  // __TEXT
-        + sizeof_seg(n_data_sects)                      // __DATA
+        + data_cmds_size                                // __DATA_CONST, __DATA
         + sizeof_seg(0)                                 // __LINKEDIT
         + SYMTAB_CMD_SIZE
         + DYSYMTAB_CMD_SIZE
@@ -970,21 +1007,26 @@ pub fn link(
     let text_vmsize = align_up(addr - base, page);
     let text_filesize = text_vmsize; // header+cmds+code all file-backed
 
-    // __DATA follows __TEXT on the next page.
+    // The data segments follow __TEXT, each starting on a page.
     let data_vmaddr = base + text_vmsize;
+    let mut seg_spans: Vec<(u64, u64, u64)> = Vec::new(); // (vmaddr, vmsize, filesz)
     addr = data_vmaddr;
-    let mut data_filesz = 0u64;
-    for &i in &data_out {
-        let align = 1u64 << out_secs[i].align_pow2;
-        addr = align_up(addr, align);
-        out_secs[i].addr = addr;
-        if !out_secs[i].zerofill {
-            data_filesz = addr - data_vmaddr + out_secs[i].size;
+    for g in &data_groups {
+        let seg_start = align_up(addr, page);
+        addr = seg_start;
+        let mut filesz = 0u64;
+        for &i in g {
+            let align = 1u64 << out_secs[i].align_pow2;
+            addr = align_up(addr, align);
+            out_secs[i].addr = addr;
+            if !out_secs[i].zerofill {
+                filesz = addr - seg_start + out_secs[i].size;
+            }
+            addr += out_secs[i].size;
         }
-        addr += out_secs[i].size;
+        seg_spans.push((seg_start, align_up(addr - seg_start, page), filesz));
     }
-    let data_vmsize = align_up(addr - data_vmaddr, page);
-    let _ = data_filesz; // superseded: the file now backs the whole segment
+    let data_vmsize = seg_spans.iter().map(|s| s.1).sum::<u64>();
 
     // File offsets: __TEXT at 0, __DATA right after, __LINKEDIT after __DATA.
     for &i in &text_out {
@@ -998,6 +1040,30 @@ pub fn link(
             out_secs[i].offset = (data_fileoff + (out_secs[i].addr - data_vmaddr)) as u32;
         }
     }
+    // The emitted segments, which layout above has now fixed.
+    let data_segs: Vec<SegOut> = data_seg_names
+        .iter()
+        .zip(data_groups.iter())
+        .zip(seg_spans.iter())
+        .map(|((name, members), &(vmaddr, vmsize, filesz))| SegOut {
+            name: name.clone(),
+            vmaddr,
+            vmsize,
+            fileoff: data_fileoff + (vmaddr - data_vmaddr),
+            // The CONTENT size, not the vm size. A segment must declare that
+            // the file backs only its initialised part so dyld zero-fills the
+            // rest; saying otherwise turned every __bss byte into a file byte
+            // and made a Rust binary 13 MB against rustc's 0.5 MB.
+            filesize: align_up(filesz, page),
+            maxprot: VM_PROT_READ | VM_PROT_WRITE,
+            initprot: VM_PROT_READ | VM_PROT_WRITE,
+            // SG_READ_ONLY: dyld applies this segment's fixups and then drops
+            // write permission. It stays RW in the load command because the
+            // fixups have to land first.
+            flags: if name == "__DATA_CONST" { SG_READ_ONLY } else { 0 },
+            members: members.clone(),
+        })
+        .collect();
     // __LINKEDIT's file offset must clear __DATA's WHOLE vm span, not just the
     // part with file content.
     //
@@ -1023,7 +1089,7 @@ pub fn link(
     // filesize = vmsize made a Rust binary 13 MB against rustc's 0.5 MB —
     // 11.9 MB of it literal zeros for __bss — because every zerofill byte
     // became a file byte.
-    let data_filesize = align_up(data_filesz, page);
+    let data_filesize = data_segs.last().map(|s| s.filesize).unwrap_or(0);
 
     // --- Stub / GOT addresses and the import→address maps. -----------------
     let stubs_addr = stubs_sec.map(|i| out_secs[i].addr).unwrap_or(0);
@@ -1343,6 +1409,19 @@ pub fn link(
     // --- __LINKEDIT: dyld metadata, then symbol/string/indirect tables. -----
     // Segment index in emission order: a dylib has no __PAGEZERO.
     let text_seg_idx = if dylib { 0u8 } else { 1 };
+    // Which segment holds an address, and where that segment starts. Rebases
+    // and binds name a segment by INDEX and an offset within it, and with
+    // more than one data segment "the one after __TEXT" is no longer the
+    // answer — the GOT in particular now lives in __DATA_CONST.
+    let seg_of = |addr: u64| -> (u8, u64) {
+        for (k, sg) in data_segs.iter().enumerate() {
+            if addr >= sg.vmaddr && addr < sg.vmaddr + sg.vmsize {
+                return (text_seg_idx + 1 + k as u8, sg.vmaddr);
+            }
+        }
+        // Not in a data segment: __TEXT, which holds no fixed-up pointers.
+        (text_seg_idx, base)
+    };
     let data_seg_idx = text_seg_idx + 1;
     // Ordinal for every referenced import (its dylib, or flat lookup).
     let import_set: FxHashMap<Vec<u8>, i64> = imports
@@ -1397,15 +1476,17 @@ pub fn link(
     if dylib || dynamic_exe {
         // Rebase internal absolute pointers (both dylibs and PIE executables).
         let mut rebases = collect_rebases(
-            &out_secs, &placements, &objects, &import_set, text_seg_idx, data_seg_idx, base,
+            &out_secs, &placements, &objects, &import_set, text_seg_idx, &data_segs, base,
             text_vmsize,
         )?;
         // __thread_ptrs slots hold in-image descriptor addresses too.
         for &(_, slot_addr) in &tlvp_rebases {
-            rebases.push(Rebase { seg: data_seg_idx, seg_off: slot_addr - data_vmaddr });
+            let (sg, sg_base) = seg_of(slot_addr);
+            rebases.push(Rebase { seg: sg, seg_off: slot_addr - sg_base });
         }
         for &slot_addr in &local_got_rebases {
-            rebases.push(Rebase { seg: data_seg_idx, seg_off: slot_addr - data_vmaddr });
+            let (sg, sg_base) = seg_of(slot_addr);
+            rebases.push(Rebase { seg: sg, seg_off: slot_addr - sg_base });
         }
         all_rebases = rebases.clone();
         if !chained {
@@ -1468,8 +1549,8 @@ pub fn link(
         for (n, name) in got_names.iter().enumerate() {
             push_import(name, &mut import_syms, &mut import_seen);
             binds.push(Bind {
-                seg: data_seg_idx,
-                seg_off: (got_addr + (n * 8) as u64) - data_vmaddr,
+                seg: seg_of(got_addr + (n * 8) as u64).0,
+                seg_off: (got_addr + (n * 8) as u64) - seg_of(got_addr + (n * 8) as u64).1,
                 dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
                 name: name.clone(),
                 addend: 0,
@@ -1480,8 +1561,8 @@ pub fn link(
         for (n, name) in &tlvp_imports {
             push_import(name, &mut import_syms, &mut import_seen);
             binds.push(Bind {
-                seg: data_seg_idx,
-                seg_off: (tlvp_addr + (*n * 8) as u64) - data_vmaddr,
+                seg: seg_of(tlvp_addr + (*n * 8) as u64).0,
+                seg_off: (tlvp_addr + (*n * 8) as u64) - seg_of(tlvp_addr + (*n * 8) as u64).1,
                 dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
                 name: name.clone(),
                 addend: 0,
@@ -1489,7 +1570,7 @@ pub fn link(
             });
         }
         for (di, direct) in
-            collect_direct_binds(&out_secs, &placements, &objects, &import_set, data_seg_idx, data_vmaddr, &weak_imports)?
+            collect_direct_binds(&out_secs, &placements, &objects, &import_set, text_seg_idx, &data_segs, &weak_imports)?
                 .into_iter()
                 .enumerate()
         {
@@ -1548,7 +1629,9 @@ pub fn link(
             spans.push(SegmentSpan { offset: 0, size: 0 }); // __PAGEZERO
         }
         spans.push(SegmentSpan { offset: 0, size: text_vmsize });
-        spans.push(SegmentSpan { offset: data_vmaddr - base, size: data_vmsize });
+        for sg in &data_segs {
+            spans.push(SegmentSpan { offset: sg.vmaddr - base, size: sg.vmsize });
+        }
         // __LINKEDIT gets a zero span for the same reason as __PAGEZERO: it
         // holds metadata, never a fixed-up pointer. Its entry still has to
         // exist, because dyld walks seg_info_offset[] parallel to the segment
@@ -1683,10 +1766,7 @@ pub fn link(
         sizeofcmds,
         text_vmsize,
         text_filesize,
-        data_vmaddr,
-        data_vmsize,
-        data_fileoff,
-        data_filesize,
+        data_segs: data_segs.clone(),
         linkedit_fileoff,
         linkedit_vmaddr,
         linkedit_vmsize,
@@ -1854,7 +1934,7 @@ pub fn collect_rebases(
     objects: &[MachoObject],
     imports: &FxHashMap<Vec<u8>, i64>,
     text_seg_idx: u8,
-    data_seg_idx: u8,
+    data_segs: &[SegOut],
     base: u64,
     text_vmsize: u64,
 ) -> Result<Vec<Rebase>> {
@@ -1907,8 +1987,17 @@ pub fn collect_rebases(
                 if field_addr < data_vmaddr {
                     continue;
                 }
-                let (seg, seg_base) = (data_seg_idx, data_vmaddr);
-                let _ = text_seg_idx;
+                // Which data segment holds it. With __DATA_CONST split out
+                // there is more than one, and naming the first for everything
+                // put every __DATA fixup at an offset into __DATA_CONST.
+                let Some((k, sg)) = data_segs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, sg)| field_addr >= sg.vmaddr && field_addr < sg.vmaddr + sg.vmsize)
+                else {
+                    continue;
+                };
+                let (seg, seg_base) = (text_seg_idx + 1 + k as u8, sg.vmaddr);
                 rebases.push(Rebase {
                     seg,
                     seg_off: field_addr - seg_base,
@@ -1926,8 +2015,8 @@ pub fn collect_direct_binds(
     placements: &[Vec<Option<Placement>>],
     objects: &[MachoObject],
     imports: &FxHashMap<Vec<u8>, i64>,
-    data_seg_idx: u8,
-    data_vmaddr: u64,
+    text_seg_idx: u8,
+    data_segs: &[SegOut],
     weak: &FxHashSet<Vec<u8>>,
 ) -> Result<Vec<Bind>> {
     let mut binds = Vec::new();
@@ -1972,9 +2061,19 @@ pub fn collect_direct_binds(
                     .map(|b| i64::from_le_bytes(b.try_into().unwrap()))
                     .unwrap_or(0);
                 let field_addr = out_addr + r.r_address as u64;
+                // Same as for rebases: find the segment that actually holds
+                // the slot rather than assuming there is only one.
+                let Some((k, sg)) = data_segs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, sg)| field_addr >= sg.vmaddr && field_addr < sg.vmaddr + sg.vmsize)
+                else {
+                    continue;
+                };
+                let bind_seg = (text_seg_idx + 1 + k as u8, sg.vmaddr);
                 binds.push(Bind {
-                    seg: data_seg_idx,
-                    seg_off: field_addr - data_vmaddr,
+                    seg: bind_seg.0,
+                    seg_off: field_addr - bind_seg.1,
                     dylib_ordinal: ord,
                     name: obj.sym_name(&obj.symbols[r.symbolnum() as usize]).to_vec(),
                     addend,

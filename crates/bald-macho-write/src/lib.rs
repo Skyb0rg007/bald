@@ -517,10 +517,9 @@ pub struct CommandInputs<'a> {
     pub sizeofcmds: u32,
     pub text_vmsize: u64,
     pub text_filesize: u64,
-    pub data_vmaddr: u64,
-    pub data_vmsize: u64,
-    pub data_fileoff: u64,
-    pub data_filesize: u64,
+    /// The data segments, in address order: __DATA_CONST then __DATA today,
+    /// but the writer only loops over whatever it is given.
+    pub data_segs: Vec<SegOut>,
     pub linkedit_fileoff: u64,
     pub linkedit_vmaddr: u64,
     pub linkedit_vmsize: u64,
@@ -576,6 +575,20 @@ pub fn write_header_and_commands(
         .any(|s| s.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES);
     let tlv_flag = if has_tlv { MH_HAS_TLV_DESCRIPTORS } else { 0 };
 
+    // The counts below assume ONE data segment, which was true when __DATA
+    // was the only one. The adjustment is SIGNED: splitting out __DATA_CONST
+    // adds a command, and an image with no data at all — which happens, and
+    // which several tests link — now emits none where the count still
+    // expected one.
+    //
+    // Getting this wrong does not truncate the file; the later commands are
+    // still written. It makes everything after them invisible, including
+    // LC_CODE_SIGNATURE, and arm64 kills an unsigned image with no
+    // diagnostic. Counting one too MANY is just as bad in the other
+    // direction: dyld reads whatever follows as a load command.
+    let seg_delta = c.data_segs.len() as i64 - 1;
+    let adjust = |n: u32| -> u32 { (n as i64 + seg_delta).max(0) as u32 };
+
     // Every command set also ends with LC_CODE_SIGNATURE (+1).
     // -flat_namespace: dyld resolves by name across every loaded image, which
     // is precisely what MH_TWOLEVEL says the image does NOT do.
@@ -598,10 +611,12 @@ pub fn write_header_and_commands(
             if c.bundle { MH_BUNDLE } else { MH_DYLIB },
             flags,
             // A bundle omits LC_ID_DYLIB.
-            11 - c.bundle as u32
-                + c.chained as u32
-                + c.dylib_names.len() as u32
-                + c.rpaths.len() as u32,
+            adjust(
+                11 - c.bundle as u32
+                    + c.chained as u32
+                    + c.dylib_names.len() as u32
+                    + c.rpaths.len() as u32,
+            ),
         )
     } else if c.dynamic_exe {
         // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
@@ -609,11 +624,16 @@ pub fn write_header_and_commands(
         (
             MH_EXECUTE,
             MH_DYLDLINK | two_level | MH_PIE | tlv_flag,
-            12 + c.chained as u32 + c.dylib_names.len() as u32 + c.rpaths.len() as u32 + 1,
+            adjust(
+                12 + c.chained as u32
+                    + c.dylib_names.len() as u32
+                    + c.rpaths.len() as u32
+                    + 1,
+            ),
         )
     } else {
         // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
-        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, 10u32 + 1)
+        (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(10u32 + 1))
     };
     let hdr = MachHeader64 {
         magic: MH_MAGIC_64,
@@ -658,24 +678,28 @@ pub fn write_header_and_commands(
         c.text_filesize,
         VM_PROT_READ | VM_PROT_EXECUTE,
         VM_PROT_READ | VM_PROT_EXECUTE,
+        0,
         out_secs,
         text_out,
     );
 
-    // __DATA (with sections).
-    write_segment_with_sects(
-        out,
-        &mut off,
-        "__DATA",
-        c.data_vmaddr,
-        c.data_vmsize,
-        c.data_fileoff,
-        c.data_filesize,
-        VM_PROT_READ | VM_PROT_WRITE,
-        VM_PROT_READ | VM_PROT_WRITE,
-        out_secs,
-        data_out,
-    );
+    // The data segments, each with its own sections and protections.
+    for seg in &c.data_segs {
+        write_segment_with_sects(
+            out,
+            &mut off,
+            &seg.name,
+            seg.vmaddr,
+            seg.vmsize,
+            seg.fileoff,
+            seg.filesize,
+            seg.maxprot,
+            seg.initprot,
+            seg.flags,
+            out_secs,
+            &seg.members,
+        );
+    }
 
     // __LINKEDIT.
     let le = SegmentCommand64 {
@@ -925,6 +949,7 @@ pub fn write_segment_with_sects(
     filesize: u64,
     maxprot: i32,
     initprot: i32,
+    flags: u32,
     out_secs: &[OutSec],
     members: &[usize],
 ) {
@@ -940,7 +965,7 @@ pub fn write_segment_with_sects(
         maxprot,
         initprot,
         nsects,
-        flags: 0,
+        flags,
     };
     out[*off..*off + 72].copy_from_slice(bytemuck::bytes_of(&seg));
     *off += 72;
