@@ -1554,6 +1554,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         chained_fixups: !args.no_fixup_chains,
         exported_symbols: args.exported_symbols.as_deref(),
         unexported_symbols: args.unexported_symbols.as_deref(),
+        order_file: args.order_file.as_deref(),
         rpaths: &args.rpath,
         dead_strip: args.dead_strip,
         undefined_dynamic: args.undefined_dynamic,

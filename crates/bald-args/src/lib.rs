@@ -206,6 +206,8 @@ pub struct Args {
     pub sectcreate: Vec<(String, String, PathBuf)>,
     /// `-sectalign <seg> <sect> <n>`: minimum alignment, as a power of two.
     pub sectalign: Vec<(String, String, u32)>,
+    /// `-order_file`: symbol names, in the order their code should be laid out.
+    pub order_file: Option<Vec<String>>,
     /// `-unexported_symbols_list`: names that must not be external.
     pub unexported_symbols: Option<Vec<String>>,
     /// `-headerpad <hex>`: bytes to reserve after the load commands.
@@ -327,6 +329,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut sectcreate: Vec<(String, String, PathBuf)> = Vec::new();
     let mut sectalign: Vec<(String, String, u32)> = Vec::new();
     let mut unexported_symbols: Option<Vec<String>> = None;
+    let mut order_file: Option<Vec<String>> = None;
     let mut headerpad: Option<u64> = None;
     let mut headerpad_max = false;
     let mut export_dynamic = false;
@@ -658,10 +661,26 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                         .collect(),
                 );
             }
-            // An ordering hint: ignoring it leaves the natural order, which is
-            // slower for the cases this is used to tune, not wrong.
+            // Symbol layout order, used to put startup code together so a
+            // launch touches fewer pages. Each line names a symbol, optionally
+            // prefixed with an architecture and/or the object it came from:
+            //   _main / arm64:_main / foo.o:_main / arm64:foo.o:_main
+            // bald keys on the symbol alone, so a file that distinguishes
+            // architectures orders more than it meant to — harmless, since the
+            // names that do not exist in this link are simply not found.
             "-order_file" => {
-                let _ = next(arg)?;
+                let path = next(arg)?.to_string();
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| anyhow::anyhow!("cannot read -order_file {path}: {e}"))?;
+                aux_hash = aux_hash.rotate_left(13) ^ fnv1a(text.as_bytes());
+                order_file = Some(
+                    text.lines()
+                        .map(|l| l.split('#').next().unwrap_or("").trim())
+                        .filter(|l| !l.is_empty())
+                        .map(|l| l.rsplit(':').next().unwrap_or(l).trim().to_string())
+                        .filter(|l| !l.is_empty())
+                        .collect(),
+                );
             }
             "-no_fixup_chains" => no_fixup_chains = true,
             "-fixup_chains" => no_fixup_chains = false,
@@ -919,6 +938,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         sectcreate,
         sectalign,
         unexported_symbols,
+        order_file,
         headerpad,
         headerpad_max,
         bundle,

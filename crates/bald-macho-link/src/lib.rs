@@ -168,9 +168,67 @@ pub fn link(
     // placements[obj][sect] = Placement
     let mut placements: Vec<Vec<Option<Placement>>> = Vec::with_capacity(objects.len());
 
-    for (oi, obj) in objects.iter().enumerate() {
-        let mut pls = vec![None; obj.sections.len()];
-        for (si, sec) in obj.sections.iter().enumerate() {
+    // -order_file: which atoms are laid out first.
+    //
+    // Merging follows this order, so an atom named early lands early within
+    // whichever output section it belongs to. Everything else keeps input
+    // order behind it, which is what makes the no-order-file path produce
+    // byte-identical output to before.
+    //
+    // The point is startup: naming the functions a launch actually runs puts
+    // them on the same few pages instead of scattered across the image.
+    let visit: Vec<(usize, usize)> = {
+        let default = || -> Vec<(usize, usize)> {
+            objects
+                .iter()
+                .enumerate()
+                .flat_map(|(oi, o)| (0..o.sections.len()).map(move |si| (oi, si)))
+                .collect()
+        };
+        match opts.order_file {
+            None => default(),
+            Some(list) => {
+                let rank: FxHashMap<&[u8], usize> = list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (n.as_bytes(), i))
+                    .collect();
+                // An atom's rank is the best rank of any symbol it defines:
+                // one atom can carry several names, and the earliest listed
+                // is the one the caller meant to place.
+                let mut ranked: Vec<(usize, usize, usize)> = Vec::new();
+                let mut rest: Vec<(usize, usize)> = Vec::new();
+                for (oi, obj) in objects.iter().enumerate() {
+                    let mut best: FxHashMap<usize, usize> = FxHashMap::default();
+                    for (syi, sym) in obj.symbols.iter().enumerate() {
+                        if sym.is_stab() || !sym.is_defined_sect() {
+                            continue;
+                        }
+                        if let Some(&r) = rank.get(obj.sym_name(sym)) {
+                            let si = obj.sym_sect[syi] as usize;
+                            let e = best.entry(si).or_insert(r);
+                            *e = (*e).min(r);
+                        }
+                    }
+                    for si in 0..obj.sections.len() {
+                        match best.get(&si) {
+                            Some(&r) => ranked.push((r, oi, si)),
+                            None => rest.push((oi, si)),
+                        }
+                    }
+                }
+                ranked.sort_unstable();
+                ranked.into_iter().map(|(_, oi, si)| (oi, si)).chain(rest).collect()
+            }
+        }
+    };
+
+    let mut placements: Vec<Vec<Option<Placement>>> =
+        objects.iter().map(|o| vec![None; o.sections.len()]).collect();
+    {
+        for &(oi, si) in &visit {
+            let obj = &objects[oi];
+            let sec = &obj.sections[si];
             // Skip the Mach-O unwind bookkeeping sections for v1.
             if sec.segname == "__LD" || sec.sectname == "__compact_unwind" {
                 continue;
@@ -226,12 +284,11 @@ pub fn link(
             let off = os.size;
             os.parts.push((oi, si, off));
             os.size += sec.size;
-            pls[si] = Some(Placement {
+            placements[oi][si] = Some(Placement {
                 out_sec: idx,
                 offset: off,
             });
         }
-        placements.push(pls);
     }
     // Second pass: point each folded atom at the copy that survived.
     for (&(oi, si), &(ro, rs)) in &folds {
