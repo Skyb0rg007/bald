@@ -203,14 +203,32 @@ pub fn apply_relocs_arm64(
 
         match rtype {
             ARM64_RELOC_UNSIGNED => {
-                // Non-extern relocs carry an implicit addend in the field: the
-                // target section's in-object address must be rebased.
-                let implicit = if r.is_extern() {
-                    0
-                } else {
-                    read_field(out, field, r.field_width())
-                        .wrapping_sub(section_in_addr(objects, oi, r))
-                };
+                // The addend is IMPLICIT — Mach-O keeps it in the field, not
+                // in the relocation — and that is true of extern relocations
+                // too, which this used to treat as always zero.
+                //
+                // The assembler wrote `target's in-object address + addend`.
+                // Subtracting what the target was in the object leaves the
+                // addend, which is then added to the linked address. For a
+                // section-based relocation that baseline is the section's
+                // address; for a symbol it is the symbol's value.
+                //
+                // Losing it is not a rounding error. Swift class metadata
+                // stores its rodata pointer as `rodata + 2`, the low bit being
+                // SWIFT_CLASS_IS_SWIFT_MASK — the flag that tells the runtime
+                // this is a Swift class at all. Dropping the +2 left every
+                // Swift class looking like a plain Objective-C one:
+                // `type(of:)` reported the mangled ObjC name (`_TtC1r6Widget`
+                // instead of `Widget`) and every dynamic cast to a protocol
+                // returned nil, with no diagnostic anywhere.
+                // The two relocation kinds store it differently. A SECTION
+                // based one holds the target's in-object ADDRESS, so the
+                // section's own address has to come off to leave the addend.
+                // An EXTERN one names a symbol and holds the addend on its
+                // own, with nothing to subtract.
+                let baseline = if r.is_extern() { 0 } else { section_in_addr(objects, oi, r) };
+                let implicit =
+                    read_field(out, field, r.field_width()).wrapping_sub(baseline);
                 let v = s.wrapping_add(implicit);
                 write_field(out, field, r.field_width(), v);
             }

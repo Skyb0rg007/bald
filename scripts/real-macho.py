@@ -45,39 +45,10 @@ bytes and moves every address with it. So "passes with -no_fixup_chains"
 means "passes at that layout", not "the fixups are the problem".
 
 KNOWN-BROKEN targets report but do not fail the run, so the harness stays
-usable as a gate while a real defect stays visible. Today that is
-`swift_dynamic`.
-
-THE DEFECT. Swift RUNTIME METADATA does not work in a bald-linked binary and
-does in an ld64-linked one, from the same object file. It is not specific to
-protocol conformance, which is where it was first seen: a plain
-`String(describing: type(of: w))` already returns the wrong answer, before
-any cast happens. Static protocol use — the `swift` target below — works,
-because that needs no runtime lookup at all.
-
-WHAT IS RULED OUT, so the next attempt does not repeat it:
-
-  - The metadata itself is correct. Every `__swift5_*` section is present, in
-    __TEXT, with byte-identical flags, alignment and size to ld64's, and all
-    of them sit inside the segment's vm and file ranges (which is what
-    getsectiondata requires). Following the pointers by hand: __swift5_types
-    reaches both type descriptors, whose name fields resolve to 'Widget' and
-    'Gadget' exactly as in ld64's binary; the conformance descriptor's
-    protocol, typeref and witness pointers each land in the same kind of
-    section as ld64's.
-  - `__objc_imageinfo` is NOT the cause, though it does differ: the input
-    object declares Swift ABI 0x0602, bald preserves it and ld64 zeroes it.
-    Patching bald's output to zero those bits and re-signing does not fix
-    anything, so the difference is real but incidental.
-  - Not dead-strip related; it fails identically without the flag.
-
-WHAT IS LEFT. The metadata is right and the runtime is not acting on it,
-which points at image registration rather than at anything bald writes into
-those sections. The remaining structural differences on this link are that
-bald emits `__swift_modhash` where ld64 does not, ld64 emits
-`__la_symbol_ptr`/`__stub_helper` where bald uses non-lazy binds, and bald
-has no `__DATA_CONST` segment at all — the last of which was the leading
-suspicion until the witness-table check above came back clean.
+usable as a gate while a real defect stays visible. The set is empty: the
+Swift metadata defect it was created for is fixed (an extern UNSIGNED
+relocation was dropping its implicit addend, which cost Swift class metadata
+the SWIFT_CLASS_IS_SWIFT_MASK bit).
 
 Usage: real-macho.py [--keep] [--only NAME]
 
@@ -166,7 +137,7 @@ def llvm_libs():
 
 # Targets whose failure is a KNOWN, characterised defect: reported every run
 # so it cannot be forgotten, but not counted as a regression.
-KNOWN_BROKEN = {"swift_dynamic"}
+KNOWN_BROKEN: set = set()
 
 
 def brew(pkg):
