@@ -199,7 +199,24 @@ pub fn apply_relocs_arm64(
         pending_addend = 0;
         let field = (out_base as i64 + r.r_address as i64) as usize;
         let p = out_addr + r.r_address as u64; // address of the field being patched
-        let s = (target as i64 + addend) as u64;
+        // `symbol + addend` is resolved through the atom that actually holds
+        // the target, not by offsetting the symbol's own address. With
+        // sections cut into atoms those are different answers whenever the
+        // addend reaches past the symbol's piece — see `addr_in_object`. This
+        // has to cover EVERY relocation kind: an `adrp`/`add` pair carries its
+        // addend in ARM64_RELOC_ADDEND, so handling only UNSIGNED leaves the
+        // common case wrong.
+        let mut s = (target as i64 + addend) as u64;
+        if addend != 0 && r.is_extern() {
+            if let Some(sym) = obj.symbols.get(r.symbolnum() as usize) {
+                if sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
+                    let want = (sym.n_value as i64 + addend) as u64;
+                    if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want) {
+                        s = a;
+                    }
+                }
+            }
+        }
 
         match rtype {
             ARM64_RELOC_UNSIGNED => {
@@ -229,7 +246,21 @@ pub fn apply_relocs_arm64(
                 let baseline = if r.is_extern() { 0 } else { section_in_addr(objects, oi, r) };
                 let implicit =
                     read_field(out, field, r.field_width()).wrapping_sub(baseline);
-                let v = s.wrapping_add(implicit);
+                // Same rule as above, for the addend UNSIGNED keeps in its
+                // field rather than in a companion relocation.
+                let mut v = s.wrapping_add(implicit);
+                if implicit != 0 && r.is_extern() {
+                    if let Some(sym) = obj.symbols.get(r.symbolnum() as usize) {
+                        if sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
+                            let want = sym.n_value.wrapping_add(implicit);
+                            if let Some(a) =
+                                addr_in_object(out_secs, placements, objects, oi, want)
+                            {
+                                v = a;
+                            }
+                        }
+                    }
+                }
                 write_field(out, field, r.field_width(), v);
             }
             ARM64_RELOC_BRANCH26 => {
@@ -442,6 +473,34 @@ pub fn apply_relocs_x86_64(
 }
 
 /// In-object address of a non-extern reloc's referenced section.
+/// Final address of an in-object address, resolved through whichever ATOM now
+/// contains it.
+///
+/// Splitting a section into atoms breaks the assumption that `symbol + addend`
+/// stays inside the symbol's own piece. LLVM's GlobalMerge pass is the shape
+/// that matters: it packs several globals into one `_MergedGlobals` blob and
+/// reaches the members as `_MergedGlobals + offset`. Once the pieces are
+/// placed separately, "the symbol's new address + offset" lands in whatever
+/// now follows it. Resolving the ADDRESS instead — find the atom holding the
+/// target, then offset within that — is what ld64 does, and it is what makes
+/// splitting data safe at all.
+pub fn addr_in_object(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    oi: usize,
+    value: u64,
+) -> Option<u64> {
+    let obj = objects.get(oi)?;
+    for (si, sec) in obj.sections.iter().enumerate() {
+        if sec.size > 0 && value >= sec.addr && value < sec.addr + sec.size {
+            let pl = placements.get(oi)?.get(si).copied().flatten()?;
+            return Some(out_secs[pl.out_sec].addr + pl.offset + (value - sec.addr));
+        }
+    }
+    None
+}
+
 pub fn section_in_addr(objects: &[MachoObject], oi: usize, r: RelocationInfo) -> u64 {
     if r.is_extern() {
         return 0;

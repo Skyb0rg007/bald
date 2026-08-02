@@ -51,11 +51,24 @@ pub type Folds = FxHashMap<(usize, usize), (usize, usize)>;
 /// objects having distinct addresses, and the literal sections (`__cstring`
 /// and friends) have their own merging rules; neither is this pass's job.
 fn splittable(sec: &MachoSection) -> bool {
-    sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0
-        && !sec.is_zerofill()
-        && sec.size > 0
-        && sec.segname != "__LD"
-        && sec.sectname != "__compact_unwind"
+    sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0 && can_split(sec)
+}
+
+/// Whether a section may be cut into per-symbol atoms.
+///
+/// Data counts, not just code. Dead-stripping at whole-`__const` granularity
+/// keeps every constant any surviving object contributed, and drags the code
+/// those constants point at back in with them — which is why the bulk of the
+/// size gap against ld64 lived here rather than in `__text`.
+///
+/// Excluded: literal sections, whose contents are coalesced by value and have
+/// no symbols to cut at; `__eh_frame` and `__compact_unwind`, which are
+/// records the unwinder walks in order; and zerofill, which has no bytes.
+fn can_split(sec: &MachoSection) -> bool {
+    if sec.is_zerofill() || sec.size == 0 || sec.segname == "__LD" { return false; }
+    if matches!(sec.sectname.as_str(), "__compact_unwind" | "__eh_frame") { return false; }
+    if matches!(sec.sect_type(), 0x2 | 0x3 | 0x4 | 0x5 | 0xe) { return false; }
+    true
 }
 
 /// `*_RELOC_UNSIGNED` — 0 on both arm64 and x86-64. With length 3 this is a
@@ -125,7 +138,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             }
             let si = obj.sym_sect[syi] as usize;
             let Some(sec) = old.get(si) else { continue };
-            if !splittable(sec) || keep_whole[si] {
+            if !can_split(sec) || keep_whole[si] {
                 continue;
             }
             if sym.n_value < sec.addr || sym.n_value >= sec.addr + sec.size {
@@ -146,7 +159,7 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
         let mut pieces: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); old.len()];
         let mut next = 0usize;
         for (si, sec) in old.iter().enumerate() {
-            if !splittable(sec) || keep_whole[si] || cuts[si].len() <= 1 {
+            if !can_split(sec) || keep_whole[si] || cuts[si].len() <= 1 {
                 pieces[si].push((0, sec.size, next));
                 next += 1;
                 continue;
@@ -166,11 +179,30 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             // bytes are borrowed from the object's mapping, not from `old`,
             // so taking the relocations out below does not disturb them.
             let holder: &[u8] = obj.section_bytes(&old[si]);
-            let field_at = |at: usize| -> Option<u64> {
-                holder.get(at..at + 8).map(|f| u64::from_le_bytes(f.try_into().unwrap()))
+            let field_at = |at: usize, w: usize| -> Option<u64> {
+                match w {
+                    8 => holder.get(at..at + 8).map(|f| u64::from_le_bytes(f.try_into().unwrap())),
+                    4 => holder
+                        .get(at..at + 4)
+                        .map(|f| u32::from_le_bytes(f.try_into().unwrap()) as u64),
+                    _ => None,
+                }
             };
             let mut fixed = std::mem::take(&mut old[si].relocs);
-            for r in fixed.iter_mut() {
+            // ARM64_RELOC_ADDEND is not a relocation in its own right: it
+            // carries the addend for the NEXT entry, and keeps it in
+            // `r_symbolnum` — the same field a section-based relocation uses
+            // for its section index. Rewriting it as if it were an index
+            // corrupts the addend, so it is tracked and skipped here.
+            let mut pend: Option<(usize, u64)> = None;
+            for i in 0..fixed.len() {
+                let r = fixed[i];
+                if r.r_type() == ARM64_RELOC_ADDEND {
+                    pend = Some((i, r.symbolnum() as u64));
+                    continue;
+                }
+                // Consumed whether or not this entry is one we renumber.
+                let addend = pend.take();
                 if r.is_extern() {
                     continue; // a symbol index, which splitting does not move
                 }
@@ -178,22 +210,36 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 if ts >= old.len() || pieces[ts].is_empty() {
                     continue;
                 }
-                let idx = if pieces[ts].len() == 1 {
-                    pieces[ts][0].2
-                } else {
-                    // Resolvable by construction: only 8-byte absolutes let a
-                    // section be split at all, and their field IS the target.
-                    let target = field_at(r.r_address as usize)
+                if pieces[ts].len() == 1 {
+                    let idx = pieces[ts][0].2;
+                    fixed[i].r_info = (fixed[i].r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
+                    continue;
+                }
+                // Where in the target section this points. Two different
+                // places keep it. An absolute stores the target ADDRESS in
+                // the field. An `adrp`/`add` pair stores neither — the field
+                // is instruction encoding, and the offset came in the ADDEND
+                // above. Reading the field regardless is how splitting
+                // `__const` picked arbitrary atoms for every pointer that
+                // code reaches through a merged global.
+                let target = match addend {
+                    Some((_, a)) => a,
+                    None => field_at(r.r_address as usize, r.field_width())
                         .unwrap_or(old[ts].addr)
-                        .saturating_sub(old[ts].addr);
-                    pieces[ts]
-                        .iter()
-                        .find(|&&(s, e, _)| target >= s && target < e)
-                        .or_else(|| pieces[ts].last())
-                        .map(|&(_, _, i)| i)
-                        .unwrap_or(pieces[ts][0].2)
+                        .saturating_sub(old[ts].addr),
                 };
-                r.r_info = (r.r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
+                let &(start, _, idx) = pieces[ts]
+                    .iter()
+                    .find(|&&(s, e, _)| target >= s && target < e)
+                    .or_else(|| pieces[ts].last())
+                    .unwrap_or(&pieces[ts][0]);
+                fixed[i].r_info = (fixed[i].r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
+                // The addend was measured from the whole section's base; the
+                // relocation now names a piece that starts later.
+                if let Some((ai, a)) = addend {
+                    let rebased = a.saturating_sub(start) as u32;
+                    fixed[ai].r_info = (fixed[ai].r_info & !0x00ff_ffff) | (rebased & 0x00ff_ffff);
+                }
             }
             old[si].relocs = fixed;
         }
@@ -573,153 +619,15 @@ fn is_root_section(sec: &MachoSection) -> bool {
 ///      address the way ld64 does — implemented experimentally
 ///      (`addr_in_object`), and it still segfaults.
 ///
-/// The current failure is early Rust runtime startup:
-/// `std::sys::pal::unix::stack_overflow::thread_info::set_current_info`
-/// dereferences a garbage pointer before `main`, so something the runtime
-/// reads out of `__const` during init is wrong. Bisect from there rather than
-/// from the linker side.
+/// Splitting data was blocked for a long time by a Rust binary that
+/// segfaulted in early runtime startup. Two bugs in the renumbering pass
+/// above were the cause, and both are invisible while only code is split:
 ///
-/// The likely mechanism, for whoever resumes: a relocation naming a symbol
-/// PLUS AN ADDEND that reaches past that symbol's atom. bald resolves such a
-/// reference as (symbol's new address + addend), which is only right while
-/// the neighbours stay adjacent; once the atoms are placed separately the
-/// addend lands in whatever now follows. Constant pools are full of exactly
-/// that shape. Fixing it means resolving an out-of-range addend through the
-/// TARGET ADDRESS to the atom that actually contains it, the way ld64 does,
-/// rather than through the named symbol — which is also why `keep_whole`
-/// already refuses to split a section reached by a non-8-byte section-based
-/// relocation, and why that guard is not sufficient for extern references.
-/// `scripts/real-macho.py` catches the regression on the rust target within
-/// a minute.
-///
-/// The other measured gaps against ld64 on that link, for whoever wants them:
-/// `__eh_frame` is kept whole (+65 KB) because FDEs are CIE-delimited records
-/// rather than symbol-delimited atoms, and bald copies `__DWARF` and
-/// `__LLVM,__bitcode` into the output (+50 KB) where ld64 leaves DWARF in the
-/// .o files behind a debug map it emits instead.
-pub fn compute_live(
-    objects: &[MachoObject],
-    entry_candidates: &[Vec<u8>],
-    keep_all_globals: bool,
-) -> Vec<Vec<bool>> {
-    let mut live: Vec<Vec<bool>> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
-
-    // name -> every atom defining it. Liveness does not need the precision of
-    // real symbol resolution (which definition wins); marking every candidate
-    // live is conservative in the right direction.
-    let mut defs: FxHashMap<&[u8], Vec<(usize, usize)>> = FxHashMap::default();
-    for (oi, obj) in objects.iter().enumerate() {
-        for (syi, sym) in obj.symbols.iter().enumerate() {
-            if sym.is_stab() || !sym.is_defined_sect() {
-                continue;
-            }
-            let si = obj.sym_sect[syi] as usize;
-            if si < obj.sections.len() {
-                defs.entry(obj.sym_name(sym)).or_default().push((oi, si));
-            }
-        }
-    }
-
-    let mut work: Vec<(usize, usize)> = Vec::new();
-    let mut mark = |live: &mut Vec<Vec<bool>>, work: &mut Vec<(usize, usize)>, a: (usize, usize)| {
-        if !live[a.0][a.1] {
-            live[a.0][a.1] = true;
-            work.push(a);
-        }
-    };
-
-    for (oi, obj) in objects.iter().enumerate() {
-        for (si, sec) in obj.sections.iter().enumerate() {
-            if is_root_section(sec) {
-                mark(&mut live, &mut work, (oi, si));
-            }
-        }
-        // Symbols the compiler pinned, and — for a dylib, or any link that
-        // keeps its globals — every exported definition.
-        for (syi, sym) in obj.symbols.iter().enumerate() {
-            if sym.is_stab() || !sym.is_defined_sect() {
-                continue;
-            }
-            let pinned = sym.n_desc & N_NO_DEAD_STRIP != 0;
-            let exported = keep_all_globals && sym.is_ext() && !sym.is_private_ext();
-            if pinned || exported {
-                let si = obj.sym_sect[syi] as usize;
-                if si < obj.sections.len() {
-                    mark(&mut live, &mut work, (oi, si));
-                }
-            }
-        }
-    }
-    // The entry point. This takes the same CANDIDATE LIST the entry-address
-    // lookup uses (`_<entry>`, `_main`, the bare forms), not a single name:
-    // the default entry is `_start`, a Mach-O executable's entry is really
-    // `_main`, and rooting only the former marks nothing live and strips the
-    // entire program.
-    for cand in entry_candidates {
-        if let Some(v) = defs.get(cand.as_slice()) {
-            for a in v.clone() {
-                mark(&mut live, &mut work, a);
-            }
-        }
-    }
-
-    // Propagate across relocations.
-    //
-    // UNWIND DATA IS NOT A ROOT for propagation, though it stays in the image.
-    // `__compact_unwind` holds one record per function, each relocating to
-    // that function, and `__eh_frame` likewise: following those edges marks
-    // every function in every pulled-in object live and strips nothing. The
-    // records instead die with their function — the writers resolve each one
-    // through the function's placement, and a stripped function has none, so
-    // its entry is dropped when __unwind_info is built.
-    while let Some((oi, si)) = work.pop() {
-        let obj = &objects[oi];
-        let Some(sec) = obj.sections.get(si) else { continue };
-        if sec.sectname == "__eh_frame" {
-            continue;
-        }
-        if sec.sectname == "__compact_unwind" {
-            // Not all of a compact-unwind record is a back-reference. Each
-            // 32-byte record is { function, length+encoding, personality,
-            // lsda }, and only the FUNCTION at offset 0 is the edge that
-            // would keep every function alive. The personality routine at +16
-            // is a real dependency — it is ordinary code that nothing else
-            // may reference — so those edges are followed.
-            for r in &sec.relocs {
-                if (r.r_address as u64) % 32 == 0 || !r.is_extern() {
-                    continue;
-                }
-                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
-                if let Some(v) = defs.get(obj.sym_name(sym)) {
-                    for a in v.clone() {
-                        mark(&mut live, &mut work, a);
-                    }
-                }
-            }
-            continue;
-        }
-        for r in &sec.relocs {
-            if r.is_extern() {
-                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
-                if sym.is_defined_sect() {
-                    if let Some(&ts) = obj.sym_sect.get(r.symbolnum() as usize) {
-                        if (ts as usize) < obj.sections.len() {
-                            mark(&mut live, &mut work, (oi, ts as usize));
-                        }
-                    }
-                }
-                // A reference by NAME can land in another object.
-                if let Some(v) = defs.get(obj.sym_name(sym)) {
-                    for &a in v {
-                        mark(&mut live, &mut work, a);
-                    }
-                }
-            } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1) {
-                if ts < obj.sections.len() {
-                    mark(&mut live, &mut work, (oi, ts));
-                }
-            }
-        }
-    }
-    live
-}
+///  * `ARM64_RELOC_ADDEND` keeps its addend in `r_symbolnum`, the same field
+///    a section-based relocation uses for a section index. The pass rewrote
+///    it as an index, silently changing addends.
+///  * An `adrp`/`add` pair does not store its target in the field the way an
+///    absolute does. Reading the field anyway yields instruction encoding,
+///    so every pointer reached through a merged global (LLVM's GlobalMerge
+///    packs several globals into one `_MergedGlobals` blob and addresses the
+///    members by offset) selected an arbitrary atom.
