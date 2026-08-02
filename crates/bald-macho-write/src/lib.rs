@@ -200,6 +200,9 @@ pub fn build_symtab(
     exported: Option<&[String]>,
     // -unexported_symbols_list: names forced local whatever `exported` says.
     unexported: Option<&[String]>,
+    // -alias: (existing symbol, new name). Each becomes a second external
+    // entry at the same address, so both names resolve to one definition.
+    aliases: &[(String, String)],
 ) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32, u32) {
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
@@ -208,6 +211,8 @@ pub fn build_symtab(
     // a Rust link carried 181 KB of strings where ld64 needed 93 KB — with
     // FEWER symbols. Several nlist entries sharing one offset is ordinary.
     let mut interned: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+    // Where each defined external landed, for -alias to point at.
+    let mut defined_at: FxHashMap<Vec<u8>, (u8, u64)> = FxHashMap::default();
     // Restricting the EXPORT TRIE was not enough: the trie is what dyld binds
     // against, but `nm -g`, `dlsym` on a flat-namespace image, and anything
     // reading the symbol table still saw every global. On one link that left
@@ -412,6 +417,7 @@ pub fn build_symtab(
             let in_sec = &objects[oi].sections[sect];
             let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
             let name = obj.sym_name(sym);
+            defined_at.insert(name.to_vec(), (n_sect_of(pl.out_sec), addr));
             let strx = intern(&mut strtab, &mut interned, name);
             nlists.push(Nlist64 {
                 n_strx: strx,
@@ -455,6 +461,16 @@ pub fn build_symtab(
             n_desc: REFERENCED_DYNAMICALLY,
             n_value: base,
         });
+    }
+    // -alias entries, which must land in the DEFINED EXTERNAL region: they
+    // are ordinary external definitions, just sharing an address with one
+    // already emitted. Anything the link did not define is skipped here and
+    // reported by the caller, which knows the whole symbol table.
+    for (real, as_name) in aliases {
+        if let Some(&(n_sect, addr)) = defined_at.get(real.as_bytes()) {
+            push(&mut nlists, &mut strtab, &mut interned, as_name.as_bytes(),
+                 N_SECT | N_EXT, n_sect, addr);
+        }
     }
     let ndef = nlists.len() as u32 - nlocal;
 

@@ -204,6 +204,8 @@ pub struct Args {
     pub dependency_info: Option<PathBuf>,
     /// `-sectcreate <seg> <sect> <file>`: extra sections taken from files.
     pub sectcreate: Vec<(String, String, PathBuf)>,
+    /// `-alias <symbol> <alias>`: extra external names for existing symbols.
+    pub aliases: Vec<(String, String)>,
     /// `-segprot <seg> <max> <init>`: protection overrides, as VM_PROT bits.
     pub segprot: Vec<(String, i32, i32)>,
     /// `-sectalign <seg> <sect> <n>`: minimum alignment, as a power of two.
@@ -331,6 +333,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut sectcreate: Vec<(String, String, PathBuf)> = Vec::new();
     let mut sectalign: Vec<(String, String, u32)> = Vec::new();
     let mut segprot: Vec<(String, i32, i32)> = Vec::new();
+    let mut aliases: Vec<(String, String)> = Vec::new();
     let mut unexported_symbols: Option<Vec<String>> = None;
     let mut order_file: Option<Vec<String>> = None;
     let mut headerpad: Option<u64> = None;
@@ -624,6 +627,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // protections, each spelled as some of "rwx" (or "-"/"none" for
             // no access). Used to make a -sectcreate'd blob non-writable, or
             // to keep one writable that would otherwise not be.
+            // -alias <symbol> <alias>: a second external name for the same
+            // address. Used to publish a compatibility name for a function
+            // without emitting the code twice.
+            "-alias" => {
+                let real = next(arg)?.to_string();
+                let as_ = next(arg)?.to_string();
+                aliases.push((real, as_));
+            }
             "-segprot" => {
                 let seg = next(arg)?.to_string();
                 let mx = parse_prot(&next(arg)?)?;
@@ -951,6 +962,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         sectcreate,
         sectalign,
         segprot,
+        aliases,
         unexported_symbols,
         order_file,
         headerpad,

@@ -1528,6 +1528,19 @@ pub fn link(
         for (name, addr, _) in &common_syms {
             exports.push(Export { name: name.clone(), addr: addr - base, weak: false });
         }
+        // -alias names must be in the trie too, or dlsym cannot find them:
+        // the symbol table entry alone is what `nm` shows, the trie is what
+        // dyld binds and looks up against.
+        for (real, as_name) in opts.aliases {
+            if let Some(&def) = globals.get(real.as_bytes()) {
+                let addr = final_addr(&out_secs, &placements, &objects, def);
+                exports.push(Export {
+                    name: as_name.as_bytes().to_vec(),
+                    addr: addr - base,
+                    weak: false,
+                });
+            }
+        }
         // -exported_symbols_list restricts the trie to the named symbols.
         // A trailing `*` is a prefix wildcard, which is how ld64 reads it.
         if let Some(list) = opts.exported_symbols {
@@ -1671,7 +1684,15 @@ pub fn link(
     let (nlists, strtab, import_index, nlocal, ndef) =
         build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms,
                      &import_set, &globals, dylib, base, opts.discard_locals,
-                     true, opts.exported_symbols, opts.unexported_symbols);
+                     true, opts.exported_symbols, opts.unexported_symbols, opts.aliases);
+    // An alias naming something the link has no definition for is a mistake
+    // in the command line, not a symbol to quietly omit — the caller asked
+    // for a name that would then be missing from the image.
+    for (real, as_name) in opts.aliases {
+        if !globals.contains_key(real.as_bytes()) {
+            bail!("-alias {real} {as_name}: no definition of {real} in this link");
+        }
+    }
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 
     phase("macho-symtab");
