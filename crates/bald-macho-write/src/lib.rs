@@ -175,6 +175,7 @@ pub fn build_symtab(
     globals: &FxHashMap<Vec<u8>, Def>,
     dylib: bool,
     base: u64,
+    discard_locals: bool,
 ) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32, u32) {
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
@@ -203,6 +204,9 @@ pub fn build_symtab(
     // and ld64 drops both — a real symbol from C, C++ or Swift arrives here
     // with a leading underscore.
     for (oi, obj) in objects.iter().enumerate() {
+        if discard_locals {
+            break;
+        }
         for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || sym.is_ext() || !sym.is_defined_sect() {
                 continue;

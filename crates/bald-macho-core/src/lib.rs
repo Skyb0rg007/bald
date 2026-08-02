@@ -104,6 +104,8 @@ pub struct MachoOpts<'a> {
     pub rpaths: &'a [String],
     /// `-dead_strip`: drop atoms nothing reaches.
     pub dead_strip: bool,
+    /// `-x` (or `-s`): omit local symbols from the output symbol table.
+    pub discard_locals: bool,
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).

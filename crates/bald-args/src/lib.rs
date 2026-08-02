@@ -183,6 +183,8 @@ pub struct Args {
     /// ld64's `-ObjC`: load archive members carrying Objective-C metadata
     /// whether or not anything references them.
     pub objc_load: bool,
+    /// `-x` / `--discard-all`: omit local symbols from the output table.
+    pub discard_locals: bool,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -288,6 +290,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut dead_strip = false;
     let mut bundle = false;
     let mut objc_load = false;
+    let mut discard_locals = false;
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -516,8 +519,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             | "--start-group" | "--end-group" | "-(" | "-)" | "--eh-frame-hdr"
             // -X/--discard-locals and -x/--discard-all prune compiler-temporary
             // local symbols from the output symtab; accepted, not yet acted on.
-            | "-X" | "--discard-locals" | "-discard-locals"
-            | "-x" | "--discard-all" | "-discard-all" => {}
+            // -X discards the compiler's temporary locals, which bald already
+            // never emits (`L`/`l`-prefixed names are filtered at the source).
+            | "-X" | "--discard-locals" | "-discard-locals" => {}
+            // -x discards ALL local symbols. That is a real change to the
+            // output and was being dropped: ld64 emitted 4 symbols where bald
+            // emitted 6 on the same link.
+            "-x" | "--discard-all" | "-discard-all" => discard_locals = true,
             // Linker emulation. bald infers the target from the input objects,
             // so -m is only checked against the arches it supports (in either
             // the `-m <emu>` or joined `-m<emu>` spelling).
@@ -735,6 +743,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         dead_strip,
         bundle,
         objc_load,
+        discard_locals,
         rpath,
         no_fixup_chains,
         exported_symbols,

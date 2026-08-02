@@ -1530,6 +1530,8 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         exported_symbols: args.exported_symbols.as_deref(),
         rpaths: &args.rpath,
         dead_strip: args.dead_strip,
+        // -s implies dropping locals too.
+        discard_locals: args.discard_locals || args.strip_all,
         icf: match args.icf {
             bald_args::IcfArg::None => bald_macho_icf::IcfMode::None,
             bald_args::IcfArg::Safe => bald_macho_icf::IcfMode::Safe,
