@@ -169,6 +169,14 @@ pub fn link(
             if sec.segname == "__LD" || sec.sectname == "__compact_unwind" {
                 continue;
             }
+            // `__LLVM,__bitcode` and friends are an INPUT to the toolchain,
+            // not part of the linked image: nothing at runtime reads them and
+            // ld64 does not copy them through. bald was, at 23 KB on a Rust
+            // link, and they landed in __DATA while still naming __LLVM —
+            // which otool reports as "does not match segment".
+            if sec.segname == "__LLVM" {
+                continue;
+            }
             // A folded atom contributes no bytes and no size. It gets its
             // representative's placement in a second pass below, once every
             // representative has one — which is what makes every symbol in it
