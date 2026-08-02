@@ -176,9 +176,26 @@ pub fn build_symtab(
     dylib: bool,
     base: u64,
     discard_locals: bool,
+    // -exported_symbols_list: the only names that stay EXTERNAL. Anything
+    // else defined here becomes a local symbol.
+    exported: Option<&[String]>,
 ) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32, u32) {
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
+    // Restricting the EXPORT TRIE was not enough: the trie is what dyld binds
+    // against, but `nm -g`, `dlsym` on a flat-namespace image, and anything
+    // reading the symbol table still saw every global. On one link that left
+    // bald showing 4 external symbols where ld64 showed 2. ld64 demotes the
+    // unlisted ones to local, which is what the two loops below do.
+    // A trailing `*` is a prefix wildcard, as ld64 reads it.
+    let is_exported = |name: &[u8]| -> bool {
+        let Some(list) = exported else { return true };
+        let name = std::str::from_utf8(name).unwrap_or_default();
+        list.iter().any(|pat| match pat.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix),
+            None => name == pat,
+        })
+    };
     let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(sec_order, out_sec) as u8 };
     let mut push = |nlists: &mut Vec<Nlist64>, strtab: &mut Vec<u8>, name: &[u8], n_type: u8,
                     n_sect: u8, n_value: u64| {
@@ -187,6 +204,14 @@ pub fn build_symtab(
         strtab.push(0);
         nlists.push(Nlist64 { n_strx: strx, n_type, n_sect, n_desc: 0, n_value });
     };
+
+    let text_n_sect = out_secs
+        .iter()
+        .position(|s| s.segname == "__TEXT" && s.sectname == "__text")
+        .map(|i| n_sect_of(i))
+        .unwrap_or(1);
+    let hdr_name: &[u8] = if dylib { b"__mh_dylib_header" } else { b"__mh_execute_header" };
+    let hdr_is_local = !is_exported(hdr_name);
 
     // LOCAL symbols first — the order LC_DYSYMTAB describes, and the reason
     // this block cannot simply be appended.
@@ -208,10 +233,14 @@ pub fn build_symtab(
             break;
         }
         for (syi, sym) in obj.symbols.iter().enumerate() {
-            if sym.is_stab() || sym.is_ext() || !sym.is_defined_sect() {
+            if sym.is_stab() || !sym.is_defined_sect() {
                 continue;
             }
             let name = obj.sym_name(sym);
+            // An external belongs here only if the export list demoted it.
+            if sym.is_ext() && is_exported(name) {
+                continue;
+            }
             if name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l") {
                 continue;
             }
@@ -224,11 +253,32 @@ pub fn build_symtab(
             push(&mut nlists, &mut strtab, name, N_SECT, n_sect_of(pl.out_sec), addr);
         }
     }
+    // The mach header symbol is synthesized rather than read from an input, so
+    // the demotion above cannot reach it: with an export list that does not
+    // name it, ld64 emits it as a LOCAL and bald was leaving it external. It
+    // has to be pushed here, in the locals region, because LC_DYSYMTAB
+    // describes the table as locals-then-externals and `nlocal` is fixed on
+    // the next line.
+    if hdr_is_local {
+        let hdr_strx = strtab.len() as u32;
+        strtab.extend_from_slice(hdr_name);
+        strtab.push(0);
+        nlists.push(Nlist64 {
+            n_strx: hdr_strx,
+            n_type: N_SECT,
+            n_sect: text_n_sect,
+            n_desc: REFERENCED_DYNAMICALLY,
+            n_value: base,
+        });
+    }
     let nlocal = nlists.len() as u32;
     for (oi, obj) in objects.iter().enumerate() {
         for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
                 continue;
+            }
+            if !is_exported(obj.sym_name(sym)) {
+                continue; // demoted to a local above
             }
             let sect = obj.sym_sect[syi] as usize;
             // A weak (vague-linkage) definition that lost coalescing must not
@@ -290,23 +340,20 @@ pub fn build_symtab(
     // synthetic sections (__stubs, __got) are emitted FIRST within __TEXT, so
     // section 1 is usually __stubs and the header symbol would be filed under
     // it. ld64 reports "(__TEXT,__text)".
-    let text_n_sect = out_secs
-        .iter()
-        .position(|s| s.segname == "__TEXT" && s.sectname == "__text")
-        .map(|i| n_sect_of(i))
-        .unwrap_or(1);
-    let hdr_strx = strtab.len() as u32;
-    strtab.extend_from_slice(if dylib { b"__mh_dylib_header" } else { b"__mh_execute_header" });
-    strtab.push(0);
-    nlists.push(Nlist64 {
-        n_strx: hdr_strx,
-        n_type: N_SECT | N_EXT,
-        n_sect: text_n_sect,
-        // Looked up by name at runtime (dladdr, the _dyld_* image APIs), which
-        // is what tells `strip` to keep it.
-        n_desc: REFERENCED_DYNAMICALLY,
-        n_value: base,
-    });
+    if !hdr_is_local {
+        let hdr_strx = strtab.len() as u32;
+        strtab.extend_from_slice(hdr_name);
+        strtab.push(0);
+        nlists.push(Nlist64 {
+            n_strx: hdr_strx,
+            n_type: N_SECT | N_EXT,
+            n_sect: text_n_sect,
+            // Looked up by name at runtime (dladdr, the _dyld_* image APIs),
+            // which is what tells `strip` to keep it.
+            n_desc: REFERENCED_DYNAMICALLY,
+            n_value: base,
+        });
+    }
     let ndef = nlists.len() as u32 - nlocal;
 
     // Undefined imports: N_UNDF | N_EXT, two-level namespace ordinal in the

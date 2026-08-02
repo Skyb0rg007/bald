@@ -1417,7 +1417,8 @@ pub fn link(
     // their symtab index.
     let (nlists, strtab, import_index, nlocal, ndef) =
         build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms,
-                     &import_set, &globals, dylib, base, opts.discard_locals);
+                     &import_set, &globals, dylib, base, opts.discard_locals,
+                     opts.exported_symbols);
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 
     phase("macho-symtab");
