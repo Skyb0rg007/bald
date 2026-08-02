@@ -711,15 +711,17 @@ pub fn link(
     let chained = has_dyld && opts.chained_fixups;
     let dyld_meta_size =
         if chained { 2 * LINKEDIT_DATA_CMD_SIZE } else { DYLD_INFO_CMD_SIZE };
+    let rpaths_sz = rpaths_size(&opts.rpaths);
     if dylib {
-        sizeofcmds += dyld_meta_size + id_dylib_size + load_dylibs_size;
+        sizeofcmds += dyld_meta_size + id_dylib_size + load_dylibs_size + rpaths_sz;
     } else if dynamic_exe {
         // __PAGEZERO, dyld metadata, LC_LOAD_DYLINKER, LC_MAIN, LC_LOAD_DYLIB×n.
         sizeofcmds += sizeof_seg(0)
             + dyld_meta_size
             + dylinker_size
             + MAIN_CMD_SIZE
-            + load_dylibs_size;
+            + load_dylibs_size
+            + rpaths_sz;
     } else {
         sizeofcmds += sizeof_seg(0) /* __PAGEZERO */ + unixthread_size;
     }
@@ -1388,6 +1390,7 @@ pub fn link(
         dynamic_exe,
         install_name: &install_name,
         dylib_names: dylibs.iter().map(|d| d.install_name.clone()).collect(),
+        rpaths: opts.rpaths.to_vec(),
         sizeofcmds,
         text_vmsize,
         text_filesize,

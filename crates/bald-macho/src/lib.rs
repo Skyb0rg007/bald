@@ -56,6 +56,10 @@ pub const LC_LOAD_DYLIB: u32 = 0xc;
 /// argument strings, e.g. `-lswiftCore` or `-framework`, `IOKit`.
 pub const LC_LINKER_OPTION: u32 = 0x2d;
 pub const LC_LOAD_DYLINKER: u32 = 0xe;
+/// `-rpath`: a directory dyld searches when a dependency's install name
+/// starts with `@rpath`. Required by anything that ships its libraries beside
+/// itself, which on macOS is most of it.
+pub const LC_RPATH: u32 = 0x1c | LC_REQ_DYLD;
 pub const LC_UNIXTHREAD: u32 = 0x5;
 pub const LC_MAIN: u32 = 0x28 | LC_REQ_DYLD;
 pub const LC_DYLD_INFO: u32 = 0x22;

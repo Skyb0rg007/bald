@@ -351,6 +351,8 @@ pub struct CommandInputs<'a> {
     pub dynamic_exe: bool,
     pub install_name: &'a str,
     pub dylib_names: Vec<String>,
+    /// `-rpath` entries, emitted as LC_RPATH.
+    pub rpaths: Vec<String>,
     pub sizeofcmds: u32,
     pub text_vmsize: u64,
     pub text_filesize: u64,
@@ -428,14 +430,14 @@ pub fn write_header_and_commands(
         // truncate the file — the later commands are still written — it makes
         // everything after them INVISIBLE, including LC_CODE_SIGNATURE, and
         // arm64 kills an unsigned image with no diagnostic.
-        (MH_DYLIB, flags, 11 + c.chained as u32 + c.dylib_names.len() as u32)
+        (MH_DYLIB, flags, 11 + c.chained as u32 + c.dylib_names.len() as u32 + c.rpaths.len() as u32)
     } else if c.dynamic_exe {
         // PAGEZERO, TEXT, DATA, LINKEDIT, DYLD_INFO, SYMTAB, DYSYMTAB, BUILD,
         // LOAD_DYLINKER, MAIN, LOAD_DYLIB×n.
         (
             MH_EXECUTE,
             MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | tlv_flag,
-            12 + c.chained as u32 + c.dylib_names.len() as u32 + 1,
+            12 + c.chained as u32 + c.dylib_names.len() as u32 + c.rpaths.len() as u32 + 1,
         )
     } else {
         // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
@@ -620,6 +622,9 @@ pub fn write_header_and_commands(
         for dep in &c.dylib_names {
             put_load_dylib(out, &mut off, dep);
         }
+        for rp in &c.rpaths {
+            put_rpath(out, &mut off, rp);
+        }
     }
 
     // LC_FUNCTION_STARTS: emitted always, as ld64 does, so a stripped image
@@ -683,6 +688,11 @@ pub fn write_header_and_commands(
         // LC_LOAD_DYLIB per dependency (ordinal = position in this list).
         for dep in &c.dylib_names {
             put_load_dylib(out, &mut off, dep);
+        }
+        // LC_RPATH after them: dyld reads the whole list regardless of order,
+        // and keeping the dylibs contiguous keeps their ordinals obvious.
+        for rp in &c.rpaths {
+            put_rpath(out, &mut off, rp);
         }
     }
 

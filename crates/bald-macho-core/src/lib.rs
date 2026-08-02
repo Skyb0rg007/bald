@@ -97,6 +97,8 @@ pub struct MachoOpts<'a> {
     /// there is no address-significance table to prove it by (see
     /// bald-macho-icf).
     pub icf: bald_macho_icf::IcfMode,
+    /// `-rpath`: directories dyld searches for `@rpath/...` dependencies.
+    pub rpaths: &'a [String],
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).
@@ -264,6 +266,25 @@ pub fn put_load_dylib(out: &mut [u8], off: &mut usize, name: &str) {
         out[*off] = 0;
         *off += 1;
     }
+}
+
+/// One `LC_RPATH`: cmd, cmdsize, the offset of the path, then the path.
+pub fn put_rpath(out: &mut [u8], off: &mut usize, path: &str) {
+    let n = path.as_bytes();
+    let cmdsize = align_u32(12 + n.len() as u32 + 1, 8);
+    put(out, off, &LC_RPATH.to_le_bytes());
+    put(out, off, &cmdsize.to_le_bytes());
+    put(out, off, &12u32.to_le_bytes()); // path offset within the command
+    put(out, off, n);
+    for _ in 0..(cmdsize as usize - 12 - n.len()) {
+        out[*off] = 0;
+        *off += 1;
+    }
+}
+
+/// Byte size of the `LC_RPATH` commands for these paths.
+pub fn rpaths_size(paths: &[String]) -> u32 {
+    paths.iter().map(|p| align_u32(12 + p.len() as u32 + 1, 8)).sum()
 }
 
 /// Append `bytes` at `*off` in the output buffer, advancing the cursor.
