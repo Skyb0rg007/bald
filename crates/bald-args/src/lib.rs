@@ -600,8 +600,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // Dylib versions, recorded in LC_ID_DYLIB. CMake passes both for
             // every versioned shared library it builds, so erroring on them
             // fails the link of any such project.
-            "-compatibility_version" => compatibility_version = Some(parse_dylib_version(&next(arg)?)?),
-            "-current_version" => current_version = Some(parse_dylib_version(&next(arg)?)?),
+            // The clang driver spells these with a -dylib_ prefix when it
+            // passes them on: `-compatibility_version` on the command line
+            // arrives at the linker as `-dylib_compatibility_version`. Only
+            // the bare forms were handled, so every driver-built versioned
+            // dylib — which is how a Makefile or CMake builds one — failed.
+            "-compatibility_version" | "-dylib_compatibility_version" => compatibility_version = Some(parse_dylib_version(&next(arg)?)?),
+            "-current_version" | "-dylib_current_version" => current_version = Some(parse_dylib_version(&next(arg)?)?),
             // Export nothing: the same mechanism as an empty -exported_symbols_list.
             "-no_exported_symbols" => exported_symbols = Some(Vec::new()),
             // Xcode passes -dependency_info on every link and reads the file

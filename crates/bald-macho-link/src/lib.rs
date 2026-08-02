@@ -1855,6 +1855,10 @@ pub fn link(
         bundle,
         weak_dylibs: weak_dylib.clone(),
         dylib_names: dylibs.iter().map(|d| d.install_name.clone()).collect(),
+        dylib_versions: dylibs
+            .iter()
+            .map(|d| (d.compatibility_version, d.current_version))
+            .collect(),
         rpaths: opts.rpaths.to_vec(),
         sizeofcmds,
         text_vmsize,

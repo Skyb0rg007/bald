@@ -528,6 +528,9 @@ pub struct CommandInputs<'a> {
     /// Parallel to `dylib_names`: emit LC_LOAD_WEAK_DYLIB instead.
     pub weak_dylibs: Vec<bool>,
     pub dylib_names: Vec<String>,
+    /// Parallel to `dylib_names`: each dependency's (compatibility, current)
+    /// version, taken from its own LC_ID_DYLIB or text stub.
+    pub dylib_versions: Vec<(u32, u32)>,
     /// `-rpath` entries, emitted as LC_RPATH.
     pub rpaths: Vec<String>,
     pub sizeofcmds: u32,
@@ -833,7 +836,13 @@ pub fn write_header_and_commands(
     // alongside the dyld/main commands below).
     if c.dylib {
         for (i, dep) in c.dylib_names.iter().enumerate() {
-            put_load_dylib_kind(out, &mut off, dep, c.weak_dylibs.get(i).copied().unwrap_or(false));
+            put_load_dylib_kind(
+                out,
+                &mut off,
+                dep,
+                c.weak_dylibs.get(i).copied().unwrap_or(false),
+                c.dylib_versions.get(i).copied().unwrap_or((0x1_0000, 0x1_0000)),
+            );
         }
         for rp in &c.rpaths {
             put_rpath(out, &mut off, rp);
@@ -900,7 +909,13 @@ pub fn write_header_and_commands(
 
         // LC_LOAD_DYLIB per dependency (ordinal = position in this list).
         for (i, dep) in c.dylib_names.iter().enumerate() {
-            put_load_dylib_kind(out, &mut off, dep, c.weak_dylibs.get(i).copied().unwrap_or(false));
+            put_load_dylib_kind(
+                out,
+                &mut off,
+                dep,
+                c.weak_dylibs.get(i).copied().unwrap_or(false),
+                c.dylib_versions.get(i).copied().unwrap_or((0x1_0000, 0x1_0000)),
+            );
         }
         // LC_RPATH after them: dyld reads the whole list regardless of order,
         // and keeping the dylibs contiguous keeps their ordinals obvious.

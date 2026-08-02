@@ -269,6 +269,25 @@ pub struct MachoDylib {
     /// re-exports — so a link that stops at the first stub cannot resolve
     /// `_OBJC_CLASS_$_NSArray` and no Objective-C program links.
     pub reexported: Vec<String>,
+    /// The dependency's own LC_ID_DYLIB versions, packed. A client records
+    /// these in its LC_LOAD_DYLIB, and dyld refuses at load time to satisfy
+    /// it with a library whose compatibility version is LOWER. Hardcoding
+    /// 1.0.0 here defeats that check silently.
+    pub compatibility_version: u32,
+    pub current_version: u32,
+}
+
+/// A dotted-decimal version (`3`, `1.2`, `1.2.3`) as Mach-O packs it: 16 bits
+/// of major, 8 each of minor and patch.
+fn parse_dotted(v: &str) -> Option<u32> {
+    let mut it = v.trim().split('.');
+    let major: u32 = it.next()?.trim().parse().ok()?;
+    let minor: u32 = it.next().map_or(Ok(0), |t| t.trim().parse()).ok()?;
+    let patch: u32 = it.next().map_or(Ok(0), |t| t.trim().parse()).ok()?;
+    if major > 0xffff || minor > 0xff || patch > 0xff {
+        return None;
+    }
+    Some((major << 16) | (minor << 8) | patch)
 }
 
 pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
@@ -291,6 +310,8 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
     // from_bytes PANICS on a slice not aligned to the header's 4 bytes.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     let mut install_name = name.clone();
+    let mut compatibility_version = 0x1_0000u32;
+    let mut current_version = 0x1_0000u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
     let mut symtab: Option<(usize, usize, usize, usize)> = None; // symoff,nsyms,stroff,strsize
 
@@ -307,6 +328,8 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
         match lc.cmd {
             LC_ID_DYLIB => {
                 let dc: DylibCommand = read_at(&data, off, "LC_ID_DYLIB")?;
+                compatibility_version = dc.compatibility_version;
+                current_version = dc.current_version;
                 let nstart = off + dc.name_off as usize;
                 if nstart >= off && nstart < off + cmdsize {
                     let rest = &data[nstart..off + cmdsize];
@@ -356,7 +379,13 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
         }
     }
 
-    Ok(MachoDylib { install_name, exports, reexported: Vec::new() })
+    Ok(MachoDylib {
+        install_name,
+        exports,
+        reexported: Vec::new(),
+        compatibility_version,
+        current_version,
+    })
 }
 
 /// Walk an export trie, collecting the full exported symbol names.
@@ -680,6 +709,12 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
     };
 
     let mut install_name: Option<String> = None;
+    // None until the first document states one; a stub that says nothing
+    // means 1.0.0, which is what ld64 records.
+    let mut tbd_compat: Option<u32> = None;
+    let mut tbd_current: Option<u32> = None;
+    // -1 so the first `---` makes it 0: the file opens with one.
+    let mut doc_index: i32 = -1;
     // Which spelling the objc-class lists use. tbd v2 wrote class names with
     // the leading underscore already attached (`_NSObject`); v3 and later
     // write them bare (`NSObject`). Stripping unconditionally is wrong for
@@ -701,6 +736,7 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
         if line.starts_with("---") {
             in_exports = false; // new document; keep collecting symbols
             in_reex_libs = false;
+            doc_index += 1;
             // `--- !tapi-tbd-v2` / `-v3`; a bare `--- !tapi-tbd` carries its
             // version in the `tbd-version:` key below.
             if let Some(v) = line.split("!tapi-tbd-v").nth(1) {
@@ -723,6 +759,24 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
             if let Some(v) = trimmed.strip_prefix("install-name:") {
                 if install_name.is_none() {
                     install_name = Some(unquote(v));
+                }
+            }
+            // A client records these in its LC_LOAD_DYLIB and dyld enforces
+            // them at load time. Written dotted-decimal, and a stub may give
+            // only a major ("1319").
+            //
+            // FIRST DOCUMENT only, not first occurrence. A .tbd holds one
+            // document per library it re-exports — libSystem.tbd has dozens —
+            // and its own document declares no compatibility version at all
+            // while document 8 declares 0. Taking the first match anywhere
+            // therefore recorded 0.0.0 for libSystem, which tells dyld to
+            // accept any version of it.
+            if doc_index == 0 {
+                if let Some(v) = trimmed.strip_prefix("current-version:") {
+                    tbd_current = parse_dotted(&unquote(v));
+                }
+                if let Some(v) = trimmed.strip_prefix("compatibility-version:") {
+                    tbd_compat = parse_dotted(&unquote(v));
                 }
             }
             continue;
@@ -811,6 +865,8 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
         reexported,
         install_name,
         exports,
+        compatibility_version: tbd_compat.unwrap_or(0x1_0000),
+        current_version: tbd_current.unwrap_or(0x1_0000),
     })
 }
 

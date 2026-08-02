@@ -306,13 +306,23 @@ pub fn check_i32(v: i64) -> Result<()> {
 /// which is bound instead).
 #[allow(clippy::too_many_arguments)]
 pub fn put_load_dylib(out: &mut [u8], off: &mut usize, name: &str) {
-    put_load_dylib_kind(out, off, name, false)
+    put_load_dylib_kind(out, off, name, false, (0x1_0000, 0x1_0000))
 }
 
 /// As `put_load_dylib`, but `weak` emits LC_LOAD_WEAK_DYLIB — the dependency
 /// may be missing at runtime and dyld binds its symbols to zero instead of
 /// refusing to load the image.
-pub fn put_load_dylib_kind(out: &mut [u8], off: &mut usize, name: &str, weak: bool) {
+pub fn put_load_dylib_kind(
+    out: &mut [u8],
+    off: &mut usize,
+    name: &str,
+    weak: bool,
+    // The DEPENDENCY's own versions. dyld refuses at load time to satisfy
+    // this reference with a library whose compatibility version is lower
+    // than what was recorded here, so writing 1.0.0 for everything — which
+    // bald did — silently disables that check for every versioned library.
+    versions: (u32, u32),
+) {
     let n = name.as_bytes();
     let cmdsize = align_u32(24 + n.len() as u32 + 1, 8);
     let dc = DylibCommand {
@@ -320,8 +330,8 @@ pub fn put_load_dylib_kind(out: &mut [u8], off: &mut usize, name: &str, weak: bo
         cmdsize,
         name_off: 24,
         timestamp: 2,
-        current_version: 0x1_0000,
-        compatibility_version: 0x1_0000,
+        compatibility_version: versions.0,
+        current_version: versions.1,
     };
     put(out, off, bytemuck::bytes_of(&dc));
     put(out, off, n);
