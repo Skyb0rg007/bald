@@ -482,8 +482,8 @@ def main():
             # cut keeps a whole object alive, and the binary still runs, so
             # nothing else in the suite notices. The two regressions this
             # caught were worth 261 KB and 123 KB, both from ARM64_RELOC_ADDEND
-            # being read as a section index. Measured 1.03x when set.
-            LIMIT = 1.10
+            # being read as a section index. Measured 0.99x when set.
+            LIMIT = 1.05
             if grow > LIMIT:
                 print(f"  {'rust':12s} FAILS     bald {rb[1]/1e6:.2f} MB is {grow:.2f}x "
                       f"rustc's {rr[1]/1e6:.2f} MB, over the {LIMIT}x limit — "

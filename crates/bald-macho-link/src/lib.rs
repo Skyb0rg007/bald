@@ -135,11 +135,21 @@ pub fn link(
     if want_atoms {
         bald_macho_icf::split_atoms(&mut objects);
     }
-    let folds = if opts.icf == bald_macho_icf::IcfMode::All {
+    let mut folds = if opts.icf == bald_macho_icf::IcfMode::All {
         bald_macho_icf::compute(&objects, opts.icf)
     } else {
         bald_macho_icf::Folds::default()
     };
+    // String literals merge whatever else was asked for: sharing them is what
+    // the section type means. Only meaningful once the sections have been cut
+    // into per-string atoms, which is the same condition as everything else
+    // here.
+    if want_atoms {
+        for (k, v) in bald_macho_icf::fold_literals(&objects) {
+            folds.entry(k).or_insert(v);
+        }
+    }
+    let folds = folds;
     // A dylib must keep every exported definition: its whole purpose is to be
     // called by name from outside, and nothing in this image refers to those.
     let live = opts.dead_strip.then(|| {

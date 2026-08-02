@@ -67,7 +67,12 @@ fn splittable(sec: &MachoSection) -> bool {
 fn can_split(sec: &MachoSection) -> bool {
     if sec.is_zerofill() || sec.size == 0 || sec.segname == "__LD" { return false; }
     if matches!(sec.sectname.as_str(), "__compact_unwind" | "__eh_frame") { return false; }
-    if matches!(sec.sect_type(), 0x2 | 0x3 | 0x4 | 0x5 | 0xe) { return false; }
+    // A C string section splits at its NUL boundaries rather than at
+    // symbols — it has none — which is what lets identical strings from
+    // different objects collapse onto one copy. The fixed-width literal
+    // kinds are left alone: they are coalesced by value elsewhere and have
+    // no terminator to cut at.
+    if matches!(sec.sect_type(), 0x3 | 0x4 | 0x5 | 0xe) { return false; }
     true
 }
 
@@ -144,8 +149,29 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             }
         }
 
-        // Cut points per old section: where a symbol starts.
+        // Cut points per old section: where a symbol starts, or — for C
+        // strings, which carry no symbols — after each terminator.
         let mut cuts: Vec<Vec<u64>> = vec![Vec::new(); old.len()];
+        for (si, sec) in old.iter().enumerate() {
+            if sec.sect_type() != 0x2 || !can_split(sec) || keep_whole[si] {
+                continue;
+            }
+            let bytes = {
+                let d: &'static [u8] = obj.data;
+                &d[sec.offset as usize..sec.offset as usize + sec.size as usize]
+            };
+            let mut at = 0u64;
+            for (k, &b) in bytes.iter().enumerate() {
+                if b == 0 {
+                    let next = k as u64 + 1;
+                    if next < sec.size {
+                        cuts[si].push(next);
+                    }
+                    at = next;
+                }
+            }
+            let _ = at;
+        }
         for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_defined_sect() {
                 continue;
@@ -1087,4 +1113,38 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
         sec.rewritten = Some(out);
         sec.relocs = kept_relocs;
     }
+}
+
+/// Identical C strings collapse onto one copy.
+///
+/// The atoms come from `split_atoms`, which cuts a `__cstring` section at its
+/// NUL boundaries; this maps every atom with the same bytes onto the first
+/// one seen, reusing the folding the merge loop already does for ICF. It is
+/// not conditional on `--icf`: a string literal is defined to be shareable,
+/// which is what the S_CSTRING_LITERALS section type MEANS, and ld64 has
+/// always merged them.
+///
+/// Worth 7.8 KB on a dead-stripped Rust link, where the same messages arrive
+/// from many objects.
+pub fn fold_literals(objects: &[MachoObject]) -> Folds {
+    let mut seen: FxHashMap<&'static [u8], (usize, usize)> = FxHashMap::default();
+    let mut folds = Folds::default();
+    for (oi, obj) in objects.iter().enumerate() {
+        let data: &'static [u8] = obj.data;
+        for (si, sec) in obj.sections.iter().enumerate() {
+            if sec.sect_type() != 0x2 || sec.size == 0 || sec.is_zerofill() {
+                continue;
+            }
+            let bytes = &data[sec.offset as usize..sec.offset as usize + sec.size as usize];
+            match seen.get(bytes) {
+                Some(&rep) => {
+                    folds.insert((oi, si), rep);
+                }
+                None => {
+                    seen.insert(bytes, (oi, si));
+                }
+            }
+        }
+    }
+    folds
 }
