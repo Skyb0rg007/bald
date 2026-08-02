@@ -96,6 +96,8 @@ pub struct MachoOpts<'a> {
     /// `__rustc_proc_macro_decls_*` puts two definitions of the same names in
     /// one flat namespace.
     pub exported_symbols: Option<&'a [String]>,
+    /// `-unexported_symbols_list`: names forced to local, whatever else says.
+    pub unexported_symbols: Option<&'a [String]>,
     /// `--icf`: fold identical code atoms. `Safe` folds nothing on Mach-O —
     /// there is no address-significance table to prove it by (see
     /// bald-macho-icf).

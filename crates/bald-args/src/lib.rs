@@ -206,6 +206,8 @@ pub struct Args {
     pub sectcreate: Vec<(String, String, PathBuf)>,
     /// `-sectalign <seg> <sect> <n>`: minimum alignment, as a power of two.
     pub sectalign: Vec<(String, String, u32)>,
+    /// `-unexported_symbols_list`: names that must not be external.
+    pub unexported_symbols: Option<Vec<String>>,
     /// `-headerpad <hex>`: bytes to reserve after the load commands.
     pub headerpad: Option<u64>,
     /// `-headerpad_max_install_names`: reserve enough for every install name
@@ -324,6 +326,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut dependency_info: Option<PathBuf> = None;
     let mut sectcreate: Vec<(String, String, PathBuf)> = Vec::new();
     let mut sectalign: Vec<(String, String, u32)> = Vec::new();
+    let mut unexported_symbols: Option<Vec<String>> = None;
     let mut headerpad: Option<u64> = None;
     let mut headerpad_max = false;
     let mut export_dynamic = false;
@@ -638,10 +641,26 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                         .collect(),
                 );
             }
-            // Ordering hints and negative export lists: ignoring the content
-            // leaves the natural order and exports more than asked — larger or
-            // slower, not wrong.
-            "-unexported_symbols_list" | "-order_file" => {
+            // The mirror of -exported_symbols_list: these names are the ones
+            // that must NOT be external. Ignoring it exported exactly what
+            // the caller asked to hide.
+            "-unexported_symbols_list" => {
+                let path = next(arg)?.to_string();
+                let text = std::fs::read_to_string(&path).map_err(|e| {
+                    anyhow::anyhow!("cannot read -unexported_symbols_list {path}: {e}")
+                })?;
+                aux_hash = aux_hash.rotate_left(11) ^ fnv1a(text.as_bytes());
+                unexported_symbols = Some(
+                    text.lines()
+                        .map(|l| l.split('#').next().unwrap_or("").trim())
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                );
+            }
+            // An ordering hint: ignoring it leaves the natural order, which is
+            // slower for the cases this is used to tune, not wrong.
+            "-order_file" => {
                 let _ = next(arg)?;
             }
             "-no_fixup_chains" => no_fixup_chains = true,
@@ -899,6 +918,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         dependency_info,
         sectcreate,
         sectalign,
+        unexported_symbols,
         headerpad,
         headerpad_max,
         bundle,

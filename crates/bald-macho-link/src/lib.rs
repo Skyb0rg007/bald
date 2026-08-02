@@ -1392,6 +1392,16 @@ pub fn link(
                 })
             });
         }
+        // ...and -unexported_symbols_list takes them back out.
+        if let Some(list) = opts.unexported_symbols {
+            exports.retain(|e| {
+                let name = std::str::from_utf8(&e.name).unwrap_or_default();
+                !list.iter().any(|pat| match pat.strip_suffix('*') {
+                    Some(prefix) => name.starts_with(prefix),
+                    None => name == pat,
+                })
+            });
+        }
         export_blob = macho_dyld::encode_exports(exports);
     }
     if has_dyld {
@@ -1498,7 +1508,7 @@ pub fn link(
     let (nlists, strtab, import_index, nlocal, ndef) =
         build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms,
                      &import_set, &globals, dylib, base, opts.discard_locals,
-                     true, opts.exported_symbols);
+                     true, opts.exported_symbols, opts.unexported_symbols);
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 
     phase("macho-symtab");

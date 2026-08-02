@@ -198,6 +198,8 @@ pub fn build_symtab(
     // -exported_symbols_list: the only names that stay EXTERNAL. Anything
     // else defined here becomes a local symbol.
     exported: Option<&[String]>,
+    // -unexported_symbols_list: names forced local whatever `exported` says.
+    unexported: Option<&[String]>,
 ) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32, u32) {
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
@@ -212,13 +214,19 @@ pub fn build_symtab(
     // bald showing 4 external symbols where ld64 showed 2. ld64 demotes the
     // unlisted ones to local, which is what the two loops below do.
     // A trailing `*` is a prefix wildcard, as ld64 reads it.
-    let is_exported = |name: &[u8]| -> bool {
-        let Some(list) = exported else { return true };
-        let name = std::str::from_utf8(name).unwrap_or_default();
+    let matches = |list: &[String], name: &str| -> bool {
         list.iter().any(|pat| match pat.strip_suffix('*') {
             Some(prefix) => name.starts_with(prefix),
             None => name == pat,
         })
+    };
+    let is_exported = |name: &[u8]| -> bool {
+        let name = std::str::from_utf8(name).unwrap_or_default();
+        // A name on the unexported list is local no matter what else says.
+        if unexported.is_some_and(|l| matches(l, name)) {
+            return false;
+        }
+        exported.is_none_or(|l| matches(l, name))
     };
     let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(sec_order, out_sec) as u8 };
     let mut push = |nlists: &mut Vec<Nlist64>,
