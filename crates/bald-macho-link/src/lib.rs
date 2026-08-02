@@ -894,12 +894,11 @@ pub fn link(
     let const_data = |sec: &OutSec| -> bool {
         sec.segname == "__DATA_CONST" || matches!(sec.sectname.as_str(), "__got" | "__auth_got")
     };
-    // NOT YET ENABLED. Assigning sections to __DATA_CONST needs every
-    // consumer of "the data segment" to cope with there being more than one,
-    // and the ones still to be found are the reason this is off: enabling it
-    // left thread-locals, C++ exceptions and ObjC all failing at runtime.
-    // `const_data` and the plumbing below are the part that is done.
-    let _ = &const_data;
+    for i in 0..out_secs.len() {
+        if out_secs[i].segname != "__TEXT" && const_data(&out_secs[i]) {
+            out_secs[i].segname = "__DATA_CONST".to_string();
+        }
+    }
 
     let data_seg_names: Vec<String> = {
         let mut names: Vec<String> = Vec::new();
@@ -1422,7 +1421,6 @@ pub fn link(
         // Not in a data segment: __TEXT, which holds no fixed-up pointers.
         (text_seg_idx, base)
     };
-    let data_seg_idx = text_seg_idx + 1;
     // Ordinal for every referenced import (its dylib, or flat lookup).
     let import_set: FxHashMap<Vec<u8>, i64> = imports
         .names
@@ -1597,6 +1595,19 @@ pub fn link(
         let mut imports: Vec<Import> = Vec::new();
         let mut import_ix: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
         let mut fixups: Vec<Fixup> = Vec::new();
+        // A rebase or bind names its segment by INDEX and an offset within
+        // it, so turning one back into an image address has to go through the
+        // segment it names. Assuming the first data segment was correct only
+        // while there was one; with __DATA_CONST split out it silently placed
+        // every __DATA fixup a segment early, which is a wrong address the
+        // chained-fixup writer then dutifully records.
+        let seg_addr = |seg: u8| -> (u64, u64) {
+            let k = (seg as usize).saturating_sub(text_seg_idx as usize + 1);
+            match data_segs.get(k) {
+                Some(sg) => (sg.vmaddr, sg.fileoff),
+                None => (data_vmaddr, data_fileoff),
+            }
+        };
         for b in &all_binds {
             let ix = *import_ix.entry(b.name.clone()).or_insert_with(|| {
                 imports.push(Import {
@@ -1607,17 +1618,18 @@ pub fn link(
                 (imports.len() - 1) as u32
             });
             fixups.push(Fixup {
-                offset: data_vmaddr + b.seg_off - base,
+                offset: seg_addr(b.seg).0 + b.seg_off - base,
                 kind: FixupKind::Bind { import: ix, addend: b.addend },
             });
         }
         for r in &all_rebases {
             // The slot still holds the absolute address the earlier writers
             // put there; the chained record wants it as a runtime offset.
-            let file_at = (data_fileoff + r.seg_off) as usize;
+            let (sg_vmaddr, sg_fileoff) = seg_addr(r.seg);
+            let file_at = (sg_fileoff + r.seg_off) as usize;
             let cur = u64::from_le_bytes(out[file_at..file_at + 8].try_into().unwrap());
             fixups.push(Fixup {
-                offset: data_vmaddr + r.seg_off - base,
+                offset: sg_vmaddr + r.seg_off - base,
                 kind: FixupKind::Rebase { target: cur.saturating_sub(base) },
             });
         }
