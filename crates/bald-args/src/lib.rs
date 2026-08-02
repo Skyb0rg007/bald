@@ -204,6 +204,8 @@ pub struct Args {
     pub dependency_info: Option<PathBuf>,
     /// `-sectcreate <seg> <sect> <file>`: extra sections taken from files.
     pub sectcreate: Vec<(String, String, PathBuf)>,
+    /// `-sectalign <seg> <sect> <n>`: minimum alignment, as a power of two.
+    pub sectalign: Vec<(String, String, u32)>,
     /// ld64's `-syslibroot`: the SDK root that default library search paths
     /// are taken relative to. The compiler driver passes this instead of an
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
@@ -316,6 +318,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut current_version: Option<u32> = None;
     let mut dependency_info: Option<PathBuf> = None;
     let mut sectcreate: Vec<(String, String, PathBuf)> = Vec::new();
+    let mut sectalign: Vec<(String, String, u32)> = Vec::new();
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
@@ -570,6 +573,24 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // output as a section of their own. This is how a macOS command
             // line tool carries its Info.plist (__TEXT,__info_plist), which
             // codesigning and entitlements read back out of the binary.
+            // -sectalign <segment> <section> <alignment>: raise a section's
+            // alignment. Ignoring it would UNDER-align, which is the one
+            // direction that can break a program, so it is honoured rather
+            // than consumed.
+            "-sectalign" => {
+                let seg = next(arg)?.to_string();
+                let sect = next(arg)?.to_string();
+                let v = next(arg)?.to_string();
+                let n = match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+                    Some(hex) => u64::from_str_radix(hex, 16).ok(),
+                    None => v.parse::<u64>().ok(),
+                }
+                .ok_or_else(|| anyhow::anyhow!("-sectalign {seg},{sect}: bad alignment {v}"))?;
+                if n == 0 || !n.is_power_of_two() {
+                    bail!("-sectalign {seg},{sect}: alignment {v} is not a power of two");
+                }
+                sectalign.push((seg, sect, n.trailing_zeros()));
+            }
             "-sectcreate" | "-segcreate" => {
                 let seg = next(arg)?.to_string();
                 let sect = next(arg)?.to_string();
@@ -857,6 +878,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         current_version,
         dependency_info,
         sectcreate,
+        sectalign,
         bundle,
         objc_load,
         discard_locals,

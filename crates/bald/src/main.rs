@@ -1560,6 +1560,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         compatibility_version: args.compatibility_version,
         current_version: args.current_version,
         sectcreate: &sectcreate,
+        sectalign: &args.sectalign,
         // -s implies dropping locals too.
         discard_locals: args.discard_locals || args.strip_all,
         icf: match args.icf {

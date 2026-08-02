@@ -116,6 +116,8 @@ pub struct MachoOpts<'a> {
     pub current_version: Option<u32>,
     /// `-sectcreate`: (segment, section, contents) to emit verbatim.
     pub sectcreate: &'a [(String, String, Vec<u8>)],
+    /// `-sectalign`: (segment, section, power-of-two alignment) minimums.
+    pub sectalign: &'a [(String, String, u32)],
 }
 
 /// A merged output section (all input sections sharing a seg/sect name).

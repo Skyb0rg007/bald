@@ -744,6 +744,17 @@ pub fn link(
         out_secs.len() - 1
     });
 
+    // -sectalign raises a section's alignment. It is applied after every
+    // section exists (including the synthetic ones) and before addresses are
+    // assigned, which is the only window where it can still take effect.
+    for (seg, sect, align) in opts.sectalign {
+        for os in out_secs.iter_mut() {
+            if &os.segname == seg && &os.sectname == sect {
+                os.align_pow2 = os.align_pow2.max(*align);
+            }
+        }
+    }
+
     // Order output sections: by segment, then code/data/zerofill within.
     //
     // The thread-local DATA sections are kept adjacent, initialised part
