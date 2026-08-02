@@ -120,6 +120,20 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
         let mut keep_whole = vec![false; old.len()];
         for sec in &old {
             for r in &sec.relocs {
+                // ARM64_RELOC_ADDEND is not a relocation of its own: it
+                // carries the addend for the next entry, in `r_symbolnum` —
+                // the field a section-based relocation uses for its section
+                // index. Reading it as one marked `keep_whole[addend - 1]`,
+                // so an addend of 1 (which is everywhere) pinned section 0.
+                //
+                // On a Rust link that is section 0 of libstd: all 322 KB of
+                // its `__text`, 1350 symbols, held together as a single atom.
+                // Reaching `main` then kept every function in the standard
+                // library, which was the whole of the remaining size gap
+                // against ld64 — 261 KB on a hello-world-sized program.
+                if r.r_type() == ARM64_RELOC_ADDEND {
+                    continue;
+                }
                 if r.is_extern() {
                     continue;
                 }
@@ -625,9 +639,22 @@ pub fn compute_live(
     }
 
     let mut work: Vec<(usize, usize)> = Vec::new();
-    let mut mark = |live: &mut Vec<Vec<bool>>, work: &mut Vec<(usize, usize)>, a: (usize, usize)| {
+    // Diagnostic only: BALD_WHYLIVE=<symbol> prints the chain of atoms that
+    // kept <symbol> alive, back to the root that started it.
+    let why = std::env::var("BALD_WHYLIVE").ok();
+    let mut parent: FxHashMap<(usize, usize), (usize, usize)> = FxHashMap::default();
+    const ROOT: (usize, usize) = (usize::MAX, usize::MAX);
+    let tracing = why.is_some();
+    let mut mark = |live: &mut Vec<Vec<bool>>,
+                    parent: &mut FxHashMap<(usize, usize), (usize, usize)>,
+                    work: &mut Vec<(usize, usize)>,
+                    from: (usize, usize),
+                    a: (usize, usize)| {
         if !live[a.0][a.1] {
             live[a.0][a.1] = true;
+            if tracing {
+                parent.insert(a, from);
+            }
             work.push(a);
         }
     };
@@ -635,7 +662,7 @@ pub fn compute_live(
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
             if is_root_section(sec) {
-                mark(&mut live, &mut work, (oi, si));
+                mark(&mut live, &mut parent, &mut work, ROOT, (oi, si));
             }
         }
         // Symbols the compiler pinned, and — for a dylib, or any link that
@@ -649,7 +676,7 @@ pub fn compute_live(
             if pinned || exported {
                 let si = obj.sym_sect[syi] as usize;
                 if si < obj.sections.len() {
-                    mark(&mut live, &mut work, (oi, si));
+                    mark(&mut live, &mut parent, &mut work, ROOT, (oi, si));
                 }
             }
         }
@@ -662,7 +689,7 @@ pub fn compute_live(
     for cand in entry_candidates {
         if let Some(v) = defs.get(cand.as_slice()) {
             for a in v.clone() {
-                mark(&mut live, &mut work, a);
+                mark(&mut live, &mut parent, &mut work, ROOT, a);
             }
         }
     }
@@ -680,6 +707,43 @@ pub fn compute_live(
         let obj = &objects[oi];
         let Some(sec) = obj.sections.get(si) else { continue };
         if sec.sectname == "__eh_frame" {
+            // An FDE's back-reference to its function must NOT be followed —
+            // there is one per function, so following them keeps every
+            // function alive and strips nothing. But the CIE's personality
+            // routine is a real dependency: it is ordinary code that nothing
+            // else refers to, and dropping it leaves `_Unwind_RaiseException`
+            // calling address zero. That surfaced as a SIGILL at the image
+            // base on the first panic, once __text started splitting and the
+            // routine could finally die on its own.
+            //
+            // The two are told apart by shape rather than by parsing the
+            // section: a function reference is encoded as a difference
+            // (SUBTRACTOR + UNSIGNED, one pair per FDE), and the personality
+            // is a lone pointer. In std's eh_frame that is 1180 pairs and a
+            // single standalone relocation.
+            let subtractor = if obj.cputype == CPU_TYPE_X86_64 {
+                X86_64_RELOC_SUBTRACTOR
+            } else {
+                ARM64_RELOC_SUBTRACTOR
+            };
+            let mut i = 0usize;
+            while i < sec.relocs.len() {
+                let r = sec.relocs[i];
+                if r.r_type() == subtractor {
+                    i += 2; // the pair, skipped whole
+                    continue;
+                }
+                i += 1;
+                if !r.is_extern() {
+                    continue;
+                }
+                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
+                if let Some(v) = defs.get(obj.sym_name(sym)) {
+                    for a in v.clone() {
+                        mark(&mut live, &mut parent, &mut work, (oi, si), a);
+                    }
+                }
+            }
             continue;
         }
         if sec.sectname == "__compact_unwind" {
@@ -696,7 +760,7 @@ pub fn compute_live(
                 let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
                 if let Some(v) = defs.get(obj.sym_name(sym)) {
                     for a in v.clone() {
-                        mark(&mut live, &mut work, a);
+                        mark(&mut live, &mut parent, &mut work, (oi, si), a);
                     }
                 }
             }
@@ -708,19 +772,68 @@ pub fn compute_live(
                 if sym.is_defined_sect() {
                     if let Some(&ts) = obj.sym_sect.get(r.symbolnum() as usize) {
                         if (ts as usize) < obj.sections.len() {
-                            mark(&mut live, &mut work, (oi, ts as usize));
+                            mark(&mut live, &mut parent, &mut work, (oi, si), (oi, ts as usize));
                         }
                     }
                 }
                 // A reference by NAME can land in another object.
                 if let Some(v) = defs.get(obj.sym_name(sym)) {
                     for &a in v {
-                        mark(&mut live, &mut work, a);
+                        mark(&mut live, &mut parent, &mut work, (oi, si), a);
                     }
                 }
             } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1) {
                 if ts < obj.sections.len() {
-                    mark(&mut live, &mut work, (oi, ts));
+                    mark(&mut live, &mut parent, &mut work, (oi, si), (oi, ts));
+                }
+            }
+        }
+    }
+    if let Some(target) = &why {
+        let name_of = |(oi, si): (usize, usize)| -> String {
+            let obj = &objects[oi];
+            let sec = &obj.sections[si];
+            for (syi, sym) in obj.symbols.iter().enumerate() {
+                if !sym.is_stab() && sym.is_defined_sect() && obj.sym_sect[syi] as usize == si {
+                    return format!(
+                        "{} [{},{}] {}",
+                        String::from_utf8_lossy(obj.sym_name(sym)),
+                        sec.segname, sec.sectname, obj.name
+                    );
+                }
+            }
+            format!("<anon> [{},{}] {}", sec.segname, sec.sectname, obj.name)
+        };
+        // Every definition, with the atom it landed in — guessing at one
+        // sent the first attempt chasing the wrong object.
+        if let Some(v) = defs.get(target.as_bytes()) {
+            eprintln!("whylive: {} definition(s) of {target}", v.len());
+            for &(oi, si) in v {
+                let obj = &objects[oi];
+                let sec = &obj.sections[si];
+                let nsyms = obj
+                    .symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(syi, sy)| !sy.is_stab() && sy.is_defined_sect() && obj.sym_sect[*syi] as usize == si)
+                    .count();
+                eprintln!(
+                    "  atom[{oi},{si}] {} bytes, {nsyms} symbol(s), [{},{}] {}  live={}",
+                    sec.size, sec.segname, sec.sectname, obj.name, live[oi][si]
+                );
+            }
+        }
+        match defs.get(target.as_bytes()).and_then(|v| v.first().copied()) {
+            None => eprintln!("whylive: {target} is defined in no input"),
+            Some(start) => {
+                let mut at = Some(start);
+                let mut n = 0;
+                while let Some(a) = at {
+                    if a == ROOT { eprintln!("  <ROOT>"); break; }
+                    eprintln!("  {}", name_of(a));
+                    at = parent.get(&a).copied();
+                    n += 1;
+                    if n > 30 { eprintln!("  ..."); break; }
                 }
             }
         }

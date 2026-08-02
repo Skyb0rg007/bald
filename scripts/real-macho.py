@@ -477,9 +477,23 @@ def main():
         rr, rb = res.get("ref"), res.get("bald")
         if rr and rr[0] == 42 and rb and rb[0] == 42:
             grow = rb[1] / rr[1] if rr[1] else 0
-            print(f"  {'rust':12s} OK        (exit 42; bald {rb[1]/1e6:.1f} MB vs rustc "
-                  f"{rr[1]/1e6:.2f} MB = {grow:.1f}x rustc's own link)")
-            ok.append("rust")
+            # SIZE IS PART OF CORRECTNESS HERE. Dead-stripping this program is
+            # the only coverage for atom splitting at scale: a single missed
+            # cut keeps a whole object alive, and the binary still runs, so
+            # nothing else in the suite notices. The two regressions this
+            # caught were worth 261 KB and 123 KB, both from ARM64_RELOC_ADDEND
+            # being read as a section index. Measured 1.14x when set.
+            LIMIT = 1.35
+            if grow > LIMIT:
+                print(f"  {'rust':12s} FAILS     bald {rb[1]/1e6:.2f} MB is {grow:.2f}x "
+                      f"rustc's {rr[1]/1e6:.2f} MB, over the {LIMIT}x limit — "
+                      f"something stopped being dead-stripped")
+                new_bugs.append("rust-size")
+                keep = True
+            else:
+                print(f"  {'rust':12s} OK        (exit 42; bald {rb[1]/1e6:.2f} MB vs rustc "
+                      f"{rr[1]/1e6:.2f} MB = {grow:.2f}x rustc's own link)")
+                ok.append("rust")
         elif rr and rr[0] != 42:
             print(f"  {'rust':12s} SKIPPED (loudly): rustc itself gives {rr[0]}, not 42")
         else:
