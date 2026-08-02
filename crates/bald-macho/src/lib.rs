@@ -148,6 +148,11 @@ pub const N_NO_DEAD_STRIP: u16 = 0x0020;
 // --- arm64 relocation types (relocation_info.r_type) -----------------------
 
 pub const ARM64_RELOC_UNSIGNED: u8 = 0;
+/// arm64e: an 8-byte pointer dyld must SIGN. The field carries the addend in
+/// its low 32 bits and the signing scheme in its high 32 — discriminator,
+/// address-diversity and key — which the linker moves into the chained-fixup
+/// record rather than resolving itself.
+pub const ARM64_RELOC_AUTHENTICATED_POINTER: u8 = 11;
 /// Debug-map stabs. ld64 emits these instead of copying DWARF into the image:
 /// N_SO names the source file, N_OSO the object to read DWARF from, and the
 /// N_FUN pairs map each function to the address it was linked at. `dsymutil`

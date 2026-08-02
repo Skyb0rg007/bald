@@ -40,6 +40,8 @@ pub struct Rebase {
     pub seg: u8,
     /// Offset of the pointer within that segment.
     pub seg_off: u64,
+    /// arm64e: how dyld must sign the pointer it writes here.
+    pub auth: Option<chained::Auth>,
 }
 
 /// Encode a rebase opcode stream for a set of pointer locations. All are
@@ -81,6 +83,8 @@ pub struct Bind {
     pub name: Vec<u8>,
     pub addend: i64,
     pub weak: bool,
+    /// arm64e: how dyld must sign the bound pointer.
+    pub auth: Option<chained::Auth>,
 }
 
 /// Encode a bind opcode stream (non-lazy binds; one DO_BIND per location).

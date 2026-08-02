@@ -1553,11 +1553,11 @@ pub fn link(
         // __thread_ptrs slots hold in-image descriptor addresses too.
         for &(_, slot_addr) in &tlvp_rebases {
             let (sg, sg_base) = seg_of(slot_addr);
-            rebases.push(Rebase { seg: sg, seg_off: slot_addr - sg_base });
+            rebases.push(Rebase { seg: sg, seg_off: slot_addr - sg_base, auth: None });
         }
         for &slot_addr in &local_got_rebases {
             let (sg, sg_base) = seg_of(slot_addr);
-            rebases.push(Rebase { seg: sg, seg_off: slot_addr - sg_base });
+            rebases.push(Rebase { seg: sg, seg_off: slot_addr - sg_base, auth: None });
         }
         all_rebases = rebases.clone();
         if !chained {
@@ -1635,6 +1635,7 @@ pub fn link(
             binds.push(Bind {
                 seg: seg_of(got_addr + (n * 8) as u64).0,
                 seg_off: (got_addr + (n * 8) as u64) - seg_of(got_addr + (n * 8) as u64).1,
+                auth: None,
                 dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
                 name: name.clone(),
                 addend: 0,
@@ -1647,6 +1648,7 @@ pub fn link(
             binds.push(Bind {
                 seg: seg_of(tlvp_addr + (*n * 8) as u64).0,
                 seg_off: (tlvp_addr + (*n * 8) as u64) - seg_of(tlvp_addr + (*n * 8) as u64).1,
+                auth: None,
                 dylib_ordinal: import_set.get(name).copied().unwrap_or(0),
                 name: name.clone(),
                 addend: 0,
@@ -1706,7 +1708,7 @@ pub fn link(
             fixups.push(Fixup {
                 offset: seg_addr(b.seg).0 + b.seg_off - base,
                 kind: FixupKind::Bind { import: ix, addend: b.addend },
-                auth: None,
+                auth: b.auth,
             });
         }
         for r in &all_rebases {
@@ -1718,7 +1720,7 @@ pub fn link(
             fixups.push(Fixup {
                 offset: sg_vmaddr + r.seg_off - base,
                 kind: FixupKind::Rebase { target: cur.saturating_sub(base) },
-                auth: None,
+                auth: r.auth,
             });
         }
         // Segments in load-command order. __PAGEZERO is given a zero span: it
@@ -2085,9 +2087,23 @@ pub fn collect_rebases(
             }
             let out_addr = out_secs[pl.out_sec].addr + pl.offset;
             for r in &sec.relocs {
-                if r.r_type() != ARM64_RELOC_UNSIGNED || r.field_width() != 8 {
+                // An authenticated pointer is an 8-byte data pointer too;
+                // what differs is that dyld signs it.
+                let authed = r.r_type() == ARM64_RELOC_AUTHENTICATED_POINTER;
+                if (r.r_type() != ARM64_RELOC_UNSIGNED && !authed) || r.field_width() != 8 {
                     continue;
                 }
+                // Lifted from the INPUT's field: relocation has already
+                // replaced the output slot with the resolved address.
+                let auth = authed.then(|| {
+                    let b = obj.section_bytes(sec);
+                    let at = r.r_address as usize;
+                    let f = b
+                        .get(at..at + 8)
+                        .map(|x| u64::from_le_bytes(x.try_into().unwrap()))
+                        .unwrap_or(0);
+                    macho_dyld::chained::decode_auth(f).0
+                });
                 if reloc_is_import(obj, *r, imports) {
                     continue; // bound, not rebased
                 }
@@ -2111,10 +2127,7 @@ pub fn collect_rebases(
                     continue;
                 };
                 let (seg, seg_base) = (text_seg_idx + 1 + k as u8, sg.vmaddr);
-                rebases.push(Rebase {
-                    seg,
-                    seg_off: field_addr - seg_base,
-                });
+                rebases.push(Rebase { seg, seg_off: field_addr - seg_base, auth });
             }
         }
     }
@@ -2148,9 +2161,23 @@ pub fn collect_direct_binds(
             }
             let out_addr = out_secs[pl.out_sec].addr + pl.offset;
             for r in &sec.relocs {
-                if r.r_type() != ARM64_RELOC_UNSIGNED || r.field_width() != 8 {
+                // An authenticated pointer is an 8-byte data pointer too;
+                // what differs is that dyld signs it.
+                let authed = r.r_type() == ARM64_RELOC_AUTHENTICATED_POINTER;
+                if (r.r_type() != ARM64_RELOC_UNSIGNED && !authed) || r.field_width() != 8 {
                     continue;
                 }
+                // Lifted from the INPUT's field: relocation has already
+                // replaced the output slot with the resolved address.
+                let auth = authed.then(|| {
+                    let b = obj.section_bytes(sec);
+                    let at = r.r_address as usize;
+                    let f = b
+                        .get(at..at + 8)
+                        .map(|x| u64::from_le_bytes(x.try_into().unwrap()))
+                        .unwrap_or(0);
+                    macho_dyld::chained::decode_auth(f).0
+                });
                 let Some(ord) = import_ord(obj, *r, imports) else {
                     continue;
                 };
@@ -2193,6 +2220,7 @@ pub fn collect_direct_binds(
                     weak: weak.contains(
                         obj.sym_name(&obj.symbols[r.symbolnum() as usize]),
                     ),
+                    auth,
                 });
             }
         }

@@ -158,7 +158,7 @@ pub fn apply_relocs_arm64(
                 ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGEOFF12
                 | ARM64_RELOC_POINTER_TO_GOT,
             ) => Some(imports.got[n]),
-            (Some(_), ARM64_RELOC_UNSIGNED) => {
+            (Some(_), ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER) => {
                 // Bound by dyld; leave the field (dyld writes symbol + addend).
                 pending_addend = 0;
                 idx += 1;
@@ -219,6 +219,14 @@ pub fn apply_relocs_arm64(
         }
 
         match rtype {
+            // Resolved like an 8-byte absolute, except that the addend is
+            // the field's LOW half only — the high half is the signing
+            // scheme, which the chained record carries instead.
+            ARM64_RELOC_AUTHENTICATED_POINTER => {
+                let f = read_field(out, field, 8);
+                let (_, addend) = bald_macho_dyld::chained::decode_auth(f);
+                write_field(out, field, 8, s.wrapping_add(addend as u64));
+            }
             ARM64_RELOC_UNSIGNED => {
                 // The addend is IMPLICIT — Mach-O keeps it in the field, not
                 // in the relocation — and that is true of extern relocations

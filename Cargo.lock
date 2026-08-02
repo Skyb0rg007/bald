@@ -299,6 +299,7 @@ dependencies = [
  "anyhow",
  "bald-macho",
  "bald-macho-core",
+ "bald-macho-dyld",
  "bald-macho-input",
  "bytemuck",
  "rustc-hash",
