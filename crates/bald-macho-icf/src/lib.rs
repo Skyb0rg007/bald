@@ -539,8 +539,26 @@ fn is_root_section(sec: &MachoSection) -> bool {
 /// pull in the code they name, so an ObjC method stays live because its class
 /// list points at it.
 ///
-/// What that leaves strippable is unreferenced CODE, which on a Rust or C++
-/// link is where the bulk sits.
+/// What that leaves strippable is unreferenced CODE, plus whole data sections
+/// that nothing reaches. On a Rust link that is 13.1 MB -> 0.98 MB, against
+/// rustc's own 0.52 MB.
+///
+/// DATA IS NOT CUT INTO ATOMS, and the remaining ~1.9x is mostly that: a
+/// whole object's `__const` lives or dies together, so one referenced vtable
+/// keeps every other in the same translation unit, and through them the code
+/// they point at. Cutting data at symbol boundaries the way code is cut was
+/// tried and REVERTED — it links a Rust binary that segfaults, while the
+/// other eight real programs stay correct, so something in Rust's data is
+/// reached in a way symbol boundaries do not model. Whoever picks this up
+/// again: `scripts/real-macho.py` catches it on the rust target within a
+/// minute, and the split itself is one predicate (`can_split`) away; the open
+/// question is which references it breaks, not how to make the cut.
+///
+/// The other measured gaps against ld64 on that link, for whoever wants them:
+/// `__eh_frame` is kept whole (+65 KB) because FDEs are CIE-delimited records
+/// rather than symbol-delimited atoms, and bald copies `__DWARF` and
+/// `__LLVM,__bitcode` into the output (+50 KB) where ld64 leaves DWARF in the
+/// .o files behind a debug map it emits instead.
 pub fn compute_live(
     objects: &[MachoObject],
     entry_candidates: &[Vec<u8>],
