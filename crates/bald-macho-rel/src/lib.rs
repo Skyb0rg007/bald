@@ -1,11 +1,21 @@
 //! `-r` (relocatable) output for Mach-O: merge the inputs into one MH_OBJECT.
 //!
 //! This is a different output mode, not a variation on the executable one.
-//! Nothing is resolved: sections are concatenated by (segment, section) name,
+//! Nothing is resolved: inputs are concatenated by (segment, section) name,
 //! their relocations are KEPT and rewritten rather than applied, symbols are
 //! merged into one table with undefined and common symbols left for the final
 //! link, and the result is an `MH_OBJECT` with a single anonymous segment —
 //! the same shape an assembler emits.
+//!
+//! Placement is per ATOM, not per section: `split_atoms` (`--icf`'s pass,
+//! reused) cuts every input at its symbols first, so an atom IS a section by
+//! the time anything here runs. That is what lets a weak definition which
+//! loses the merge be left out entirely rather than carried along — six C++
+//! translation units instantiating the same templates went from 2.81x ld64's
+//! merged object to 1.12x, and a real 175-object C++ library (libLLVMSupport)
+//! from 1.06x to 1.004x. Concatenating whole sections could not do it: with
+//! no symbol left on them the duplicate bodies fused onto the atom before
+//! them, so not even `-dead_strip` could remove them later.
 //!
 //! The one genuinely delicate part is what a relocation's field holds, which
 //! differs by whether the relocation names a symbol or a section:
@@ -31,20 +41,18 @@
 //! relocations, every one of them a non-pc-relative `UNSIGNED`), because
 //! `MH_SUBSECTIONS_VIA_SYMBOLS` output names its targets with symbols.
 //!
-//! What this deliberately does NOT do, all of which ld64 does and none of
-//! which changes what the output means:
+//! What this deliberately does NOT do, neither of which changes what the
+//! output means:
 //!
-//!   * It concatenates whole sections rather than working atom by atom, so a
-//!     weak definition that loses the merge keeps its bytes. A local symbol is
-//!     left on the loser so a later `-dead_strip` can remove it (see `demoted`
-//!     below); the partial object is still larger than ld64's — 2.8x on six
-//!     C++ units instantiating the same templates — while the final image
-//!     comes out within 5%.
 //!   * `LC_LINKER_OPTIMIZATION_HINT` is dropped. LOHs are advisory: they let a
 //!     final link collapse an adrp/add pair it can prove is in range, so
-//!     losing them costs a little code quality and nothing else.
-//!   * `LC_DATA_IN_CODE` is dropped, which is what the rest of bald does with
-//!     it in every output mode.
+//!     losing them costs a little code quality and nothing else. bald does not
+//!     consume them in any output mode.
+//!   * `LC_DATA_IN_CODE` is dropped, which is again what the rest of bald does
+//!     with it. On the two architectures bald targets it is always empty
+//!     anyway: jump tables go in `__const` with relocations rather than inline
+//!     in `__text`, and across 1200 libcrypto and libLLVMSupport objects every
+//!     one of these commands had `datasize` 0.
 
 use anyhow::{bail, Result};
 use rustc_hash::FxHashMap;
@@ -152,164 +160,40 @@ fn indr_target<'a>(obj: &'a MachoObject, sym: &Nlist64) -> &'a [u8] {
     &rest[..stop]
 }
 
+/// Bytes of one `__compact_unwind` record.
+const CU_RECORD: u64 = 32;
+
 /// Write the merged relocatable object.
-pub fn write(output: &Path, objects: &[MachoObject]) -> Result<()> {
+pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
     let arch = objects
         .first()
         .and_then(|o| Arch::from_cputype(o.cputype))
         .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
-    for o in objects {
+    for o in objects.iter() {
         if Arch::from_cputype(o.cputype) != Some(arch) {
             bail!("{}: mixed or unsupported architecture (cputype {:#x})", o.name, o.cputype);
         }
     }
 
-    // --- Bin input sections into merged output sections. -------------------
-    let mut out: Vec<OutSect> = Vec::new();
-    let mut by_name: FxHashMap<(String, String), usize> = FxHashMap::default();
-    // First appearance of each segment, so its sections stay contiguous in
-    // the output the way an assembler's do.
-    let mut seg_seen: FxHashMap<String, usize> = FxHashMap::default();
-    // place[obj][sect] = (output section, byte offset within it), or None for
-    // an input section this mode drops.
-    let mut place: Vec<Vec<Option<(usize, u64)>>> = Vec::with_capacity(objects.len());
-    for obj in objects {
-        let mut p = Vec::with_capacity(obj.sections.len());
-        for sec in &obj.sections {
-            // DWARF does not concatenate. Its sections are full of offsets
-            // into each OTHER section — `DW_AT_stmt_list` into `__debug_line`,
-            // `DW_AT_str_offsets_base` into `__debug_str_offs`, the
-            // `.debug_names` hash table into `__debug_str` — and only some of
-            // those carry a relocation, so appending a second object's
-            // debug info produces something llvm-dwarfdump rejects (502 bad
-            // string offsets and 89 bad name hashes, when this dropped them
-            // instead of merging).
-            //
-            // ld64 drops them too, and on Mach-O that costs less than it
-            // sounds: debug info lives in the .o files and a final link only
-            // records a DEBUG MAP pointing back at them, so DWARF was never
-            // going to travel through the linked image anyway. Merging it for
-            // real is dsymutil's job.
-            if sec.segname == "__DWARF" {
-                p.push(None);
-                continue;
-            }
-            let key = (sec.segname.clone(), sec.sectname.clone());
-            let idx = match by_name.get(&key) {
-                Some(&i) => i,
-                None => {
-                    let next = seg_seen.len();
-                    seg_seen.entry(sec.segname.clone()).or_insert(next);
-                    out.push(OutSect {
-                        segname: sec.segname.clone(),
-                        sectname: sec.sectname.clone(),
-                        flags: sec.flags,
-                        align_pow2: sec.align_pow2,
-                        size: 0,
-                        addr: 0,
-                        offset: 0,
-                        zerofill: sec.is_zerofill(),
-                        bytes: Vec::new(),
-                        relocs: Vec::new(),
-                    });
-                    by_name.insert(key, out.len() - 1);
-                    out.len() - 1
-                }
-            };
-            let o = &mut out[idx];
-            if o.flags & SECTION_TYPE != sec.flags & SECTION_TYPE {
-                bail!(
-                    "{}: section ({},{}) has type {:#x}, but an earlier input gave it {:#x}",
-                    obj.name,
-                    sec.segname,
-                    sec.sectname,
-                    sec.flags & SECTION_TYPE,
-                    o.flags & SECTION_TYPE,
-                );
-            }
-            // Attribute bits are a union: a section is pure-instructions if
-            // any contributor's was, and so on.
-            o.flags |= sec.flags & !SECTION_TYPE;
-            o.align_pow2 = o.align_pow2.max(sec.align_pow2);
-            let off = align_up(o.size, 1u64 << sec.align_pow2);
-            o.size = off + sec.size;
-            p.push(Some((idx, off)));
-        }
-        place.push(p);
-    }
-
-    // --- Order the output sections and assign addresses. -------------------
+    // Cut every input into symbol-delimited atoms FIRST. This is what makes
+    // leaving something out possible at all: placement below works in whole
+    // sections, and after the cut an atom IS a section, so a definition that
+    // loses the merge is dropped simply by never placing it.
     //
-    // One segment holds everything, so zerofill sections must come last: the
-    // segment's file contents stop at the first of them. Above that, sections
-    // group by segment in the canonical order, which is what ld64 emits and
-    // what keeps a `-r` output looking like an assembler's.
-    let mut order: Vec<usize> = (0..out.len()).collect();
-    order.sort_by_key(|&i| {
-        (
-            out[i].zerofill,
-            bald_macho_core::seg_rank(&out[i].segname),
-            seg_seen[&out[i].segname],
-            i,
-        )
-    });
-    if order.len() > 255 {
-        // nlist_64.n_sect is a byte, so a symbol could not name section 256.
-        bail!("-r output would have {} sections; the limit is 255", order.len());
-    }
-    // out_number[i] = 1-based section number of output section i.
-    let mut out_number = vec![0u32; out.len()];
-    for (n, &i) in order.iter().enumerate() {
-        out_number[i] = n as u32 + 1;
-    }
-    let mut addr = 0u64;
-    let mut max_align = 3u32; // the load commands are 8-byte shapes regardless
-    for &i in &order {
-        let s = &mut out[i];
-        addr = align_up(addr, 1u64 << s.align_pow2);
-        s.addr = addr;
-        addr += s.size;
-        max_align = max_align.max(s.align_pow2);
-        if !s.zerofill {
-            s.bytes = vec![0u8; s.size as usize];
-        }
-    }
-    let vmsize = addr;
-    let filesize = order
-        .iter()
-        .rev()
-        .find(|&&i| !out[i].zerofill)
-        .map(|&i| out[i].addr + out[i].size)
-        .unwrap_or(0);
-
-    // --- Section contents. -------------------------------------------------
-    for (oi, obj) in objects.iter().enumerate() {
-        for (si, sec) in obj.sections.iter().enumerate() {
-            let Some((idx, off)) = place[oi][si] else { continue };
-            if out[idx].zerofill {
-                continue;
-            }
-            let bytes = obj.section_bytes(sec);
-            let dst = off as usize;
-            out[idx].bytes[dst..dst + bytes.len()].copy_from_slice(bytes);
-        }
-    }
+    // The pass is `--icf`'s, reused unchanged. It already solves the parts
+    // that are easy to get wrong — only touching objects that promise
+    // MH_SUBSECTIONS_VIA_SYMBOLS, leaving a section whole when a relocation
+    // names it in a way an index remap could not follow, and repointing every
+    // section-based relocation at the exact piece it meant.
+    bald_macho_icf::split_atoms(objects);
+    let objects: &[MachoObject] = objects;
 
     // --- Merge external symbols. -------------------------------------------
     let mut globals: Vec<Global> = Vec::new();
     let mut global_of: FxHashMap<&[u8], usize> = FxHashMap::default();
-    // Weak definitions that LOST the merge. Their bytes are still in the
-    // output — this mode concatenates sections whole and cannot carve a range
-    // out of the middle of one — but every reference now goes to the winner,
-    // so nothing names them.
-    //
-    // That matters more than it sounds. Under MH_SUBSECTIONS_VIA_SYMBOLS a
-    // subsection STARTS at a symbol, so a body with no symbol on it is not an
-    // atom: it fuses onto whatever precedes it and a later -dead_strip cannot
-    // drop it. Six C++ translation units instantiating the same templates came
-    // out 1.51x the size of a direct link that way. Keeping a LOCAL symbol on
-    // each loser costs one nlist entry and restores the boundary, so the final
-    // link strips the duplicate as ordinary dead code.
+    // Weak definitions that LOST the merge — every reference now goes to the
+    // winner, so nothing names their bodies. Which atoms those bodies are is
+    // decided below; most are then left out of the output entirely.
     let mut demoted: Vec<(usize, usize)> = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sym) in obj.symbols.iter().enumerate() {
@@ -377,6 +261,292 @@ pub fn write(output: &Path, objects: &[MachoObject]) -> Result<()> {
         }
     }
 
+
+    // --- Decide what to leave out. -----------------------------------------
+    //
+    // An atom goes only if EVERY definition on it lost the merge. Atoms that
+    // alias (a C++ destructor emitted as both D1 and D2 at one address) share
+    // a section, and one surviving name is enough to keep it.
+    let mut dropped: Vec<Vec<bool>> =
+        objects.iter().map(|o| vec![false; o.sections.len()]).collect();
+    {
+        let mut defs: Vec<Vec<u32>> =
+            objects.iter().map(|o| vec![0u32; o.sections.len()]).collect();
+        let mut lost = defs.clone();
+        for (oi, obj) in objects.iter().enumerate() {
+            for (si, sym) in obj.symbols.iter().enumerate() {
+                if sym.is_stab() || !sym.is_defined_sect() {
+                    continue;
+                }
+                if let Some(c) = obj.sym_sect.get(si).and_then(|&s| defs[oi].get_mut(s as usize)) {
+                    *c += 1;
+                }
+            }
+        }
+        for &(oi, si) in &demoted {
+            if let Some(c) =
+                objects[oi].sym_sect.get(si).and_then(|&s| lost[oi].get_mut(s as usize))
+            {
+                *c += 1;
+            }
+        }
+        for oi in 0..objects.len() {
+            for si in 0..objects[oi].sections.len() {
+                dropped[oi][si] = defs[oi][si] > 0 && defs[oi][si] == lost[oi][si];
+            }
+        }
+    }
+
+    // `__compact_unwind` is a fixed array of 32-byte records the unwinder
+    // walks in order, so it is never cut into atoms — which would leave a
+    // record describing a function that is no longer here. Records are removed
+    // individually instead, and that is the ONLY carving this mode does.
+    //
+    // Then the fixpoint: anything still pointed at by a section that survives
+    // has to survive too. Being conservative here is what makes leaving atoms
+    // out safe at all — the worst case is a duplicate that stays, never a
+    // relocation that dangles. Removing records can free further atoms, so
+    // the two run until neither changes.
+    let carve_plan = |dropped: &[Vec<bool>]| -> FxHashMap<(usize, usize), Vec<bool>> {
+        let mut carve: FxHashMap<(usize, usize), Vec<bool>> = FxHashMap::default();
+        for (oi, obj) in objects.iter().enumerate() {
+            for (si, sec) in obj.sections.iter().enumerate() {
+                if sec.sectname != "__compact_unwind" || dropped[oi][si] {
+                    continue;
+                }
+                let n = (sec.size / CU_RECORD) as usize;
+                let mut rm = vec![false; n];
+                let mut any = false;
+                for r in &sec.relocs {
+                    if arch == Arch::Arm64 && r.r_type() == ARM64_RELOC_ADDEND {
+                        continue;
+                    }
+                    if r.is_extern() {
+                        continue;
+                    }
+                    let Some(t) = (r.symbolnum() as usize).checked_sub(1) else { continue };
+                    if dropped[oi].get(t) != Some(&true) {
+                        continue;
+                    }
+                    let rec = (r.r_address as u64 / CU_RECORD) as usize;
+                    if rec < n {
+                        rm[rec] = true;
+                        any = true;
+                    }
+                }
+                if any {
+                    carve.insert((oi, si), rm);
+                }
+            }
+        }
+        carve
+    };
+    let mut carve = carve_plan(&dropped);
+    loop {
+        let mut changed = false;
+        for (oi, obj) in objects.iter().enumerate() {
+            for (si, sec) in obj.sections.iter().enumerate() {
+                // A dropped section's relocations go with it, and so do those
+                // inside a record being removed; neither keeps anything alive.
+                if dropped[oi][si] {
+                    continue;
+                }
+                let rm = carve.get(&(oi, si));
+                for r in &sec.relocs {
+                    if arch == Arch::Arm64 && r.r_type() == ARM64_RELOC_ADDEND {
+                        continue;
+                    }
+                    if r.is_extern() {
+                        continue;
+                    }
+                    if rm.is_some_and(|rm| {
+                        rm.get((r.r_address as u64 / CU_RECORD) as usize) == Some(&true)
+                    }) {
+                        continue;
+                    }
+                    let Some(t) = (r.symbolnum() as usize).checked_sub(1) else { continue };
+                    if dropped[oi].get(t) == Some(&true) {
+                        dropped[oi][t] = false;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        carve = carve_plan(&dropped);
+    }
+    // Records left in a section are what it contributes.
+    let kept_size = |oi: usize, si: usize| -> u64 {
+        let sec = &objects[oi].sections[si];
+        match carve.get(&(oi, si)) {
+            Some(rm) => sec.size - rm.iter().filter(|&&x| x).count() as u64 * CU_RECORD,
+            None => sec.size,
+        }
+    };
+    // Where a byte offset inside a section ends up once records are removed,
+    // or None if it is inside one of them.
+    let carved_off = |oi: usize, si: usize, off: u64| -> Option<u64> {
+        let Some(rm) = carve.get(&(oi, si)) else { return Some(off) };
+        let rec = (off / CU_RECORD) as usize;
+        if rm.get(rec) == Some(&true) {
+            return None;
+        }
+        Some(off - rm[..rec.min(rm.len())].iter().filter(|&&x| x).count() as u64 * CU_RECORD)
+    };
+
+    // --- Bin input sections into merged output sections. -------------------
+    let mut out: Vec<OutSect> = Vec::new();
+    let mut by_name: FxHashMap<(String, String), usize> = FxHashMap::default();
+    // First appearance of each segment, so its sections stay contiguous in
+    // the output the way an assembler's do.
+    let mut seg_seen: FxHashMap<String, usize> = FxHashMap::default();
+    // place[obj][sect] = (output section, byte offset within it), or None for
+    // an input section this mode drops.
+    let mut place: Vec<Vec<Option<(usize, u64)>>> = Vec::with_capacity(objects.len());
+    for (oi, obj) in objects.iter().enumerate() {
+        let mut p = Vec::with_capacity(obj.sections.len());
+        for (si, sec) in obj.sections.iter().enumerate() {
+            // A definition that lost the merge, and that nothing surviving
+            // points at. Its bytes simply never appear.
+            if dropped[oi][si] {
+                p.push(None);
+                continue;
+            }
+            // DWARF does not concatenate. Its sections are full of offsets
+            // into each OTHER section — `DW_AT_stmt_list` into `__debug_line`,
+            // `DW_AT_str_offsets_base` into `__debug_str_offs`, the
+            // `.debug_names` hash table into `__debug_str` — and only some of
+            // those carry a relocation, so appending a second object's
+            // debug info produces something llvm-dwarfdump rejects (502 bad
+            // string offsets and 89 bad name hashes, when this dropped them
+            // instead of merging).
+            //
+            // ld64 drops them too, and on Mach-O that costs less than it
+            // sounds: debug info lives in the .o files and a final link only
+            // records a DEBUG MAP pointing back at them, so DWARF was never
+            // going to travel through the linked image anyway. Merging it for
+            // real is dsymutil's job.
+            if sec.segname == "__DWARF" {
+                p.push(None);
+                continue;
+            }
+            let key = (sec.segname.clone(), sec.sectname.clone());
+            let idx = match by_name.get(&key) {
+                Some(&i) => i,
+                None => {
+                    let next = seg_seen.len();
+                    seg_seen.entry(sec.segname.clone()).or_insert(next);
+                    out.push(OutSect {
+                        segname: sec.segname.clone(),
+                        sectname: sec.sectname.clone(),
+                        flags: sec.flags,
+                        align_pow2: sec.align_pow2,
+                        size: 0,
+                        addr: 0,
+                        offset: 0,
+                        zerofill: sec.is_zerofill(),
+                        bytes: Vec::new(),
+                        relocs: Vec::new(),
+                    });
+                    by_name.insert(key, out.len() - 1);
+                    out.len() - 1
+                }
+            };
+            let o = &mut out[idx];
+            if o.flags & SECTION_TYPE != sec.flags & SECTION_TYPE {
+                bail!(
+                    "{}: section ({},{}) has type {:#x}, but an earlier input gave it {:#x}",
+                    obj.name,
+                    sec.segname,
+                    sec.sectname,
+                    sec.flags & SECTION_TYPE,
+                    o.flags & SECTION_TYPE,
+                );
+            }
+            // Attribute bits are a union: a section is pure-instructions if
+            // any contributor's was, and so on.
+            o.flags |= sec.flags & !SECTION_TYPE;
+            o.align_pow2 = o.align_pow2.max(sec.align_pow2);
+            let off = align_up(o.size, 1u64 << sec.align_pow2);
+            o.size = off + kept_size(oi, si);
+            p.push(Some((idx, off)));
+        }
+        place.push(p);
+    }
+
+    // --- Order the output sections and assign addresses. -------------------
+    //
+    // One segment holds everything, so zerofill sections must come last: the
+    // segment's file contents stop at the first of them. Above that, sections
+    // group by segment in the canonical order, which is what ld64 emits and
+    // what keeps a `-r` output looking like an assembler's.
+    let mut order: Vec<usize> = (0..out.len()).collect();
+    order.sort_by_key(|&i| {
+        (
+            out[i].zerofill,
+            bald_macho_core::seg_rank(&out[i].segname),
+            seg_seen[&out[i].segname],
+            i,
+        )
+    });
+    if order.len() > 255 {
+        // nlist_64.n_sect is a byte, so a symbol could not name section 256.
+        bail!("-r output would have {} sections; the limit is 255", order.len());
+    }
+    // out_number[i] = 1-based section number of output section i.
+    let mut out_number = vec![0u32; out.len()];
+    for (n, &i) in order.iter().enumerate() {
+        out_number[i] = n as u32 + 1;
+    }
+    let mut addr = 0u64;
+    let mut max_align = 3u32; // the load commands are 8-byte shapes regardless
+    for &i in &order {
+        let s = &mut out[i];
+        addr = align_up(addr, 1u64 << s.align_pow2);
+        s.addr = addr;
+        addr += s.size;
+        max_align = max_align.max(s.align_pow2);
+        if !s.zerofill {
+            s.bytes = vec![0u8; s.size as usize];
+        }
+    }
+    let vmsize = addr;
+    let filesize = order
+        .iter()
+        .rev()
+        .find(|&&i| !out[i].zerofill)
+        .map(|&i| out[i].addr + out[i].size)
+        .unwrap_or(0);
+
+    // --- Section contents. -------------------------------------------------
+    for (oi, obj) in objects.iter().enumerate() {
+        for (si, sec) in obj.sections.iter().enumerate() {
+            let Some((idx, off)) = place[oi][si] else { continue };
+            if out[idx].zerofill {
+                continue;
+            }
+            let bytes = obj.section_bytes(sec);
+            let dst = off as usize;
+            let Some(rm) = carve.get(&(oi, si)) else {
+                out[idx].bytes[dst..dst + bytes.len()].copy_from_slice(bytes);
+                continue;
+            };
+            // Carved: copy the records that stay, in order.
+            let mut w = dst;
+            for (k, &gone) in rm.iter().enumerate() {
+                if gone {
+                    continue;
+                }
+                let s = k * CU_RECORD as usize;
+                let Some(rec) = bytes.get(s..s + CU_RECORD as usize) else { continue };
+                out[idx].bytes[w..w + rec.len()].copy_from_slice(rec);
+                w += rec.len();
+            }
+        }
+    }
+
     // --- Build the output symbol table. ------------------------------------
     //
     // Locals first, then externals, which is the order every assembler emits
@@ -395,7 +565,7 @@ pub fn write(output: &Path, objects: &[MachoObject]) -> Result<()> {
         let (idx, off) = (*place[oi].get(isect)?)?;
         // The symbol's offset inside its input section, which the assembler
         // recorded as an address in the object's own space.
-        let within = sym.n_value.wrapping_sub(sec.addr);
+        let within = carved_off(oi, isect, sym.n_value.wrapping_sub(sec.addr))?;
         Some((out_number[idx] as u8, out[idx].addr + off + within))
     };
 
@@ -430,9 +600,17 @@ pub fn write(output: &Path, objects: &[MachoObject]) -> Result<()> {
         }
         sym_map.push(map);
     }
-    // The losing weak definitions, as locals. Deliberately NOT entered into
-    // `sym_map`: references keep going to the winner, which is what makes
-    // these bodies dead in the first place.
+    // Losers whose atom SURVIVED — because something still pointed at it, or
+    // because its section could not be cut (no MH_SUBSECTIONS_VIA_SYMBOLS, or
+    // a relocation named it in a way that pinned it whole). Those bodies are
+    // still here, so they get a LOCAL symbol: under MH_SUBSECTIONS_VIA_SYMBOLS
+    // a subsection starts at a symbol, and without one the body fuses onto the
+    // atom before it and no later -dead_strip can remove it.
+    //
+    // Deliberately NOT entered into `sym_map`: references keep going to the
+    // winner, which is what makes these bodies dead in the first place.
+    // `located` returns None for the ones that were left out, which is how
+    // they are skipped here.
     for &(oi, si) in &demoted {
         let sym = &objects[oi].symbols[si];
         let Some((sect, value)) = located(oi, si, sym) else { continue };
@@ -526,9 +704,16 @@ pub fn write(output: &Path, objects: &[MachoObject]) -> Result<()> {
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
             let Some((idx, base)) = place[oi][si] else { continue };
-            let self_delta = (out[idx].addr + base).wrapping_sub(sec.addr);
             for r in &sec.relocs {
-                let addr = base + r.r_address as u64;
+                // A relocation inside a record being removed goes with it.
+                let Some(within) = carved_off(oi, si, r.r_address as u64) else { continue };
+                let addr = base + within;
+                // How far the FIELD itself moved, which for a pc-relative
+                // relocation is subtracted from what it holds. Computed per
+                // relocation, not per section, because removing a record ahead
+                // of it moves it further than the section's own placement did.
+                let self_delta = (out[idx].addr + addr)
+                    .wrapping_sub(sec.addr.wrapping_add(r.r_address as u64));
                 let Ok(r_address) = i32::try_from(addr) else {
                     bail!(
                         "-r output section ({},{}) exceeds 2 GiB; relocation offsets \
@@ -593,6 +778,21 @@ pub fn write(output: &Path, objects: &[MachoObject]) -> Result<()> {
                         obj.name,
                         sec.segname,
                         sec.sectname,
+                    );
+                }
+                // The correction below is one delta for the whole target
+                // section, which only holds because nothing carved is ever a
+                // target — `__compact_unwind` is walked by the unwinder, not
+                // pointed at. Said out loud rather than assumed.
+                if carve.contains_key(&(oi, tsi)) {
+                    bail!(
+                        "{}: a relocation in ({},{}) points into ({},{}), whose records -r \
+                         removes individually",
+                        obj.name,
+                        sec.segname,
+                        sec.sectname,
+                        tsec.segname,
+                        tsec.sectname,
                     );
                 }
                 let Some((tidx, toff)) = place[oi][tsi] else {

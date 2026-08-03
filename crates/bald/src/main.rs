@@ -1603,7 +1603,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             // link is almost always a command line meant for a final one.
             eprintln!("bald: warning: -r ignores dynamic libraries on the command line");
         }
-        bald_macho_rel::write(&args.output, &objects)?;
+        bald_macho_rel::write(&args.output, &mut objects)?;
         timer.phase("write");
         return Ok(());
     }
