@@ -281,6 +281,8 @@ pub struct Args {
     pub print_map: bool,
     /// `-t`: name each input file as it is read.
     pub trace: bool,
+    /// `-why_load`: name the symbol that caused each archive member to load.
+    pub why_load: bool,
     /// -z max-page-size=N: loadable-segment alignment.
     pub max_page_size: Option<u64>,
     /// -Ttext-segment=<addr>: load address of the first segment (non-PIE).
@@ -365,6 +367,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut map_file: Option<PathBuf> = None;
     let mut print_map = false;
     let mut trace = false;
+    let mut why_load = false;
     let mut max_page_size: Option<u64> = None;
     let mut image_base: Option<u64> = None;
     let mut subsystem: Option<String> = None;
@@ -579,7 +582,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // multi-architecture link and on no other, which is how a flag
             // audit driven by single-arch builds missed it entirely.
             "-arch_multiple"
-            | "-why_load" | "-whyload" | "-warn_unused_dylibs"
+            | "-warn_unused_dylibs"
             | "-print_statistics" | "-no_warn_duplicate_libraries"
             | "-warn_duplicate_libraries" => {}
             // Two-level namespace is what bald already emits (MH_TWOLEVEL).
@@ -808,6 +811,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-M" | "--print-map" => print_map = true,
             // ld64 and GNU ld both spell "name each input as it is read" -t.
             "-t" | "--trace" => trace = true,
+            // ld64: name the symbol that pulled each archive member in.
+            "-why_load" | "-whyload" => why_load = true,
             "-r" | "--relocatable" | "-i" => relocatable = true,
             "--allow-multiple-definition" | "-z,muldefs" => allow_multiple_def = true,
             "--defsym" => match parse_defsym(&next(&arg)?)? {
@@ -1017,6 +1022,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         map_file,
         print_map,
         trace,
+        why_load,
         max_page_size,
         image_base,
         subsystem,

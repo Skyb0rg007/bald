@@ -1163,6 +1163,10 @@ fn link_pe(args: &args::Args) -> Result<()> {
 fn extract_archive_members(
     objects: &mut Vec<macho_input::MachoObject>,
     members: Vec<macho_input::MachoObject>,
+    // -why_load: name the symbol that pulled each member in. The reason is
+    // only knowable HERE — by the time the member is an ordinary object,
+    // nothing records why it joined.
+    why_load: bool,
 ) {
     if members.is_empty() {
         return;
@@ -1202,6 +1206,13 @@ fn extract_archive_members(
             continue;
         }
         pulled[i] = true;
+        if why_load {
+            println!(
+                "'{}' caused load of {}",
+                String::from_utf8_lossy(&name),
+                members[i].name
+            );
+        }
         for n in undefined(&members[i]) {
             if wanted.insert(n.clone()) {
                 queue.push(n);
@@ -1589,7 +1600,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         }
     }
 
-    extract_archive_members(&mut objects, archive_members);
+    extract_archive_members(&mut objects, archive_members, args.why_load);
     timer.phase("extract");
 
     // -t: name each input as it is read. Printed after archive extraction so
