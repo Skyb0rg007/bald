@@ -268,7 +268,55 @@ pub fn build_symtab(
     // against ld64's 17 KB for a two-line program), the sections landed in
     // __DATA while still naming __DWARF, and dsymutil had nothing to read.
     if debug_map && !discard_locals {
+        // Where an address in an input object's own space ends up here.
+        let translate = |oi: usize, value: u64| -> Option<(u8, u64)> {
+            let obj: &MachoObject = &objects[oi];
+            for (si, sec) in obj.sections.iter().enumerate() {
+                let end = sec.addr + sec.size;
+                if value < sec.addr || (value >= end && sec.size != 0) {
+                    continue;
+                }
+                let pl = placements[oi].get(si).copied().flatten()?;
+                return Some((
+                    n_sect_of(pl.out_sec),
+                    out_secs[pl.out_sec].addr + pl.offset + (value - sec.addr),
+                ));
+            }
+            None
+        };
         for (oi, obj) in objects.iter().enumerate() {
+            // An input that ALREADY carries a debug map is a partial link's
+            // output. It has no __DWARF of its own — the map names the
+            // original objects, which still hold it — so the stabs are
+            // forwarded with their addresses translated rather than
+            // regenerated. Regenerating would name this object, and reading
+            // DWARF out of it would find none.
+            //
+            // Without this, `bald -r` followed by a bald final link produced a
+            // program with zero entries under `dsymutil -dump-debug-map`,
+            // where the same object linked by ld64 gave two.
+            if obj.symbols.iter().any(|s| s.is_stab()) {
+                for sym in obj.symbols.iter().filter(|s| s.is_stab()) {
+                    let name = obj.sym_name(sym);
+                    let mut n = *sym;
+                    n.n_strx = intern(&mut strtab, &mut interned, name);
+                    match sym.n_type {
+                        // Names and the N_FUN size entry carry no address.
+                        N_SO | N_OSO => {}
+                        N_FUN if name.is_empty() => {}
+                        _ => match translate(oi, sym.n_value) {
+                            Some((sect, addr)) => {
+                                n.n_sect = sect;
+                                n.n_value = addr;
+                            }
+                            // Describes something this link did not keep.
+                            None => continue,
+                        },
+                    }
+                    nlists.push(n);
+                }
+                continue;
+            }
             let has_dwarf = obj.sections.iter().any(|s| s.segname == "__DWARF");
             if !has_dwarf {
                 continue;

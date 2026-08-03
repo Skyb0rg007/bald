@@ -13,10 +13,9 @@
 //! loses the merge be left out entirely rather than carried along — six C++
 //! translation units instantiating the same templates went from 2.81x ld64's
 //! merged object to 1.12x, and a real 175-object C++ library (libLLVMSupport)
-//! from 1.06x to 1.004x (1.05x and 1.004x once the exception tables of the
-//! definitions it leaves out go with them). Concatenating whole sections could not do it: with
-//! no symbol left on them the duplicate bodies fused onto the atom before
-//! them, so not even `-dead_strip` could remove them later.
+//! from 1.06x to 1.004x. Concatenating whole sections could not do it: with no
+//! symbol left on them the duplicate bodies fused onto the atom before them,
+//! so not even `-dead_strip` could remove them later.
 //!
 //! The one genuinely delicate part is what a relocation's field holds, which
 //! differs by whether the relocation names a symbol or a section:
@@ -515,11 +514,11 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
             // string offsets and 89 bad name hashes, when this dropped them
             // instead of merging).
             //
-            // ld64 drops them too, and on Mach-O that costs less than it
-            // sounds: debug info lives in the .o files and a final link only
-            // records a DEBUG MAP pointing back at them, so DWARF was never
-            // going to travel through the linked image anyway. Merging it for
-            // real is dsymutil's job.
+            // ld64 drops them too — but dropping them is only HALF of what
+            // ld64 does, and on its own it destroys debuggability rather than
+            // relocating it. The other half is the debug map emitted with the
+            // symbol table below: stabs naming these original objects, which
+            // still hold the DWARF. Merging it for real is dsymutil's job.
             if sec.segname == "__DWARF" {
                 p.push(None);
                 continue;
@@ -677,6 +676,129 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         let within = carved_off(oi, isect, sym.n_value.wrapping_sub(sec.addr))?;
         Some((out_number[idx] as u8, out[idx].addr + off + within))
     };
+
+    // --- The debug map, first of all. --------------------------------------
+    //
+    // Dropping the `__DWARF` sections above is only half of what ld64 does,
+    // and on its own it destroys debuggability rather than relocating it. The
+    // other half is this: stabs naming each ORIGINAL object (`N_OSO`) and the
+    // source it was built from (`N_SO`), with an `N_FUN` pair per function
+    // giving the address it landed at HERE. `dsymutil` follows those back to
+    // the .o files, which still hold the DWARF.
+    //
+    // Measured, the difference is total. A program linked through a partial
+    // object that carried this reports two entries under
+    // `dsymutil -dump-debug-map` and yields full line tables; through one that
+    // did not, zero entries and no debug info at all.
+    //
+    // First in the table because that is where ld64 puts them, and because
+    // stabs count as local symbols to anything reading the grouping.
+    for (oi, obj) in objects.iter().enumerate() {
+        if !obj.sections.iter().any(|s| s.segname == "__DWARF") {
+            continue;
+        }
+        // Where the compile unit says it came from; the object's own path is
+        // a serviceable stand-in when the DWARF cannot be read.
+        //
+        // Three N_SO entries open a unit, as ld64 writes them: an empty one,
+        // then the directory (trailing slash included), then the base name.
+        let src = bald_macho_input::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
+        syms.push(Nlist64 { n_strx: 0, n_type: N_SO, n_sect: 1, n_desc: 0, n_value: 0 });
+        let (dir, base) = match src.rfind('/') {
+            Some(k) => (&src[..k + 1], &src[k + 1..]),
+            None => ("", src.as_str()),
+        };
+        if !dir.is_empty() {
+            let strx = strtab.intern(dir.as_bytes());
+            syms.push(Nlist64 { n_strx: strx, n_type: N_SO, n_sect: 0, n_desc: 0, n_value: 0 });
+        }
+        let strx = strtab.intern(base.as_bytes());
+        syms.push(Nlist64 { n_strx: strx, n_type: N_SO, n_sect: 0, n_desc: 0, n_value: 0 });
+        // N_OSO names the object to read DWARF from. Its value is a timestamp
+        // ld64 uses to detect a stale object; 0 disables that check, which is
+        // what keeps the output reproducible.
+        let strx = strtab.intern(obj.name.as_bytes());
+        syms.push(Nlist64 { n_strx: strx, n_type: N_OSO, n_sect: 0, n_desc: 1, n_value: 0 });
+
+        // One entry per defined symbol, mapping it to where it landed. A
+        // function needs its SIZE too, as a second N_FUN with an empty name.
+        // After atom splitting the atom IS the section, so its size is the
+        // function's — no gap-to-the-next-symbol guess needed.
+        let mut by_sect: FxHashMap<usize, Vec<(u64, usize)>> = FxHashMap::default();
+        for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let name = obj.sym_name(sym);
+            if name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l") {
+                continue;
+            }
+            by_sect.entry(obj.sym_sect[syi] as usize).or_default().push((sym.n_value, syi));
+        }
+        let mut sects: Vec<usize> = by_sect.keys().copied().collect();
+        sects.sort_unstable();
+        for si in sects {
+            let Some(in_sec) = obj.sections.get(si) else { continue };
+            let mut group = by_sect.remove(&si).unwrap_or_default();
+            group.sort_unstable();
+            let is_code = in_sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
+            for (k, &(value, syi)) in group.iter().enumerate() {
+                let sym = &obj.symbols[syi];
+                // A definition that was left out has no address to name.
+                let Some((n_sect, addr)) = located(oi, syi, sym) else { continue };
+                let name = strtab.intern(obj.sym_name(sym));
+                if is_code {
+                    let end = group
+                        .get(k + 1)
+                        .map(|&(v, _)| v)
+                        .unwrap_or(in_sec.addr + in_sec.size);
+                    // N_BNSYM/N_ENSYM bracket the pair, both carrying the
+                    // function's ADDRESS (not its end — that is what ld64
+                    // writes). They are not decoration: ld64's own reader
+                    // segfaulted on a debug map that had the N_FUN entries
+                    // without them.
+                    syms.push(Nlist64 {
+                        n_strx: 0,
+                        n_type: N_BNSYM,
+                        n_sect,
+                        n_desc: 0,
+                        n_value: addr,
+                    });
+                    syms.push(Nlist64 {
+                        n_strx: name,
+                        n_type: N_FUN,
+                        n_sect,
+                        n_desc: 0,
+                        n_value: addr,
+                    });
+                    syms.push(Nlist64 {
+                        n_strx: 0,
+                        n_type: N_FUN,
+                        n_sect: 0,
+                        n_desc: 0,
+                        n_value: end.saturating_sub(value),
+                    });
+                    syms.push(Nlist64 {
+                        n_strx: 0,
+                        n_type: N_ENSYM,
+                        n_sect,
+                        n_desc: 0,
+                        n_value: addr,
+                    });
+                } else if sym.is_ext() {
+                    syms.push(Nlist64 {
+                        n_strx: name,
+                        n_type: N_GSYM,
+                        n_sect,
+                        n_desc: 0,
+                        n_value: addr,
+                    });
+                }
+            }
+        }
+        // Closes the compile unit.
+        syms.push(Nlist64 { n_strx: 0, n_type: N_SO, n_sect: 1, n_desc: 0, n_value: 0 });
+    }
 
     for (oi, obj) in objects.iter().enumerate() {
         let mut map = vec![u32::MAX; obj.symbols.len()];
