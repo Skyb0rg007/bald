@@ -328,7 +328,8 @@ pub fn build_symtab(
             // N_OSO names the object to read DWARF from. Its value is a
             // timestamp ld64 uses to detect a stale object; 0 disables that
             // check, which is what keeps the output reproducible.
-            let strx = intern(&mut strtab, &mut interned, obj.name.as_bytes());
+            let oso = bald_macho_input::oso_path(&obj.name);
+            let strx = intern(&mut strtab, &mut interned, oso.as_bytes());
             nlists.push(Nlist64 { n_strx: strx, n_type: N_OSO, n_sect: 0, n_desc: 1, n_value: 0 });
 
             // One entry per defined symbol, mapping it to where it landed.

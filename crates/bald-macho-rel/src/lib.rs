@@ -717,7 +717,8 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         // N_OSO names the object to read DWARF from. Its value is a timestamp
         // ld64 uses to detect a stale object; 0 disables that check, which is
         // what keeps the output reproducible.
-        let strx = strtab.intern(obj.name.as_bytes());
+        let oso = bald_macho_input::oso_path(&obj.name);
+        let strx = strtab.intern(oso.as_bytes());
         syms.push(Nlist64 { n_strx: strx, n_type: N_OSO, n_sect: 0, n_desc: 1, n_value: 0 });
 
         // One entry per defined symbol, mapping it to where it landed. A

@@ -1110,6 +1110,29 @@ mod fat_tests {
 /// Only the first DIE of the first compile unit is read, which is the one
 /// attribute this needs; anything unrecognised makes it give up rather than
 /// guess, and the caller falls back to the object's own path.
+/// The path a debug map's `N_OSO` entry should name.
+///
+/// Absolute, because it is resolved by whoever reads the map rather than by
+/// this process: with the path as it appeared on the command line, `dsymutil`
+/// run from any other directory reports "unable to open object file" for every
+/// entry and then "no debug symbols in executable". ld64 writes an absolute
+/// path for the same reason.
+///
+/// `std::path::absolute` rather than `canonicalize`: the object need not still
+/// exist for the map to be well formed, and this touches no filesystem.
+pub fn oso_path(name: &str) -> String {
+    // An archive member is spelled `libfoo.a(bar.o)`; only the part before the
+    // parenthesis is a path.
+    let (path, member) = match name.find('(') {
+        Some(i) if name.ends_with(')') => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    match std::path::absolute(path) {
+        Ok(p) => format!("{}{member}", p.display()),
+        Err(_) => name.to_string(),
+    }
+}
+
 pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
     let sect = |name: &str| -> Option<&[u8]> {
         obj.sections
@@ -1162,17 +1185,49 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
         }
     }
 
-    // --- walk this DIE's attributes to DW_AT_name ---
+    // Resolve a `DW_FORM_strx*` index through `.debug_str_offsets`, whose
+    // Mach-O section is `__debug_str_offs`. Its header is self-describing —
+    // unit_length, version, then two reserved bytes — so the table starts at
+    // 8 for DWARF32, which is also what clang writes into
+    // `DW_AT_str_offsets_base`. Reading it rather than trusting that
+    // attribute matters because the attribute comes AFTER DW_AT_name in the
+    // DIE, so it is not yet known here.
+    let strx = |index: u64| -> Option<String> {
+        let offs = sect("__debug_str_offs")?;
+        let mut h = Cur::new(offs);
+        let len = h.u32()?;
+        if len == 0xffff_ffff {
+            return None; // 64-bit DWARF
+        }
+        if h.u16()? != 5 {
+            return None;
+        }
+        let _reserved = h.u16()?;
+        let base = 8usize;
+        let at = base.checked_add((index as usize).checked_mul(4)?)?;
+        let off = u32::from_le_bytes(offs.get(at..at + 4)?.try_into().ok()?) as usize;
+        cstr_at(sect("__debug_str")?, off)
+    };
+
+    // --- walk this DIE's attributes, collecting the name and the directory --
+    //
+    // Both, not just the name: DWARF records a compile unit's name exactly as
+    // the compiler was given it, so `clang -c d1.c` yields the bare "d1.c".
+    // ld64 emits the directory as its own N_SO ahead of the base name, and a
+    // debugger has nothing to resolve a relative path against otherwise.
     const DW_AT_NAME: u64 = 0x03;
+    const DW_AT_COMP_DIR: u64 = 0x1b;
+    let mut name: Option<String> = None;
+    let mut comp_dir: Option<String> = None;
     loop {
         let at = a.uleb()?;
         let form = a.uleb()?;
         let implicit = if form == 0x21 { Some(a.sleb()?) } else { None };
         if at == 0 && form == 0 {
-            return None;
+            break;
         }
-        if at == DW_AT_NAME {
-            return match form {
+        if at == DW_AT_NAME || at == DW_AT_COMP_DIR {
+            let value = match form {
                 0x08 => p.cstr().map(|s| s.to_string()), // DW_FORM_string, inline
                 0x0e => {
                     // DW_FORM_strp: offset into __debug_str
@@ -1184,11 +1239,31 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
                     let off = p.u32()? as usize;
                     cstr_at(sect("__debug_line_str")?, off)
                 }
+                // DW_FORM_strx / strx1..4 — what clang emits by default under
+                // DWARF 5, and what this used to give up on, leaving every
+                // debug map naming the OBJECT file instead of the source.
+                0x1a => strx(p.uleb()?),
+                0x25 => strx(p.u8()? as u64),
+                0x26 => strx(p.u16()? as u64),
+                0x27 => {
+                    let b = [p.u8()?, p.u8()?, p.u8()?, 0];
+                    strx(u32::from_le_bytes(b) as u64)
+                }
+                0x28 => strx(p.u32()? as u64),
                 _ => {
                     let _ = implicit;
-                    None // DW_FORM_strx and friends need __debug_str_offsets
+                    None
                 }
             };
+            if at == DW_AT_NAME {
+                name = value;
+            } else {
+                comp_dir = value;
+            }
+            if name.is_some() && comp_dir.is_some() {
+                break;
+            }
+            continue;
         }
         // Not it: step over the value.
         if implicit.is_some() {
@@ -1196,6 +1271,13 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
         }
         skip_form(&mut p, form, version)?;
     }
+    let name = name?;
+    Some(match comp_dir {
+        Some(dir) if !name.starts_with('/') && !dir.is_empty() => {
+            format!("{}/{name}", dir.trim_end_matches('/'))
+        }
+        _ => name,
+    })
 }
 
 fn cstr_at(sec: &[u8], off: usize) -> Option<String> {
@@ -1241,7 +1323,12 @@ fn skip_form(p: &mut Cur, form: u64, version: u16) -> Option<()> {
             let n = p.uleb()?;
             n as usize
         } // exprloc
-        0x1a | 0x25 => return p.uleb().map(|_| ()), // strx, strx1 handled below
+        // strx is a ULEB index; strx1 is one BYTE. Reading strx1 as a ULEB
+        // agrees for indices under 128 and silently desynchronises the whole
+        // DIE above that, which is the shape of bug that reads as "this
+        // object has no name" rather than as a parse error.
+        0x1a => return p.uleb().map(|_| ()), // strx
+        0x25 => 1,                           // strx1
         0x1b => return p.uleb().map(|_| ()), // addrx
         0x20 => 8,                       // ref_sig8
         0x22 => return p.uleb().map(|_| ()), // loclistx
