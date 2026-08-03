@@ -1167,6 +1167,15 @@ fn extract_archive_members(
     // only knowable HERE — by the time the member is an ordinary object,
     // nothing records why it joined.
     why_load: bool,
+    // The ENTRY symbol, for an executable. It is a root even though no
+    // relocation names it: the linker itself is the thing that needs it.
+    //
+    // Without this, `main` living in a static library — gtest_main, Catch2's
+    // main, and every project whose test harness ships one, {fmt}'s among
+    // them — is never pulled in, and the link dies with "entry symbol not
+    // found" while the definition sits unexamined in an archive on the
+    // command line.
+    entry_roots: &[String],
 ) {
     if members.is_empty() {
         return;
@@ -1192,6 +1201,12 @@ fn extract_archive_members(
 
     let mut wanted: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
     let mut queue: Vec<Vec<u8>> = Vec::new();
+    for name in entry_roots {
+        let n = name.as_bytes().to_vec();
+        if wanted.insert(n.clone()) {
+            queue.push(n);
+        }
+    }
     for o in objects.iter() {
         for n in undefined(o) {
             if wanted.insert(n.clone()) {
@@ -1600,7 +1615,20 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         }
     }
 
-    extract_archive_members(&mut objects, archive_members, args.why_load);
+    // The same candidates the Mach-O backend resolves the entry against, so
+    // whichever of them a program actually uses is a root here too. A dylib,
+    // a bundle and -r have no entry point and seed nothing.
+    let entry_roots: Vec<String> = if args.shared || args.bundle || args.relocatable {
+        Vec::new()
+    } else {
+        vec![
+            format!("_{}", args.entry),
+            "_main".to_string(),
+            args.entry.clone(),
+            "main".to_string(),
+        ]
+    };
+    extract_archive_members(&mut objects, archive_members, args.why_load, &entry_roots);
     timer.phase("extract");
 
     // -t: name each input as it is read. Printed after archive extraction so
