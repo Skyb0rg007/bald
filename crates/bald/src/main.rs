@@ -16,7 +16,7 @@ mod bumpalloc;
 #[global_allocator]
 static GLOBAL: bumpalloc::Bump = bumpalloc::Bump;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::time::Instant;
 
 /// Wall clock at process entry. `--stats` reports everything before the
@@ -1144,7 +1144,8 @@ fn link_pe(args: &args::Args) -> Result<()> {
         .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
     let opts = pe::PeOptions { entry, dll, dll_name, subsystem, machine, ..Default::default() };
     let bytes = pe::link(&objects, &imports, &opts)?;
-    std::fs::write(&args.output, &bytes)?;
+    std::fs::write(&args.output, &bytes)
+        .with_context(|| format!("cannot create output file {}", args.output.display()))?;
     Ok(())
 }
 

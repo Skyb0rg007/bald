@@ -7,7 +7,7 @@
 //! via a `__thread_ptrs` table and `__tlv_bootstrap` binds. Still to come:
 //! dyld chained fixups.
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 
@@ -2184,9 +2184,14 @@ fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
         .create(true)
         .truncate(true)
         .mode(0o755)
-        .open(output)?;
-    f.write_all(out)?;
-    f.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        // Named, because the bare io::Error is not actionable: a link whose
+        // output directory does not exist reported only "No such file or
+        // directory (os error 2)", which reads like a missing INPUT.
+        .open(output)
+        .with_context(|| format!("cannot create output file {}", output.display()))?;
+    f.write_all(out).with_context(|| format!("cannot write {}", output.display()))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("cannot set permissions on {}", output.display()))?;
     Ok(())
 }
 

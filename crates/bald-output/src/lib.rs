@@ -1118,7 +1118,11 @@ pub fn write(
 /// with the descriptor zeroed, replicating the full link's hash-then-write
 /// order.
 pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan) -> Result<()> {
-    let file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("cannot reopen output file {} to patch it", path.display()))?;
     let mut map = unsafe { memmap2::MmapMut::map_mut(&file)? };
     let out_len = map.len();
     use bald_input::cache::PatchMode;
