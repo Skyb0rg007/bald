@@ -108,6 +108,11 @@ pub const S_NON_LAZY_SYMBOL_POINTERS: u32 = 0x6;
 pub const S_LAZY_SYMBOL_POINTERS: u32 = 0x7;
 pub const S_SYMBOL_STUBS: u32 = 0x8;
 pub const S_MOD_INIT_FUNC_POINTERS: u32 = 0x9;
+/// `__TEXT,__init_offsets`: initialisers as 32-bit offsets from the mach
+/// header rather than pointers. What ld64 emits today for both
+/// `__attribute__((constructor))` and `-init` — being offsets rather than
+/// addresses, they need no rebase and can live in a read-only segment.
+pub const S_INIT_FUNC_OFFSETS: u32 = 0x16;
 pub const S_THREAD_LOCAL_REGULAR: u32 = 0x11;
 pub const S_THREAD_LOCAL_ZEROFILL: u32 = 0x12;
 pub const S_THREAD_LOCAL_VARIABLES: u32 = 0x13;

@@ -130,6 +130,14 @@ pub struct MachoOpts<'a> {
     pub headerpad: Option<u64>,
     /// `-headerpad_max_install_names`: reserve MAXPATHLEN per install name.
     pub headerpad_max: bool,
+    /// `-S`: leave the debug map out. The DWARF it points at is unaffected —
+    /// this only drops the stabs that say where to find it.
+    pub strip_debug: bool,
+    /// `-init`: a symbol to run when the image is loaded, in addition to any
+    /// initialisers the inputs already carry.
+    pub init: Option<&'a str>,
+    /// `-map`: write a link map here, in ld64's format.
+    pub map_file: Option<&'a std::path::Path>,
 }
 
 /// One output segment: a named, page-aligned span holding some of the output

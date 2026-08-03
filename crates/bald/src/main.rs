@@ -1592,6 +1592,19 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     extract_archive_members(&mut objects, archive_members);
     timer.phase("extract");
 
+    // -t: name each input as it is read. Printed after archive extraction so
+    // the list is what the link actually TOOK, which is the question it is
+    // usually asked to answer — an archive contributes only the members that
+    // resolved something.
+    if args.trace {
+        for o in &objects {
+            println!("{}", o.name);
+        }
+        for (p, _, _) in &dylib_paths {
+            println!("{}", p.display());
+        }
+    }
+
     // -r asks for a RELOCATABLE object: sections concatenated with their
     // relocations kept and rewritten rather than applied, symbols merged, and
     // MH_OBJECT emitted. That is a different output mode, not a variation on
@@ -1737,6 +1750,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         aliases: &args.aliases,
         headerpad: args.headerpad,
         headerpad_max: args.headerpad_max,
+        strip_debug: args.strip_debug || args.strip_all,
+        init: args.init.as_deref(),
+        map_file: args.map_file.as_deref(),
         // -s implies dropping locals too.
         discard_locals: args.discard_locals || args.strip_all,
         icf: match args.icf {

@@ -279,6 +279,8 @@ pub struct Args {
     pub map_file: Option<PathBuf>,
     /// -M/--print-map: write the link map to stdout.
     pub print_map: bool,
+    /// `-t`: name each input file as it is read.
+    pub trace: bool,
     /// -z max-page-size=N: loadable-segment alignment.
     pub max_page_size: Option<u64>,
     /// -Ttext-segment=<addr>: load address of the first segment (non-PIE).
@@ -362,6 +364,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut incremental = false;
     let mut map_file: Option<PathBuf> = None;
     let mut print_map = false;
+    let mut trace = false;
     let mut max_page_size: Option<u64> = None;
     let mut image_base: Option<u64> = None;
     let mut subsystem: Option<String> = None;
@@ -494,14 +497,15 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // `-multiply_defined suppress` reported "unsupported emulation
             // ultiply_defined" for the same reason.
             //
-            //   -map                       a link map; bald writes none
             //   -multiply_defined          bald already takes the first
             //                              definition and does not warn
             //   -max_default_common_align  an alignment CAP; ignoring it can
             //                              only over-align, never under-align
-            "-map" | "-multiply_defined" | "-max_default_common_align" => {
+            "-multiply_defined" | "-max_default_common_align" => {
                 next(arg)?;
             }
+            // ld64 spells the link map `-map <file>`; GNU spells it `-Map`.
+            "-map" => map_file = Some(PathBuf::from(next(arg)?)),
             "-dylib" | "--dylib" => shared = true,
             // A bundle is a dylib that nobody links against: same image
             // structure, different filetype, and no install name is required.
@@ -575,7 +579,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // multi-architecture link and on no other, which is how a flag
             // audit driven by single-arch builds missed it entirely.
             "-arch_multiple"
-            | "-t" | "-why_load" | "-whyload" | "-warn_unused_dylibs"
+            | "-why_load" | "-whyload" | "-warn_unused_dylibs"
             | "-print_statistics" | "-no_warn_duplicate_libraries"
             | "-warn_duplicate_libraries" => {}
             // Two-level namespace is what bald already emits (MH_TWOLEVEL).
@@ -802,6 +806,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--no-incremental" | "--incremental-full" => incremental = false,
             "-Map" | "--Map" => map_file = Some(PathBuf::from(next(&arg)?)),
             "-M" | "--print-map" => print_map = true,
+            // ld64 and GNU ld both spell "name each input as it is read" -t.
+            "-t" | "--trace" => trace = true,
             "-r" | "--relocatable" | "-i" => relocatable = true,
             "--allow-multiple-definition" | "-z,muldefs" => allow_multiple_def = true,
             "--defsym" => match parse_defsym(&next(&arg)?)? {
@@ -1010,6 +1016,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         incremental,
         map_file,
         print_map,
+        trace,
         max_page_size,
         image_base,
         subsystem,

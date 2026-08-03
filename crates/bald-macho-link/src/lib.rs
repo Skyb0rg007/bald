@@ -22,6 +22,102 @@ pub use bald_macho_core::*;
 use bald_macho_reloc::*;
 use bald_macho_write::*;
 
+/// Render a link map in ld64's format: which inputs took part, where each
+/// output section landed, and the address and size of every symbol.
+///
+/// Sizes come from the gap to the next symbol in the same output section,
+/// which is what an atom occupies — there is no size field in a Mach-O symbol
+/// table to read one from.
+#[allow(clippy::too_many_arguments)]
+fn render_map(
+    output: &Path,
+    arch: Arch,
+    objects: &[MachoObject],
+    dylibs: &[MachoDylib],
+    out_secs: &[OutSec],
+    sec_order: &[usize],
+    placements: &[Vec<Option<Placement>>],
+    common_syms: &[(Vec<u8>, u64, u8)],
+) -> String {
+    use std::fmt::Write;
+    let mut m = String::new();
+    let _ = writeln!(m, "# Path: {}", output.display());
+    let _ = writeln!(m, "# Arch: {}", match arch {
+        Arch::Arm64 => "arm64",
+        Arch::X86_64 => "x86_64",
+    });
+    // File 0 is everything the linker made up: stubs, the GOT, unwind tables.
+    let _ = writeln!(m, "# Object files:");
+    let _ = writeln!(m, "[  0] linker synthesized");
+    for (i, o) in objects.iter().enumerate() {
+        let _ = writeln!(m, "[{:3}] {}", i + 1, o.name);
+    }
+    for (i, d) in dylibs.iter().enumerate() {
+        let _ = writeln!(m, "[{:3}] {}", objects.len() + i + 1, d.install_name);
+    }
+
+    let _ = writeln!(m, "# Sections:");
+    let _ = writeln!(m, "# Address\tSize    \tSegment\tSection");
+    for &si in sec_order {
+        let s = &out_secs[si];
+        if s.size == 0 {
+            continue;
+        }
+        let _ = writeln!(m, "{:#011x}\t{:#010x}\t{}\t{}", s.addr, s.size, s.segname, s.sectname);
+    }
+
+    // (address, output section, file index, name)
+    let mut syms: Vec<(u64, usize, usize, &[u8])> = Vec::new();
+    for (oi, obj) in objects.iter().enumerate() {
+        for (syi, sym) in obj.symbols.iter().enumerate() {
+            if sym.is_stab() || !sym.is_defined_sect() {
+                continue;
+            }
+            let name = obj.sym_name(sym);
+            // Assembler temporaries (`ltmp0`, `L_.str`) are not places anyone
+            // reads a map to find, and because they sit at the same address
+            // as the real symbol they would take its SIZE — leaving every
+            // function in the map reading 0. ld64 leaves them out too.
+            if name.is_empty() || name.starts_with(b"l") || name.starts_with(b"L") {
+                continue;
+            }
+            let isect = obj.sym_sect[syi] as usize;
+            let (Some(sec), Some(Some(pl))) =
+                (obj.sections.get(isect), placements[oi].get(isect).copied())
+            else {
+                continue;
+            };
+            let addr = out_secs[pl.out_sec].addr + pl.offset + sym.n_value.wrapping_sub(sec.addr);
+            syms.push((addr, pl.out_sec, oi + 1, name));
+        }
+    }
+    for (name, addr, _) in common_syms {
+        if let Some(si) = out_secs.iter().position(|s| s.sectname == "__common") {
+            syms.push((*addr, si, 0, name));
+        }
+    }
+    syms.sort_unstable();
+    let _ = writeln!(m, "# Symbols:");
+    let _ = writeln!(m, "# Address\tSize    \tFile  Name");
+    for k in 0..syms.len() {
+        let (addr, osec, file, name) = syms[k];
+        // The next symbol IN THE SAME output section bounds this one; the
+        // section's end bounds the last of them.
+        let end = syms
+            .get(k + 1)
+            .filter(|n| n.1 == osec)
+            .map(|n| n.0)
+            .unwrap_or(out_secs[osec].addr + out_secs[osec].size);
+        let _ = writeln!(
+            m,
+            "{addr:#011x}\t{:#010x}\t[{file:3}] {}",
+            end.saturating_sub(addr),
+            String::from_utf8_lossy(name)
+        );
+    }
+    m
+}
+
 /// Link Mach-O inputs into `output`.
 ///
 /// `phase` is called as each internal stage completes, so `--stats` can report
@@ -781,6 +877,32 @@ pub fn link(
         })
         .collect();
 
+    // -init: run this symbol when the image loads. ld64 records it in
+    // `__TEXT,__init_offsets` — 32-bit offsets from the mach header rather
+    // than pointers, so the entry needs no rebase and the section can be
+    // read-only. dyld runs these exactly as it runs the ones a compiler emits
+    // for __attribute__((constructor)), which is how this was checked: the
+    // named function has to actually run, not merely be recorded.
+    //
+    // Laid out here as an ordinary output section; its four bytes are filled
+    // in below, once the symbol's address is known.
+    let init_sec = opts.init.map(|_| {
+        out_secs.push(OutSec {
+            segname: "__TEXT".into(),
+            sectname: "__init_offsets".into(),
+            flags: S_INIT_FUNC_OFFSETS,
+            align_pow2: 2,
+            size: 4,
+            addr: 0,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        });
+        out_secs.len() - 1
+    });
+
     let unwind_size = bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, pers_names.len());
     let unwind_sec = (unwind_size > 0).then(|| {
         out_secs.push(OutSec {
@@ -1249,6 +1371,24 @@ pub fn link(
     for &(si, data) in &sectcreate_secs {
         let at = out_secs[si].offset as usize;
         out[at..at + data.len()].copy_from_slice(data);
+    }
+
+    if let (Some(si), Some(name)) = (init_sec, opts.init) {
+        let key = name.as_bytes().to_vec();
+        let addr = match globals.get(&key) {
+            Some(&Def::Section { obj, sect, value }) => placements[obj][sect]
+                .map(|p| out_secs[p.out_sec].addr + p.offset + (value - objects[obj].sections[sect].addr)),
+            Some(&Def::Common { addr }) => Some(addr),
+            None => None,
+        };
+        // Refusing beats emitting an initialiser that jumps to zero, and ld64
+        // reports the same thing ("Undefined symbols ... referenced from:
+        // -init").
+        let Some(addr) = addr else {
+            bail!("-init symbol `{name}` is not defined in this link");
+        };
+        let at = out_secs[si].offset as usize;
+        write32(&mut out[..], at, (addr - base) as u32);
     }
 
     // Emit stub entries (arm64: adrp x16, got@page; ldr x16, [x16, off]; br x16).
@@ -1751,7 +1891,17 @@ pub fn link(
     let (nlists, strtab, import_index, nlocal, ndef) =
         build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms,
                      &import_set, &globals, dylib, base, opts.discard_locals,
-                     true, opts.exported_symbols, opts.unexported_symbols, opts.aliases);
+                     !opts.strip_debug, opts.exported_symbols, opts.unexported_symbols,
+                     opts.aliases);
+
+    // -map: written from here because this is the only place that has the
+    // inputs, the final addresses and the placements at once.
+    if let Some(path) = opts.map_file {
+        let text = render_map(output, arch, &objects, &dylibs, &out_secs, &sec_order,
+                              &placements, &common_syms);
+        std::fs::write(path, text)
+            .map_err(|e| anyhow::anyhow!("cannot write map file {}: {e}", path.display()))?;
+    }
     // An alias naming something the link has no definition for is a mistake
     // in the command line, not a symbol to quietly omit — the caller asked
     // for a name that would then be missing from the image.
