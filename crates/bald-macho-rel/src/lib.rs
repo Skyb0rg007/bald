@@ -421,10 +421,8 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
                     } else {
                         (r.symbolnum() as usize).checked_sub(1)
                     };
-                    if let Some(t) = target {
-                        if let Some(f) = referenced[oi].get_mut(t) {
-                            *f = true;
-                        }
+                    if let Some(f) = target.and_then(|t| referenced[oi].get_mut(t)) {
+                        *f = true;
                     }
                 }
             }
