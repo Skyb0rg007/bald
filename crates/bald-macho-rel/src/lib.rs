@@ -13,7 +13,8 @@
 //! loses the merge be left out entirely rather than carried along — six C++
 //! translation units instantiating the same templates went from 2.81x ld64's
 //! merged object to 1.12x, and a real 175-object C++ library (libLLVMSupport)
-//! from 1.06x to 1.004x. Concatenating whole sections could not do it: with
+//! from 1.06x to 1.004x (1.05x and 1.004x once the exception tables of the
+//! definitions it leaves out go with them). Concatenating whole sections could not do it: with
 //! no symbol left on them the duplicate bodies fused onto the atom before
 //! them, so not even `-dead_strip` could remove them later.
 //!
@@ -377,6 +378,81 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         }
         carve = carve_plan(&dropped);
     }
+    // The LSDAs of functions that are no longer here.
+    //
+    // Carving an unwind record above is what orphaned them, and an LSDA is
+    // reachable ONLY through the unwind record for its function: it carries no
+    // external symbol, so no later link can name it either. That is what makes
+    // removing it safe in a mode that otherwise keeps everything — a partial
+    // object must hold on to atoms nothing here references, because the link
+    // that consumes it may. This one exception is stated narrowly and scoped
+    // to `__gcc_except_tab` on purpose: the general form of the rule is
+    // dead-stripping, which would silently drop the Objective-C metadata the
+    // runtime finds by scanning rather than by reference.
+    //
+    // ld64 keeps exactly the referenced ones; so does this.
+    {
+        let mut referenced: Vec<Vec<bool>> =
+            objects.iter().map(|o| vec![false; o.sections.len()]).collect();
+        for (oi, obj) in objects.iter().enumerate() {
+            for (si, sec) in obj.sections.iter().enumerate() {
+                if dropped[oi][si] {
+                    continue;
+                }
+                let rm = carve.get(&(oi, si));
+                for r in &sec.relocs {
+                    if arch == Arch::Arm64 && r.r_type() == ARM64_RELOC_ADDEND {
+                        continue;
+                    }
+                    if rm.is_some_and(|rm| {
+                        rm.get((r.r_address as u64 / CU_RECORD) as usize) == Some(&true)
+                    }) {
+                        continue;
+                    }
+                    // Both forms reach a section: a section-based relocation
+                    // by index, and an extern one through the symbol it names
+                    // — which for a local symbol is a reference to its atom.
+                    let target = if r.is_extern() {
+                        let s = r.symbolnum() as usize;
+                        obj.symbols
+                            .get(s)
+                            .filter(|sym| sym.is_defined_sect())
+                            .and_then(|_| obj.sym_sect.get(s).map(|&t| t as usize))
+                    } else {
+                        (r.symbolnum() as usize).checked_sub(1)
+                    };
+                    if let Some(t) = target {
+                        if let Some(f) = referenced[oi].get_mut(t) {
+                            *f = true;
+                        }
+                    }
+                }
+            }
+        }
+        for (oi, obj) in objects.iter().enumerate() {
+            for (si, sec) in obj.sections.iter().enumerate() {
+                if sec.sectname != "__gcc_except_tab"
+                    || dropped[oi][si]
+                    || referenced[oi][si]
+                    || sec.flags & S_ATTR_NO_DEAD_STRIP != 0
+                {
+                    continue;
+                }
+                // An external definition here would contradict the reasoning
+                // above — something outside this link could name it.
+                let exported = obj.symbols.iter().enumerate().any(|(k, sym)| {
+                    !sym.is_stab()
+                        && sym.is_ext()
+                        && sym.is_defined_sect()
+                        && obj.sym_sect.get(k) == Some(&(si as u32))
+                });
+                if !exported {
+                    dropped[oi][si] = true;
+                }
+            }
+        }
+    }
+
     // Records left in a section are what it contributes.
     let kept_size = |oi: usize, si: usize| -> u64 {
         let sec = &objects[oi].sections[si];
