@@ -54,6 +54,12 @@
 //!     anyway: jump tables go in `__const` with relocations rather than inline
 //!     in `__text`, and across 1200 libcrypto and libLLVMSupport objects every
 //!     one of these commands had `datasize` 0.
+//!
+//! Identical C string literals ARE coalesced, which `S_CSTRING_LITERALS`
+//! permits by definition. What is not coalesced is ordinary `__const` data:
+//! ld64 folds some of it, but that needs proof nothing depends on two
+//! constants having distinct addresses, and a partial object is exactly the
+//! input a later link might take such a difference from.
 
 use anyhow::{bail, Result};
 use rustc_hash::FxHashMap;
@@ -470,6 +476,18 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         Some(off - rm[..rec.min(rm.len())].iter().filter(|&&x| x).count() as u64 * CU_RECORD)
     };
 
+    // C strings that another input already contributed byte for byte. The
+    // section type IS the permission: `S_CSTRING_LITERALS` says the contents
+    // are values, not objects with identities, and every linker on the
+    // platform coalesces them — which is why `split_atoms` cuts such a section
+    // at its terminators rather than at symbols it does not have.
+    //
+    // Nothing below has to know about it. A folded atom is given the SAME
+    // placement as its representative instead of space of its own, and both
+    // the symbols defined in it and the relocations aimed at it then resolve
+    // through that placement to the surviving copy.
+    let folds = bald_macho_icf::fold_literals(objects);
+
     // --- Bin input sections into merged output sections. -------------------
     let mut out: Vec<OutSect> = Vec::new();
     let mut by_name: FxHashMap<(String, String), usize> = FxHashMap::default();
@@ -543,6 +561,23 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
             // any contributor's was, and so on.
             o.flags |= sec.flags & !SECTION_TYPE;
             o.align_pow2 = o.align_pow2.max(sec.align_pow2);
+            // Share the representative's bytes when this is a literal some
+            // earlier input already contributed. `fold_literals` picks the
+            // first occurrence and this loop visits inputs in the same order,
+            // so the representative is always placed before its duplicates.
+            if let Some(&(roi, rsi)) = folds.get(&(oi, si)) {
+                let placed =
+                    if roi == oi { p.get(rsi).copied().flatten() } else { place[roi][rsi] };
+                if let Some((ridx, roff)) = placed {
+                    // Same output section, and its offset must still satisfy
+                    // THIS section's alignment — equal for `__cstring`, but
+                    // not a thing to assume.
+                    if ridx == idx && roff % (1u64 << sec.align_pow2) == 0 {
+                        p.push(Some((ridx, roff)));
+                        continue;
+                    }
+                }
+            }
             let off = align_up(o.size, 1u64 << sec.align_pow2);
             o.size = off + kept_size(oi, si);
             p.push(Some((idx, off)));
