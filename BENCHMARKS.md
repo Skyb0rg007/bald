@@ -71,7 +71,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-170 rounds of updates follow, newest first. This section is the distillation:
+171 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -144,6 +144,53 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 171): overlap dynamic-scan preparation with binning
+
+The dynamic-shape scan mixed two different dependency classes in one arm of
+layout's final join. Export construction, preemptibility, IFUNC discovery and
+dense global-symbol flags need final symbol resolution but not section
+placement. Only the live allocated relocation walk needs the placement table
+produced by binning. The former work now runs beside `bin_core`; once both
+finish, the placement-dependent scan joins `bin_finish`. Island re-layouts
+retain the sequential fallback, which prepares the same state internally.
+
+This is deliberately a scheduling change rather than an instruction-count
+claim. A fair non-PGO, same-build comparison against round 170 was flat on the
+large links (W5/W6/W8 all +0.00% after rounding), with W1 -0.01%, musl +0.45%
+and the W6 null link -0.34%. The shipping PGO build, using the committed
+profile against the published round-170 control, reports:
+
+| workload | round 170 | round 171 | delta |
+|---|---:|---:|---:|
+| W1 | 39,136,131 | 39,159,440 | +0.05% |
+| W5 | 50,971,920 | 50,994,876 | +0.04% |
+| W6 | 460,204,125 | 460,295,830 | +0.01% |
+| W8 | 532,665,966 | 532,801,748 | +0.02% |
+| musl | 5,155,591 | 5,170,721 | +0.29% |
+| W6 null link | 1,727,782 | 1,730,040 | +0.13% |
+
+Every row is well inside the +1.50% regression gate. Under a highly loaded
+host, eight diagnostic 12-worker samples put the exposed `layout.bin` median
+at 41.16 ms before the split and 26.62 ms after it; the scan-join samples
+narrowed from 7.96--44.17 ms to 4.14--17.39 ms. That is evidence that the old
+nested preparation could starve its own relocation scan under contention,
+not a clean end-to-end wall-clock claim. W5/W6/W8 remain byte-identical to the
+preserved references and execute, and the full suite is green (173 ELF
+integration tests plus the other platform suites, with 86 existing
+host/toolchain skips reported visibly).
+
+Two larger fusion ideas were measured and rejected rather than inferred away.
+A compact eight-byte relocation-shape event stream, produced during GC
+precompute and consumed by dynamic scan, preserved W8's bytes but regressed
+W8 instructions by 5.33% (W6 +1.49%): constructing and rereading a duplicate
+stream cost more than its narrower records saved. Also, 143,101 of W8's
+655,068 allocated relocations (21.8%) belong to losing COMDAT groups, but the
+GC precompute cache is intentionally pure per input file. Filtering those
+relocations by the cross-file COMDAT winner would invalidate that cache or
+move the work into an already saturated post-resolution window. A future
+attempt needs to reuse existing GC state in place, not add another relocation
+representation or compromise cache purity.
 
 ## Update — 2026-08-05 (round 170): validate debug relocations once, where they are applied
 

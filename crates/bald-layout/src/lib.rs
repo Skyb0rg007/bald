@@ -307,13 +307,22 @@ fn build(
     // Island re-layouts (aarch64 thunk retries) mutate the bin between
     // binning and shape, so they take the sequential path.
     let (mut bin, shape_pre) = if islands.is_none() {
-        let core = match pre {
-            Some(bald_layout_bin::PreLayout::Core(c)) => c,
-            Some(bald_layout_bin::PreLayout::Pre(p, prescan)) => {
-                bald_layout_bin::bin_core(files, discarded, opts, deletions, Some(p), prescan)?
-            }
-            None => bald_layout_bin::bin_core(files, discarded, opts, deletions, None, None)?,
-        };
+        // Dynamic symbol preparation needs final resolution but no section
+        // placement. Run it with bin_core so the later scan arm contains only
+        // the live-section relocation walk, shortening the placement-dependent
+        // critical path.
+        let (core, scan_prepare) = rayon::join(
+            || match pre {
+                Some(bald_layout_bin::PreLayout::Core(c)) => Ok(c),
+                Some(bald_layout_bin::PreLayout::Pre(p, prescan)) => {
+                    bald_layout_bin::bin_core(files, discarded, opts, deletions, Some(p), prescan)
+                }
+                None => bald_layout_bin::bin_core(files, discarded, opts, deletions, None, None),
+            },
+            || bald_layout_dyn::scan_prepare(files, dsos, resolution, opts),
+        );
+        let core = core?;
+        let scan_prepare = scan_prepare?;
         let flags: Vec<u64> = core.outsecs.iter().map(|s| s.flags).collect();
         let views: Vec<(usize, usize)> = core
             .placements
@@ -330,7 +339,15 @@ fn build(
             },
             || {
                 let t = std::time::Instant::now();
-                let r = bald_layout_dyn::scan_pre(files, dsos, resolution, &views, &flags, opts);
+                let r = bald_layout_dyn::scan_pre(
+                    files,
+                    dsos,
+                    resolution,
+                    &views,
+                    &flags,
+                    opts,
+                    Some(scan_prepare),
+                );
                 (r, t.elapsed())
             },
         );

@@ -90,16 +90,28 @@ pub struct ScanPre {
     per_file_got: Vec<ScanResult>,
 }
 
-pub fn scan_pre(
+/// The resolution-dependent, section-independent half of the dynamic scan.
+///
+/// This deliberately contains no placement or output-section input: layout
+/// can run it alongside `bin_core`, then hand the resulting dense symbol
+/// flags to the live-section relocation walk once placements exist.
+pub struct ScanPrepare {
+    exports: Vec<u32>,
+    export_node: FxHashMap<u32, usize>,
+    explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
+    preemptible: FxHashSet<u32>,
+    gflags: Vec<u8>,
+    has_interposable: bool,
+    has_ifuncs: bool,
+}
+
+pub fn scan_prepare(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
-    placements: &[(usize, usize)],
-    sec_flags: &[u64],
     opts: &Options,
-) -> Result<ScanPre> {
+) -> Result<ScanPrepare> {
     let Options {
-        pie,
         shared,
         export_dynamic,
         version_script,
@@ -108,9 +120,8 @@ pub fn scan_pre(
         exclude_libs,
         ..
     } = *opts;
-    let pic = pie || shared;
-    // scan_pre is the limiter of layout's bin/scan join, so its stages are
-    // marked individually (BALD_LAYOUT_STATS).
+    // This used to be the serial prefix of the relocation-scan arm after
+    // bin_core. Keep its stages visible now that it overlaps binning.
     let pdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
     let mut pt0 = std::time::Instant::now();
     let mut pmark = |what: &str| {
@@ -355,8 +366,6 @@ pub fn scan_pre(
         FxHashSet::default()
     };
 
-    // --- Scan relocations: decide which symbols need GOT slots, and reject
-    // unsupported relocation types before spending time on layout.
     // IFUNC references are rare (glibc, a few crypto libraries); most links
     // define none. When there are none, scan_file's per-relocation ifunc probe
     // is pure overhead, so settle it once here and let the scan skip it.
@@ -372,6 +381,43 @@ pub fn scan_pre(
     // A fully static link has no interposable symbol anywhere; the scan's
     // fast path skips import collection wholesale on that basis.
     let has_interposable = gflags.iter().any(|&f| f & bald_reloc::GF_INTERPOSABLE != 0);
+    Ok(ScanPrepare {
+        exports,
+        export_node,
+        explicit_ver,
+        preemptible,
+        gflags,
+        has_interposable,
+        has_ifuncs,
+    })
+}
+
+pub fn scan_pre(
+    files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    placements: &[(usize, usize)],
+    sec_flags: &[u64],
+    opts: &Options,
+    prepared: Option<ScanPrepare>,
+) -> Result<ScanPre> {
+    let pic = opts.pie || opts.shared;
+    let pdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let pt0 = std::time::Instant::now();
+    let ScanPrepare {
+        exports,
+        export_node,
+        explicit_ver,
+        preemptible,
+        gflags,
+        has_interposable,
+        has_ifuncs,
+    } = match prepared {
+        Some(p) => p,
+        None => scan_prepare(files, dsos, resolution, opts)?,
+    };
+    // --- Scan relocations: decide which symbols need GOT slots, and reject
+    // unsupported relocation types before spending time on layout.
     // The scan is parallel per file; per-file GOT demands are merged
     // sequentially so slot order is deterministic.
     //
@@ -408,12 +454,17 @@ pub fn scan_pre(
                 &gflags,
                 has_interposable,
                 pic,
-                shared,
+                opts.shared,
                 has_ifuncs,
             )
         }))?;
 
-    pmark("scan_files");
+    if pdbg {
+        eprintln!(
+            "scanpre.scan_files: {:.3} ms",
+            pt0.elapsed().as_secs_f64() * 1e3
+        );
+    }
     Ok(ScanPre {
         exports,
         export_node,
@@ -491,7 +542,7 @@ pub fn build_dynamic_shape(
                 .map(|p| (p.as_ptr() as usize, p.len()))
                 .collect();
             let flags: Vec<u64> = outsecs.iter().map(|s| s.flags).collect();
-            scan_pre(files, dsos, resolution, &views, &flags, opts)?
+            scan_pre(files, dsos, resolution, &views, &flags, opts, None)?
         }
     };
     let ScanPre {
