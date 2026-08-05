@@ -44,8 +44,8 @@ pub fn incremental_slot_of(size: u64) -> u64 {
 }
 use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 
-/// Per-global parse product: name length + routing hash + keyed confirm
-/// hash, all from one scan of the name bytes. `#[repr(C)]` + Pod so the
+/// Per-global parse product: name length + deterministic routing sample +
+/// keyed identity hash. `#[repr(C)]` + Pod so the
 /// warm-relink cache can serialize the table as raw bytes and serve it
 /// back zero-copy from its mmap.
 #[repr(C)]
@@ -697,8 +697,8 @@ fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     &rest[..nul_len(rest)]
 }
 
-/// Multiplier for the fused name hash (a random odd 64-bit constant, same
-/// spirit as FxHasher's).
+/// Multiplier for the deterministic name-route sample (a random odd 64-bit
+/// constant, same spirit as FxHasher's).
 const NAME_HASH_K: u64 = 0xf135_7aea_2e62_a9c5;
 
 #[inline]
@@ -711,12 +711,43 @@ fn name_hash_finish(h: u64, len: usize) -> u64 {
     h ^ (h >> 32)
 }
 
-/// NUL-terminated name at `offset` plus its hash, in ONE pass over the bytes.
-/// Symbol resolution needs both, and scanning for the NUL (`c_str`) and then
-/// re-reading the same bytes to hash them measured as two of the larger
-/// per-symbol costs in the link. The hash is bald-internal (interning tables
-/// and shard selection only), so it does not need to match any std hasher —
-/// it only needs speed and mixed low bits.
+/// Deterministic routing sample for symbol names.
+///
+/// Name identity is established by the independent keyed NH lane below; this
+/// value only assigns a name to one of resolution's deterministic shards (and
+/// the equivalent COMDAT partition). A full word-by-word hash was therefore
+/// proportional work for a four-bit decision. Sample the beginning, middle,
+/// end and length instead, then avalanche them. The keyed hash is used for
+/// hash-table bucket placement, so even deliberately equal route samples do
+/// not create a collision chain.
+#[inline]
+fn name_route_hash(name: &[u8]) -> u64 {
+    let len = name.len();
+    let (head, middle, tail) = if len >= 8 {
+        // SAFETY: all three unaligned words lie within `name`.
+        unsafe {
+            let p = name.as_ptr();
+            (
+                u64::from_le(p.cast::<u64>().read_unaligned()),
+                u64::from_le(p.add((len - 8) / 2).cast::<u64>().read_unaligned()),
+                u64::from_le(p.add(len - 8).cast::<u64>().read_unaligned()),
+            )
+        }
+    } else {
+        let mut word = 0u64;
+        for (i, &b) in name.iter().enumerate() {
+            word |= (b as u64) << (i * 8);
+        }
+        (word, word, word)
+    };
+    let sampled = head
+        ^ middle.rotate_left(42)
+        ^ tail.rotate_left(21)
+        ^ (len as u64).wrapping_mul(NAME_HASH_K);
+    name_hash_finish(sampled, len)
+}
+
+/// NUL-terminated name at `offset` plus its deterministic routing sample.
 pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
     let offset = offset as usize;
     if offset >= strtab.len() {
@@ -724,40 +755,14 @@ pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
     }
     let rest = &strtab[offset..];
     let len = nul_len(rest);
-    let mut h = 0u64;
-    let mut i = 0;
-    // Branch-free over the known length; word sequence (full words, then a
-    // packed partial word) is IDENTICAL to the old fused scan, so the hash
-    // value is unchanged.
-    unsafe {
-        let p = rest.as_ptr();
-        // SAFETY: `i + 8 <= len <= rest.len()` bounds every read.
-        while i + 8 <= len {
-            let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-            h = (h ^ x).wrapping_mul(NAME_HASH_K);
-            i += 8;
-        }
-        let n = len - i;
-        if n > 0 {
-            // The last word may cross the buffer end; assemble bytewise.
-            let mut x = 0u64;
-            for j in 0..n {
-                x |= (*p.add(i + j) as u64) << (j * 8);
-            }
-            h = (h ^ x).wrapping_mul(NAME_HASH_K);
-        }
-    }
-    (&rest[..len], name_hash_finish(h, len))
+    let name = &rest[..len];
+    (name, name_route_hash(name))
 }
 
-/// `c_str_hash` plus the keyed confirmation hash (`name_confirm`) from the
-/// SAME single pass over the name bytes. Parse builds both hashes for every
-/// global; scanning the name once for the routing hash and again for the NH
-/// lane measured as a real slice of parse time, and each 8-byte word read
-/// for the NUL scan is exactly the word both hashes consume. Names longer
-/// than one NH chunk (8KB) fall back to `name_confirm`'s recursive path —
-/// the confirm value must be bit-identical to `name_confirm(name)` because
-/// probe-time equality compares values from both producers.
+/// `c_str_hash` plus the keyed identity hash (`name_confirm`). Names longer
+/// than one NH chunk (8KB) fall back to `name_confirm`'s recursive path — the
+/// confirm value must be bit-identical because probe-time equality compares
+/// values from both producers.
 pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
     let offset = offset as usize;
     if offset >= strtab.len() {
@@ -765,15 +770,11 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
     }
     let keys = nh_keys();
     let rest = &strtab[offset..];
-    // Split scan-then-hash: find the length first (SIMD, ~5 instructions per
-    // 16 bytes), then hash with no per-word NUL tests or exit branches. The
-    // word sequence — NUL-free pairs (direct NH multiply, no half-pair
-    // state), then one full word, then the packed partial — is IDENTICAL to
-    // the old fused loop's, so both hash values are unchanged (cached
-    // GsymMeta from older runs stays valid).
+    // Find the length first (SIMD), then run the keyed lane with no per-word
+    // NUL tests. The deterministic route value samples three words after the
+    // length is known instead of multiplying every word a second time.
     let len = nul_len(rest);
     let name = &rest[..len];
-    let mut h = 0u64;
     // NH state. Data words are only fed while they fit one chunk; a longer
     // name discards this state and takes the fallback, so the guard can
     // never desync a short name.
@@ -787,7 +788,6 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
         while i + 16 <= len {
             let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
             let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
-            h = ((h ^ w0).wrapping_mul(NAME_HASH_K) ^ w1).wrapping_mul(NAME_HASH_K);
             if wi < NH_CHUNK_WORDS {
                 let a = w0.wrapping_add(keys[wi]);
                 let b = w1.wrapping_add(keys[wi + 1]);
@@ -799,7 +799,6 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
         // SAFETY: `i + 8 <= len <= rest.len()` bounds the read.
         if i + 8 <= len {
             let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-            h = (h ^ x).wrapping_mul(NAME_HASH_K);
             if wi < NH_CHUNK_WORDS {
                 nh_push(x, &mut wi, &mut pending, &mut acc, keys);
             }
@@ -813,7 +812,6 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
             for j in 0..n {
                 x |= (*p.add(i + j) as u64) << (j * 8);
             }
-            h = (h ^ x).wrapping_mul(NAME_HASH_K);
             if len <= NH_CHUNK_WORDS * 8 {
                 nh_push(x, &mut wi, &mut pending, &mut acc, keys);
             }
@@ -828,43 +826,26 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
     } else {
         name_confirm(name)
     };
-    (name, name_hash_finish(h, len), confirm)
+    (name, name_route_hash(name), confirm)
 }
 
-/// Hash of an in-hand name slice, identical to what `c_str_hash` returns for
-/// the same bytes (full 8-byte words, then the packed partial word, then the
-/// length-mixing finalizer). For the rare non-strtab names — --wrap renames,
-/// --defsym, linker-defined symbols.
+/// Route sample of an in-hand name slice, identical to what `c_str_hash`
+/// returns for the same bytes. For the rare non-strtab names — --wrap
+/// renames, --defsym, linker-defined symbols.
 pub fn name_bytes_hash(name: &[u8]) -> u64 {
-    let mut h = 0u64;
-    let mut i = 0;
-    while i + 8 <= name.len() {
-        let x = u64::from_le_bytes(name[i..i + 8].try_into().unwrap());
-        h = (h ^ x).wrapping_mul(NAME_HASH_K);
-        i += 8;
-    }
-    let mut x = 0u64;
-    let mut n = 0;
-    while i + n < name.len() {
-        x |= (name[i + n] as u64) << (n * 8);
-        n += 1;
-    }
-    if n > 0 {
-        h = (h ^ x).wrapping_mul(NAME_HASH_K);
-    }
-    name_hash_finish(h, name.len())
+    name_route_hash(name)
 }
 
 // --- Keyed confirmation hash for symbol-name identity. ---------------------
 //
-// Every hash table keyed on symbol names prescreens probes with the fixed
-// 64-bit routing hash above, then must CONFIRM equality. Confirming with
+// Every hash table keyed on symbol names uses the keyed lane below for bucket
+// placement and must still CONFIRM equality. Confirming with
 // memcmp is a full pass over the name — ~500k confirmations of ~100-byte
 // mangled names on a large C++ link, almost all of them true matches
 // (the same name defined in hundreds of objects), measured ~5% of the
-// link. Confirming with the routing hash alone would be unsound: its
-// constant is public and the mix is invertible, so colliding names can be
-// constructed offline, and a collision means silent misresolution.
+// link. Confirming with the deterministic route sample alone would be
+// unsound: it deliberately reads only three words, so colliding names are
+// trivial to construct and a collision would mean silent misresolution.
 //
 // This lane closes that gap: an NH universal hash (the UMAC/VMAC core —
 // one widening 64x64 multiply per 16 bytes) under a key drawn fresh per
@@ -872,16 +853,17 @@ pub fn name_bytes_hash(name: &[u8]) -> u64 {
 // their confirm values collide is ~2^-63 (NH's 2^-64 almost-universality
 // plus the 128->64 fold) — an attacker without the key cannot do better
 // than that by construction, and accidental collision alongside the
-// independent routing-hash match is ~2^-127 per pair. Names never contain
-// NUL, the padded word stream appends the byte length, and different word
-// counts engage fresh key words, so distinct names map to distinct NH
-// message vectors.
+// deterministic route and length add another screen, but soundness and
+// adversarial resistance do not assume those public bits are independent.
+// Names never contain NUL, the padded word stream appends the byte length,
+// and different word counts engage fresh key words, so distinct names map
+// to distinct NH message vectors.
 //
-// The ROUTING hash stays keyless and deterministic on purpose: shard
+// The ROUTING sample stays keyless and deterministic on purpose: shard
 // assignment decides interning order and thus output symbol order, and a
-// random key there would make builds non-reproducible. The confirm lane
-// only ever answers "are these equal", which is key-independent (up to
-// the collision bound), so outputs stay bit-for-bit reproducible.
+// random key there would make builds non-reproducible. The confirm lane's
+// random bucket layout is never iterated and only answers "are these equal",
+// so outputs remain reproducible (up to the collision bound).
 const NH_CHUNK_WORDS: usize = 1024; // 8KB of name per NH level
 pub(crate) const NH_KEY_WORDS: usize = NH_CHUNK_WORDS + 2;
 
@@ -935,7 +917,7 @@ fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
             // Fallback entropy (containers without getrandom): ASLR + time.
             // Weaker, but the scheme degrades toward "hard to predict", never
             // toward wrong linking — equality still requires the length and
-            // routing hash to agree.
+            // independent deterministic route sample to agree.
             let t = std::time::SystemTime::UNIX_EPOCH
                 .elapsed()
                 .map(|d| d.as_nanos())
@@ -957,7 +939,7 @@ fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
 
 /// One NH word step: pair the word (⊞ its key word) with the previous
 /// unpaired one and accumulate the widening product, or hold it as the
-/// pending half of the next pair. Shared by `nh_chunk` and the fused
+/// pending half of the next pair. Shared by `nh_chunk` and the direct
 /// `c_str_hash2` so their accumulation is the same code, not two copies
 /// that must be kept bit-identical by hand.
 #[inline]
@@ -1094,13 +1076,14 @@ pub struct ObjectFile {
     pub alloc_rela_count: usize,
     /// Indices of SHT_GROUP sections (COMDAT candidates).
     pub group_sections: &'static [u32],
-    /// COMDAT groups decoded at parse: (signature hash, signature name,
-    /// group content incl. leading flags word). COMDAT dedup consumes this
+    /// COMDAT groups decoded at parse: (signature route, keyed hash,
+    /// signature name, group content incl. leading flags word). COMDAT dedup consumes this
     /// instead of re-reading scattered group sections and re-hashing long
     /// mangled signatures on resolve's critical path; validation (signature
     /// index bounds, group alignment) happens here, identically.
     pub comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])],
-    /// (name length, name hash) per GLOBAL symbol (`symbols[first_global..]`),
+    /// (name length, deterministic route, keyed hash) per GLOBAL symbol
+    /// (`symbols[first_global..]`),
     /// computed once at parse: extraction seeding, resolution phase 1, and
     /// COMDAT dedup each need every global's name and hash, and re-scanning
     /// the strtab in each phase measured as several percent of the link per
@@ -1450,9 +1433,9 @@ impl ObjectFile {
             &out[..n]
         };
 
-        // Fused name-length + routing hash + keyed confirmation hash for
-        // every global, all from ONE scan of the name bytes (`c_str_hash2`)
-        // — or the cached table, zero-copy.
+        // Name-length + deterministic route + keyed identity hash for every
+        // global, produced together by `c_str_hash2` — or served from the
+        // cached table, zero-copy.
         let gsym_meta: &'static [GsymMeta] = if symbols.len() > first_global {
             let nglobals = symbols.len() - first_global;
             match served {
@@ -1583,16 +1566,15 @@ impl ObjectFile {
         c_str_static(self.strtab, sym.st_name)
     }
 
-    /// Symbol name and its bald-internal hash from one pass over the bytes
-    /// (see `c_str_hash`).
+    /// Symbol name and its deterministic routing sample (see `c_str_hash`).
     #[inline]
     pub fn sym_name_hashed(&self, sym: &Sym) -> (&'static [u8], u64) {
         c_str_hash(self.strtab, sym.st_name)
     }
 
-    /// Name + routing hash of `symbols[sym_idx]`, served from the parse-time
+    /// Name + routing sample of `symbols[sym_idx]`, served from the parse-time
     /// per-global cache (`gsym_meta`) — no strtab scan. Falls back to the
-    /// fused scan for locals (rare callers) or a missing cache.
+    /// direct producer for locals (rare callers) or a missing cache.
     #[inline]
     pub fn sym_name_hashed_at(&self, sym_idx: usize) -> (&'static [u8], u64) {
         let (name, h, _) = self.sym_name_hashed2_at(sym_idx);
@@ -1602,7 +1584,7 @@ impl ObjectFile {
     /// The per-global name metadata, indexed from `first_global`.
     ///
     /// Exposed so a caller that only needs to REJECT a symbol can read the
-    /// routing hash without also touching the symbol table: `Sym` and
+    /// routing sample without also touching the symbol table: `Sym` and
     /// `GsymMeta` are 24 bytes each, so walking both is two streams per
     /// global where a rejected symbol needs neither its `Sym` nor its name.
     /// Shorter than the global count (or empty) when the parse could not
@@ -1612,7 +1594,7 @@ impl ObjectFile {
         self.gsym_meta
     }
 
-    /// Name + routing hash + keyed confirmation hash (see `name_confirm`).
+    /// Name + routing sample + keyed identity hash (see `name_confirm`).
     #[inline]
     pub fn sym_name_hashed2_at(&self, sym_idx: usize) -> (&'static [u8], u64, u64) {
         if sym_idx >= self.first_global
@@ -2572,12 +2554,12 @@ mod hash_tests {
         x
     }
 
-    /// The fused single-pass hash must agree with the two separate producers
-    /// (`c_str_hash` for the routing lane, `name_confirm` for the keyed
-    /// confirmation lane) for every name length — probe-time equality
+    /// The combined metadata producer must agree with the two separate
+    /// producers (`c_str_hash` for routing, `name_confirm` for keyed identity)
+    /// for every name length — probe-time equality
     /// compares values from both, so any divergence is silent misresolution.
     #[test]
-    fn fused_hash_matches_separate_lanes() {
+    fn combined_metadata_matches_separate_lanes() {
         let mut state = 0x1234_5678_9abc_def0u64;
         // Every length through several NH pair/word/chunk boundaries, the 8KB
         // chunk edge (8185..8200 crosses the recursive fallback), and a deep
@@ -2624,5 +2606,17 @@ mod hash_tests {
         assert_eq!(name, b"hello");
         assert_eq!(h, c_str_hash(strtab, 1).1);
         assert_eq!(c, name_confirm(b"hello"));
+    }
+
+    #[test]
+    fn route_collision_keeps_distinct_keyed_identity() {
+        // The route deliberately samples [0..8], [36..44], and [72..80].
+        // A difference elsewhere must be allowed to collide there while the
+        // keyed identity lane still distinguishes the two symbol names.
+        let a = [b'x'; 80];
+        let mut b = a;
+        b[16] = b'y';
+        assert_eq!(name_bytes_hash(&a), name_bytes_hash(&b));
+        assert_ne!(name_confirm(&a), name_confirm(&b));
     }
 }

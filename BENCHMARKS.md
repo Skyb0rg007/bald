@@ -7,12 +7,13 @@ broken link fails the row.
 
 ## What this branch changed
 
-76 commits on `claude/many-core-scaling`, 27 code files, +1849/-344. Every
-change below is byte-identical on w1/w5/w6/w7/w8/musl (and, since they exist,
-the three mid corpora and a shared-library link), with `test-all.sh` green.
-The final binary is byte-identical to the branch's starting point on all of
-them, and clean on `difftest.py` (60/60 vs GNU ld), three fuzzers (~76k runs)
-and `corpus-check.sh`.
+76 commits on `claude/many-core-scaling`, 27 code files, +1849/-344. Through
+round 171 every change below was byte-identical on w1/w5/w6/w7/w8/musl (and,
+since they exist, the three mid corpora and a shared-library link), with
+`test-all.sh` green. Round 172 deliberately changes deterministic symbol
+ordering, so its correctness oracle is same-source reproducibility plus the
+full integration and differential suites rather than identity to the older
+linker build.
 
 ### Parallelised something that was serial
 
@@ -71,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-171 rounds of updates follow, newest first. This section is the distillation:
+172 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -144,6 +145,67 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 172): make deterministic symbol routing constant-work
+
+Symbol parsing used to compute two full-name hashes. The keyed NH lane is the
+actual identity screen and now also drives every symbol hash-table bucket and
+archive Bloom lookup. The public deterministic lane only assigns one of 16
+resolution shards, yet it multiplied every eight-byte word of long C++ names
+to obtain those four routing bits. It now samples the first, middle and last
+words plus length, then avalanches them. Routing is constant-work once the NUL
+scan has found the length; the keyed identity lane still reads the complete
+name and retains the adversarial collision bound.
+
+This split is important for both correctness and reproducibility. Deliberately
+equal route samples merely put different names in the same shard: keyed
+identity and length distinguish their table entries. The keyed hash is random
+per process, but bucket layout is never iterated, so it cannot choose output
+order. A focused unit test constructs two 80-byte names that differ only in an
+unsampled word, proves their routes collide, and proves their keyed identities
+differ. W8 itself is a much larger stress test: its 122,769 global occurrences
+contain 60,907 unique names and 43,176 route collisions, while shard occupancy
+remains balanced.
+
+A source-identical non-PGO comparison first isolated the algorithm from PGO
+layout movement:
+
+| workload | round 171 | round 172 | delta |
+|---|---:|---:|---:|
+| W1 | 39,455,203 | 39,710,893 | +0.64% |
+| W5 | 53,422,237 | 52,809,878 | **-1.14%** |
+| W6 | 494,931,063 | 483,316,280 | **-2.34%** |
+| W8 | 570,632,736 | 559,061,526 | **-2.02%** |
+| musl | 5,784,847 | 5,618,854 | **-2.86%** |
+| W6 null link | 1,739,795 | 1,737,026 | -0.15% |
+
+The old round-171 profile no longer described the changed hash producers and
+made W5 appear 1.89% worse. After retraining on the full W1/W5/W6/W8/W10/musl
+and incremental corpus, the shipping one-worker callgrind gate reports:
+
+| workload | round 171 | round 172 | delta |
+|---|---:|---:|---:|
+| W1 | 39,173,968 | 39,164,562 | -0.02% |
+| W5 | 50,989,329 | 50,752,606 | **-0.46%** |
+| W6 | 460,323,676 | 452,240,232 | **-1.75%** |
+| W8 | 532,825,800 | 526,227,129 | **-1.23%** |
+| musl | 5,191,574 | 5,133,005 | **-1.12%** |
+| W6 null link | 1,731,701 | 1,735,730 | +0.23% |
+
+Every row passes the +1.50% regression ceiling. A hybrid that retained the
+old rolling route for names up to 24 bytes was rejected: it lost most of the
+large-link gain and turned musl from -2.86% to +0.77% in the plain-build gate.
+
+Changing the deterministic route intentionally changes Bald's global-symbol
+ordering relative to round 171, and therefore changes symbol/string/hash
+tables and the build ID; old-reference byte identity is not claimed. Two
+fresh W8 links with independently randomized keyed layouts were byte-identical
+to each other (SHA-256
+`3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`),
+and the W6/W8 products execute. The full suite is green (173 ELF integration
+tests plus the other platform suites, with 86 skips visible), and 60/60
+randomized programs matched GNU ld across COMDAT, archive extraction,
+weak/strong resolution, TLS, GC, shared objects and versioning.
 
 ## Update — 2026-08-05 (round 171): overlap dynamic-scan preparation with binning
 
