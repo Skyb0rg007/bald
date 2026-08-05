@@ -177,15 +177,34 @@ fn report_mem(tag: &str) {
 /// "is this link small", and it errs upward, so a mis-priced `-l` gives the
 /// link MORE threads rather than fewer.
 fn input_bytes_estimate(args: &args::Args) -> Option<u64> {
-    // Only a handful of inputs is worth pricing: past that the count alone
-    // already says the link is not small, and the stats would cost more than
-    // they inform (one per input, on a link that may take 1.4 ms in total).
-    const MAX_PRICED: usize = 8;
+    // Price the link in bytes, stopping as soon as the answer is decided.
+    //
+    // This used to give up entirely past eight inputs, on the theory that the
+    // count alone then says the link is not small. It does not. A Rust link is
+    // a few dozen inputs of which the rlibs are megabytes each, so ripgrep's
+    // 74 inputs scored `74 / INPUTS_PER_THREAD` = 4 workers — for a link that
+    // pulls 58 MB out of its archives and emits 27 MB. Every phase ran at
+    // x3-5 cpus where the same binary reaches x10-14 on a link the count
+    // happens to size correctly.
+    //
+    // Measured on that link, interleaved n=21 with the box settled:
+    //
+    //   pool of 4 (old)   min 26.26 ms   p25 28.85 ms
+    //   pool of 16 (new)  min 21.52 ms   p25 22.87 ms
+    //   wild              min 20.12 ms   p25 22.44 ms
+    //
+    // which is the difference between losing to wild by a third on this shape
+    // of link and drawing with it.
+    //
+    // The cost is bounded from both ends: a large link crosses the threshold
+    // within a few stats and returns at once, and a small one runs out of
+    // inputs first. Only many-small-inputs links reach the cap, and they pay
+    // roughly a microsecond per stat — against a pool decision worth
+    // milliseconds — on inodes `expand_inputs` is about to open anyway.
+    const MAX_STATS: usize = 64;
     const LIB_NOMINAL: u64 = 2 << 20;
-    if args.inputs.len() > MAX_PRICED {
-        return None;
-    }
     let mut total = 0u64;
+    let mut priced = 0usize;
     for input in &args.inputs {
         total += match &input.kind {
             bald_args::InputKind::File(p) => {
@@ -193,6 +212,19 @@ fn input_bytes_estimate(args: &args::Args) -> Option<u64> {
             }
             bald_args::InputKind::Lib(_) | bald_args::InputKind::Framework(_) => LIB_NOMINAL,
         };
+        priced += 1;
+        // Decided — no remaining input can make this link small again.
+        if total >= pool::SMALL_LINK_BYTES {
+            return Some(total);
+        }
+        if priced == MAX_STATS {
+            break;
+        }
+    }
+    // Stopped at the cap without deciding: scale the sample to the whole list
+    // rather than report a total that is missing most of the inputs.
+    if priced < args.inputs.len() {
+        total = total / priced as u64 * args.inputs.len() as u64;
     }
     Some(total)
 }
