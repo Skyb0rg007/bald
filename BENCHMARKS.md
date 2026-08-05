@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-178 rounds of updates follow, newest first. This section is the distillation:
+179 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,70 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 179): hash each global COMDAT signature once
+
+Object parsing produced two closely related metadata tables in the wrong
+order. COMDAT decoding first scanned and hashed every long mangled group
+signature; the immediately following global-symbol pass then scanned and
+hashed many of the same symbols again. `SHT_GROUP.sh_info` already identifies
+the signature's symbol-table row, so the global metadata is now built first
+and group decoding indexes it directly whenever that row is global. Local
+signatures retain the old validated hash path, and warm-cache signatures still
+come zero-copy from the cache mmap.
+
+This removes work rather than moving it between saturated Rayon arms. After a
+source-matched PGO retrain, the same-run one-worker gate reports:
+
+| workload | round 178 Ir | round 179 Ir | change |
+|---|---:|---:|---:|
+| W1 | 36,933,903 | 37,215,652 | +0.76% |
+| W5 | 50,029,347 | 50,183,516 | +0.30% |
+| W6 | 432,946,281 | 419,120,254 | **-3.19%** |
+| W8 | 501,585,177 | 486,863,145 | **-2.93%** |
+| musl | 5,125,420 | 5,155,966 | +0.59% |
+| W6 null | 1,742,984 | 1,720,841 | **-1.27%** |
+
+In 101 pinned, interleaved, cache-off pairs, W6 improves 0.9% and W8 2.0%;
+the workloads that do not benefit from large C++ COMDAT tables stay neutral:
+
+| workload | round 178 median | round 179 median | paired ratio |
+|---|---:|---:|---:|
+| W1 | 5.59 ms | 5.61 ms | 1.003 |
+| W5 | 5.38 ms | 5.41 ms | 0.993 |
+| W6 | 24.85 ms | 24.34 ms | **0.985** |
+| W8 | 25.25 ms | 24.90 ms | **0.980** |
+| W10 | 26.96 ms | 27.39 ms | 1.013 |
+| musl | 2.67 ms | 2.67 ms | 0.986 |
+
+A separate 101-run production standings pass leaves Bald ahead of Wild on
+every large link:
+
+| workload | Bald median | Wild median | Bald vs Wild |
+|---|---:|---:|---:|
+| W6 | **24.53 ms** | 27.12 ms | **9.6% faster** |
+| W8 | **25.62 ms** | 26.70 ms | **4.0% faster** |
+| W10 | **26.77 ms** | 30.39 ms | **11.9% faster** |
+
+Two placement alternatives were rejected before this deletion was found.
+Having every ownership shard stream all group tables multiplied shared reads
+and regressed W8 7.5% paired. Moving the existing stable partition into object
+parsing avoided that traffic but merely shifted work onto an earlier critical
+path and regressed W6 4.7% in the probe. Wider 16-byte tail-name copies were
+also neutral under PGO and 2.2% slower on W5. The accepted change is smaller
+because it follows the actual redundancy across the two parse products.
+
+W6, W8 and W10 are byte-identical to round 178 and execute. W8's SHA-256
+remains `3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`.
+The source-matched profile SHA-256 is
+`7237709a303f82aa538630a3952691c17de10428f42d69b28cd9de65b708bbe4`.
+The first fuzz pass exposed malformed/local signature assumptions in the new
+fast path; the final version bounds-checks the string-table offset and lazily
+indexes global metadata, so local signatures never evaluate a global index.
+The complete rerun is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE
+and 30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and the available
+transitive-link/ICF corpus checks.
 
 ## Update — 2026-08-05 (round 178): fuse fresh-output discovery into copying
 

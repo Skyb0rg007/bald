@@ -1416,6 +1416,32 @@ impl ObjectFile {
             );
         }
 
+        // Name-length + deterministic route + keyed identity hash for every
+        // global. Build this before COMDAT decoding: most group signatures
+        // name a global symbol, so their metadata can be reused instead of
+        // scanning and hashing the same long mangled name twice.
+        let gsym_meta: &'static [GsymMeta] = if symbols.len() > first_global {
+            let nglobals = symbols.len() - first_global;
+            match served {
+                Some((m, _, _)) => m,
+                None => {
+                    let m = arena_slice_zeroed::<GsymMeta>(nglobals);
+                    for (i, sym) in symbols[first_global..].iter().enumerate() {
+                        let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
+                        m[i] = GsymMeta {
+                            len: nm.len() as u32,
+                            _pad: 0,
+                            h,
+                            c,
+                        };
+                    }
+                    m
+                }
+            }
+        } else {
+            &[]
+        };
+
         let mut sig_meta: &'static [GsymMeta] = &[];
         let comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])] = if group_sections
             .is_empty()
@@ -1440,14 +1466,23 @@ impl ObjectFile {
                     bail!("{name}: group signature symbol index out of range");
                 }
                 let st_name = symbols[sig_idx].st_name as usize;
+                if st_name >= strtab.len() {
+                    bail!("{name}: group signature name offset out of range");
+                }
                 // Row n of the cached table IS the n-th emitted group —
                 // the emission order is a pure function of the file
                 // bytes the validators pinned down.
-                let (sig, hash, confirm) = match cached_sigs.and_then(|s| s.get(n)) {
-                    Some(&GsymMeta { len, h, c, .. }) if st_name + len as usize <= strtab.len() => {
-                        (&strtab[st_name..st_name + len as usize], h, c)
-                    }
-                    _ => {
+                let known = cached_sigs.and_then(|s| s.get(n)).copied().or_else(|| {
+                    (sig_idx >= first_global).then(|| gsym_meta[sig_idx - first_global])
+                });
+                let (sig, hash, confirm) = match known.and_then(|GsymMeta { len, h, c, .. }| {
+                    strtab
+                        .get(st_name..)
+                        .and_then(|rest| rest.get(..len as usize))
+                        .map(|sig| (sig, h, c))
+                }) {
+                    Some(x) => x,
+                    None => {
                         let (nm, h, c) = c_str_hash2(strtab, symbols[sig_idx].st_name);
                         (nm, h, c)
                     }
@@ -1463,31 +1498,6 @@ impl ObjectFile {
             }
             sig_meta = &sig_out[..n];
             &out[..n]
-        };
-
-        // Name-length + deterministic route + keyed identity hash for every
-        // global, produced together by `c_str_hash2` — or served from the
-        // cached table, zero-copy.
-        let gsym_meta: &'static [GsymMeta] = if symbols.len() > first_global {
-            let nglobals = symbols.len() - first_global;
-            match served {
-                Some((m, _, _)) => m,
-                None => {
-                    let m = arena_slice_zeroed::<GsymMeta>(nglobals);
-                    for (i, sym) in symbols[first_global..].iter().enumerate() {
-                        let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
-                        m[i] = GsymMeta {
-                            len: nm.len() as u32,
-                            _pad: 0,
-                            h,
-                            c,
-                        };
-                    }
-                    m
-                }
-            }
-        } else {
-            &[]
         };
 
         let sec_name_lens: &'static [u32] = match served {
