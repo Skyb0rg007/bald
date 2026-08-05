@@ -2087,8 +2087,8 @@ fn collect_symtab(
                 // was BELOW its peers. Absolute by definition (SHN_ABS,
                 // value 0), so it takes the abs path below without consulting
                 // the layout.
-                let name = obj.sym_name(sym);
-                if name.is_empty() {
+                let name_tail = obj.sym_name_tail(sym);
+                if name_tail.first().copied().unwrap_or(0) == 0 {
                     continue;
                 }
                 // Compiler temporaries (the ELF local-label prefix `.L`:
@@ -2101,7 +2101,7 @@ fn collect_symtab(
                 // inputs — 28% of its whole symbol table, ~1 MB of output,
                 // and a visible difference in `nm` output against every
                 // other toolchain.
-                if name.starts_with(b".L") {
+                if name_tail.starts_with(b".L") {
                     continue;
                 }
                 let eff = obj.sym_shndx(i);
@@ -2121,6 +2121,10 @@ fn collect_symtab(
                         sec_shndx[p.out_sec as usize]
                     }
                 };
+                // Only surviving locals need the full NUL scan. Most inputs'
+                // named locals are `.L` temporaries or belong to discarded
+                // sections, so bounding the name earlier was wasted work.
+                let name = obj.sym_name(sym);
                 let value = layout.values[file_idx][i];
                 out[n].write((
                     Sym {

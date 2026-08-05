@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-180 rounds of updates follow, newest first. This section is the distillation:
+181 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,53 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 181): reject local symbols before measuring their names
+
+Static-symbol collection used to find the NUL terminator of every named local
+before asking whether the symbol would be emitted. On W8 that meant roughly
+61,900 full name scans even though only about 19,800 locals survive: 32,117
+compiler-private `.L*` labels are deliberately omitted, and more belong to
+discarded sections. Collection now borrows the unbounded string-table tail for
+the empty/`.L` prefix tests and performs the bounded full-name scan only after
+the symbol survives its placement checks. Retained names still use the same
+validated scanner and output ordering is unchanged.
+
+The plain-build split gate attributed the improvement entirely to this change:
+passing known section indices into the section-name cache was neutral and was
+reverted. After a source-matched three-pass PGO retrain, the shipping same-run
+one-worker gate reports:
+
+| workload | round 180 Ir | round 181 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,384,993 | 37,007,788 | **-1.00%** |
+| W5 | 49,398,999 | 49,290,603 | -0.21% |
+| W6 | 415,245,763 | 412,762,470 | **-0.59%** |
+| W8 | 485,272,404 | 482,267,491 | **-0.61%** |
+| musl | 5,136,561 | 5,094,377 | **-0.82%** |
+| W6 null | 1,735,477 | 1,742,215 | +0.38% |
+
+The wall-clock effect is below this host's reliable floor. A 101-pair run
+showed W6 at 0.975 candidate/control, W8 at 0.998 and W10 at 1.017 by the
+paired median while the machine load averaged about six; no wall claim is made
+from that mixture. The deterministic reduction is the acceptance evidence.
+
+Two larger-looking write alternatives were also rejected. Linux `pwritev`
+scatter of input-name slices removed the userspace copy but serialized on the
+output inode's page-cache lock, making the write/tail region roughly twice as
+slow. Recovering a section-cache index directly from indexed callers changed
+W8 instructions by only -0.01%; the compiler had already erased nearly all of
+the apparent pointer arithmetic.
+
+W6 and W8 remain byte-identical to round 180 (SHA-256 respectively
+`b49642c3270a541b9e95e0eb4ccf6e519cda26f011382a9c1474981144024805`
+and `3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`),
+and W10 executes. The profile SHA-256 is
+`dc911fd53fcc1c29ae2ce095f7adf868fe391d518583adb90b5cca4ba3a34ff8`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and the available
+transitive-link/ICF corpus checks.
 
 ## Update — 2026-08-06 (round 180): do not read relocation-section names
 

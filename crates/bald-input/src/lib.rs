@@ -1634,6 +1634,13 @@ impl ObjectFile {
         c_str_static(self.strtab, sym.st_name)
     }
 
+    /// Unbounded string-table tail for cheap empty/prefix rejection. Callers
+    /// must use `sym_name` before retaining the complete symbol name.
+    #[inline]
+    pub fn sym_name_tail(&self, sym: &Sym) -> &'static [u8] {
+        name_at(self.strtab, sym.st_name)
+    }
+
     /// Symbol name and its deterministic routing sample (see `c_str_hash`).
     #[inline]
     pub fn sym_name_hashed(&self, sym: &Sym) -> (&'static [u8], u64) {
