@@ -451,6 +451,28 @@ fn mmap_opened(path: &Path, file: File) -> Result<&'static [u8]> {
         Ok(None) => {}
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
+    // Opening inputs does not scale, and it is worth knowing by how much:
+    // instrumented on the mold self-link (715 inputs), the SUMMED per-input
+    // work is 36.99 ms at one thread, 52.00 at four and 117.46 at sixteen —
+    // the same work costs 3.18x more CPU when sixteen workers do it. Each
+    // `mmap` takes the process's mmap_lock in WRITE mode, which blocks every
+    // other worker's page faults. That is the effect `pool::install_sized`
+    // is sizing around.
+    //
+    // Serialising the syscall was tried: a global mutex here cuts the summed
+    // work (77.29 -> 67.17 ms) and even the expand phase's own wall clock
+    // (6.13 -> 5.17 ms), but LOSES on the full link — paired A/B, n=21,
+    // median ratio 1.111 on W6 and 1.004 on W10, with a 3-input control at
+    // 0.999. Serialising 715 syscalls puts ~1.4 ms on the critical path to
+    // remove contention the pool was already overlapping. A bounded gate
+    // A BOUNDED gate was then tested too — round-robin over N mutexes so N
+    // threads may enter `mmap` at once, swept N = 1, 2, 4, 8 against
+    // ungated, n=13 paired. Ungated wins or ties everywhere: on W6
+    // 1.000 against 1.671 / 1.443 / 1.755 / 1.066, on W10 1.000 against
+    // 1.155 / 0.992 / 1.049 / 1.056. The best gated result is 0.992, inside
+    // the noise. The contention is real but the pool already overlaps it;
+    // every way of throttling the syscall costs the critical path more than
+    // it recovers.
     // SAFETY: standard mmap caveat — the mapping is UB if the file is
     // concurrently truncated. Every linker accepts this.
     let mmap = unsafe { Mmap::map(&file) }
@@ -1494,6 +1516,19 @@ impl ObjectFile {
     pub fn sym_name_hashed_at(&self, sym_idx: usize) -> (&'static [u8], u64) {
         let (name, h, _) = self.sym_name_hashed2_at(sym_idx);
         (name, h)
+    }
+
+    /// The per-global name metadata, indexed from `first_global`.
+    ///
+    /// Exposed so a caller that only needs to REJECT a symbol can read the
+    /// routing hash without also touching the symbol table: `Sym` and
+    /// `GsymMeta` are 24 bytes each, so walking both is two streams per
+    /// global where a rejected symbol needs neither its `Sym` nor its name.
+    /// Shorter than the global count (or empty) when the parse could not
+    /// build it — callers must handle a short slice.
+    #[inline]
+    pub fn gsym_meta_all(&self) -> &'static [GsymMeta] {
+        self.gsym_meta
     }
 
     /// Name + routing hash + keyed confirmation hash (see `name_confirm`).
