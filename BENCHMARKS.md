@@ -7,7 +7,7 @@ broken link fails the row.
 
 ## What this branch changed
 
-76 commits on `claude/many-core-scaling`, 27 code files, +1849/-344. Through
+77 commits on `claude/many-core-scaling`, 27 code files, +1849/-344. Through
 round 171 every change below was byte-identical on w1/w5/w6/w7/w8/musl (and,
 since they exist, the three mid corpora and a shared-library link), with
 `test-all.sh` green. Round 172 deliberately changes deterministic symbol
@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-179 rounds of updates follow, newest first. This section is the distillation:
+180 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,64 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 180): do not read relocation-section names
+
+ELF relocation sections are consumed structurally: `sh_info` identifies the
+section they relocate, and their own names never determine placement. Despite
+that, parsing eagerly found the NUL terminator of every section name, and the
+classification and GC unwind walks fetched each name before rejecting the
+section by type. On the mold corpus, 68,460 `SHT_RELA` sections mirror their
+targets as names such as `.rela.text.<long mangled name>` — 12.0 MB of string
+data that could not affect the link.
+
+The section-name length table now marks intrinsically unplaced types lazy.
+The normal classification paths test their structural type before name
+lookup; GC and ICF likewise test PROGBITS before their `.eh_frame` probe.
+`ObjectFile::section_name` retains a bounded fallback for a diagnostic or
+unusual cold caller, so this is deferred work, not a malformed-input
+assumption. Every section whose name can affect output still receives its
+eager cached length.
+
+On W8, the number of libc `strlen` calls falls from 443,280 to 303,295 and
+exclusive `strlen` instructions fall 15.70M -> 11.47M. After a source-matched
+three-pass PGO retrain (averaging randomized table layouts and scheduler
+counts), the same-run one-worker gate reports:
+
+| workload | round 179 Ir | round 180 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,209,071 | 37,392,347 | +0.49% |
+| W5 | 50,186,087 | 49,383,132 | **-1.59%** |
+| W6 | 419,118,390 | 415,245,565 | **-0.92%** |
+| W8 | 486,869,723 | 485,235,600 | **-0.33%** |
+| musl | 5,151,039 | 5,133,312 | **-0.34%** |
+| W6 null | 1,714,751 | 1,734,202 | +1.13% |
+
+The null path does not parse inputs; its small increase is PGO/code-placement
+movement and remains below the 1.50% ceiling. A 101-pair, 12-worker
+`--no-fork` W6 run is neutral by the paired statistic (0.997
+candidate/control), with the whole-run median at 0.982 and minima equal
+(1.001). Production-fork A/B pairs were arm-order unstable under host load,
+so no precision is claimed from them.
+
+The 101-run production standings leave Bald ahead of Wild on every large
+link, with minima agreeing with the medians:
+
+| workload | Bald median | Wild median | Bald vs Wild |
+|---|---:|---:|---:|
+| W6 | **24.83 ms** | 27.19 ms | **8.7% faster** |
+| W8 | **25.82 ms** | 28.10 ms | **8.1% faster** |
+| W10 | **27.44 ms** | 30.23 ms | **9.2% faster** |
+
+W6 and W8 remain byte-identical to round 179 (SHA-256 respectively
+`b49642c3270a541b9e95e0eb4ccf6e519cda26f011382a9c1474981144024805`
+and `3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`).
+The source-matched profile SHA-256 is
+`5f2a16ae380e94014e627d70dde78d6d0296efd08f6eec6cf062aa8f26faffad`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and the available
+transitive-link/ICF corpus checks.
 
 ## Update — 2026-08-05 (round 179): hash each global COMDAT signature once
 

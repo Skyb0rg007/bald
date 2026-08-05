@@ -600,6 +600,23 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
 }
 
+/// Marker in `sec_name_lens` for a section whose type makes its name
+/// irrelevant to the normal link. In particular, relocation-section names
+/// mirror their targets (`.rela.text.<long mangled name>`) but the relocation
+/// table is reached through `sh_info`, never by that name. Keeping these lazy
+/// avoids a full NUL scan over every mirrored name during parse. A cold or
+/// diagnostic caller can still ask for one: `section_name` falls back to the
+/// bounded scanner when it sees this marker.
+const SEC_NAME_LAZY: u32 = u32::MAX;
+
+#[inline]
+fn section_name_is_lazy(sh_type: u32) -> bool {
+    matches!(
+        sh_type,
+        SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_GROUP | SHT_LLVM_ADDRSIG
+    )
+}
+
 /// Byte offset of the first NUL in `rest` (`rest.len()` if none). SSE2
 /// compares 16 bytes in ~5 instructions where the SWAR word loop paid ~11 —
 /// and separating "find the length" from "consume the bytes" lets the name
@@ -1507,7 +1524,11 @@ impl ObjectFile {
             _ => {
                 let m = arena_slice_zeroed::<u32>(sections.len());
                 for (i, shdr) in sections.iter().enumerate() {
-                    m[i] = c_str_static(shstrtab, shdr.sh_name).len() as u32;
+                    m[i] = if section_name_is_lazy(shdr.sh_type) {
+                        SEC_NAME_LAZY
+                    } else {
+                        c_str_static(shstrtab, shdr.sh_name).len() as u32
+                    };
                 }
                 m
             }
@@ -1594,10 +1615,15 @@ impl ObjectFile {
         let idx = off / std::mem::size_of::<Shdr>();
         if off % std::mem::size_of::<Shdr>() == 0 && idx < self.sec_name_lens.len() {
             let start = shdr.sh_name as usize;
-            // In bounds by construction: the parse-time scan measured this
-            // length inside `shstrtab`.
-            if start <= self.shstrtab.len() {
-                return &self.shstrtab[start..start + self.sec_name_lens[idx] as usize];
+            let len = self.sec_name_lens[idx];
+            // In bounds by construction for an eagerly measured length. A
+            // lazy entry deliberately takes the cold bounded fallback below.
+            if len != SEC_NAME_LAZY
+                && start
+                    .checked_add(len as usize)
+                    .is_some_and(|end| end <= self.shstrtab.len())
+            {
+                return &self.shstrtab[start..start + len as usize];
             }
         }
         c_str_static(self.shstrtab, shdr.sh_name)

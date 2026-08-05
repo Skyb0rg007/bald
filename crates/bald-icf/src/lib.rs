@@ -162,7 +162,10 @@ struct FdeRef {
 fn fde_index(obj: &bald_input::ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
     let mut map: FxHashMap<u32, Vec<FdeRef>> = FxHashMap::default();
     for (ei, shdr) in obj.sections.iter().enumerate() {
-        if obj.section_name(shdr) != b".eh_frame" || shdr.sh_size == 0 {
+        if shdr.sh_type != SHT_PROGBITS
+            || shdr.sh_size == 0
+            || obj.section_name(shdr) != b".eh_frame"
+        {
             continue;
         }
         let bytes = obj.section_bytes(ei).ok()?;

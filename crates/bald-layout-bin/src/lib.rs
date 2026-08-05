@@ -371,12 +371,8 @@ fn init_priority(in_name: &[u8], out_name: &[u8]) -> u32 {
 /// copied into the file after it — debuggers read them by file offset.
 #[inline]
 fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
-    if matches!(
-        shdr.sh_type,
-        SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_GROUP | SHT_LLVM_ADDRSIG
-    ) {
-        return false;
-    }
+    // All three callers reject name-irrelevant types before fetching `name`.
+    debug_assert!(!name_irrelevant_type(shdr.sh_type));
     if shdr.sh_flags & SHF_ALLOC != 0 {
         return true;
     }
@@ -396,6 +392,17 @@ fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
         return false;
     }
     true
+}
+
+/// These sections are consumed structurally (or ignored), never placed by
+/// their own name. Keep this guard ahead of `section_name`: relocation names
+/// duplicate long target names and are intentionally lazy in the parser.
+#[inline]
+fn name_irrelevant_type(sh_type: u32) -> bool {
+    matches!(
+        sh_type,
+        SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_GROUP | SHT_LLVM_ADDRSIG
+    )
 }
 
 /// Per-section binning verdict from the parallel classification pass.
@@ -933,6 +940,22 @@ fn prepass_file(
     // entries index it. A file rarely has more than a dozen.
     let mut onames: Vec<&'static [u8]> = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
+        // These types are never placed, and their names are deliberately
+        // left lazy by the parser. Test the structural verdict before asking
+        // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
+        if name_irrelevant_type(shdr.sh_type) {
+            continue;
+        }
+        if comdat_mask.is_some_and(|m| m[shndx]) {
+            // Preserve the old ordering's executable-stack side effect even
+            // for the pathological case where the marker is a COMDAT loser.
+            // The flags gate makes real COMDAT data skip even this O(1)
+            // cached-name lookup.
+            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
+                stack_exec = true;
+            }
+            continue;
+        }
         let in_name = match obj.section_name(shdr) {
             n if n.starts_with(b".zdebug_")
                 && obj
@@ -944,7 +967,7 @@ fn prepass_file(
             }
             n => n,
         };
-        if comdat_mask.is_some_and(|m| m[shndx]) || !is_placed(shdr, in_name, strip_debug) {
+        if !is_placed(shdr, in_name, strip_debug) {
             if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
                 stack_exec = true;
             }
@@ -1196,6 +1219,15 @@ fn classify_file(
     let mut special_n = 0usize;
     let mut priority_secs: Vec<u32> = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
+        if name_irrelevant_type(shdr.sh_type) {
+            continue;
+        }
+        if comdat_mask.is_some_and(|m| m[shndx]) {
+            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
+                fb.stack_exec = true;
+            }
+            continue;
+        }
         let in_name = match obj.section_name(shdr) {
             n if n.starts_with(b".zdebug_")
                 && obj
@@ -1207,7 +1239,7 @@ fn classify_file(
             }
             n => n,
         };
-        if comdat_mask.is_some_and(|m| m[shndx]) || !is_placed(shdr, in_name, strip_debug) {
+        if !is_placed(shdr, in_name, strip_debug) {
             if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
                 fb.stack_exec = true;
             }
@@ -1667,7 +1699,9 @@ pub fn bin_core(
     stack_exec = execstack.unwrap_or_else(|| {
         files.iter().any(|obj| {
             obj.sections.iter().any(|s| {
-                obj.section_name(s) == b".note.GNU-stack" && s.sh_flags & SHF_EXECINSTR != 0
+                s.sh_type == SHT_PROGBITS
+                    && s.sh_flags & SHF_EXECINSTR != 0
+                    && obj.section_name(s) == b".note.GNU-stack"
             })
         })
     });
@@ -1709,6 +1743,14 @@ pub fn bin_core(
             }
         }
         for (shndx, shdr) in obj.sections.iter().enumerate() {
+            let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
+            if name_irrelevant_type(shdr.sh_type) || comdat_dropped {
+                file_placements[shndx] = Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                };
+                continue;
+            }
             // Legacy -gz=zlib-gnu sections decompress at parse; their output
             // section carries the modern name (.zdebug_info → .debug_info),
             // since the contents are no longer in the ZLIB-header format.
@@ -1723,8 +1765,7 @@ pub fn bin_core(
                 }
                 n => n,
             };
-            let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
-            if comdat_dropped || !is_placed(shdr, in_name, strip_debug) {
+            if !is_placed(shdr, in_name, strip_debug) {
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,
                     offset: 0,
