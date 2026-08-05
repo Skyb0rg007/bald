@@ -130,11 +130,7 @@ fn main() {
         Some(input_bytes_estimate(&parsed))
     };
     if let Some(estimate) = input_estimate {
-        pool::install_sized(
-            parsed.threads,
-            parsed.inputs.len(),
-            estimate.bytes,
-        );
+        pool::install_sized(parsed.threads, parsed.inputs.len(), estimate.bytes);
     }
     match link(&parsed, defer_pool, input_estimate) {
         Ok(()) => {
@@ -275,8 +271,7 @@ fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
         if total >= pool::SMALL_LINK_BYTES {
             return InputEstimate {
                 bytes: Some(total),
-                prefer_known_len: total
-                    > priced as u64 * bald_input::SMALL_READ_LIMIT,
+                prefer_known_len: total > priced as u64 * bald_input::SMALL_READ_LIMIT,
             };
         }
         if priced == MAX_STATS {
@@ -285,8 +280,7 @@ fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
     }
     // Stopped at the cap without deciding: scale the sample to the whole list
     // rather than report a total that is missing most of the inputs.
-    let prefer_known_len = priced > 0
-        && total > priced as u64 * bald_input::SMALL_READ_LIMIT;
+    let prefer_known_len = priced > 0 && total > priced as u64 * bald_input::SMALL_READ_LIMIT;
     if priced > 0 && priced < args.inputs.len() {
         total = total / priced as u64 * args.inputs.len() as u64;
     }
@@ -296,11 +290,7 @@ fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
     }
 }
 
-fn link(
-    args: &args::Args,
-    defer_pool: bool,
-    input_estimate: Option<InputEstimate>,
-) -> Result<()> {
+fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimate>) -> Result<()> {
     // Route Mach-O inputs to the Mach-O backend. We detect the format by
     // peeking the magic of the first concrete input file.
     //

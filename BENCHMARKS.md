@@ -71,7 +71,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-169 rounds of updates follow, newest first. This section is the distillation:
+170 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -144,6 +144,44 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 170): validate debug relocations once, where they are applied
+
+The x86-64 dynamic-shape scan streamed every relocation in every non-allocated
+debug section solely to reject unsupported types early. Those relocations
+cannot request a GOT slot, import, dynamic relocation, or PIC diagnostic, and
+the output relocation applier necessarily streams and validates them again
+when it copies the section. AArch64 already skipped this duplicate discovery
+pass. x86-64 now does the same: malformed input still fails, but at the
+authoritative consumer instead of during an otherwise irrelevant shape scan.
+
+This matters on debug-heavy links. A non-PGO same-build A/B first isolated the
+source change from profile-layout movement: W5 retired 2.43% fewer instructions,
+while W6/W8 were flat (-0.05%/-0.04%). After a source-matched PGO retrain, the
+shipping gate against round 169 reports:
+
+| workload | round 169 | round 170 | delta |
+|---|---:|---:|---:|
+| W1 | 38,954,735 | 39,132,004 | +0.45% |
+| W5 | 52,271,736 | 50,962,487 | **-2.50%** |
+| W6 | 459,476,154 | 460,203,274 | +0.15% |
+| W8 | 531,878,654 | 532,678,266 | +0.15% |
+| musl | 5,190,309 | 5,161,523 | **-0.55%** |
+| W6 null link | 1,734,673 | 1,731,768 | -0.16% |
+
+All rows pass the +1.50% regression gate. A new integration test injects an
+unsupported `R_X86_64_SIZE64` relocation into a non-allocated debug section
+and verifies that both normal output and `--compress-debug-sections=zlib`
+still reject the link. The full test suite is green (173 ELF integration tests
+plus the other platform suites, with 86 existing host/toolchain skips reported
+visibly). W5/W6/W8 outputs are byte-identical to round 169 and execute. The
+host was saturated by unrelated compiler jobs, so no wall-clock claim is made
+from this round.
+
+This is also a useful boundary for the larger Wild-style fusion: discovery
+should touch only relocations capable of changing output shape. Debug
+relocations belong solely to output application; live allocated relocations
+are the remaining population that GC and dynamic-shape discovery both read.
 
 ## Update — 2026-08-05 (round 169): remove input probes and GC bookkeeping from the critical path
 

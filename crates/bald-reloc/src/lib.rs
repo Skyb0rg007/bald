@@ -843,25 +843,15 @@ pub fn scan_file(
             }
             continue;
         }
-        // Non-alloc sections (debug info) never enter the loadable image:
-        // their relocations resolve to link-time values in the file only, so
-        // they must not create GOT slots, imports, dynamic relocations, or
-        // position-independence diagnostics.
+        // Non-alloc sections (debug info) never enter the loadable image, so
+        // their relocations cannot create GOT slots, imports, dynamic
+        // relocations, or position-independence diagnostics. Do not stream
+        // them here merely to validate their type: apply_relocations is the
+        // authoritative validator and necessarily visits each copied debug
+        // section during output (including the pre-compression assembly
+        // path). A failure still rejects the link; it just does so at the
+        // point that consumes the relocation instead of in a duplicate pass.
         if sec_flags[placement.out_sec as usize] & SHF_ALLOC == 0 {
-            for rela in obj.relas_for(shndx)? {
-                match rela.rtype() {
-                    R_X86_64_NONE | R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16
-                    | R_X86_64_8 | R_X86_64_PC64 | R_X86_64_PC32 | R_X86_64_PC16 | R_X86_64_PC8
-                    | R_X86_64_PLT32 | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
-                    | R_X86_64_DTPOFF64 => {}
-                    other => bail!(
-                        "{}: unsupported relocation {} in non-allocated section {}",
-                        obj.name,
-                        rtype_name(other),
-                        String::from_utf8_lossy(obj.section_name(&obj.sections[shndx]))
-                    ),
-                }
-            }
             continue;
         }
         let relas = obj.relas_for(shndx)?;

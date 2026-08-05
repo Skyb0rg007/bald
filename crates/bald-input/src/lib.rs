@@ -433,10 +433,7 @@ pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
     mmap_input_meta_mode(path, false)
 }
 
-fn mmap_input_meta_mode(
-    path: &Path,
-    prefer_known_len: bool,
-) -> Result<(&'static [u8], u64)> {
+fn mmap_input_meta_mode(path: &Path, prefer_known_len: bool) -> Result<(&'static [u8], u64)> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     // Cache-enabled links already need metadata for the identity ledger. A
     // large-file-shaped cold link may request it too: one fstat then chooses
