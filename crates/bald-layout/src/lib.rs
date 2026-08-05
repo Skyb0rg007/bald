@@ -476,6 +476,7 @@ fn assign_addresses(
         outsecs,
         placements,
         merge,
+        merge_inputs,
         common_offsets,
         has_eh_frame: _,
         gnu_properties,
@@ -990,6 +991,7 @@ fn assign_addresses(
         eh_sec,
         eh_hdr_sec,
         merge,
+        merge_inputs,
         iplt,
         iplt_addr,
         igot_addr,
@@ -1033,7 +1035,7 @@ fn section_sym_value(
     sym_idx: usize,
     placements: &[Placement],
     outsecs: &[OutputSection],
-    merge: &FxHashMap<(u32, u32), FragMap>,
+    merge: &[FragMap],
     deletions: &Deletions,
 ) -> Result<u64> {
     let sym = &obj.symbols[sym_idx];
@@ -1051,7 +1053,7 @@ fn section_sym_value(
     };
     let p = &placements[shndx];
     if p.out_sec == MERGE_SEC {
-        let fm = &merge[&(file_idx, shndx as u32)];
+        let fm = &merge[p.offset as usize];
         return fm.map_addr(outsecs, sym.st_value);
     }
     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {

@@ -20,8 +20,10 @@ pub struct Bin {
     pub outsecs: OutSecs,
     /// placements[file][shndx]
     pub placements: Vec<&'static mut [Placement]>,
-    /// Fragment maps for SHF_MERGE input sections, keyed by (file, shndx).
-    pub merge: FxHashMap<(u32, u32), FragMap>,
+    /// Fragment maps for SHF_MERGE inputs, in `merge_inputs` order. Each
+    /// input's otherwise-unused MERGE_SEC placement offset stores its index.
+    pub merge: Vec<FragMap>,
+    pub merge_inputs: Vec<(u32, u32)>,
     /// (global idx, offset in .bss) per common symbol.
     pub common_offsets: Vec<(u32, u64)>,
     pub gnu_properties: Vec<(u32, u32)>,
@@ -515,6 +517,9 @@ struct PreFile {
     active: ActiveSet,
     stack_exec: bool,
     names: &'static [&'static [u8]],
+    /// Init/fini-array contributors. GC pins these sections by name, so a
+    /// list built before the mark remains valid afterwards.
+    priority_secs: &'static [u32],
 }
 
 /// What main managed to precompute concurrently with resolution, for the
@@ -923,6 +928,7 @@ fn prepass_file(
         .then(|| bald_input::arena_slice_uninit::<u64>(obj.sections.len()));
     let mut active_n = 0usize;
     let mut stack_exec = false;
+    let mut priority_secs: Vec<u32> = Vec::new();
     // Distinct output names of this file, in first-use order; Place
     // entries index it. A file rarely has more than a dozen.
     let mut onames: Vec<&'static [u8]> = Vec::new();
@@ -961,6 +967,9 @@ fn prepass_file(
             PreSec::EhFrame
         } else {
             let oname = output_name(in_name);
+            if oname == b".init_array" || oname == b".fini_array" {
+                priority_secs.push(shndx as u32);
+            }
             let ni = match onames
                 .iter()
                 .position(|n| std::ptr::eq(*n, oname) || *n == oname)
@@ -990,6 +999,11 @@ fn prepass_file(
         m.copy_from_slice(&onames);
         &*m
     };
+    let priority_secs: &'static [u32] = {
+        let m = bald_input::arena_slice_zeroed(priority_secs.len());
+        m.copy_from_slice(&priority_secs);
+        &*m
+    };
     // SAFETY: exactly `active_n` consecutive slots were initialised above;
     // the arena owns the allocation for the duration of the link.
     let active = if let Some(buf) = packed_buf {
@@ -1004,6 +1018,7 @@ fn prepass_file(
         active,
         stack_exec,
         names,
+        priority_secs,
     })
 }
 
@@ -1018,6 +1033,7 @@ fn pack_file(
     active: ActiveSet,
     names: &[&'static [u8]],
     stack_exec: bool,
+    priority_secs: &'static [u32],
     comdat_mask: Option<&[bool]>,
     deletions: &Deletions,
     incremental: bool,
@@ -1030,6 +1046,7 @@ fn pack_file(
         stack_exec,
         merge_secs: &[],
         special_secs: &[],
+        priority_secs,
         has_eh_frame: false,
     });
     let merge_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
@@ -1137,6 +1154,8 @@ struct FileBin {
     /// of every file (a full pass over all sections in the link).
     merge_secs: &'static [u32],
     special_secs: &'static [u32],
+    /// Init/fini-array contributors compacted during classification.
+    priority_secs: &'static [u32],
     has_eh_frame: bool,
 }
 
@@ -1163,6 +1182,7 @@ fn classify_file(
         stack_exec: false,
         merge_secs: &[],
         special_secs: &[],
+        priority_secs: &[],
         has_eh_frame: false,
     });
     // Arena-backed at full section capacity (a few dozen bytes of slack per
@@ -1174,6 +1194,7 @@ fn classify_file(
     let mut merge_n = 0usize;
     let special_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
     let mut special_n = 0usize;
+    let mut priority_secs: Vec<u32> = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         let in_name = match obj.section_name(shdr) {
             n if n.starts_with(b".zdebug_")
@@ -1225,6 +1246,9 @@ fn classify_file(
             continue;
         }
         let name = output_name(in_name);
+        if name == b".init_array" || name == b".fini_array" {
+            priority_secs.push(shndx as u32);
+        }
         let (sec_size, align) = obj.section_geometry(shndx);
         let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
         if !align.is_power_of_two() {
@@ -1283,6 +1307,9 @@ fn classify_file(
     fb.classes = classes;
     fb.merge_secs = &merge_buf[..merge_n];
     fb.special_secs = &special_buf[..special_n];
+    let priority_buf = bald_input::arena_slice_zeroed(priority_secs.len());
+    priority_buf.copy_from_slice(&priority_secs);
+    fb.priority_secs = priority_buf;
     Ok(fb)
 }
 
@@ -1296,6 +1323,7 @@ pub struct BinCore {
     pub placements: Vec<&'static mut [Placement]>,
     merge_inputs: Vec<(u32, u32)>,
     property_inputs: Vec<(u32, u32)>,
+    priority_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
     has_eh_frame: bool,
     prescanned: Option<PreDedup>,
@@ -1336,6 +1364,7 @@ pub fn bin_core(
     let mut placements: Vec<&'static mut [Placement]>;
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     let mut property_inputs: Vec<(u32, u32)> = Vec::new();
+    let mut priority_inputs: Vec<(u32, u32)> = Vec::new();
     let stack_exec;
     // Parallel binning pays for itself once there is enough classification
     // work; below the cutoff the single serial walk is cheaper than three
@@ -1378,6 +1407,7 @@ pub fn bin_core(
                         pf.active,
                         pf.names,
                         pf.stack_exec,
+                        pf.priority_secs,
                         discarded[fi].as_deref(),
                         deletions,
                         opts.incremental,
@@ -1407,6 +1437,7 @@ pub fn bin_core(
             for &shndx in fb.merge_secs {
                 merge_inputs.push((fi as u32, shndx));
             }
+            priority_inputs.extend(fb.priority_secs.iter().map(|&shndx| (fi as u32, shndx)));
         }
 
         // Serial fold: chunk bases, in file order. Chunk names are the
@@ -1625,6 +1656,7 @@ pub fn bin_core(
             placements,
             merge_inputs,
             property_inputs,
+            priority_inputs,
             stack_exec,
             has_eh_frame,
             prescanned,
@@ -1752,6 +1784,9 @@ pub fn bin_core(
                 continue;
             }
             let name = output_name(in_name);
+            if name == b".init_array" || name == b".fini_array" {
+                priority_inputs.push((file_idx as u32, shndx as u32));
+            }
             let idx = if group_member[shndx] {
                 outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
             } else {
@@ -1796,6 +1831,7 @@ pub fn bin_core(
         placements,
         merge_inputs,
         property_inputs,
+        priority_inputs,
         stack_exec,
         has_eh_frame,
         prescanned: None,
@@ -1816,6 +1852,7 @@ pub fn bin_finish(
         placements,
         merge_inputs,
         property_inputs,
+        priority_inputs,
         stack_exec,
         has_eh_frame,
         prescanned,
@@ -1829,6 +1866,7 @@ pub fn bin_finish(
         placements,
         merge_inputs,
         property_inputs,
+        priority_inputs,
         stack_exec,
         has_eh_frame,
         prescanned,
@@ -1847,6 +1885,7 @@ fn finish_bin(
     mut placements: Vec<&'static mut [Placement]>,
     merge_inputs: Vec<(u32, u32)>,
     property_inputs: Vec<(u32, u32)>,
+    priority_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
     has_eh_frame: bool,
     prescanned: Option<PreDedup>,
@@ -1870,11 +1909,9 @@ fn finish_bin(
     // re-sort those two output sections here so a constructor(101) in a later
     // object still runs before a constructor(200) in an earlier one.
     // At most two output sections are priority-sorted, and most links have
-    // neither. Finding their contributions used to walk EVERY placement of
-    // every file once per target section — 245k sections scanned twice on the
-    // mold self-link to collect a few dozen entries, 0.65 ms of serial time
-    // that never scaled. Now: skip entirely when no target exists, and
-    // otherwise take one parallel pass over the files.
+    // neither. Classification records their few contributors while it already
+    // has each input name hot; do not rediscover them here by walking all 245k
+    // placements in a mold self-link.
     let targets: Vec<u32> = (0..outsecs.len() as u32)
         .filter(|&i| {
             let n = outsecs[i as usize].name;
@@ -1882,11 +1919,6 @@ fn finish_bin(
         })
         .collect();
     if !targets.is_empty() {
-        // ONE pass over the placements, bucketing straight into each
-        // target's contribution list. Parallelising this instead was tried
-        // and reverted: a Vec per file plus rayon's plumbing cost +1.4%
-        // instructions on the mold self-link to save a scan that was never
-        // the expensive part — doing it once per target section was.
         // There is at most one `.init_array` and one `.fini_array` output
         // section (get_sec interns by name), so the per-placement test is two
         // scalar compares held in registers. A `targets.iter().position()`
@@ -1905,18 +1937,16 @@ fn finish_bin(
             "priority-sorted output sections: {}",
             targets.len()
         );
-        for (fi, fp) in placements.iter().enumerate() {
-            for (shndx, p) in fp.iter().enumerate() {
-                let os = p.out_sec;
-                if os != t0 && os != t1 {
-                    continue;
-                }
-                let t = if os == t0 { 0 } else { 1 };
-                let obj = &files[fi];
-                let inm = obj.section_name(&obj.sections[shndx]);
-                let oname = outsecs[os as usize].name;
-                per_target[t].push((fi as u32, shndx as u32, init_priority(inm, oname)));
+        for &(fi, shndx) in &priority_inputs {
+            let os = placements[fi as usize][shndx as usize].out_sec;
+            if os != t0 && os != t1 {
+                continue;
             }
+            let t = if os == t0 { 0 } else { 1 };
+            let obj = &files[fi as usize];
+            let inm = obj.section_name(&obj.sections[shndx as usize]);
+            let oname = outsecs[os as usize].name;
+            per_target[t].push((fi, shndx, init_priority(inm, oname)));
         }
         for (t, &out_idx) in targets.iter().enumerate() {
             let mut contribs = std::mem::take(&mut per_target[t]);
@@ -1941,7 +1971,7 @@ fn finish_bin(
     // distinct fragment, and record per-input-section offset maps for symbol
     // and relocation remapping. Sequential and in command-line order, so
     // output offsets are deterministic.
-    let mut merge: FxHashMap<(u32, u32), FragMap> = FxHashMap::default();
+    let mut merge: Vec<FragMap> = Vec::with_capacity(merge_inputs.len());
     {
         // Phase 1+2b: the scan and the content-keyed dedup, normally already
         // done off the critical path (during resolve on non-gc links, during
@@ -2031,7 +2061,11 @@ fn finish_bin(
             });
         for (si, frags) in frag_tables.into_iter().enumerate() {
             let (file_idx, shndx) = merge_inputs[si];
-            merge.insert((file_idx, shndx), FragMap::new(sec_out[si], frags));
+            // MERGE_SEC placements do not otherwise use `offset`; carrying
+            // the dense map index there replaces every later (file, section)
+            // hash probe with two indexed loads and costs no extra table.
+            placements[file_idx as usize][shndx as usize].offset = merge.len() as u64;
+            merge.push(FragMap::new(sec_out[si], frags));
         }
         fmark("merge_2cd");
     }
@@ -2122,6 +2156,7 @@ fn finish_bin(
         outsecs,
         placements,
         merge,
+        merge_inputs,
         common_offsets,
         gnu_properties,
         gnu_property_sec,

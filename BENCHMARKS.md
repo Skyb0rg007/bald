@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-176 rounds of updates follow, newest first. This section is the distillation:
+177 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,60 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 177): dense merge maps and a reusable GC sweep
+
+W8's remaining difference from W6 is section GC: the inputs are identical and
+the response file adds only `--gc-sections`. The mark itself was already
+overlapped with resolution, but it invalidated the speculative layout and left
+several avoidable scans in the post-GC serial tail. Three related changes move
+or eliminate them:
+
+- Each SHF_MERGE input's placement now stores a dense fragment-map index in
+  its otherwise-unused `offset` field. This removes the `(file, section)` hash
+  table, its 9391 insertions on W8, and every later hash probe without adding
+  another index table. Whole-map consumers retain a parallel compact key list.
+- GC precompute records sweep eligibility as one bit per section while flags
+  and names are already hot. The post-mark sweep drains those bits instead of
+  re-reading every section header and name; ten alternating runs reduce
+  `gc.finish` from roughly 0.35-0.40 ms to 0.05-0.07 ms. An initial 32-bit
+  index list gave the saving back during precompute; the bitmap did not.
+- Classification records the few `.init_array`/`.fini_array` contributors, so
+  priority sorting no longer rediscovers them by scanning 245,000 placements.
+
+After retraining PGO, the same-run one-worker gate reports:
+
+| workload | round 176 | round 177 | delta |
+|---|---:|---:|---:|
+| W1 | 38,144,408 | 38,168,136 | +0.06% |
+| W5 | 49,889,736 | 50,095,584 | +0.41% |
+| W6 | 440,184,174 | 434,943,139 | **-1.19%** |
+| W8 | 512,764,749 | 503,086,029 | **-1.88%** |
+| musl | 5,092,437 | 5,089,728 | -0.05% |
+| W6 null link | 1,733,242 | 1,730,594 | -0.15% |
+
+Pinned to CPUs 0-15, 101 interleaved cache-off pairs:
+
+| workload | round 176 median | round 177 median | paired ratio |
+|---|---:|---:|---:|
+| W6 | 24.89 ms | 24.18 ms | **0.978** |
+| W8 | 25.30 ms | 24.24 ms | **0.963** |
+| W10 | 27.08 ms | 27.22 ms | 0.999 |
+
+The W8-specific path gains 3.7%, W6 gains 2.2%, and the Rust-debug workload is
+neutral. A same-protocol standings run now puts W6 and W10 at effective parity
+with Wild, with W8 the only remaining large-link loss:
+
+| workload | Bald median | Wild median | Bald vs Wild |
+|---|---:|---:|---:|
+| W6 | **23.51 ms** | 23.54 ms | 0.1% faster |
+| W8 | 24.09 ms | **23.47 ms** | 2.6% slower |
+| W10 | **26.66 ms** | 26.75 ms | 0.3% faster |
+
+W8 remains byte-identical to the established oracle (SHA-256
+`3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`)
+and executes. The full suite is green, 60/60 randomized programs match GNU
+ld, and the available transitive-link and ICF corpus checks pass.
 
 ## Update — 2026-08-05 (round 176): bounded SMT reserve for substantial links
 

@@ -201,7 +201,8 @@ fn apply_relocations_arch<const A64: bool>(
             let (fm, base) = match last_merge {
                 Some((s, fm, base)) if s == shndx => (fm, base),
                 _ => {
-                    let fm = &layout.merge[&(job.file, shndx)];
+                    let p = &layout.placements[job.file as usize][shndx as usize];
+                    let fm = &layout.merge[p.offset as usize];
                     let base = layout.outsecs[fm.outsec as usize].addr;
                     last_merge = Some((shndx, fm, base));
                     (fm, base)

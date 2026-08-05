@@ -462,8 +462,11 @@ pub struct Layout {
     pub eh: EhFrames,
     pub eh_sec: Option<u32>,
     pub eh_hdr_sec: Option<u32>,
-    /// Fragment maps for SHF_MERGE input sections, keyed by (file, shndx).
-    pub merge: FxHashMap<(u32, u32), FragMap>,
+    /// Fragment maps for SHF_MERGE inputs, indexed by the corresponding
+    /// MERGE_SEC placement's otherwise-unused `offset` field.
+    pub merge: Vec<FragMap>,
+    /// Input keys parallel to `merge`, for whole-map iteration in the writer.
+    pub merge_inputs: Vec<(u32, u32)>,
     #[allow(dead_code)] // consumers arrive with dynamic-linking support
     pub iplt: IpltTable,
     #[allow(dead_code)]

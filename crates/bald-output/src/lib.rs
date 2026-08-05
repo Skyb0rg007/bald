@@ -502,8 +502,9 @@ pub fn write(
         // out is over sections that actually copy bytes — a 2000-object link has
         // thousands of `.comment` inputs and one owner among them.
         let merge_inputs: Vec<(&(u32, u32), &FragMap)> = layout
-            .merge
+            .merge_inputs
             .iter()
+            .zip(layout.merge.iter())
             .filter(|(_, fm)| {
                 // A compressed .debug_str/.debug_line_str section's bytes come
                 // from its prebuilt blob (below), not the merge fragments — skip
@@ -1679,7 +1680,7 @@ pub fn compress_debug_sections(
     // `.debug_line_str`, `.comment`): these have no copy jobs, so they need
     // the merge path below to assemble their bytes.
     let merge_targets: std::collections::HashSet<u32> =
-        layout.merge.values().map(|fm| fm.outsec).collect();
+        layout.merge.iter().map(|fm| fm.outsec).collect();
     let mut blobs: Vec<(u32, Vec<u8>)> = Vec::new();
     // Phase 1: assemble each candidate's relocated content and deflate it.
     // Purely an immutable read of `layout`.
@@ -1716,11 +1717,11 @@ pub fn compress_debug_sections(
         // strings carry no relocations), mirroring the writer's merge loop —
         // so the assembled buffer matches what `write` would have emitted.
         if ok && is_merge {
-            for ((fi, shndx), fm) in &layout.merge {
+            for (&(fi, shndx), fm) in layout.merge_inputs.iter().zip(layout.merge.iter()) {
                 if fm.outsec != idx as u32 {
                     continue;
                 }
-                let Ok(data) = files[*fi as usize].section_bytes(*shndx as usize) else {
+                let Ok(data) = files[fi as usize].section_bytes(shndx as usize) else {
                     ok = false;
                     break;
                 };
@@ -2061,7 +2062,7 @@ fn collect_symtab(
                         continue;
                     }
                     if p.out_sec == MERGE_SEC {
-                        let fm = &layout.merge[&(file_idx as u32, eff)];
+                        let fm = &layout.merge[p.offset as usize];
                         sec_shndx[fm.outsec as usize]
                     } else {
                         sec_shndx[p.out_sec as usize]
@@ -2121,7 +2122,7 @@ fn collect_symtab(
                             return None;
                         }
                         if p.out_sec == MERGE_SEC {
-                            let fm = &layout.merge[&(r.file, eff)];
+                            let fm = &layout.merge[p.offset as usize];
                             sec_shndx[fm.outsec as usize]
                         } else {
                             sec_shndx[p.out_sec as usize]

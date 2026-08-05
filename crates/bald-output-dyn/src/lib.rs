@@ -100,7 +100,7 @@ pub fn write_dynamic(
                     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                         SHN_ABS
                     } else if p.out_sec == MERGE_SEC {
-                        let fm = &layout.merge[&(r.file, eff)];
+                        let fm = &layout.merge[p.offset as usize];
                         sec_shndx[fm.outsec as usize]
                     } else {
                         sec_shndx[p.out_sec as usize]
@@ -503,7 +503,8 @@ pub fn write_dynamic(
                                 && eff.is_some_and(|x| {
                                     layout.placements[fi][x as usize].out_sec == MERGE_SEC
                                 }) {
-                                let fm = &layout.merge[&(fi as u32, eff.unwrap())];
+                                let p = &layout.placements[fi][eff.unwrap() as usize];
+                                let fm = &layout.merge[p.offset as usize];
                                 fm.map_addr(
                                     &layout.outsecs,
                                     sym.st_value.wrapping_add(rela.r_addend as u64),
