@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-181 rounds of updates follow, newest first. This section is the distillation:
+182 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,55 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 182): filter repeated import references before exact dedup
+
+The relocation scanner already deduplicated each file's imported-symbol uses
+before the serial merge, but it still appended and hashed every call site to
+get there. Large C++ objects usually reference a small set of imports many
+times. A 128-entry direct-mapped filter now suppresses the common repeats at
+the producer with one multiply, compare and store; the existing `HashSet`
+pass remains the exact authority. A filter collision only admits an extra
+duplicate to that pass, so it cannot drop an import or change first-occurrence
+order.
+
+On W8 the filter sees 159,555 import offers and forwards only 22,878, removing
+85.7% before vector growth and exact hashing. After the canonical three-pass
+PGO corpus (including cold, warm, cache-off and incremental links), the
+shipping same-run one-worker gate reports:
+
+| workload | round 181 Ir | round 182 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,028,924 | 37,472,154 | +1.19% |
+| W5 | 49,306,033 | 49,129,840 | -0.35% |
+| W6 | 412,806,901 | 404,604,814 | **-1.98%** |
+| W8 | 482,240,042 | 473,871,804 | **-1.73%** |
+| musl | 5,102,593 | 5,093,468 | -0.17% |
+| W6 null | 1,733,405 | 1,723,085 | -0.59% |
+
+Cache simulation agrees that this is less real work, not just cheaper
+instructions: W6/W8 last-level misses fall 0.60%/0.48% and median page faults
+fall 2.20%/2.12%. W6's simulated branch misses rise 1.82%; W8 is neutral at
++0.10%. Production wall pairs remained below this loaded host's usable floor
+and changed direction with arm order, so no wall-time percentage is claimed.
+
+Two tempting extensions were rejected. Making the filter an exact
+open-addressed set so the final `HashSet` could usually be skipped cost 0.41%
+on W6 and 0.33% on W8: probing was dearer than allowing rare collisions
+through. Reusing the occurrence arena after its last phase reduced logical
+arena allocation from 11.2 to 10.0 MB on W8 but did not reduce resident work
+(total faults 21,500 -> 21,566), because the arena's already-committed blocks
+and tails, rather than its bump total, determine page faults.
+
+W6 and W8 remain byte-identical to round 181 (SHA-256 respectively
+`b49642c3270a541b9e95e0eb4ccf6e519cda26f011382a9c1474981144024805`
+and `3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`),
+and both execute. The source-matched profile SHA-256 is
+`df3467022d0b9db0a0cd4d1effccfc28c51e0fcb91ac6adcb175e1e9f3d5febc`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and the available
+transitive-link/ICF corpus checks.
 
 ## Update — 2026-08-06 (round 181): reject local symbols before measuring their names
 

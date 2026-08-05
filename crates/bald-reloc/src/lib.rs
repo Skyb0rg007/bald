@@ -809,6 +809,20 @@ pub fn scan_file(
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
     let mut abs64 = Vec::new();
+    // A file usually references only a handful of imports but may reference
+    // each one from hundreds of call sites. Suppress the common repeats
+    // before growing `imports` and before its exact HashSet dedup below. A
+    // collision merely lets a duplicate through, so first-occurrence order
+    // and correctness remain owned by the exact final pass.
+    let mut import_filter = [u64::MAX; 128];
+    let mut push_import = |g: u32, kind: ImportKind| {
+        let key = ((g as u64) << 3) | kind as u64;
+        let slot = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
+        if import_filter[slot] != key {
+            import_filter[slot] = key;
+            imports.push((g, kind));
+        }
+    };
     for (shndx, placement) in placements.iter().enumerate() {
         // SHF_MERGE sections carry no relocations of their own.
         if placement.out_sec == DROPPED || placement.out_sec == MERGE_SEC {
@@ -834,9 +848,9 @@ pub fn scan_file(
                     continue;
                 };
                 match rela.rtype() {
-                    R_X86_64_64 if shared => imports.push((gidx, ImportKind::AbsRef)),
+                    R_X86_64_64 if shared => push_import(gidx, ImportKind::AbsRef),
                     R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 => {
-                        imports.push((gidx, ImportKind::Direct));
+                        push_import(gidx, ImportKind::Direct);
                     }
                     _ => {}
                 }
@@ -901,9 +915,9 @@ pub fn scan_file(
                     }
                     if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                         match cls >> RK_SHIFT {
-                            RK_DIRECT => imports.push((g, ImportKind::Direct)),
-                            RK_ABSREF => imports.push((g, ImportKind::AbsRef)),
-                            RK_PLTCALL => imports.push((g, ImportKind::PltCall)),
+                            RK_DIRECT => push_import(g, ImportKind::Direct),
+                            RK_ABSREF => push_import(g, ImportKind::AbsRef),
+                            RK_PLTCALL => push_import(g, ImportKind::PltCall),
                             RK_DTPOFF_SH => {
                                 if gflags[g as usize] & GF_DYNAMIC != 0 {
                                     bail!(
@@ -989,7 +1003,7 @@ pub fn scan_file(
                     | R_X86_64_GOTPCRELX
                     | R_X86_64_REX_GOTPCRELX
                     | R_X86_64_GOT64 => {
-                        imports.push((gidx, ImportKind::Got));
+                        push_import(gidx, ImportKind::Got);
                     }
                     // GOTOFF64 is inherently module-local (an offset from the
                     // GOT base to the symbol in this module), so it binds
@@ -1000,7 +1014,7 @@ pub fn scan_file(
                     // to IE since a startup DSO's TLS block gets a static TP
                     // offset.
                     R_X86_64_GOTTPOFF | R_X86_64_TLSGD | R_X86_64_GOTPC32_TLSDESC => {
-                        imports.push((gidx, ImportKind::Tls));
+                        push_import(gidx, ImportKind::Tls);
                     }
                     // Local-dynamic forms bind within the defining module even
                     // when the symbol is exported (preemptible): they are fine
@@ -1023,10 +1037,10 @@ pub fn scan_file(
                     // pointers through a symbolic relocation; an executable
                     // uses a canonical PLT / COPY for both.
                     R_X86_64_PLT32 | R_X86_64_PLTOFF64 if shared => {
-                        imports.push((gidx, ImportKind::PltCall))
+                        push_import(gidx, ImportKind::PltCall)
                     }
-                    R_X86_64_64 if shared => imports.push((gidx, ImportKind::AbsRef)),
-                    _ => imports.push((gidx, ImportKind::Direct)),
+                    R_X86_64_64 if shared => push_import(gidx, ImportKind::AbsRef),
+                    _ => push_import(gidx, ImportKind::Direct),
                 }
             }
             match rela.rtype() {
