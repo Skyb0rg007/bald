@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-173 rounds of updates follow, newest first. This section is the distillation:
+174 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,47 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 174): select the SIMD string scanner once
+
+Every ELF name lookup first finds the terminating NUL. On x86-64 the scanner
+uses AVX2 when available and the baseline SSE2 implementation otherwise, but
+`is_x86_feature_detected!` still expanded its cached-state check on every
+call. W8 invokes this path about 62,000 times. The scanner now starts at a
+cold resolver and patches an atomic function pointer after its first call.
+Later calls are one relaxed load and an indirect call, with no repeated
+feature-state decision. This retains the x86-64 baseline and leaves other
+architectures unchanged.
+
+A source-matched non-PGO gate isolates that dispatch change:
+
+| workload | round 173 | round 174 | delta |
+|---|---:|---:|---:|
+| W1 | 39,690,632 | 39,087,216 | **-1.52%** |
+| W5 | 52,757,108 | 52,319,502 | **-0.82%** |
+| W6 | 481,665,998 | 475,153,578 | **-1.35%** |
+| W8 | 557,409,764 | 551,120,814 | **-1.12%** |
+| musl | 5,577,163 | 5,578,973 | +0.03% |
+| W6 null link | 1,727,010 | 1,725,486 | -0.08% |
+
+After retraining on the full corpus, the shipping PGO gate reports:
+
+| workload | round 173 | round 174 | delta |
+|---|---:|---:|---:|
+| W1 | 39,376,614 | 39,053,074 | **-0.82%** |
+| W5 | 50,496,133 | 50,553,613 | +0.11% |
+| W6 | 450,583,715 | 446,145,668 | **-0.98%** |
+| W8 | 523,294,532 | 518,921,209 | **-0.83%** |
+| musl | 5,112,670 | 5,078,923 | **-0.66%** |
+| W6 null link | 1,735,051 | 1,730,225 | -0.27% |
+
+Every row passes the +1.50% regression ceiling. W8 remains byte-identical to
+round 173 and to a second fresh round-174 link (SHA-256
+`3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`),
+and the product executes. The full suite is green (173 ELF integration tests
+plus the other platform suites, with 86 skips visible), 60/60 randomized
+programs matched GNU ld, and the available transitive-link and ICF corpus
+checks pass.
 
 ## Update — 2026-08-05 (round 173): stop storing a route its shard already knows
 

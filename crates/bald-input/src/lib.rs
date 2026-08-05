@@ -606,25 +606,49 @@ fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
 /// hash loops below run branch-free over a known length. Long mangled C++
 /// names (the mold link averages ~100 bytes per global) are exactly the
 /// regime where this pays; a first-word NUL still exits after one compare.
+#[cfg(target_arch = "x86_64")]
+type NulLenFn = unsafe fn(&[u8]) -> usize;
+
+#[cfg(target_arch = "x86_64")]
+static NUL_LEN_IMPL: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(nul_len_resolve as *mut ());
+
 #[inline]
 fn nul_len(rest: &[u8]) -> usize {
     #[cfg(target_arch = "x86_64")]
     {
-        // ~100-byte mangled names dominate the C++ regime; 32 bytes per
-        // compare halves the loop trips there. The detection macro caches
-        // in a relaxed atomic — one load+branch per call.
-        if std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: avx2 just detected; loads bounded below.
-            unsafe { nul_len_avx2(rest) }
-        } else {
-            // SAFETY: SSE2 is x86-64 baseline; loads bounded below.
-            unsafe { nul_len_sse2(rest) }
-        }
+        // Dispatch through a self-patching function pointer. Only the first
+        // call performs feature detection; subsequent calls are one relaxed
+        // load plus an indirect call to the selected implementation.
+        let implementation = NUL_LEN_IMPL.load(std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: NUL_LEN_IMPL is initialized and updated only from NulLenFn
+        // values, whose code remains live for the duration of the process.
+        let implementation: NulLenFn = unsafe { std::mem::transmute(implementation) };
+        // SAFETY: the resolver selects an implementation supported by this
+        // CPU, and both implementations bound their loads by rest.len().
+        unsafe { implementation(rest) }
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
         rest.iter().position(|&b| b == 0).unwrap_or(rest.len())
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[cold]
+unsafe fn nul_len_resolve(rest: &[u8]) -> usize {
+    let implementation: NulLenFn = if std::arch::is_x86_feature_detected!("avx2") {
+        nul_len_avx2
+    } else {
+        nul_len_sse2
+    };
+    NUL_LEN_IMPL.store(
+        implementation as *mut (),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    // SAFETY: the selected implementation is supported by this CPU, and its
+    // loads are bounded by rest.len().
+    unsafe { implementation(rest) }
 }
 
 #[cfg(target_arch = "x86_64")]
