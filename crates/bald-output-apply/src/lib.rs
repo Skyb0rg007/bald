@@ -120,6 +120,44 @@ fn apply_relocations_arch<const A64: bool>(
 
     let mut last_merge: Option<(u32, &bald_layout_types::FragMap, u64)> = None;
     let mut i = 0;
+    // Four things were tried in this loop and none paid. Recorded with their
+    // measurements so the next person spends the time elsewhere.
+    //
+    // 1. SOFTWARE PREFETCH of `relas[i + 16]`. These entries are the largest
+    //    single source of LL read misses in the link (12.2 MB, walked once by
+    //    the layout scan and again here). Paired A/B, n=25, on the write-phase
+    //    timer: W6 write 0.970 with the untouched `layout` control at 0.960;
+    //    W10 write 1.034, control 1.032. The stream is sequential, which the
+    //    hardware prefetcher already covers.
+    //
+    // 2. CARRYING THE SECTION BYTES in `Job` so the copy loop stops calling
+    //    `section_bytes`, whose `sh_type`/`sh_offset` reads are ~150k LL
+    //    misses here, 100% capacity. It works — those lines halve — but `Job`
+    //    grows 32 -> 48 bytes and the array is walked three times plus
+    //    scattered-written once: LL reads -63,011, LL writes +63,790, net
+    //    LLd +779 on a 6.56M baseline. Byte-identical, and a wash.
+    //
+    // 3. A PER-SYMBOL RESOLUTION CACHE, as wild keeps (`RelocationCache`).
+    //    The access pattern invites it: consecutive relocations name the same
+    //    symbol 66.5% of the time on a ripgrep link, 73.8% on a debug Rust one
+    //    (14.1% on the mold self-link). But `values` and `merge_sym` are dense
+    //    per-file arrays small enough to sit in L1, so the cache trades two
+    //    cheap hits for a data-dependent branch: ripgrep instructions +0.53%
+    //    with L1D stalls -2.2%, W10 instructions +0.16% with L1D stalls +3.7%
+    //    and cycles +2.0%. It loses hardest on the workload with the highest
+    //    hit rate. wild needs the cache because its resolution path is dearer;
+    //    bald's is already an array index.
+    //
+    // 4. HOISTING THE PC32/PLT32 ARM ahead of the `match` — those are 96% of
+    //    a C/C++ link's relocations. LLVM already compiles the shared arm
+    //    optimally: measured with `--tool=cachegrind --branch-sim=yes`,
+    //    mispredicts 2,925,251 before against 2,925,378 after, I refs
+    //    505,608,455 against 505,607,300.
+    //
+    // That run also shows there is no branch hotspot here: the link
+    // mispredicts 2.93M of 95.4M branches, and only 402k are indirect (at a
+    // 15.3% rate). The other 2.52M are conditional branches at 2.7% —
+    // diffuse across the program, not concentrated in this dispatch.
     while i < relas.len() {
         let rela = &relas[i];
         i += 1;

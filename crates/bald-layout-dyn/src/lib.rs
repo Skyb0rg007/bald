@@ -236,6 +236,17 @@ pub fn scan_pre(
         // False positives just fall through to the exact lookup; false
         // negatives are impossible (identical tag on both sides), so
         // the export set is byte-for-byte what the plain walk produces.
+        //
+        // The walk below stays serial on purpose. Splitting it per DSO is
+        // sound — everything a name costs is a pure function of that name,
+        // leaving only `seen` and the push to merge in DSO order — and it was
+        // written and verified byte-identical, but it bought 0.395 -> 0.352 ms
+        // on the mold self-link. Two reasons, both structural: the Bloom above
+        // has already reduced the walk to ~0.4 ms, and a link has few DSOs
+        // with wildly uneven name counts (W6 has ~10, dominated by libstdc++
+        // and libc), so per-DSO tasks cap out at 2-3x no matter how many cores
+        // are free. Splitting WITHIN a DSO would need the names collected and
+        // chunked first, which costs more than the 0.35 ms left to win.
         let candidates: usize = dsos.iter().map(|d| d.defs.len() + d.undefs.len()).sum();
         if pdbg {
             eprintln!(
@@ -256,6 +267,19 @@ pub fn scan_pre(
             // global (the globals array, then the name bytes), which is
             // latency the pool can overlap. It was 1.8-2.1 ms serial on the
             // mold self-link, the single largest item left in that link.
+            //
+            // Round 163 read this sub-phase as scaling NEGATIVELY (0.371 ms in
+            // a --no-threads run against 0.512 ms at 12 threads) and suspected
+            // cache-line contention: the bitmap is 64 KB, i.e. 1024 lines, and
+            // 25k globals put ~50 atomic ORs on each. A controlled A/B --
+            // serial fold against parallel fold at the SAME thread count --
+            // says the opposite: 0.682 ms serial against 0.469 ms parallel.
+            // The apparent regression was clock, not contention. A one-thread
+            // run holds single-core turbo (5.7 GHz here) where a twelve-thread
+            // run sits at all-core turbo, so every per-thread number in a
+            // 1-vs-N comparison is inflated. 1-vs-N is a valid measure of
+            // SCALING; it is not evidence that a parallel construct is losing
+            // to its serial form. Only a fixed-thread-count A/B shows that.
             use std::sync::atomic::{AtomicU64, Ordering};
             let bloom: Vec<AtomicU64> =
                 (0..bits / 64).map(|_| AtomicU64::new(0)).collect();
@@ -353,6 +377,19 @@ pub fn scan_pre(
     let has_interposable = gflags.iter().any(|&f| f & bald_reloc::GF_INTERPOSABLE != 0);
     // The scan is parallel per file; per-file GOT demands are merged
     // sequentially so slot order is deterministic.
+    //
+    // Per-FILE is fine here and does not need wild's group abstraction, which
+    // batches inputs until a group hits a symbol-count budget so every task
+    // carries roughly equal work. That solves straggler imbalance; bald does
+    // not have any. Instrumented per-file work against a perfect 16-way
+    // split: this scan is 17.66 ms over 1010 files on a debug Rust link with
+    // the longest file at 0.793 ms against a 1.10 ms ideal, and 9.34 ms over
+    // 760 files on the mold self-link with the longest at 0.203 ms against
+    // 0.58 ms. The slowest single item finishes BEFORE the ideal split time,
+    // so there is nothing for balancing to recover. `expand_inputs` measures
+    // the same way (max input 1.68 ms against a 1.51 ms ideal), and the write
+    // phase fans out over ~60k jobs, finer still. bald's items are simply
+    // numerous and small relative to the worker count, and rayon steals.
     // Indexed collect + serial unwrap; see `par_collect_ok` for why the
     // direct `Result<Vec<_>>` collect is avoided.
     let per_file_got: Vec<ScanResult> = bald_input::par_collect_ok(

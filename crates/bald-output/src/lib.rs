@@ -1378,6 +1378,25 @@ fn build_id_digest(data: &[u8]) -> [u8; bald_layout_types::BUILD_ID_LEN] {
 /// loop instead of a memcpy call (whose fixed dispatch cost dominates below
 /// a couple hundred bytes — measured on the many-object workload, where the
 /// output is assembled from tens of thousands of sub-100-byte pieces).
+///
+/// Non-temporal stores were tried here and cannot pay, for that same reason.
+/// The motivation is real: an ordinary store fetches the destination line
+/// first, so a copy moves ~3N bytes where 2N would do, and `content.copy`
+/// scales only 3.06x from 1 to 16 workers (12.80 -> 4.19 ms on the mold
+/// self-link, ~35 GB/s) — it is bandwidth-bound. But streaming stores need
+/// long contiguous runs to beat the alignment prologue and the fence, and
+/// the output has none: instrumented on that link, copies of 8 KB or more
+/// account for 3,788,687 bytes of a 49,332,264-byte output — 7.7%. Gating
+/// them to relocation-free sections (so `apply_relocations` never refetches
+/// what was streamed past) cuts that to 249,720 bytes, 0.5%. Both variants
+/// measured byte-identical and inside the control band on the write timer.
+///
+/// Hashing the build-id digest early, while the written bytes are still
+/// resident, is blocked for a related reason: the digest's 764,479 LL read
+/// misses are ~100% capacity, but a chunk can only be hashed once every
+/// writer of its bytes is done, and on that link 0 of 30 one-megabyte chunks
+/// are written by copy jobs alone — GOT, merge fragments and blobs are
+/// interleaved throughout. (A debug Rust link reaches 22 of 43.)
 #[inline]
 fn copy_bytes(dst: &mut [u8], src: &[u8]) {
     let n = dst.len();

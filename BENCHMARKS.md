@@ -136,6 +136,214 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+## Update — 2026-08-05 (round 163): the architectural levers, closed — pipelining is structurally blocked, and thread PLACEMENT is worth 23%
+
+Round 162 ended with two untried levers, both architectural: cross-phase
+pipelining and replacing rayon. Both are now closed, and a third thing turned
+up that is worth more than either.
+
+### Cross-phase pipelining is blocked by what linking is
+
+Nothing downstream of layout can start early. `assign_addresses` orders every
+output section and walks them; a section's address is a function of everything
+placed before it. `write` additionally needs the total size (`set_len`) and
+every symbol value, both of which exist only after that walk finishes. So the
+layout→write boundary is not a barrier that better engineering removes — it is
+the point where a linker stops being decomposable. The phases *before* layout
+can overlap and already do, per file.
+
+This is why bald's cross-phase overlap is 4% and wild's is 9.5%. Neither
+linker overlaps because neither can.
+
+### Thread count is not a lever; thread PLACEMENT is
+
+An unpinned thread sweep on W10 appeared to show wall time peaking at 12
+workers and regressing 25% at 16 — bald's default. It does not reproduce.
+Pinned to the P-cores, 12/14/16 are flat (30.52 / 30.76 / 30.96 ms), and a
+paired A/B puts the *minima* of default, P-pinned, and P-pinned-12 within
+1.8 ms of each other (33.88 / 32.76 / 32.06).
+
+The medians tell a different story:
+
+| | min | median | median ratio |
+|---|---|---|---|
+| default placement | 33.88 | 62.53 | 1.000 |
+| pinned to P-cores | 32.76 | 48.36 | **0.774** |
+| pinned, 12 workers | 32.06 | 47.85 | 0.765 |
+
+Affinity does not raise the ceiling — it cuts the tail. This is a hybrid part
+(8 P-cores at 5.7 GHz + 16 E-cores). Every phase ends in a rayon barrier, so
+any chunk that lands on an E-core is the straggler and the whole phase waits
+for it. Unpinned, which mix of cores a run gets is luck, and the spread
+(min 33.88, median 62.53) is that luck being drawn 21 times.
+
+wild is hurt *worse* by this than bald: unpinned it degrades 28.10 → 53.34 ms
+(1.9x) where bald degrades 33.11 → 42.54 (1.3x). Pinned, both reproduce round
+162's numbers to within 3% (bald 32.75 vs 33.11, wild 27.29 vs 28.10), which
+retroactively confirms that round 162's comparisons were the pinned ones and
+are sound.
+
+Whether bald should set its own affinity is a policy question, not a
+performance one: pinning to P-cores makes a solo link consistent and makes
+bald a worse citizen under `make -j`, where the linker shares the machine with
+compile jobs. Not landed. Recorded so the trade is explicit.
+
+### The frequency artifact — and a retraction
+
+Per-phase scaling at 1 vs 12 threads (pinned) puts bald at 4.49x overall
+(135.31 → 30.14 ms), *not* the 3.08x the unpinned sweep showed. The Amdahl
+serial fraction is ~15%, not the ~28% the contaminated number implied.
+
+Within layout, `scanpre.bloom_build` looked like it scaled *negatively* —
+0.371 ms at one thread against 0.512 ms at twelve. The bitmap is 64 KB (1024
+cache lines) and 25k globals put ~50 relaxed atomic ORs on each line, so
+cache-line contention was the obvious read. It is wrong. A controlled A/B,
+serial fold against parallel fold **at the same thread count**, gives 0.682 ms
+serial against 0.469 ms parallel: the parallel build wins by 31%.
+
+The apparent regression was clock. A one-thread run holds single-core turbo;
+a twelve-thread run sits at all-core turbo, so *every* per-thread number in a
+1-vs-N comparison is inflated by the frequency ratio. 1-vs-N remains a valid
+measure of scaling. It is not evidence that a parallel construct loses to its
+serial form — only a fixed-thread-count A/B shows that. The knob built to test
+this was reverted; the finding is in the code at the bloom build.
+
+### Where the idle core-time actually is (W10, 12 threads, pinned)
+
+| phase | ms | cpus | idle core-ms |
+|---|---|---|---|
+| write | 10.26 | 9.14 | 2.45 |
+| layout | 5.29 | 7.36 | 2.05 |
+| resolve | 7.84 | 9.56 | 1.60 |
+| startup | 1.01 | 0.01 | 1.01 |
+| extract | 2.95 | 7.99 | 0.99 |
+
+Two items inside layout are genuinely serial and both were examined and left
+alone. `shape.merge+classify` (0.71 ms, 1.09x) is the dynamic-section build:
+one `dynstr` buffer appended in order, verneeds emitted in DSO order for
+determinism. Parallelising it means restructuring determinism-critical code
+for ~0.5 ms. `startup` is fully serial at x0.01 and *grew* 0.717 → 1.014 ms
+between 1 and 12 threads, which is thread-pool construction; overlapping the
+pool build with the fast-relink stat sweep would recover ~0.3 ms, which is 1%
+on a 30 ms link and sits under this box's 2-4% noise floor.
+
+Suite ALL GREEN after the revert.
+
+## Update — 2026-08-05 (round 162): why wild wins, measured — a pool-sizing bug, and the end of the micro-optimisation seam
+
+One real bug, two small wins, and roughly fifteen negative results. The
+negative results are the point of this entry: they close a seam.
+
+### The bug: a 74-input link ran on four workers
+
+`input_bytes_estimate` returned `None` for any link with more than eight
+inputs, so the byte tie-break in `pool::install_sized` could never fire and
+the count rule decided alone. A Rust link is a few dozen inputs of which the
+rlibs are megabytes each, so ripgrep's 74 inputs scored `74 / 16` = **4
+workers** for a link that pulls 58 MB out of its archives and emits 27 MB.
+Every phase ran at x3-5 cpus where the same binary reaches x10-14 elsewhere.
+
+Fixed by pricing the link in bytes with an early exit (a large link crosses
+the threshold in a few stats; a small one runs out of inputs first; the cap
+is 64). Confirmed three ways — phase counters x3.07→x8.10 on expand,
+x4.89→x11.12 on write; a direct `--threads` experiment; and a paired A/B at
+median ratio 0.903. **ripgrep went 1.344 → 1.030 against wild.**
+
+### Also landed
+
+- `lazy_maps` in the extraction fixpoint built sharded and in parallel
+  (first-wins is a min over file index, so it commutes). Sub-phase 1.249 →
+  0.317 ms; ~3% on archive-heavy links; gated above 16,384 lazy names because
+  below that the spawn costs more than the fold.
+- `seed_pass` drives off `gsym_meta` and indexes `symbols` only on a Bloom
+  hit, dropping a 24-byte-per-global stream. Ir −0.70%, D refs −1.03%, D1
+  misses −0.45%, LL flat. Below clock resolution but strictly less work.
+- `bench-real.sh` was benchmarking bald **warm against everyone else cold**:
+  hyperfine replayed the same link without clearing the output or the
+  incremental cache, so bald took its null-link fast path (5.4 ms) while
+  wild/mold/lld linked (20-50 ms). It reported "6.10x faster than wild". Now
+  cold for everyone via `--prepare`, with the warm path reported separately.
+
+### Why wild wins, decomposed
+
+`--no-fork` separates link work from what the fork defers:
+
+| | link work | reported | fork defers |
+|---|---|---|---|
+| W6 | bald 26.20 · wild 28.10 → **bald +1.90** | bald 27.23 · wild 23.27 | bald ~1.0 · wild 4.83 |
+| W8 | bald 28.27 · wild 28.93 → **bald +0.67** | bald 27.29 · wild 23.46 | bald 0.98 · wild 5.47 |
+| W10 | bald 33.11 · wild 28.10 → wild +5.02 | bald 33.06 · wild 24.16 | bald 0.05 · wild 3.94 |
+
+On W6 and W8 bald does the work in equal or less time and loses the reported
+number because wild defers ~5 ms of teardown into an orphaned child. bald
+arena-allocates and bulk-frees, so it has ~1 ms to defer. wild's own `--time`
+puts its Shutdown at 6.59 ms (Drop layout 2.09 + Drop inputs 4.36). Total
+machine cost, teardown included: wild uses **1.37-1.43x** bald's CPU on every
+large workload.
+
+That deferral is legitimate — linking is usually a build's last step, so the
+child runs on an idle machine. But it means "link faster" is not the lever
+for W6/W8; bald is already ahead there. Its whole post-output critical path
+is ~2.6 ms (digest 0.56, headers+tail 0.57, munmap 1.46), and the munmap is
+pinned by ETXTBSY, so deferring everything deferrable still leaves ~1.3 ms
+short.
+
+W10 is the one workload where wild genuinely links better: 5.81x scaling
+against bald's 4.22x.
+
+### The occupancy finding
+
+Both linkers pinned to the same 8 P-cores, W10:
+
+| | wall | cycles | cores kept busy |
+|---|---|---|---|
+| bald | 38.18 ms | 527,299,434 | **2.76** |
+| wild | 32.99 ms | 800,196,332 | **4.85** |
+
+bald uses 34% fewer cycles and 42% fewer instructions and still loses,
+because it keeps 2.76 of 8 cores busy. The ratio explains itself: wild's
+instructions/bald's = 1.72x, occupancy ratio = 1.76x. **wild fills the
+machine because it has more work, not because it schedules better** — phase
+overlap is 9.5% for wild and 4% for bald, i.e. neither overlaps. Its "Merge
+strings" step alone is 16.73 ms, a third of its link, where bald's entire
+layout phase is 7.90 ms.
+
+bald's low occupancy is the arithmetic consequence of its efficiency, not a
+defect. 47% of the cycles it does spend are stalls.
+
+### Closed, with measurements (do not retry without new information)
+
+Prefetching the relocation stream; non-temporal stores in the output copy
+(copies ≥8 KB are 7.7% of a 49 MB output); carrying section bytes in `Job`
+(reads −63,011, writes +63,790); a per-symbol resolution cache as wild keeps
+(loses hardest on the workload with the highest hit rate, because bald's
+lookup is already an array index); hoisting the PC32/PLT32 arm (LLVM already
+does it — mispredicts 2,925,251 vs 2,925,378); presizing `def_state`;
+parallelising the DSO export walk; early build-id hashing (0 of 30 chunks on
+W6 are written by copy jobs alone); wild's symbol-count group balancing (the
+slowest single item already finishes before the ideal 16-way split); full and
+bounded mmap gating; and the constants PROBE, WILLNEED_THRESHOLD,
+SPAWN_AFTER_BYTES and the worker count, all swept and all already correct.
+
+### Instrumentation notes
+
+- `perf` is not installed for this kernel but `perf_event_open` works
+  (`perf_event_paranoid` is 1). Three traps: opening more events than the PMU
+  has counters silently multiplexes them; **generic PMU events do not exist on
+  E-cores**, so an unpinned run on this hybrid chip loses counter time on
+  every migration (this produced 63% spreads and "instructions decrease with
+  more threads"); and `exclude_kernel=0` counts syscalls. Pinned to a P-core
+  with kernel excluded the same link measures to **0.0006%** spread.
+  `taskset -c 0-15` keeps threads on the P-core set and works multithreaded.
+- Cycle counts are **not** frequency-independent for memory-bound code — the
+  same work measured 303M and 171M cycles in different thermal states. Only
+  compare cycles within a back-to-back session; instruction counts are stable.
+- `cachegrind --branch-sim=yes` simulates the predictor deterministically and
+  is the right tool for any "this branch mispredicts" hypothesis.
+- Wall-clock A/B on this box has a 2-4% noise floor, which is the size of a
+  typical win. Every A/B here carries a control workload the change cannot
+  affect; when the control does not read ~1.000 the run is discarded. Several
+  findings this session reversed on re-measurement without one.
 
 ## Update — 2026-07-30 (round 161): back on Linux — the merge costs nothing, the stale PGO profile cost 10%, and the fused SIMD kernel is a wash
 
