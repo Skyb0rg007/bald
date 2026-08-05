@@ -12,6 +12,14 @@
 # invocation (--gc-sections, -z now, --eh-frame-hdr) that every linker replays
 # identically.
 #
+# The measurement is a COLD link for every linker: each iteration deletes the
+# previous output and bald's incremental cache in hyperfine's --prepare, and
+# runs with BALD_CACHE=0 (the same cold protocol perf-gate.sh uses). bald's
+# warm relink is measured separately at the end and never mixed in — see the
+# comment on --prepare below for what that mixing did to this script's
+# numbers, and note that on a loaded box the mean is unreliable: prefer the
+# min hyperfine reports in "Range", or scripts/bench-vs-all.sh's best-of-N.
+#
 # Usage:
 #   scripts/bench-real.sh                 # build ripgrep, benchmark the rg link
 #   scripts/bench-real.sh /path/to/crate  # benchmark some other cargo crate
@@ -66,25 +74,52 @@ fi
 log "replaying link: $RW"
 
 # --- Sanity: make sure every linker can produce a working binary ----------
-# (bald forks by default; wild/mold fork too — hyperfine measures wall time to
-# completion for all, so the comparison stays fair. mold/wild get --no-fork so
-# their reported user/system times are meaningful if you switch to `poop`.)
-declare -A LINKERS=([bald]="$BALD" [wild]="$WILD --no-fork" [mold]="$MOLD --no-fork")
+# Every linker runs at its DEFAULT fork policy. bald, mold and wild all fork
+# so the parent returns as soon as the output is on disk and teardown happens
+# in an orphaned child; hyperfine measures wall time to parent exit, so that
+# is apples-to-apples. Passing --no-fork to only some of them is NOT: it makes
+# those pay teardown inside the measured window and the others not (worth
+# ~10% to mold and wild here).
+declare -A LINKERS=([bald]="$BALD" [wild]="$WILD" [mold]="$MOLD")
 command -v ld.lld >/dev/null && LINKERS[lld]="ld.lld"
 
 ARGS=()
 for name in bald wild mold lld; do
     cmd="${LINKERS[$name]:-}"; [ -n "$cmd" ] || continue
     # shellcheck disable=SC2086
-    if OUT="$OUTDIR/rl.$name" $RW $cmd >/dev/null 2>&1; then
+    if OUT="$OUTDIR/rl.$name" BALD_CACHE=0 $RW $cmd >/dev/null 2>&1; then
         sz=$(stat -c%s "$OUTDIR/rl.$name" 2>/dev/null || echo 0)
         printf '    %-5s links ok  (%d bytes)\n' "$name" "$sz"
-        ARGS+=(-n "$name" "OUT=$OUTDIR/rl.$name $RW $cmd")
+        # --prepare runs OUTSIDE the timed window, once per iteration. It
+        # deletes the previous output AND bald's incremental cache, which is
+        # what makes this a COLD link for everyone.
+        #
+        # Without it the benchmark is not a comparison at all: hyperfine
+        # replays the identical link over and over, so bald finds its cache
+        # and unchanged inputs and drops onto the null-link fast path (5.4 ms
+        # on the rg link) while wild/mold/lld do a full link every iteration
+        # (20-50 ms). That reported "6.1x faster than wild" for a bald that
+        # is actually slower than wild on this workload when both link cold.
+        # The README and perf-gate.sh both state the rule this restores: the
+        # warm path is not a link, and is reported apart from the comparison.
+        ARGS+=(-n "$name"
+               --prepare "rm -f $OUTDIR/rl.$name $OUTDIR/rl.$name.bald-cache"
+               "OUT=$OUTDIR/rl.$name BALD_CACHE=0 $RW $cmd")
     else
         printf '    %-5s FAILED to link (skipped)\n' "$name"
     fi
 done
 
-# --- Benchmark ------------------------------------------------------------
-log "hyperfine (output on $OUTDIR, --warmup 3)"
+# --- Benchmark: cold links, the comparison proper -------------------------
+log "hyperfine — COLD links (output on $OUTDIR, --warmup 3)"
 hyperfine --warmup 3 -i "${ARGS[@]}"
+
+# --- And bald's warm relink, reported APART from the comparison ------------
+# Same inputs, unchanged, with the cache in place: the incremental fast path a
+# user feels on a rebuild. It is not a link and no other linker here has an
+# equivalent, so it gets its own number and is never folded into the table
+# above.
+log "hyperfine — bald WARM relink (unchanged inputs, cache on; NOT a link)"
+OUT="$OUTDIR/rl.warm" BALD_CACHE=1 $RW "$BALD" >/dev/null 2>&1 || true
+hyperfine --warmup 3 -i -n "bald (warm relink, null-link fast path)" \
+    "OUT=$OUTDIR/rl.warm BALD_CACHE=1 $RW $BALD"
