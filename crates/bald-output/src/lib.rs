@@ -78,10 +78,11 @@ pub fn write(
     let shstrtab_name = shstrtab.len() as u32;
     shstrtab.extend_from_slice(b".shstrtab\0");
 
-    // Three independent startup jobs share one join: the parallel symbol
-    // collection, and (on one worker) the output-file open/rename-aside plus
-    // the serial copy-job build — neither of which reads a symbol. Only
-    // set_len/mmap need the symbol sizes, so they wait below.
+    // Independent startup jobs share one join: parallel symbol collection
+    // and output-file open/rename-aside. A reused inode also builds its
+    // ordered copy jobs here (gap restoration needs them before mmap
+    // writers); a fresh inode defers the scan into copy+relocate below.
+    // Only set_len/mmap need the symbol sizes, so they wait below.
     let (
         (local_chunks, global_syms, local_idxs, global_origins),
         (file_res, jobs, job_gaps, upfront),
@@ -107,14 +108,17 @@ pub fn write(
             if dbg {
                 eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
-            // Jobs come back already flat and grouped by output section, in
-            // ascending output-offset order of the groups.
-            let (mut jobs, spans) = build_jobs(files, layout, true);
-            let mut job_gaps: Vec<(u32, u32)> = Vec::new();
             let reused_hint = matches!(&file_res, Ok((_, true)));
-            if reused_hint {
-                job_gaps.reserve(jobs.len());
-            }
+            // A reused inode needs ordered jobs now to restore every gap in
+            // its old contents. A fresh inode is already zeroed: defer its
+            // dense section walk to copy+relocate, where it can overlap the
+            // dynamic/eh writers instead of gating mmap and every writer.
+            let (mut jobs, spans) = if reused_hint {
+                build_jobs(files, layout, true)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let mut job_gaps: Vec<(u32, u32)> = Vec::with_capacity(jobs.len());
             for &(i, start, len) in &spans {
                 let b = &mut jobs[start as usize..(start + len) as usize];
                 if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
@@ -370,14 +374,14 @@ pub fn write(
         }
         let out_base = out.as_mut_ptr() as usize;
         let job_gaps = &job_gaps;
-        jobs.par_iter().enumerate().for_each(|(ji, job)| {
+        let run_job = |job: &Job, gap: Option<(u32, u32)>| {
             // Reused inode: this job also re-zeroes its section-internal
             // padding — the gap before it, and (for a section's last job)
             // the tail up to the section end, which merge fragments may
             // later overwrite (ordered: they run after this loop in this
             // same closure). Gaps are disjoint from every job span and
             // from every other job's gaps by construction.
-            if let Some(&(lead, trail)) = job_gaps.get(ji) {
+            if let Some((lead, trail)) = gap {
                 unsafe {
                     if lead > 0 {
                         std::ptr::write_bytes(
@@ -423,7 +427,56 @@ pub fn write(
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
             }
-        });
+        };
+        if reused {
+            jobs.par_iter()
+                .enumerate()
+                .for_each(|(ji, job)| run_job(job, job_gaps.get(ji).copied()));
+        } else {
+            // Fresh mappings need no globally ordered job list. Walk each
+            // file's section/placement arrays densely and copy immediately:
+            // this is the same filter/build work as build_jobs stage 1, but
+            // it now overlaps the independent dynamic/eh and metadata arms,
+            // and stages 2/3 plus the temporary flat job vector disappear.
+            let record = bald_input::cache::enabled();
+            files.par_iter().enumerate().for_each(|(file_idx, obj)| {
+                let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
+                for (shndx, shdr) in obj.sections.iter().enumerate() {
+                    let p = &layout.placements[file_idx][shndx];
+                    if p.out_sec == DROPPED
+                        || p.out_sec == EH_FRAME_SEC
+                        || p.out_sec == MERGE_SEC
+                        || shdr.sh_type == SHT_NOBITS
+                        || shdr.sh_size == 0
+                        || (!layout.icf_folded.is_empty()
+                            && layout.icf_folded.contains(&(file_idx as u32, shndx as u32)))
+                    {
+                        continue;
+                    }
+                    let osec = &layout.outsecs[p.out_sec as usize];
+                    if osec.is_nobits() || osec.flags & SHF_COMPRESSED != 0 {
+                        continue;
+                    }
+                    let out_off = osec.offset + p.offset;
+                    let size = obj.section_geometry(shndx).0
+                        - layout.deletions.total(file_idx as u32, shndx as u32);
+                    let job = Job {
+                        file: file_idx as u32,
+                        shndx: shndx as u32,
+                        out_off,
+                        size,
+                        addr: osec.addr + p.offset,
+                    };
+                    if record {
+                        file_jobs.push((shndx as u32, out_off, size));
+                    }
+                    run_job(&job, None);
+                }
+                if record && !file_jobs.is_empty() {
+                    bald_input::cache::record_jobs(obj.name, file_jobs);
+                }
+            });
+        }
         if dbg {
             eprintln!(
                 "write.content.copy: {:.3} ms",

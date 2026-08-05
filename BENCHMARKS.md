@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-177 rounds of updates follow, newest first. This section is the distillation:
+178 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,66 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 178): fuse fresh-output discovery into copying
+
+The write phase used to materialize, count-sort and scatter every copy job
+before it could size and map the output. That ordering is necessary when an
+existing output inode is reused: old bytes in every inter-job gap must be
+zeroed before concurrent synthetic-section writers start. It is unnecessary
+for a fresh inode, whose new pages already provide that zero contract.
+
+Fresh outputs now skip pre-mmap job construction. Copy+relocate walks each
+file's section and placement arrays densely, constructs one job in a register,
+and consumes it immediately. The scan therefore overlaps the independent
+dynamic/eh-frame and metadata arms; the counting sort, flat job vector and
+setup barrier disappear. Reused outputs retain the original ordered path and
+its gap restoration unchanged. On five fresh W8 samples, the startup join's
+median fell from **1.81 ms to 0.91 ms**, while the copy+relocate+tail median
+stayed effectively flat (5.44 -> 5.35 ms).
+
+After retraining PGO, 101 pinned, interleaved, cache-off pairs against round
+177 gave:
+
+| workload | round 177 median | round 178 median | paired ratio |
+|---|---:|---:|---:|
+| W1 | 10.69 ms | 10.36 ms | 1.007 |
+| W5 | 7.23 ms | 7.03 ms | 0.985 |
+| musl | 3.47 ms | 3.44 ms | 0.970 |
+| W6 | 30.53 ms | 29.36 ms | **0.961** |
+| W8 | 29.74 ms | 29.05 ms | **0.970** |
+| W10 | 33.04 ms | 31.56 ms | **0.954** |
+
+The paired figures are the useful statistic on this loaded host; W1 is
+neutral, the three substantial links improve 3.0-4.6%, and no small workload
+regresses. The same-run one-worker gate reports W1 -3.27%, W5 -0.08%, W6
+-0.45%, W8 -0.30%, musl +0.66%, and the null link unchanged, so the wall win
+does not buy throughput with extra deterministic work.
+
+The final 101-run head-to-head puts Bald ahead of Wild on every large link,
+including the W8 GC workload which was the last loss in round 177:
+
+| workload | Bald median | Wild median | Bald vs Wild |
+|---|---:|---:|---:|
+| W6 | **26.04 ms** | 28.79 ms | **9.6% faster** |
+| W8 | **26.64 ms** | 28.12 ms | **5.3% faster** |
+| W10 | **27.12 ms** | 30.99 ms | **12.5% faster** |
+
+Two plausible precursors were measured and rejected. Precomputing local-symbol
+candidates moved work into the speculative classification arm but added 0.36%
+instructions and made W8 1.5% slower. Reusing the packed section-classification
+stream for job discovery removed 0.26% instructions and shortened its own
+timer, yet made W8 11.3% slower: sparse indices destroyed the dense
+section-header/placement access pattern. The accepted design keeps that dense
+walk and changes when it runs instead.
+
+Fresh and reused W8 outputs are both byte-identical to the established oracle
+(SHA-256 `3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`)
+and execute. `test-all.sh --full` is green: 50/50 ELF, 30/30 PE and 30/30
+Mach-O differential programs; eight 20-second fuzzers; 475 incremental soak
+cycles; byte-identical self-host; and the available transitive-link/ICF corpus
+checks. The retrained profile SHA-256 is
+`27124ef853df572f7fca2f9343c692a2715cf50d905cd7a9de6b4bc79ab2b99e`.
 
 ## Update — 2026-08-05 (round 177): dense merge maps and a reusable GC sweep
 
