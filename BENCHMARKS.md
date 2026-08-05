@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-182 rounds of updates follow, newest first. This section is the distillation:
+183 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,72 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 183): hash build IDs with parallel AES lanes
+
+The content build ID was the largest single sequential byte stream left in the
+write path. Its scalar three-lane FNV-style loop still retired about 12.5M
+instructions on W8 even after chunk hashing had been overlapped with metadata
+assembly. A build ID needs deterministic, well-distributed change detection,
+not password hashing, so the hot loop now maintains eight independent 128-bit
+streams. One AES round per stream folds 128 bytes in eight AES-NI instructions;
+the independent accumulators expose enough instruction-level parallelism to
+hide the round latency. The ordered chunk index, lane identity and file length
+are folded into a 192-bit final state, then truncated to the existing 20-byte
+GNU note. Machines without AES-NI use a portable scalar AES-round path that
+produces exactly the same bytes.
+
+The chunk architecture remains intact, so the finished content middle can
+still hash while the output tail is assembled and incremental patching uses
+the identical whole-file digest. Focused tests prove AES-NI/scalar equality
+across boundary lengths and chunk indices, and prove that independently
+spliced chunk ranges finish to the same digest as one whole-file pass.
+
+After a canonical three-pass PGO retrain, the shipping same-run one-worker
+gate reports:
+
+| workload | round 182 Ir | round 183 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,459,627 | 37,465,580 | +0.01% |
+| W5 | 49,128,236 | 49,126,446 | 0.00% |
+| W6 | 404,618,840 | 397,290,077 | **-1.81%** |
+| W8 | 473,873,725 | 466,729,624 | **-1.50%** |
+| musl | 5,089,137 | 5,088,517 | -0.01% |
+| W6 null | 1,720,026 | 1,710,843 | -0.53% |
+
+Cachegrind independently shows W6/W8 data reads falling 2.64%/2.26% and
+branches falling 0.78%/0.65%; last-level read misses are flat (+0.002% on
+both), as expected for a replacement that reads the same output bytes. Nine
+cache-off, one-worker hardware W8 runs show instructions falling 581.4M ->
+578.3M (-0.53%), while cycles move +0.54% against 1.21% candidate run-to-run
+spread and are therefore unresolved. At 12 workers the serial digest remainder
+falls from a 0.463 ms median to 0.431 ms (-6.9%). Production whole-link wall
+pairs remain inside this host's noise floor, so no wall-time percentage is
+claimed.
+
+Copying Wild's BLAKE3 choice was measured first and rejected: despite its
+excellent cryptographic throughput, its compression work added 25.6% W6 and
+21.2% W8 instructions here. A 32-lane AVX2 xor/multiply design then reached
+-2.75%/-2.28% after PGO, but a change confined to one spatial lane had only a
+32-bit accidental-collision screen. It was rejected despite winning the
+benchmark. Two robust alternatives retained at least 64 bits per lane but
+saved less before PGO: paired 32-bit streams reached -1.34%/-1.10%, and native
+64-bit AVX2 lanes -0.98%/-0.82%. Eight AES lanes provide a 128-bit state per
+spatial lane and were the fastest design that kept that safety margin
+(-1.71%/-1.41% before PGO).
+
+Changing the build-ID algorithm intentionally changes those 20 descriptor
+bytes. W6 and W8 differ from round 182 at exactly 20 byte positions and
+nothing else; both execute and fresh repeated links are byte-identical. Their
+new SHA-256 values are respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`.
+The source-matched profile SHA-256 is
+`13bb15aafb3d8989e00ec72a27c094a2d996a1eb4a8d303c596c0ac20f6dca9e`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and the available
+transitive-link/ICF corpus checks.
 
 ## Update — 2026-08-06 (round 182): filter repeated import references before exact dedup
 
