@@ -124,14 +124,19 @@ fn main() {
     // 2.34 ms serial.
     const POOL_BEFORE_CHECK: usize = 48;
     let defer_pool = parsed.inputs.len() < POOL_BEFORE_CHECK;
-    if !defer_pool {
+    let input_estimate = if defer_pool {
+        None
+    } else {
+        Some(input_bytes_estimate(&parsed))
+    };
+    if let Some(estimate) = input_estimate {
         pool::install_sized(
             parsed.threads,
             parsed.inputs.len(),
-            input_bytes_estimate(&parsed),
+            estimate.bytes,
         );
     }
-    match link(&parsed, defer_pool) {
+    match link(&parsed, defer_pool, input_estimate) {
         Ok(()) => {
             if let Some(fd) = done_fd {
                 // When the output became complete — the moment the caller is
@@ -223,7 +228,13 @@ fn report_mem(tag: &str) {
 /// `expand_inputs` is about to do anyway. The estimate only has to answer
 /// "is this link small", and it errs upward, so a mis-priced `-l` gives the
 /// link MORE threads rather than fewer.
-fn input_bytes_estimate(args: &args::Args) -> Option<u64> {
+#[derive(Clone, Copy)]
+struct InputEstimate {
+    bytes: Option<u64>,
+    prefer_known_len: bool,
+}
+
+fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
     // Price the link in bytes, stopping as soon as the answer is decided.
     //
     // This used to give up entirely past eight inputs, on the theory that the
@@ -262,7 +273,11 @@ fn input_bytes_estimate(args: &args::Args) -> Option<u64> {
         priced += 1;
         // Decided — no remaining input can make this link small again.
         if total >= pool::SMALL_LINK_BYTES {
-            return Some(total);
+            return InputEstimate {
+                bytes: Some(total),
+                prefer_known_len: total
+                    > priced as u64 * bald_input::SMALL_READ_LIMIT,
+            };
         }
         if priced == MAX_STATS {
             break;
@@ -270,13 +285,22 @@ fn input_bytes_estimate(args: &args::Args) -> Option<u64> {
     }
     // Stopped at the cap without deciding: scale the sample to the whole list
     // rather than report a total that is missing most of the inputs.
-    if priced < args.inputs.len() {
+    let prefer_known_len = priced > 0
+        && total > priced as u64 * bald_input::SMALL_READ_LIMIT;
+    if priced > 0 && priced < args.inputs.len() {
         total = total / priced as u64 * args.inputs.len() as u64;
     }
-    Some(total)
+    InputEstimate {
+        bytes: Some(total),
+        prefer_known_len,
+    }
 }
 
-fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
+fn link(
+    args: &args::Args,
+    defer_pool: bool,
+    input_estimate: Option<InputEstimate>,
+) -> Result<()> {
     // Route Mach-O inputs to the Mach-O backend. We detect the format by
     // peeking the magic of the first concrete input file.
     //
@@ -346,15 +370,20 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
     }
     // The fast path declined, so the link is real: the pool is worth its
     // cost from here on.
+    let input_estimate = input_estimate.unwrap_or_else(|| input_bytes_estimate(args));
     if defer_pool {
-        pool::install_sized(args.threads, args.inputs.len(), input_bytes_estimate(args));
+        pool::install_sized(args.threads, args.inputs.len(), input_estimate.bytes);
     }
 
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
-    let raw = input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?;
+    let raw = if input_estimate.prefer_known_len {
+        input::expand_inputs_known_lengths(&args.inputs, &args.lib_dirs, args.static_mode)?
+    } else {
+        input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?
+    };
     timer.phase("expand");
     if std::env::var_os("BALD_CACHE_STATS").is_some() {
         eprintln!(

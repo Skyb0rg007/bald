@@ -71,7 +71,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-168 rounds of updates follow, newest first. This section is the distillation:
+169 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -144,6 +144,63 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 169): remove input probes and GC bookkeeping from the critical path
+
+The round-168 notification audit did not uncover a broken gate. Bald, like
+Wild, notifies its parent only after the output mapping has been unmapped, so
+the returned executable cannot race `ETXTBSY`; the notification itself costs
+roughly 0.2 ms. Single-worker callgrind also changed the shape of the problem:
+round 168 Bald retired 543.3M instructions on W8 versus Wild's 977.0M. Bald's
+remaining wall gap is therefore not evidence that it needs a blanket Wild-like
+rewrite. It is a critical-path, scheduling, and memory-system problem despite
+Bald already doing much less deterministic user-space work.
+
+This round attacks two pieces of required work. Input expansion now chooses
+between its optimistic `pread` probe and a known-length path from the existing
+input-size sample. Tiny-object-shaped links retain the stat-free probe. On
+large-file-shaped links, one metadata lookup supplies the mmap length and lets
+small inputs be read exactly once; failed large-file probe buffers are
+abandoned instead of zeroed and reused. W8's traced syscall count falls from
+16,025 to 11,421: `pread64` calls fall 1,027 -> 303 and `madvise` calls 280 ->
+68. Per-file `MADV_WILLNEED` was removed because concurrent advice serialized
+on the kernel mmap lock and lost wall time.
+
+GC now receives each object's alloc-section relocation count directly from
+parsing, so edge-stream sizing no longer walks every section. Its precompute
+checks `SHF_ALLOC` before section-name lookup and does not initialize the
+32-entry edge-dedup filter for sections with no relocations. W8 reserves
+655,068 edge slots and uses 399,739; retaining the arena stream is still better
+than a growable sparse vector because reserving virgin arena pages does not
+fault them in.
+
+After retraining PGO against the new source, the deterministic one-worker gate
+against the published round-168 binary reports:
+
+| workload | round 168 | round 169 | delta |
+|---|---:|---:|---:|
+| W1 | 39,156,809 | 38,956,790 | **-0.51%** |
+| W5 | 53,470,649 | 52,282,767 | **-2.22%** |
+| W6 | 462,036,787 | 459,482,733 | **-0.55%** |
+| W8 | 543,273,392 | 531,890,865 | **-2.09%** |
+| musl | 5,162,875 | 5,195,008 | +0.62% |
+| W6 null link | 1,733,109 | 1,740,577 | +0.43% |
+
+All rows pass the +1.50% regression gate. A 41-pair cache-off wall A/B on a
+loaded host gave candidate/control paired medians of 0.975 on W6 and 0.957 on
+W8 (minimum ratios 0.987 and 0.993). Those directions agree with the
+deterministic counts, but the host later became heavily saturated, so they are
+recorded as supporting evidence rather than a precise wall claim. A clean
+default standing run before that saturation still left Bald behind Wild:
+roughly 7% by the W6 minima and 12% by W8. This round narrows the gap; it does
+not claim parity.
+
+Mapping every input and a singleton-relocation special case were measured and
+reverted. The former made W8 about 3% slower because 296 of 707 inputs fit the
+small-read path; the latter saved only 0.04% of W8 instructions while
+perturbing null-link layout. W6 and W8 outputs are byte-identical to round 168,
+execute successfully, and the full test suite is green with the existing
+host/toolchain skips reported visibly.
 
 ## Update — 2026-08-05 (round 168): sparse work, not sparse storage — packed placeable-section streams
 

@@ -421,38 +421,44 @@ where
 /// small relocatable objects, so their whole load is open + one read + close,
 /// with no stat. Anything larger is mmapped. Small enough that the probe
 /// wasted on an mmap-bound file is noise.
-const PROBE: usize = 4 * 1024;
-
-/// WillNeed readahead only pays for files past the kernel's default
-/// readahead window (128KB): smaller files are pulled in whole by the first
-/// fault anyway, and each madvise call takes the process's mmap_lock — with
-/// hundreds of inputs mapped in parallel, those acquisitions serialize
-/// against every concurrent page fault. Syscall accounting on the 300-object
-/// C++ link showed one madvise per file for zero readahead benefit.
-const WILLNEED_THRESHOLD: usize = 128 * 1024;
+pub const SMALL_READ_LIMIT: u64 = 4 * 1024;
+const PROBE: usize = SMALL_READ_LIMIT as usize;
 
 /// `mmap_input` plus the file's mtime in nanoseconds, for the warm-relink
 /// cache key. The fstat is on the already-open fd (no path walk) and is
-/// skipped entirely when the cache is disabled, preserving the "no second
-/// statx per input" property of the plain path.
+/// skipped on cache-disabled tiny-object-shaped links. Large-file-shaped
+/// links deliberately use it as their one size lookup; that size is passed
+/// to mmap so it never becomes a second statx.
 pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
+    mmap_input_meta_mode(path, false)
+}
+
+fn mmap_input_meta_mode(
+    path: &Path,
+    prefer_known_len: bool,
+) -> Result<(&'static [u8], u64)> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    // Cache-enabled links already need metadata for the identity ledger. A
+    // large-file-shaped cold link may request it too: one fstat then chooses
+    // exact-read vs mmap, and the known mmap length suppresses memmap2's own
+    // fstat. Tiny-object links leave this unset and keep the stat-free probe.
+    let meta = (cache::enabled() || prefer_known_len)
+        .then(|| file.metadata().ok())
+        .flatten();
     let mtime_ns = if cache::enabled() {
-        file.metadata()
-            .ok()
-            .and_then(|m| {
+        meta.as_ref()
+            .map(|m| {
                 use std::os::unix::fs::MetadataExt;
-                Some(
-                    (m.mtime() as u64)
-                        .wrapping_mul(1_000_000_000)
-                        .wrapping_add(m.mtime_nsec() as u64),
-                )
+                (m.mtime() as u64)
+                    .wrapping_mul(1_000_000_000)
+                    .wrapping_add(m.mtime_nsec() as u64)
             })
             .unwrap_or(0)
     } else {
         0
     };
-    let data = mmap_opened(path, file)?;
+    let known_len = meta.and_then(|m| usize::try_from(m.len()).ok());
+    let data = mmap_opened(path, file, known_len)?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
     cache::note_input(&path.to_string_lossy(), data, mtime_ns);
@@ -461,26 +467,40 @@ pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    mmap_opened(path, file)
+    mmap_opened(path, file, None)
 }
 
-fn mmap_opened(path: &Path, file: File) -> Result<&'static [u8]> {
-    // Optimistically read straight into an arena reservation one byte larger
-    // than the probe size: a short read proves the file fit — keep exactly
-    // the filled prefix and return the tail to the arena, no staging copy,
-    // no stat. A full read means the file is bigger: give the reservation
-    // back whole and fall through to mmap, whose internal fstat is the ONLY
-    // size lookup on that path (an explicit metadata() call here measured as
-    // a second statx per input file).
-    let staged = ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
-        let buf = a.alloc(PROBE + 1);
-        let n = read_full(&file, buf)?;
-        if n <= PROBE {
-            return Ok(Some(a.shrink_last(buf, n, n)));
+fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'static [u8]> {
+    let staged = match known_len {
+        // Passing a known length to MmapOptions below suppresses its fstat;
+        // below the cutoff it also turns the old probe+EOF read into one
+        // exact read.
+        Some(len) if len <= PROBE => {
+            ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
+                let buf = a.alloc(len);
+                let n = read_full(&file, buf)?;
+                if n != len {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "input changed size while being read",
+                    ));
+                }
+                Ok(Some(a.shrink_last(buf, n, n)))
+            })
         }
-        a.shrink_last(buf, 0, n);
-        Ok(None)
-    });
+        Some(_) => Ok(None),
+        // Tiny-object-shaped links avoid a stat entirely. A failed optimistic
+        // read is abandoned: rewinding it would have to zero the bytes pread
+        // just dirtied before the arena can safely reuse them.
+        None => ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
+            let buf = a.alloc(PROBE + 1);
+            let n = read_full(&file, buf)?;
+            if n <= PROBE {
+                return Ok(Some(a.shrink_last(buf, n, n)));
+            }
+            Ok(None)
+        }),
+    };
     match staged {
         Ok(Some(data)) => return Ok(data),
         Ok(None) => {}
@@ -510,18 +530,14 @@ fn mmap_opened(path: &Path, file: File) -> Result<&'static [u8]> {
     // it recovers.
     // SAFETY: standard mmap caveat — the mapping is UB if the file is
     // concurrently truncated. Every linker accepts this.
-    let mmap =
-        unsafe { Mmap::map(&file) }.with_context(|| format!("cannot mmap {}", path.display()))?;
-    // Ask the kernel to start readahead on large files (archives): parsing
-    // touches most of the bytes and demand-faulting serializes on I/O.
-    // (MAP_POPULATE measured worse — it faults everything inside the mmap
-    // call, under mmap_lock.)
-    // (MADV_POPULATE_READ instead of WillNeed measured neutral-to-worse
-    // here — the batched mapping doesn't beat readahead + demand faults on
-    // page-cache-warm inputs.)
-    if mmap.len() >= WILLNEED_THRESHOLD {
-        let _ = mmap.advise(memmap2::Advice::WillNeed);
+    let mmap = match known_len {
+        Some(len) => unsafe { memmap2::MmapOptions::new().len(len).map(&file) },
+        None => unsafe { Mmap::map(&file) },
     }
+    .with_context(|| format!("cannot mmap {}", path.display()))?;
+    // Explicit WILLNEED/POPULATE advice was measured slower: each per-file
+    // call takes mmap_lock while the other workers are mapping and faulting.
+    // Demand paging plus the kernel's normal readahead wins here.
     Ok(Box::leak(Box::new(mmap)))
 }
 
@@ -1075,6 +1091,10 @@ pub struct ObjectFile {
     /// so a 2-aligned member's rela tables are aligned once rather than
     /// re-cast on every access. Arena-backed: one table per file, never freed.
     relas: &'static [&'static [Rela]],
+    /// Number of relocations whose target has SHF_ALLOC. Accumulated while
+    /// the parser installs the per-section relocation slices, so GC can size
+    /// its edge builder without walking every section a second time.
+    pub alloc_rela_count: usize,
     /// Indices of SHT_GROUP sections (COMDAT candidates).
     pub group_sections: &'static [u32],
     /// COMDAT groups decoded at parse: (signature hash, signature name,
@@ -1298,6 +1318,7 @@ impl ObjectFile {
         // records here just to re-check what the consumer checks measured
         // ~1M instructions and ~65k cache misses per link.
         let relas: &'static mut [&'static [Rela]] = arena_slice(shnum, &[] as &[Rela]);
+        let mut alloc_rela_count = 0usize;
         let nsyms = symbols.len() as u32;
         if any_rela {
             for shdr in sections {
@@ -1320,6 +1341,10 @@ impl ObjectFile {
                     );
                 }
                 if target < shnum {
+                    if sections[target].sh_flags & SHF_ALLOC != 0 {
+                        alloc_rela_count -= relas[target].len();
+                        alloc_rela_count += secrelas.len();
+                    }
                     relas[target] = secrelas;
                 }
             }
@@ -1495,6 +1520,7 @@ impl ObjectFile {
             shndx_ext,
             first_global,
             relas,
+            alloc_rela_count,
             group_sections,
             comdat_groups,
             gsym_meta,
@@ -1975,6 +2001,27 @@ pub fn expand_inputs(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput>> {
+    expand_inputs_mode(inputs, lib_dirs, static_mode, false)
+}
+
+/// Expansion variant for links whose sampled inputs are predominantly
+/// larger than the arena-read cutoff. It trades the optimistic probe for one
+/// size lookup and supplies that size to mmap, avoiding both the probe read
+/// and memmap2's otherwise-internal fstat.
+pub fn expand_inputs_known_lengths(
+    inputs: &[Input],
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+) -> Result<Vec<RawInput>> {
+    expand_inputs_mode(inputs, lib_dirs, static_mode, true)
+}
+
+fn expand_inputs_mode(
+    inputs: &[Input],
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+    prefer_known_len: bool,
+) -> Result<Vec<RawInput>> {
     let paths: Vec<(&'static str, bool, bool)> = inputs
         .iter()
         .map(|input| {
@@ -2008,7 +2055,15 @@ pub fn expand_inputs(
     let groups: Vec<Result<RawGroup>> = paths
         .par_iter()
         .map(|&(path, as_needed, whole_archive)| {
-            expand_path(path, lib_dirs, static_mode, as_needed, whole_archive, 0)
+            expand_path(
+                path,
+                lib_dirs,
+                static_mode,
+                as_needed,
+                whole_archive,
+                prefer_known_len,
+                0,
+            )
         })
         .collect();
     let cap = groups
@@ -2251,12 +2306,13 @@ fn expand_path(
     static_mode: bool,
     as_needed: bool,
     whole_archive: bool,
+    prefer_known_len: bool,
     depth: u32,
 ) -> Result<RawGroup> {
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
     }
-    let (data, mtime_ns) = mmap_input_meta(Path::new(path))?;
+    let (data, mtime_ns) = mmap_input_meta_mode(Path::new(path), prefer_known_len)?;
     match detect_kind(data) {
         // `.gnu.lto_*` objects defer to the plugin claim pass; everything
         // else parses right here, while the just-read bytes are hot. The
@@ -2377,6 +2433,7 @@ fn expand_path(
                     static_mode,
                     as_needed,
                     whole_archive,
+                    prefer_known_len,
                     depth + 1,
                 )?
                 .push_into(&mut out);
