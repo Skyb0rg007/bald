@@ -130,6 +130,36 @@ fn main() {
     match link(&parsed, defer_pool) {
         Ok(()) => {
             if let Some(fd) = done_fd {
+                // When the output became complete — the moment the caller is
+                // released. `BALD_FORK_STATS` stamps it in CLOCK_MONOTONIC so
+                // it can be differenced against the parent's own stamps in
+                // `subprocess.rs`, and against a clock outside the process.
+                //
+                // The exit path measured whole, best of 11, from just before
+                // spawn to the parent being reaped:
+                //
+                //   link      notify->wake   diag   exit->reap   total
+                //   musl   2.45    0.02      0.04     0.10        2.61 ms
+                //   rg    19.58    0.03      0.07     0.16       19.83 ms
+                //   W6    25.64    0.03      0.08     0.19       25.93 ms
+                //
+                // Releasing the caller costs ~0.2 ms: the fork is doing its
+                // job. Worth writing down because the obvious way to measure
+                // it says otherwise — differencing this stamp, which is
+                // relative to `main`, against a harness wall clock charges
+                // process spawn, exec and pre-`main` loading to the exit and
+                // reads as a 1.5-4.75 ms gap that does not exist. Difference
+                // the monotonic stamps, not the phase clock.
+                if std::env::var_os("BALD_FORK_STATS").is_some() {
+                    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                    // SAFETY: plain clock read into a local.
+                    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+                    eprintln!(
+                        "fork.released_at: {:.3} ms  mono {}.{:09}",
+                        START.get().unwrap().elapsed().as_secs_f64() * 1e3,
+                        ts.tv_sec, ts.tv_nsec
+                    );
+                }
                 subprocess::notify_parent(fd);
             }
             // Delete the renamed-aside previous output only AFTER the parent
