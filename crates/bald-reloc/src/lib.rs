@@ -776,6 +776,18 @@ static RCLASS: [[[u8; 256]; 2]; 2] = [
     [build_rclass(true, false), build_rclass(true, true)],
 ];
 
+/// Resolve a symbol-table index through a file's already-hoisted global map.
+/// The map itself supplies the upper bound, so malformed non-allocated input
+/// remains safe without reloading `obj.symbols.len()` on the hot path.
+#[inline(always)]
+fn mapped_global(file_globals: &[u32], first_global: usize, sym_idx: usize) -> Option<u32> {
+    if sym_idx < first_global {
+        None
+    } else {
+        file_globals.get(sym_idx - first_global).copied()
+    }
+}
+
 pub fn scan_file(
     arch: Arch,
     file_idx: u32,
@@ -805,6 +817,7 @@ pub fn scan_file(
     // (pie, shared), so all four variants are built at COMPILE TIME —
     // every scan_file call was rebuilding the 256-entry table at runtime.
     let rclass: &[u8; 256] = &RCLASS[pie as usize][shared as usize];
+    let file_globals = &resolution.file_globals[file_idx as usize];
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -841,8 +854,7 @@ pub fn scan_file(
         if placement.out_sec == EH_FRAME_SEC {
             for rela in obj.relas_for(shndx)? {
                 let si = rela.sym() as usize;
-                let Some(gidx) = (si >= obj.first_global && si < obj.symbols.len())
-                    .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global])
+                let Some(gidx) = mapped_global(file_globals, obj.first_global, si)
                     .filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0)
                 else {
                     continue;
@@ -897,8 +909,7 @@ pub fn scan_file(
             if cls & (RC_FULL | RC_PIE_ABS) == 0 {
                 if has_interposable || has_ifuncs {
                     let si = rela.sym() as usize;
-                    let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
-                        .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
+                    let gidx = mapped_global(file_globals, obj.first_global, si);
                     if has_ifuncs {
                         match gidx {
                             Some(g) if gflags[g as usize] & GF_IFUNC != 0 => {
@@ -952,8 +963,7 @@ pub fn scan_file(
             // an out-of-range index); the interposition, relaxation, and GOT-key
             // decisions below all reuse it instead of re-deriving it from the
             // symbol table per predicate.
-            let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
-                .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
+            let gidx = mapped_global(file_globals, obj.first_global, si);
             if has_ifuncs {
                 // Same answer as `ifunc_target`, via one flag byte for
                 // globals; local ifuncs read their own symbol directly.

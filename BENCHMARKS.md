@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-183 rounds of updates follow, newest first. This section is the distillation:
+184 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,59 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 184): hoist the per-file relocation map
+
+The x86-64 relocation scan resolves almost one million W8 symbol references.
+For each one it re-indexed `resolution.file_globals` by file, tested the symbol
+against both `first_global` and `symbols.len()`, then indexed the resulting
+per-file slice with another upper-bound check. The per-file slice itself has
+exactly one entry for every symbol from `first_global` onward, so it already
+encodes the necessary upper bound.
+
+`scan_file` now hoists that slice once. Its small `mapped_global` accessor does
+one local/global split and a checked lookup in the hoisted slice. This remains
+safe even for malformed non-allocated sections, whose relocation indices are
+deliberately validated only at their eventual consumer. No unsafe indexing or
+weaker malformed-input handling is part of the accepted change.
+
+After a canonical three-pass PGO retrain, the shipping same-run one-worker
+gate reports:
+
+| workload | round 183 Ir | round 184 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,465,626 | 37,402,468 | -0.16% |
+| W5 | 49,109,924 | 49,076,355 | -0.06% |
+| W6 | 397,295,943 | 394,147,165 | **-0.79%** |
+| W8 | 466,741,768 | 463,644,831 | **-0.66%** |
+| musl | 5,077,351 | 5,071,608 | -0.11% |
+| W6 null | 1,718,031 | 1,716,466 | -0.09% |
+
+Cachegrind attributes the W8 reduction directly to `scan_file`: its aggregate
+instructions fall 29,107,913 -> 26,090,430 (-10.37%) and data reads fall
+9,198,699 -> 8,414,568 (-8.52%). Whole-link W8 instructions fall 0.67%; the
+scan's last-level misses are flat (248,949 -> 248,941), so this is redundant
+mapping/check work removed rather than a locality trade. The corresponding
+plain-build gate was W6 -0.70% and W8 -0.57%. The end-to-end wall effect is
+below this host's floor, so no wall-time percentage is claimed.
+
+Two nearby variants were rejected. Fusing cold section-name-length generation
+into the parser's structural section walk sounded like one less dense pass but
+added 0.39% W6 and 0.31% W8 instructions: its per-section optional-cache path
+cost more than the already-hot second walk. An unchecked global-map accessor
+saved only another 0.04% before PGO, but its proof excluded a malformed
+non-allocated section classified into an allocated output group. The final
+checked-slice form keeps nearly the whole win without that assumption.
+
+W6 and W8 remain byte-identical to round 183 (SHA-256 respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`),
+repeat deterministically, and execute. The source-matched profile SHA-256 is
+`dda6dadf34a5ab1d19fcdda4a0dc8310e8304b3459a7d45061c3d0ce2282d2eb`.
+The full suite is green: 173 ELF integration tests (including the focused
+malformed-object mutations); 50/50 ELF, 30/30 PE and 30/30 Mach-O differential
+programs; all eight 20-second fuzzers; 475 incremental soak cycles;
+byte-identical self-host; and the available transitive-link/ICF corpus checks.
 
 ## Update — 2026-08-06 (round 183): hash build IDs with parallel AES lanes
 
