@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-175 rounds of updates follow, newest first. This section is the distillation:
+176 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,55 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 176): bounded SMT reserve for substantial links
+
+The default pool deliberately used one worker per physical core on large SMT
+hosts: unrestricted logical-CPU pools lose badly to rayon's spin tax. A fresh
+worker sweep exposed a second regime inside that result. Under a 16-logical-CPU
+P-core affinity, the sustained W6/W8/W10 links consistently prefer 12 workers
+to the physical-core baseline of eight, while tiny links still prefer the
+baseline. The sizing policy now adds `physical / 2` SMT workers (capped at
+eight) only for a link that is either at least 24 MiB or contains at least 512
+objects averaging 4 KiB. This includes the relocation-heavy mold links but
+excludes W1's 2000 ultra-tiny objects and W5's 301-object debug link.
+
+Pinned to CPUs 0-15, the final PGO binary versus round 175, 101 interleaved
+pairs with the output cache disabled:
+
+| workload | round 175 median | round 176 median | paired ratio |
+|---|---:|---:|---:|
+| W6 | 26.59 ms | 25.36 ms | **0.957** |
+| W8 | 27.32 ms | 26.30 ms | **0.963** |
+| W10 | 28.92 ms | 27.84 ms | **0.961** |
+
+The one-worker PGO instruction gate is neutral (`-0.43%` to `+0.10%` across
+the six rows), confirming that this is parallel throughput rather than a
+serial-code trade. On unrestricted affinity, a separate 61-pair non-PGO check
+left musl/W1/W5 neutral (`1.020`, `1.005`, `1.006` paired ratios—the musl
+difference is about 2 us) while improving W6/W8/W10 by 3.9%, 2.5%, and 2.8%.
+
+The corresponding 101-run head-to-head against Wild:
+
+| workload | Bald median | Wild median | Bald vs Wild |
+|---|---:|---:|---:|
+| W6 | **25.54 ms** | 26.47 ms | **3.5% faster** |
+| W8 | 26.36 ms | **25.65 ms** | 2.8% slower |
+| W10 | **28.43 ms** | 29.68 ms | **4.2% faster** |
+
+This round also tested and rejected three plausible structural changes. Fusing
+static-symbol emission into the layout symbol walks saved about 1% of
+deterministic instructions but regressed W8 wall time by about 1%; grouping
+copy jobs by input file added 0.8-1.2% instructions; and replacing the final
+unmap with `mprotect` does not permit immediate execution (`ETXTBSY` remains),
+while `MADV_DONTNEED` itself costs only about 0.24-0.32 ms. Disabling populated
+output mappings lost 1.6% on W6. All were reverted.
+
+W8 remains reproducible across two fresh 12-thread links and byte-identical to
+the established oracle (SHA-256
+`3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`),
+and the product executes. The full suite is green, 60/60 randomized programs
+matched GNU ld, and the available transitive-link and ICF corpus checks pass.
 
 ## Update — 2026-08-05 (round 175): let libc scan proven-terminated ELF names
 

@@ -267,8 +267,9 @@ fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
             bald_args::InputKind::Lib(_) | bald_args::InputKind::Framework(_) => LIB_NOMINAL,
         };
         priced += 1;
-        // Decided — no remaining input can make this link small again.
-        if total >= pool::SMALL_LINK_BYTES {
+        // Decided — the byte-large SMT class cannot be undone by any
+        // remaining input, so further metadata probes cannot affect sizing.
+        if total >= pool::SMT_LINK_BYTES {
             return InputEstimate {
                 bytes: Some(total),
                 prefer_known_len: total > priced as u64 * bald_input::SMALL_READ_LIMIT,
