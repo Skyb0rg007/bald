@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-172 rounds of updates follow, newest first. This section is the distillation:
+173 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,59 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 173): stop storing a route its shard already knows
+
+Round 172 made the deterministic name value a routing decision and the keyed
+NH value the table identity, but every resolution entry still retained both
+64-bit values. Once a name has selected one of 16 shards, storing the entire
+route in that shard is redundant. The main interning entry is now
+`(identity, length, global index)`, 16 bytes instead of 24. The lazy-symbol,
+definition-state and COMDAT tables use the same compact identity, and the
+phase-1 occurrence stream drops from 24 to 16 bytes because its containing
+slice already identifies the route.
+
+The keyed identity still covers every byte and incorporates the exact name
+length. Its per-pair collision bound remains about 2^-63 for distinct names;
+length is also compared directly, and sharded tables independently require
+the same deterministic route. The public route was never part of the
+adversarial guarantee: round 172 deliberately made route collisions trivial
+while keeping the keyed identity unpredictable.
+
+A matched non-PGO comparison showed the direct work and footprint effect
+before PGO layout could move it:
+
+| workload | round 172 | round 173 | delta |
+|---|---:|---:|---:|
+| W1 | 39,705,969 | 39,696,466 | -0.02% |
+| W5 | 52,810,471 | 52,768,138 | -0.08% |
+| W6 | 483,320,221 | 481,676,629 | **-0.34%** |
+| W8 | 559,039,107 | 557,369,344 | **-0.29%** |
+| musl | 5,595,000 | 5,567,151 | **-0.49%** |
+| W6 null link | 1,727,825 | 1,727,014 | -0.04% |
+
+After a source-matched full-corpus retrain, the shipping PGO gate reports:
+
+| workload | round 172 | round 173 | delta |
+|---|---:|---:|---:|
+| W1 | 39,166,691 | 39,362,524 | +0.49% |
+| W5 | 50,762,170 | 50,495,950 | **-0.52%** |
+| W6 | 452,216,259 | 450,565,752 | **-0.36%** |
+| W8 | 526,222,735 | 523,288,899 | **-0.55%** |
+| musl | 5,133,703 | 5,139,519 | +0.11% |
+| W6 null link | 1,735,509 | 1,737,695 | +0.12% |
+
+Every row passes the +1.50% regression ceiling. Extending the compaction to
+the persistent `GsymMeta` cache was measured separately and rejected: despite
+shrinking that stream from 24 to 16 bytes, a source-matched PGO retrain made
+W5 +0.89%, W6 +0.25% and W8 +0.19% versus round 172. Only the profitable
+transient-table/occurrence change remains.
+
+W8 is byte-identical to round 172 (SHA-256
+`3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`),
+and W6/W8 execute. The full suite is green (173 ELF integration tests plus
+the other platform suites, with 86 skips visible), and 60/60 randomized
+programs matched GNU ld.
 
 ## Update — 2026-08-05 (round 172): make deterministic symbol routing constant-work
 

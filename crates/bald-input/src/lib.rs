@@ -839,8 +839,8 @@ pub fn name_bytes_hash(name: &[u8]) -> u64 {
 // --- Keyed confirmation hash for symbol-name identity. ---------------------
 //
 // Every hash table keyed on symbol names uses the keyed lane below for bucket
-// placement and must still CONFIRM equality. Confirming with
-// memcmp is a full pass over the name — ~500k confirmations of ~100-byte
+// placement and identity. Confirming with memcmp is a full pass over the name
+// — ~500k confirmations of ~100-byte
 // mangled names on a large C++ link, almost all of them true matches
 // (the same name defined in hundreds of objects), measured ~5% of the
 // link. Confirming with the deterministic route sample alone would be
@@ -852,12 +852,12 @@ pub fn name_bytes_hash(name: &[u8]) -> u64 {
 // process. For ANY two distinct names, over the key draw, the probability
 // their confirm values collide is ~2^-63 (NH's 2^-64 almost-universality
 // plus the 128->64 fold) — an attacker without the key cannot do better
-// than that by construction, and accidental collision alongside the
-// deterministic route and length add another screen, but soundness and
+// than that by construction. Tables also compare length, and sharded tables
+// independently require the same deterministic route, but soundness and
 // adversarial resistance do not assume those public bits are independent.
-// Names never contain NUL, the padded word stream appends the byte length,
-// and different word counts engage fresh key words, so distinct names map
-// to distinct NH message vectors.
+// Names never contain NUL, the padded word stream appends the byte length, and
+// different word counts engage fresh key words, so distinct names map to
+// distinct NH message vectors.
 //
 // The ROUTING sample stays keyless and deterministic on purpose: shard
 // assignment decides interning order and thus output symbol order, and a
@@ -916,8 +916,8 @@ fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
         if !os_random(k.as_mut_ptr().cast(), bytes) {
             // Fallback entropy (containers without getrandom): ASLR + time.
             // Weaker, but the scheme degrades toward "hard to predict", never
-            // toward wrong linking — equality still requires the length and
-            // independent deterministic route sample to agree.
+            // toward wrong linking — equality still requires the length to
+            // agree, and sharded tables also require the deterministic route.
             let t = std::time::SystemTime::UNIX_EPOCH
                 .elapsed()
                 .map(|d| d.as_nanos())
