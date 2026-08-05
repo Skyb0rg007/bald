@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-174 rounds of updates follow, newest first. This section is the distillation:
+175 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,46 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 175): let libc scan proven-terminated ELF names
+
+ELF string tables are required to end in NUL. Once the last byte of the
+remaining table proves a terminator exists, `strlen` is therefore bounded by
+the Rust slice and safe to call. On x86-64 Bald now uses glibc's
+IFUNC-selected assembly scanner for that normal case. Malformed or synthetic
+slices without a final NUL retain round 174's bounded AVX2/SSE2 implementation,
+so the optimization does not turn a bad string table into an out-of-bounds
+read.
+
+The source-matched non-PGO gate reports:
+
+| workload | round 174 | round 175 | delta |
+|---|---:|---:|---:|
+| W1 | 39,093,307 | 38,704,375 | **-0.99%** |
+| W5 | 52,330,079 | 52,115,978 | **-0.40%** |
+| W6 | 475,205,690 | 471,651,706 | **-0.74%** |
+| W8 | 551,125,985 | 548,510,527 | **-0.47%** |
+| musl | 5,612,906 | 5,609,875 | -0.05% |
+| W6 null link | 1,727,374 | 1,744,584 | +0.99% |
+
+After retraining on the full corpus, the shipping PGO gate is stronger:
+
+| workload | round 174 | round 175 | delta |
+|---|---:|---:|---:|
+| W1 | 39,089,162 | 38,288,672 | **-2.04%** |
+| W5 | 50,554,644 | 49,814,634 | **-1.46%** |
+| W6 | 446,126,876 | 440,031,492 | **-1.36%** |
+| W8 | 518,940,238 | 513,379,041 | **-1.07%** |
+| musl | 5,098,228 | 5,113,306 | +0.29% |
+| W6 null link | 1,728,722 | 1,736,767 | +0.46% |
+
+Every row passes the +1.50% regression ceiling. W8 remains byte-identical to
+round 174 and to a second fresh round-175 link (SHA-256
+`3662e8328628ccb3e59fc68927e5a9da076fa3fc4bc942c58d0c344d42358bd0`),
+and the product executes. The full suite is green (173 ELF integration tests
+plus the other platform suites, with 86 skips visible), 60/60 randomized
+programs matched GNU ld, and the available transitive-link and ICF corpus
+checks pass.
 
 ## Update — 2026-08-05 (round 174): select the SIMD string scanner once
 

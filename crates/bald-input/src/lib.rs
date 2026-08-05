@@ -617,6 +617,14 @@ static NUL_LEN_IMPL: std::sync::atomic::AtomicPtr<()> =
 fn nul_len(rest: &[u8]) -> usize {
     #[cfg(target_arch = "x86_64")]
     {
+        // ELF string tables are required to end in NUL. Proving that byte is
+        // present makes libc's IFUNC-selected strlen safe here; its assembly
+        // scanner is more aggressively tuned than an intrinsic loop. Keep
+        // the bounded implementation for malformed or synthetic slices.
+        if rest.last() == Some(&0) {
+            // SAFETY: the last-byte check proves a NUL exists within rest.
+            return unsafe { libc::strlen(rest.as_ptr().cast()) };
+        }
         // Dispatch through a self-patching function pointer. Only the first
         // call performs feature detection; subsequent calls are one relaxed
         // load plus an indirect call to the selected implementation.
