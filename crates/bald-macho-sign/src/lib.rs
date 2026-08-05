@@ -45,7 +45,11 @@ pub fn build(
     let ident_off = CD_HEADER as u32;
     let hash_off = ident_off + ident.len() as u32 + 1; // no special slots
     let flags = CS_ADHOC | CS_LINKER_SIGNED;
-    let exec_flags = if main_binary { CS_EXECSEG_MAIN_BINARY } else { 0 };
+    let exec_flags = if main_binary {
+        CS_EXECSEG_MAIN_BINARY
+    } else {
+        0
+    };
 
     cd.extend_from_slice(&CSMAGIC_CODEDIRECTORY.to_be_bytes());
     cd.extend_from_slice(&(cd_len as u32).to_be_bytes());

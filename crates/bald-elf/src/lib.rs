@@ -755,7 +755,10 @@ mod relr_tests {
         let mut decoded = decode_relr(&words);
         decoded.sort_unstable();
         decoded.dedup();
-        assert_eq!(decoded, sorted, "RELR roundtrip mismatch for {sorted:?} -> {words:x?}");
+        assert_eq!(
+            decoded, sorted,
+            "RELR roundtrip mismatch for {sorted:?} -> {words:x?}"
+        );
     }
 
     #[test]
@@ -775,7 +778,11 @@ mod relr_tests {
         roundtrip(v.clone());
         let mut a = v.clone();
         let words = encode_relr(&mut a);
-        assert!(words.len() < 10, "dense run did not compress: {} words", words.len());
+        assert!(
+            words.len() < 10,
+            "dense run did not compress: {} words",
+            words.len()
+        );
     }
 
     #[test]
@@ -804,7 +811,11 @@ mod relr_tests {
         let n0 = encode_relr(&mut a).len();
         for shift in [0x1000u64, 0x100000, 0x8, 0x800000] {
             let mut b: Vec<u64> = base.iter().map(|x| x + shift).collect();
-            assert_eq!(encode_relr(&mut b).len(), n0, "size changed under shift {shift:#x}");
+            assert_eq!(
+                encode_relr(&mut b).len(),
+                n0,
+                "size changed under shift {shift:#x}"
+            );
         }
     }
 
@@ -824,6 +835,10 @@ mod relr_tests {
         }
         let n = v.len();
         let words = encode_relr(&mut v);
-        assert!(words.len() * 8 < n * 24 / 4, "RELR not compact: {} words for {n} relocs", words.len());
+        assert!(
+            words.len() * 8 < n * 24 / 4,
+            "RELR not compact: {} words for {n} relocs",
+            words.len()
+        );
     }
 }

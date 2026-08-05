@@ -60,12 +60,12 @@
 //! constants having distinct addresses, and a partial object is exactly the
 //! input a later link might take such a difference from.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 use std::path::Path;
 
 use bald_macho::*;
-use bald_macho_core::{align_up, Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE};
+use bald_macho_core::{Arch, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, align_up};
 use bald_macho_input::MachoObject;
 
 /// One merged output section.
@@ -108,7 +108,10 @@ struct Strtab {
 impl Strtab {
     fn new() -> Self {
         // Index 0 is the empty string, which is what `n_strx == 0` means.
-        Strtab { bytes: vec![0], map: FxHashMap::default() }
+        Strtab {
+            bytes: vec![0],
+            map: FxHashMap::default(),
+        }
     }
     fn intern(&mut self, name: &[u8]) -> u32 {
         if name.is_empty() {
@@ -177,7 +180,11 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
     for o in objects.iter() {
         if Arch::from_cputype(o.cputype) != Some(arch) {
-            bail!("{}: mixed or unsupported architecture (cputype {:#x})", o.name, o.cputype);
+            bail!(
+                "{}: mixed or unsupported architecture (cputype {:#x})",
+                o.name,
+                o.cputype
+            );
         }
     }
 
@@ -267,31 +274,40 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         }
     }
 
-
     // --- Decide what to leave out. -----------------------------------------
     //
     // An atom goes only if EVERY definition on it lost the merge. Atoms that
     // alias (a C++ destructor emitted as both D1 and D2 at one address) share
     // a section, and one surviving name is enough to keep it.
-    let mut dropped: Vec<Vec<bool>> =
-        objects.iter().map(|o| vec![false; o.sections.len()]).collect();
+    let mut dropped: Vec<Vec<bool>> = objects
+        .iter()
+        .map(|o| vec![false; o.sections.len()])
+        .collect();
     {
-        let mut defs: Vec<Vec<u32>> =
-            objects.iter().map(|o| vec![0u32; o.sections.len()]).collect();
+        let mut defs: Vec<Vec<u32>> = objects
+            .iter()
+            .map(|o| vec![0u32; o.sections.len()])
+            .collect();
         let mut lost = defs.clone();
         for (oi, obj) in objects.iter().enumerate() {
             for (si, sym) in obj.symbols.iter().enumerate() {
                 if sym.is_stab() || !sym.is_defined_sect() {
                     continue;
                 }
-                if let Some(c) = obj.sym_sect.get(si).and_then(|&s| defs[oi].get_mut(s as usize)) {
+                if let Some(c) = obj
+                    .sym_sect
+                    .get(si)
+                    .and_then(|&s| defs[oi].get_mut(s as usize))
+                {
                     *c += 1;
                 }
             }
         }
         for &(oi, si) in &demoted {
-            if let Some(c) =
-                objects[oi].sym_sect.get(si).and_then(|&s| lost[oi].get_mut(s as usize))
+            if let Some(c) = objects[oi]
+                .sym_sect
+                .get(si)
+                .and_then(|&s| lost[oi].get_mut(s as usize))
             {
                 *c += 1;
             }
@@ -330,7 +346,9 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
                     if r.is_extern() {
                         continue;
                     }
-                    let Some(t) = (r.symbolnum() as usize).checked_sub(1) else { continue };
+                    let Some(t) = (r.symbolnum() as usize).checked_sub(1) else {
+                        continue;
+                    };
                     if dropped[oi].get(t) != Some(&true) {
                         continue;
                     }
@@ -370,7 +388,9 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
                     }) {
                         continue;
                     }
-                    let Some(t) = (r.symbolnum() as usize).checked_sub(1) else { continue };
+                    let Some(t) = (r.symbolnum() as usize).checked_sub(1) else {
+                        continue;
+                    };
                     if dropped[oi].get(t) == Some(&true) {
                         dropped[oi][t] = false;
                         changed = true;
@@ -397,8 +417,10 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
     //
     // ld64 keeps exactly the referenced ones; so does this.
     {
-        let mut referenced: Vec<Vec<bool>> =
-            objects.iter().map(|o| vec![false; o.sections.len()]).collect();
+        let mut referenced: Vec<Vec<bool>> = objects
+            .iter()
+            .map(|o| vec![false; o.sections.len()])
+            .collect();
         for (oi, obj) in objects.iter().enumerate() {
             for (si, sec) in obj.sections.iter().enumerate() {
                 if dropped[oi][si] {
@@ -467,7 +489,9 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
     // Where a byte offset inside a section ends up once records are removed,
     // or None if it is inside one of them.
     let carved_off = |oi: usize, si: usize, off: u64| -> Option<u64> {
-        let Some(rm) = carve.get(&(oi, si)) else { return Some(off) };
+        let Some(rm) = carve.get(&(oi, si)) else {
+            return Some(off);
+        };
         let rec = (off / CU_RECORD) as usize;
         if rm.get(rec) == Some(&true) {
             return None;
@@ -565,8 +589,11 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
             // first occurrence and this loop visits inputs in the same order,
             // so the representative is always placed before its duplicates.
             if let Some(&(roi, rsi)) = folds.get(&(oi, si)) {
-                let placed =
-                    if roi == oi { p.get(rsi).copied().flatten() } else { place[roi][rsi] };
+                let placed = if roi == oi {
+                    p.get(rsi).copied().flatten()
+                } else {
+                    place[roi][rsi]
+                };
                 if let Some((ridx, roff)) = placed {
                     // Same output section, and its offset must still satisfy
                     // THIS section's alignment — equal for `__cstring`, but
@@ -601,7 +628,10 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
     });
     if order.len() > 255 {
         // nlist_64.n_sect is a byte, so a symbol could not name section 256.
-        bail!("-r output would have {} sections; the limit is 255", order.len());
+        bail!(
+            "-r output would have {} sections; the limit is 255",
+            order.len()
+        );
     }
     // out_number[i] = 1-based section number of output section i.
     let mut out_number = vec![0u32; out.len()];
@@ -631,7 +661,9 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
     // --- Section contents. -------------------------------------------------
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
-            let Some((idx, off)) = place[oi][si] else { continue };
+            let Some((idx, off)) = place[oi][si] else {
+                continue;
+            };
             if out[idx].zerofill {
                 continue;
             }
@@ -648,7 +680,9 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
                     continue;
                 }
                 let s = k * CU_RECORD as usize;
-                let Some(rec) = bytes.get(s..s + CU_RECORD as usize) else { continue };
+                let Some(rec) = bytes.get(s..s + CU_RECORD as usize) else {
+                    continue;
+                };
                 out[idx].bytes[w..w + rec.len()].copy_from_slice(rec);
                 w += rec.len();
             }
@@ -703,23 +737,47 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         // Three N_SO entries open a unit, as ld64 writes them: an empty one,
         // then the directory (trailing slash included), then the base name.
         let src = bald_macho_input::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
-        syms.push(Nlist64 { n_strx: 0, n_type: N_SO, n_sect: 1, n_desc: 0, n_value: 0 });
+        syms.push(Nlist64 {
+            n_strx: 0,
+            n_type: N_SO,
+            n_sect: 1,
+            n_desc: 0,
+            n_value: 0,
+        });
         let (dir, base) = match src.rfind('/') {
             Some(k) => (&src[..k + 1], &src[k + 1..]),
             None => ("", src.as_str()),
         };
         if !dir.is_empty() {
             let strx = strtab.intern(dir.as_bytes());
-            syms.push(Nlist64 { n_strx: strx, n_type: N_SO, n_sect: 0, n_desc: 0, n_value: 0 });
+            syms.push(Nlist64 {
+                n_strx: strx,
+                n_type: N_SO,
+                n_sect: 0,
+                n_desc: 0,
+                n_value: 0,
+            });
         }
         let strx = strtab.intern(base.as_bytes());
-        syms.push(Nlist64 { n_strx: strx, n_type: N_SO, n_sect: 0, n_desc: 0, n_value: 0 });
+        syms.push(Nlist64 {
+            n_strx: strx,
+            n_type: N_SO,
+            n_sect: 0,
+            n_desc: 0,
+            n_value: 0,
+        });
         // N_OSO names the object to read DWARF from. Its value is a timestamp
         // ld64 uses to detect a stale object; 0 disables that check, which is
         // what keeps the output reproducible.
         let oso = bald_macho_input::oso_path(&obj.name);
         let strx = strtab.intern(oso.as_bytes());
-        syms.push(Nlist64 { n_strx: strx, n_type: N_OSO, n_sect: 0, n_desc: 1, n_value: 0 });
+        syms.push(Nlist64 {
+            n_strx: strx,
+            n_type: N_OSO,
+            n_sect: 0,
+            n_desc: 1,
+            n_value: 0,
+        });
 
         // One entry per defined symbol, mapping it to where it landed. A
         // function needs its SIZE too, as a second N_FUN with an empty name.
@@ -734,19 +792,26 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
             if name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l") {
                 continue;
             }
-            by_sect.entry(obj.sym_sect[syi] as usize).or_default().push((sym.n_value, syi));
+            by_sect
+                .entry(obj.sym_sect[syi] as usize)
+                .or_default()
+                .push((sym.n_value, syi));
         }
         let mut sects: Vec<usize> = by_sect.keys().copied().collect();
         sects.sort_unstable();
         for si in sects {
-            let Some(in_sec) = obj.sections.get(si) else { continue };
+            let Some(in_sec) = obj.sections.get(si) else {
+                continue;
+            };
             let mut group = by_sect.remove(&si).unwrap_or_default();
             group.sort_unstable();
             let is_code = in_sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
             for (k, &(value, syi)) in group.iter().enumerate() {
                 let sym = &obj.symbols[syi];
                 // A definition that was left out has no address to name.
-                let Some((n_sect, addr)) = located(oi, syi, sym) else { continue };
+                let Some((n_sect, addr)) = located(oi, syi, sym) else {
+                    continue;
+                };
                 let name = strtab.intern(obj.sym_name(sym));
                 if is_code {
                     let end = group
@@ -798,7 +863,13 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
             }
         }
         // Closes the compile unit.
-        syms.push(Nlist64 { n_strx: 0, n_type: N_SO, n_sect: 1, n_desc: 0, n_value: 0 });
+        syms.push(Nlist64 {
+            n_strx: 0,
+            n_type: N_SO,
+            n_sect: 1,
+            n_desc: 0,
+            n_value: 0,
+        });
     }
 
     for (oi, obj) in objects.iter().enumerate() {
@@ -845,7 +916,9 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
     // they are skipped here.
     for &(oi, si) in &demoted {
         let sym = &objects[oi].symbols[si];
-        let Some((sect, value)) = located(oi, si, sym) else { continue };
+        let Some((sect, value)) = located(oi, si, sym) else {
+            continue;
+        };
         syms.push(Nlist64 {
             n_strx: strtab.intern(objects[oi].sym_name(sym)),
             // Local, and never dead-strip-exempt: the whole point is that a
@@ -935,17 +1008,21 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
     // --- Rewrite relocations. ----------------------------------------------
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
-            let Some((idx, base)) = place[oi][si] else { continue };
+            let Some((idx, base)) = place[oi][si] else {
+                continue;
+            };
             for r in &sec.relocs {
                 // A relocation inside a record being removed goes with it.
-                let Some(within) = carved_off(oi, si, r.r_address as u64) else { continue };
+                let Some(within) = carved_off(oi, si, r.r_address as u64) else {
+                    continue;
+                };
                 let addr = base + within;
                 // How far the FIELD itself moved, which for a pc-relative
                 // relocation is subtracted from what it holds. Computed per
                 // relocation, not per section, because removing a record ahead
                 // of it moves it further than the section's own placement did.
-                let self_delta = (out[idx].addr + addr)
-                    .wrapping_sub(sec.addr.wrapping_add(r.r_address as u64));
+                let self_delta =
+                    (out[idx].addr + addr).wrapping_sub(sec.addr.wrapping_add(r.r_address as u64));
                 let Ok(r_address) = i32::try_from(addr) else {
                     bail!(
                         "-r output section ({},{}) exceeds 2 GiB; relocation offsets \
@@ -960,7 +1037,10 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
                 // same field a section-based relocation uses for its section
                 // index. Renumbering it would turn the addend into garbage.
                 if arch == Arch::Arm64 && rtype == ARM64_RELOC_ADDEND {
-                    out[idx].relocs.push(RelocationInfo { r_address, r_info: r.r_info });
+                    out[idx].relocs.push(RelocationInfo {
+                        r_address,
+                        r_info: r.r_info,
+                    });
                     continue;
                 }
                 if r.is_extern() {
@@ -1127,7 +1207,9 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
     // Header. MH_SUBSECTIONS_VIA_SYMBOLS is a promise about every byte of the
     // output, so it survives only if every input made it.
     let subsections = !objects.is_empty()
-        && objects.iter().all(|o| o.flags & MH_SUBSECTIONS_VIA_SYMBOLS != 0);
+        && objects
+            .iter()
+            .all(|o| o.flags & MH_SUBSECTIONS_VIA_SYMBOLS != 0);
     let header = MachHeader64 {
         magic: MH_MAGIC_64,
         cputype: arch.cputype(),
@@ -1137,7 +1219,11 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         filetype: MH_OBJECT,
         ncmds,
         sizeofcmds,
-        flags: if subsections { MH_SUBSECTIONS_VIA_SYMBOLS } else { 0 },
+        flags: if subsections {
+            MH_SUBSECTIONS_VIA_SYMBOLS
+        } else {
+            0
+        },
         reserved: 0,
     };
     let mut off = 0usize;

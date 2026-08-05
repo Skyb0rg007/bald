@@ -3,19 +3,17 @@
 //! builds DynInfo (dynsym, versioning, PLT, COPY relocations), counts every
 //! dynamic relocation, and sizes the synthetic sections.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
 use bald_input::FileRef;
-use bald_layout_bin::Bin;
 use bald_layout_types::*;
-use bald_reloc::{
-    base_relative_global, base_relative_target, interposable_gidx, scan_file,
-    ScanResult,
-};
 pub use bald_reloc::relr_addresses;
+use bald_reloc::{
+    ScanResult, base_relative_global, base_relative_target, interposable_gidx, scan_file,
+};
 use bald_resolve::{Definition, Resolution};
 
 /// O(1) name tag for the auto-export Bloom prescreen: length plus the
@@ -281,8 +279,7 @@ pub fn scan_pre(
             // SCALING; it is not evidence that a parallel construct is losing
             // to its serial form. Only a fixed-thread-count A/B shows that.
             use std::sync::atomic::{AtomicU64, Ordering};
-            let bloom: Vec<AtomicU64> =
-                (0..bits / 64).map(|_| AtomicU64::new(0)).collect();
+            let bloom: Vec<AtomicU64> = (0..bits / 64).map(|_| AtomicU64::new(0)).collect();
             resolution.globals.par_iter().for_each(|g| {
                 let t = quick_tag(g.name);
                 let (b1, b2) = (t as usize & mask, (t >> 21) as usize & mask);
@@ -392,8 +389,8 @@ pub fn scan_pre(
     // numerous and small relative to the worker count, and rayon steals.
     // Indexed collect + serial unwrap; see `par_collect_ok` for why the
     // direct `Result<Vec<_>>` collect is avoided.
-    let per_file_got: Vec<ScanResult> = bald_input::par_collect_ok(
-        files.par_iter().enumerate().map(|(file_idx, obj)| {
+    let per_file_got: Vec<ScanResult> =
+        bald_input::par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
             scan_file(
                 opts.arch,
                 file_idx as u32,
@@ -414,19 +411,24 @@ pub fn scan_pre(
                 shared,
                 has_ifuncs,
             )
-        }),
-    )?;
-
+        }))?;
 
     pmark("scan_files");
-    Ok(ScanPre { exports, export_node, explicit_ver, preemptible, per_file_got })
+    Ok(ScanPre {
+        exports,
+        export_node,
+        explicit_ver,
+        preemptible,
+        per_file_got,
+    })
 }
 
 pub fn build_dynamic_shape(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
-    bin: &mut Bin,
+    outsecs: &mut OutSecs,
+    placements: &[&'static mut [Placement]],
     opts: &Options,
     pre: Option<ScanPre>,
 ) -> Result<DynShape> {
@@ -458,7 +460,9 @@ pub fn build_dynamic_shape(
     // we fall back to .rela.dyn.
     let relr_needs_marker = pack_relative_relocs && pic && (shared || !dsos.is_empty());
     let relr_provider: Option<u32> = if relr_needs_marker {
-        dsos.iter().position(|d| d.provides_relr_ver).map(|i| i as u32)
+        dsos.iter()
+            .position(|d| d.provides_relr_ver)
+            .map(|i| i as u32)
     } else {
         None
     };
@@ -474,8 +478,6 @@ pub fn build_dynamic_shape(
             st0 = now;
         }
     };
-    let outsecs = &mut bin.outsecs;
-    let placements = &bin.placements;
     // --- Exported defined globals: every shared library exports its defined,
     // default-visibility globals; an executable does the same only under
     // -E/--export-dynamic (so a dlopen'd plugin or a DSO can bind back to
@@ -492,7 +494,13 @@ pub fn build_dynamic_shape(
             scan_pre(files, dsos, resolution, &views, &flags, opts)?
         }
     };
-    let ScanPre { exports, export_node, explicit_ver, preemptible, per_file_got } = pre;
+    let ScanPre {
+        exports,
+        export_node,
+        explicit_ver,
+        preemptible,
+        per_file_got,
+    } = pre;
     smark("exports+preempt+scan");
     let mut got = GotTable::default();
     let mut iplt = IpltTable::default();
@@ -596,9 +604,7 @@ pub fn build_dynamic_shape(
             // A gidx lands here either as a DSO import or as a preemptible
             // export of this shared library (interposable_gidx).
             let (sym_type, size, is_import) = match g.def {
-                bald_resolve::Definition::Dynamic { sym_type, size, .. } => {
-                    (sym_type, size, true)
-                }
+                bald_resolve::Definition::Dynamic { sym_type, size, .. } => (sym_type, size, true),
                 bald_resolve::Definition::Section(r) => {
                     let sym = &files[r.file as usize].symbols[r.sym as usize];
                     (sym.sym_type(), sym.st_size, false)
@@ -859,9 +865,12 @@ pub fn build_dynamic_shape(
                 let ver = match g.def {
                     // NO_DSO: a symbol left undefined in a shared library (no
                     // owning DSO, hence no version) — bound at load time.
-                    Definition::Dynamic { dso, .. } if dso != bald_resolve::NO_DSO => {
-                        dsos[dso as usize].defs.get(g.name).and_then(|s| s.version).map(|v| (dso, v))
-                    }
+                    Definition::Dynamic { dso, .. } if dso != bald_resolve::NO_DSO => dsos
+                        [dso as usize]
+                        .defs
+                        .get(g.name)
+                        .and_then(|s| s.version)
+                        .map(|v| (dso, v)),
                     _ => None,
                 };
                 match ver {
@@ -897,7 +906,10 @@ pub fn build_dynamic_shape(
                     let name_off = d.dynstr.len() as u32;
                     d.dynstr.extend_from_slice(RELR_VER);
                     d.dynstr.push(0);
-                    per_dso.entry(dso).or_default().push((elf_hash(RELR_VER), i, name_off));
+                    per_dso
+                        .entry(dso)
+                        .or_default()
+                        .push((elf_hash(RELR_VER), i, name_off));
                     i
                 });
             }
@@ -978,35 +990,42 @@ pub fn build_dynamic_shape(
         // partial sums merge trivially and order can't matter.
         let dyn_ref = dyn_info.as_ref();
         let abs64_ref = &abs64_sites;
-        let per_file: Vec<(u64, u64)> = bald_input::par_collect_ok(
-            files.par_iter().enumerate().map(|(fi, obj)| -> Result<(u64, u64)> {
-                let (mut rel, mut sym) = (0u64, 0u64);
-                // The scan collected these under exactly this pass's section
-                // filter (placed, allocated, non-merge/eh) — walk the short
-                // list instead of every relocation in the file.
-                for &(shndx, ri) in &abs64_ref[fi] {
-                    let rela = &obj.relas_for(shndx as usize)?[ri as usize];
-                    let base_rel = base_relative_target(
-                        files,
-                        fi as u32,
-                        obj,
-                        resolution,
-                        dyn_ref,
-                        rela.sym(),
-                    );
-                    if pic && base_rel {
-                        rel += 1;
-                    } else if dyn_ref.is_some()
-                        && !base_rel
-                        && interposable_gidx(fi as u32, obj, resolution, &preemptible, rela.sym())
+        let per_file: Vec<(u64, u64)> =
+            bald_input::par_collect_ok(files.par_iter().enumerate().map(
+                |(fi, obj)| -> Result<(u64, u64)> {
+                    let (mut rel, mut sym) = (0u64, 0u64);
+                    // The scan collected these under exactly this pass's section
+                    // filter (placed, allocated, non-merge/eh) — walk the short
+                    // list instead of every relocation in the file.
+                    for &(shndx, ri) in &abs64_ref[fi] {
+                        let rela = &obj.relas_for(shndx as usize)?[ri as usize];
+                        let base_rel = base_relative_target(
+                            files,
+                            fi as u32,
+                            obj,
+                            resolution,
+                            dyn_ref,
+                            rela.sym(),
+                        );
+                        if pic && base_rel {
+                            rel += 1;
+                        } else if dyn_ref.is_some()
+                            && !base_rel
+                            && interposable_gidx(
+                                fi as u32,
+                                obj,
+                                resolution,
+                                &preemptible,
+                                rela.sym(),
+                            )
                             .is_some()
-                    {
-                        sym += 1;
+                        {
+                            sym += 1;
+                        }
                     }
-                }
-                Ok((rel, sym))
-            }),
-        )?;
+                    Ok((rel, sym))
+                },
+            ))?;
         for (r, s) in per_file {
             relative_count += r;
             symbolic_count += s;
@@ -1025,8 +1044,7 @@ pub fn build_dynamic_shape(
                     let is_glob = dyn_info
                         .as_ref()
                         .is_some_and(|d| d.glob_dat.contains(&gidx));
-                    if !is_glob
-                        && base_relative_global(files, resolution, dyn_info.as_ref(), gidx)
+                    if !is_glob && base_relative_global(files, resolution, dyn_info.as_ref(), gidx)
                     {
                         relative_count += 1;
                     }
@@ -1058,8 +1076,7 @@ pub fn build_dynamic_shape(
         // Shared libraries have no interpreter; neither does a static PIE
         // (its rcrt startup self-relocates via _DYNAMIC).
         if !shared && !dsos.is_empty() {
-            d.interp_sec =
-                Some(outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS));
+            d.interp_sec = Some(outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS));
             outsecs[d.interp_sec.unwrap() as usize].size = interp.len() as u64 + 1;
         }
         d.dynsym_sec = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
@@ -1175,18 +1192,12 @@ pub fn build_dynamic_shape(
             o.align = 8;
             o.size = n * 24;
             d.rela_plt_sec = Some(s);
-            let s = outsecs.get_sec(b".plt",
-                SHF_ALLOC | SHF_EXECINSTR,
-                SHT_PROGBITS,
-            );
+            let s = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
             let o = &mut outsecs[s as usize];
             o.align = 16;
             o.size = opts.arch.plt0_size() + n * PLT_ENTRY_SIZE; // + PLT0
             d.plt_sec = Some(s);
-            let s = outsecs.get_sec(b".got.plt",
-                SHF_ALLOC | SHF_WRITE,
-                SHT_PROGBITS,
-            );
+            let s = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
             let o = &mut outsecs[s as usize];
             o.align = 8;
             o.size = (opts.arch.got_plt_reserved() + n) * 8;
@@ -1195,7 +1206,12 @@ pub fn build_dynamic_shape(
         // Locate init/fini sections so the loader can run
         // constructors/destructors (DT_INIT_ARRAY etc.) — without these,
         // ctors silently don't run in dynamic/PIE executables.
-        let find = |name: &[u8]| outsecs.iter().position(|s| s.name == name).map(|i| i as u32);
+        let find = |name: &[u8]| {
+            outsecs
+                .iter()
+                .position(|s| s.name == name)
+                .map(|i| i as u32)
+        };
         d.init_sec = find(b".init");
         d.fini_sec = find(b".fini");
         d.init_array_sec = find(b".init_array");
@@ -1229,7 +1245,12 @@ pub fn build_dynamic_shape(
         if shared && bsymbolic == bald_args::Bsymbolic::All {
             d.dt_flags |= DF_SYMBOLIC;
         }
-        if shared && got.entries.iter().any(|(e, _)| matches!(e, GotEntry::TpOff(_))) {
+        if shared
+            && got
+                .entries
+                .iter()
+                .any(|(e, _)| matches!(e, GotEntry::TpOff(_)))
+        {
             d.dt_flags |= DF_STATIC_TLS;
         }
 
@@ -1248,10 +1269,7 @@ pub fn build_dynamic_shape(
             + u64::from(pie) // DT_FLAGS_1 = DF_1_PIE
             + u64::from(d.dt_flags != 0) // DT_FLAGS
             + 1; // NULL
-        d.dynamic_sec = outsecs.get_sec(b".dynamic",
-            SHF_ALLOC | SHF_WRITE,
-            SHT_DYNAMIC,
-        );
+        d.dynamic_sec = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
         let o = &mut outsecs[d.dynamic_sec as usize];
         o.align = 8;
         o.size = d.dyn_count * 16;
@@ -1282,33 +1300,12 @@ pub fn build_dynamic_shape(
         (Some(i), Some(g), rela)
     };
 
-    // --- Parse and lay out .eh_frame fragments (CIE dedup, dead-FDE drop),
-    // then size the synthetic .eh_frame and .eh_frame_hdr sections.
-    // Skip the whole-link placement scan when binning saw no .eh_frame
-    // input at all (e.g. C compiled without unwind tables).
+    // .eh_frame collection is independent of this entire dynamic-shape
+    // build. The layout driver runs it alongside us and attaches its two
+    // synthetic sections afterwards; keeping it here serialized ~0.9 ms of
+    // parallel parsing after the mostly-serial merge/classify block.
     smark("synthetic");
-    let eh = if bin.has_eh_frame {
-        bald_eh_frame::collect(files, resolution, placements)?
-    } else {
-        Default::default()
-    };
-    smark("eh_collect");
-    let (eh_sec, eh_hdr_sec) = if eh.frags.is_empty() {
-        (None, None)
-    } else {
-        let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
-        let osec = &mut outsecs[sec as usize];
-        osec.align = osec.align.max(8);
-        osec.size = eh.size;
-        let hdr = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-        let osec = &mut outsecs[hdr as usize];
-        osec.align = 4;
-        // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
-        osec.size = 12 + eh.fde_count as u64 * 8;
-        (Some(sec), Some(hdr))
-    };
-    let got_sec = if got.entries.is_empty()
-        && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
+    let got_sec = if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
     {
         None
     } else {
@@ -1327,7 +1324,6 @@ pub fn build_dynamic_shape(
         Some(idx)
     };
 
-
     Ok(DynShape {
         got,
         iplt,
@@ -1336,9 +1332,9 @@ pub fn build_dynamic_shape(
         iplt_sec,
         igot_sec,
         rela_iplt_sec,
-        eh,
-        eh_sec,
-        eh_hdr_sec,
+        eh: Default::default(),
+        eh_sec: None,
+        eh_hdr_sec: None,
         got_sec,
     })
 }
@@ -1356,11 +1352,7 @@ fn excluded_from_exports(file_name: &str, exclude_libs: &[String]) -> bool {
     };
     let archive = &file_name[..paren];
     let base = archive.rsplit('/').next().unwrap_or(archive);
-    exclude_libs.iter().any(|e| {
-        e == "ALL"
-            || base == e
-            || base == format!("lib{e}.a")
-            || base == format!("{e}.a")
-    })
+    exclude_libs
+        .iter()
+        .any(|e| e == "ALL" || base == e || base == format!("lib{e}.a") || base == format!("{e}.a"))
 }
-

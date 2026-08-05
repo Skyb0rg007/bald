@@ -9,7 +9,9 @@ fn main() {
         offsets.push(strtab.len() as u32);
         let len = 40 + (x % 400) as usize;
         for _ in 0..len {
-            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
             strtab.push((x % 255) as u8 + 1);
         }
         strtab.push(0);

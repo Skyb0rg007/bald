@@ -6,7 +6,7 @@
 //! cache (mold's design doc calls this "effectively zero-cost", and both mold
 //! and wild do it this way).
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use memmap2::MmapMut;
 use rayon::prelude::*;
 use std::fs::OpenOptions;
@@ -16,10 +16,9 @@ use std::path::Path;
 use bald_elf::*;
 use bald_input::FileRef;
 use bald_layout_types::{
-    FragMap, GotTarget, Layout, DROPPED, EHDR_SIZE, EH_FRAME_SEC, MERGE_SEC,
-    PHDR_SIZE, SHDR_SIZE,
+    DROPPED, EH_FRAME_SEC, EHDR_SIZE, FragMap, GotTarget, Layout, MERGE_SEC, PHDR_SIZE, SHDR_SIZE,
 };
-use bald_output_apply::{apply_relocations, write32, write64, write_eh_frame, Job};
+use bald_output_apply::{Job, apply_relocations, write_eh_frame, write32, write64};
 use bald_output_dyn::write_dynamic;
 use bald_resolve::Resolution;
 
@@ -83,7 +82,10 @@ pub fn write(
     // collection, and (on one worker) the output-file open/rename-aside plus
     // the serial copy-job build — neither of which reads a symbol. Only
     // set_len/mmap need the symbol sizes, so they wait below.
-    let ((local_chunks, global_syms, local_idxs, global_origins), (file_res, jobs, job_gaps, upfront)) = rayon::join(
+    let (
+        (local_chunks, global_syms, local_idxs, global_origins),
+        (file_res, jobs, job_gaps, upfront),
+    ) = rayon::join(
         || {
             let t = std::time::Instant::now();
             let r = if strip {
@@ -92,7 +94,10 @@ pub fn write(
                 collect_symtab(files, resolution, layout)
             };
             if dbg {
-                eprintln!("write.collect_symtab: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+                eprintln!(
+                    "write.collect_symtab: {:.3} ms",
+                    t.elapsed().as_secs_f64() * 1e3
+                );
             }
             r
         },
@@ -182,8 +187,7 @@ pub fn write(
     let (symtab_size, strtab_size, first_global) = if strip {
         (0u64, 0u64, 0u32)
     } else {
-        let names: usize =
-            local_meta.iter().sum::<usize>() + global_meta.iter().sum::<usize>();
+        let names: usize = local_meta.iter().sum::<usize>() + global_meta.iter().sum::<usize>();
         (
             ((1 + n_locals + global_syms.len()) * size_of::<Sym>()) as u64,
             (1 + names) as u64,
@@ -252,7 +256,9 @@ pub fn write(
     let pop_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let pop_enabled =
         POPULATE_AVAILABLE && !std::env::var_os("BALD_POPULATE").is_some_and(|v| v == "0");
-    let pop_handle = if !pop_enabled { None } else {
+    let pop_handle = if !pop_enabled {
+        None
+    } else {
         let base = map.as_mut_ptr() as usize;
         let len = map.len();
         let content_len = symtab_off as usize;
@@ -312,7 +318,6 @@ pub fn write(
     let out: &mut [u8] = &mut map;
     mark("open+mmap");
 
-
     // Everything at or past `symtab_off` (symtab, strtab, shstrtab, section
     // headers) is metadata whose content depends only on layout — none of it
     // reads section bytes. Split the buffer there so the metadata half can be
@@ -348,26 +353,24 @@ pub fn write(
         write_eh_frame(out, files, layout)
     };
     let content_side = || -> Result<()> {
-    let ct0 = std::time::Instant::now();
-    let out = unsafe { content_view.slice() };
-    // Validate that job output ranges are disjoint and ascending — the
-    // parallel loop below hands each job a raw sub-slice, and this check is
-    // what makes those slices non-overlapping. (Materializing one &mut [u8]
-    // per job via split_at_mut was ~60k serial iterations plus a Vec on a
-    // large link; the ranges are the same either way. Fresh mmap pages are
-    // zero, so padding gaps need no explicit fill.)
-    let mut consumed = 0u64;
-    for job in &jobs {
-        if job.out_off < consumed || job.out_off + job.size > out.len() as u64 {
-            bail!("internal error: overlapping output ranges");
+        let ct0 = std::time::Instant::now();
+        let out = unsafe { content_view.slice() };
+        // Validate that job output ranges are disjoint and ascending — the
+        // parallel loop below hands each job a raw sub-slice, and this check is
+        // what makes those slices non-overlapping. (Materializing one &mut [u8]
+        // per job via split_at_mut was ~60k serial iterations plus a Vec on a
+        // large link; the ranges are the same either way. Fresh mmap pages are
+        // zero, so padding gaps need no explicit fill.)
+        let mut consumed = 0u64;
+        for job in &jobs {
+            if job.out_off < consumed || job.out_off + job.size > out.len() as u64 {
+                bail!("internal error: overlapping output ranges");
+            }
+            consumed = job.out_off + job.size;
         }
-        consumed = job.out_off + job.size;
-    }
-    let out_base = out.as_mut_ptr() as usize;
-    let job_gaps = &job_gaps;
-    jobs.par_iter()
-        .enumerate()
-        .for_each(|(ji, job)| {
+        let out_base = out.as_mut_ptr() as usize;
+        let job_gaps = &job_gaps;
+        jobs.par_iter().enumerate().for_each(|(ji, job)| {
             // Reused inode: this job also re-zeroes its section-internal
             // padding — the gap before it, and (for a section's last job)
             // the tail up to the section end, which merge fragments may
@@ -416,239 +419,304 @@ pub fn write(
                 // lock means another thread ALREADY panicked, and unwrapping would bury
                 // that first failure under a second one. Take the guard and let the
                 // original error surface.
-                *copy_err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                *copy_err
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
             }
         });
-    if dbg {
-        eprintln!("write.content.copy: {:.3} ms", ct0.elapsed().as_secs_f64() * 1e3);
-    }
-    // --- GOT contents (absolute addresses; no dynamic relocations in a
-    // static executable).
-    if let Some(got_sec) = layout.got_sec {
-        let osec = &layout.outsecs[got_sec as usize];
-        let tls_base = layout.tls.map(|t| t.vaddr).unwrap_or(0);
-        let target_value = |t: GotTarget| -> u64 {
-            match t {
-                GotTarget::Global(gidx) => resolution.globals[gidx as usize].value,
-                GotTarget::Local(f, s) => layout.values[f as usize][s as usize],
-            }
-        };
-        let dynamic_target = |t: GotTarget| -> bool {
-            matches!(t, GotTarget::Global(gidx) if matches!(
-                resolution.globals[gidx as usize].def,
-                bald_resolve::Definition::Dynamic { .. }
-            ))
-        };
-        for &(entry, goff) in &layout.got.entries {
-            let off = (osec.offset + goff) as usize;
-            match entry {
-                bald_layout_types::GotEntry::Addr(t) => {
-                    out[off..off + 8].copy_from_slice(&target_value(t).to_le_bytes());
+        if dbg {
+            eprintln!(
+                "write.content.copy: {:.3} ms",
+                ct0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        // --- GOT contents (absolute addresses; no dynamic relocations in a
+        // static executable).
+        if let Some(got_sec) = layout.got_sec {
+            let osec = &layout.outsecs[got_sec as usize];
+            let tls_base = layout.tls.map(|t| t.vaddr).unwrap_or(0);
+            let target_value = |t: GotTarget| -> u64 {
+                match t {
+                    GotTarget::Global(gidx) => resolution.globals[gidx as usize].value,
+                    GotTarget::Local(f, s) => layout.values[f as usize][s as usize],
                 }
-                // Loader-filled TP offsets stay zero: every one in a shared
-                // library (the module's TP offset is a load-time fact) and
-                // the imported-thread-local ones in executables (TPOFF64).
-                bald_layout_types::GotEntry::TpOff(t) => {
-                    if !(layout.shared || dynamic_target(t)) {
-                        let v = target_value(t).wrapping_sub(layout.tp_addr);
-                        out[off..off + 8].copy_from_slice(&v.to_le_bytes());
+            };
+            let dynamic_target = |t: GotTarget| -> bool {
+                matches!(t, GotTarget::Global(gidx) if matches!(
+                    resolution.globals[gidx as usize].def,
+                    bald_resolve::Definition::Dynamic { .. }
+                ))
+            };
+            for &(entry, goff) in &layout.got.entries {
+                let off = (osec.offset + goff) as usize;
+                match entry {
+                    bald_layout_types::GotEntry::Addr(t) => {
+                        out[off..off + 8].copy_from_slice(&target_value(t).to_le_bytes());
                     }
-                }
-                // tls_index: the module id is always loader-filled
-                // (DTPMOD64); the offset half is a link-time constant for
-                // module-local symbols, loader-filled (DTPOFF64) otherwise.
-                bald_layout_types::GotEntry::TlsIndex(t) => {
-                    let interposable = dynamic_target(t)
-                        || matches!(
-                            (t, layout.dynamic.as_ref()),
-                            (GotTarget::Global(g), Some(d)) if d.preemptible.contains(&g)
-                        );
-                    if !interposable {
-                        let v = target_value(t).wrapping_sub(tls_base);
-                        out[off + 8..off + 16].copy_from_slice(&v.to_le_bytes());
+                    // Loader-filled TP offsets stay zero: every one in a shared
+                    // library (the module's TP offset is a load-time fact) and
+                    // the imported-thread-local ones in executables (TPOFF64).
+                    bald_layout_types::GotEntry::TpOff(t) => {
+                        if !(layout.shared || dynamic_target(t)) {
+                            let v = target_value(t).wrapping_sub(layout.tp_addr);
+                            out[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                        }
                     }
+                    // tls_index: the module id is always loader-filled
+                    // (DTPMOD64); the offset half is a link-time constant for
+                    // module-local symbols, loader-filled (DTPOFF64) otherwise.
+                    bald_layout_types::GotEntry::TlsIndex(t) => {
+                        let interposable = dynamic_target(t)
+                            || matches!(
+                                (t, layout.dynamic.as_ref()),
+                                (GotTarget::Global(g), Some(d)) if d.preemptible.contains(&g)
+                            );
+                        if !interposable {
+                            let v = target_value(t).wrapping_sub(tls_base);
+                            out[off + 8..off + 16].copy_from_slice(&v.to_le_bytes());
+                        }
+                    }
+                    bald_layout_types::GotEntry::TlsLdIndex => {}
+                    // Descriptor entries (resolver ptr + argument) are entirely
+                    // loader-written via R_X86_64_TLSDESC.
+                    bald_layout_types::GotEntry::TlsDesc(_) => {}
                 }
-                bald_layout_types::GotEntry::TlsLdIndex => {}
-                // Descriptor entries (resolver ptr + argument) are entirely
-                // loader-written via R_X86_64_TLSDESC.
-                bald_layout_types::GotEntry::TlsDesc(_) => {}
             }
         }
-    }
 
-    if dbg { eprintln!("write.content.got: {:.3} ms", ct0.elapsed().as_secs_f64()*1e3); }
-    // --- Deduplicated SHF_MERGE fragments. Only the owning occurrence (the
-    // input that first defined each distinct fragment) writes the bytes;
-    // duplicates would overwrite identical content for nothing — on a
-    // many-object link, thousands of identical `.comment` fragments.
-    // Every owned fragment writes a distinct output range — dedup leaves
-    // exactly one owner per distinct fragment — so the inputs can be walked
-    // in parallel. On a debug link this is thousands of .debug_str sections
-    // and was the largest serial block left in the write phase.
-    // Entries with nothing to write are dropped while collecting, so the fan
-    // out is over sections that actually copy bytes — a 2000-object link has
-    // thousands of `.comment` inputs and one owner among them.
-    let merge_inputs: Vec<(&(u32, u32), &FragMap)> = layout
-        .merge
-        .iter()
-        .filter(|(_, fm)| {
-            // A compressed .debug_str/.debug_line_str section's bytes come
-            // from its prebuilt blob (below), not the merge fragments — skip
-            // it so the uncompressed strings don't overwrite the blob and
-            // overrun the now smaller section.
-            layout.outsecs[fm.outsec as usize].flags & SHF_COMPRESSED == 0
-                && fm.frags.iter().any(|f| f.owned)
-        })
-        .collect();
-    let write_merge = |((file_idx, shndx), fm): &(&(u32, u32), &FragMap)| -> Result<()> {
-        let osec = &layout.outsecs[fm.outsec as usize];
-        let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
-        for f in fm.frags {
-            if !f.owned {
-                continue;
+        if dbg {
+            eprintln!(
+                "write.content.got: {:.3} ms",
+                ct0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        // --- Deduplicated SHF_MERGE fragments. Only the owning occurrence (the
+        // input that first defined each distinct fragment) writes the bytes;
+        // duplicates would overwrite identical content for nothing — on a
+        // many-object link, thousands of identical `.comment` fragments.
+        // Every owned fragment writes a distinct output range — dedup leaves
+        // exactly one owner per distinct fragment — so the inputs can be walked
+        // in parallel. On a debug link this is thousands of .debug_str sections
+        // and was the largest serial block left in the write phase.
+        // Entries with nothing to write are dropped while collecting, so the fan
+        // out is over sections that actually copy bytes — a 2000-object link has
+        // thousands of `.comment` inputs and one owner among them.
+        let merge_inputs: Vec<(&(u32, u32), &FragMap)> = layout
+            .merge
+            .iter()
+            .filter(|(_, fm)| {
+                // A compressed .debug_str/.debug_line_str section's bytes come
+                // from its prebuilt blob (below), not the merge fragments — skip
+                // it so the uncompressed strings don't overwrite the blob and
+                // overrun the now smaller section.
+                layout.outsecs[fm.outsec as usize].flags & SHF_COMPRESSED == 0
+                    && fm.frags.iter().any(|f| f.owned)
+            })
+            .collect();
+        let write_merge = |((file_idx, shndx), fm): &(&(u32, u32), &FragMap),
+                           split: bool|
+         -> Result<()> {
+            let osec = &layout.outsecs[fm.outsec as usize];
+            let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
+            let write_frags = |frags: &[bald_layout_types::MergeFrag]| {
+                for f in frags {
+                    if !f.owned {
+                        continue;
+                    }
+                    let dst = (osec.offset + f.out_off as u64) as usize;
+                    // SAFETY: fragment ranges are disjoint (one owner each) and
+                    // lie inside the output section, as in the section copy above.
+                    let dst = unsafe {
+                        std::slice::from_raw_parts_mut((out_base + dst) as *mut u8, f.len as usize)
+                    };
+                    copy_bytes(dst, &data[f.in_off as usize..(f.in_off + f.len) as usize]);
+                }
+            };
+            // A few Rust debug-string inputs contain a material fraction of all
+            // unique fragments. Split those tables so an otherwise-idle worker
+            // can steal their tail; most inputs stay one cheap outer-pool task.
+            const MERGE_CHUNK_FRAGS: usize = 512;
+            if split && fm.frags.len() > MERGE_CHUNK_FRAGS * 2 {
+                fm.frags.par_chunks(MERGE_CHUNK_FRAGS).for_each(write_frags);
+            } else {
+                write_frags(fm.frags);
             }
-            let dst = (osec.offset + f.out_off as u64) as usize;
-            // SAFETY: fragment ranges are disjoint (one owner each) and lie
-            // inside the output section, as in the section copy above.
-            let dst =
-                unsafe { std::slice::from_raw_parts_mut((out_base + dst) as *mut u8, f.len as usize) };
-            copy_bytes(dst, &data[f.in_off as usize..(f.in_off + f.len) as usize]);
+            Ok(())
+        };
+        // Handing this to the pool costs a wake-up whether or not there is work
+        // to do, and a 2000-object C link has exactly one owned `.comment` to
+        // write — measurably slower parallel. Debug links have hundreds of
+        // thousands of fragments and want every core.
+        const MERGE_PAR_MIN_FRAGS: usize = 2048;
+        let frags: usize = merge_inputs.iter().map(|(_, fm)| fm.frags.len()).sum();
+        if dbg {
+            eprintln!(
+                "  merge_inputs: {} entries (of {}), {} frags",
+                merge_inputs.len(),
+                layout.merge.len(),
+                frags
+            );
+        }
+        if frags < MERGE_PAR_MIN_FRAGS {
+            merge_inputs
+                .iter()
+                .try_for_each(|input| write_merge(input, false))?;
+        } else {
+            merge_inputs
+                .par_iter()
+                .try_for_each(|input| write_merge(input, true))?;
+        }
+
+        if dbg {
+            eprintln!(
+                "write.content.merge: {:.3} ms",
+                ct0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
+        // zlib stream) was assembled before the write; drop it in verbatim. The
+        // section carries no copy jobs, so this is the only writer of its bytes.
+        for (idx, blob) in debug_blobs {
+            let off = layout.outsecs[*idx as usize].offset as usize;
+            copy_bytes(&mut out[off..off + blob.len()], blob);
+        }
+
+        if dbg {
+            eprintln!(
+                "write.content.blobs: {:.3} ms",
+                ct0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
+        // contents. The IRELATIVE records go in .rela.iplt for a static link
+        // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
+        // the latter is emitted in write_dynamic.
+        if let (Some(iplt_sec), Some(igot_sec)) = (layout.iplt_sec, layout.igot_sec) {
+            let iplt = &layout.outsecs[iplt_sec as usize];
+            let igot = &layout.outsecs[igot_sec as usize];
+            for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
+                let stub_addr = iplt.addr + i as u64 * 16;
+                let slot_addr = igot.addr + i as u64 * 8;
+                let stub = (iplt.offset + i as u64 * 16) as usize;
+                if layout.arch == Arch::Riscv64 {
+                    // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
+                    // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
+                    // loading the resolver-filled .igot slot.
+                    let v = slot_addr as i64 - stub_addr as i64;
+                    write32(
+                        out,
+                        stub,
+                        0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12,
+                    );
+                    write32(out, stub + 4, 0x000e_3e03 | ((v as u32 & 0xfff) << 20));
+                    write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
+                    write32(out, stub + 12, 0x0000_0013); // nop
+                } else if layout.arch == Arch::Aarch64 {
+                    // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
+                    // add x16, x16, #:lo12:slot; br x17.
+                    let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
+                    let immlo = (page as u32) & 0x3;
+                    let immhi = ((page as u32) >> 2) & 0x7_ffff;
+                    write32(out, stub, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+                    write32(
+                        out,
+                        stub + 4,
+                        0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10),
+                    ); // ldr x17,[x16,#lo12]
+                    write32(
+                        out,
+                        stub + 8,
+                        0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10),
+                    ); // add x16,x16,#lo12
+                    write32(out, stub + 12, 0xd61f_0220); // br x17
+                } else {
+                    // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
+                    out[stub] = 0xff;
+                    out[stub + 1] = 0x25;
+                    write32(
+                        out,
+                        stub + 2,
+                        (slot_addr as i64 - (stub_addr as i64 + 6)) as u32,
+                    );
+                    out[stub + 6..stub + 16].fill(0x90);
+                }
+                // Slot starts as the resolver address (harmless before startup
+                // processing; required content arrives via IRELATIVE).
+                write64(out, (igot.offset + i as u64 * 8) as usize, resolver);
+                if let Some(rela_sec) = layout.rela_iplt_sec {
+                    let rela = &layout.outsecs[rela_sec as usize];
+                    let r = Rela {
+                        r_offset: slot_addr,
+                        r_info: layout.arch.r_irelative() as u64,
+                        r_addend: resolver as i64,
+                    };
+                    let off = (rela.offset + i as u64 * 24) as usize;
+                    out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+                }
+            }
+        }
+
+        if dbg {
+            eprintln!(
+                "write.content.iplt: {:.3} ms",
+                ct0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
+        // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
+        // the applier redirected here; the stub bridges the remaining distance
+        // (up to ±4 GB). The file offset of each veneer address is found through
+        // its (executable) output section.
+        for &(addr, target) in &layout.veneers {
+            let Some(sec) = layout
+                .outsecs
+                .iter()
+                .find(|s| addr >= s.addr && addr < s.addr + s.size)
+            else {
+                continue;
+            };
+            let o = (sec.offset + (addr - sec.addr)) as usize;
+            let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
+            let immlo = (page as u32) & 0x3;
+            let immhi = ((page as u32) >> 2) & 0x7_ffff;
+            write32(out, o, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+            write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
+            write32(out, o + 8, 0xd61f_0200); // br x16
+            write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
+        }
+
+        if dbg {
+            eprintln!(
+                "write.content.got+merge+iplt: {:.3} ms",
+                ct0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+
+        // --- Merged .note.gnu.property contents.
+        if let Some(gp) = layout.gnu_property_sec {
+            let o = layout.outsecs[gp as usize].offset as usize;
+            write32(out, o, 4); // namesz "GNU\0"
+            write32(out, o + 4, layout.gnu_properties.len() as u32 * 16); // descsz
+            write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
+            out[o + 12..o + 16].copy_from_slice(b"GNU\0");
+            for (i, &(pr_type, value)) in layout.gnu_properties.iter().enumerate() {
+                let p = o + 16 + i * 16;
+                write32(out, p, pr_type);
+                write32(out, p + 4, 4); // pr_datasz
+                write32(out, p + 8, value); // + 4 bytes of pad to 8
+            }
+        }
+
+        // --- Build-ID note header (descriptor filled after the file is complete).
+        if let Some(bi) = layout.build_id_sec {
+            let o = layout.outsecs[bi as usize].offset as usize;
+            let len = layout.build_id.as_ref().map_or(0, |b| b.len());
+            write32(out, o, 4); // namesz "GNU\0"
+            write32(out, o + 4, len as u32); // descsz
+            write32(out, o + 8, NT_GNU_BUILD_ID); // type
+            out[o + 12..o + 16].copy_from_slice(b"GNU\0");
         }
         Ok(())
-    };
-    // Handing this to the pool costs a wake-up whether or not there is work
-    // to do, and a 2000-object C link has exactly one owned `.comment` to
-    // write — measurably slower parallel. Debug links have hundreds of
-    // thousands of fragments and want every core.
-    const MERGE_PAR_MIN_FRAGS: usize = 2048;
-    let frags: usize = merge_inputs.iter().map(|(_, fm)| fm.frags.len()).sum();
-    if dbg {
-        eprintln!(
-            "  merge_inputs: {} entries (of {}), {} frags",
-            merge_inputs.len(),
-            layout.merge.len(),
-            frags
-        );
-    }
-    if frags < MERGE_PAR_MIN_FRAGS {
-        merge_inputs.iter().try_for_each(write_merge)?;
-    } else {
-        merge_inputs.par_iter().try_for_each(write_merge)?;
-    }
-
-    if dbg { eprintln!("write.content.merge: {:.3} ms", ct0.elapsed().as_secs_f64()*1e3); }
-    // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
-    // zlib stream) was assembled before the write; drop it in verbatim. The
-    // section carries no copy jobs, so this is the only writer of its bytes.
-    for (idx, blob) in debug_blobs {
-        let off = layout.outsecs[*idx as usize].offset as usize;
-        copy_bytes(&mut out[off..off + blob.len()], blob);
-    }
-
-    if dbg { eprintln!("write.content.blobs: {:.3} ms", ct0.elapsed().as_secs_f64()*1e3); }
-    // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
-    // contents. The IRELATIVE records go in .rela.iplt for a static link
-    // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
-    // the latter is emitted in write_dynamic.
-    if let (Some(iplt_sec), Some(igot_sec)) = (layout.iplt_sec, layout.igot_sec) {
-        let iplt = &layout.outsecs[iplt_sec as usize];
-        let igot = &layout.outsecs[igot_sec as usize];
-        for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
-            let stub_addr = iplt.addr + i as u64 * 16;
-            let slot_addr = igot.addr + i as u64 * 8;
-            let stub = (iplt.offset + i as u64 * 16) as usize;
-            if layout.arch == Arch::Riscv64 {
-                // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
-                // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
-                // loading the resolver-filled .igot slot.
-                let v = slot_addr as i64 - stub_addr as i64;
-                write32(out, stub, 0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12);
-                write32(out, stub + 4, 0x000e_3e03 | ((v as u32 & 0xfff) << 20));
-                write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
-                write32(out, stub + 12, 0x0000_0013); // nop
-            } else if layout.arch == Arch::Aarch64 {
-                // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
-                // add x16, x16, #:lo12:slot; br x17.
-                let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
-                let immlo = (page as u32) & 0x3;
-                let immhi = ((page as u32) >> 2) & 0x7_ffff;
-                write32(out, stub, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
-                write32(out, stub + 4, 0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10)); // ldr x17,[x16,#lo12]
-                write32(out, stub + 8, 0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10)); // add x16,x16,#lo12
-                write32(out, stub + 12, 0xd61f_0220); // br x17
-            } else {
-                // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
-                out[stub] = 0xff;
-                out[stub + 1] = 0x25;
-                write32(out, stub + 2, (slot_addr as i64 - (stub_addr as i64 + 6)) as u32);
-                out[stub + 6..stub + 16].fill(0x90);
-            }
-            // Slot starts as the resolver address (harmless before startup
-            // processing; required content arrives via IRELATIVE).
-            write64(out, (igot.offset + i as u64 * 8) as usize, resolver);
-            if let Some(rela_sec) = layout.rela_iplt_sec {
-                let rela = &layout.outsecs[rela_sec as usize];
-                let r = Rela {
-                    r_offset: slot_addr,
-                    r_info: layout.arch.r_irelative() as u64,
-                    r_addend: resolver as i64,
-                };
-                let off = (rela.offset + i as u64 * 24) as usize;
-                out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-            }
-        }
-    }
-
-    if dbg { eprintln!("write.content.iplt: {:.3} ms", ct0.elapsed().as_secs_f64()*1e3); }
-    // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
-    // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
-    // the applier redirected here; the stub bridges the remaining distance
-    // (up to ±4 GB). The file offset of each veneer address is found through
-    // its (executable) output section.
-    for &(addr, target) in &layout.veneers {
-        let Some(sec) = layout.outsecs.iter().find(|s| addr >= s.addr && addr < s.addr + s.size)
-        else {
-            continue;
-        };
-        let o = (sec.offset + (addr - sec.addr)) as usize;
-        let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
-        let immlo = (page as u32) & 0x3;
-        let immhi = ((page as u32) >> 2) & 0x7_ffff;
-        write32(out, o, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
-        write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
-        write32(out, o + 8, 0xd61f_0200); // br x16
-        write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
-    }
-
-    if dbg {
-        eprintln!("write.content.got+merge+iplt: {:.3} ms", ct0.elapsed().as_secs_f64() * 1e3);
-    }
-
-    // --- Merged .note.gnu.property contents.
-    if let Some(gp) = layout.gnu_property_sec {
-        let o = layout.outsecs[gp as usize].offset as usize;
-        write32(out, o, 4); // namesz "GNU\0"
-        write32(out, o + 4, layout.gnu_properties.len() as u32 * 16); // descsz
-        write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
-        out[o + 12..o + 16].copy_from_slice(b"GNU\0");
-        for (i, &(pr_type, value)) in layout.gnu_properties.iter().enumerate() {
-            let p = o + 16 + i * 16;
-            write32(out, p, pr_type);
-            write32(out, p + 4, 4); // pr_datasz
-            write32(out, p + 8, value); // + 4 bytes of pad to 8
-        }
-    }
-
-    // --- Build-ID note header (descriptor filled after the file is complete).
-    if let Some(bi) = layout.build_id_sec {
-        let o = layout.outsecs[bi as usize].offset as usize;
-        let len = layout.build_id.as_ref().map_or(0, |b| b.len());
-        write32(out, o, 4); // namesz "GNU\0"
-        write32(out, o + 4, len as u32); // descsz
-        write32(out, o + 8, NT_GNU_BUILD_ID); // type
-        out[o + 12..o + 16].copy_from_slice(b"GNU\0");
-    }
-    Ok(())
     };
 
     // Metadata half, into `tail` (offsets shifted down by `symtab_off`).
@@ -665,9 +733,8 @@ pub fn write(
             // the scatter runs in PARALLEL — each unit writes a disjoint
             // range of both tables, and bytes land exactly where the serial
             // append put them (same file-then-global order).
-            let (sym_region, str_region) = tail
-                [..(shstrtab_off - symtab_off) as usize]
-                .split_at_mut(symtab_size as usize);
+            let (sym_region, str_region) =
+                tail[..(shstrtab_off - symtab_off) as usize].split_at_mut(symtab_size as usize);
             let sym_dst: &mut [Sym] = bytemuck::cast_slice_mut(sym_region);
             // On a reused mapping nothing is pre-zeroed: the null symbol,
             // the strtab's leading NUL, and every terminator are written
@@ -712,15 +779,15 @@ pub fn write(
                         if n >= 8 {
                             let mut i = 0;
                             while i + 8 <= n {
-                                d.add(i).cast::<u64>().write_unaligned(
-                                    s.add(i).cast::<u64>().read_unaligned(),
-                                );
+                                d.add(i)
+                                    .cast::<u64>()
+                                    .write_unaligned(s.add(i).cast::<u64>().read_unaligned());
                                 i += 8;
                             }
                             // Overlapping tail word covers the remainder.
-                            d.add(n - 8).cast::<u64>().write_unaligned(
-                                s.add(n - 8).cast::<u64>().read_unaligned(),
-                            );
+                            d.add(n - 8)
+                                .cast::<u64>()
+                                .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
                         } else {
                             let mut i = 0;
                             while i < n {
@@ -740,8 +807,7 @@ pub fn write(
             ..(shstrtab_off - symtab_off) as usize + shstrtab.len()]
             .copy_from_slice(&shstrtab);
         // Alignment pad up to the section header table (<= 7 bytes).
-        tail[(shstrtab_off - symtab_off) as usize + shstrtab.len()
-            ..(shoff - symtab_off) as usize]
+        tail[(shstrtab_off - symtab_off) as usize + shstrtab.len()..(shoff - symtab_off) as usize]
             .fill(0);
 
         // Section metadata readers (readelf, gdb) expect: dynsym/rela link
@@ -775,13 +841,19 @@ pub fn write(
                 // sh_info = number of Verneed entries.
                 SHT_GNU_VERNEED => (
                     dynstr_shndx,
-                    layout.dynamic.as_ref().map_or(0, |d| d.verneeds.len() as u32),
+                    layout
+                        .dynamic
+                        .as_ref()
+                        .map_or(0, |d| d.verneeds.len() as u32),
                     0,
                 ),
                 // sh_info = number of Verdef entries.
                 SHT_GNU_VERDEF => (
                     dynstr_shndx,
-                    layout.dynamic.as_ref().map_or(0, |d| d.verdefs.len() as u32),
+                    layout
+                        .dynamic
+                        .as_ref()
+                        .map_or(0, |d| d.verdefs.len() as u32),
                     0,
                 ),
                 _ => (0, 0, 0),
@@ -840,7 +912,10 @@ pub fn write(
         tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
             .copy_from_slice(shdr_bytes);
         if dbg {
-            eprintln!("write.tail_side: {:.3} ms", tt0.elapsed().as_secs_f64() * 1e3);
+            eprintln!(
+                "write.tail_side: {:.3} ms",
+                tt0.elapsed().as_secs_f64() * 1e3
+            );
         }
     };
 
@@ -871,7 +946,10 @@ pub fn write(
                 let content = unsafe { content_view.slice() };
                 let r = digest_partials(&content[..symtab_off as usize], 1, boundary_chunk);
                 if dbg {
-                    eprintln!("write.digest_pre: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+                    eprintln!(
+                        "write.digest_pre: {:.3} ms",
+                        t.elapsed().as_secs_f64() * 1e3
+                    );
                 }
                 r
             });
@@ -1045,7 +1123,6 @@ pub fn write(
     let phdr_bytes: &[u8] = bytemuck::cast_slice(&phdrs);
     out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()].copy_from_slice(phdr_bytes);
 
-
     // --- Build-ID: hash the finished output (descriptor region still zero)
     // and write the digest into the note. Must be the last write.
     if let Some(bi) = layout.build_id_sec {
@@ -1057,7 +1134,10 @@ pub fn write(
             Some(bald_args::BuildId::Hex(_)) => 2,
             None => 0,
         };
-        let len = layout.build_id.as_ref().map_or(0, |b| b.len().min(bald_layout_types::BUILD_ID_LEN));
+        let len = layout
+            .build_id
+            .as_ref()
+            .map_or(0, |b| b.len().min(bald_layout_types::BUILD_ID_LEN));
         bald_input::cache::record_build_id(desc as u64, len as u32, kind);
         match &layout.build_id {
             // An explicit id is emitted verbatim; a hash id is a content hash
@@ -1103,6 +1183,42 @@ pub fn write(
     // executes the output gets ETXTBSY until it is gone. Leaking it into the
     // teardown child (tried, measured, reverted) made every "link then run"
     // racy — the benchmark harness caught it immediately.
+    //
+    // On Linux, discard the completed mapping's PTEs in parallel before the
+    // final unmap. MADV_DONTNEED on a shared file mapping keeps the page-cache
+    // contents (including dirty output bytes); it only drops this process's
+    // translations. The final drop below still releases the inode writecount
+    // before the caller is notified, while having far fewer PTEs left to tear
+    // down serially.
+    #[cfg(target_os = "linux")]
+    if out.len() >= 8 << 20 && rayon::current_num_threads() >= 8 {
+        // Linux also runs on 16K/64K-page targets; MADV_DONTNEED rejects an
+        // address that is not aligned to the host page size.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page > 0 {
+            let page = page as usize;
+            let base = out.as_mut_ptr() as usize;
+            let len = out.len();
+            let pages = len.div_ceil(page);
+            let parts = rayon::current_num_threads().min(pages);
+            (0..parts).into_par_iter().for_each(|i| {
+                let start = pages * i / parts * page;
+                let end = (pages * (i + 1) / parts * page).min(len);
+                if end > start {
+                    // SAFETY: mmap bases and page-derived offsets are page aligned;
+                    // every range lies within this live mapping and is disjoint.
+                    unsafe {
+                        libc::madvise(
+                            (base + start) as *mut libc::c_void,
+                            end - start,
+                            libc::MADV_DONTNEED,
+                        );
+                    }
+                }
+            });
+            mark("dontneed");
+        }
+    }
     drop(map);
     mark("unmap");
     Ok(())
@@ -1137,9 +1253,11 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                     let size = sec.size as usize;
                     let zero_to = *zero_to as usize;
                     if off.checked_add(size).is_none_or(|e| e > out_len)
-                        || sec.src_off.checked_add(size).is_none_or(|e| e > pf.data.len())
-                        || (zero_to > size
-                            && off.checked_add(zero_to).is_none_or(|e| e > out_len))
+                        || sec
+                            .src_off
+                            .checked_add(size)
+                            .is_none_or(|e| e > pf.data.len())
+                        || (zero_to > size && off.checked_add(zero_to).is_none_or(|e| e > out_len))
                     {
                         anyhow::bail!("patch plan out of bounds");
                     }
@@ -1147,8 +1265,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                         .iter()
                         .map(|&(lo, hi)| (lo, map[off + lo..off + hi].to_vec()))
                         .collect();
-                    map[off..off + size]
-                        .copy_from_slice(&pf.data[sec.src_off..sec.src_off + size]);
+                    map[off..off + size].copy_from_slice(&pf.data[sec.src_off..sec.src_off + size]);
                     for (lo, bytes) in saved {
                         map[off + lo..off + lo + bytes.len()].copy_from_slice(&bytes);
                     }
@@ -1165,11 +1282,19 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                         map[o..o + w].copy_from_slice(&val.to_le_bytes()[..w]);
                     }
                 }
-                PatchMode::Resize { new_size, slot, transplants, .. } => {
+                PatchMode::Resize {
+                    new_size,
+                    slot,
+                    transplants,
+                    ..
+                } => {
                     let (old_size, new_size, slot) =
                         (sec.size as usize, *new_size as usize, *slot as usize);
                     if off.checked_add(slot).is_none_or(|e| e > out_len)
-                        || sec.src_off.checked_add(new_size).is_none_or(|e| e > pf.data.len())
+                        || sec
+                            .src_off
+                            .checked_add(new_size)
+                            .is_none_or(|e| e > pf.data.len())
                         || new_size > slot
                         || old_size > slot
                     {
@@ -1186,8 +1311,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                     const R_PLT32: u32 = 4;
                     const R_PC64: u32 = 24;
                     const R_64: u32 = 1;
-                    let mut writes: Vec<(usize, u64, u32)> =
-                        Vec::with_capacity(transplants.len());
+                    let mut writes: Vec<(usize, u64, u32)> = Vec::with_capacity(transplants.len());
                     for &(old_off, new_off, rtype) in transplants {
                         let delta = old_off as i64 - new_off as i64;
                         let v: u64 = match rtype {
@@ -1225,7 +1349,11 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                                 ) as u64
                             }
                         };
-                        let width = if matches!(rtype, R_64 | R_PC64) { 8u32 } else { 4 };
+                        let width = if matches!(rtype, R_64 | R_PC64) {
+                            8u32
+                        } else {
+                            4
+                        };
                         writes.push((off + new_off as usize, v, width));
                     }
                     map[off..off + new_size]
@@ -1443,7 +1571,11 @@ static DEFERRED_UNLINK: std::sync::Mutex<Vec<std::path::PathBuf>> =
 
 /// Take the paths queued for post-notify deletion (see DEFERRED_UNLINK).
 pub fn take_deferred_unlinks() -> Vec<std::path::PathBuf> {
-    std::mem::take(&mut DEFERRED_UNLINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    std::mem::take(
+        &mut DEFERRED_UNLINK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
 }
 
 /// Rename any existing output aside (an O_TRUNC open would stall while the
@@ -1476,7 +1608,10 @@ fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
             tmp.push(format!(".bald-old-{}", std::process::id()));
             let tmp = std::path::PathBuf::from(tmp);
             if std::fs::rename(path, &tmp).is_ok() {
-                DEFERRED_UNLINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(tmp);
+                DEFERRED_UNLINK
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push(tmp);
             }
         }
     }
@@ -1529,7 +1664,11 @@ pub fn compress_debug_sections(
     layout: &mut Layout,
     zstd: bool,
 ) -> Vec<(u32, Vec<u8>)> {
-    let ch_type = if zstd { ELFCOMPRESS_ZSTD } else { ELFCOMPRESS_ZLIB };
+    let ch_type = if zstd {
+        ELFCOMPRESS_ZSTD
+    } else {
+        ELFCOMPRESS_ZLIB
+    };
     let (all_jobs, spans) = build_jobs(files, layout, false);
     // Index the spans by output section so each candidate can find its jobs.
     let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
@@ -1601,7 +1740,10 @@ pub fn compress_debug_sections(
         // A fixed level/algorithm keeps the deflate/zstd stream deterministic,
         // so the whole link stays byte-identical across runs.
         let stream = if zstd {
-            ruzstd::encoding::compress_to_vec(&scratch[..], ruzstd::encoding::CompressionLevel::Fastest)
+            ruzstd::encoding::compress_to_vec(
+                &scratch[..],
+                ruzstd::encoding::CompressionLevel::Fastest,
+            )
         } else {
             miniz_oxide::deflate::compress_to_vec_zlib(&scratch, DEBUG_COMPRESS_LEVEL)
         };
@@ -1687,13 +1829,10 @@ fn build_jobs(
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
-            let out = bald_input::arena_slice(
-                obj.sections.len(),
-                (
-                    0u32,
-                    Job { file: 0, shndx: 0, out_off: 0, size: 0, addr: 0 },
-                ),
-            );
+            // Most input sections do not become copy jobs. Leave the backing
+            // table uninitialized and write the compact prefix once instead
+            // of filling a 40-byte slot per section before overwriting it.
+            let out = bald_input::arena_slice_uninit::<(u32, Job)>(obj.sections.len());
             let counts = bald_input::arena_slice_zeroed::<u32>(nsec);
             let mut n = 0usize;
             let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
@@ -1725,7 +1864,7 @@ fn build_jobs(
                 // riscv relaxation shrinks the copied span (0 elsewhere).
                 let size = obj.section_geometry(shndx).0
                     - layout.deletions.total(file_idx as u32, shndx as u32);
-                out[n] = (
+                out[n].write((
                     p.out_sec,
                     Job {
                         file: file_idx as u32,
@@ -1734,7 +1873,7 @@ fn build_jobs(
                         size,
                         addr: osec.addr + p.offset,
                     },
-                );
+                ));
                 counts[p.out_sec as usize] += 1;
                 n += 1;
                 if record {
@@ -1744,7 +1883,10 @@ fn build_jobs(
             if record && !file_jobs.is_empty() {
                 bald_input::cache::record_jobs(obj.name, file_jobs);
             }
-            (&out[..n] as &'static [(u32, Job)], &counts[..] as &'static [u32])
+            // SAFETY: slots 0..n were each initialized exactly once above;
+            // slots n.. are never exposed.
+            let out = unsafe { std::slice::from_raw_parts(out.as_ptr().cast::<(u32, Job)>(), n) };
+            (out, &counts[..] as &'static [u32])
         })
         .collect();
 
@@ -1756,7 +1898,9 @@ fn build_jobs(
             totals[s] += c;
         }
     }
-    let mut order: Vec<u32> = (0..nsec as u32).filter(|&i| totals[i as usize] > 0).collect();
+    let mut order: Vec<u32> = (0..nsec as u32)
+        .filter(|&i| totals[i as usize] > 0)
+        .collect();
     order.sort_unstable_by_key(|&i| layout.outsecs[i as usize].offset);
     let mut spans: Vec<(u32, u32, u32)> = Vec::with_capacity(order.len());
     // Per-outsec base slot; unreached sections keep 0 and are never scattered.
@@ -1796,20 +1940,17 @@ fn build_jobs(
         }
     }
     let view = JobsView(jobs.as_mut_ptr());
-    per_file
-        .par_iter()
-        .enumerate()
-        .for_each(|(f, (list, _))| {
-            let mut cur: Vec<u32> = starts[f * nsec..(f + 1) * nsec].to_vec();
-            let ptr = view.ptr();
-            for &(sec, job) in list.iter() {
-                let slot = cur[sec as usize];
-                cur[sec as usize] += 1;
-                // SAFETY: `slot` is this file's next reserved slot for `sec`,
-                // inside the section's span and inside the allocation.
-                unsafe { ptr.add(slot as usize).write(job) };
-            }
-        });
+    per_file.par_iter().enumerate().for_each(|(f, (list, _))| {
+        let mut cur: Vec<u32> = starts[f * nsec..(f + 1) * nsec].to_vec();
+        let ptr = view.ptr();
+        for &(sec, job) in list.iter() {
+            let slot = cur[sec as usize];
+            cur[sec as usize] += 1;
+            // SAFETY: `slot` is this file's next reserved slot for `sec`,
+            // inside the section's span and inside the allocation.
+            unsafe { ptr.add(slot as usize).write(job) };
+        }
+    });
     // SAFETY: every slot below total_jobs was written exactly once above.
     unsafe { jobs.set_len(total_jobs) };
     (jobs, spans)
@@ -1871,9 +2012,8 @@ fn collect_symtab(
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
-            let out = bald_input::arena_slice(
+            let out = bald_input::arena_slice_uninit::<(Sym, &'static [u8])>(
                 obj.first_global.min(obj.symbols.len()),
-                (<Sym as bytemuck::Zeroable>::zeroed(), b"" as &'static [u8]),
             );
             let idxs = if record_origins {
                 bald_input::arena_slice_zeroed::<u32>(obj.first_global.min(obj.symbols.len()))
@@ -1928,23 +2068,32 @@ fn collect_symtab(
                     }
                 };
                 let value = layout.values[file_idx][i];
-                out[n] = (
+                out[n].write((
                     Sym {
                         st_name: 0,
                         st_info: sym.st_info,
                         st_other: 0,
                         st_shndx: shndx,
-                        st_value: if ty == STT_TLS { value - tls_vaddr } else { value },
+                        st_value: if ty == STT_TLS {
+                            value - tls_vaddr
+                        } else {
+                            value
+                        },
                         st_size: sym.st_size,
                     },
                     name,
-                );
+                ));
                 if record_origins {
                     idxs[n] = i as u32;
                 }
                 n += 1;
             }
-            (&out[..n], if record_origins { &idxs[..n] } else { &[] })
+            // SAFETY: every slot below n was initialized exactly once; the
+            // filtered suffix remains MaybeUninit and is never exposed.
+            let out = unsafe {
+                std::slice::from_raw_parts(out.as_ptr().cast::<(Sym, &'static [u8])>(), n)
+            };
+            (out, if record_origins { &idxs[..n] } else { &[] })
         })
         .collect();
     let local_chunks: Vec<SymChunk> = locals_with_idx.iter().map(|(c, _)| *c).collect();

@@ -11,7 +11,10 @@ set -e
 cd "$(dirname "$0")/.."
 PROF=$(mktemp -d)
 RUSTFLAGS="-Cprofile-generate=$PROF" cargo build --release --target-dir target-pgo
-for cmd in "$@"; do sh -c "$cmd"; done
+# The linker forks before doing the real work. Parent and child otherwise
+# inherit the same default profile filename and can concurrently corrupt it;
+# give every process its own raw file and let llvm-profdata merge them below.
+for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/%p-%m.profraw" sh -c "$cmd"; done
 # The profraw files carry the LLVM version of the rustc that BUILT the
 # instrumented binary, so the merge must use that same toolchain's
 # llvm-profdata. Globbing the toolchain dir and taking the first hit picked

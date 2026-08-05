@@ -19,6 +19,7 @@ and `corpus-check.sh`.
 | change | effect |
 |---|---|
 | `.eh_frame` parsed per section in parallel, folded in input order | `eh_collect` 1.85 -> 0.65 ms; W10 0.970 |
+| `.eh_frame` reconstruction overlapped with dynamic shape | combined region ~2.0-2.4 -> ~1.05 ms; layout ~-1.4 ms |
 | deduplicated SHF_MERGE fragments written in parallel | `content.merge` 4.1 -> 1.5 ms; W10 0.887; write x7.6 -> x10.9 cpus |
 | archive headers walked for boundaries only, members parsed in parallel | musl `expand` 0.920 |
 | GOT keys deduped in the parallel scan, not the serial fold | `merge+classify` 0.530, layout 0.912 |
@@ -41,6 +42,12 @@ and `corpus-check.sh`.
 | pool built only after the fast-relink check declines | musl null link 0.819 -> 0.178 ms |
 | pool width tracks input count, not machine width | musl 0.819; 61-object link 0.812 |
 
+### Shortened required output teardown
+
+| change | effect |
+|---|---|
+| discard completed output PTEs in parallel before the final synchronous unmap | 27-49 MB outputs: teardown ~0.77-1.03 -> ~0.22-0.26 ms |
+
 ### Correctness and tooling
 
 - `NSHARDS`/`SHARD_SHIFT` coupling is a build error, not a `debug_assert`
@@ -55,15 +62,16 @@ and `corpus-check.sh`.
 ### Where it leaves the linker
 
 bald beats mold on all six workloads (1.44x-1.94x). Against wild it wins the
-three many-small-input links (musl 1.97x, W1 1.75x, W5 1.57x) and loses the
-three large ones (W6 1.21x, W8 1.19x, W10 1.33x, down from 1.56x). The
-remaining gap is not a backlog of missed optimisations — see round 137 for the
-per-block accounting of what is memory-bound, what is serial by definition,
-and what would need a redesign.
+three many-small-input links (musl 1.97x, W1 1.75x, W5 1.57x) and has brought
+W10 into the arm-order envelope. Round 168 corrected cross-arm contamination
+from Bald's background cache child: cache-off floors put W6 at 1.066x and W8
+at 1.137x Wild. W10 was 1.56x at discovery. Round 164 corrected round 163's
+closure: the layout->write barrier is structural, but independent work
+*inside* layout and required pre-return teardown were still movable.
 
 ## How to measure this linker
 
-149 rounds of updates follow, newest first. This section is the distillation:
+168 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -72,7 +80,7 @@ produced wrong conclusions here. Every claim below cost at least one round.
 | instrument | sees | cannot see | when it is the judge |
 |---|---|---|---|
 | paired A/B, interleaved | end-to-end truth | anything under the noise floor (5-15% here) | changes worth more than the floor |
-| callgrind Ir | instructions removed, deterministically | cache misses, page faults, contention, wake-ups | pure instruction-count changes |
+| callgrind Ir at one pinned worker, same-run A/B | instructions removed without scheduler-spin drift | cache misses, page faults, contention, wake-ups | pure instruction-count changes |
 | minor faults (in `--stats`) | when memory is first touched | instruction cost | anything changing allocation or fill |
 | cachegrind `--cache-sim=yes` | miss counts per function | contention between cores | locality questions |
 | phase timings (`--stats`) | which phase owns the work | anything below ~10% | locating work, never sizing it |
@@ -136,6 +144,337 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-05 (round 168): sparse work, not sparse storage — packed placeable-section streams
+
+W6 and W8 differ only by W8's explicit `--gc-sections`. Wild enables GC by
+default, so those two Wild commands perform the same link and produce the
+same bytes. Bald's W8 penalty was therefore a particularly useful target:
+after GC updates the discard masks, the first-layout classification tail had
+to revisit every input section before scattering placements.
+
+The retained change replaces `PreClass`'s dense two-byte class table with a
+packed stream containing only sections classification says can reach the
+output. Normal files use one 32-bit record (24-bit section index, eight-bit
+class); a u64 fallback preserves support for files with 16M+ sections. The
+first 251 per-file output-name indices are encoded directly and later names
+take a correct recompute-on-pack overflow path. Merge prescan, post-GC pack,
+and placement scatter now consume that same stream, skipping relocation,
+symbol, string-table, and other unplaced section headers in all three passes.
+
+Source-matched PGO, deterministic one-thread A/B against round 167:
+
+| workload | instructions | LL misses | D1 misses | branch misses | page faults |
+|---|---:|---:|---:|---:|---:|
+| W6 | **-0.732%** | +0.006% (noise) | -0.313% | **-7.113%** | **-2.534%** |
+| W8 | **-0.768%** | **-0.056%** | -0.299% | **-4.487%** | +0.535% (noise) |
+| W5 | **-0.184%** | +0.023% | **-0.519%** | **-3.541%** | +0.043% (noise) |
+
+On the now-quiet host, a 51-pair cache-off wall A/B put W8 at 0.979 by
+minimum and 0.989 by paired median. W6's minimum was likewise 0.980, but its
+paired median was a noisy 1.029, so no W6 wall claim is made from that run.
+Both W6 and W8 outputs were byte-identical to the control and executed; the
+full test suite passed (including 172 ELF integration tests and the other
+platform suites, with the existing toolchain/host skips reported visibly).
+
+The standing protocol needed a correction. Default Bald links fork a child
+which fingerprints the entire input corpus for the warm-relink patch cache;
+the old harness immediately started Wild while that child was still using
+CPU. That makes the competitor inherit Bald's teardown load. With
+`BALD_CACHE=0` (101 interleaved, executable outputs), the honest large-link
+floors are:
+
+| workload | Bald min | Wild min | Bald / Wild |
+|---|---:|---:|---:|
+| W6 | 24.12 ms | 22.63 ms | 1.066x |
+| W8 | 25.40 ms | 22.34 ms | 1.137x |
+
+That is a larger remaining gap than round 167 reported, but it is the one to
+optimize. It also sharpens the architectural target: Wild makes W6/W8 the
+same operation by integrating liveness with its on-demand section loading;
+Bald still has a post-resolution GC-to-layout boundary and spends roughly
+5--6 ms expanding/parsing inputs versus Wild's measured ~3.2 ms load phase.
+
+A cache-off cgroup sweep (11 interleaved runs, descendants drained between
+arms) shows why that 1.137x direct-process number is not a demand for 13.7%
+less total work. At 16 workers Bald reached 34.09 ms versus Wild's 34.82 ms
+inside that harness while using **279.5 ms total CPU versus Wild's 294.1 ms**.
+Bald@4 minimized CPU (149.2 ms) but took 49.85 ms; Bald@8 was 37.39/192.3 ms,
+@12 37.11/238.3 ms, and @16 34.09/279.5 ms (wall/CPU). Bald already performs
+about 5% less aggregate work than Wild at the parity-width point. The next
+large win is therefore critical-path placement and the exact fork/notification
+boundary, not a blanket 14% reduction in instruction count.
+
+Three plausible extensions were measured and reverted:
+
+- Compacting the packed stream in place against GC's final mask fused a
+  filter with packing, but too few already-placeable sections die: versus the
+  retained stream it added 0.428% instructions and 1.507% branch misses.
+- Replacing arena-resident merge/special index slices with inline sparse
+  vectors added 0.094% instructions and 1.564% branch misses for only 0.032%
+  fewer LL misses. Virgin arena pages are not touched merely by reserving the
+  dense address range, so the predicted physical-memory win was illusory.
+- SIMD substring gates for rare `.gnu.lto_*`/`.zdebug_*` names lost in a fair
+  non-PGO A/B: +1.222% instructions, +0.165% LL misses, +2.662% D1 misses.
+  Scanning the whole shstrtab costs more than the existing short probes.
+
+## Update — 2026-08-05 (round 167): W10 reaches the parity envelope — smaller merge state and stealable output tails
+
+The next pass stayed on the workload where Wild still had a genuine link-work
+advantage and followed the bytes rather than copying Wild's architecture.
+Four changes survived reversed-arm tests.
+
+First, the scan-order SHF_MERGE table is now a 12-byte `(hash, length)`
+record. Its slice index is already the fragment index and its input offset is
+the running length, so storing either was redundant. String sections grow a
+temporary `Vec` while scanning, removing the separate NUL-count pass, and
+accumulate shard counts in that same pass. The persistent cache table remains
+the packed 20-byte record from round 166. W10's pre-write arena fell by a
+further 6.7 MB; reversed runs put this increment at roughly 1.2%-1.9%.
+
+Second, each shard's transient distinct-fragment entry fell from a 40-byte
+tuple to a packed 28-byte `(hash, input pointer, length, output-section,
+offset)` record. Input mappings live for the whole link, so pointer + length
+has the same lifetime as the old fat slice. Moving first to an aligned
+32-byte record improved W10 1.5%-1.9%; packing away the last four bytes added
+another 0.5%-1.0%. Across both steps, one-worker cachegrind removed about
+100k D1 read misses, 85k D1 write misses, 15.8k LL read misses and 17.7k LL
+write misses. The unaligned loads added some instructions back, but wall time
+and cache traffic agreed on the result.
+
+Third, the merge writer no longer makes one indivisible Rayon task out of a
+large Rust debug-string input. Inputs above 1,024 fragments are split into
+512-fragment nested tasks; ordinary inputs keep the cheap outer task. A 1,024
+cut first improved W10 by 0.3%-0.9%, and 512 improved another 1.5%-1.7% in
+both arm orders. 256 was measured and reverted: it crossed into scheduler
+overhead.
+
+Finally, two filtered builders no longer zero their maximum-capacity arena
+tables before overwriting the kept prefix. Copy-job staging and local-symbol
+staging allocate `MaybeUninit` slots, initialize each retained entry once,
+and expose only the proven prefix. These are small deterministic-work wins,
+not wall-clock claims.
+
+The source-matched PGO profile was regenerated after the control-flow changes.
+Against the round-166 binary, the final one-worker same-run gate is W1 -1.66%,
+W5 -1.72%, W6 -0.71%, W8 -0.66%, musl +0.55%, and W6 null-link +0.61%; every
+row is inside the +1.50% regression bound.
+
+### Delivered standing against Wild
+
+The host was loaded, so the result below is the paired median from 201 pairs
+in each arm order, expressed as bald / Wild. A ratio that changes sides of
+1.0 when the arms reverse is reported as parity, not as a victory.
+
+| workload | bald first | Wild first | standing |
+|---|---:|---:|---|
+| W6 mold self-link | 0.993x | 1.011x | parity envelope |
+| W8 mold self-link + GC | 1.064x | 1.057x | Wild ahead 5.7%-6.4% |
+| W10 debug Rust | 1.011x | 1.000x | parity envelope |
+
+W10 is therefore no longer a demonstrated deficit, and neither is W6. W8 is
+the remaining target.
+
+Correctness was checked beyond the timing harness: W6/W8/W10 are byte-identical
+to the pre-round binary and execute; a cold W10 and a rebuild from 262
+validated cache records are byte-identical; 50 ELF, 30 PE and 30 Mach-O
+differential cases passed; eight fuzzers ran at least 7,500 smoke cases with no
+finding; 475 incremental-soak cycles were byte-identical; self-host was
+byte-identical; and the executable corpus plus the full Rust suite passed.
+Platform-dependent skips remain listed by `test-all.sh` rather than hidden.
+
+Several plausible follow-ups were built rather than written off. Adaptive
+8/16 merge shards were neutral, FoldHash added 4.1% instructions, 256-fragment
+write chunks lost, packing the long-lived 24-byte `GsymMeta` stream slowed
+W8/W10 despite fewer misses, and a source-matched `panic = "abort"` profile
+consistently slowed W10 and W5 despite shrinking the linker binary 7.8%. All
+were reverted completely.
+
+## Update — 2026-08-05 (round 166): use Wild as source, not scripture; merge-scan locality improves
+
+Wild's source was inspected phase by phase against a fresh W10 trace. It has
+no hidden cross-phase shortcut: it resolves before layout and lays out before
+writing, just as bald must. Its layout and write paths are not where bald's
+remaining W10 deficit is concentrated; bald's front half, including the
+SHF_MERGE string path, is the better target. Wild fully parses archive members
+up front, but transplanting that policy into bald made W10 and W6 about 1%
+slower and W8 materially worse, so it was reverted rather than treated as a
+rule merely because the faster linker does it.
+
+One concrete redundancy did survive. The merge scan retained two 24-byte
+records for every fragment: an input-order table and its shard-sorted copy.
+The input-order index is already the fragment index, so the input record is
+now 16 bytes and reconstructs that index while scattering. The sorted record
+is packed to 20 bytes. Compile-time size assertions pin both widths because
+the sorted table is also a warm-cache wire format. On W10's 413,951 fragments,
+the two live tables fall from 48 to 36 bytes per fragment. The measured arena
+at pre-write falls from 57.5 to 52.5 MB; post-write is likewise 65.3 to
+60.3 MB.
+
+One-worker W10 cachegrind, PGO control versus candidate:
+
+| event | control | candidate | delta |
+|---|---:|---:|---:|
+| instructions | 695,215,951 | 695,831,456 | +0.09% |
+| D1 read misses | 10,815,416 | 10,673,161 | -1.32% |
+| LL read misses | 5,072,610 | 4,984,876 | -1.73% |
+| D1 write misses | 3,266,967 | 3,169,378 | -2.99% |
+| LL write misses | 1,957,655 | 1,878,905 | -4.02% |
+| conditional branches | 148,869,407 | 147,598,020 | -0.85% |
+| conditional branch misses | 4,989,857 | 4,937,549 | -1.05% |
+
+The same-run instruction gate passes: W1 +0.81%, W5 +0.79%, W6 +0.32%,
+W8 +0.27%, musl -0.29%, and the W6 null link +0.15%. Cold output, output
+rebuilt from 262 validated warm-cache records, and the pre-change link are
+byte-identical; the result executes. Twenty randomized ELF differential cases
+also match GNU ld.
+
+Early wall runs were discarded while a separate six-core job kept the host at
+load averages around 6-14. Once it stopped, two P-core-pinned 101-pair audits
+with the arms reversed put W10 candidate/control at 0.996 and 0.995: a small,
+repeatable 0.4-0.5% win. W6 and W8 did not resolve: the first run said 1.026 /
+1.021, while the reversed-arm equivalents were 1.002 / 1.002. Those standings
+remain unchanged; a sub-percent W10 improvement is not parity by itself.
+
+Other probes were pursued and reverted: pre-sizing merge hash tables, a sparse
+owner table, packing the long-lived dedup result, and Wild-style eager archive
+parsing all lost controlled tests. Keeping the output mapping read-only instead
+of unmapping it still produces `ETXTBSY` on immediate execution, so the final
+unmap remains a correctness boundary.
+
+## Update — 2026-08-05 (round 165): the absolute instruction ledger was invalid — replaced with a pinned same-run A/B gate
+
+Round 164's final red gate was investigated rather than rebaselined. The
+failure was mostly the protocol. `perf-gate.sh` inherited the host's rayon
+pool width even though idle workers spin under callgrind. Five repeated W6
+null links of the same binary ranged from 1.825-1.909M Ir at four workers and
+2.333-3.001M at eight — 4.6% and 29% spreads against a claimed 1.5% gate.
+At one worker the range was 1.723-1.728M (0.3%). The checked-in numbers also
+depended on an external, machine-built corpus and on the compiler/PGO pairing,
+so no update to `perf/baselines.txt` could make them portable.
+
+The ledger is gone. The replacement takes an explicit pre-change control
+binary, runs control and candidate on the SAME local inputs, hard-pins
+`RAYON_NUM_THREADS=1`, checks every link's exit status, and asserts that the
+W6 warm measurement actually reports `null-link`. It fails when the candidate
+exceeds its control by more than 1.50%; there is no `--update` escape hatch.
+Workflow:
+
+```sh
+cp target/release/bald /tmp/bald-control
+# edit, then:
+scripts/build-pgo.sh
+scripts/perf-gate.sh /tmp/bald-control
+```
+
+`test-all.sh --full` accepts the same control through `BALD_BASELINE`; without
+one it skips loudly instead of comparing a new binary to unrelated historical
+counts. A source-matched audit did find one real accumulated trade: W1 plain
+Ir rose 37.95M -> 40.42M (+6.5%), concentrated in the counting-sort output
+bookkeeping, work-stealing GC and parallel `.eh_frame` work that bought
+large-link wall time. W6/W8 were +0.1%/+0.5% with the corrected one-worker PGO
+protocol. That W1 trade remains visible; deleting a false absolute baseline
+does not write it off.
+
+## Update — 2026-08-05 (round 164): two supposedly fixed barriers moved, and PGO learned the Rust workload
+
+Round 163 was right that output addresses and symbol values block an early
+start to `write`. It was too broad in concluding that this closed the overlap
+space. Two pieces of critical-path work on either side of that boundary were
+independent after all, and the checked-in PGO profile was also missing the
+workload where bald most needed better code placement.
+
+### Dynamic shape does not depend on unwind reconstruction
+
+`build_dynamic_shape` mutates `OutSecs`; `.eh_frame` reconstruction only reads
+the already-final placements. They had been serialized because both lived in
+the same function, not because of a data dependency. The layout driver now
+runs them with `rayon::join` and attaches the rebuilt `.eh_frame` and
+`.eh_frame_hdr` sections deterministically after both finish.
+
+On direct W10 samples the combined region fell from roughly 2.0-2.4 ms to
+about 1.05 ms, and the containing layout phase fell by about 1.4 ms under
+comparable samples. Outputs remained byte-identical. Moving unwind work even
+earlier into `scan_pre` was also tested; it contended with existing parallel
+work and slowed the scan, so that version was reverted.
+
+### The final unmap stays synchronous; most of its PTE work need not
+
+The writable mapping must be gone before returning or immediate execution can
+fail with `ETXTBSY`. That remains true. On Linux, once all bytes, the digest,
+and the ELF header are finished, the mapping's page-table entries can first be
+discarded in parallel with `MADV_DONTNEED`. The shared file mapping retains its
+page-cache contents, and the ordinary final `munmap` still releases the inode
+write count before `write` returns.
+
+Thirty-one-pair direct A/B runs measured the critical-path change:
+
+| workload | old unmap | discard + unmap | paired whole-write ratio |
+|---|---:|---:|---:|
+| W10 | 1.027 ms | 0.261 ms | 0.914 |
+| W6 | 0.876 ms | 0.235 ms | 0.935 |
+| W8 | 0.773 ms | 0.215 ms | 0.911 |
+
+Minor faults were unchanged. The optimization is Linux-only, requires an
+output of at least 8 MiB and at least eight pool workers, and uses the host
+page size rather than assuming 4 KiB.
+
+### Retrain PGO on the code and input shape actually being optimized
+
+The profile was regenerated from the current source and now includes one cold
+W10 Rust debug link. Its rlib extraction, GC and SHF_MERGE mix differs from
+the existing mold self-links. Two heavy W10 passes regressed W6/W8 by 1-4%,
+so the retained profile uses one effective pass; equal-weight base and W10
+traces were merged to smooth sampling variance without changing that weight.
+
+The trainer also now gives each process its own `%p-%m.profraw` path. Bald
+forks before linking; parent and child previously inherited the same default
+filename and could concurrently corrupt the raw profile (`llvm-profdata`
+reported "too much profile data"). A complete corpus retrain and merge passed
+after the fix.
+
+Deterministic one-thread callgrind on W10 fell from 715,392,251 to 694,875,871
+instructions (-2.87%), while the release binary shrank from about 27.7 to
+23.8 MB. The final profile was also neutral on W6, W8, W5 and musl in paired
+production runs.
+
+### Final standing, not a victory lap
+
+Pinned to CPUs 0-15, 101 interleaved runs per linker:
+
+| workload | bald min / median | wild min / median | bald slower by, min / median |
+|---|---:|---:|---:|
+| W10 | 27.98 / 31.12 ms | 26.19 / 29.79 ms | 6.8% / 4.5% |
+| W6 | 25.94 / 27.47 ms | 24.10 / 25.83 ms | 7.6% / 6.3% |
+| W8 | 28.18 / 30.22 ms | 25.07 / 27.50 ms | 12.4% / 9.9% |
+
+The same session's starting W10 standing was 32.82 / 36.33 ms, so the branch
+moved materially, but wild still wins all three large reported-time rows.
+That is the next target, not something to explain away with teardown policy.
+
+The functional `test-all.sh --full` stages passed: Rust tests, 50 ELF / 30 PE
+/ 30 Mach-O differential cases, all eight fuzzers, incremental soak,
+byte-identical self-host, and the execute-what-you-link corpus. Its final
+instruction gate did not: even an untouched `2dd71bf` worktree failed every
+row against the round-76 absolute ledger. The thresholds were not rewritten
+to manufacture a green result; round 165 investigates and replaces that
+invalid cross-machine protocol.
+
+Rejected along the way: overlapping copy/relocate with the merge writer
+(+1.3% phase time, about +1.6% wall), const-specializing shared versus
+non-shared relocation loops (+0.47% instructions), `panic = "abort"` (+0.88%
+instructions), and a 12-worker default (flat in a 101-pair run). These were
+reverted rather than left as speculative complexity.
+
+Later checks rejected four more attractive timer wins. Sixteen SHF_MERGE
+shards shortened dedup internally but raised scan cost and was flat/slower end
+to end. Hashing stable output chunks alongside merge moved ~0.8 ms off the
+write-tail timer but was neutral on W10/W6 and ~1% slower on W8 over 101
+pairs. Moving classification into the prologue looked 1-2% better without PGO
+but was flat after a source-matched retrain. Replacing dense gidx maps with
+vectors was also flat; five controlled samples showed the supposed 2 ms
+baseline was a load spike (the real block was already ~0.64-0.81 ms).
+
 ## Update — 2026-08-05 (round 163): the architectural levers, closed — pipelining is structurally blocked, and thread PLACEMENT is worth 23%
 
 Round 162 ended with two untried levers, both architectural: cross-phase

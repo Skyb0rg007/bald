@@ -68,7 +68,9 @@ impl SectionDels {
     /// does on every call.
     #[inline]
     pub fn remap(&self, off: u64) -> u64 {
-        let k = self.dels.partition_point(|&(o, c)| o as u64 + c as u64 <= off);
+        let k = self
+            .dels
+            .partition_point(|&(o, c)| o as u64 + c as u64 <= off);
         off - self.cum[k] as u64
     }
 }
@@ -121,16 +123,23 @@ impl Deletions {
     /// Whether a deletion begins exactly at `off` — used to tell whether a
     /// call's `jalr` was removed (i.e. the call relaxed to `jal`).
     pub fn deleted_at(&self, file: u32, shndx: u32, off: u64) -> bool {
-        self.map
-            .get(&(file, shndx))
-            .is_some_and(|sd| sd.dels.binary_search_by_key(&(off as u32), |&(o, _)| o).is_ok())
+        self.map.get(&(file, shndx)).is_some_and(|sd| {
+            sd.dels
+                .binary_search_by_key(&(off as u32), |&(o, _)| o)
+                .is_ok()
+        })
     }
     /// A section's relaxed byte image: `input` with every deleted range
     /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.
     /// Inline so the per-copy-job call collapses to the `is_empty` test on
     /// every non-relaxed (x86-64/aarch64) link.
     #[inline]
-    pub fn relaxed<'a>(&self, file: u32, shndx: u32, input: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+    pub fn relaxed<'a>(
+        &self,
+        file: u32,
+        shndx: u32,
+        input: &'a [u8],
+    ) -> std::borrow::Cow<'a, [u8]> {
         if self.map.is_empty() {
             return std::borrow::Cow::Borrowed(input);
         }
@@ -280,8 +289,6 @@ impl IpltTable {
 
 pub const IPLT_ENTRY_SIZE: u64 = 16;
 pub const PLT_ENTRY_SIZE: u64 = 16;
-
-
 
 /// How a relocation references an imported symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -567,7 +574,11 @@ pub struct FragMap {
 
 impl FragMap {
     pub fn new(outsec: u32, frags: &'static [MergeFrag]) -> Self {
-        FragMap { outsec, frags, bucket: std::sync::OnceLock::new() }
+        FragMap {
+            outsec,
+            frags,
+            bucket: std::sync::OnceLock::new(),
+        }
     }
 
     /// Map an input-section offset to its absolute output address.
@@ -660,12 +671,10 @@ fn no_frag(in_off: u64) -> anyhow::Error {
     anyhow::anyhow!("reference to offset {in_off} does not fall inside any merge fragment")
 }
 
-
 pub fn align_up(v: u64, align: u64) -> u64 {
     debug_assert!(align.is_power_of_two());
     (v + align - 1) & !(align - 1)
 }
-
 
 /// Output-shaping options passed to layout (mostly derived from CLI flags).
 pub struct Options<'a> {
@@ -726,7 +735,6 @@ pub struct Options<'a> {
     /// a non-PIE link, overriding the default 0x400000. Ignored for PIC output.
     pub image_base: Option<u64>,
 }
-
 
 /// Output sections plus the name → index map used to bin into them.
 #[derive(Default)]
@@ -812,4 +820,3 @@ pub struct EhFrames {
     pub size: u64,
     pub fde_count: usize,
 }
-

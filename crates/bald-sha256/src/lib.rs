@@ -141,13 +141,16 @@ pub fn sha256(msg: &[u8]) -> [u8; 32] {
 // The whole body is SHA/SSE intrinsics; the caller guarantees the features.
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
-    #[cfg(target_arch = "x86_64")]
-    use std::arch::x86_64::*;
     #[cfg(target_arch = "x86")]
     use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
 
     // Byte-swap mask: each 4-byte big-endian word → little-endian for the ops.
-    let mask = _mm_set_epi64x(0x0c0d_0e0f_0809_0a0bu64 as i64, 0x0405_0607_0001_0203u64 as i64);
+    let mask = _mm_set_epi64x(
+        0x0c0d_0e0f_0809_0a0bu64 as i64,
+        0x0405_0607_0001_0203u64 as i64,
+    );
     // Round constants, paired as the schedule consumes them (four per group).
     let k = [
         _mm_set_epi64x(0xE9B5DBA5B5C0FBCFu64 as i64, 0x71374491428A2F98u64 as i64),
@@ -384,7 +387,9 @@ mod tests {
     #[test]
     fn dispatch_matches_scalar() {
         for n in 0..=200usize {
-            let msg: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(7)).collect();
+            let msg: Vec<u8> = (0..n)
+                .map(|i| (i as u8).wrapping_mul(31).wrapping_add(7))
+                .collect();
             assert_eq!(sha256(&msg), sha256_scalar(&msg), "mismatch at len {n}");
         }
     }

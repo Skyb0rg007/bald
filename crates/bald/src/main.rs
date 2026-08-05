@@ -1,12 +1,12 @@
-use bald_input as input;
-use bald_layout as layout;
 use bald_args as args;
 use bald_coff as coff;
+use bald_input as input;
+use bald_layout as layout;
 use bald_macho as macho;
 use bald_macho_input as macho_input;
 use bald_macho_link as macho_layout;
-use bald_pe_write as pe;
 use bald_output as output;
+use bald_pe_write as pe;
 use bald_resolve as resolve;
 mod lto;
 mod pool;
@@ -125,7 +125,11 @@ fn main() {
     const POOL_BEFORE_CHECK: usize = 48;
     let defer_pool = parsed.inputs.len() < POOL_BEFORE_CHECK;
     if !defer_pool {
-        pool::install_sized(parsed.threads, parsed.inputs.len(), input_bytes_estimate(&parsed));
+        pool::install_sized(
+            parsed.threads,
+            parsed.inputs.len(),
+            input_bytes_estimate(&parsed),
+        );
     }
     match link(&parsed, defer_pool) {
         Ok(()) => {
@@ -151,13 +155,17 @@ fn main() {
                 // reads as a 1.5-4.75 ms gap that does not exist. Difference
                 // the monotonic stamps, not the phase clock.
                 if std::env::var_os("BALD_FORK_STATS").is_some() {
-                    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+                    let mut ts = libc::timespec {
+                        tv_sec: 0,
+                        tv_nsec: 0,
+                    };
                     // SAFETY: plain clock read into a local.
                     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
                     eprintln!(
                         "fork.released_at: {:.3} ms  mono {}.{:09}",
                         START.get().unwrap().elapsed().as_secs_f64() * 1e3,
-                        ts.tv_sec, ts.tv_nsec
+                        ts.tv_sec,
+                        ts.tv_nsec
                     );
                 }
                 subprocess::notify_parent(fd);
@@ -192,9 +200,18 @@ fn report_mem(tag: &str) {
         let arena = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
         let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let get = |k: &str| {
-            status.lines().find(|l| l.starts_with(k)).unwrap_or("").to_string()
+            status
+                .lines()
+                .find(|l| l.starts_with(k))
+                .unwrap_or("")
+                .to_string()
         };
-        eprintln!("mem[{tag}]: arena={:.1}MB  {}  {}", arena as f64 / 1e6, get("RssAnon"), get("VmHWM"));
+        eprintln!(
+            "mem[{tag}]: arena={:.1}MB  {}  {}",
+            arena as f64 / 1e6,
+            get("RssAnon"),
+            get("VmHWM")
+        );
     }
 }
 
@@ -313,20 +330,18 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
             timer.phase("null-link");
             return Ok(());
         }
-        input::cache::FastVerdict::Patch(plan) => {
-            match output::patch_output(&args.output, &plan) {
-                Ok(()) => {
-                    input::cache::commit_patch(&plan);
-                    timer.phase("patch-link");
-                    return Ok(());
-                }
-                Err(e) => {
-                    if args.stats {
-                        eprintln!("bald: patch fell back to full link: {e}");
-                    }
+        input::cache::FastVerdict::Patch(plan) => match output::patch_output(&args.output, &plan) {
+            Ok(()) => {
+                input::cache::commit_patch(&plan);
+                timer.phase("patch-link");
+                return Ok(());
+            }
+            Err(e) => {
+                if args.stats {
+                    eprintln!("bald: patch fell back to full link: {e}");
                 }
             }
-        }
+        },
         input::cache::FastVerdict::Full => {}
     }
     // The fast path declined, so the link is real: the pool is worth its
@@ -381,7 +396,10 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
     let rt = std::time::Instant::now();
     let (files, dsos) = input::materialize_pre(loaded, &live, pre.as_ref())?;
     if rdbg {
-        eprintln!("main.materialize: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+        eprintln!(
+            "main.materialize: {:.3} ms",
+            rt.elapsed().as_secs_f64() * 1e3
+        );
     }
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
@@ -409,7 +427,10 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
                     let t = std::time::Instant::now();
                     let r = resolve::dedup_comdats(&files);
                     if rdbg {
-                        eprintln!("main.dedup_comdats: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+                        eprintln!(
+                            "main.dedup_comdats: {:.3} ms",
+                            t.elapsed().as_secs_f64() * 1e3
+                        );
                     }
                     r
                 },
@@ -430,7 +451,10 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
             let t = std::time::Instant::now();
             let r = bald_gc::precompute(&files);
             if rdbg {
-                eprintln!("main.gc_precompute: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+                eprintln!(
+                    "main.gc_precompute: {:.3} ms",
+                    t.elapsed().as_secs_f64() * 1e3
+                );
             }
             Some(r)
         },
@@ -440,7 +464,11 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
         eprintln!(
             "main.prologue_join: {:.3} ms  x{:.2} cpus",
             w * 1e3,
-            if w > 0.0 { (process_cpu_secs() - pro_c0) / w } else { 0.0 }
+            if w > 0.0 {
+                (process_cpu_secs() - pro_c0) / w
+            } else {
+                0.0
+            }
         );
     }
     let mut discarded = discarded?;
@@ -449,7 +477,10 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
         None => None,
     };
     if rdbg {
-        eprintln!("main.dedup+phase1+gcpre: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+        eprintln!(
+            "main.dedup+phase1+gcpre: {:.3} ms",
+            rt.elapsed().as_secs_f64() * 1e3
+        );
     }
     // Phase 3 inputs that need nothing from resolution, computed BEFORE it:
     // target architecture (from the parsed headers) and the layout options.
@@ -514,7 +545,9 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
         exclude_libs: &args.exclude_libs,
         init: args.init.as_deref(),
         fini: args.fini.as_deref(),
-        page_size: args.max_page_size.unwrap_or_else(|| arch.default_max_page_size()),
+        page_size: args
+            .max_page_size
+            .unwrap_or_else(|| arch.default_max_page_size()),
         relocatable: args.relocatable,
         image_base: args.image_base,
     };
@@ -557,7 +590,11 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
     // resolve arm takes it straight from a slot the moment phase 2 is
     // done — no cross-arm handoff, no waiting on the classify arm.
     let gc_pre_slot = std::sync::Mutex::new(gc_pre);
-    type ArmA = (Option<resolve::ResolveMid>, Option<resolve::Resolution>, Option<bald_gc::GcEarly>);
+    type ArmA = (
+        Option<resolve::ResolveMid>,
+        Option<resolve::Resolution>,
+        Option<bald_gc::GcEarly>,
+    );
     let (arm_a, pre_core) = rayon::join(
         || -> anyhow::Result<ArmA> {
             let a_t = std::time::Instant::now();
@@ -598,7 +635,10 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
                 );
             }
             if rdbg {
-                eprintln!("main.finish+drain: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+                eprintln!(
+                    "main.finish+drain: {:.3} ms",
+                    rt.elapsed().as_secs_f64() * 1e3
+                );
             }
             Ok((None, Some(resolution_res?), Some(early)))
         },
@@ -608,12 +648,14 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
             }
             let at = std::time::Instant::now();
             let strip_debug = args.strip_debug || args.strip_all;
-            let Some(pre) = bald_layout_bin::classify_all(&files, &discarded, strip_debug)?
-            else {
+            let Some(pre) = bald_layout_bin::classify_all(&files, &discarded, strip_debug)? else {
                 return Ok(None);
             };
             if rdbg {
-                eprintln!("main.arm2(classify): {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
+                eprintln!(
+                    "main.arm2(classify): {:.3} ms",
+                    at.elapsed().as_secs_f64() * 1e3
+                );
             }
             // gc-sections rewrites the discard masks after resolve, so only
             // the name-heavy pre-pass is safe to keep; packing and the rest
@@ -625,18 +667,23 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
                 // window; the staged gc keeps its own window for the mark.
                 let ps = bald_layout_bin::prescan_merge(&files, &pre)?;
                 if rdbg {
-                    eprintln!("main.arm2_total: {:.3} ms", at.elapsed().as_secs_f64() * 1e3);
+                    eprintln!(
+                        "main.arm2_total: {:.3} ms",
+                        at.elapsed().as_secs_f64() * 1e3
+                    );
                 }
                 Ok(Some(bald_layout_bin::PreLayout::Pre(pre, Some(ps))))
             } else {
-                Ok(Some(bald_layout_bin::PreLayout::Core(bald_layout_bin::bin_core(
-                    &files,
-                    &discarded,
-                    &opts,
-                    &empty_dels,
-                    Some(pre),
-                    None,
-                )?)))
+                Ok(Some(bald_layout_bin::PreLayout::Core(
+                    bald_layout_bin::bin_core(
+                        &files,
+                        &discarded,
+                        &opts,
+                        &empty_dels,
+                        Some(pre),
+                        None,
+                    )?,
+                )))
             }
         },
     );
@@ -644,7 +691,10 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
     let pre_core = pre_core?;
     let gc_pre = gc_pre_slot.into_inner().expect("gc precompute slot");
     if rdbg {
-        eprintln!("main.mid+bin_core: {:.3} ms", rt.elapsed().as_secs_f64() * 1e3);
+        eprintln!(
+            "main.mid+bin_core: {:.3} ms",
+            rt.elapsed().as_secs_f64() * 1e3
+        );
     }
     let mut resolution;
     if fused_gc {
@@ -685,8 +735,8 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
         icf_folds = bald_icf::compute(&files, &discarded, &resolution, mode, arch);
         for &((f, s), _) in &icf_folds {
             discarded[f as usize]
-                .get_or_insert_with(|| vec![false; files[f as usize].sections.len()])
-                [s as usize] = true;
+                .get_or_insert_with(|| vec![false; files[f as usize].sections.len()])[s as usize] =
+                true;
         }
         if rdbg || std::env::var_os("BALD_ICF_STATS").is_some() {
             eprintln!("main.icf: {} sections folded", icf_folds.len());
@@ -695,9 +745,14 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
                     eprintln!(
                         "  fold {}:{} -> {}:{}",
                         files[f as usize].name,
-                        String::from_utf8_lossy(files[f as usize].section_name(&files[f as usize].sections[s as usize])),
+                        String::from_utf8_lossy(
+                            files[f as usize].section_name(&files[f as usize].sections[s as usize])
+                        ),
                         files[rf as usize].name,
-                        String::from_utf8_lossy(files[rf as usize].section_name(&files[rf as usize].sections[rs as usize])),
+                        String::from_utf8_lossy(
+                            files[rf as usize]
+                                .section_name(&files[rf as usize].sections[rs as usize])
+                        ),
                     );
                 }
             }
@@ -716,14 +771,27 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
         }
         // -r keeps relocations, so nothing is relaxed.
         let bin = bald_layout_bin::bin_sections(
-            &files, &resolution, &discarded, &opts, &Default::default(), None,
+            &files,
+            &resolution,
+            &discarded,
+            &opts,
+            &Default::default(),
+            None,
         )?;
         timer.phase("layout");
         bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
         timer.phase("write");
         return Ok(());
     }
-    let mut layout = layout::compute(&files, &dsos, &mut resolution, &discarded, &opts, pre_core, &icf_folds)?;
+    let mut layout = layout::compute(
+        &files,
+        &dsos,
+        &mut resolution,
+        &discarded,
+        &opts,
+        pre_core,
+        &icf_folds,
+    )?;
     timer.phase("layout");
 
     // --compress-debug-sections=zlib: deflate the .debug_* sections into the
@@ -753,7 +821,15 @@ fn link(args: &args::Args, defer_pool: bool) -> Result<()> {
 
     // Phase 4: parallel copy + relocate into the output mmap.
     report_mem("pre-write");
-    output::write(&args.output, &files, &resolution, &layout, args.strip_all, &args.dynamic_linker, &debug_blobs)?;
+    output::write(
+        &args.output,
+        &files,
+        &resolution,
+        &layout,
+        args.strip_all,
+        &args.dynamic_linker,
+        &debug_blobs,
+    )?;
     report_mem("post-write");
     timer.phase("write");
 
@@ -830,12 +906,18 @@ fn render_map(
 /// clang passes `-lto_library` on every link it drives, so this is only for a
 /// linker invoked directly. `xcrun -f clang` locates the active toolchain.
 fn default_lto_library() -> Option<std::path::PathBuf> {
-    let out = std::process::Command::new("xcrun").args(["-f", "clang"]).output().ok()?;
+    let out = std::process::Command::new("xcrun")
+        .args(["-f", "clang"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
     let clang = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let p = std::path::Path::new(&clang).parent()?.parent()?.join("lib/libLTO.dylib");
+    let p = std::path::Path::new(&clang)
+        .parent()?
+        .parent()?
+        .join("lib/libLTO.dylib");
     p.exists().then_some(p)
 }
 
@@ -913,10 +995,17 @@ fn find_lib(
     lib_dirs: &[std::path::PathBuf],
     syslibroot: &Option<std::path::PathBuf>,
 ) -> Option<std::path::PathBuf> {
-    let root = syslibroot.clone().unwrap_or_else(|| std::path::PathBuf::from("/"));
-    let defaults: Vec<std::path::PathBuf> =
-        ["usr/lib", "usr/local/lib"].iter().map(|d| root.join(d)).collect();
-    for dir in search_dirs(syslibroot, lib_dirs).iter().chain(defaults.iter()) {
+    let root = syslibroot
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("/"));
+    let defaults: Vec<std::path::PathBuf> = ["usr/lib", "usr/local/lib"]
+        .iter()
+        .map(|d| root.join(d))
+        .collect();
+    for dir in search_dirs(syslibroot, lib_dirs)
+        .iter()
+        .chain(defaults.iter())
+    {
         for ext in ["dylib", "tbd", "a"] {
             let p = dir.join(format!("lib{name}.{ext}"));
             if p.exists() {
@@ -934,12 +1023,17 @@ fn find_framework(
     fw_dirs: &[std::path::PathBuf],
     syslibroot: &Option<std::path::PathBuf>,
 ) -> Option<std::path::PathBuf> {
-    let root = syslibroot.clone().unwrap_or_else(|| std::path::PathBuf::from("/"));
+    let root = syslibroot
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("/"));
     let defaults: Vec<std::path::PathBuf> = ["System/Library/Frameworks", "Library/Frameworks"]
         .iter()
         .map(|d| root.join(d))
         .collect();
-    for dir in search_dirs(syslibroot, fw_dirs).iter().chain(defaults.iter()) {
+    for dir in search_dirs(syslibroot, fw_dirs)
+        .iter()
+        .chain(defaults.iter())
+    {
         let base = dir.join(format!("{name}.framework"));
         for cand in [
             base.join(format!("{name}.tbd")),
@@ -995,7 +1089,9 @@ fn tbd_for_install_name(
     syslibroot: &Option<std::path::PathBuf>,
     install: &str,
 ) -> Option<std::path::PathBuf> {
-    let root = syslibroot.clone().unwrap_or_else(|| std::path::PathBuf::from("/"));
+    let root = syslibroot
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("/"));
     let rel = install.trim_start_matches('/');
     let joined = root.join(rel);
     let mut cands = vec![joined.with_extension("tbd"), joined.clone()];
@@ -1111,7 +1207,10 @@ fn link_pe(args: &args::Args) -> Result<()> {
     // CoffObject views can borrow them. Command-line objects are eager;
     // archives contribute short-import records and lazily-extracted COFF
     // members (a reachability fixpoint over the undefined-symbol set).
-    let datas: Vec<Vec<u8>> = paths.iter().map(std::fs::read).collect::<std::io::Result<_>>()?;
+    let datas: Vec<Vec<u8>> = paths
+        .iter()
+        .map(std::fs::read)
+        .collect::<std::io::Result<_>>()?;
     let mut imports: Vec<coff::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
@@ -1152,7 +1251,8 @@ fn link_pe(args: &args::Args) -> Result<()> {
             if s.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL {
                 if s.section_number > 0 {
                     defined.insert(o.symbol_name(s).to_vec());
-                } else if s.section_number == coff::IMAGE_SYM_UNDEFINED && s.common_size().is_none() {
+                } else if s.section_number == coff::IMAGE_SYM_UNDEFINED && s.common_size().is_none()
+                {
                     queue.push(o.symbol_name(s).to_vec());
                 }
             }
@@ -1174,7 +1274,8 @@ fn link_pe(args: &args::Args) -> Result<()> {
                 continue;
             }
             if let Some(&bytes) = ar_member.get(&loc) {
-                let o = coff::CoffObject::parse(format!("{}(member)", paths[loc.0].display()), bytes)?;
+                let o =
+                    coff::CoffObject::parse(format!("{}(member)", paths[loc.0].display()), bytes)?;
                 scan(&o, &mut defined, &mut queue);
                 objects.push(o);
             }
@@ -1186,8 +1287,16 @@ fn link_pe(args: &args::Args) -> Result<()> {
     // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
     // have no entry point; an executable defaults to the CRT entry.
     let dll = args.shared;
-    let default_entry = if dll { "_DllMainCRTStartup" } else { "mainCRTStartup" };
-    let entry = if args.entry == "_start" { default_entry.to_string() } else { args.entry.clone() };
+    let default_entry = if dll {
+        "_DllMainCRTStartup"
+    } else {
+        "mainCRTStartup"
+    };
+    let entry = if args.entry == "_start" {
+        default_entry.to_string()
+    } else {
+        args.entry.clone()
+    };
     let dll_name = args
         .output
         .file_name()
@@ -1204,7 +1313,14 @@ fn link_pe(args: &args::Args) -> Result<()> {
         .first()
         .map(|o| o.header.machine)
         .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
-    let opts = pe::PeOptions { entry, dll, dll_name, subsystem, machine, ..Default::default() };
+    let opts = pe::PeOptions {
+        entry,
+        dll,
+        dll_name,
+        subsystem,
+        machine,
+        ..Default::default()
+    };
     let bytes = pe::link(&objects, &imports, &opts)?;
     std::fs::write(&args.output, &bytes)
         .with_context(|| format!("cannot create output file {}", args.output.display()))?;
@@ -1279,7 +1395,9 @@ fn extract_archive_members(
     }
     let mut pulled = vec![false; members.len()];
     while let Some(name) = queue.pop() {
-        let Some(&i) = defines.get(&name) else { continue };
+        let Some(&i) = defines.get(&name) else {
+            continue;
+        };
         if pulled[i] {
             continue;
         }
@@ -1330,10 +1448,8 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         if let Ok(md) = std::fs::metadata(&args.output) {
             if md.permissions().mode() & 0o111 != 0o111 {
-                let _ = std::fs::set_permissions(
-                    &args.output,
-                    std::fs::Permissions::from_mode(0o755),
-                );
+                let _ =
+                    std::fs::set_permissions(&args.output, std::fs::Permissions::from_mode(0o755));
             }
         }
         timer.phase("null-link");
@@ -1363,9 +1479,11 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     let mut paths: Vec<(std::path::PathBuf, bool, bool)> = Vec::with_capacity(args.inputs.len());
     for input in &args.inputs {
         match &input.kind {
-            args::InputKind::File(path) => {
-                paths.push((std::path::PathBuf::from(path), input.whole_archive, input.weak))
-            }
+            args::InputKind::File(path) => paths.push((
+                std::path::PathBuf::from(path),
+                input.whole_archive,
+                input.weak,
+            )),
             args::InputKind::Lib(name) => {
                 // -lfoo → libfoo.dylib, .tbd, then .a, in the search path.
                 // ld64 prefers a dylib over an archive of the same name, and
@@ -1410,7 +1528,11 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         Bitcode(&'static [u8]),
         /// An archive holding bitcode members: (Mach-O members, bitcode
         /// members, whole-archive).
-        ArchiveBitcode(Vec<macho_input::MachoObject>, Vec<(String, &'static [u8])>, bool),
+        ArchiveBitcode(
+            Vec<macho_input::MachoObject>,
+            Vec<(String, &'static [u8])>,
+            bool,
+        ),
     }
 
     // Order is load-bearing — first definition wins, and section layout
@@ -1457,15 +1579,18 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     // it as Mach-O fails the whole link ("not a 64-bit Mach-O
                     // object"), which is what any static library built with LTO
                     // does — the normal result of `ar` over -flto objects.
-                    let (bc, mach): (Vec<_>, Vec<_>) =
-                        members.into_iter().partition(|m| bald_macho_lto::is_bitcode(m.data));
-                    let bc: Vec<(String, &'static [u8])> =
-                        bc.into_iter().map(|m| (m.name.to_string(), m.data)).collect();
+                    let (bc, mach): (Vec<_>, Vec<_>) = members
+                        .into_iter()
+                        .partition(|m| bald_macho_lto::is_bitcode(m.data));
+                    let bc: Vec<(String, &'static [u8])> = bc
+                        .into_iter()
+                        .map(|m| (m.name.to_string(), m.data))
+                        .collect();
                     let parsed = mach
-                            .into_par_iter()
-                            // m.data already borrows the archive's mapping.
-                            .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data))
-                            .collect::<Result<Vec<_>>>()?;
+                        .into_par_iter()
+                        // m.data already borrows the archive's mapping.
+                        .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data))
+                        .collect::<Result<Vec<_>>>()?;
                     if !bc.is_empty() {
                         // Whole-archive and -ObjC take every member; otherwise
                         // the fixpoint below decides which are needed.
@@ -1480,8 +1605,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                         // symbol anyone refers to — that is the whole problem.
                         let (objc, rest): (Vec<_>, Vec<_>) = parsed.into_iter().partition(|o| {
                             o.sections.iter().any(|s| {
-                                s.sectname.starts_with("__objc_")
-                                    || s.sectname == "__cfstring"
+                                s.sectname.starts_with("__objc_") || s.sectname == "__cfstring"
                             })
                         });
                         Ok(Loaded::ObjcArchive(objc, rest))
@@ -1587,11 +1711,15 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // each input is read, is what allows the preserve set below to be
     // computed from the whole command line.
     if !bitcode.is_empty() || !bitcode_members.is_empty() {
-        let lib = args.lto_library.clone().or_else(default_lto_library).ok_or_else(|| {
-            anyhow::anyhow!(
-                "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
-            )
-        })?;
+        let lib = args
+            .lto_library
+            .clone()
+            .or_else(default_lto_library)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "this link has LLVM bitcode inputs but no LTO library; pass -lto_library"
+                )
+            })?;
         // Which bitcode ARCHIVE members the link actually needs. An archive
         // member joins only when it defines something still wanted, and a
         // bitcode member has no Mach-O symbol table to decide that from —
@@ -1892,7 +2020,14 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
 
     timer.phase("dylibs");
     let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, w)| *w).collect();
-    macho_layout::link(&args.output, &opts, objects, dylibs, &weak_dylibs, &mut |p| timer.phase(p))
+    macho_layout::link(
+        &args.output,
+        &opts,
+        objects,
+        dylibs,
+        &weak_dylibs,
+        &mut |p| timer.phase(p),
+    )
 }
 
 /// The program arguments, borrowed for the life of the process. Reads
@@ -1925,11 +2060,7 @@ fn cmdline_args() -> impl Iterator<Item = &'static str> {
                 // SAFETY: subslice of validated UTF-8, cut at ASCII bytes.
                 unsafe { std::str::from_utf8_unchecked(s) }))
         }
-        None => Box::new(
-            std::env::args()
-                .skip(1)
-                .map(|s| &*String::leak(s)),
-        ),
+        None => Box::new(std::env::args().skip(1).map(|s| &*String::leak(s))),
     };
     expand_all(iter)
 }
@@ -1957,9 +2088,7 @@ const LITERAL_VALUE_OPTS: &[&str] = &[
 
 /// Response-file expansion with one token of lookbehind, so the value of an
 /// option in `LITERAL_VALUE_OPTS` is passed through untouched.
-fn expand_all(
-    iter: impl Iterator<Item = &'static str>,
-) -> impl Iterator<Item = &'static str> {
+fn expand_all(iter: impl Iterator<Item = &'static str>) -> impl Iterator<Item = &'static str> {
     let mut prev: Option<&'static str> = None;
     iter.flat_map(move |a| {
         let literal = prev.is_some_and(|p| LITERAL_VALUE_OPTS.contains(&p));
@@ -2085,7 +2214,11 @@ impl Timer {
             let now = Instant::now();
             let cpu = process_cpu_secs();
             let wall = now.duration_since(self.last).as_secs_f64();
-            let util = if wall > 0.0 { (cpu - self.last_cpu) / wall } else { 0.0 };
+            let util = if wall > 0.0 {
+                (cpu - self.last_cpu) / wall
+            } else {
+                0.0
+            };
             // Minor-fault delta per phase: kernel page-fault work is real
             // CPU the user/util split doesn't attribute; the counter names
             // which phase's touch pattern causes it.

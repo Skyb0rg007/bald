@@ -6,7 +6,7 @@
 //! lifetime plumbing and lets us share slices across rayon tasks with zero
 //! overhead. mold does the same thing (it never frees input buffers).
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use memmap2::Mmap;
 use rayon::prelude::*;
 use std::fs::File;
@@ -171,7 +171,6 @@ impl AlignArena {
         &mut buf[..used]
     }
 
-
     /// mmap a zeroed block, 2 MiB-aligned and advised MADV_HUGEPAGE so the
     /// kernel backs it with huge pages on first touch. Alignment is earned by
     /// over-mapping one huge page and trimming both ends — THP only lands on
@@ -267,7 +266,10 @@ pub fn aligned_static_copy(data: &[u8]) -> &'static [u8] {
 /// enums stay pointer-sized) and never need freeing.
 pub fn arena_box<T>(val: T) -> &'static mut T {
     const {
-        assert!(align_of::<T>() <= 8, "arena_box: alignment above 8 unsupported");
+        assert!(
+            align_of::<T>() <= 8,
+            "arena_box: alignment above 8 unsupported"
+        );
     }
     ALIGN_ARENA.with(|a| {
         let bytes = a.alloc(size_of::<T>());
@@ -288,7 +290,10 @@ pub fn arena_box<T>(val: T) -> &'static mut T {
 /// touch — so it saves one of two passes over the allocation, not both.
 pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(len: usize) -> &'static mut [T] {
     const {
-        assert!(align_of::<T>() <= 8, "arena_slice_zeroed: alignment above 8 unsupported");
+        assert!(
+            align_of::<T>() <= 8,
+            "arena_slice_zeroed: alignment above 8 unsupported"
+        );
     }
     ALIGN_ARENA.with(|a| {
         let bytes = a.alloc(len * size_of::<T>());
@@ -296,6 +301,30 @@ pub fn arena_slice_zeroed<T: Copy + bytemuck::Zeroable>(len: usize) -> &'static 
         // virgin pages are zero, and T: Zeroable makes all-zero bytes a
         // valid T.
         unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<T>(), len) }
+    })
+}
+
+/// Bump-allocate uninitialized slots for builders that write a prefix once
+/// and expose only that initialized prefix. Keeping the element type wrapped
+/// in `MaybeUninit` makes the allocation itself safe; the caller must prove
+/// initialization before casting any part to `T`.
+pub fn arena_slice_uninit<T>(len: usize) -> &'static mut [std::mem::MaybeUninit<T>] {
+    const {
+        assert!(
+            align_of::<T>() <= 8,
+            "arena_slice_uninit: alignment above 8 unsupported"
+        );
+    }
+    ALIGN_ARENA.with(|a| {
+        let bytes = a.alloc(len * size_of::<T>());
+        // SAFETY: the arena returned fresh, 8-byte-aligned storage of exactly
+        // the requested size. `MaybeUninit<T>` permits arbitrary contents.
+        unsafe {
+            std::slice::from_raw_parts_mut(
+                bytes.as_mut_ptr().cast::<std::mem::MaybeUninit<T>>(),
+                len,
+            )
+        }
     })
 }
 
@@ -327,10 +356,9 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
         // SAFETY: p is non-null (arena pointers are), aligned, and
         // p + size stays within the raw allocation (see `extra`).
         unsafe {
-            Ok(std::ptr::NonNull::new_unchecked(std::ptr::slice_from_raw_parts_mut(
-                p as *mut u8,
-                layout.size(),
-            )))
+            Ok(std::ptr::NonNull::new_unchecked(
+                std::ptr::slice_from_raw_parts_mut(p as *mut u8, layout.size()),
+            ))
         }
     }
     unsafe fn deallocate(&self, _ptr: std::ptr::NonNull<u8>, _layout: std::alloc::Layout) {}
@@ -343,7 +371,10 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
 /// Thread-local under rayon, so parallel builders never contend.
 pub fn arena_slice<T: Copy>(len: usize, fill: T) -> &'static mut [T] {
     const {
-        assert!(align_of::<T>() <= 8, "arena_slice: alignment above 8 unsupported");
+        assert!(
+            align_of::<T>() <= 8,
+            "arena_slice: alignment above 8 unsupported"
+        );
     }
     ALIGN_ARENA.with(|a| {
         let bytes = a.alloc(len * size_of::<T>());
@@ -411,7 +442,11 @@ pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
             .ok()
             .and_then(|m| {
                 use std::os::unix::fs::MetadataExt;
-                Some((m.mtime() as u64).wrapping_mul(1_000_000_000).wrapping_add(m.mtime_nsec() as u64))
+                Some(
+                    (m.mtime() as u64)
+                        .wrapping_mul(1_000_000_000)
+                        .wrapping_add(m.mtime_nsec() as u64),
+                )
             })
             .unwrap_or(0)
     } else {
@@ -475,8 +510,8 @@ fn mmap_opened(path: &Path, file: File) -> Result<&'static [u8]> {
     // it recovers.
     // SAFETY: standard mmap caveat — the mapping is UB if the file is
     // concurrently truncated. Every linker accepts this.
-    let mmap = unsafe { Mmap::map(&file) }
-        .with_context(|| format!("cannot mmap {}", path.display()))?;
+    let mmap =
+        unsafe { Mmap::map(&file) }.with_context(|| format!("cannot mmap {}", path.display()))?;
     // Ask the kernel to start readahead on large files (archives): parsing
     // touches most of the bytes and demand-faulting serializes on I/O.
     // (MAP_POPULATE measured worse — it faults everything inside the mmap
@@ -530,7 +565,10 @@ fn aligned_slice<T: bytemuck::Pod>(
     let len = count.checked_mul(size_of::<T>()).context("size overflow")?;
     let end = offset.checked_add(len).context("offset overflow")?;
     if end > data.len() {
-        bail!("{what} out of bounds (offset {offset}, len {len}, file size {})", data.len());
+        bail!(
+            "{what} out of bounds (offset {offset}, len {len}, file size {})",
+            data.len()
+        );
     }
     let bytes = &data[offset..end];
     match bytemuck::try_cast_slice(bytes) {
@@ -885,7 +923,10 @@ fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
             // Weaker, but the scheme degrades toward "hard to predict", never
             // toward wrong linking — equality still requires the length and
             // routing hash to agree.
-            let t = std::time::SystemTime::UNIX_EPOCH.elapsed().map(|d| d.as_nanos()).unwrap_or(0);
+            let t = std::time::SystemTime::UNIX_EPOCH
+                .elapsed()
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
             let a = &NH_KEYS as *const _ as u64;
             let mut x = (t as u64) ^ a.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
             for w in k.iter_mut() {
@@ -907,7 +948,13 @@ fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
 /// `c_str_hash2` so their accumulation is the same code, not two copies
 /// that must be kept bit-identical by hand.
 #[inline]
-fn nh_push(w: u64, wi: &mut usize, pending: &mut Option<u64>, acc: &mut u128, keys: &[u64; NH_KEY_WORDS]) {
+fn nh_push(
+    w: u64,
+    wi: &mut usize,
+    pending: &mut Option<u64>,
+    acc: &mut u128,
+    keys: &[u64; NH_KEY_WORDS],
+) {
     match pending.take() {
         None => *pending = Some(w.wrapping_add(keys[*wi])),
         Some(a) => {
@@ -1105,8 +1152,9 @@ impl ObjectFile {
         } else {
             ehdr.e_shnum as usize
         };
-        let sections: &'static [Shdr] = aligned_slice::<Shdr>(data, ehdr.e_shoff, shnum, "section headers")
-            .with_context(|| format!("{name}: bad section header table"))?;
+        let sections: &'static [Shdr] =
+            aligned_slice::<Shdr>(data, ehdr.e_shoff, shnum, "section headers")
+                .with_context(|| format!("{name}: bad section header table"))?;
 
         // --- One fused walk over the section headers. This used to be five
         // separate passes (bounds validation, symtab search, slim-LTO name
@@ -1188,8 +1236,9 @@ impl ObjectFile {
             // be bounds-checked here, making sym_shndx() infallible.
             if let Some(xh) = shndx_ext_hdr {
                 let count = (xh.sh_size / 4) as usize;
-                let tab = aligned_slice::<u32>(data, xh.sh_offset, count, "extended section indices")
-                    .with_context(|| format!("{name}: bad SHT_SYMTAB_SHNDX"))?;
+                let tab =
+                    aligned_slice::<u32>(data, xh.sh_offset, count, "extended section indices")
+                        .with_context(|| format!("{name}: bad SHT_SYMTAB_SHNDX"))?;
                 if tab.len() < symbols.len() {
                     bail!("{name}: SHT_SYMTAB_SHNDX shorter than the symbol table");
                 }
@@ -1227,7 +1276,9 @@ impl ObjectFile {
         // whose every function is missing. (Fat LTO objects lack the marker
         // and link fine via their machine-code sections.)
         if any_lto_name
-            && symbols.iter().any(|s| c_str(strtab, s.st_name) == b"__gnu_lto_slim")
+            && symbols
+                .iter()
+                .any(|s| c_str(strtab, s.st_name) == b"__gnu_lto_slim")
         {
             bail!(
                 "{name}: GCC LTO object with no machine code (slim LTO). \
@@ -1254,8 +1305,9 @@ impl ObjectFile {
                     continue;
                 }
                 let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
-                let secrelas: &'static [Rela] = aligned_slice::<Rela>(data, shdr.sh_offset, count, "relocations")
-                    .with_context(|| format!("{name}: bad relocation section"))?;
+                let secrelas: &'static [Rela] =
+                    aligned_slice::<Rela>(data, shdr.sh_offset, count, "relocations")
+                        .with_context(|| format!("{name}: bad relocation section"))?;
                 let target = shdr.sh_info as usize;
                 if target < shnum
                     && sections[target].sh_flags & SHF_ALLOC != 0
@@ -1284,8 +1336,8 @@ impl ObjectFile {
                     continue;
                 }
                 let raw = section_data(data, sections, i, &name)?;
-                let (bytes, align) = decompress_section(raw, shdr, is_zdebug)
-                    .with_context(|| {
+                let (bytes, align) =
+                    decompress_section(raw, shdr, is_zdebug).with_context(|| {
                         format!(
                             "{name}: cannot decompress section {}",
                             String::from_utf8_lossy(c_str(shstrtab, shdr.sh_name))
@@ -1294,8 +1346,7 @@ impl ObjectFile {
                 decompressed.insert(i as u32, (bytes, align));
             }
         }
-        let decompressed =
-            (!decompressed.is_empty()).then(|| &*arena_box(decompressed));
+        let decompressed = (!decompressed.is_empty()).then(|| &*arena_box(decompressed));
         let group_sections: &'static [u32] = if group_sections.is_empty() {
             &[]
         } else {
@@ -1308,8 +1359,7 @@ impl ObjectFile {
         // the cache mmap, skipping every c_str_hash2 scan below. Both
         // paths record their tables so the teardown child can refresh the
         // cache off the critical path.
-        let mut served: Option<(&'static [GsymMeta], &'static [GsymMeta], &'static [u32])> =
-            None;
+        let mut served: Option<(&'static [GsymMeta], &'static [GsymMeta], &'static [u32])> = None;
         let mut probe = 0u64;
         if let Some(key) = cache_key
             && symbols.len() > first_global
@@ -1330,50 +1380,53 @@ impl ObjectFile {
         }
 
         let mut sig_meta: &'static [GsymMeta] = &[];
-        let comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])] =
-            if group_sections.is_empty() {
-                &[]
-            } else {
-                let empty: (u64, u64, &'static [u8], &'static [u32]) = (0, 0, b"", &[]);
-                let out = arena_slice(group_sections.len(), empty);
-                let sig_out = arena_slice_zeroed::<GsymMeta>(group_sections.len());
-                let cached_sigs = served.map(|(_, s, _)| s);
-                let mut n = 0usize;
-                for &gsec in group_sections {
-                    let shdr = &sections[gsec as usize];
-                    let count = (shdr.sh_size / 4) as usize;
-                    let content =
-                        aligned_slice::<u32>(data, shdr.sh_offset, count, "section group")
-                            .with_context(|| format!("{name}: bad section group"))?;
-                    if content.is_empty() || content[0] & GRP_COMDAT == 0 {
-                        continue;
-                    }
-                    let sig_idx = shdr.sh_info as usize;
-                    if sig_idx >= symbols.len() {
-                        bail!("{name}: group signature symbol index out of range");
-                    }
-                    let st_name = symbols[sig_idx].st_name as usize;
-                    // Row n of the cached table IS the n-th emitted group —
-                    // the emission order is a pure function of the file
-                    // bytes the validators pinned down.
-                    let (sig, hash, confirm) = match cached_sigs.and_then(|s| s.get(n)) {
-                        Some(&GsymMeta { len, h, c, .. })
-                            if st_name + len as usize <= strtab.len() =>
-                        {
-                            (&strtab[st_name..st_name + len as usize], h, c)
-                        }
-                        _ => {
-                            let (nm, h, c) = c_str_hash2(strtab, symbols[sig_idx].st_name);
-                            (nm, h, c)
-                        }
-                    };
-                    sig_out[n] = GsymMeta { len: sig.len() as u32, _pad: 0, h: hash, c: confirm };
-                    out[n] = (hash, confirm, sig, content);
-                    n += 1;
+        let comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])] = if group_sections
+            .is_empty()
+        {
+            &[]
+        } else {
+            let empty: (u64, u64, &'static [u8], &'static [u32]) = (0, 0, b"", &[]);
+            let out = arena_slice(group_sections.len(), empty);
+            let sig_out = arena_slice_zeroed::<GsymMeta>(group_sections.len());
+            let cached_sigs = served.map(|(_, s, _)| s);
+            let mut n = 0usize;
+            for &gsec in group_sections {
+                let shdr = &sections[gsec as usize];
+                let count = (shdr.sh_size / 4) as usize;
+                let content = aligned_slice::<u32>(data, shdr.sh_offset, count, "section group")
+                    .with_context(|| format!("{name}: bad section group"))?;
+                if content.is_empty() || content[0] & GRP_COMDAT == 0 {
+                    continue;
                 }
-                sig_meta = &sig_out[..n];
-                &out[..n]
-            };
+                let sig_idx = shdr.sh_info as usize;
+                if sig_idx >= symbols.len() {
+                    bail!("{name}: group signature symbol index out of range");
+                }
+                let st_name = symbols[sig_idx].st_name as usize;
+                // Row n of the cached table IS the n-th emitted group —
+                // the emission order is a pure function of the file
+                // bytes the validators pinned down.
+                let (sig, hash, confirm) = match cached_sigs.and_then(|s| s.get(n)) {
+                    Some(&GsymMeta { len, h, c, .. }) if st_name + len as usize <= strtab.len() => {
+                        (&strtab[st_name..st_name + len as usize], h, c)
+                    }
+                    _ => {
+                        let (nm, h, c) = c_str_hash2(strtab, symbols[sig_idx].st_name);
+                        (nm, h, c)
+                    }
+                };
+                sig_out[n] = GsymMeta {
+                    len: sig.len() as u32,
+                    _pad: 0,
+                    h: hash,
+                    c: confirm,
+                };
+                out[n] = (hash, confirm, sig, content);
+                n += 1;
+            }
+            sig_meta = &sig_out[..n];
+            &out[..n]
+        };
 
         // Fused name-length + routing hash + keyed confirmation hash for
         // every global, all from ONE scan of the name bytes (`c_str_hash2`)
@@ -1386,7 +1439,12 @@ impl ObjectFile {
                     let m = arena_slice_zeroed::<GsymMeta>(nglobals);
                     for (i, sym) in symbols[first_global..].iter().enumerate() {
                         let (nm, h, c) = c_str_hash2(strtab, sym.st_name);
-                        m[i] = GsymMeta { len: nm.len() as u32, _pad: 0, h, c };
+                        m[i] = GsymMeta {
+                            len: nm.len() as u32,
+                            _pad: 0,
+                            h,
+                            c,
+                        };
                     }
                     m
                 }
@@ -1535,7 +1593,8 @@ impl ObjectFile {
     #[inline]
     pub fn sym_name_hashed2_at(&self, sym_idx: usize) -> (&'static [u8], u64, u64) {
         if sym_idx >= self.first_global
-            && let Some(&GsymMeta { len, h, c, .. }) = self.gsym_meta.get(sym_idx - self.first_global)
+            && let Some(&GsymMeta { len, h, c, .. }) =
+                self.gsym_meta.get(sym_idx - self.first_global)
         {
             let start = self.symbols[sym_idx].st_name as usize;
             if start < self.strtab.len() {
@@ -1628,11 +1687,10 @@ fn decompress_section(
         bail!("implausible decompressed size {size}");
     }
     let bytes = match ch_type {
-        ELFCOMPRESS_ZLIB => miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
-            stream,
-            size as usize,
-        )
-        .map_err(|e| anyhow::anyhow!("zlib: {e}"))?,
+        ELFCOMPRESS_ZLIB => {
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stream, size as usize)
+                .map_err(|e| anyhow::anyhow!("zlib: {e}"))?
+        }
         ELFCOMPRESS_ZSTD => {
             use std::io::Read;
             let mut dec = ruzstd::decoding::StreamingDecoder::new(stream)
@@ -1766,7 +1824,9 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
         let ssh = shdr(shstrndx);
         let off = u64::from_le_bytes(ssh[24..32].try_into().unwrap()) as usize;
         let size = u64::from_le_bytes(ssh[32..40].try_into().unwrap()) as usize;
-        off.checked_add(size).and_then(|end| data.get(off..end)).unwrap_or(&[])
+        off.checked_add(size)
+            .and_then(|end| data.get(off..end))
+            .unwrap_or(&[])
     } else {
         &[]
     };
@@ -1780,10 +1840,15 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
     for i in 0..shnum {
         let sh = shdr(i);
         let name_off = u32::from_le_bytes([sh[0], sh[1], sh[2], sh[3]]) as usize;
-        if !lto && shstr.get(name_off..).is_some_and(|s| s.starts_with(b".gnu.lto_")) {
+        if !lto
+            && shstr
+                .get(name_off..)
+                .is_some_and(|s| s.starts_with(b".gnu.lto_"))
+        {
             lto = true;
         }
-        if symtab_shndx.is_none() && u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) == SHT_SYMTAB {
+        if symtab_shndx.is_none() && u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) == SHT_SYMTAB
+        {
             symtab_shndx = Some(i);
         }
     }
@@ -1902,7 +1967,6 @@ impl RawInput {
     }
 }
 
-
 /// Expand `-l` names and archives into a flat list of raw input units,
 /// preserving command-line order. Splitting this from the parse lets the
 /// driver interpose an LTO claim pass between expansion and parsing.
@@ -1920,9 +1984,11 @@ pub fn expand_inputs(
             // (a handful per link) are leaked for the same 'static lifetime.
             let p: &'static str = match &input.kind {
                 InputKind::File(p) => p,
-                InputKind::Lib(name) => {
-                    leak_path(find_library(name, lib_dirs, static_mode || input.link_static)?)
-                }
+                InputKind::Lib(name) => leak_path(find_library(
+                    name,
+                    lib_dirs,
+                    static_mode || input.link_static,
+                )?),
                 // Frameworks are a Mach-O concept; reaching here means the
                 // link was routed to the ELF backend, which cannot use one.
                 InputKind::Framework(name) => {
@@ -1945,7 +2011,10 @@ pub fn expand_inputs(
             expand_path(path, lib_dirs, static_mode, as_needed, whole_archive, 0)
         })
         .collect();
-    let cap = groups.iter().map(|g| g.as_ref().map_or(0, RawGroup::len)).sum();
+    let cap = groups
+        .iter()
+        .map(|g| g.as_ref().map_or(0, RawGroup::len))
+        .sum();
     let mut out = Vec::with_capacity(cap);
     for g in groups {
         g?.push_into(&mut out);
@@ -1983,10 +2052,7 @@ impl RawGroup {
 /// a rare case, handled in parallel when present.
 pub fn materialize_raw(raw: Vec<RawInput>) -> Result<Vec<LoadedFile>> {
     if raw.iter().any(|u| matches!(u, RawInput::Lto(_))) {
-        return raw
-            .into_par_iter()
-            .map(materialize_one)
-            .collect();
+        return raw.into_par_iter().map(materialize_one).collect();
     }
     // Reserve up front: collecting into `Result<Vec<_>>` discards the size
     // hint, and `LoadedFile` is wide enough that the doubling re-copies show
@@ -2143,7 +2209,10 @@ pub fn materialize_pre(
     // common object-only link) skips the parallel pass and its barrier.
     // The dense table holds borrows of the arena-resident objects — nothing
     // is moved or copied out of the arena.
-    let objects: Vec<FileRef> = if objs.iter().any(|(_, f)| matches!(f, LoadedFile::Lazy { .. })) {
+    let objects: Vec<FileRef> = if objs
+        .iter()
+        .any(|(_, f)| matches!(f, LoadedFile::Lazy { .. }))
+    {
         par_collect_ok(objs.into_par_iter().map(|(i, f)| match f {
             LoadedFile::Eager(obj) => Ok(&*obj),
             // Served from the drain's pipeline when it got there first; the
@@ -2234,9 +2303,17 @@ fn expand_path(
                     // extraction-fixpoint summary.
                     let (syms, lto) = scan_member(m.name, m.data)?;
                     if lto {
-                        return Ok(RawInput::Lto(arena_box(LtoUnit { name: m.name, data: m.data, lazy: true })));
+                        return Ok(RawInput::Lto(arena_box(LtoUnit {
+                            name: m.name,
+                            data: m.data,
+                            lazy: true,
+                        })));
                     }
-                    Ok(RawInput::Member(arena_box(MemberUnit { name: m.name, data: m.data, syms })))
+                    Ok(RawInput::Member(arena_box(MemberUnit {
+                        name: m.name,
+                        data: m.data,
+                        syms,
+                    })))
                 })
                 .collect::<Result<_>>()
                 .map(RawGroup::Many)
@@ -2245,17 +2322,23 @@ fn expand_path(
             if static_mode {
                 bail!("{path}: cannot link a shared object with -static");
             }
-            Ok(RawGroup::One(RawInput::Dso(bald_dynamic::SharedObject::parse(
-                path.to_string(),
-                Path::new(path),
-                data,
-                as_needed,
-            )?)))
+            Ok(RawGroup::One(RawInput::Dso(
+                bald_dynamic::SharedObject::parse(
+                    path.to_string(),
+                    Path::new(path),
+                    data,
+                    as_needed,
+                )?,
+            )))
         }
         // Slim LLVM/GCC bitcode: defer, don't reject. It must reach `lto::run`
         // so the linker plugin can claim it and hand back machine code. Only if
         // no plugin claims it does `parse_object` reject it (in materialize).
-        Kind::Bitcode => Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit { name: path, data, lazy: false })))),
+        Kind::Bitcode => Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit {
+            name: path,
+            data,
+            lazy: false,
+        })))),
         Kind::Unknown => {
             // glibc ships tiny ld scripts as .a stubs, e.g.
             // libm.a = "GROUP(libm-2.39.a libmvec.a)". Support the
@@ -2288,8 +2371,15 @@ fn expand_path(
                         }
                     }
                 };
-                expand_path(leak_path(p), lib_dirs, static_mode, as_needed, whole_archive, depth + 1)?
-                    .push_into(&mut out);
+                expand_path(
+                    leak_path(p),
+                    lib_dirs,
+                    static_mode,
+                    as_needed,
+                    whole_archive,
+                    depth + 1,
+                )?
+                .push_into(&mut out);
             }
             Ok(RawGroup::Many(out))
         }
@@ -2458,13 +2548,20 @@ mod hash_tests {
                 assert_eq!(name, name1);
                 assert_eq!(name.len(), len);
                 assert_eq!(h, h1, "routing lane diverged at len {len} pad {pad}");
-                assert_eq!(c, name_confirm(name), "confirm lane diverged at len {len} pad {pad}");
+                assert_eq!(
+                    c,
+                    name_confirm(name),
+                    "confirm lane diverged at len {len} pad {pad}"
+                );
                 assert_eq!(h, name_bytes_hash(name));
             }
         }
         // Degenerate offsets: empty name, offset at/past the end.
         let strtab = b"\0abc\0";
-        assert_eq!(c_str_hash2(strtab, 0), (&b""[..], c_str_hash(strtab, 0).1, name_confirm(b"")));
+        assert_eq!(
+            c_str_hash2(strtab, 0),
+            (&b""[..], c_str_hash(strtab, 0).1, name_confirm(b""))
+        );
         assert_eq!(c_str_hash2(strtab, 5).2, name_confirm(b""));
         assert_eq!(c_str_hash2(strtab, 9).2, name_confirm(b""));
         // Unterminated name running to the end of the strtab.

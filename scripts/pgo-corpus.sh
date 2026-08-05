@@ -36,6 +36,14 @@ $B @$BENCH/mold-fs-link.rsp -o $T/w8
 $B @$BENCH/mold-fs-link.rsp -o $T/w8
 BALD_CACHE=0 $B @$BENCH/mold-fs-link.rsp -o $T/w8c
 
+# W10: a real Rust debug link. Most input arrives as rlib archive members,
+# so extraction, gc and SHF_MERGE have a materially different hot-path mix
+# from either mold self-link above. One cold pass is deliberate: two full
+# W10 passes over-weighted Rust enough to regress W6/W8 by 1-4%, while this
+# weight retained the W10 code-placement win without that trade.
+cd $BENCH
+$B @$BENCH/rgd/link.rsp -o $T/w10
+
 # musl static
 $B -o $T/musl /usr/lib/x86_64-linux-musl/crt1.o $BENCH/musl/main.o /usr/lib/x86_64-linux-musl/libc.a
 BALD_CACHE=0 $B -o $T/muslc /usr/lib/x86_64-linux-musl/crt1.o $BENCH/musl/main.o /usr/lib/x86_64-linux-musl/libc.a

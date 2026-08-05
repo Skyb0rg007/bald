@@ -22,8 +22,9 @@ OUTD = "/dev/shm/bab"
 os.makedirs(OUTD, exist_ok=True)
 
 WL = {
-    "w6": (MOLDB, [f"@{BENCH}/mold-link.rsp"], None),
-    "w8": (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], None),
+    "w6": (MOLDB, [f"@{BENCH}/mold-link.rsp"], "version"),
+    "w8": (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], "version"),
+    "w10": (BENCH, [f"@{BENCH}/rgd/link.rsp"], "version"),
     "w1": (f"{BENCH}/w1", sorted(glob.glob(f"{BENCH}/w1/s*.o")) + [f"{BENCH}/w1/main.o"], 17),
     "w5": (f"{BENCH}/cpp-dbg", [f"{BENCH}/cpp-dbg/start.cpp.o"] +
            sorted(glob.glob(f"{BENCH}/cpp-dbg/tu*.cpp.o")), 26),
@@ -53,7 +54,10 @@ def run(binary, wl, tag, threads=None):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     ms = (time.perf_counter() - t0) * 1000
     ok = p.returncode == 0
-    if ok and expect is not None:
+    if ok and expect == "version":
+        ok = subprocess.run([out, "--version"], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL).returncode == 0
+    elif ok and expect is not None:
         ok = subprocess.run([out], stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL).returncode == expect
     for f in (out, out + ".bald-cache"):

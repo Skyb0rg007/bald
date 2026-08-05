@@ -2,7 +2,7 @@
 //! sections and placements, import tables, stub emission, and the
 //! byte-level read/write helpers every Mach-O crate shares.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 #[allow(unused_imports)]
@@ -219,7 +219,6 @@ pub fn seg_rank(seg: &str) -> u32 {
     }
 }
 
-
 #[derive(Default)]
 pub struct Imports {
     pub stub: FxHashMap<Vec<u8>, u64>,
@@ -248,7 +247,10 @@ pub enum ImportRef {
 pub fn is_tlvp_reloc(arch: Arch, rtype: u8) -> bool {
     match arch {
         Arch::Arm64 => {
-            matches!(rtype, ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12)
+            matches!(
+                rtype,
+                ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12
+            )
         }
         Arch::X86_64 => rtype == X86_64_RELOC_TLV,
     }
@@ -334,7 +336,11 @@ pub fn put_load_dylib_kind(
     let n = name.as_bytes();
     let cmdsize = align_u32(24 + n.len() as u32 + 1, 8);
     let dc = DylibCommand {
-        cmd: if weak { LC_LOAD_WEAK_DYLIB } else { LC_LOAD_DYLIB },
+        cmd: if weak {
+            LC_LOAD_WEAK_DYLIB
+        } else {
+            LC_LOAD_DYLIB
+        },
         cmdsize,
         name_off: 24,
         timestamp: 2,
@@ -365,7 +371,10 @@ pub fn put_rpath(out: &mut [u8], off: &mut usize, path: &str) {
 
 /// Byte size of the `LC_RPATH` commands for these paths.
 pub fn rpaths_size(paths: &[String]) -> u32 {
-    paths.iter().map(|p| align_u32(12 + p.len() as u32 + 1, 8)).sum()
+    paths
+        .iter()
+        .map(|p| align_u32(12 + p.len() as u32 + 1, 8))
+        .sum()
 }
 
 /// Append `bytes` at `*off` in the output buffer, advancing the cursor.

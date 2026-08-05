@@ -65,14 +65,20 @@ fn splittable(sec: &MachoSection) -> bool {
 /// no symbols to cut at; `__eh_frame` and `__compact_unwind`, which are
 /// records the unwinder walks in order; and zerofill, which has no bytes.
 fn can_split(sec: &MachoSection) -> bool {
-    if sec.is_zerofill() || sec.size == 0 || sec.segname == "__LD" { return false; }
-    if matches!(sec.sectname.as_str(), "__compact_unwind" | "__eh_frame") { return false; }
+    if sec.is_zerofill() || sec.size == 0 || sec.segname == "__LD" {
+        return false;
+    }
+    if matches!(sec.sectname.as_str(), "__compact_unwind" | "__eh_frame") {
+        return false;
+    }
     // A C string section splits at its NUL boundaries rather than at
     // symbols — it has none — which is what lets identical strings from
     // different objects collapse onto one copy. The fixed-width literal
     // kinds are left alone: they are coalesced by value elsewhere and have
     // no terminator to cut at.
-    if matches!(sec.sect_type(), 0x3 | 0x4 | 0x5 | 0xe) { return false; }
+    if matches!(sec.sect_type(), 0x3 | 0x4 | 0x5 | 0xe) {
+        return false;
+    }
     true
 }
 
@@ -142,7 +148,9 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 if r.is_extern() {
                     continue;
                 }
-                let Some(ts) = (r.symbolnum() as usize).checked_sub(1) else { continue };
+                let Some(ts) = (r.symbolnum() as usize).checked_sub(1) else {
+                    continue;
+                };
                 if ts < old.len() && !(r.r_type() == UNSIGNED_RELOC && r.length() == 3) {
                     keep_whole[ts] = true;
                 }
@@ -232,7 +240,9 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
             };
             let field_at = |at: usize, w: usize| -> Option<u64> {
                 match w {
-                    8 => holder.get(at..at + 8).map(|f| u64::from_le_bytes(f.try_into().unwrap())),
+                    8 => holder
+                        .get(at..at + 8)
+                        .map(|f| u64::from_le_bytes(f.try_into().unwrap())),
                     4 => holder
                         .get(at..at + 4)
                         .map(|f| u32::from_le_bytes(f.try_into().unwrap()) as u64),
@@ -257,13 +267,16 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                 if r.is_extern() {
                     continue; // a symbol index, which splitting does not move
                 }
-                let Some(ts) = (r.symbolnum() as usize).checked_sub(1) else { continue };
+                let Some(ts) = (r.symbolnum() as usize).checked_sub(1) else {
+                    continue;
+                };
                 if ts >= old.len() || pieces[ts].is_empty() {
                     continue;
                 }
                 if pieces[ts].len() == 1 {
                     let idx = pieces[ts][0].2;
-                    fixed[i].r_info = (fixed[i].r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
+                    fixed[i].r_info =
+                        (fixed[i].r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
                     continue;
                 }
                 // Where in the target section this points. Two different
@@ -289,7 +302,8 @@ pub fn split_atoms(objects: &mut [MachoObject]) {
                     .find(|&&(s, e, _)| target >= s && target < e)
                     .or_else(|| pieces[ts].last())
                     .unwrap_or(&pieces[ts][0]);
-                fixed[i].r_info = (fixed[i].r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
+                fixed[i].r_info =
+                    (fixed[i].r_info & !0x00ff_ffff) | ((idx as u32 + 1) & 0x00ff_ffff);
                 // The addend was measured from the whole section's base; the
                 // relocation now names a piece that starts later.
                 if let Some((ai, a)) = addend {
@@ -402,7 +416,10 @@ fn target_of(obj: &MachoObject, oi: usize, r: &RelocationInfo) -> Option<(usize,
         let sec = obj.sections.get(si)?;
         Some((oi, Target::Local(si, sym.n_value.saturating_sub(sec.addr))))
     } else {
-        Some((oi, Target::Name(hash_bytes(0xcbf2_9ce4_8422_2325, obj.sym_name(sym)))))
+        Some((
+            oi,
+            Target::Name(hash_bytes(0xcbf2_9ce4_8422_2325, obj.sym_name(sym))),
+        ))
     }
 }
 
@@ -520,7 +537,10 @@ pub fn compute(objects: &[MachoObject], mode: IcfMode) -> Folds {
     // two functions that call different things separate on the next round.
     // A round that splits nothing has reached the fixpoint.
     let count = |c: &FxHashMap<(usize, usize), u64>| {
-        c.values().copied().collect::<std::collections::BTreeSet<_>>().len()
+        c.values()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
     };
     let mut prev = count(&class);
     for _ in 0..16 {
@@ -653,7 +673,10 @@ pub fn compute_live(
     entry_candidates: &[Vec<u8>],
     keep_all_globals: bool,
 ) -> Vec<Vec<bool>> {
-    let mut live: Vec<Vec<bool>> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
+    let mut live: Vec<Vec<bool>> = objects
+        .iter()
+        .map(|o| vec![false; o.sections.len()])
+        .collect();
 
     // name -> every atom defining it. Liveness does not need the precision of
     // real symbol resolution (which definition wins); marking every candidate
@@ -687,23 +710,36 @@ pub fn compute_live(
     // first throw reaches std::terminate instead of the handler.
     let mut lsda_of: FxHashMap<(usize, usize), Vec<(usize, usize)>> = FxHashMap::default();
     for (oi, obj) in objects.iter().enumerate() {
-        for sec in obj.sections.iter().filter(|s| s.sectname == "__compact_unwind") {
+        for sec in obj
+            .sections
+            .iter()
+            .filter(|s| s.sectname == "__compact_unwind")
+        {
             let atom_of = |r: &RelocationInfo| -> Option<usize> {
                 if r.is_extern() {
                     let sym = obj.symbols.get(r.symbolnum() as usize)?;
                     if !sym.is_defined_sect() {
                         return None;
                     }
-                    obj.sym_sect.get(r.symbolnum() as usize).map(|&v| v as usize)
+                    obj.sym_sect
+                        .get(r.symbolnum() as usize)
+                        .map(|&v| v as usize)
                 } else {
                     (r.symbolnum() as usize).checked_sub(1)
                 }
             };
             for k in 0..(sec.size / 32) {
                 let at = k * 32;
-                let func = sec.relocs.iter().find(|r| r.r_address as u64 == at).and_then(&atom_of);
-                let lsda =
-                    sec.relocs.iter().find(|r| r.r_address as u64 == at + 24).and_then(&atom_of);
+                let func = sec
+                    .relocs
+                    .iter()
+                    .find(|r| r.r_address as u64 == at)
+                    .and_then(&atom_of);
+                let lsda = sec
+                    .relocs
+                    .iter()
+                    .find(|r| r.r_address as u64 == at + 24)
+                    .and_then(&atom_of);
                 if let (Some(f), Some(l)) = (func, lsda) {
                     lsda_of.entry((oi, f)).or_default().push((oi, l));
                 }
@@ -734,15 +770,16 @@ pub fn compute_live(
                     if !sym.is_defined_sect() {
                         return None;
                     }
-                    obj.sym_sect.get(r.symbolnum() as usize).map(|&v| v as usize)
+                    obj.sym_sect
+                        .get(r.symbolnum() as usize)
+                        .map(|&v| v as usize)
                 } else {
                     (r.symbolnum() as usize).checked_sub(1)
                 }
             };
             let mut at = 0usize;
             while at + 8 <= bytes.len() {
-                let len =
-                    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+                let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
                 if len == 0 {
                     break;
                 }
@@ -750,8 +787,7 @@ pub fn compute_live(
                     Some(e) if e <= bytes.len() => e,
                     _ => break,
                 };
-                let is_cie =
-                    u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) == 0;
+                let is_cie = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) == 0;
                 if !is_cie {
                     let mut refs: Vec<(i32, usize)> = sec
                         .relocs
@@ -765,9 +801,11 @@ pub fn compute_live(
                     refs.sort_unstable();
                     if let Some(&(_, func)) = refs.first() {
                         for &(_, other) in &refs[1..] {
-                            if obj.sections.get(other).is_some_and(|s| {
-                                s.sectname == "__gcc_except_tab"
-                            }) {
+                            if obj
+                                .sections
+                                .get(other)
+                                .is_some_and(|s| s.sectname == "__gcc_except_tab")
+                            {
                                 lsda_of.entry((oi, func)).or_default().push((oi, other));
                             }
                         }
@@ -850,7 +888,9 @@ pub fn compute_live(
             }
         }
         let obj = &objects[oi];
-        let Some(sec) = obj.sections.get(si) else { continue };
+        let Some(sec) = obj.sections.get(si) else {
+            continue;
+        };
         if sec.sectname == "__eh_frame" {
             // An FDE's back-reference to its function must NOT be followed —
             // there is one per function, so following them keeps every
@@ -882,7 +922,9 @@ pub fn compute_live(
                 if !r.is_extern() {
                     continue;
                 }
-                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
+                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else {
+                    continue;
+                };
                 if let Some(v) = defs.get(obj.sym_name(sym)) {
                     for a in v.clone() {
                         mark(&mut live, &mut parent, &mut work, (oi, si), a);
@@ -902,7 +944,9 @@ pub fn compute_live(
                 if (r.r_address as u64) % 32 == 0 || !r.is_extern() {
                     continue;
                 }
-                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
+                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else {
+                    continue;
+                };
                 if let Some(v) = defs.get(obj.sym_name(sym)) {
                     for a in v.clone() {
                         mark(&mut live, &mut parent, &mut work, (oi, si), a);
@@ -913,11 +957,19 @@ pub fn compute_live(
         }
         for r in &sec.relocs {
             if r.is_extern() {
-                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { continue };
+                let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else {
+                    continue;
+                };
                 if sym.is_defined_sect() {
                     if let Some(&ts) = obj.sym_sect.get(r.symbolnum() as usize) {
                         if (ts as usize) < obj.sections.len() {
-                            mark(&mut live, &mut parent, &mut work, (oi, si), (oi, ts as usize));
+                            mark(
+                                &mut live,
+                                &mut parent,
+                                &mut work,
+                                (oi, si),
+                                (oi, ts as usize),
+                            );
                         }
                     }
                 }
@@ -943,7 +995,9 @@ pub fn compute_live(
                     return format!(
                         "{} [{},{}] {}",
                         String::from_utf8_lossy(obj.sym_name(sym)),
-                        sec.segname, sec.sectname, obj.name
+                        sec.segname,
+                        sec.sectname,
+                        obj.name
                     );
                 }
             }
@@ -960,7 +1014,9 @@ pub fn compute_live(
                     .symbols
                     .iter()
                     .enumerate()
-                    .filter(|(syi, sy)| !sy.is_stab() && sy.is_defined_sect() && obj.sym_sect[*syi] as usize == si)
+                    .filter(|(syi, sy)| {
+                        !sy.is_stab() && sy.is_defined_sect() && obj.sym_sect[*syi] as usize == si
+                    })
                     .count();
                 eprintln!(
                     "  atom[{oi},{si}] {} bytes, {nsyms} symbol(s), [{},{}] {}  live={}",
@@ -974,11 +1030,17 @@ pub fn compute_live(
                 let mut at = Some(start);
                 let mut n = 0;
                 while let Some(a) = at {
-                    if a == ROOT { eprintln!("  <ROOT>"); break; }
+                    if a == ROOT {
+                        eprintln!("  <ROOT>");
+                        break;
+                    }
                     eprintln!("  {}", name_of(a));
                     at = parent.get(&a).copied();
                     n += 1;
-                    if n > 30 { eprintln!("  ..."); break; }
+                    if n > 30 {
+                        eprintln!("  ...");
+                        break;
+                    }
                 }
             }
         }
@@ -1020,11 +1082,15 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
             // it anyway condemns frames whose function is alive elsewhere.
             // The unwinder does not tolerate that: __unwind_info sends it to
             // an FDE offset that is no longer an FDE.
-            let Some(sym) = obj.symbols.get(symnum) else { return true };
+            let Some(sym) = obj.symbols.get(symnum) else {
+                return true;
+            };
             if !sym.is_defined_sect() {
                 return true;
             }
-            let Some(&ts) = obj.sym_sect.get(symnum) else { return true };
+            let Some(&ts) = obj.sym_sect.get(symnum) else {
+                return true;
+            };
             live[oi].get(ts as usize).copied().unwrap_or(true)
         };
         let bytes: Vec<u8> = {
@@ -1093,9 +1159,9 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
             // points at an FDE that is no longer there, and the unwinder
             // reads a CIE as a frame.
             let mut alive = true;
-            let func_rel = relocs.iter().find(|r| {
-                r.r_address as usize == start + 8 && r.r_type() != subtractor
-            });
+            let func_rel = relocs
+                .iter()
+                .find(|r| r.r_address as usize == start + 8 && r.r_type() != subtractor);
             if let Some(r) = func_rel {
                 if r.is_extern() {
                     alive = sym_live(obj, r.symbolnum() as usize);
@@ -1133,7 +1199,14 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
         let align = 1usize << obj.sections[si].align_pow2.max(2);
         let pad = (align - out.len() % align) % align;
         if pad != 0 {
-            if let Some(&last) = entries.iter().enumerate().rev().find(|(k, _)| keep[*k]).map(|(_, e)| e).as_ref() {
+            if let Some(&last) = entries
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(k, _)| keep[*k])
+                .map(|(_, e)| e)
+                .as_ref()
+            {
                 if let Some(&new_start) = moved.get(&last.0) {
                     let len = u32::from_le_bytes(out[new_start..new_start + 4].try_into().unwrap());
                     let grown = len + pad as u32;
@@ -1156,7 +1229,9 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
             if !keep[k] {
                 continue;
             }
-            let Some(&new_start) = moved.get(&start) else { continue };
+            let Some(&new_start) = moved.get(&start) else {
+                continue;
+            };
             let delta = new_start as i64 - start as i64;
             if delta == 0 {
                 continue;
@@ -1190,10 +1265,16 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
             if is_cie || !keep[k] {
                 continue;
             }
-            let Some(&new_start) = moved.get(&start) else { continue };
+            let Some(&new_start) = moved.get(&start) else {
+                continue;
+            };
             let old_ptr = u32::from_le_bytes(bytes[start + 4..start + 8].try_into().unwrap());
-            let Some(old_cie) = (start + 4).checked_sub(old_ptr as usize) else { continue };
-            let Some(&new_cie) = moved.get(&old_cie) else { continue };
+            let Some(old_cie) = (start + 4).checked_sub(old_ptr as usize) else {
+                continue;
+            };
+            let Some(&new_cie) = moved.get(&old_cie) else {
+                continue;
+            };
             let new_ptr = ((new_start + 4) - new_cie) as u32;
             out[new_start + 4..new_start + 8].copy_from_slice(&new_ptr.to_le_bytes());
         }
@@ -1209,7 +1290,9 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
                 continue;
             }
             let (start, _, _) = entries[k];
-            let Some(&new_start) = moved.get(&start) else { continue };
+            let Some(&new_start) = moved.get(&start) else {
+                continue;
+            };
             let mut r = r;
             r.r_address = (new_start + (a - start)) as i32;
             kept_relocs.push(r);

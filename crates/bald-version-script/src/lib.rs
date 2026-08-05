@@ -65,7 +65,10 @@ impl VersionScript {
 
     pub fn parse(text: &str) -> Result<VersionScript, String> {
         let toks = tokenize(text);
-        let mut p = Parser { toks: &toks, pos: 0 };
+        let mut p = Parser {
+            toks: &toks,
+            pos: 0,
+        };
         let mut nodes = Vec::new();
         while p.peek().is_some() {
             nodes.push(p.node()?);
@@ -89,7 +92,11 @@ impl VersionScript {
                 }
             }
         }
-        Ok(VersionScript { nodes, exact_global, exact_local })
+        Ok(VersionScript {
+            nodes,
+            exact_global,
+            exact_local,
+        })
     }
 
     /// Does this script name at least one version (i.e. need verdef records)?
@@ -149,7 +156,9 @@ impl VersionScript {
 
 /// Rough specificity: number of non-wildcard bytes. `*` scores 0.
 fn glob_specificity(g: &str) -> isize {
-    g.bytes().filter(|b| !matches!(b, b'*' | b'?' | b'[' | b']')).count() as isize
+    g.bytes()
+        .filter(|b| !matches!(b, b'*' | b'?' | b'[' | b']'))
+        .count() as isize
 }
 
 /// Shell-style glob match supporting `*`, `?`, and `[...]` classes.
@@ -272,10 +281,17 @@ fn tokenize(text: &str) -> Vec<Tok> {
             }
             _ => {
                 let start = i;
-                while i < b.len() && !matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | b'{' | b'}' | b';' | b':') {
+                while i < b.len()
+                    && !matches!(
+                        b[i],
+                        b' ' | b'\t' | b'\r' | b'\n' | b'{' | b'}' | b';' | b':'
+                    )
+                {
                     i += 1;
                 }
-                toks.push(Tok::Word(String::from_utf8_lossy(&b[start..i]).into_owned()));
+                toks.push(Tok::Word(
+                    String::from_utf8_lossy(&b[start..i]).into_owned(),
+                ));
             }
         }
     }
@@ -361,7 +377,8 @@ mod tests {
 
     #[test]
     fn hide_internals() {
-        let vs = VersionScript::parse("LIBV_1.0 { global: public_api; foo_*; local: *; };").unwrap();
+        let vs =
+            VersionScript::parse("LIBV_1.0 { global: public_api; foo_*; local: *; };").unwrap();
         assert!(vs.has_named_version());
         assert_eq!(vs.classify(b"public_api"), Some(0));
         assert_eq!(vs.classify(b"foo_bar"), Some(0)); // glob global
@@ -396,10 +413,8 @@ mod tests {
 
     #[test]
     fn two_nodes_with_parent() {
-        let vs = VersionScript::parse(
-            "V1 { global: a; local: *; }; V2 { global: b; } V1;",
-        )
-        .unwrap();
+        let vs =
+            VersionScript::parse("V1 { global: a; local: *; }; V2 { global: b; } V1;").unwrap();
         assert_eq!(vs.nodes.len(), 2);
         assert_eq!(vs.classify(b"a"), Some(0));
         assert_eq!(vs.classify(b"b"), Some(1));

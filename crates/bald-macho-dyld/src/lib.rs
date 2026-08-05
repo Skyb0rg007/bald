@@ -319,9 +319,21 @@ mod tests {
     #[test]
     fn export_trie_nonempty_and_padded() {
         let blob = encode_exports(vec![
-            Export { name: b"_foo".to_vec(), addr: 0x1000, weak: false },
-            Export { name: b"_foobar".to_vec(), addr: 0x2000, weak: false },
-            Export { name: b"_baz".to_vec(), addr: 0x3000, weak: false },
+            Export {
+                name: b"_foo".to_vec(),
+                addr: 0x1000,
+                weak: false,
+            },
+            Export {
+                name: b"_foobar".to_vec(),
+                addr: 0x2000,
+                weak: false,
+            },
+            Export {
+                name: b"_baz".to_vec(),
+                addr: 0x3000,
+                weak: false,
+            },
         ]);
         assert!(!blob.is_empty());
         assert_eq!(blob.len() % 8, 0);

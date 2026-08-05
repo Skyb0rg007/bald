@@ -1,21 +1,29 @@
 //! Mach-O relocation application for arm64 and x86-64, plus the
 //! address-resolution helpers the unwind and link crates share.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 #[allow(unused_imports)]
 use bald_macho::*;
+use bald_macho_core::*;
 #[allow(unused_imports)]
 use bald_macho_input::{MachoDylib, MachoObject};
-use bald_macho_core::*;
 
-pub fn reloc_is_import(obj: &MachoObject, r: RelocationInfo, imports: &FxHashMap<Vec<u8>, i64>) -> bool {
+pub fn reloc_is_import(
+    obj: &MachoObject,
+    r: RelocationInfo,
+    imports: &FxHashMap<Vec<u8>, i64>,
+) -> bool {
     import_ord(obj, r, imports).is_some()
 }
 
 /// The dylib ordinal for an extern relocation targeting an import, if any.
-pub fn import_ord(obj: &MachoObject, r: RelocationInfo, imports: &FxHashMap<Vec<u8>, i64>) -> Option<i64> {
+pub fn import_ord(
+    obj: &MachoObject,
+    r: RelocationInfo,
+    imports: &FxHashMap<Vec<u8>, i64>,
+) -> Option<i64> {
     if !r.is_extern() {
         return None;
     }
@@ -39,7 +47,12 @@ pub fn final_addr(
             // A malformed object can point a "defined" symbol at a section that
             // was never placed (e.g. an empty/dropped one); treat it as 0 rather
             // than panicking.
-            let Some(pl) = placements.get(obj).and_then(|v| v.get(sect)).copied().flatten() else {
+            let Some(pl) = placements
+                .get(obj)
+                .and_then(|v| v.get(sect))
+                .copied()
+                .flatten()
+            else {
                 return 0;
             };
             let os = &out_secs[pl.out_sec];
@@ -51,7 +64,12 @@ pub fn final_addr(
 }
 
 /// Address of an input section's origin in the output.
-pub fn section_out_addr(out_secs: &[OutSec], placements: &[Vec<Option<Placement>>], obj: usize, sect: usize) -> Option<u64> {
+pub fn section_out_addr(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    obj: usize,
+    sect: usize,
+) -> Option<u64> {
     let pl = (*placements.get(obj)?.get(sect)?)?;
     Some(out_secs[pl.out_sec].addr + pl.offset)
 }
@@ -155,7 +173,8 @@ pub fn apply_relocs_arm64(
             (Some(n), ARM64_RELOC_BRANCH26) => Some(imports.stub[n]),
             (
                 Some(n),
-                ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGEOFF12
+                ARM64_RELOC_GOT_LOAD_PAGE21
+                | ARM64_RELOC_GOT_LOAD_PAGEOFF12
                 | ARM64_RELOC_POINTER_TO_GOT,
             ) => Some(imports.got[n]),
             (Some(_), ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER) => {
@@ -251,9 +270,12 @@ pub fn apply_relocs_arm64(
                 // section's own address has to come off to leave the addend.
                 // An EXTERN one names a symbol and holds the addend on its
                 // own, with nothing to subtract.
-                let baseline = if r.is_extern() { 0 } else { section_in_addr(objects, oi, r) };
-                let implicit =
-                    read_field(out, field, r.field_width()).wrapping_sub(baseline);
+                let baseline = if r.is_extern() {
+                    0
+                } else {
+                    section_in_addr(objects, oi, r)
+                };
+                let implicit = read_field(out, field, r.field_width()).wrapping_sub(baseline);
                 // Same rule as above, for the addend UNSIGNED keeps in its
                 // field rather than in a companion relocation.
                 let mut v = s.wrapping_add(implicit);
@@ -261,8 +283,7 @@ pub fn apply_relocs_arm64(
                     if let Some(sym) = obj.symbols.get(r.symbolnum() as usize) {
                         if sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
                             let want = sym.n_value.wrapping_add(implicit);
-                            if let Some(a) =
-                                addr_in_object(out_secs, placements, objects, oi, want)
+                            if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want)
                             {
                                 v = a;
                             }
@@ -316,7 +337,11 @@ pub fn apply_relocs_arm64(
                 let scaled = if is_ldst {
                     let size = (insn >> 30) & 3;
                     let simd = (insn >> 26) & 1 == 1;
-                    let shift = if simd { (((insn >> 23) & 1) << 2) | size } else { size };
+                    let shift = if simd {
+                        (((insn >> 23) & 1) << 2) | size
+                    } else {
+                        size
+                    };
                     off >> shift
                 } else {
                     off

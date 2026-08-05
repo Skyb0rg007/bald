@@ -17,19 +17,29 @@ fn readelf() -> &'static str {
     static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     *PICK.get_or_init(|| {
         let ok = |p: &str| {
-            Command::new(p).arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+            Command::new(p)
+                .arg("--version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
         };
-        if ok("readelf") { "readelf" } else { "llvm-readelf" }
+        if ok("readelf") {
+            "readelf"
+        } else {
+            "llvm-readelf"
+        }
     })
 }
-
 
 fn tools() -> bool {
     // `.output().is_ok()` only says the process SPAWNED; readelf is checked
     // through the picker so a host with neither binutils nor llvm-readelf
     // skips visibly instead of panicking on NotFound mid-test.
     Command::new("clang").arg("--version").output().is_ok()
-        && Command::new("llvm-objdump").arg("--version").output().is_ok()
+        && Command::new("llvm-objdump")
+            .arg("--version")
+            .output()
+            .is_ok()
         && Command::new("llvm-nm").arg("--version").output().is_ok()
         && Command::new(readelf()).arg("--version").output().is_ok()
 }
@@ -39,7 +49,9 @@ struct R {
 }
 impl R {
     fn new() -> Self {
-        R { dir: tempfile::tempdir().unwrap() }
+        R {
+            dir: tempfile::tempdir().unwrap(),
+        }
     }
     fn path(&self, n: &str) -> PathBuf {
         self.dir.path().join(n)
@@ -50,19 +62,38 @@ impl R {
         std::fs::write(&s, src).unwrap();
         let o = s.with_extension("o");
         let out = Command::new("clang")
-            .args(["-target", "riscv64-linux-gnu", "-march=rv64gc",
-                   &format!("-mcmodel={model}"), "-O1", "-fno-pic",
-                   "-ffreestanding", "-fno-asynchronous-unwind-tables", "-c"])
-            .arg(&s).arg("-o").arg(&o)
-            .output().unwrap();
-        assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
+            .args([
+                "-target",
+                "riscv64-linux-gnu",
+                "-march=rv64gc",
+                &format!("-mcmodel={model}"),
+                "-O1",
+                "-fno-pic",
+                "-ffreestanding",
+                "-fno-asynchronous-unwind-tables",
+                "-c",
+            ])
+            .arg(&s)
+            .arg("-o")
+            .arg(&o)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "clang: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         o
     }
     fn link(&self, out: &str, entry: &str, objs: &[&Path]) -> (PathBuf, std::process::Output) {
         let exe = self.path(out);
         let o = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-o"]).arg(&exe).args(["-e", entry]).args(objs)
-            .output().unwrap();
+            .args(["--no-fork", "-o"])
+            .arg(&exe)
+            .args(["-e", entry])
+            .args(objs)
+            .output()
+            .unwrap();
         (exe, o)
     }
 }
@@ -80,7 +111,11 @@ fn sym_addr(exe: &Path, name: &str) -> u64 {
 /// Read `n` bytes at virtual address `va`, mapping through the section that
 /// contains it (readelf -S gives addr/offset).
 fn read_at_va(exe: &Path, va: u64, n: usize) -> Vec<u8> {
-    let out = Command::new(readelf()).args(["-S", "-W"]).arg(exe).output().unwrap();
+    let out = Command::new(readelf())
+        .args(["-S", "-W"])
+        .arg(exe)
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     for line in text.lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
@@ -122,7 +157,11 @@ fn lo_i(insn: u32) -> i64 {
 /// Interior local labels (`<.L…>`, e.g. loop heads) are kept — riscv codegen
 /// emits them mid-function, so stopping at the first blank line would truncate.
 fn objdump(exe: &Path, sym: &str) -> String {
-    let out = Command::new("llvm-objdump").arg("-d").arg(exe).output().unwrap();
+    let out = Command::new("llvm-objdump")
+        .arg("-d")
+        .arg(exe)
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let Some(start) = text.find(&format!("<{sym}>:")) else {
         return String::new();
@@ -162,22 +201,42 @@ fn static_executable_is_valid_riscv64_elf() {
     let o = t.cc("m.c", RA, "medlow");
     let b = t.cc("mb.c", RB, "medlow");
     let (exe, out) = t.link("m.elf", "_start", &[&o, &b]);
-    assert!(out.status.success(), "bald riscv64 link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "bald riscv64 link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
-    let h = Command::new(readelf()).args(["-h", "-l", "-W"]).arg(&exe).output().unwrap();
+    let h = Command::new(readelf())
+        .args(["-h", "-l", "-W"])
+        .arg(&exe)
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&h.stdout);
     assert!(text.contains("RISC-V"), "not RISC-V:\n{text}");
     assert!(text.contains("EXEC"), "not ET_EXEC:\n{text}");
     assert!(text.contains("LOAD"), "no LOAD segments:\n{text}");
     // The float-ABI / RVC header flags are carried over from the inputs.
-    assert!(text.contains("0x5") || text.to_lowercase().contains("double-float"),
-        "e_flags not propagated:\n{text}");
-    assert!(!text.contains("Error") && !text.contains("Warning"), "readelf complained:\n{text}");
+    assert!(
+        text.contains("0x5") || text.to_lowercase().contains("double-float"),
+        "e_flags not propagated:\n{text}"
+    );
+    assert!(
+        !text.contains("Error") && !text.contains("Warning"),
+        "readelf complained:\n{text}"
+    );
     // objdump parses the whole image (would fail if .riscv.attributes were the
     // invalid concatenation of both inputs).
-    let od = Command::new("llvm-objdump").arg("-d").arg(&exe).output().unwrap();
-    assert!(od.status.success() && String::from_utf8_lossy(&od.stderr).is_empty(),
-        "objdump failed: {}", String::from_utf8_lossy(&od.stderr));
+    let od = Command::new("llvm-objdump")
+        .arg("-d")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        od.status.success() && String::from_utf8_lossy(&od.stderr).is_empty(),
+        "objdump failed: {}",
+        String::from_utf8_lossy(&od.stderr)
+    );
 }
 
 #[test]
@@ -192,12 +251,19 @@ fn medlow_relocations_resolve() {
     let o = t.cc("a.c", RA, "medlow");
     let b = t.cc("b.c", RB, "medlow");
     let (exe, out) = t.link("a.elf", "_start", &[&o, &b]);
-    assert!(out.status.success(), "bald failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "bald failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let dis = objdump(&exe, "use");
     // CALL_PLT: llvm-objdump resolves the jalr's target from the auipc+jalr
     // bytes and names add3.
-    assert!(dis.lines().any(|l| l.contains("<add3>")), "CALL_PLT did not resolve to add3:\n{dis}");
+    assert!(
+        dis.lines().any(|l| l.contains("<add3>")),
+        "CALL_PLT did not resolve to add3:\n{dis}"
+    );
 
     // HI20 + LO12 to tbl. The compiler may fold the LO12 into a load (when it
     // is 0) and the loop also derives an end pointer from the same base
@@ -205,20 +271,30 @@ fn medlow_relocations_resolve() {
     // instruction. Verify robustly: the lui's HI20 must select tbl's page (with
     // the standard +0x800 rounding for a sign-extended LO12), and some later
     // I-type instruction must combine that page with an LO12 that reaches tbl.
-    let lui_addr = dis.lines().find_map(|l| l.contains("\tlui\t").then(|| line_addr(l))).flatten()
+    let lui_addr = dis
+        .lines()
+        .find_map(|l| l.contains("\tlui\t").then(|| line_addr(l)))
+        .flatten()
         .expect("no lui in use()");
     let hi = hi_part(insn_at(&exe, lui_addr));
     let tbl = sym_addr(&exe, "tbl") as i64;
     assert_eq!(hi, (tbl + 0x800) & !0xfff, "HI20 mis-resolved tbl page");
-    let reaches_tbl = dis.lines()
+    let reaches_tbl = dis
+        .lines()
         .filter_map(|l| line_addr(l).filter(|&a| a > lui_addr))
         .any(|a| hi + lo_i(insn_at(&exe, a)) == tbl);
-    assert!(reaches_tbl, "no HI20/LO12 pair resolves to tbl (hi={hi:#x}, tbl={tbl:#x})");
+    assert!(
+        reaches_tbl,
+        "no HI20/LO12 pair resolves to tbl (hi={hi:#x}, tbl={tbl:#x})"
+    );
 
     // R_RISCV_64: fnptr's 8 stored bytes equal add3's address.
     let bytes = read_at_va(&exe, sym_addr(&exe, "fnptr"), 8);
-    assert_eq!(u64::from_le_bytes(bytes.try_into().unwrap()), sym_addr(&exe, "add3"),
-        "R_RISCV_64 fnptr != add3");
+    assert_eq!(
+        u64::from_le_bytes(bytes.try_into().unwrap()),
+        sym_addr(&exe, "add3"),
+        "R_RISCV_64 fnptr != add3"
+    );
 }
 
 #[test]
@@ -234,22 +310,37 @@ fn medany_pcrel_pair_resolves() {
     let o = t.cc("pa.c", RA, "medany");
     let b = t.cc("pb.c", RB, "medany");
     let (exe, out) = t.link("p.elf", "_start", &[&o, &b]);
-    assert!(out.status.success(), "bald medany link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "bald medany link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let dis = objdump(&exe, "use");
     // The first auipc/addi pair addresses tbl: target = auipc_pc + hi + lo.
-    let auipc_line = dis.lines().find(|l| l.contains("\tauipc\t")).expect("no auipc in use()");
+    let auipc_line = dis
+        .lines()
+        .find(|l| l.contains("\tauipc\t"))
+        .expect("no auipc in use()");
     let auipc_addr = line_addr(auipc_line).expect("auipc line has no address");
     // Destination register of the auipc, e.g. "auipc\ta2, 0x1" -> "a2".
-    let reg = auipc_line.split("\tauipc\t").nth(1).unwrap()
-        .split(',').next().unwrap().trim().to_string();
+    let reg = auipc_line
+        .split("\tauipc\t")
+        .nth(1)
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap()
+        .trim()
+        .to_string();
     let hi = hi_part(insn_at(&exe, auipc_addr));
     // The %pcrel_lo12 addi pairs with the auipc by REGISTER, not by adjacency.
     // The scheduler freely places other instructions between them — and with
     // rv64gc those can be 2-byte compressed ones, so the pair is not even at a
     // fixed distance. Here clang put a compressed `srli` in the gap, landing
     // the addi at auipc+6; demanding auipc+4 found nothing.
-    let addi_addr = dis.lines()
+    let addi_addr = dis
+        .lines()
         .filter(|l| line_addr(l).is_some_and(|a| a > auipc_addr))
         .find_map(|l| {
             let rest = l.split("\taddi\t").nth(1)?;
@@ -260,11 +351,17 @@ fn medany_pcrel_pair_resolves() {
         })
         .expect("no addi paired with the auipc's register");
     let lo = lo_i(insn_at(&exe, addi_addr));
-    assert_eq!((auipc_addr as i64 + hi + lo) as u64, sym_addr(&exe, "tbl"),
-        "PCREL_HI20/LO12 mis-resolved tbl");
+    assert_eq!(
+        (auipc_addr as i64 + hi + lo) as u64,
+        sym_addr(&exe, "tbl"),
+        "PCREL_HI20/LO12 mis-resolved tbl"
+    );
 
     // The call still resolves to add3.
-    assert!(dis.lines().any(|l| l.contains("<add3>")), "call did not resolve to add3:\n{dis}");
+    assert!(
+        dis.lines().any(|l| l.contains("<add3>")),
+        "call did not resolve to add3:\n{dis}"
+    );
 }
 
 /// The instruction address at the start of an llvm-objdump line ("  1234: ..").
@@ -280,11 +377,27 @@ fn cc_tls(t: &R, name: &str, src: &str, model: &str, pic: &str) -> PathBuf {
     std::fs::write(&s, src).unwrap();
     let o = s.with_extension("o");
     let out = Command::new("clang")
-        .args(["-target", "riscv64-linux-gnu", "-march=rv64gc", pic,
-               &format!("-ftls-model={model}"),
-               "-O1", "-ffreestanding", "-fno-asynchronous-unwind-tables", "-c"])
-        .arg(&s).arg("-o").arg(&o).output().unwrap();
-    assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
+        .args([
+            "-target",
+            "riscv64-linux-gnu",
+            "-march=rv64gc",
+            pic,
+            &format!("-ftls-model={model}"),
+            "-O1",
+            "-ffreestanding",
+            "-fno-asynchronous-unwind-tables",
+            "-c",
+        ])
+        .arg(&s)
+        .arg("-o")
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "clang: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     o
 }
 
@@ -309,17 +422,33 @@ fn tls_local_exec_resolves() {
     let t = R::new();
     let o = cc_tls(&t, "le.c", TLS_SRC, "local-exec", "-fno-pic");
     let (exe, out) = t.link("le.elf", "_start", &[&o]);
-    assert!(out.status.success(), "bald TLS-LE link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "bald TLS-LE link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     for (func, sym) in [("get_a", "a"), ("get_b", "b")] {
         let dis = objdump(&exe, func);
-        let lui = dis.lines().find_map(|l| l.contains("\tlui\t").then(|| line_addr(l))).flatten()
+        let lui = dis
+            .lines()
+            .find_map(|l| l.contains("\tlui\t").then(|| line_addr(l)))
+            .flatten()
             .expect("lui in TLS-LE");
-        let ld = dis.lines().find_map(|l| {
-            (l.contains("\tlw\t") || l.contains("\tld\t")).then(|| line_addr(l)).flatten()
-        }).expect("load in TLS-LE");
+        let ld = dis
+            .lines()
+            .find_map(|l| {
+                (l.contains("\tlw\t") || l.contains("\tld\t"))
+                    .then(|| line_addr(l))
+                    .flatten()
+            })
+            .expect("load in TLS-LE");
         let tprel = hi_part(insn_at(&exe, lui)) + lo_i(insn_at(&exe, ld));
-        assert_eq!(tprel as u64, sym_addr(&exe, sym), "wrong TP offset for {sym}");
+        assert_eq!(
+            tprel as u64,
+            sym_addr(&exe, sym),
+            "wrong TP offset for {sym}"
+        );
     }
 }
 
@@ -336,18 +465,33 @@ fn tls_initial_exec_got_slot() {
     let t = R::new();
     let o = cc_tls(&t, "ie.c", TLS_SRC, "initial-exec", "-fpic");
     let (exe, out) = t.link("ie.elf", "_start", &[&o]);
-    assert!(out.status.success(), "bald TLS-IE link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "bald TLS-IE link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     let dis = objdump(&exe, "get_a");
-    let auipc = dis.lines().find_map(|l| l.contains("\tauipc\t").then(|| line_addr(l))).flatten()
+    let auipc = dis
+        .lines()
+        .find_map(|l| l.contains("\tauipc\t").then(|| line_addr(l)))
+        .flatten()
         .expect("auipc in TLS-IE");
-    let ld = dis.lines().find_map(|l| {
-        (l.contains("\tld\t") && line_addr(l).is_some_and(|a| a == auipc + 4))
-            .then(|| line_addr(l)).flatten()
-    }).expect("ld after auipc");
+    let ld = dis
+        .lines()
+        .find_map(|l| {
+            (l.contains("\tld\t") && line_addr(l).is_some_and(|a| a == auipc + 4))
+                .then(|| line_addr(l))
+                .flatten()
+        })
+        .expect("ld after auipc");
     let slot_va = (auipc as i64 + hi_part(insn_at(&exe, auipc)) + lo_i(insn_at(&exe, ld))) as u64;
     let slot = u64::from_le_bytes(read_at_va(&exe, slot_va, 8).try_into().unwrap());
-    assert_eq!(slot, sym_addr(&exe, "a"), "GOT TP-offset slot != a's block offset");
+    assert_eq!(
+        slot,
+        sym_addr(&exe, "a"),
+        "GOT TP-offset slot != a's block offset"
+    );
 }
 
 #[test]
@@ -364,15 +508,34 @@ fn tls_global_dynamic_kept_in_shared_library() {
     let o = cc_tls(&t, "gd.c", TLS_SRC, "global-dynamic", "-fpic");
     let so = t.path("gd.so");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-shared", "-o"]).arg(&so).args(["-soname", "gd.so"]).arg(&o).output().unwrap();
-    assert!(out.status.success(), "bald -shared GD failed:\n{}", String::from_utf8_lossy(&out.stderr));
+        .args(["--no-fork", "-shared", "-o"])
+        .arg(&so)
+        .args(["-soname", "gd.so"])
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "bald -shared GD failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
-    let r = Command::new(readelf()).args(["-rW"]).arg(&so).output().unwrap();
+    let r = Command::new(readelf())
+        .args(["-rW"])
+        .arg(&so)
+        .output()
+        .unwrap();
     let rtext = String::from_utf8_lossy(&r.stdout);
-    assert_eq!(rtext.matches("R_RISCV_TLS_DTPMOD64").count(), 2, "expected two tls_index modules:\n{rtext}");
+    assert_eq!(
+        rtext.matches("R_RISCV_TLS_DTPMOD64").count(),
+        2,
+        "expected two tls_index modules:\n{rtext}"
+    );
     let d = Command::new("llvm-nm").arg("-D").arg(&so).output().unwrap();
-    assert!(String::from_utf8_lossy(&d.stdout).contains("__tls_get_addr"),
-        "no __tls_get_addr import");
+    assert!(
+        String::from_utf8_lossy(&d.stdout).contains("__tls_get_addr"),
+        "no __tls_get_addr import"
+    );
 }
 
 // Definition and uses must live in SEPARATE translation units: within one TU
@@ -408,22 +571,44 @@ fn ifunc_iplt_and_irelative() {
     let def = t.cc("ifdef.c", IFUNC_DEF_SRC, "medlow");
     let usr = t.cc("ifuse.c", IFUNC_USE_SRC, "medlow");
     let (exe, out) = t.link("if.elf", "_start", &[&def, &usr]);
-    assert!(out.status.success(), "bald IFUNC link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "bald IFUNC link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
-    let r = Command::new(readelf()).args(["-rW"]).arg(&exe).output().unwrap();
+    let r = Command::new(readelf())
+        .args(["-rW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
     let rtext = String::from_utf8_lossy(&r.stdout);
-    let irel = rtext.lines().find(|l| l.contains("R_RISCV_IRELATIVE")).expect("no IRELATIVE");
+    let irel = rtext
+        .lines()
+        .find(|l| l.contains("R_RISCV_IRELATIVE"))
+        .expect("no IRELATIVE");
     let addend = u64::from_str_radix(irel.split_whitespace().last().unwrap(), 16).unwrap();
-    assert_eq!(addend, sym_addr(&exe, "resolve"), "IRELATIVE addend != resolver");
+    assert_eq!(
+        addend,
+        sym_addr(&exe, "resolve"),
+        "IRELATIVE addend != resolver"
+    );
 
     // &myfn (the ifunc's address) is its canonical .iplt stub.
     let myfn = sym_addr(&exe, "myfn");
-    let fp = u64::from_le_bytes(read_at_va(&exe, sym_addr(&exe, "fp"), 8).try_into().unwrap());
+    let fp = u64::from_le_bytes(
+        read_at_va(&exe, sym_addr(&exe, "fp"), 8)
+            .try_into()
+            .unwrap(),
+    );
     assert_eq!(fp, myfn, "fp does not hold the canonical ifunc stub");
     // The stub decodes as auipc/ld/jalr loading the .igot slot the IRELATIVE
     // fills.
     let stub = objdump(&exe, ".iplt");
-    assert!(stub.contains("auipc\tt3") && stub.contains("jalr\tt1"), "malformed .iplt stub:\n{stub}");
+    assert!(
+        stub.contains("auipc\tt3") && stub.contains("jalr\tt1"),
+        "malformed .iplt stub:\n{stub}"
+    );
 }
 
 /// Compile a -fpic rv64gc object (GOT-relative + CALL_PLT).
@@ -432,10 +617,26 @@ fn cc_pic(t: &R, name: &str, src: &str) -> PathBuf {
     std::fs::write(&s, src).unwrap();
     let o = s.with_extension("o");
     let out = Command::new("clang")
-        .args(["-target", "riscv64-linux-gnu", "-march=rv64gc", "-O1", "-fpic",
-               "-ffreestanding", "-fno-asynchronous-unwind-tables", "-c"])
-        .arg(&s).arg("-o").arg(&o).output().unwrap();
-    assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
+        .args([
+            "-target",
+            "riscv64-linux-gnu",
+            "-march=rv64gc",
+            "-O1",
+            "-fpic",
+            "-ffreestanding",
+            "-fno-asynchronous-unwind-tables",
+            "-c",
+        ])
+        .arg(&s)
+        .arg("-o")
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "clang: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     o
 }
 
@@ -454,29 +655,68 @@ fn pie_emits_relative_relocs() {
         return;
     }
     let t = R::new();
-    let a = cc_pic(&t, "pa.c", r#"
+    let a = cc_pic(
+        &t,
+        "pa.c",
+        r#"
 extern int target(int);
 int (*gptr)(int) = target;
 static long arr[4] = {1,2,3,4};
 long *arrptr = arr;
 int call_it(int x){ return gptr(x) + (int)*arrptr; }
-"#);
-    let b = cc_pic(&t, "pb.c",
-        "int call_it(int);\nint target(int x){ return x+1; }\nvoid _start(void){ int r=call_it(5);\n register long a7 asm(\"a7\")=93,a0 asm(\"a0\")=r; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0)); }\n");
+"#,
+    );
+    let b = cc_pic(
+        &t,
+        "pb.c",
+        "int call_it(int);\nint target(int x){ return x+1; }\nvoid _start(void){ int r=call_it(5);\n register long a7 asm(\"a7\")=93,a0 asm(\"a0\")=r; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0)); }\n",
+    );
     let exe = t.path("pie.elf");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-pie", "-e", "_start", "-o"]).arg(&exe).arg(&a).arg(&b).output().unwrap();
-    assert!(out.status.success(), "bald -pie failed:\n{}", String::from_utf8_lossy(&out.stderr));
+        .args(["--no-fork", "-pie", "-e", "_start", "-o"])
+        .arg(&exe)
+        .arg(&a)
+        .arg(&b)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "bald -pie failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
-    let h = Command::new(readelf()).arg("-h").arg(&exe).output().unwrap();
-    assert!(String::from_utf8_lossy(&h.stdout).contains("DYN"), "PIE must be ET_DYN");
-    let r = Command::new(readelf()).args(["-rW"]).arg(&exe).output().unwrap();
+    let h = Command::new(readelf())
+        .arg("-h")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&h.stdout).contains("DYN"),
+        "PIE must be ET_DYN"
+    );
+    let r = Command::new(readelf())
+        .args(["-rW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
     let rtext = String::from_utf8_lossy(&r.stdout);
-    assert!(rtext.contains("R_RISCV_RELATIVE"), "no RELATIVE records:\n{rtext}");
-    let addends: Vec<u64> = rtext.lines().filter(|l| l.contains("R_RISCV_RELATIVE"))
-        .filter_map(|l| u64::from_str_radix(l.split_whitespace().last().unwrap(), 16).ok()).collect();
-    assert!(addends.contains(&sym_addr(&exe, "target")), "no RELATIVE addend for target: {addends:?}");
-    assert!(addends.contains(&sym_addr(&exe, "arr")), "no RELATIVE addend for arr: {addends:?}");
+    assert!(
+        rtext.contains("R_RISCV_RELATIVE"),
+        "no RELATIVE records:\n{rtext}"
+    );
+    let addends: Vec<u64> = rtext
+        .lines()
+        .filter(|l| l.contains("R_RISCV_RELATIVE"))
+        .filter_map(|l| u64::from_str_radix(l.split_whitespace().last().unwrap(), 16).ok())
+        .collect();
+    assert!(
+        addends.contains(&sym_addr(&exe, "target")),
+        "no RELATIVE addend for target: {addends:?}"
+    );
+    assert!(
+        addends.contains(&sym_addr(&exe, "arr")),
+        "no RELATIVE addend for arr: {addends:?}"
+    );
 }
 
 #[test]
@@ -492,28 +732,73 @@ fn dynamic_link_against_shared_library() {
     }
     let t = R::new();
     // Build the DSO with lld (bald building rv64 .so is exercised separately).
-    let libo = cc_pic(&t, "lib.c", "int foo(int x){ return x*7; }\nint foo_data = 123;\n");
+    let libo = cc_pic(
+        &t,
+        "lib.c",
+        "int foo(int x){ return x*7; }\nint foo_data = 123;\n",
+    );
     let so = t.path("libfoo.so");
-    assert!(Command::new("ld.lld").args(["-m","elf64lriscv","-shared","-o"]).arg(&so).arg(&libo)
-        .args(["-soname","libfoo.so"]).output().unwrap().status.success());
-    let cli = cc_pic(&t, "client.c",
-        "extern int foo(int);\nextern int foo_data;\nint run(int x){ return foo(x) + foo_data; }\nvoid _start(void){ int r=run(3); register long a7 asm(\"a7\")=93,a0 asm(\"a0\")=r; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0)); }\n");
+    assert!(
+        Command::new("ld.lld")
+            .args(["-m", "elf64lriscv", "-shared", "-o"])
+            .arg(&so)
+            .arg(&libo)
+            .args(["-soname", "libfoo.so"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let cli = cc_pic(
+        &t,
+        "client.c",
+        "extern int foo(int);\nextern int foo_data;\nint run(int x){ return foo(x) + foo_data; }\nvoid _start(void){ int r=run(3); register long a7 asm(\"a7\")=93,a0 asm(\"a0\")=r; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0)); }\n",
+    );
     let exe = t.path("client.elf");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-pie", "-e", "_start", "-o"]).arg(&exe).arg(&cli).arg(&so).output().unwrap();
-    assert!(out.status.success(), "bald DSO link failed:\n{}", String::from_utf8_lossy(&out.stderr));
+        .args(["--no-fork", "-pie", "-e", "_start", "-o"])
+        .arg(&exe)
+        .arg(&cli)
+        .arg(&so)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "bald DSO link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
-    let d = Command::new(readelf()).args(["-dW"]).arg(&exe).output().unwrap();
-    assert!(String::from_utf8_lossy(&d.stdout).contains("libfoo.so"), "no DT_NEEDED");
+    let d = Command::new(readelf())
+        .args(["-dW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&d.stdout).contains("libfoo.so"),
+        "no DT_NEEDED"
+    );
 
-    let r = Command::new(readelf()).args(["-rW"]).arg(&exe).output().unwrap();
+    let r = Command::new(readelf())
+        .args(["-rW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
     let rtext = String::from_utf8_lossy(&r.stdout);
-    assert!(rtext.contains("R_RISCV_JUMP_SLOT") && rtext.contains("foo"), "no JUMP_SLOT:\n{rtext}");
-    assert!(rtext.contains("R_RISCV_64") && rtext.contains("foo_data"), "no symbolic GOT reloc:\n{rtext}");
+    assert!(
+        rtext.contains("R_RISCV_JUMP_SLOT") && rtext.contains("foo"),
+        "no JUMP_SLOT:\n{rtext}"
+    );
+    assert!(
+        rtext.contains("R_RISCV_64") && rtext.contains("foo_data"),
+        "no symbolic GOT reloc:\n{rtext}"
+    );
 
     // PLT0 begins with `auipc t2, …` and ends with `jr t3`.
     let plt = objdump(&exe, ".plt");
-    assert!(plt.contains("auipc\tt2") && plt.contains("jr\tt3"), "malformed PLT0:\n{plt}");
+    assert!(
+        plt.contains("auipc\tt2") && plt.contains("jr\tt3"),
+        "malformed PLT0:\n{plt}"
+    );
 
     // run() calls foo through its PLT entry — relaxation turns the auipc+jalr
     // into a single `jal` to the stub, so accept either form. The symbolizer
@@ -522,26 +807,37 @@ fn dynamic_link_against_shared_library() {
     // matching only the former made this a tool-version test.
     let run = objdump(&exe, "run");
     assert!(
-        run.lines().any(|l| (l.contains("jal\t") || l.contains("jalr"))
-            && (l.contains("<.plt") || l.contains("@plt>"))),
+        run.lines()
+            .any(|l| (l.contains("jal\t") || l.contains("jalr"))
+                && (l.contains("<.plt") || l.contains("@plt>"))),
         "run does not call foo@plt:\n{run}"
     );
 
     // The JUMP_SLOT's symbol value is foo's canonical PLT entry — an address
     // inside .plt (past PLT0).
-    let js_val = rtext.lines().find(|l| l.contains("JUMP_SLOT"))
-        .map(|l| u64::from_str_radix(l.split_whitespace().nth(3).unwrap(), 16).unwrap()).unwrap();
-    let s = Command::new(readelf()).args(["-SW"]).arg(&exe).output().unwrap();
+    let js_val = rtext
+        .lines()
+        .find(|l| l.contains("JUMP_SLOT"))
+        .map(|l| u64::from_str_radix(l.split_whitespace().nth(3).unwrap(), 16).unwrap())
+        .unwrap();
+    let s = Command::new(readelf())
+        .args(["-SW"])
+        .arg(&exe)
+        .output()
+        .unwrap();
     let stext = String::from_utf8_lossy(&s.stdout);
-    let pline = stext.lines()
+    let pline = stext
+        .lines()
         .find(|l| l.split_whitespace().any(|c| c == ".plt") && l.contains("PROGBITS"))
         .expect("no .plt section");
     let pcols: Vec<&str> = pline.split_whitespace().collect();
     let ppos = pcols.iter().position(|c| *c == "PROGBITS").unwrap();
     let plt_addr = u64::from_str_radix(pcols[ppos + 1], 16).unwrap();
     let plt_size = u64::from_str_radix(pcols[ppos + 3], 16).unwrap();
-    assert!(js_val >= plt_addr + 32 && js_val < plt_addr + plt_size,
-        "JUMP_SLOT value {js_val:#x} not a PLT entry in [{plt_addr:#x}+32, +{plt_size:#x})");
+    assert!(
+        js_val >= plt_addr + 32 && js_val < plt_addr + plt_size,
+        "JUMP_SLOT value {js_val:#x} not a PLT entry in [{plt_addr:#x}+32, +{plt_size:#x})"
+    );
 }
 
 #[test]
@@ -553,18 +849,37 @@ fn shared_library_output() {
         return;
     }
     let t = R::new();
-    let o = cc_pic(&t, "mylib.c",
-        "static int counter = 10;\nint bump(int d){ counter += d; return counter; }\nint get_counter(void){ return counter; }\n");
+    let o = cc_pic(
+        &t,
+        "mylib.c",
+        "static int counter = 10;\nint bump(int d){ counter += d; return counter; }\nint get_counter(void){ return counter; }\n",
+    );
     let so = t.path("mylib.so");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork","-shared","-o"]).arg(&so).args(["-soname","mylib.so"]).arg(&o).output().unwrap();
-    assert!(out.status.success(), "bald -shared failed:\n{}", String::from_utf8_lossy(&out.stderr));
+        .args(["--no-fork", "-shared", "-o"])
+        .arg(&so)
+        .args(["-soname", "mylib.so"])
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "bald -shared failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
-    let h = Command::new(readelf()).args(["-hd","-W"]).arg(&so).output().unwrap();
+    let h = Command::new(readelf())
+        .args(["-hd", "-W"])
+        .arg(&so)
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&h.stdout);
     assert!(text.contains("DYN"), "not ET_DYN:\n{text}");
     assert!(text.contains("mylib.so"), "no SONAME:\n{text}");
     let dsyms = Command::new("llvm-nm").arg("-D").arg(&so).output().unwrap();
     let dtext = String::from_utf8_lossy(&dsyms.stdout);
-    assert!(dtext.contains("bump") && dtext.contains("get_counter"), "exports missing:\n{dtext}");
+    assert!(
+        dtext.contains("bump") && dtext.contains("get_counter"),
+        "exports missing:\n{dtext}"
+    );
 }

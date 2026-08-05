@@ -8,7 +8,7 @@
 //! the final link to resolve. COMDAT groups were already deduplicated, so
 //! the surviving copy is emitted without its SHT_GROUP wrapper.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use bald_input::FileRef;
 use bald_layout_bin::Bin;
@@ -21,12 +21,7 @@ fn align_up(v: u64, align: u64) -> u64 {
     (v + a - 1) & !(a - 1)
 }
 
-pub fn write(
-    path: &Path,
-    files: &[FileRef],
-    resolution: &Resolution,
-    bin: &Bin,
-) -> Result<()> {
+pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin) -> Result<()> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
 
@@ -131,7 +126,13 @@ pub fn write(
                 let obj = &files[r.file as usize];
                 let sym = &obj.symbols[r.sym as usize];
                 if sym.is_abs() {
-                    (sym.st_info, sym.st_other, SHN_ABS, sym.st_value, sym.st_size)
+                    (
+                        sym.st_info,
+                        sym.st_other,
+                        SHN_ABS,
+                        sym.st_value,
+                        sym.st_size,
+                    )
                 } else {
                     let p = &placements[r.file as usize][obj.sym_shndx(r.sym as usize) as usize];
                     if p.out_sec == DROPPED {
@@ -420,8 +421,7 @@ pub fn write(
     let sym_bytes: &[u8] = bytemuck::cast_slice(&syms);
     out[symtab_off as usize..symtab_off as usize + sym_bytes.len()].copy_from_slice(sym_bytes);
     out[strtab_off as usize..strtab_off as usize + strtab.len()].copy_from_slice(&strtab);
-    out[shstrtab_off as usize..shstrtab_off as usize + shstrtab.len()]
-        .copy_from_slice(&shstrtab);
+    out[shstrtab_off as usize..shstrtab_off as usize + shstrtab.len()].copy_from_slice(&shstrtab);
 
     // ELF header.
     let mut ident = [0u8; 16];

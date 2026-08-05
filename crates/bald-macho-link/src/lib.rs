@@ -7,7 +7,7 @@
 //! via a `__thread_ptrs` table and `__tlv_bootstrap` binds. Still to come:
 //! dyld chained fixups.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 
@@ -15,7 +15,6 @@ use bald_macho::*;
 use bald_macho_dyld as macho_dyld;
 use bald_macho_dyld::{Bind, Export, Rebase};
 use bald_macho_input::{MachoDylib, MachoObject};
-
 
 /// Target architecture of the link (all inputs must agree).
 pub use bald_macho_core::*;
@@ -42,10 +41,14 @@ fn render_map(
     use std::fmt::Write;
     let mut m = String::new();
     let _ = writeln!(m, "# Path: {}", output.display());
-    let _ = writeln!(m, "# Arch: {}", match arch {
-        Arch::Arm64 => "arm64",
-        Arch::X86_64 => "x86_64",
-    });
+    let _ = writeln!(
+        m,
+        "# Arch: {}",
+        match arch {
+            Arch::Arm64 => "arm64",
+            Arch::X86_64 => "x86_64",
+        }
+    );
     // File 0 is everything the linker made up: stubs, the GOT, unwind tables.
     let _ = writeln!(m, "# Object files:");
     let _ = writeln!(m, "[  0] linker synthesized");
@@ -63,7 +66,11 @@ fn render_map(
         if s.size == 0 {
             continue;
         }
-        let _ = writeln!(m, "{:#011x}\t{:#010x}\t{}\t{}", s.addr, s.size, s.segname, s.sectname);
+        let _ = writeln!(
+            m,
+            "{:#011x}\t{:#010x}\t{}\t{}",
+            s.addr, s.size, s.segname, s.sectname
+        );
     }
 
     // (address, output section, file index, name)
@@ -139,7 +146,11 @@ pub fn link(
         .ok_or_else(|| anyhow::anyhow!("no inputs, or unsupported Mach-O architecture"))?;
     for o in &objects {
         if Arch::from_cputype(o.cputype) != Some(arch) {
-            bail!("{}: mixed or unsupported architecture (cputype {:#x})", o.name, o.cputype);
+            bail!(
+                "{}: mixed or unsupported architecture (cputype {:#x})",
+                o.name,
+                o.cputype
+            );
         }
     }
     let page = arch.page();
@@ -210,10 +221,11 @@ pub fn link(
     // will dlopen it, so its symbols cannot resolve at link time.
     let flat_ok = opts.undefined_dynamic;
     let import_ord_of = |name: &[u8]| -> Option<i64> {
-        import_ordinal
-            .get(name)
-            .copied()
-            .or(if flat_ok { Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64) } else { None })
+        import_ordinal.get(name).copied().or(if flat_ok {
+            Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64)
+        } else {
+            None
+        })
     };
 
     // --- Merge input sections into output sections. -------------------------
@@ -324,13 +336,19 @@ pub fn link(
                     }
                 }
                 ranked.sort_unstable();
-                ranked.into_iter().map(|(_, oi, si)| (oi, si)).chain(rest).collect()
+                ranked
+                    .into_iter()
+                    .map(|(_, oi, si)| (oi, si))
+                    .chain(rest)
+                    .collect()
             }
         }
     };
 
-    let mut placements: Vec<Vec<Option<Placement>>> =
-        objects.iter().map(|o| vec![None; o.sections.len()]).collect();
+    let mut placements: Vec<Vec<Option<Placement>>> = objects
+        .iter()
+        .map(|o| vec![None; o.sections.len()])
+        .collect();
     {
         for &(oi, si) in &visit {
             let obj = &objects[oi];
@@ -455,14 +473,20 @@ pub fn link(
     // still wins. Not a common symbol: it allocates nothing, it names the
     // header address. ld64 and ld64.lld both resolve it and emit no symbol
     // table entry for it, which is what falling out of `globals` gives us.
-    globals.entry(b"___dso_handle".to_vec()).or_insert(Def::Common { addr: base });
+    globals
+        .entry(b"___dso_handle".to_vec())
+        .or_insert(Def::Common { addr: base });
     // The mach-header symbol has to be RESOLVABLE too, not merely present in
     // the output symbol table. It was written straight into the symbol table
     // and never entered here, so an object referring to it — which is how a
     // program finds its own header — failed to link with "undefined symbol
     // __mh_execute_header" even though the finished image contained one.
     globals
-        .entry(if dylib { b"__mh_dylib_header".to_vec() } else { b"__mh_execute_header".to_vec() })
+        .entry(if dylib {
+            b"__mh_dylib_header".to_vec()
+        } else {
+            b"__mh_execute_header".to_vec()
+        })
         .or_insert(Def::Common { addr: base });
 
     // Common (tentative) symbols: allocate one slot per name in __common,
@@ -543,12 +567,13 @@ pub fn link(
     let mut got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     // Every referenced import (any ref kind), for the apply pass to recognize.
     let mut import_all: rustc_hash::FxHashSet<Vec<u8>> = rustc_hash::FxHashSet::default();
-    let add_got = |name: &[u8], got_names: &mut Vec<Vec<u8>>, got_idx: &mut FxHashMap<Vec<u8>, usize>| {
-        if !got_idx.contains_key(name) {
-            got_idx.insert(name.to_vec(), got_names.len());
-            got_names.push(name.to_vec());
-        }
-    };
+    let add_got =
+        |name: &[u8], got_names: &mut Vec<Vec<u8>>, got_idx: &mut FxHashMap<Vec<u8>, usize>| {
+            if !got_idx.contains_key(name) {
+                got_idx.insert(name.to_vec(), got_names.len());
+                got_names.push(name.to_vec());
+            }
+        };
     if has_dyld {
         for obj in &objects {
             for sec in &obj.sections {
@@ -727,18 +752,24 @@ pub fn link(
                     return true;
                 };
                 let ts = if r.is_extern() {
-                    let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else { return true };
+                    let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else {
+                        return true;
+                    };
                     if !sym.is_defined_sect() {
                         return true;
                     }
-                    obj.sym_sect.get(r.symbolnum() as usize).copied().unwrap_or(0) as usize
+                    obj.sym_sect
+                        .get(r.symbolnum() as usize)
+                        .copied()
+                        .unwrap_or(0) as usize
                 } else {
                     match (r.symbolnum() as usize).checked_sub(1) {
                         Some(v) => v,
                         None => return true,
                     }
                 };
-                live.as_ref().is_none_or(|l| l[oi].get(ts).copied().unwrap_or(true))
+                live.as_ref()
+                    .is_none_or(|l| l[oi].get(ts).copied().unwrap_or(true))
             };
             let mut live_records: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
             for k in 0..(sec.size / 32) {
@@ -903,7 +934,8 @@ pub fn link(
         out_secs.len() - 1
     });
 
-    let unwind_size = bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, pers_names.len());
+    let unwind_size =
+        bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, pers_names.len());
     let unwind_sec = (unwind_size > 0).then(|| {
         out_secs.push(OutSec {
             segname: "__TEXT".into(),
@@ -1084,7 +1116,13 @@ pub fn link(
     };
     let data_groups: Vec<Vec<usize>> = data_seg_names
         .iter()
-        .map(|n| order.iter().copied().filter(|&i| &out_secs[i].segname == n).collect())
+        .map(|n| {
+            order
+                .iter()
+                .copied()
+                .filter(|&i| &out_secs[i].segname == n)
+                .collect()
+        })
         .collect();
     let data_out: Vec<usize> = data_groups.iter().flatten().copied().collect();
 
@@ -1097,7 +1135,8 @@ pub fn link(
         .map(|s| s.to_string())
         .unwrap_or_else(|| output.display().to_string());
     let id_dylib_size = align_u32(24 + install_name.len() as u32 + 1, 8);
-    let unixthread_size = 8 + 8
+    let unixthread_size = 8
+        + 8
         + match arch {
             Arch::Arm64 => ARM_THREAD_STATE64_COUNT,
             Arch::X86_64 => X86_THREAD_STATE64_COUNT,
@@ -1108,8 +1147,7 @@ pub fn link(
         .iter()
         .map(|d| align_u32(24 + d.install_name.len() as u32 + 1, 8))
         .sum();
-    let data_cmds_size: u32 =
-        data_groups.iter().map(|g| sizeof_seg(g.len() as u32)).sum();
+    let data_cmds_size: u32 = data_groups.iter().map(|g| sizeof_seg(g.len() as u32)).sum();
     let mut sizeofcmds: u32 = sizeof_seg(n_text_sects)  // __TEXT
         + data_cmds_size                                // __DATA_CONST, __DATA
         + sizeof_seg(0)                                 // __LINKEDIT
@@ -1130,14 +1168,19 @@ pub fn link(
     // version, so the subtype has to be masked before comparing. Any object
     // settles it: a link mixing arm64 and arm64e is already rejected.
     let arm64e = matches!(arch, Arch::Arm64)
-        && objects.iter().any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E);
+        && objects
+            .iter()
+            .any(|o| o.cpusubtype & 0x00FF_FFFF == CPU_SUBTYPE_ARM64E);
     let chained = has_dyld && opts.chained_fixups;
-    let dyld_meta_size =
-        if chained { 2 * LINKEDIT_DATA_CMD_SIZE } else { DYLD_INFO_CMD_SIZE };
+    let dyld_meta_size = if chained {
+        2 * LINKEDIT_DATA_CMD_SIZE
+    } else {
+        DYLD_INFO_CMD_SIZE
+    };
     let rpaths_sz = rpaths_size(&opts.rpaths);
     if dylib {
-        sizeofcmds += dyld_meta_size + load_dylibs_size + rpaths_sz
-            + if bundle { 0 } else { id_dylib_size };
+        sizeofcmds +=
+            dyld_meta_size + load_dylibs_size + rpaths_sz + if bundle { 0 } else { id_dylib_size };
     } else if dynamic_exe {
         // __PAGEZERO, dyld metadata, LC_LOAD_DYLINKER, LC_MAIN, LC_LOAD_DYLIB×n.
         sizeofcmds += sizeof_seg(0)
@@ -1243,7 +1286,11 @@ pub fn link(
             // SG_READ_ONLY: dyld applies this segment's fixups and then drops
             // write permission. It stays RW in the load command because the
             // fixups have to land first.
-            flags: if name == "__DATA_CONST" { SG_READ_ONLY } else { 0 },
+            flags: if name == "__DATA_CONST" {
+                SG_READ_ONLY
+            } else {
+                0
+            },
             members: members.clone(),
         })
         .collect();
@@ -1300,7 +1347,9 @@ pub fn link(
     // Local slots follow the import slots in the same section.
     let local_got_base = got_addr + (got_names.len() * 8) as u64;
     for (n, name) in local_got_names.iter().enumerate() {
-        imports.local_got.insert(name.clone(), local_got_base + (n * 8) as u64);
+        imports
+            .local_got
+            .insert(name.clone(), local_got_base + (n * 8) as u64);
     }
     let tlvp_addr = tlvp_sec.map(|i| out_secs[i].addr).unwrap_or(0);
     for (n, name) in tlvp_names.iter().enumerate() {
@@ -1376,8 +1425,9 @@ pub fn link(
     if let (Some(si), Some(name)) = (init_sec, opts.init) {
         let key = name.as_bytes().to_vec();
         let addr = match globals.get(&key) {
-            Some(&Def::Section { obj, sect, value }) => placements[obj][sect]
-                .map(|p| out_secs[p.out_sec].addr + p.offset + (value - objects[obj].sections[sect].addr)),
+            Some(&Def::Section { obj, sect, value }) => placements[obj][sect].map(|p| {
+                out_secs[p.out_sec].addr + p.offset + (value - objects[obj].sections[sect].addr)
+            }),
             Some(&Def::Common { addr }) => Some(addr),
             None => None,
         };
@@ -1409,7 +1459,9 @@ pub fn link(
     if let Some(gi) = got_sec {
         let base_off = out_secs[gi].offset as u64 + (got_names.len() * 8) as u64;
         for (n, name) in local_got_names.iter().enumerate() {
-            let Some(def) = globals.get(name).copied().or(local_got_def[n]) else { continue };
+            let Some(def) = globals.get(name).copied().or(local_got_def[n]) else {
+                continue;
+            };
             let addr = final_addr(&out_secs, &placements, &objects, def);
             let field = (base_off + (n * 8) as u64) as usize;
             out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
@@ -1481,7 +1533,9 @@ pub fn link(
         let mut jobs: Vec<(usize, usize, Placement)> = Vec::new();
         for (oi, obj) in objects.iter().enumerate() {
             for (si, sec) in obj.sections.iter().enumerate() {
-                let Some(pl) = placements[oi][si] else { continue };
+                let Some(pl) = placements[oi][si] else {
+                    continue;
+                };
                 if out_secs[pl.out_sec].zerofill || sec.relocs.is_empty() {
                     continue;
                 }
@@ -1497,18 +1551,35 @@ pub fn link(
                 jobs.push((oi, si, pl));
             }
         }
-        jobs.into_par_iter().try_for_each(|(oi, si, pl)| -> Result<()> {
-            // SAFETY: this job owns `pl`'s range; no other job overlaps it.
-            let out = unsafe { view.slice() };
-            match arch {
-                Arch::Arm64 => apply_relocs_arm64(
-                    out, &out_secs, &placements, &objects, &globals, &imports, oi, si, pl,
-                ),
-                Arch::X86_64 => apply_relocs_x86_64(
-                    out, &out_secs, &placements, &objects, &globals, &imports, oi, si, pl,
-                ),
-            }
-        })?;
+        jobs.into_par_iter()
+            .try_for_each(|(oi, si, pl)| -> Result<()> {
+                // SAFETY: this job owns `pl`'s range; no other job overlaps it.
+                let out = unsafe { view.slice() };
+                match arch {
+                    Arch::Arm64 => apply_relocs_arm64(
+                        out,
+                        &out_secs,
+                        &placements,
+                        &objects,
+                        &globals,
+                        &imports,
+                        oi,
+                        si,
+                        pl,
+                    ),
+                    Arch::X86_64 => apply_relocs_x86_64(
+                        out,
+                        &out_secs,
+                        &placements,
+                        &objects,
+                        &globals,
+                        &imports,
+                        oi,
+                        si,
+                        pl,
+                    ),
+                }
+            })?;
     }
 
     // Rewrite each thread-local descriptor's third word from an ADDRESS to an
@@ -1539,7 +1610,10 @@ pub fn link(
         let tls: Vec<(u64, u64)> = out_secs
             .iter()
             .filter(|s| {
-                matches!(s.flags & SECTION_TYPE, S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL)
+                matches!(
+                    s.flags & SECTION_TYPE,
+                    S_THREAD_LOCAL_REGULAR | S_THREAD_LOCAL_ZEROFILL
+                )
             })
             .map(|s| (s.addr, s.size))
             .collect();
@@ -1609,11 +1683,21 @@ pub fn link(
             .find(|s| s.sectname == "__eh_frame" && !s.zerofill)
             .map(|s| {
                 let (o, n) = (s.offset as usize, s.size as usize);
-                bald_macho_unwind::fde_offsets(&out[o..o + n], s.addr).into_iter().collect()
+                bald_macho_unwind::fde_offsets(&out[o..o + n], s.addr)
+                    .into_iter()
+                    .collect()
             })
             .unwrap_or_default();
         write_unwind_info(
-            &mut out, ui, &out_secs, &placements, &objects, &imports, &pers_idx, &fde_at, base,
+            &mut out,
+            ui,
+            &out_secs,
+            &placements,
+            &objects,
+            &imports,
+            &pers_idx,
+            &fde_at,
+            base,
         )?;
     }
 
@@ -1638,7 +1722,12 @@ pub fn link(
     let import_set: FxHashMap<Vec<u8>, i64> = imports
         .names
         .iter()
-        .map(|n| (n.clone(), import_ord_of(n).unwrap_or(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64)))
+        .map(|n| {
+            (
+                n.clone(),
+                import_ord_of(n).unwrap_or(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64),
+            )
+        })
         .collect();
 
     let mut rebase_blob = Vec::new();
@@ -1657,7 +1746,9 @@ pub fn link(
                 continue;
             }
             let sect = obj.sym_sect[syi] as usize;
-            let Some(pl) = placements[oi].get(sect).copied().flatten() else { continue };
+            let Some(pl) = placements[oi].get(sect).copied().flatten() else {
+                continue;
+            };
             if out_secs[pl.out_sec].flags & S_ATTR_PURE_INSTRUCTIONS == 0 {
                 continue;
             }
@@ -1687,17 +1778,31 @@ pub fn link(
     if dylib || dynamic_exe {
         // Rebase internal absolute pointers (both dylibs and PIE executables).
         let mut rebases = collect_rebases(
-            &out_secs, &placements, &objects, &import_set, text_seg_idx, &data_segs, base,
+            &out_secs,
+            &placements,
+            &objects,
+            &import_set,
+            text_seg_idx,
+            &data_segs,
+            base,
             text_vmsize,
         )?;
         // __thread_ptrs slots hold in-image descriptor addresses too.
         for &(_, slot_addr) in &tlvp_rebases {
             let (sg, sg_base) = seg_of(slot_addr);
-            rebases.push(Rebase { seg: sg, seg_off: slot_addr - sg_base, auth: None });
+            rebases.push(Rebase {
+                seg: sg,
+                seg_off: slot_addr - sg_base,
+                auth: None,
+            });
         }
         for &slot_addr in &local_got_rebases {
             let (sg, sg_base) = seg_of(slot_addr);
-            rebases.push(Rebase { seg: sg, seg_off: slot_addr - sg_base, auth: None });
+            rebases.push(Rebase {
+                seg: sg,
+                seg_off: slot_addr - sg_base,
+                auth: None,
+            });
         }
         all_rebases = rebases.clone();
         if !chained {
@@ -1728,7 +1833,11 @@ pub fn link(
         }
         // Common symbols are exported too.
         for (name, addr, _) in &common_syms {
-            exports.push(Export { name: name.clone(), addr: addr - base, weak: false });
+            exports.push(Export {
+                name: name.clone(),
+                addr: addr - base,
+                weak: false,
+            });
         }
         // -alias names must be in the trie too, or dlsym cannot find them:
         // the symbol table entry alone is what `nm` shows, the trie is what
@@ -1795,10 +1904,17 @@ pub fn link(
                 weak: weak_imports.contains(name),
             });
         }
-        for (di, direct) in
-            collect_direct_binds(&out_secs, &placements, &objects, &import_set, text_seg_idx, &data_segs, &weak_imports)?
-                .into_iter()
-                .enumerate()
+        for (di, direct) in collect_direct_binds(
+            &out_secs,
+            &placements,
+            &objects,
+            &import_set,
+            text_seg_idx,
+            &data_segs,
+            &weak_imports,
+        )?
+        .into_iter()
+        .enumerate()
         {
             let _ = di;
             push_import(&direct.name, &mut import_syms, &mut import_seen);
@@ -1847,7 +1963,10 @@ pub fn link(
             });
             fixups.push(Fixup {
                 offset: seg_addr(b.seg).0 + b.seg_off - base,
-                kind: FixupKind::Bind { import: ix, addend: b.addend },
+                kind: FixupKind::Bind {
+                    import: ix,
+                    addend: b.addend,
+                },
                 auth: b.auth,
             });
         }
@@ -1859,7 +1978,9 @@ pub fn link(
             let cur = u64::from_le_bytes(out[file_at..file_at + 8].try_into().unwrap());
             fixups.push(Fixup {
                 offset: sg_vmaddr + r.seg_off - base,
-                kind: FixupKind::Rebase { target: cur.saturating_sub(base) },
+                kind: FixupKind::Rebase {
+                    target: cur.saturating_sub(base),
+                },
                 auth: r.auth,
             });
         }
@@ -1870,35 +1991,64 @@ pub fn link(
         if !dylib {
             spans.push(SegmentSpan { offset: 0, size: 0 }); // __PAGEZERO
         }
-        spans.push(SegmentSpan { offset: 0, size: text_vmsize });
+        spans.push(SegmentSpan {
+            offset: 0,
+            size: text_vmsize,
+        });
         for sg in &data_segs {
-            spans.push(SegmentSpan { offset: sg.vmaddr - base, size: sg.vmsize });
+            spans.push(SegmentSpan {
+                offset: sg.vmaddr - base,
+                size: sg.vmsize,
+            });
         }
         // __LINKEDIT gets a zero span for the same reason as __PAGEZERO: it
         // holds metadata, never a fixed-up pointer. Its entry still has to
         // exist, because dyld walks seg_info_offset[] parallel to the segment
         // load commands.
-        spans.push(SegmentSpan { offset: (data_vmaddr - base) + data_vmsize, size: 0 });
+        spans.push(SegmentSpan {
+            offset: (data_vmaddr - base) + data_vmsize,
+            size: 0,
+        });
         chained_blob =
             macho_dyld::chained::build(&mut out, &spans, &mut fixups, &imports, page, arm64e)
-            .map_err(anyhow::Error::msg)?;
+                .map_err(anyhow::Error::msg)?;
     }
 
     phase("macho-blobs");
     // Symbol table: defined externals, then undefined imports (contiguous for
     // the dysymtab index ranges). The indirect table references imports by
     // their symtab index.
-    let (nlists, strtab, import_index, nlocal, ndef) =
-        build_symtab(&out_secs, &sec_order, &placements, &objects, &common_syms, &import_syms,
-                     &import_set, &globals, dylib, base, opts.discard_locals,
-                     !opts.strip_debug, opts.exported_symbols, opts.unexported_symbols,
-                     opts.aliases);
+    let (nlists, strtab, import_index, nlocal, ndef) = build_symtab(
+        &out_secs,
+        &sec_order,
+        &placements,
+        &objects,
+        &common_syms,
+        &import_syms,
+        &import_set,
+        &globals,
+        dylib,
+        base,
+        opts.discard_locals,
+        !opts.strip_debug,
+        opts.exported_symbols,
+        opts.unexported_symbols,
+        opts.aliases,
+    );
 
     // -map: written from here because this is the only place that has the
     // inputs, the final addresses and the placements at once.
     if let Some(path) = opts.map_file {
-        let text = render_map(output, arch, &objects, &dylibs, &out_secs, &sec_order,
-                              &placements, &common_syms);
+        let text = render_map(
+            output,
+            arch,
+            &objects,
+            &dylibs,
+            &out_secs,
+            &sec_order,
+            &placements,
+            &common_syms,
+        );
         std::fs::write(path, text)
             .map_err(|e| anyhow::anyhow!("cannot write map file {}: {e}", path.display()))?;
     }
@@ -1990,8 +2140,7 @@ pub fn link(
     out[bind_off as usize..][..bind_blob.len()].copy_from_slice(&bind_blob);
     out[chained_off as usize..][..chained_blob.len()].copy_from_slice(&chained_blob);
     out[export_off as usize..][..export_blob.len()].copy_from_slice(&export_blob);
-    out[func_starts_off as usize..][..func_starts_blob.len()]
-        .copy_from_slice(&func_starts_blob);
+    out[func_starts_off as usize..][..func_starts_blob.len()].copy_from_slice(&func_starts_blob);
     out[symoff as usize..][..symtab_bytes.len()].copy_from_slice(symtab_bytes);
     out[indirect_off as usize..][..indirect_bytes.len()].copy_from_slice(indirect_bytes);
     out[stroff as usize..][..strtab.len()].copy_from_slice(&strtab);
@@ -2189,7 +2338,8 @@ fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
         // directory (os error 2)", which reads like a missing INPUT.
         .open(output)
         .with_context(|| format!("cannot create output file {}", output.display()))?;
-    f.write_all(out).with_context(|| format!("cannot write {}", output.display()))?;
+    f.write_all(out)
+        .with_context(|| format!("cannot write {}", output.display()))?;
     f.set_permissions(std::fs::Permissions::from_mode(0o755))
         .with_context(|| format!("cannot set permissions on {}", output.display()))?;
     Ok(())
@@ -2212,7 +2362,9 @@ pub fn collect_rebases(
     let mut rebases = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
-            let Some(pl) = placements[oi][si] else { continue };
+            let Some(pl) = placements[oi][si] else {
+                continue;
+            };
             if out_secs[pl.out_sec].zerofill {
                 continue;
             }
@@ -2282,7 +2434,11 @@ pub fn collect_rebases(
                     continue;
                 };
                 let (seg, seg_base) = (text_seg_idx + 1 + k as u8, sg.vmaddr);
-                rebases.push(Rebase { seg, seg_off: field_addr - seg_base, auth });
+                rebases.push(Rebase {
+                    seg,
+                    seg_off: field_addr - seg_base,
+                    auth,
+                });
             }
         }
     }
@@ -2303,7 +2459,9 @@ pub fn collect_direct_binds(
     let mut binds = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
-            let Some(pl) = placements[oi][si] else { continue };
+            let Some(pl) = placements[oi][si] else {
+                continue;
+            };
             if out_secs[pl.out_sec].zerofill {
                 continue;
             }
@@ -2372,9 +2530,7 @@ pub fn collect_direct_binds(
                     dylib_ordinal: ord,
                     name: obj.sym_name(&obj.symbols[r.symbolnum() as usize]).to_vec(),
                     addend,
-                    weak: weak.contains(
-                        obj.sym_name(&obj.symbols[r.symbolnum() as usize]),
-                    ),
+                    weak: weak.contains(obj.sym_name(&obj.symbols[r.symbolnum() as usize])),
                     auth,
                 });
             }

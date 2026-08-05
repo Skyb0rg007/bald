@@ -12,7 +12,7 @@
 # randomized program shapes), the incremental soak, and the self-host build
 # (bald links bald, byte-identical to the reference link).
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 FULL=0
 [ "${1:-}" = "--full" ] && FULL=1
@@ -91,11 +91,17 @@ if [ "$FULL" = 1 ]; then
     ./scripts/corpus-check.sh || exit 1
     echo
     echo "== instruction-count gate =="
-    # NOTE: the suite above just rebuilt target/release/bald WITHOUT the
-    # PGO profile; the gate's stamp check will demand a build-pgo.sh run
-    # rather than measure the clobbered binary.
-    ./scripts/build-pgo.sh >/dev/null 2>&1
-    ./scripts/perf-gate.sh || exit 1
+    # Instruction counts are meaningful only as a same-run comparison against
+    # a pre-change control binary. Without one, perf-gate emits a loud skip;
+    # do not resurrect the old machine-specific absolute ledger. The suite
+    # above clobbers target/release/bald with a plain build, so restore PGO only
+    # when there is actually a control to compare it with.
+    if [ -n "${BALD_BASELINE:-}" ]; then
+        ./scripts/build-pgo.sh >/dev/null 2>&1
+        ./scripts/perf-gate.sh "$BALD_BASELINE" || exit 1
+    else
+        ./scripts/perf-gate.sh || exit 1
+    fi
 fi
 
 echo

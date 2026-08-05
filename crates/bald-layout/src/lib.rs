@@ -2,7 +2,7 @@
 //! addresses and file offsets, place the TLS template, resolve every symbol
 //! value, and assemble the final Layout.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -95,7 +95,6 @@ fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
     }
 }
 
-
 /// Is this output section part of the RELRO region (read-only after the
 /// loader applies dynamic relocations)? `.got.plt` joins only under -z now.
 fn is_relro(name: &[u8], now: bool) -> bool {
@@ -109,7 +108,6 @@ fn is_relro(name: &[u8], now: bool) -> bool {
             | b".data.rel.ro"
     ) || (now && name == b".got.plt")
 }
-
 
 /// Layout entry. When `-z pack-relative-relocs` is set, relative dynamic
 /// relocations pack into `.relr.dyn` — whose encoded size depends on the
@@ -138,9 +136,11 @@ pub fn compute(
     let relr_bytes = bald_elf::encode_relr(&mut addrs.clone()).len() as u64 * 8;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
-    opts.relr_hint.store(relr_bytes, std::sync::atomic::Ordering::Relaxed);
+    opts.relr_hint
+        .store(relr_bytes, std::sync::atomic::Ordering::Relaxed);
     let l1 = compute_inner(files, dsos, resolution, discarded, opts, None, folds);
-    opts.relr_hint.store(0, std::sync::atomic::Ordering::Relaxed);
+    opts.relr_hint
+        .store(0, std::sync::atomic::Ordering::Relaxed);
     l1
 }
 
@@ -158,7 +158,9 @@ fn compute_inner(
     // first pass may consume precomputed layout work (built concurrently
     // with resolution in main) — relax/thunk re-layouts change its inputs.
     let empty = Deletions::default();
-    let layout = build(files, dsos, resolution, discarded, opts, None, &empty, pre, folds)?;
+    let layout = build(
+        files, dsos, resolution, discarded, opts, None, &empty, pre, folds,
+    )?;
     if opts.arch == Arch::Riscv64 {
         return relax_layout(files, dsos, resolution, discarded, opts, layout);
     }
@@ -184,10 +186,28 @@ fn compute_inner(
     // covers every routed branch. Monotonic growth guarantees convergence in
     // at most one round per branch; the cap is a backstop.
     for _ in 0..64 {
-        let islands = veneer::Islands { text, positions: &positions, counts: &counts };
-        let mut layout = build(files, dsos, resolution, discarded, opts, Some(&islands), &empty, None, folds)?;
+        let islands = veneer::Islands {
+            text,
+            positions: &positions,
+            counts: &counts,
+        };
+        let mut layout = build(
+            files,
+            dsos,
+            resolution,
+            discarded,
+            opts,
+            Some(&islands),
+            &empty,
+            None,
+            folds,
+        )?;
         let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
-        if r.counts.iter().zip(&counts).all(|(routed, built)| routed <= built) {
+        if r.counts
+            .iter()
+            .zip(&counts)
+            .all(|(routed, built)| routed <= built)
+        {
             veneer::finalize(&mut layout, text, &positions, &counts, &r)?;
             return Ok(layout);
         }
@@ -217,7 +237,17 @@ fn relax_layout(
     }
     let mut prev_total = usize::MAX;
     for _ in 0..16 {
-        let layout = build(files, dsos, resolution, discarded, opts, None, &dels, None, &[])?;
+        let layout = build(
+            files,
+            dsos,
+            resolution,
+            discarded,
+            opts,
+            None,
+            &dels,
+            None,
+            &[],
+        )?;
         let next = relax::plan(files, &layout)?;
         let total: usize = next.map.values().map(|v| v.dels.len()).sum();
         if next.map == dels.map {
@@ -232,7 +262,17 @@ fn relax_layout(
         dels = next;
     }
     // Converged-enough: rebuild once more with the final set.
-    build(files, dsos, resolution, discarded, opts, None, &dels, None, &[])
+    build(
+        files,
+        dsos,
+        resolution,
+        discarded,
+        opts,
+        None,
+        &dels,
+        None,
+        &[],
+    )
 }
 
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
@@ -313,8 +353,58 @@ fn build(
     if let Some(isl) = islands {
         isl.apply(&mut bin);
     }
-    let shape =
-        bald_layout_dyn::build_dynamic_shape(files, dsos, resolution, &mut bin, opts, shape_pre)?;
+    // Dynamic-shape construction and .eh_frame reconstruction share no
+    // mutable state: the former appends output sections, while the latter
+    // only reads the already-final placements. They used to run one after
+    // the other, leaving the pool under-filled through a serial-heavy shape
+    // block. Run them together, then attach the rebuilt unwind sections in
+    // the deterministic tail below.
+    let has_eh_frame = bin.has_eh_frame;
+    let eh_t = std::time::Instant::now();
+    let (shape, eh) = rayon::join(
+        || {
+            bald_layout_dyn::build_dynamic_shape(
+                files,
+                dsos,
+                resolution,
+                &mut bin.outsecs,
+                &bin.placements,
+                opts,
+                shape_pre,
+            )
+        },
+        || {
+            if has_eh_frame {
+                bald_eh_frame::collect(files, resolution, &bin.placements)
+            } else {
+                Ok(Default::default())
+            }
+        },
+    );
+    let mut shape = shape?;
+    let eh = eh?;
+    if dbg {
+        eprintln!(
+            "shape.eh_collect(overlapped): {:.3} ms",
+            eh_t.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    if !eh.frags.is_empty() {
+        let sec = bin.outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
+        let osec = &mut bin.outsecs[sec as usize];
+        osec.align = osec.align.max(8);
+        osec.size = eh.size;
+        let hdr = bin
+            .outsecs
+            .get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
+        let osec = &mut bin.outsecs[hdr as usize];
+        osec.align = 4;
+        // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
+        osec.size = 12 + eh.fde_count as u64 * 8;
+        shape.eh_sec = Some(sec);
+        shape.eh_hdr_sec = Some(hdr);
+    }
+    shape.eh = eh;
     mark("shape");
     // --icf: every phase so far treated folded sections as discarded (no
     // copy jobs, no GOT/PLT demands, duplicate FDEs dropped). From here on
@@ -354,8 +444,16 @@ fn assign_addresses(
     // Default load address for a fixed-position (non-PIC) image. GNU ld uses a
     // per-target default; riscv64 links non-PIE executables at 0x10000, not the
     // 0x400000 used by x86-64/aarch64. An explicit -Ttext-segment overrides.
-    let default_base = if opts.arch == Arch::Riscv64 { 0x1_0000 } else { BASE_ADDR };
-    let base: u64 = if pic { 0 } else { opts.image_base.unwrap_or(default_base) };
+    let default_base = if opts.arch == Arch::Riscv64 {
+        0x1_0000
+    } else {
+        BASE_ADDR
+    };
+    let base: u64 = if pic {
+        0
+    } else {
+        opts.image_base.unwrap_or(default_base)
+    };
     let page = page_size.max(PAGE);
     let Bin {
         outsecs,
@@ -641,101 +739,118 @@ fn assign_addresses(
     // a malformed symbol, so the per-item `Result` plumbing of
     // `try_for_each` is pure overhead on the hot path.
     let val_err = std::sync::Mutex::new(None);
-    resolution.globals.par_iter_mut().enumerate().for_each(|(gidx, g)| {
-        let r = (|g: &mut bald_resolve::Global| -> Result<()> {
-        match g.def {
-            Definition::Section(r) => {
-                let obj = &files[r.file as usize];
-                // Globals whose defining section was garbage-collected are
-                // unreferenced by construction; give them address 0.
-                if let Some(shndx) = obj.sym_real_shndx(r.sym as usize)
-                    && placements[r.file as usize][shndx as usize].out_sec == DROPPED
-                {
-                    g.value = 0;
-                    return Ok(());
-                }
-                g.value =
-                    section_sym_value(obj, r.file, r.sym as usize, &placements[r.file as usize], &outsecs, &merge, deletions)
-                    .with_context(|| {
-                        format!(
-                            "resolving symbol {} in {}",
-                            String::from_utf8_lossy(g.name),
-                            obj.name
+    resolution
+        .globals
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(gidx, g)| {
+            let r = (|g: &mut bald_resolve::Global| -> Result<()> {
+                match g.def {
+                    Definition::Section(r) => {
+                        let obj = &files[r.file as usize];
+                        // Globals whose defining section was garbage-collected are
+                        // unreferenced by construction; give them address 0.
+                        if let Some(shndx) = obj.sym_real_shndx(r.sym as usize)
+                            && placements[r.file as usize][shndx as usize].out_sec == DROPPED
+                        {
+                            g.value = 0;
+                            return Ok(());
+                        }
+                        g.value = section_sym_value(
+                            obj,
+                            r.file,
+                            r.sym as usize,
+                            &placements[r.file as usize],
+                            &outsecs,
+                            &merge,
+                            deletions,
                         )
-                    })?;
-                // Referenced IFUNCs get a canonical .iplt stub address; the
-                // raw resolver address feeds the IRELATIVE record instead.
-                if obj.symbols[r.sym as usize].sym_type() == STT_GNU_IFUNC
-                    && let Some(&slot) = iplt.slots.get(&GotTarget::Global(gidx as u32))
-                {
-                    g.value = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
-                }
-            }
-            Definition::Common { .. } => {} // set above
-            Definition::Absolute(v) => g.value = v, // --defsym
-            Definition::WeakUndef => g.value = 0,
-            Definition::DeferredUndef => g.value = DEFERRED_VALUE,
-            Definition::Dynamic { .. } => {
-                // Canonical PLT entry for functions, .bss copy for data with
-                // direct references, 0 (GLOB_DAT slot) otherwise.
-                g.value = 0;
-                if let Some(d) = &dyn_info {
-                    if d.plt_map.contains_key(&(gidx as u32)) {
-                        g.value = d.plt_addr(&outsecs, gidx as u32);
-                    } else if let Some(&(_, addr)) =
-                        d.copies.iter().find(|(gi, _)| *gi == gidx as u32)
-                    {
-                        g.value = addr;
+                        .with_context(|| {
+                            format!(
+                                "resolving symbol {} in {}",
+                                String::from_utf8_lossy(g.name),
+                                obj.name
+                            )
+                        })?;
+                        // Referenced IFUNCs get a canonical .iplt stub address; the
+                        // raw resolver address feeds the IRELATIVE record instead.
+                        if obj.symbols[r.sym as usize].sym_type() == STT_GNU_IFUNC
+                            && let Some(&slot) = iplt.slots.get(&GotTarget::Global(gidx as u32))
+                        {
+                            g.value = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                        }
+                    }
+                    Definition::Common { .. } => {} // set above
+                    Definition::Absolute(v) => g.value = v, // --defsym
+                    Definition::WeakUndef => g.value = 0,
+                    Definition::DeferredUndef => g.value = DEFERRED_VALUE,
+                    Definition::Dynamic { .. } => {
+                        // Canonical PLT entry for functions, .bss copy for data with
+                        // direct references, 0 (GLOB_DAT slot) otherwise.
+                        g.value = 0;
+                        if let Some(d) = &dyn_info {
+                            if d.plt_map.contains_key(&(gidx as u32)) {
+                                g.value = d.plt_addr(&outsecs, gidx as u32);
+                            } else if let Some(&(_, addr)) =
+                                d.copies.iter().find(|(gi, _)| *gi == gidx as u32)
+                            {
+                                g.value = addr;
+                            }
+                        }
+                    }
+                    Definition::LinkerDefined => {
+                        g.value = match g.name {
+                            b"__ehdr_start" | b"__executable_start" => base,
+                            b"_edata" | b"edata" => file_backed_end,
+                            b"etext" | b"_etext" | b"__etext" => exec_end,
+                            b"__bss_start" => bss_start,
+                            b"_end" | b"end" => image_end,
+                            b"_GLOBAL_OFFSET_TABLE_" => got_addr,
+                            // riscv64 GP anchor. GNU ld sets __global_pointer$ to
+                            // __SDATA_BEGIN__ + 0x800 — the start of the small-data
+                            // region (.sdata, else .data, else the bss anchor) offset
+                            // by half a signed-12-bit range so gp+/-2KiB covers it.
+                            // bald does not relax gp-relative accesses, so the precise
+                            // value is not load-bearing; the crt startup only needs the
+                            // symbol defined to initialise gp.
+                            b"__global_pointer$" => by_name
+                                .get(b".sdata".as_slice())
+                                .or_else(|| by_name.get(b".data".as_slice()))
+                                .map(|&i| outsecs[i as usize].addr)
+                                .unwrap_or(bss_start)
+                                .wrapping_add(0x800),
+                            b"_DYNAMIC" => array_bounds(b".dynamic").0,
+                            b"__init_array_start" => array_bounds(b".init_array").0,
+                            b"__init_array_end" => array_bounds(b".init_array").1,
+                            b"__fini_array_start" => array_bounds(b".fini_array").0,
+                            b"__fini_array_end" => array_bounds(b".fini_array").1,
+                            b"__preinit_array_start" | b"__preinit_array_end" => 0,
+                            b"__rela_iplt_start" => rela_iplt_bounds.0,
+                            b"__rela_iplt_end" => rela_iplt_bounds.1,
+                            // Encapsulation symbols: bounds of the same-named output
+                            // section (resolve only defines them when it exists).
+                            n if n.starts_with(b"__start_") => {
+                                array_bounds(&n[b"__start_".len()..]).0
+                            }
+                            n if n.starts_with(b"__stop_") => {
+                                array_bounds(&n[b"__stop_".len()..]).1
+                            }
+                            _ => unreachable!(),
+                        };
                     }
                 }
+                Ok(())
+            })(g);
+            if let Err(e) = r {
+                // Poison is not propagated here or anywhere else in this file: a poisoned
+                // lock means another thread ALREADY panicked, and unwrapping would bury
+                // that first failure under a second one. Take the guard and let the
+                // original error surface.
+                *val_err
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
             }
-            Definition::LinkerDefined => {
-                g.value = match g.name {
-                    b"__ehdr_start" | b"__executable_start" => base,
-                    b"_edata" | b"edata" => file_backed_end,
-                    b"etext" | b"_etext" | b"__etext" => exec_end,
-                    b"__bss_start" => bss_start,
-                    b"_end" | b"end" => image_end,
-                    b"_GLOBAL_OFFSET_TABLE_" => got_addr,
-                    // riscv64 GP anchor. GNU ld sets __global_pointer$ to
-                    // __SDATA_BEGIN__ + 0x800 — the start of the small-data
-                    // region (.sdata, else .data, else the bss anchor) offset
-                    // by half a signed-12-bit range so gp+/-2KiB covers it.
-                    // bald does not relax gp-relative accesses, so the precise
-                    // value is not load-bearing; the crt startup only needs the
-                    // symbol defined to initialise gp.
-                    b"__global_pointer$" => by_name
-                        .get(b".sdata".as_slice())
-                        .or_else(|| by_name.get(b".data".as_slice()))
-                        .map(|&i| outsecs[i as usize].addr)
-                        .unwrap_or(bss_start)
-                        .wrapping_add(0x800),
-                    b"_DYNAMIC" => array_bounds(b".dynamic").0,
-                    b"__init_array_start" => array_bounds(b".init_array").0,
-                    b"__init_array_end" => array_bounds(b".init_array").1,
-                    b"__fini_array_start" => array_bounds(b".fini_array").0,
-                    b"__fini_array_end" => array_bounds(b".fini_array").1,
-                    b"__preinit_array_start" | b"__preinit_array_end" => 0,
-                    b"__rela_iplt_start" => rela_iplt_bounds.0,
-                    b"__rela_iplt_end" => rela_iplt_bounds.1,
-                    // Encapsulation symbols: bounds of the same-named output
-                    // section (resolve only defines them when it exists).
-                    n if n.starts_with(b"__start_") => array_bounds(&n[b"__start_".len()..]).0,
-                    n if n.starts_with(b"__stop_") => array_bounds(&n[b"__stop_".len()..]).1,
-                    _ => unreachable!(),
-                };
-            }
-        }
-        Ok(())
-        })(g);
-        if let Err(e) = r {
-            // Poison is not propagated here or anywhere else in this file: a poisoned
-            // lock means another thread ALREADY panicked, and unwrapping would bury
-            // that first failure under a second one. Take the guard and let the
-            // original error surface.
-            *val_err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
-        }
-    });
+        });
     if let Some(e) = val_err.into_inner().unwrap() {
         return Err(e);
     }
@@ -792,9 +907,8 @@ fn assign_addresses(
                         )
                         .unwrap_or(0);
                         if sym.sym_type() == STT_GNU_IFUNC
-                            && let Some(&slot) = iplt
-                                .slots
-                                .get(&GotTarget::Local(file_idx as u32, i as u32))
+                            && let Some(&slot) =
+                                iplt.slots.get(&GotTarget::Local(file_idx as u32, i as u32))
                         {
                             vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
                         }
@@ -934,4 +1048,3 @@ fn section_sym_value(
     // deleted before it (identity for every non-relaxed section).
     Ok(osec.addr + p.offset + deletions.remap(file_idx, shndx as u32, sym.st_value))
 }
-

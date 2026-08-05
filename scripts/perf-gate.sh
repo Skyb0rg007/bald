@@ -1,113 +1,200 @@
 #!/bin/bash
-# Instruction-count regression gate. Callgrinds each benchmark workload
-# under the ledger protocol (cold link: cache off, --no-fork, so the whole
-# link including what normally hides in the forked teardown is one traced
-# process — except the cache write, which cache-off removes) plus the W6
-# null-link fast path (warm cache, unchanged inputs), and compares against
-# the checked-in baselines in perf/baselines.txt.
+# Same-run instruction-count regression gate.
 #
-# Ir is exact and box-independent, which is what makes a checked-in
-# baseline meaningful; wall clocks on shared containers are not (round 75:
-# the box's noise band was wider than the W6/W8 margin vs wild).
+# Usage:
+#   cp target/release/bald /tmp/bald-control
+#   # edit, then rebuild the candidate with scripts/build-pgo.sh
+#   scripts/perf-gate.sh /tmp/bald-control
 #
-# Fails on >+1.5% growth on any workload. Flags <-1.5% shrink so an
-# accepted improvement ratchets the baseline DOWN in the same commit
-# (run with --update to rewrite baselines from this run).
+# BALD selects the candidate (default: target/release/bald). The control may
+# instead be supplied as BALD_BASELINE. Both binaries are callgrinded against
+# the same machine-local corpus, with RAYON_NUM_THREADS pinned to one. This is
+# deliberate: callgrind counts every instruction retired by rayon's idle
+# workers, whose spin duration depends on worker count, host scheduling and
+# load. Parallel performance belongs in the paired wall-clock harnesses; this
+# gate answers only whether the candidate does more deterministic user-space
+# work than its control.
 #
-# The workloads live outside the repo (see BENCHMARKS.md); when they are
-# missing this script SKIPS LOUDLY and exits 0 — a skip is a visible
-# state, never a silent pass (round 74's rule).
-set -u
+# A checked-in absolute Ir ledger used to live in perf/baselines.txt. It was
+# invalid across machines because neither worker count, compiler/PGO pairing,
+# nor the external corpus was fixed. Never replace the control below with
+# another absolute ledger.
+set -euo pipefail
 cd "$(dirname "$0")/.."
 
+usage() {
+    cat <<'EOF'
+usage: scripts/perf-gate.sh CONTROL_BINARY
+   or: BALD_BASELINE=CONTROL_BINARY scripts/perf-gate.sh
+
+BALD may select a candidate other than target/release/bald.
+EOF
+}
+
+case ${1:-} in
+    -h|--help) usage; exit 0 ;;
+esac
+if [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 2
+fi
+
 BALD=${BALD:-$PWD/target/release/bald}
+CONTROL=${1:-${BALD_BASELINE:-}}
 BENCH=${BENCH:-/home/user/reference/bench}
 MOLD_BUILD=${MOLD_BUILD:-/home/user/reference/mold/build}
-BASE=perf/baselines.txt
-TOL=15   # tolerance in tenths of a percent (1.5%)
+TOL_BP=150 # basis points: fail only above +1.50%
 
+if [ -z "$CONTROL" ]; then
+    echo "perf-gate: SKIPPED — no same-run control binary was supplied."
+    echo "perf-gate: snapshot the pre-change PGO binary, then pass its path as"
+    echo "perf-gate: scripts/perf-gate.sh CONTROL or set BALD_BASELINE."
+    exit 0
+fi
 if ! command -v valgrind >/dev/null || [ ! -d "$BENCH/w1" ] || [ ! -d "$MOLD_BUILD" ]; then
     echo "perf-gate: SKIPPED — benchmark corpus or valgrind not present on this machine."
     echo "perf-gate: this is a loud skip, not a pass: no instruction counts were checked."
     exit 0
 fi
+for f in "$BENCH/mold-link.rsp" "$BENCH/mold-fs-link.rsp" \
+         "$BENCH/musl/main.o" /usr/lib/x86_64-linux-musl/crt1.o \
+         /usr/lib/x86_64-linux-musl/libc.a; do
+    if [ ! -f "$f" ]; then
+        echo "perf-gate: SKIPPED — corpus input missing: $f"
+        echo "perf-gate: this is a loud skip, not a pass."
+        exit 0
+    fi
+done
 if [ ! -x "$BALD" ]; then
-    echo "perf-gate: $BALD not built (run scripts/build-pgo.sh first)"; exit 1
+    echo "perf-gate: candidate $BALD is not executable (run scripts/build-pgo.sh first)" >&2
+    exit 1
 fi
-# A plain rebuild (cargo test --release, cargo build) silently replaces the
-# PGO binary and shifts every count by several percent — twice now the trap
-# behind a phantom regression. The stamp is written by build-pgo.sh.
+if [ ! -x "$CONTROL" ]; then
+    echo "perf-gate: control $CONTROL is not executable" >&2
+    exit 1
+fi
+BALD=$(realpath "$BALD")
+CONTROL=$(realpath "$CONTROL")
+if [ "$BALD" -ef "$CONTROL" ]; then
+    echo "perf-gate: control and candidate resolve to the same file: $BALD" >&2
+    echo "perf-gate: snapshot the control before rebuilding the candidate." >&2
+    exit 1
+fi
+
+# A plain rebuild silently replaces the default PGO binary and moves every
+# count. The candidate stamp is written by build-pgo.sh. A snapshotted control
+# intentionally needs no adjacent stamp.
 if [ "$BALD" = "$PWD/target/release/bald" ]; then
     if [ ! -f "$BALD.pgo-stamp" ] || [ "$BALD" -nt "$BALD.pgo-stamp" ]; then
-        echo "perf-gate: $BALD is newer than its PGO stamp — a plain build has"
-        echo "perf-gate: clobbered the PGO binary. Run scripts/build-pgo.sh and retry."
+        echo "perf-gate: $BALD is newer than its PGO stamp — a plain build has" >&2
+        echo "perf-gate: clobbered the PGO binary. Run scripts/build-pgo.sh and retry." >&2
         exit 1
     fi
 fi
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/base" "$T/cand"
 
-# W5 response file is generated (the corpus dir holds only objects).
-(cd "$BENCH" && ls cpp-dbg/*.o > "$T/w5.rsp")
+# W5 is conventionally supplied as a response file. Its stable, sorted input
+# list is generated once and shared by both arms.
+(cd "$BENCH" && find cpp-dbg -maxdepth 1 -name '*.o' -printf '%p\n' | LC_ALL=C sort > "$T/w5.rsp")
+mapfile -t W1_ARGS < <(cd "$BENCH/w1" && printf '%s\n' s*.o)
+W1_ARGS+=(main.o)
 
-measure() { # name workdir args...
-    local name=$1 wd=$2; shift 2
-    rm -f "$T/out" "$T/out.bald-cache"
-    (cd "$wd" && BALD_CACHE=0 valgrind --tool=callgrind --callgrind-out-file="$T/cg.$name" \
-        "$BALD" --no-fork "$@" -o "$T/out" >/dev/null 2>&1) || { echo "perf-gate: $name link FAILED"; exit 1; }
-    awk '/^summary/ {print $2}' "$T/cg.$name"
+summary() {
+    local file=$1 count
+    count=$(awk '/^summary:/ {print $2}' "$file")
+    if ! [[ $count =~ ^[0-9]+$ ]]; then
+        echo "perf-gate: no callgrind summary in $file" >&2
+        return 1
+    fi
+    printf '%s\n' "$count"
 }
 
-declare -A IR
-IR[w1]=$(cd "$BENCH/w1" && rm -f "$T/out" "$T/out.bald-cache" && BALD_CACHE=0 valgrind --tool=callgrind \
-    --callgrind-out-file="$T/cg.w1" "$BALD" --no-fork -o "$T/out" s*.o main.o >/dev/null 2>&1; \
-    awk '/^summary/ {print $2}' "$T/cg.w1")
-IR[w5]=$(measure w5 "$BENCH" "@$T/w5.rsp")
-IR[w6]=$(measure w6 "$MOLD_BUILD" "@$BENCH/mold-link.rsp")
-IR[w8]=$(measure w8 "$MOLD_BUILD" "@$BENCH/mold-fs-link.rsp")
-IR[musl]=$(measure musl "$BENCH" /usr/lib/x86_64-linux-musl/crt1.o "$BENCH/musl/main.o" /usr/lib/x86_64-linux-musl/libc.a)
+measure() { # side binary name workdir args...
+    local side=$1 bin=$2 name=$3 wd=$4
+    shift 4
+    local out="$T/$side/out" cg="$T/$side/$name.cg" err="$T/$side/$name.stderr"
+    rm -f "$out" "$out.bald-cache" "$cg" "$err"
+    if ! (cd "$wd" && RAYON_NUM_THREADS=1 BALD_CACHE=0 \
+        valgrind --tool=callgrind --callgrind-out-file="$cg" \
+        "$bin" --no-fork "$@" -o "$out" >/dev/null 2>"$err"); then
+        echo "perf-gate: $side $name link FAILED" >&2
+        tail -20 "$err" >&2
+        return 1
+    fi
+    summary "$cg"
+}
 
-# W6 null-link: prime a cached link (cache ON), then trace the unchanged
-# relink — the incremental fast path users feel on every rebuild.
-rm -f "$T/nl" "$T/nl.bald-cache"
-(cd "$MOLD_BUILD" && "$BALD" --no-fork "@$BENCH/mold-link.rsp" -o "$T/nl" >/dev/null 2>&1)
-IR[w6null]=$(cd "$MOLD_BUILD" && valgrind --tool=callgrind --callgrind-out-file="$T/cg.w6null" \
-    "$BALD" --no-fork "@$BENCH/mold-link.rsp" -o "$T/nl" >/dev/null 2>&1; \
-    awk '/^summary/ {print $2}' "$T/cg.w6null")
+measure_null() { # side binary
+    local side=$1 bin=$2
+    local out="$T/$side/null" cg="$T/$side/w6null.cg"
+    local prime_err="$T/$side/w6null-prime.stderr" err="$T/$side/w6null.stderr"
+    rm -f "$out" "$out.bald-cache" "$cg" "$prime_err" "$err"
+    if ! (cd "$MOLD_BUILD" && RAYON_NUM_THREADS=1 \
+        "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$out" \
+        >/dev/null 2>"$prime_err"); then
+        echo "perf-gate: $side w6null prime FAILED" >&2
+        tail -20 "$prime_err" >&2
+        return 1
+    fi
+    if ! (cd "$MOLD_BUILD" && RAYON_NUM_THREADS=1 \
+        valgrind --tool=callgrind --callgrind-out-file="$cg" \
+        "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$out" \
+        >/dev/null 2>"$err"); then
+        echo "perf-gate: $side w6null measurement FAILED" >&2
+        tail -20 "$err" >&2
+        return 1
+    fi
+    if ! grep -q '^bald: null-link:' "$err"; then
+        echo "perf-gate: $side w6null did not take the null-link path" >&2
+        tail -20 "$err" >&2
+        return 1
+    fi
+    summary "$cg"
+}
 
-if [ "${1:-}" = "--update" ]; then
-    mkdir -p perf
-    { echo "# callgrind Ir baselines — ledger protocol (see scripts/perf-gate.sh)."
-      echo "# Update ONLY in the same commit as an accepted perf change."
-      for k in w1 w5 w6 w8 musl w6null; do echo "$k ${IR[$k]}"; done; } > "$BASE"
-    echo "perf-gate: baselines rewritten from this run:"
-    cat "$BASE"
-    exit 0
-fi
+declare -A BASE CUR
+run_pair() { # name workdir args...
+    local name=$1 wd=$2
+    shift 2
+    BASE[$name]=$(measure base "$CONTROL" "$name" "$wd" "$@")
+    CUR[$name]=$(measure cand "$BALD" "$name" "$wd" "$@")
+}
 
-if [ ! -f "$BASE" ]; then
-    echo "perf-gate: no baselines at $BASE — run scripts/perf-gate.sh --update"; exit 1
-fi
+run_pair w1 "$BENCH/w1" "${W1_ARGS[@]}"
+run_pair w5 "$BENCH" "@$T/w5.rsp"
+run_pair w6 "$MOLD_BUILD" "@$BENCH/mold-link.rsp"
+run_pair w8 "$MOLD_BUILD" "@$BENCH/mold-fs-link.rsp"
+run_pair musl "$BENCH" /usr/lib/x86_64-linux-musl/crt1.o \
+    "$BENCH/musl/main.o" /usr/lib/x86_64-linux-musl/libc.a
+BASE[w6null]=$(measure_null base "$CONTROL")
+CUR[w6null]=$(measure_null cand "$BALD")
+
+echo "perf-gate: same-run A/B, RAYON_NUM_THREADS=1, tolerance +1.50%"
+echo "perf-gate: control   $(sha256sum "$CONTROL" | awk '{print $1}')  $CONTROL"
+echo "perf-gate: candidate $(sha256sum "$BALD" | awk '{print $1}')  $BALD"
 
 fail=0
-printf "%-8s %14s %14s %8s\n" load baseline current delta
-while read -r k base; do
-    case $k in \#*|"") continue;; esac
-    cur=${IR[$k]:-0}
-    [ "$cur" = 0 ] && { echo "perf-gate: no measurement for $k"; fail=1; continue; }
-    # delta in tenths of a percent, integer math
-    d=$(( (cur - base) * 1000 / base ))
+printf "%-8s %14s %14s %9s\n" load control candidate delta
+for name in w1 w5 w6 w8 musl w6null; do
+    base=${BASE[$name]}
+    cur=${CUR[$name]}
+    # Hundredths of a percent for display; exact cross-multiplication for the
+    # verdict avoids integer truncation around the 1.50% boundary.
+    d=$(( (cur - base) * 10000 / base ))
     sign=+; [ "$d" -lt 0 ] && sign=-
     a=$d; [ "$a" -lt 0 ] && a=$((-a))
-    printf "%-8s %14s %14s %6s%d.%d%%\n" "$k" "$base" "$cur" "$sign" $((a / 10)) $((a % 10))
-    if [ "$d" -gt "$TOL" ]; then
-        echo "  ^ REGRESSION on $k: +$((d/10)).$((d%10))% over baseline (tolerance 1.5%)"
+    printf "%-8s %14s %14s %6s%d.%02d%%\n" \
+        "$name" "$base" "$cur" "$sign" $((a / 100)) $((a % 100))
+    if [ $((cur * 10000)) -gt $((base * (10000 + TOL_BP))) ]; then
+        echo "  ^ REGRESSION on $name: candidate exceeds control by more than 1.50%"
         fail=1
-    elif [ "$d" -lt "-$TOL" ]; then
-        echo "  ^ improvement on $k beyond tolerance — ratchet the baseline down (--update) in this commit"
+    elif [ $((cur * 10000)) -lt $((base * (10000 - TOL_BP))) ]; then
+        echo "  ^ improvement on $name beyond 1.50%"
     fi
-done < "$BASE"
+done
 
 [ "$fail" = 0 ] && echo "perf-gate: OK" || echo "perf-gate: FAILED"
 exit "$fail"

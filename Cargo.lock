@@ -155,6 +155,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-dynamic",
+ "bald-eh-frame",
  "bald-elf",
  "bald-input",
  "bald-layout-bin",

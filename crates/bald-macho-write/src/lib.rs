@@ -6,9 +6,9 @@ use rustc_hash::FxHashMap;
 
 #[allow(unused_imports)]
 use bald_macho::*;
+use bald_macho_core::*;
 #[allow(unused_imports)]
 use bald_macho_input::{MachoDylib, MachoObject};
-use bald_macho_core::*;
 use bald_macho_reloc::*;
 
 pub fn resolve_cu_pointer(
@@ -63,14 +63,18 @@ pub fn write_unwind_info(
     fde_at: &FxHashMap<u64, u32>,
     base: u64,
 ) -> Result<()> {
-    use bald_macho_unwind::{encode, UnwindEntry};
+    use bald_macho_unwind::{UnwindEntry, encode};
     // Personalities array: GOT-slot image offset per discovered personality,
     // ordered by their assigned index.
     // A personality is reached through a pointer slot either way: the import
     // GOT when it comes from a dylib, the local GOT when it is defined here.
     let mut personalities = vec![0u32; pers_idx.len()];
     for (name, &i) in pers_idx {
-        if let Some(&slot) = imports.got.get(name).or_else(|| imports.local_got.get(name)) {
+        if let Some(&slot) = imports
+            .got
+            .get(name)
+            .or_else(|| imports.local_got.get(name))
+        {
             personalities[i] = (slot - base) as u32;
         }
     }
@@ -83,8 +87,11 @@ pub fn write_unwind_info(
                 continue;
             }
             let cu = obj.section_bytes(sec);
-            let reloc_at: FxHashMap<i64, RelocationInfo> =
-                sec.relocs.iter().map(|r| (r.r_address as i64, *r)).collect();
+            let reloc_at: FxHashMap<i64, RelocationInfo> = sec
+                .relocs
+                .iter()
+                .map(|r| (r.r_address as i64, *r))
+                .collect();
             let n = (sec.size / 32) as usize;
             for e in 0..n {
                 let bebase = e * 32;
@@ -93,16 +100,17 @@ pub fn write_unwind_info(
                 ) else {
                     continue;
                 };
-                let length =
-                    u32::from_le_bytes(cu[bebase + 8..bebase + 12].try_into().unwrap());
+                let length = u32::from_le_bytes(cu[bebase + 8..bebase + 12].try_into().unwrap());
                 let mut encoding =
                     u32::from_le_bytes(cu[bebase + 12..bebase + 16].try_into().unwrap());
                 // Clear any linker-owned bits the compiler left; we set them.
-                encoding &= !(UNWIND_IS_NOT_FUNCTION_START
-                    | UNWIND_HAS_LSDA
-                    | UNWIND_PERSONALITY_MASK);
+                encoding &=
+                    !(UNWIND_IS_NOT_FUNCTION_START | UNWIND_HAS_LSDA | UNWIND_PERSONALITY_MASK);
                 // Personality (field +16): set the 1-based index in the encoding.
-                if let Some(r) = reloc_at.get(&((bebase + 16) as i64)).filter(|r| r.is_extern()) {
+                if let Some(r) = reloc_at
+                    .get(&((bebase + 16) as i64))
+                    .filter(|r| r.is_extern())
+                {
                     let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
                     if let Some(&pi) = pers_idx.get(name) {
                         encoding |= ((pi as u32) + 1) << UNWIND_PERSONALITY_SHIFT;
@@ -242,7 +250,13 @@ pub fn build_symtab(
                     n_sect: u8,
                     n_value: u64| {
         let strx = intern(strtab, interned, name);
-        nlists.push(Nlist64 { n_strx: strx, n_type, n_sect, n_desc: 0, n_value });
+        nlists.push(Nlist64 {
+            n_strx: strx,
+            n_type,
+            n_sect,
+            n_desc: 0,
+            n_value,
+        });
     };
 
     let text_n_sect = out_secs
@@ -250,7 +264,11 @@ pub fn build_symtab(
         .position(|s| s.segname == "__TEXT" && s.sectname == "__text")
         .map(|i| n_sect_of(i))
         .unwrap_or(1);
-    let hdr_name: &[u8] = if dylib { b"__mh_dylib_header" } else { b"__mh_execute_header" };
+    let hdr_name: &[u8] = if dylib {
+        b"__mh_dylib_header"
+    } else {
+        b"__mh_execute_header"
+    };
     let hdr_is_local = !is_exported(hdr_name);
 
     // THE DEBUG MAP comes first of all, because LC_DYSYMTAB describes the
@@ -324,13 +342,27 @@ pub fn build_symtab(
             // Where the compile unit says it came from; the object's own path
             // is a serviceable stand-in when the DWARF cannot be read.
             let src = bald_macho_input::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
-            push(&mut nlists, &mut strtab, &mut interned, src.as_bytes(), N_SO, 0, 0);
+            push(
+                &mut nlists,
+                &mut strtab,
+                &mut interned,
+                src.as_bytes(),
+                N_SO,
+                0,
+                0,
+            );
             // N_OSO names the object to read DWARF from. Its value is a
             // timestamp ld64 uses to detect a stale object; 0 disables that
             // check, which is what keeps the output reproducible.
             let oso = bald_macho_input::oso_path(&obj.name);
             let strx = intern(&mut strtab, &mut interned, oso.as_bytes());
-            nlists.push(Nlist64 { n_strx: strx, n_type: N_OSO, n_sect: 0, n_desc: 1, n_value: 0 });
+            nlists.push(Nlist64 {
+                n_strx: strx,
+                n_type: N_OSO,
+                n_sect: 0,
+                n_desc: 1,
+                n_value: 0,
+            });
 
             // One entry per defined symbol, mapping it to where it landed.
             // A function needs its SIZE too, which is the second N_FUN with
@@ -345,13 +377,20 @@ pub fn build_symtab(
                 if name.is_empty() || name.starts_with(b"L") || name.starts_with(b"l") {
                     continue;
                 }
-                by_sect.entry(obj.sym_sect[syi] as usize).or_default().push((sym.n_value, syi));
+                by_sect
+                    .entry(obj.sym_sect[syi] as usize)
+                    .or_default()
+                    .push((sym.n_value, syi));
             }
             let mut sects: Vec<usize> = by_sect.keys().copied().collect();
             sects.sort_unstable();
             for si in sects {
-                let Some(in_sec) = obj.sections.get(si) else { continue };
-                let Some(pl) = placements[oi].get(si).copied().flatten() else { continue };
+                let Some(in_sec) = obj.sections.get(si) else {
+                    continue;
+                };
+                let Some(pl) = placements[oi].get(si).copied().flatten() else {
+                    continue;
+                };
                 let mut syms = by_sect.remove(&si).unwrap_or_default();
                 syms.sort_unstable();
                 let is_code = in_sec.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
@@ -365,10 +404,34 @@ pub fn build_symtab(
                             .get(k + 1)
                             .map(|&(v, _)| v)
                             .unwrap_or(in_sec.addr + in_sec.size);
-                        push(&mut nlists, &mut strtab, &mut interned, name, N_FUN, n_sect, addr);
-                        push(&mut nlists, &mut strtab, &mut interned, b"", N_FUN, 0, end.saturating_sub(value));
+                        push(
+                            &mut nlists,
+                            &mut strtab,
+                            &mut interned,
+                            name,
+                            N_FUN,
+                            n_sect,
+                            addr,
+                        );
+                        push(
+                            &mut nlists,
+                            &mut strtab,
+                            &mut interned,
+                            b"",
+                            N_FUN,
+                            0,
+                            end.saturating_sub(value),
+                        );
                     } else if sym.is_ext() {
-                        push(&mut nlists, &mut strtab, &mut interned, name, N_GSYM, n_sect, addr);
+                        push(
+                            &mut nlists,
+                            &mut strtab,
+                            &mut interned,
+                            name,
+                            N_GSYM,
+                            n_sect,
+                            addr,
+                        );
                     }
                 }
             }
@@ -414,7 +477,15 @@ pub fn build_symtab(
             };
             let in_sec = &objects[oi].sections[sect];
             let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
-            push(&mut nlists, &mut strtab, &mut interned, name, N_SECT, n_sect_of(pl.out_sec), addr);
+            push(
+                &mut nlists,
+                &mut strtab,
+                &mut interned,
+                name,
+                N_SECT,
+                n_sect_of(pl.out_sec),
+                addr,
+            );
         }
     }
     // The mach header symbol is synthesized rather than read from an input, so
@@ -517,8 +588,15 @@ pub fn build_symtab(
     // reported by the caller, which knows the whole symbol table.
     for (real, as_name) in aliases {
         if let Some(&(n_sect, addr)) = defined_at.get(real.as_bytes()) {
-            push(&mut nlists, &mut strtab, &mut interned, as_name.as_bytes(),
-                 N_SECT | N_EXT, n_sect, addr);
+            push(
+                &mut nlists,
+                &mut strtab,
+                &mut interned,
+                as_name.as_bytes(),
+                N_SECT | N_EXT,
+                n_sect,
+                addr,
+            );
         }
     }
     let ndef = nlists.len() as u32 - nlocal;
@@ -692,12 +770,7 @@ pub fn write_header_and_commands(
         (
             MH_EXECUTE,
             MH_DYLDLINK | two_level | MH_PIE | tlv_flag,
-            adjust(
-                12 + c.chained as u32
-                    + c.dylib_names.len() as u32
-                    + c.rpaths.len() as u32
-                    + 1,
-            ),
+            adjust(12 + c.chained as u32 + c.dylib_names.len() as u32 + c.rpaths.len() as u32 + 1),
         )
     } else {
         // PAGEZERO, TEXT, DATA, LINKEDIT, SYMTAB, DYSYMTAB, BUILD, UNIXTHREAD.
@@ -890,7 +963,10 @@ pub fn write_header_and_commands(
                 &mut off,
                 dep,
                 c.weak_dylibs.get(i).copied().unwrap_or(false),
-                c.dylib_versions.get(i).copied().unwrap_or((0x1_0000, 0x1_0000)),
+                c.dylib_versions
+                    .get(i)
+                    .copied()
+                    .unwrap_or((0x1_0000, 0x1_0000)),
             );
         }
         for rp in &c.rpaths {
@@ -904,7 +980,11 @@ pub fn write_header_and_commands(
         let fs = LinkeditDataCommand {
             cmd: LC_FUNCTION_STARTS,
             cmdsize: LINKEDIT_DATA_CMD_SIZE,
-            dataoff: if c.func_starts_size > 0 { c.func_starts_off } else { 0 },
+            dataoff: if c.func_starts_size > 0 {
+                c.func_starts_off
+            } else {
+                0
+            },
             datasize: c.func_starts_size,
         };
         put(out, &mut off, bytemuck::bytes_of(&fs));
@@ -963,7 +1043,10 @@ pub fn write_header_and_commands(
                 &mut off,
                 dep,
                 c.weak_dylibs.get(i).copied().unwrap_or(false),
-                c.dylib_versions.get(i).copied().unwrap_or((0x1_0000, 0x1_0000)),
+                c.dylib_versions
+                    .get(i)
+                    .copied()
+                    .unwrap_or((0x1_0000, 0x1_0000)),
             );
         }
         // LC_RPATH after them: dyld reads the whole list regardless of order,

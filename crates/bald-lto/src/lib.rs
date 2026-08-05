@@ -7,8 +7,8 @@
 //! LLVMgold implement. Callbacks arrive on the linker thread while we are
 //! inside a plugin call, so a global mutex-guarded state block is safe.
 
-use anyhow::{bail, Result};
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use anyhow::{Result, bail};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -149,15 +149,24 @@ unsafe extern "C" fn cb_register_claim_file(handler: *mut c_void) -> c_int {
     // lock means another thread ALREADY panicked, and unwrapping would bury
     // that first failure under a second one. Take the guard and let the
     // original error surface.
-    HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).claim_file = handler as usize;
+    HOOKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .claim_file = handler as usize;
     LDPS_OK
 }
 unsafe extern "C" fn cb_register_all_symbols_read(handler: *mut c_void) -> c_int {
-    HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).all_symbols_read = handler as usize;
+    HOOKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .all_symbols_read = handler as usize;
     LDPS_OK
 }
 unsafe extern "C" fn cb_register_cleanup(handler: *mut c_void) -> c_int {
-    HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).cleanup = handler as usize;
+    HOOKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .cleanup = handler as usize;
     LDPS_OK
 }
 
@@ -167,7 +176,9 @@ unsafe extern "C" fn cb_add_symbols(
     syms: *const LdPluginSymbol,
 ) -> c_int {
     let idx = handle as usize;
-    let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(state) = guard.as_mut() else {
         return LDPS_ERR;
     };
@@ -201,7 +212,9 @@ unsafe extern "C" fn cb_get_symbols(
     syms: *mut LdPluginSymbol,
 ) -> c_int {
     let idx = handle as usize;
-    let guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(state) = guard.as_ref() else {
         return LDPS_ERR;
     };
@@ -218,7 +231,9 @@ unsafe extern "C" fn cb_add_input_file(name: *const c_char) -> c_int {
     let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
         return LDPS_ERR;
     };
-    let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(state) = guard.as_mut() {
         state.added_files.push(PathBuf::from(s));
         LDPS_OK
@@ -231,7 +246,9 @@ unsafe extern "C" fn cb_add_input_library(name: *const c_char) -> c_int {
     let Ok(s) = unsafe { CStr::from_ptr(name) }.to_str() else {
         return LDPS_ERR;
     };
-    let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(state) = guard.as_mut() {
         state.added_libs.push(s.to_string());
         LDPS_OK
@@ -244,7 +261,9 @@ unsafe extern "C" fn cb_set_extra_library_path(path: *const c_char) -> c_int {
     let Ok(s) = unsafe { CStr::from_ptr(path) }.to_str() else {
         return LDPS_ERR;
     };
-    let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(state) = guard.as_mut() {
         state.extra_lib_paths.push(PathBuf::from(s));
         LDPS_OK
@@ -262,7 +281,9 @@ unsafe extern "C" fn cb_get_input_file(
     file: *mut LdPluginInputFile,
 ) -> c_int {
     let idx = handle as usize;
-    let guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(state) = guard.as_ref() else {
         return LDPS_ERR;
     };
@@ -292,7 +313,9 @@ unsafe extern "C" fn cb_release_input_file(_handle: *const c_void) -> c_int {
 
 unsafe extern "C" fn cb_get_view(handle: *mut c_void, viewp: *mut *const c_void) -> c_int {
     let idx = handle as usize;
-    let guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(state) = guard.as_ref() else {
         return LDPS_ERR;
     };
@@ -380,7 +403,9 @@ impl LtoPlugin {
         output_type: c_int,
     ) -> Result<LtoPlugin> {
         {
-            let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = STATE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if guard.is_some() {
                 bail!("only one LTO plugin instance is supported");
             }
@@ -400,11 +425,17 @@ impl LtoPlugin {
         let mut strings: Vec<CString> = Vec::new();
         let mut tv: Vec<LdPluginTv> = Vec::new();
         let push_val = |tv: &mut Vec<LdPluginTv>, tag, v: c_int| {
-            tv.push(LdPluginTv { tag, value: v as usize });
+            tv.push(LdPluginTv {
+                tag,
+                value: v as usize,
+            });
         };
         let push_str = |tv: &mut Vec<LdPluginTv>, strings: &mut Vec<CString>, tag, s: &str| {
             let c = CString::new(s).unwrap();
-            tv.push(LdPluginTv { tag, value: c.as_ptr() as usize });
+            tv.push(LdPluginTv {
+                tag,
+                value: c.as_ptr() as usize,
+            });
             strings.push(c);
         };
         let push_fn = |tv: &mut Vec<LdPluginTv>, tag, f: usize| {
@@ -418,20 +449,67 @@ impl LtoPlugin {
         for opt in options {
             push_str(&mut tv, &mut strings, LDPT_OPTION, opt);
         }
-        push_fn(&mut tv, LDPT_REGISTER_CLAIM_FILE_HOOK, cb_register_claim_file as *const () as usize);
-        push_fn(&mut tv, LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK, cb_register_all_symbols_read as *const () as usize);
-        push_fn(&mut tv, LDPT_REGISTER_CLEANUP_HOOK, cb_register_cleanup as *const () as usize);
-        push_fn(&mut tv, LDPT_ADD_SYMBOLS, cb_add_symbols as *const () as usize);
-        push_fn(&mut tv, LDPT_GET_SYMBOLS, cb_get_symbols as *const () as usize);
-        push_fn(&mut tv, LDPT_GET_SYMBOLS_V2, cb_get_symbols as *const () as usize);
-        push_fn(&mut tv, LDPT_ADD_INPUT_FILE, cb_add_input_file as *const () as usize);
-        push_fn(&mut tv, LDPT_GET_INPUT_FILE, cb_get_input_file as *const () as usize);
-        push_fn(&mut tv, LDPT_RELEASE_INPUT_FILE, cb_release_input_file as *const () as usize);
-        push_fn(&mut tv, LDPT_ADD_INPUT_LIBRARY, cb_add_input_library as *const () as usize);
-        push_fn(&mut tv, LDPT_SET_EXTRA_LIBRARY_PATH, cb_set_extra_library_path as *const () as usize);
+        push_fn(
+            &mut tv,
+            LDPT_REGISTER_CLAIM_FILE_HOOK,
+            cb_register_claim_file as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK,
+            cb_register_all_symbols_read as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_REGISTER_CLEANUP_HOOK,
+            cb_register_cleanup as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_ADD_SYMBOLS,
+            cb_add_symbols as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_GET_SYMBOLS,
+            cb_get_symbols as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_GET_SYMBOLS_V2,
+            cb_get_symbols as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_ADD_INPUT_FILE,
+            cb_add_input_file as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_GET_INPUT_FILE,
+            cb_get_input_file as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_RELEASE_INPUT_FILE,
+            cb_release_input_file as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_ADD_INPUT_LIBRARY,
+            cb_add_input_library as *const () as usize,
+        );
+        push_fn(
+            &mut tv,
+            LDPT_SET_EXTRA_LIBRARY_PATH,
+            cb_set_extra_library_path as *const () as usize,
+        );
         push_fn(&mut tv, LDPT_GET_VIEW, cb_get_view as *const () as usize);
         push_fn(&mut tv, LDPT_MESSAGE, cb_message as *const () as usize);
-        tv.push(LdPluginTv { tag: LDPT_NULL, value: 0 });
+        tv.push(LdPluginTv {
+            tag: LDPT_NULL,
+            value: 0,
+        });
 
         let onload: unsafe extern "C" fn(*const LdPluginTv) -> c_int =
             unsafe { std::mem::transmute(onload) };
@@ -439,7 +517,12 @@ impl LtoPlugin {
         if rc != LDPS_OK {
             bail!("{path}: onload failed ({rc})");
         }
-        if HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).claim_file == 0 {
+        if HOOKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .claim_file
+            == 0
+        {
             bail!("{path}: plugin registered no claim-file hook");
         }
         Ok(LtoPlugin {
@@ -453,7 +536,9 @@ impl LtoPlugin {
     pub fn claim(&mut self, name: &str, data: &'static [u8]) -> Result<Option<usize>> {
         let idx;
         {
-            let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = STATE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let state = guard.as_mut().unwrap();
             idx = state.syms.len();
             state.syms.push(Vec::new());
@@ -491,13 +576,18 @@ impl LtoPlugin {
         // Record the name/fd/size for get_input_file, which the plugin may
         // call from inside claim_file — so publish it before invoking the hook.
         {
-            let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = STATE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let state = guard.as_mut().unwrap();
             state.input_names.push(cfile_name);
             state.input_fds.push(fd.as_raw_fd());
             state.input_sizes.push(data.len() as i64);
         }
-        let hook = HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).claim_file;
+        let hook = HOOKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .claim_file;
         let claim: unsafe extern "C" fn(*const LdPluginInputFile, *mut c_int) -> c_int =
             unsafe { std::mem::transmute(hook) };
         let mut claimed: c_int = 0;
@@ -506,14 +596,22 @@ impl LtoPlugin {
             bail!("{name}: LTO plugin claim_file failed ({rc})");
         }
         self._fds.push(fd); // plugin may re-read it during compilation
-        let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let state = guard.as_mut().unwrap();
         state.claiming = None;
         Ok((claimed != 0 && state.claimed_current).then_some(idx))
     }
 
     pub fn symbols(&self, handle: usize) -> Vec<PluginSym> {
-        STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().unwrap().syms[handle].clone()
+        STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .unwrap()
+            .syms[handle]
+            .clone()
     }
 
     /// Provide per-symbol resolutions and run the compilation. Returns the
@@ -523,7 +621,9 @@ impl LtoPlugin {
         resolutions: Vec<(usize, Vec<c_int>)>,
     ) -> Result<(Vec<PathBuf>, Vec<String>, Vec<PathBuf>)> {
         {
-            let mut guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = STATE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let state = guard.as_mut().unwrap();
             // Index by handle: every offered file consumed a handle, but only
             // claimed ones carry resolutions.
@@ -533,7 +633,10 @@ impl LtoPlugin {
             }
             state.resolutions = by_handle;
         }
-        let hook = HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).all_symbols_read;
+        let hook = HOOKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .all_symbols_read;
         if hook == 0 {
             bail!("LTO plugin registered no all-symbols-read hook");
         }
@@ -542,7 +645,9 @@ impl LtoPlugin {
         if rc != LDPS_OK {
             bail!("LTO plugin compilation failed ({rc})");
         }
-        let guard = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let state = guard.as_ref().unwrap();
         if state.added_files.is_empty() {
             bail!("LTO plugin produced no object files");
@@ -557,13 +662,20 @@ impl LtoPlugin {
     /// Let the plugin delete its temporary files. Call after the output is
     /// fully written.
     pub fn cleanup(&mut self) {
-        let hook = HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).cleanup;
+        let hook = HOOKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .cleanup;
         if hook != 0 {
             let f: unsafe extern "C" fn() -> c_int = unsafe { std::mem::transmute(hook) };
             unsafe { f() };
         }
-        *STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        *HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Hooks::default();
+        *STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        *HOOKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Hooks::default();
     }
 }
 

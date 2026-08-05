@@ -4,7 +4,7 @@
 //! than any regular definition) and a DT_NEEDED entry; nothing of its
 //! contents is copied into the output.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
@@ -182,8 +182,10 @@ impl SharedObject {
                     // Pack every `base@version` key into one leaked buffer and
                     // index the deferred entries, first-of-a-key winning (matching
                     // the previous entry().or_insert order).
-                    let total: usize =
-                        versioned.iter().map(|(nm, v, _)| nm.len() + 1 + v.len()).sum();
+                    let total: usize = versioned
+                        .iter()
+                        .map(|(nm, v, _)| nm.len() + 1 + v.len())
+                        .sum();
                     let mut buf: Vec<u8> = Vec::with_capacity(total);
                     for (nm, v, _) in &versioned {
                         buf.extend_from_slice(nm);
@@ -213,8 +215,7 @@ impl SharedObject {
                     for d in dyns {
                         if d.d_tag == DT_SONAME {
                             soname = Some(
-                                String::from_utf8_lossy(c_str(strtab, d.d_val as u32))
-                                    .into_owned(),
+                                String::from_utf8_lossy(c_str(strtab, d.d_val as u32)).into_owned(),
                             );
                         }
                     }

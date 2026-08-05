@@ -8,7 +8,7 @@
 
 #![allow(dead_code)]
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use bytemuck::{Pod, Zeroable};
 
 // --- Machine types ---------------------------------------------------------
@@ -34,11 +34,7 @@ pub const IMAGE_SCN_MEM_WRITE: u32 = 0x8000_0000;
 /// treat a missing value as 1 and let the writer raise per-section minimums.
 pub fn align_of_characteristics(ch: u32) -> u64 {
     let nibble = (ch & IMAGE_SCN_ALIGN_MASK) >> 20;
-    if nibble == 0 {
-        1
-    } else {
-        1u64 << (nibble - 1)
-    }
+    if nibble == 0 { 1 } else { 1u64 << (nibble - 1) }
 }
 
 // --- Symbol storage classes -----------------------------------------------
@@ -164,8 +160,7 @@ impl Symbol {
 
     /// Is this an undefined (external, section 0) reference?
     pub fn is_undefined(&self) -> bool {
-        self.section_number == IMAGE_SYM_UNDEFINED
-            && self.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+        self.section_number == IMAGE_SYM_UNDEFINED && self.storage_class == IMAGE_SYM_CLASS_EXTERNAL
     }
 
     /// Common-block size for an undefined external whose value is non-zero
@@ -235,8 +230,8 @@ impl<'a> CoffObject<'a> {
                 && sh.pointer_to_raw_data != 0
                 && sh.size_of_raw_data != 0
             {
-                let end = (sh.pointer_to_raw_data as usize)
-                    .checked_add(sh.size_of_raw_data as usize);
+                let end =
+                    (sh.pointer_to_raw_data as usize).checked_add(sh.size_of_raw_data as usize);
                 if end.is_none_or(|e| e > data.len()) {
                     bail!(
                         "{name}: section {i} claims {} bytes of raw data at {:#x}, past the {:#x}-byte object",
@@ -338,8 +333,7 @@ impl<'a> CoffObject<'a> {
 
     /// The raw bytes of a section's contents (empty for .bss / uninitialized).
     pub fn section_data(&self, sh: &SectionHeader) -> &'a [u8] {
-        if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
-            || sh.pointer_to_raw_data == 0
+        if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 || sh.pointer_to_raw_data == 0
         {
             return &[];
         }

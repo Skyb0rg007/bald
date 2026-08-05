@@ -197,7 +197,7 @@ fn parse_cie_fde_encoding(body: &[u8]) -> Option<u8> {
     let aug_end = i.checked_add(aug_len)?;
     for c in &aug[1..] {
         match c {
-            b'L' => i += 1,                     // LSDA encoding
+            b'L' => i += 1,                      // LSDA encoding
             b'R' => return body.get(i).copied(), // FDE pointer encoding
             b'P' => {
                 let enc = *body.get(i)?;
@@ -236,7 +236,7 @@ fn read_encoded(d: &[u8], at: usize, enc: u8, sec_addr: u64) -> Option<u64> {
         _ => return None,
     };
     match enc & 0x70 {
-        0x00 => Some(raw as u64),                                  // absolute
+        0x00 => Some(raw as u64), // absolute
         0x10 => Some((sec_addr.wrapping_add(at as u64)).wrapping_add(raw as u64)), // pcrel
         _ => None,
     }

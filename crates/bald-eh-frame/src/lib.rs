@@ -11,13 +11,13 @@
 //!
 //! Both mold and wild parse and rebuild .eh_frame for the same reasons.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_input::{FileRef, ObjectFile};
+use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotTarget, Placement};
 pub use bald_layout_types::{EhFrames, Frag, FragKind};
-use bald_layout_types::{GotTarget, Placement, DROPPED, EH_FRAME_SEC};
 use bald_resolve::Resolution;
 
 // DW_EH_PE pointer encodings
@@ -124,7 +124,10 @@ fn parse_cie_fde_enc(cie_bytes: &[u8]) -> Result<u8> {
                 }
                 b'R' => fde_enc = r.u8()?,
                 b'S' | b'B' | b'G' => {}
-                c => bail!("eh_frame: unsupported augmentation character {:?}", c as char),
+                c => bail!(
+                    "eh_frame: unsupported augmentation character {:?}",
+                    c as char
+                ),
             }
         }
     }
@@ -355,10 +358,7 @@ fn relas_in(relas: &[bald_elf::Rela], start: usize, end: usize) -> &[bald_elf::R
     &relas[lo..hi]
 }
 
-pub fn relas_for_frag(
-    obj: &ObjectFile,
-    frag: &Frag,
-) -> Result<&'static [bald_elf::Rela]> {
+pub fn relas_for_frag(obj: &ObjectFile, frag: &Frag) -> Result<&'static [bald_elf::Rela]> {
     let relas = obj.relas_for(frag.shndx as usize)?;
     let start = frag.in_off as usize;
     let end = start + frag.len as usize;

@@ -2,11 +2,11 @@
 //! its hash tables, PLT/.got.plt, .rela.dyn/.rela.plt, symbol versioning,
 //! and .dynamic itself.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
 use bald_input::FileRef;
-use bald_layout_types::{GotEntry, GotTarget, Layout, DROPPED, EH_FRAME_SEC, MERGE_SEC};
+use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, Layout, MERGE_SEC};
 use bald_output_apply::{write32, write64};
 use bald_resolve::Resolution;
 
@@ -33,8 +33,7 @@ pub fn write_dynamic(
 
     // .dynstr
     let dynstr = sec(d.dynstr_sec);
-    out[dynstr.offset as usize..dynstr.offset as usize + d.dynstr.len()]
-        .copy_from_slice(&d.dynstr);
+    out[dynstr.offset as usize..dynstr.offset as usize + d.dynstr.len()].copy_from_slice(&d.dynstr);
 
     // .dynsym: null entry, then imports. Canonical-PLT functions are
     // UNDEF with st_value = their PLT entry (pointer-equality protocol);
@@ -57,15 +56,23 @@ pub fn write_dynamic(
     // repair an exported symbol's st_size in place — and treat absence as
     // proof a symbol isn't exported.
     let recording = bald_input::cache::incremental_recording();
-    let mut dynsym_slots: Vec<Vec<(u32, u32)>> =
-        if recording { vec![Vec::new(); files.len()] } else { Vec::new() };
+    let mut dynsym_slots: Vec<Vec<(u32, u32)>> = if recording {
+        vec![Vec::new(); files.len()]
+    } else {
+        Vec::new()
+    };
     for &gidx in &d.dynsyms {
         let g = &resolution.globals[gidx as usize];
         // Exports (defined symbols we publish for a shared library or to
         // satisfy versioned refs) get DEFINED entries pointing at their
         // output section; imports (Dynamic) are UNDEF or COPY.
         let (st_info, shndx, size, value) = match g.def {
-            bald_resolve::Definition::Dynamic { sym_type, size, weak, .. } => {
+            bald_resolve::Definition::Dynamic {
+                sym_type,
+                size,
+                weak,
+                ..
+            } => {
                 let copy = d.copies.iter().find(|(gi, _)| *gi == gidx);
                 let plt = d.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
@@ -115,8 +122,7 @@ pub fn write_dynamic(
             bald_resolve::Definition::Absolute(v) => {
                 ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v)
             }
-            bald_resolve::Definition::WeakUndef
-            | bald_resolve::Definition::DeferredUndef => {
+            bald_resolve::Definition::WeakUndef | bald_resolve::Definition::DeferredUndef => {
                 ((STB_WEAK << 4) | STT_NOTYPE, SHN_UNDEF, 0, 0)
             }
         };
@@ -220,8 +226,7 @@ pub fn write_dynamic(
     }
 
     // PLT + .got.plt + .rela.plt (lazy binding).
-    if let (Some(plt_sec), Some(gp_sec), Some(rp_sec)) =
-        (d.plt_sec, d.got_plt_sec, d.rela_plt_sec)
+    if let (Some(plt_sec), Some(gp_sec), Some(rp_sec)) = (d.plt_sec, d.got_plt_sec, d.rela_plt_sec)
     {
         let plt = sec(plt_sec);
         let gp = sec(gp_sec);
@@ -240,10 +245,18 @@ pub fn write_dynamic(
             let p0 = plt.offset as usize;
             out[p0] = 0xff;
             out[p0 + 1] = 0x35;
-            write32(out, p0 + 2, (gp.addr as i64 + 8 - (plt.addr as i64 + 6)) as u32);
+            write32(
+                out,
+                p0 + 2,
+                (gp.addr as i64 + 8 - (plt.addr as i64 + 6)) as u32,
+            );
             out[p0 + 6] = 0xff;
             out[p0 + 7] = 0x25;
-            write32(out, p0 + 8, (gp.addr as i64 + 16 - (plt.addr as i64 + 12)) as u32);
+            write32(
+                out,
+                p0 + 8,
+                (gp.addr as i64 + 16 - (plt.addr as i64 + 12)) as u32,
+            );
             out[p0 + 12..p0 + 16].fill(0x90);
             for (i, &gidx) in d.plt_syms.iter().enumerate() {
                 let entry_addr = plt.addr + (1 + i as u64) * 16;
@@ -252,13 +265,25 @@ pub fn write_dynamic(
                 // jmp *slot(%rip); push $i; jmp PLT0
                 out[e] = 0xff;
                 out[e + 1] = 0x25;
-                write32(out, e + 2, (slot_addr as i64 - (entry_addr as i64 + 6)) as u32);
+                write32(
+                    out,
+                    e + 2,
+                    (slot_addr as i64 - (entry_addr as i64 + 6)) as u32,
+                );
                 out[e + 6] = 0x68;
                 write32(out, e + 7, i as u32);
                 out[e + 11] = 0xe9;
-                write32(out, e + 12, (plt.addr as i64 - (entry_addr as i64 + 16)) as u32);
+                write32(
+                    out,
+                    e + 12,
+                    (plt.addr as i64 - (entry_addr as i64 + 16)) as u32,
+                );
                 // Lazy slot: points at the push, so first call resolves.
-                write64(out, (gp.offset + (3 + i as u64) * 8) as usize, entry_addr + 6);
+                write64(
+                    out,
+                    (gp.offset + (3 + i as u64) * 8) as usize,
+                    entry_addr + 6,
+                );
                 let r = Rela {
                     r_offset: slot_addr,
                     r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
@@ -332,50 +357,68 @@ pub fn write_dynamic(
                     GotEntry::TpOff(t) => {
                         let tpoff = layout.arch.r_tpoff64() as u64;
                         if let Some(idx) = dynsym_of(t) {
-                            emit(&mut off, Rela {
-                                r_offset: at,
-                                r_info: ((idx as u64) << 32) | tpoff,
-                                r_addend: 0,
-                            });
+                            emit(
+                                &mut off,
+                                Rela {
+                                    r_offset: at,
+                                    r_info: ((idx as u64) << 32) | tpoff,
+                                    r_addend: 0,
+                                },
+                            );
                         } else if layout.shared {
-                            emit(&mut off, Rela {
-                                r_offset: at,
-                                r_info: tpoff,
-                                r_addend: target_value(t).wrapping_sub(tls_base) as i64,
-                            });
+                            emit(
+                                &mut off,
+                                Rela {
+                                    r_offset: at,
+                                    r_info: tpoff,
+                                    r_addend: target_value(t).wrapping_sub(tls_base) as i64,
+                                },
+                            );
                         }
                     }
                     GotEntry::TlsIndex(t) => {
                         let (dtpmod, dtpoff) =
                             (layout.arch.r_dtpmod() as u64, layout.arch.r_dtpoff() as u64);
                         if let Some(idx) = dynsym_of(t) {
-                            emit(&mut off, Rela {
-                                r_offset: at,
-                                r_info: ((idx as u64) << 32) | dtpmod,
-                                r_addend: 0,
-                            });
-                            emit(&mut off, Rela {
-                                r_offset: at + 8,
-                                r_info: ((idx as u64) << 32) | dtpoff,
-                                r_addend: 0,
-                            });
+                            emit(
+                                &mut off,
+                                Rela {
+                                    r_offset: at,
+                                    r_info: ((idx as u64) << 32) | dtpmod,
+                                    r_addend: 0,
+                                },
+                            );
+                            emit(
+                                &mut off,
+                                Rela {
+                                    r_offset: at + 8,
+                                    r_info: ((idx as u64) << 32) | dtpoff,
+                                    r_addend: 0,
+                                },
+                            );
                         } else {
                             // Module-local: the offset half is a link-time
                             // constant (written by the GOT filler); only the
                             // module id needs the loader.
-                            emit(&mut off, Rela {
-                                r_offset: at,
-                                r_info: dtpmod,
-                                r_addend: 0,
-                            });
+                            emit(
+                                &mut off,
+                                Rela {
+                                    r_offset: at,
+                                    r_info: dtpmod,
+                                    r_addend: 0,
+                                },
+                            );
                         }
                     }
                     GotEntry::TlsLdIndex => {
-                        emit(&mut off, Rela {
-                            r_offset: at,
-                            r_info: layout.arch.r_dtpmod() as u64,
-                            r_addend: 0,
-                        });
+                        emit(
+                            &mut off,
+                            Rela {
+                                r_offset: at,
+                                r_info: layout.arch.r_dtpmod() as u64,
+                                r_addend: 0,
+                            },
+                        );
                     }
                     // TLSDESC: the loader installs the resolver and its
                     // argument; symbol-bound for interposable thread-locals,
@@ -385,11 +428,14 @@ pub fn write_dynamic(
                             Some(idx) => ((idx as u64) << 32, 0),
                             None => (0, target_value(t).wrapping_sub(tls_base) as i64),
                         };
-                        emit(&mut off, Rela {
-                            r_offset: at,
-                            r_info: sym | layout.arch.r_tlsdesc() as u64,
-                            r_addend: addend,
-                        });
+                        emit(
+                            &mut off,
+                            Rela {
+                                r_offset: at,
+                                r_info: sym | layout.arch.r_tlsdesc() as u64,
+                                r_addend: addend,
+                            },
+                        );
                     }
                     GotEntry::Addr(_) => {}
                 }
@@ -440,14 +486,13 @@ pub fn write_dynamic(
                         let rela = &obj.relas_for(shndx)?[ri as usize];
                         let at = osec.addr + pl.offset + rela.r_offset;
                         if bald_reloc::base_relative_target(
-                                files,
-                                fi as u32,
-                                obj,
-                                resolution,
-                                Some(d),
-                                rela.sym(),
-                            )
-                        {
+                            files,
+                            fi as u32,
+                            obj,
+                            resolution,
+                            Some(d),
+                            rela.sym(),
+                        ) {
                             // A section-symbol reference into a SHF_MERGE section
                             // must map (st_value + addend) through the fragment
                             // table — the addend selects a deduplicated fragment,
@@ -457,8 +502,7 @@ pub fn write_dynamic(
                             let value = if sym.sym_type() == STT_SECTION
                                 && eff.is_some_and(|x| {
                                     layout.placements[fi][x as usize].out_sec == MERGE_SEC
-                                })
-                            {
+                                }) {
                                 let fm = &layout.merge[&(fi as u32, eff.unwrap())];
                                 fm.map_addr(
                                     &layout.outsecs,
@@ -494,7 +538,11 @@ pub fn write_dynamic(
                             continue;
                         }
                         if bald_reloc::base_relative_global(files, resolution, Some(d), gidx) {
-                            emit_relative(&mut off, slot_at, resolution.globals[gidx as usize].value);
+                            emit_relative(
+                                &mut off,
+                                slot_at,
+                                resolution.globals[gidx as usize].value,
+                            );
                         }
                     }
                     GotTarget::Local(f, s) => {
@@ -608,7 +656,11 @@ pub fn write_dynamic(
                 vn_cnt: vn.auxes.len() as u16,
                 vn_file: vn.soname_off,
                 vn_aux: 16, // Vernaux immediately follows this Verneed
-                vn_next: if last { 0 } else { (16 + vn.auxes.len() * 16) as u32 },
+                vn_next: if last {
+                    0
+                } else {
+                    (16 + vn.auxes.len() * 16) as u32
+                },
             };
             out[off..off + 16].copy_from_slice(bytemuck::bytes_of(&vn_rec));
             let mut ao = off + 16;
@@ -673,90 +725,192 @@ pub fn write_dynamic(
         });
     }
     if let Some(off) = d.soname_off {
-        dyns.push(Dyn { d_tag: DT_SONAME, d_val: off as u64 });
+        dyns.push(Dyn {
+            d_tag: DT_SONAME,
+            d_val: off as u64,
+        });
     }
     if let Some(off) = d.runpath_off {
-        dyns.push(Dyn { d_tag: DT_RUNPATH, d_val: off as u64 });
+        dyns.push(Dyn {
+            d_tag: DT_RUNPATH,
+            d_val: off as u64,
+        });
     }
-    dyns.push(Dyn { d_tag: DT_SYMTAB, d_val: sec(d.dynsym_sec).addr });
-    dyns.push(Dyn { d_tag: DT_SYMENT, d_val: 24 });
-    dyns.push(Dyn { d_tag: DT_STRTAB, d_val: sec(d.dynstr_sec).addr });
-    dyns.push(Dyn { d_tag: DT_STRSZ, d_val: d.dynstr.len() as u64 });
-    dyns.push(Dyn { d_tag: DT_HASH, d_val: sec(d.hash_sec).addr });
+    dyns.push(Dyn {
+        d_tag: DT_SYMTAB,
+        d_val: sec(d.dynsym_sec).addr,
+    });
+    dyns.push(Dyn {
+        d_tag: DT_SYMENT,
+        d_val: 24,
+    });
+    dyns.push(Dyn {
+        d_tag: DT_STRTAB,
+        d_val: sec(d.dynstr_sec).addr,
+    });
+    dyns.push(Dyn {
+        d_tag: DT_STRSZ,
+        d_val: d.dynstr.len() as u64,
+    });
+    dyns.push(Dyn {
+        d_tag: DT_HASH,
+        d_val: sec(d.hash_sec).addr,
+    });
     dyns.push(Dyn {
         d_tag: DT_GNU_HASH,
         d_val: sec(d.gnu_hash_sec.unwrap()).addr,
     });
-    dyns.push(Dyn { d_tag: DT_DEBUG, d_val: 0 });
+    dyns.push(Dyn {
+        d_tag: DT_DEBUG,
+        d_val: 0,
+    });
     // Init/fini: the dynamic loader runs these; DT_INIT_ARRAY is what makes
     // constructors fire in dynamic/PIE executables. A defined -init/-fini
     // symbol overrides the section address.
     match (&d.init_name, d.init_sec) {
         (Some(n), _) => {
             let g = resolution.lookup(n).context("-init symbol vanished")?;
-            dyns.push(Dyn { d_tag: DT_INIT, d_val: g.value });
+            dyns.push(Dyn {
+                d_tag: DT_INIT,
+                d_val: g.value,
+            });
         }
-        (None, Some(s)) => dyns.push(Dyn { d_tag: DT_INIT, d_val: sec(s).addr }),
+        (None, Some(s)) => dyns.push(Dyn {
+            d_tag: DT_INIT,
+            d_val: sec(s).addr,
+        }),
         (None, None) => {}
     }
     match (&d.fini_name, d.fini_sec) {
         (Some(n), _) => {
             let g = resolution.lookup(n).context("-fini symbol vanished")?;
-            dyns.push(Dyn { d_tag: DT_FINI, d_val: g.value });
+            dyns.push(Dyn {
+                d_tag: DT_FINI,
+                d_val: g.value,
+            });
         }
-        (None, Some(s)) => dyns.push(Dyn { d_tag: DT_FINI, d_val: sec(s).addr }),
+        (None, Some(s)) => dyns.push(Dyn {
+            d_tag: DT_FINI,
+            d_val: sec(s).addr,
+        }),
         (None, None) => {}
     }
     if let Some(s) = d.init_array_sec {
-        dyns.push(Dyn { d_tag: DT_INIT_ARRAY, d_val: sec(s).addr });
-        dyns.push(Dyn { d_tag: DT_INIT_ARRAYSZ, d_val: sec(s).size });
+        dyns.push(Dyn {
+            d_tag: DT_INIT_ARRAY,
+            d_val: sec(s).addr,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_INIT_ARRAYSZ,
+            d_val: sec(s).size,
+        });
     }
     if let Some(s) = d.fini_array_sec {
-        dyns.push(Dyn { d_tag: DT_FINI_ARRAY, d_val: sec(s).addr });
-        dyns.push(Dyn { d_tag: DT_FINI_ARRAYSZ, d_val: sec(s).size });
+        dyns.push(Dyn {
+            d_tag: DT_FINI_ARRAY,
+            d_val: sec(s).addr,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_FINI_ARRAYSZ,
+            d_val: sec(s).size,
+        });
     }
     if let Some(rd) = d.rela_dyn_sec {
-        dyns.push(Dyn { d_tag: DT_RELA, d_val: sec(rd).addr });
-        dyns.push(Dyn { d_tag: DT_RELASZ, d_val: sec(rd).size });
-        dyns.push(Dyn { d_tag: DT_RELAENT, d_val: 24 });
+        dyns.push(Dyn {
+            d_tag: DT_RELA,
+            d_val: sec(rd).addr,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_RELASZ,
+            d_val: sec(rd).size,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_RELAENT,
+            d_val: 24,
+        });
     }
     // DT_RELR: the compact relative-reloc bitmap. The loader applies these
     // before DT_RELA, adding the load bias to each in-place value.
     if let Some(rr) = d.relr_dyn_sec {
-        dyns.push(Dyn { d_tag: DT_RELR, d_val: sec(rr).addr });
-        dyns.push(Dyn { d_tag: DT_RELRSZ, d_val: sec(rr).size });
-        dyns.push(Dyn { d_tag: DT_RELRENT, d_val: 8 });
+        dyns.push(Dyn {
+            d_tag: DT_RELR,
+            d_val: sec(rr).addr,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_RELRSZ,
+            d_val: sec(rr).size,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_RELRENT,
+            d_val: 8,
+        });
     }
     if let (Some(rp), Some(gp)) = (d.rela_plt_sec, d.got_plt_sec) {
-        dyns.push(Dyn { d_tag: DT_JMPREL, d_val: sec(rp).addr });
-        dyns.push(Dyn { d_tag: DT_PLTRELSZ, d_val: sec(rp).size });
-        dyns.push(Dyn { d_tag: DT_PLTREL, d_val: 7 }); // DT_RELA
-        dyns.push(Dyn { d_tag: DT_PLTGOT, d_val: sec(gp).addr });
+        dyns.push(Dyn {
+            d_tag: DT_JMPREL,
+            d_val: sec(rp).addr,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_PLTRELSZ,
+            d_val: sec(rp).size,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_PLTREL,
+            d_val: 7,
+        }); // DT_RELA
+        dyns.push(Dyn {
+            d_tag: DT_PLTGOT,
+            d_val: sec(gp).addr,
+        });
     }
     if let Some(vs) = d.gnu_version_sec {
-        dyns.push(Dyn { d_tag: DT_VERSYM, d_val: sec(vs).addr });
+        dyns.push(Dyn {
+            d_tag: DT_VERSYM,
+            d_val: sec(vs).addr,
+        });
     }
     if let Some(vr) = d.gnu_version_r_sec {
-        dyns.push(Dyn { d_tag: DT_VERNEED, d_val: sec(vr).addr });
-        dyns.push(Dyn { d_tag: DT_VERNEEDNUM, d_val: d.verneeds.len() as u64 });
+        dyns.push(Dyn {
+            d_tag: DT_VERNEED,
+            d_val: sec(vr).addr,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_VERNEEDNUM,
+            d_val: d.verneeds.len() as u64,
+        });
     }
     if let Some(vd) = d.gnu_version_d_sec {
-        dyns.push(Dyn { d_tag: DT_VERDEF, d_val: sec(vd).addr });
-        dyns.push(Dyn { d_tag: DT_VERDEFNUM, d_val: d.verdefs.len() as u64 });
+        dyns.push(Dyn {
+            d_tag: DT_VERDEF,
+            d_val: sec(vd).addr,
+        });
+        dyns.push(Dyn {
+            d_tag: DT_VERDEFNUM,
+            d_val: d.verdefs.len() as u64,
+        });
     }
     if d.dt_flags != 0 {
         // DF_BIND_NOW resolves every relocation at load so the whole RELRO
         // region (including .got.plt) can go read-only; DF_SYMBOLIC starts
         // lookup at this library; DF_STATIC_TLS demands static TLS space.
-        dyns.push(Dyn { d_tag: DT_FLAGS, d_val: d.dt_flags });
+        dyns.push(Dyn {
+            d_tag: DT_FLAGS,
+            d_val: d.dt_flags,
+        });
     }
     if layout.is_pie_exe {
         // DF_1_PIE tells glibc this ET_DYN is a main program, not a library
         // (affects argv[0] handling and refusing to be dlopen'd). A shared
         // library is also ET_DYN but must not carry this flag.
-        dyns.push(Dyn { d_tag: DT_FLAGS_1, d_val: DF_1_PIE });
+        dyns.push(Dyn {
+            d_tag: DT_FLAGS_1,
+            d_val: DF_1_PIE,
+        });
     }
-    dyns.push(Dyn { d_tag: DT_NULL, d_val: 0 });
+    dyns.push(Dyn {
+        d_tag: DT_NULL,
+        d_val: 0,
+    });
     if dyns.len() as u64 != d.dyn_count {
         bail!("internal error: .dynamic size mismatch");
     }
@@ -868,7 +1022,11 @@ fn write_plt_riscv64(
         write32(out, e + 8, 0x000e_0367); // jalr t1, t3
         write32(out, e + 12, 0x0000_0013); // nop
         // Lazy slot: initially PLT0, so the first call resolves.
-        write64(out, (gp.offset + (reserved + i as u64) * 8) as usize, plt.addr);
+        write64(
+            out,
+            (gp.offset + (reserved + i as u64) * 8) as usize,
+            plt.addr,
+        );
         let r = Rela {
             r_offset: slot_addr,
             r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,

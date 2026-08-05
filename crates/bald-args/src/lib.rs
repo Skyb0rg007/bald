@@ -5,7 +5,7 @@
 //! `cc -fuse-ld=bald`-style invocations have a chance of working as the
 //! feature set grows.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::path::PathBuf;
 
 /// A positional input: an object/archive path, or a -l library reference.
@@ -1097,9 +1097,9 @@ fn parse_dylib_version(v: &str) -> Result<u32> {
         match parts.next() {
             None | Some("") => Ok(0),
             Some(t) => {
-                let n: u32 = t
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("bad dylib version \"{v}\": {what} is not a number"))?;
+                let n: u32 = t.parse().map_err(|_| {
+                    anyhow::anyhow!("bad dylib version \"{v}\": {what} is not a number")
+                })?;
                 if n > max {
                     bail!("bad dylib version \"{v}\": {what} must be 0..={max}");
                 }
@@ -1168,14 +1168,16 @@ fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
     Ok((name.trim().to_string(), rhs))
 }
 
-fn load_version_script(path: &str, aux_hash: &mut u64) -> Result<bald_version_script::VersionScript> {
+fn load_version_script(
+    path: &str,
+    aux_hash: &mut u64,
+) -> Result<bald_version_script::VersionScript> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read version script {path}: {e}"))?;
     // Fold the script's CONTENT into the aux hash: the null-link fast path
     // must re-link when the script changes even if the command line didn't.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    bald_version_script::VersionScript::parse(&text)
-        .map_err(|e| anyhow::anyhow!("{path}: {e}"))
+    bald_version_script::VersionScript::parse(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))
 }
 
 /// Plain FNV-1a, for aux-input content folded into the args hash.
@@ -1251,9 +1253,22 @@ mod tests {
 
     #[test]
     fn output_forms() {
-        assert_eq!(p(&["-o", "x", "a.o"]).unwrap().output.display().to_string(), "x");
-        assert_eq!(p(&["--output", "x", "a.o"]).unwrap().output.display().to_string(), "x");
-        assert_eq!(p(&["-ox", "a.o"]).unwrap().output.display().to_string(), "x"); // glued
+        assert_eq!(
+            p(&["-o", "x", "a.o"]).unwrap().output.display().to_string(),
+            "x"
+        );
+        assert_eq!(
+            p(&["--output", "x", "a.o"])
+                .unwrap()
+                .output
+                .display()
+                .to_string(),
+            "x"
+        );
+        assert_eq!(
+            p(&["-ox", "a.o"]).unwrap().output.display().to_string(),
+            "x"
+        ); // glued
     }
 
     #[test]
@@ -1267,8 +1282,13 @@ mod tests {
     #[test]
     fn lib_and_libpath_forms() {
         let a = p(&["-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]).unwrap();
-        assert_eq!(a.lib_dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>(),
-                   vec!["/x", "/y"]);
+        assert_eq!(
+            a.lib_dirs
+                .iter()
+                .map(|d| d.display().to_string())
+                .collect::<Vec<_>>(),
+            vec!["/x", "/y"]
+        );
         assert_eq!(paths(&a), vec!["L:foo", "L:bar", "F:a.o"]); // order preserved
     }
 
@@ -1305,7 +1325,10 @@ mod tests {
     fn z_keywords_spaced_and_glued() {
         assert!(p(&["-z", "now", "a.o"]).unwrap().now);
         assert!(p(&["-znow", "a.o"]).unwrap().now); // glued form
-        assert_eq!(p(&["-z", "noexecstack", "a.o"]).unwrap().execstack, Some(false));
+        assert_eq!(
+            p(&["-z", "noexecstack", "a.o"]).unwrap().execstack,
+            Some(false)
+        );
         assert_eq!(p(&["-zexecstack", "a.o"]).unwrap().execstack, Some(true));
         assert!(!p(&["-z", "norelro", "a.o"]).unwrap().relro);
         assert!(p(&["a.o"]).unwrap().relro); // relro on by default
@@ -1350,8 +1373,14 @@ mod tests {
 
     #[test]
     fn defsym_parsing() {
-        assert_eq!(p(&["--defsym=a=0x10", "o.o"]).unwrap().defsyms, vec![("a".into(), 0x10)]);
-        assert_eq!(p(&["--defsym", "b=42", "o.o"]).unwrap().defsyms, vec![("b".into(), 42)]);
+        assert_eq!(
+            p(&["--defsym=a=0x10", "o.o"]).unwrap().defsyms,
+            vec![("a".into(), 0x10)]
+        );
+        assert_eq!(
+            p(&["--defsym", "b=42", "o.o"]).unwrap().defsyms,
+            vec![("b".into(), 42)]
+        );
         assert!(p(&["--defsym=bad", "o.o"]).is_err()); // no '='
         // A bare identifier RHS is a symbol alias, not an error.
         assert_eq!(
@@ -1364,25 +1393,47 @@ mod tests {
 
     #[test]
     fn rpath_accumulates() {
-        assert_eq!(p(&["-rpath", "/a", "-rpath=/b", "-R", "/c", "o.o"]).unwrap().rpath,
-                   vec!["/a", "/b", "/c"]);
+        assert_eq!(
+            p(&["-rpath", "/a", "-rpath=/b", "-R", "/c", "o.o"])
+                .unwrap()
+                .rpath,
+            vec!["/a", "/b", "/c"]
+        );
     }
 
     #[test]
     fn wrap_and_export_and_muldefs() {
-        assert_eq!(p(&["--wrap=malloc", "--wrap", "free", "o.o"]).unwrap().wrap,
-                   vec!["malloc", "free"]);
+        assert_eq!(
+            p(&["--wrap=malloc", "--wrap", "free", "o.o"]).unwrap().wrap,
+            vec!["malloc", "free"]
+        );
         assert!(p(&["-E", "o.o"]).unwrap().export_dynamic);
         assert!(p(&["--export-dynamic", "o.o"]).unwrap().export_dynamic);
-        assert!(p(&["--allow-multiple-definition", "o.o"]).unwrap().allow_multiple_def);
+        assert!(
+            p(&["--allow-multiple-definition", "o.o"])
+                .unwrap()
+                .allow_multiple_def
+        );
     }
 
     #[test]
     fn soname_forms() {
-        assert_eq!(p(&["-soname", "libx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so"));
-        assert_eq!(p(&["-h", "libx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so"));
-        assert_eq!(p(&["-hlibx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so")); // glued
-        assert_eq!(p(&["-soname=libx.so", "o.o"]).unwrap().soname.as_deref(), Some("libx.so"));
+        assert_eq!(
+            p(&["-soname", "libx.so", "o.o"]).unwrap().soname.as_deref(),
+            Some("libx.so")
+        );
+        assert_eq!(
+            p(&["-h", "libx.so", "o.o"]).unwrap().soname.as_deref(),
+            Some("libx.so")
+        );
+        assert_eq!(
+            p(&["-hlibx.so", "o.o"]).unwrap().soname.as_deref(),
+            Some("libx.so")
+        ); // glued
+        assert_eq!(
+            p(&["-soname=libx.so", "o.o"]).unwrap().soname.as_deref(),
+            Some("libx.so")
+        );
         // The glued `-h<soname>` rule must NOT swallow -hash-style=<style>
         // (the GCC driver passes the single-dash form): a shared library's
         // DT_SONAME would otherwise be corrupted to "ash-style=gnu".
@@ -1401,7 +1452,16 @@ mod tests {
         assert!(p(&["-melf64lriscv", "o.o"]).is_ok());
         assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
         // Accepted no-ops don't error, including -X/-x (discard locals/all).
-        assert!(p(&["-O2", "--warn-common", "--sort-common", "-znoexecstack", "o.o"]).is_ok());
+        assert!(
+            p(&[
+                "-O2",
+                "--warn-common",
+                "--sort-common",
+                "-znoexecstack",
+                "o.o"
+            ])
+            .is_ok()
+        );
         assert!(p(&["-X", "-x", "--discard-locals", "--discard-all", "o.o"]).is_ok());
     }
 
@@ -1412,8 +1472,20 @@ mod tests {
 
     #[test]
     fn subsystem_forms() {
-        assert_eq!(p(&["--subsystem", "windows", "o.o"]).unwrap().subsystem.as_deref(), Some("windows"));
-        assert_eq!(p(&["--subsystem=console", "o.o"]).unwrap().subsystem.as_deref(), Some("console"));
+        assert_eq!(
+            p(&["--subsystem", "windows", "o.o"])
+                .unwrap()
+                .subsystem
+                .as_deref(),
+            Some("windows")
+        );
+        assert_eq!(
+            p(&["--subsystem=console", "o.o"])
+                .unwrap()
+                .subsystem
+                .as_deref(),
+            Some("console")
+        );
         assert_eq!(p(&["o.o"]).unwrap().subsystem, None);
     }
 }

@@ -3,15 +3,14 @@
 //! copied and fixed up here too. Byte-level write helpers live here so the
 //! dynamic-table writer shares one definition.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
 use bald_input::{FileRef, ObjectFile};
-use bald_layout_types::{Layout, DEFERRED_VALUE};
 use bald_layout_types::GotEntry;
+use bald_layout_types::{DEFERRED_VALUE, Layout};
 use bald_reloc::{
-    classify_gotpcrel, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form, GotUse,
-    LdForm,
+    GotUse, LdForm, classify_gotpcrel, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
 mod aarch64;
 mod riscv64;
@@ -171,7 +170,10 @@ fn apply_relocations_arch<const A64: bool>(
         // this bound directly dominates the hot `values[sym_idx]` load below, so
         // the compiler can elide that load's own bounds check.
         if sym_idx >= values.len() {
-            bail!("{}: relocation references bad symbol index {sym_idx}", obj.name);
+            bail!(
+                "{}: relocation references bad symbol index {sym_idx}",
+                obj.name
+            );
         }
         if values[sym_idx] == DEFERRED_VALUE {
             bail!(
@@ -247,8 +249,14 @@ fn apply_relocations_arch<const A64: bool>(
                         .unwrap_or(&empty);
                     if layout.shared {
                         Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsDesc(t)))
-                    } else if bald_reloc::interposable_gidx(job.file, obj, resolution, preempt, rela.sym())
-                        .is_some()
+                    } else if bald_reloc::interposable_gidx(
+                        job.file,
+                        obj,
+                        resolution,
+                        preempt,
+                        rela.sym(),
+                    )
+                    .is_some()
                     {
                         Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
                     } else {
@@ -282,7 +290,18 @@ fn apply_relocations_arch<const A64: bool>(
                 bs = v as i64;
                 ba = 0;
             }
-            aarch64::apply(dst, off, rtype, bs, ba, p, tp, layout.shared, got_slot, &err_ctx)?;
+            aarch64::apply(
+                dst,
+                off,
+                rtype,
+                bs,
+                ba,
+                p,
+                tp,
+                layout.shared,
+                got_slot,
+                &err_ctx,
+            )?;
             continue;
         }
 
@@ -301,13 +320,19 @@ fn apply_relocations_arch<const A64: bool>(
             R_X86_64_32 => {
                 let v = s + a;
                 if v as u64 > u32::MAX as u64 {
-                    return Err(reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_32"));
+                    return Err(reloc_err(
+                        obj,
+                        rtype,
+                        sym_idx,
+                        "out of range for R_X86_64_32",
+                    ));
                 }
                 write32_at_off(dst, off, v as u32);
             }
             R_X86_64_32S => {
                 let v = s + a;
-                check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_32S"))?;
+                check_i32(v)
+                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_32S"))?;
                 write32_at_off(dst, off, v as u32);
             }
             R_X86_64_PC32 | R_X86_64_PLT32 => {
@@ -320,47 +345,70 @@ fn apply_relocations_arch<const A64: bool>(
                 if let Some(d) = shared_dyn
                     && sym_idx >= obj.first_global
                 {
-                    let gidx = resolution.file_globals[job.file as usize]
-                        [sym_idx - obj.first_global];
+                    let gidx =
+                        resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
                     if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
                         sv = d.plt_addr(&layout.outsecs, gidx) as i64;
                     }
                 }
                 let v = sv + a - p;
-                check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
+                check_i32(v)
+                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
                 write32_at_off(dst, off, v as u32);
             }
             R_X86_64_16 => {
                 let v = s + a;
                 if v as u64 > u16::MAX as u64 {
-                    return Err(reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_16"));
+                    return Err(reloc_err(
+                        obj,
+                        rtype,
+                        sym_idx,
+                        "out of range for R_X86_64_16",
+                    ));
                 }
                 dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
             }
             R_X86_64_PC16 => {
                 let v = s + a - p;
                 if v < i16::MIN as i64 || v > i16::MAX as i64 {
-                    return Err(reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_PC16"));
+                    return Err(reloc_err(
+                        obj,
+                        rtype,
+                        sym_idx,
+                        "out of range for R_X86_64_PC16",
+                    ));
                 }
                 dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
             }
             R_X86_64_8 => {
                 let v = s + a;
                 if v as u64 > u8::MAX as u64 {
-                    return Err(reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_8"));
+                    return Err(reloc_err(
+                        obj,
+                        rtype,
+                        sym_idx,
+                        "out of range for R_X86_64_8",
+                    ));
                 }
                 dst[off] = v as u8;
             }
             R_X86_64_PC8 => {
                 let v = s + a - p;
                 if v < i8::MIN as i64 || v > i8::MAX as i64 {
-                    return Err(reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_PC8"));
+                    return Err(reloc_err(
+                        obj,
+                        rtype,
+                        sym_idx,
+                        "out of range for R_X86_64_PC8",
+                    ));
                 }
                 dst[off] = v as i8 as u8;
             }
             R_X86_64_GOTPC32 => {
                 let v = layout.got_addr as i64 + a - p;
-                check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOTPC32"))?;
+                check_i32(v).map_err(|_| {
+                    reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOTPC32")
+                })?;
                 write32_at_off(dst, off, v as u32);
             }
             // Large code model (-mcmodel=large): 64-bit GOT-relative forms, no
@@ -379,7 +427,8 @@ fn apply_relocations_arch<const A64: bool>(
                 if let Some(d) = shared_dyn
                     && sym_idx >= obj.first_global
                 {
-                    let gidx = resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
+                    let gidx =
+                        resolution.file_globals[job.file as usize][sym_idx - obj.first_global];
                     if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
                         sv = d.plt_addr(&layout.outsecs, gidx) as i64;
                     }
@@ -388,13 +437,15 @@ fn apply_relocations_arch<const A64: bool>(
             }
             R_X86_64_TPOFF32 => {
                 let v = s + a - tp;
-                check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
+                check_i32(v)
+                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
                 write32_at_off(dst, off, v as u32);
             }
             R_X86_64_TPOFF64 => write64_at_off(dst, off, (s + a - tp) as u64),
             R_X86_64_DTPOFF32 => {
                 let v = s + a - dtp;
-                check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "DTP offset out of range"))?;
+                check_i32(v)
+                    .map_err(|_| reloc_err(obj, rtype, sym_idx, "DTP offset out of range"))?;
                 write32_at_off(dst, off, v as u32);
             }
             R_X86_64_DTPOFF64 => write64_at_off(dst, off, (s + a - dtp) as u64),
@@ -419,7 +470,12 @@ fn apply_relocations_arch<const A64: bool>(
                     continue;
                 }
                 if !tlsgd_relaxable(src, rela.r_offset) {
-                    return Err(reloc_err(obj, rtype, sym_idx, "internal error: unrelaxable TLSGD at apply time"));
+                    return Err(reloc_err(
+                        obj,
+                        rtype,
+                        sym_idx,
+                        "internal error: unrelaxable TLSGD at apply time",
+                    ));
                 }
                 // Executables relax: IE when the TP offset is a load-time
                 // fact (imported thread-locals), LE otherwise.
@@ -446,7 +502,9 @@ fn apply_relocations_arch<const A64: bool>(
                     let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
                     // RIP-relative from the end of the 16-byte block (off+12).
                     let v = got_entry as i64 - (p + 12);
-                    check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range"))?;
+                    check_i32(v).map_err(|_| {
+                        reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range")
+                    })?;
                     write32(dst, off + 8, v as u32);
                 } else {
                     // Relax GD → LE (thread-local defined in this executable):
@@ -457,7 +515,8 @@ fn apply_relocations_arch<const A64: bool>(
                     ];
                     dst[off - 4..off + 8].copy_from_slice(&LE);
                     let v = s - tp;
-                    check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
+                    check_i32(v)
+                        .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
                     write32(dst, off + 8, v as u32);
                 }
                 i += 1; // the __tls_get_addr call reloc is consumed
@@ -495,7 +554,12 @@ fn apply_relocations_arch<const A64: bool>(
                         write32(dst, off + 6, tls_size);
                     }
                     None => {
-                        return Err(reloc_err(obj, rtype, sym_idx, "internal error: unrelaxable TLSLD at apply time"));
+                        return Err(reloc_err(
+                            obj,
+                            rtype,
+                            sym_idx,
+                            "internal error: unrelaxable TLSLD at apply time",
+                        ));
                     }
                 }
                 i += 1; // the __tls_get_addr call reloc is consumed
@@ -512,7 +576,12 @@ fn apply_relocations_arch<const A64: bool>(
                     continue;
                 }
                 if !tlsdesc_relaxable(src, rela.r_offset) {
-                    return Err(reloc_err(obj, rtype, sym_idx, "internal error: unrelaxable TLSDESC at apply time"));
+                    return Err(reloc_err(
+                        obj,
+                        rtype,
+                        sym_idx,
+                        "internal error: unrelaxable TLSDESC at apply time",
+                    ));
                 }
                 let use_ie = layout.shared
                     || (sym_idx >= obj.first_global
@@ -531,13 +600,16 @@ fn apply_relocations_arch<const A64: bool>(
                     let t = got_target(job.file, obj, resolution, rela.sym())?;
                     let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
                     let v = got_entry as i64 + a - p;
-                    check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range"))?;
+                    check_i32(v).map_err(|_| {
+                        reloc_err(obj, rtype, sym_idx, "GOT TP offset out of range")
+                    })?;
                     write32_at_off(dst, off, v as u32);
                 } else {
                     // Relax DESC → LE: mov $x@tpoff, %rax.
                     dst[off - 3..off].copy_from_slice(&[0x48, 0xc7, 0xc0]);
                     let v = s - tp;
-                    check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
+                    check_i32(v)
+                        .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;
                     write32_at_off(dst, off, v as u32);
                 }
             }
@@ -569,21 +641,26 @@ fn apply_relocations_arch<const A64: bool>(
                     GotUse::RelaxMovToLea => {
                         dst[off - 2] = 0x8d;
                         let v = s + a - p;
-                        check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation"))?;
+                        check_i32(v).map_err(|_| {
+                            reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation")
+                        })?;
                         write32_at_off(dst, off, v as u32);
                     }
                     GotUse::RelaxCallToDirect => {
                         dst[off - 2] = 0x67; // addr32 prefix keeps the length at 6 bytes
                         dst[off - 1] = 0xe8;
                         let v = s + a - p;
-                        check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation"))?;
+                        check_i32(v).map_err(|_| {
+                            reloc_err(obj, rtype, sym_idx, "out of range after GOT relaxation")
+                        })?;
                         write32_at_off(dst, off, v as u32);
                     }
                     GotUse::Slot => {
                         let got_entry = layout.got_addr
                             + got_addr_offset(job.file, obj, resolution, layout, sym_idx)?;
                         let v = got_entry as i64 + a - p;
-                        check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
+                        check_i32(v)
+                            .map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
                         write32_at_off(dst, off, v as u32);
                     }
                 }
@@ -680,8 +757,11 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
     // output so a later relink can copy a drifted FDE body (pc_range, CFI
     // deltas) in place.
     let recording = bald_input::cache::incremental_recording();
-    let mut fde_slots: Vec<Vec<(u32, u64)>> =
-        if recording { vec![Vec::new(); files.len()] } else { Vec::new() };
+    let mut fde_slots: Vec<Vec<(u32, u64)>> = if recording {
+        vec![Vec::new(); files.len()]
+    } else {
+        Vec::new()
+    };
 
     for frag in &layout.eh.frags {
         let obj = &files[frag.file as usize];
@@ -760,8 +840,7 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
             fde_table.push((pc as i64, frag_addr as i64));
 
             if recording {
-                fde_slots[frag.file as usize]
-                    .push((frag.in_off, osec.offset + frag.out_off));
+                fde_slots[frag.file as usize].push((frag.in_off, osec.offset + frag.out_off));
             }
         }
     }
@@ -782,7 +861,11 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
     out[h + 1] = 0x1b; // DW_EH_PE_pcrel | sdata4
     out[h + 2] = 0x03; // DW_EH_PE_udata4
     out[h + 3] = 0x3b; // DW_EH_PE_datarel | sdata4
-    write32(out, h + 4, (osec.addr as i64 - (hdr.addr as i64 + 4)) as u32);
+    write32(
+        out,
+        h + 4,
+        (osec.addr as i64 - (hdr.addr as i64 + 4)) as u32,
+    );
     write32(out, h + 8, fde_table.len() as u32);
     fde_table.sort_unstable();
     let hdr_addr = hdr.addr as i64;
@@ -819,7 +902,11 @@ static RELOC_WIDTH: [u8; 256] = {
 
 #[inline]
 pub fn reloc_width(rtype: u32) -> usize {
-    if rtype < 256 { RELOC_WIDTH[rtype as usize] as usize } else { 4 }
+    if rtype < 256 {
+        RELOC_WIDTH[rtype as usize] as usize
+    } else {
+        4
+    }
 }
 
 #[inline]
@@ -838,7 +925,12 @@ pub fn write32(dst: &mut [u8], off: usize, v: u32) {
 fn write32_at_off(dst: &mut [u8], off: usize, v: u32) {
     debug_assert!(off + 4 <= dst.len());
     // SAFETY: `off + 4 <= dst.len()` per apply_relocations' width guard.
-    unsafe { dst.as_mut_ptr().add(off).cast::<u32>().write_unaligned(v.to_le()) }
+    unsafe {
+        dst.as_mut_ptr()
+            .add(off)
+            .cast::<u32>()
+            .write_unaligned(v.to_le())
+    }
 }
 
 /// See `write32_at_off`.
@@ -846,7 +938,12 @@ fn write32_at_off(dst: &mut [u8], off: usize, v: u32) {
 fn write64_at_off(dst: &mut [u8], off: usize, v: u64) {
     debug_assert!(off + 8 <= dst.len());
     // SAFETY: `off + 8 <= dst.len()` per apply_relocations' width guard.
-    unsafe { dst.as_mut_ptr().add(off).cast::<u64>().write_unaligned(v.to_le()) }
+    unsafe {
+        dst.as_mut_ptr()
+            .add(off)
+            .cast::<u64>()
+            .write_unaligned(v.to_le())
+    }
 }
 
 #[inline]
@@ -874,8 +971,17 @@ mod tests {
         // 8, or the bounds check in apply_relocations under-reserves and an
         // 8-byte write near a section's end goes out of bounds. Keep this list
         // in sync with the write64 call sites in apply_relocations.
-        for rt in [R_X86_64_64, R_X86_64_PC64, R_X86_64_TPOFF64, R_X86_64_DTPOFF64] {
-            assert_eq!(reloc_width(rt), 8, "reloc {rt} writes 8 bytes but width says otherwise");
+        for rt in [
+            R_X86_64_64,
+            R_X86_64_PC64,
+            R_X86_64_TPOFF64,
+            R_X86_64_DTPOFF64,
+        ] {
+            assert_eq!(
+                reloc_width(rt),
+                8,
+                "reloc {rt} writes 8 bytes but width says otherwise"
+            );
         }
     }
 }

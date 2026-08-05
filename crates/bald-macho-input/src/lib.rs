@@ -5,7 +5,7 @@
 //! Mach-O objects carry a single anonymous `LC_SEGMENT_64` holding every
 //! section; we flatten that into one section list.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::path::Path;
 
 use bald_macho::*;
@@ -138,8 +138,7 @@ impl MachoObject {
 
 /// Detect whether a byte slice begins with a 64-bit Mach-O magic.
 pub fn is_macho(data: &[u8]) -> bool {
-    data.len() >= 4
-        && u32::from_le_bytes([data[0], data[1], data[2], data[3]]) == MH_MAGIC_64
+    data.len() >= 4 && u32::from_le_bytes([data[0], data[1], data[2], data[3]]) == MH_MAGIC_64
 }
 
 // --- universal ("fat") files ------------------------------------------------
@@ -470,7 +469,10 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
     // from_bytes PANICS on a slice not aligned to the header's 4 bytes.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
     if hdr.filetype != MH_OBJECT {
-        bail!("{name}: not a Mach-O relocatable object (filetype {})", hdr.filetype);
+        bail!(
+            "{name}: not a Mach-O relocatable object (filetype {})",
+            hdr.filetype
+        );
     }
 
     let mut sections: Vec<MachoSection> = Vec::new();
@@ -509,7 +511,13 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
                         S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL
                     );
                     if !zerofill && sc.size != 0 {
-                        array_bounds(&data, sc.offset as usize, sc.size as usize, 1, "section data")?;
+                        array_bounds(
+                            &data,
+                            sc.offset as usize,
+                            sc.size as usize,
+                            1,
+                            "section data",
+                        )?;
                     }
                     sections.push(MachoSection {
                         segname: name16(&sc.segname).to_string(),
@@ -590,11 +598,17 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
             // it in range bounds the output write offset (out_base + r_address)
             // the apply pass computes.
             if (r.r_address as u64) >= sec.size {
-                bail!("{name}: relocation address {:#x} outside its section", r.r_address);
+                bail!(
+                    "{name}: relocation address {:#x} outside its section",
+                    r.r_address
+                );
             }
             if r.is_extern() {
                 if r.symbolnum() >= nsyms {
-                    bail!("{name}: relocation symbol index {} out of range", r.symbolnum());
+                    bail!(
+                        "{name}: relocation symbol index {} out of range",
+                        r.symbolnum()
+                    );
                 }
             } else if is_arm64 && r.r_type() == ARM64_RELOC_ADDEND {
                 // A PSEUDO-relocation: its r_symbolnum field is a 24-bit
@@ -603,7 +617,10 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
                 // emits these routinely — a real .rlib was the first input to
                 // hit it, with an addend of 1560 read as a section number.
             } else if r.symbolnum() > nsects {
-                bail!("{name}: relocation section index {} out of range", r.symbolnum());
+                bail!(
+                    "{name}: relocation section index {} out of range",
+                    r.symbolnum()
+                );
             }
         }
     }
@@ -615,7 +632,10 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
         cpusubtype: hdr.cpusubtype,
         flags: hdr.flags,
         linker_options,
-        sym_sect: symbols.iter().map(|s| (s.n_sect as u32).saturating_sub(1)).collect(),
+        sym_sect: symbols
+            .iter()
+            .map(|s| (s.n_sect as u32).saturating_sub(1))
+            .collect(),
         sections,
         symbols,
         strtab_off,
@@ -648,14 +668,22 @@ pub fn is_tbd(data: &[u8]) -> bool {
 /// so the filter is applied HERE rather than after collecting: a rejected
 /// symbol never allocates. `keep` returning true for everything reproduces
 /// the old behaviour exactly.
-pub fn parse_tbd(path: &Path, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) -> Result<MachoDylib> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
+pub fn parse_tbd(
+    path: &Path,
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
+) -> Result<MachoDylib> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     parse_tbd_text(&text, arch, keep)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
-fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) -> Result<MachoDylib> {
+fn parse_tbd_text(
+    text: &str,
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
+) -> Result<MachoDylib> {
     // Flow sequences ([ a, b, ... ]) may span lines; join them so every
     // key: value pair sits on one line.
     // Copy in RUNS, not per character. The previous version walked
@@ -811,7 +839,10 @@ fn parse_tbd_text(text: &str, arch: Option<&str>, keep: &dyn Fn(&[u8]) -> bool) 
                 if entry_live =>
             {
                 exports.extend(
-                    list(value).into_iter().map(String::into_bytes).filter(|n| keep(n)),
+                    list(value)
+                        .into_iter()
+                        .map(String::into_bytes)
+                        .filter(|n| keep(n)),
                 );
             }
             "objc-classes" if entry_live => {
@@ -925,7 +956,6 @@ exports:
         assert!(has("_objc_msgSend"));
         assert!(has("_OBJC_CLASS_$_NSObject") && has("_OBJC_METACLASS_$_NSObject"));
     }
-
 }
 
 #[cfg(test)]
@@ -991,7 +1021,10 @@ mod fat_tests {
         let e_first = fat(false, &[pac, base]);
         let base_first = fat(false, &[base, pac]);
         assert_eq!(fat_slice("u", &e_first, CPU_TYPE_ARM64).unwrap(), b"base");
-        assert_eq!(fat_slice("u", &base_first, CPU_TYPE_ARM64).unwrap(), b"base");
+        assert_eq!(
+            fat_slice("u", &base_first, CPU_TYPE_ARM64).unwrap(),
+            b"base"
+        );
         let f = fat(
             false,
             &[
@@ -1024,12 +1057,20 @@ mod fat_tests {
 
     #[test]
     fn universal_file_without_the_target_arch_names_what_it_has() {
-        let f = fat(false, &[(CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, &b"intel"[..])]);
-        let e = fat_slice("lib.a", &f, CPU_TYPE_ARM64).unwrap_err().to_string();
+        let f = fat(
+            false,
+            &[(CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, &b"intel"[..])],
+        );
+        let e = fat_slice("lib.a", &f, CPU_TYPE_ARM64)
+            .unwrap_err()
+            .to_string();
         // The message has to say what went wrong AND what the file holds —
         // "not a 64-bit Mach-O object" (the old behaviour) sent you looking
         // for a corrupt file instead of a missing architecture.
-        assert!(e.contains("lib.a") && e.contains("arm64") && e.contains("x86_64"), "{e}");
+        assert!(
+            e.contains("lib.a") && e.contains("arm64") && e.contains("x86_64"),
+            "{e}"
+        );
     }
 
     /// A slice starts wherever the index says — including at an ODD offset.
@@ -1062,7 +1103,11 @@ mod fat_tests {
 
         let s = fat_slice("odd.a", &f, CPU_TYPE_ARM64).unwrap();
         // If this were even, the test would prove nothing.
-        assert_eq!(s.as_ptr() as usize % 4, 1, "the slice must actually be misaligned");
+        assert_eq!(
+            s.as_ptr() as usize % 4,
+            1,
+            "the slice must actually be misaligned"
+        );
         assert_eq!(filetype(s), MH_OBJECT);
         // parse_bytes reads the same header; it wants a 'static input, which
         // is what the driver hands it (a leaked mapping).
@@ -1078,12 +1123,18 @@ mod fat_tests {
     #[test]
     fn a_lying_universal_header_errors_instead_of_panicking() {
         // Slice offset/size past the end of the file.
-        let mut f = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])]);
+        let mut f = fat(
+            false,
+            &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])],
+        );
         f[8 + 8..8 + 12].copy_from_slice(&0xffff_0000u32.to_be_bytes());
         assert!(fat_slice("u", &f, CPU_TYPE_ARM64).is_err());
 
         // An index claiming more slices than any real file has.
-        let mut f = fat(false, &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])]);
+        let mut f = fat(
+            false,
+            &[(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"apple"[..])],
+        );
         f[4..8].copy_from_slice(&0xffff_ffffu32.to_be_bytes());
         assert!(fat_slice("u", &f, CPU_TYPE_ARM64).is_err());
 
@@ -1283,36 +1334,38 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
 fn cstr_at(sec: &[u8], off: usize) -> Option<String> {
     let rest = sec.get(off..)?;
     let end = rest.iter().position(|&b| b == 0)?;
-    std::str::from_utf8(&rest[..end]).ok().map(|s| s.to_string())
+    std::str::from_utf8(&rest[..end])
+        .ok()
+        .map(|s| s.to_string())
 }
 
 /// Advance past one attribute value. Returns None for any form whose size
 /// cannot be determined, which aborts the whole read rather than desynchronise.
 fn skip_form(p: &mut Cur, form: u64, version: u16) -> Option<()> {
     let n = match form {
-        0x01 => 8,                       // addr (64-bit targets only, as here)
-        0x0b | 0x21_00 => 1,             // data1
-        0x05 => 2,                       // data2
-        0x06 => 4,                       // data4
-        0x07 => 8,                       // data8
-        0x1e => 16,                      // data16
+        0x01 => 8,                           // addr (64-bit targets only, as here)
+        0x0b | 0x21_00 => 1,                 // data1
+        0x05 => 2,                           // data2
+        0x06 => 4,                           // data4
+        0x07 => 8,                           // data8
+        0x1e => 16,                          // data16
         0x08 => return p.cstr().map(|_| ()), // string
         0x09 => {
             let n = p.uleb()?;
             n as usize
         } // block
-        0x0a => p.u8()? as usize,        // block1
-        0x03 => 2,                       // block2
-        0x04 => 4,                       // block4
-        0x0c => 1,                       // flag
-        0x19 => 0,                       // flag_present
+        0x0a => p.u8()? as usize,            // block1
+        0x03 => 2,                           // block2
+        0x04 => 4,                           // block4
+        0x0c => 1,                           // flag
+        0x19 => 0,                           // flag_present
         0x0d => return p.sleb().map(|_| ()), // sdata
         0x0f => return p.uleb().map(|_| ()), // udata
-        0x0e | 0x17 | 0x1f | 0x10 => 4,  // strp, sec_offset, line_strp, ref_addr(32-bit)
-        0x11 => 1,                       // ref1
-        0x12 => 2,                       // ref2
-        0x13 => 4,                       // ref4
-        0x14 => 8,                       // ref8
+        0x0e | 0x17 | 0x1f | 0x10 => 4,      // strp, sec_offset, line_strp, ref_addr(32-bit)
+        0x11 => 1,                           // ref1
+        0x12 => 2,                           // ref2
+        0x13 => 4,                           // ref4
+        0x14 => 8,                           // ref8
         0x15 => return p.uleb().map(|_| ()), // ref_udata
         0x16 => {
             // indirect: the form itself is in the data
@@ -1330,16 +1383,16 @@ fn skip_form(p: &mut Cur, form: u64, version: u16) -> Option<()> {
         0x1a => return p.uleb().map(|_| ()), // strx
         0x25 => 1,                           // strx1
         0x1b => return p.uleb().map(|_| ()), // addrx
-        0x20 => 8,                       // ref_sig8
+        0x20 => 8,                           // ref_sig8
         0x22 => return p.uleb().map(|_| ()), // loclistx
         0x23 => return p.uleb().map(|_| ()), // rnglistx
-        0x26 => 2,                       // strx2
-        0x27 => 3,                       // strx3
-        0x28 => 4,                       // strx4
-        0x29 => 1,                       // addrx1
-        0x2a => 2,                       // addrx2
-        0x2b => 3,                       // addrx3
-        0x2c => 4,                       // addrx4
+        0x26 => 2,                           // strx2
+        0x27 => 3,                           // strx3
+        0x28 => 4,                           // strx4
+        0x29 => 1,                           // addrx1
+        0x2a => 2,                           // addrx2
+        0x2b => 3,                           // addrx3
+        0x2c => 4,                           // addrx4
         _ => return None,
     };
     p.skip(n)

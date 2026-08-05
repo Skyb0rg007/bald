@@ -3,7 +3,7 @@
 //! predicates, and GOT/IPLT/import demand collection. Shared by the layout
 //! and output crates so the counting and apply passes agree exactly.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rustc_hash::FxHashSet;
 
 use bald_elf::*;
@@ -19,7 +19,12 @@ use bald_resolve::{Definition, Resolution};
 /// RELATIVE/symbolic counting pass at layout and BOTH dynamic-relocation
 /// emission passes at write walk this short list instead of re-streaming
 /// every relocation in the link (three full passes on a PIE link).
-pub type ScanResult = (Vec<GotEntry>, Vec<GotTarget>, Vec<(u32, ImportKind)>, Vec<(u32, u32)>);
+pub type ScanResult = (
+    Vec<GotEntry>,
+    Vec<GotTarget>,
+    Vec<(u32, ImportKind)>,
+    Vec<(u32, u32)>,
+);
 
 /// Instruction-relaxation decision for GOT-relative relocations.
 /// Must be a pure function of the input bytes so the scan pass (deciding GOT
@@ -135,9 +140,7 @@ fn ifunc_target(
     let sym = obj.symbols.get(i)?;
     if i >= obj.first_global {
         let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
-        if let bald_resolve::Definition::Section(r) =
-            resolution.globals[gidx as usize].def
-        {
+        if let bald_resolve::Definition::Section(r) = resolution.globals[gidx as usize].def {
             let def = &files[r.file as usize].symbols[r.sym as usize];
             if def.sym_type() == STT_GNU_IFUNC {
                 return Some(GotTarget::Global(gidx));
@@ -417,16 +420,14 @@ fn scan_file_riscv64(
                         imports.push((g, ImportKind::Tls));
                     }
                 }
-                R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
-                | R_RISCV_32 | R_RISCV_64 | R_RISCV_32_PCREL
-                | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S
-                | R_RISCV_PCREL_HI20 | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S
-                | R_RISCV_CALL | R_RISCV_CALL_PLT | R_RISCV_BRANCH | R_RISCV_JAL
-                | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP
-                | R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64
-                | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64
-                | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32
-                | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
+                R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD | R_RISCV_32
+                | R_RISCV_64 | R_RISCV_32_PCREL | R_RISCV_HI20 | R_RISCV_LO12_I
+                | R_RISCV_LO12_S | R_RISCV_PCREL_HI20 | R_RISCV_PCREL_LO12_I
+                | R_RISCV_PCREL_LO12_S | R_RISCV_CALL | R_RISCV_CALL_PLT | R_RISCV_BRANCH
+                | R_RISCV_JAL | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_ADD8
+                | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
+                | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8
+                | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
                 | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {}
                 other => bail!(
                     "{}: riscv64 relocation type {} is not yet supported \
@@ -511,9 +512,7 @@ pub fn build_global_flags(
                         f |= GF_RELAXABLE;
                     }
                 }
-                Definition::Absolute(_)
-                | Definition::WeakUndef
-                | Definition::DeferredUndef => {}
+                Definition::Absolute(_) | Definition::WeakUndef | Definition::DeferredUndef => {}
             }
             if f & GF_DYNAMIC != 0 || preempt {
                 f |= GF_INTERPOSABLE;
@@ -702,31 +701,65 @@ const fn build_rclass(pie: bool, shared: bool) -> [u8; 256] {
     // Fast-path types, with their interposable import kind (the match's
     // default arm is Direct; NONE/GOTOFF64 push nothing).
     set!(R_X86_64_NONE, 0, RK_NONE);
-    set!(R_X86_64_64, RC_ABS64, if shared { RK_ABSREF } else { RK_DIRECT });
+    set!(
+        R_X86_64_64,
+        RC_ABS64,
+        if shared { RK_ABSREF } else { RK_DIRECT }
+    );
     set!(R_X86_64_PC32, 0, RK_DIRECT);
-    set!(R_X86_64_PLT32, 0, if shared { RK_PLTCALL } else { RK_DIRECT });
+    set!(
+        R_X86_64_PLT32,
+        0,
+        if shared { RK_PLTCALL } else { RK_DIRECT }
+    );
     set!(R_X86_64_PC64, 0, RK_DIRECT);
     set!(R_X86_64_PC16, 0, RK_DIRECT);
     set!(R_X86_64_PC8, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC32, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC64, 0, RK_DIRECT);
     set!(R_X86_64_GOTOFF64, 0, RK_NONE);
-    set!(R_X86_64_PLTOFF64, 0, if shared { RK_PLTCALL } else { RK_DIRECT });
+    set!(
+        R_X86_64_PLTOFF64,
+        0,
+        if shared { RK_PLTCALL } else { RK_DIRECT }
+    );
     let pie_abs = if pie { RC_PIE_ABS } else { 0 };
     set!(R_X86_64_32, pie_abs, RK_DIRECT);
     set!(R_X86_64_32S, pie_abs, RK_DIRECT);
     set!(R_X86_64_16, pie_abs, RK_DIRECT);
     set!(R_X86_64_8, pie_abs, RK_DIRECT);
-    set!(R_X86_64_DTPOFF32, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
-    set!(R_X86_64_DTPOFF64, 0, if shared { RK_DTPOFF_SH } else { RK_TLSERR });
+    set!(
+        R_X86_64_DTPOFF32,
+        0,
+        if shared { RK_DTPOFF_SH } else { RK_TLSERR }
+    );
+    set!(
+        R_X86_64_DTPOFF64,
+        0,
+        if shared { RK_DTPOFF_SH } else { RK_TLSERR }
+    );
     // Local-exec TLS: a bail arm in a shared library (full path); against
     // an imported thread-local it is the imported-TLS error.
-    set!(R_X86_64_TPOFF32, if shared { RC_FULL } else { 0 }, RK_TLSERR);
-    set!(R_X86_64_TPOFF64, if shared { RC_FULL } else { 0 }, RK_TLSERR);
+    set!(
+        R_X86_64_TPOFF32,
+        if shared { RC_FULL } else { 0 },
+        RK_TLSERR
+    );
+    set!(
+        R_X86_64_TPOFF64,
+        if shared { RC_FULL } else { 0 },
+        RK_TLSERR
+    );
     // Full-path types (GOT/TLS arms; kind nibble unused there).
     let full = [
-        R_X86_64_GOT64, R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX,
-        R_X86_64_GOTTPOFF, R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_GOTPC32_TLSDESC,
+        R_X86_64_GOT64,
+        R_X86_64_GOTPCREL,
+        R_X86_64_GOTPCRELX,
+        R_X86_64_REX_GOTPCRELX,
+        R_X86_64_GOTTPOFF,
+        R_X86_64_TLSGD,
+        R_X86_64_TLSLD,
+        R_X86_64_GOTPC32_TLSDESC,
         R_X86_64_TLSDESC_CALL,
     ];
     let mut i = 0;
@@ -817,18 +850,15 @@ pub fn scan_file(
         if sec_flags[placement.out_sec as usize] & SHF_ALLOC == 0 {
             for rela in obj.relas_for(shndx)? {
                 match rela.rtype() {
-                    R_X86_64_NONE | R_X86_64_64 | R_X86_64_32 | R_X86_64_32S
-                    | R_X86_64_16 | R_X86_64_8 | R_X86_64_PC64 | R_X86_64_PC32
-                    | R_X86_64_PC16 | R_X86_64_PC8 | R_X86_64_PLT32
-                    | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
+                    R_X86_64_NONE | R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16
+                    | R_X86_64_8 | R_X86_64_PC64 | R_X86_64_PC32 | R_X86_64_PC16 | R_X86_64_PC8
+                    | R_X86_64_PLT32 | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
                     | R_X86_64_DTPOFF64 => {}
                     other => bail!(
                         "{}: unsupported relocation {} in non-allocated section {}",
                         obj.name,
                         rtype_name(other),
-                        String::from_utf8_lossy(
-                            obj.section_name(&obj.sections[shndx])
-                        )
+                        String::from_utf8_lossy(obj.section_name(&obj.sections[shndx]))
                     ),
                 }
             }
@@ -879,9 +909,7 @@ pub fn scan_file(
                             _ => {}
                         }
                     }
-                    if let Some(g) =
-                        gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0)
-                    {
+                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                         match cls >> RK_SHIFT {
                             RK_DIRECT => imports.push((g, ImportKind::Direct)),
                             RK_ABSREF => imports.push((g, ImportKind::AbsRef)),
@@ -967,7 +995,9 @@ pub fn scan_file(
             }
             if let Some(gidx) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                 match rela.rtype() {
-                    R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX
+                    R_X86_64_GOTPCREL
+                    | R_X86_64_GOTPCRELX
+                    | R_X86_64_REX_GOTPCRELX
                     | R_X86_64_GOT64 => {
                         imports.push((gidx, ImportKind::Got));
                     }
@@ -988,8 +1018,8 @@ pub fn scan_file(
                     // whose definition genuinely lives in another DSO.
                     R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
                         if shared && gflags[gidx as usize] & GF_DYNAMIC == 0 => {}
-                    R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64
-                    | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 => bail!(
+                    R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
+                    | R_X86_64_DTPOFF64 => bail!(
                         "{}: TLS access form {} against imported `{}` is not supported \
                          (only GD/IE for imported thread-locals)",
                         obj.name,
@@ -1181,7 +1211,8 @@ pub fn got_target(
         bail!("{}: relocation references bad symbol index {i}", obj.name);
     }
     Ok(target_of(
-        (i >= obj.first_global).then(|| resolution.file_globals[file_idx as usize][i - obj.first_global]),
+        (i >= obj.first_global)
+            .then(|| resolution.file_globals[file_idx as usize][i - obj.first_global]),
         file_idx,
         sym_idx,
     ))
@@ -1231,7 +1262,9 @@ pub fn relr_addresses(
     }
     // GOT `Addr` slots holding base-relative addresses (any PIC output).
     for &(entry, goff) in &layout.got.entries {
-        let GotEntry::Addr(target) = entry else { continue };
+        let GotEntry::Addr(target) = entry else {
+            continue;
+        };
         let slot_at = layout.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
