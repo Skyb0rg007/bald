@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-211 rounds of updates follow, newest first. This section is the distillation:
+212 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,62 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 212): write the recycled resolution scratch only once
+
+Round 211 removed the full fill of resolution's persistent counting-sort
+destination. Its source scratch had an even simpler redundancy: each worker
+cleared a recycled `Vec<(u32, u32, u64, u64)>`, resized it with zero tuples,
+then immediately overwrote every element while decoding the file's global
+symbols. Unlike the shard-scattered destination, those final writes are
+already sequential, and the allocation is normally faulted from an earlier
+file on the same worker.
+
+The scratch now reserves capacity, writes its `MaybeUninit` spare prefix
+directly, and exposes the initialized length only after the symbol loop. The
+unsafe proof is exact and local: `n` is `symbols.len() - first_global`, and the
+loop visits that half-open range once, writing index `sym_idx - first_global`.
+This removes a whole pass over 24 bytes per global occurrence without a mode,
+threshold, or policy gate.
+
+On matched plain builds, one-worker instruction counts move as follows:
+
+| workload | round 211 | round 212 | delta |
+|---|---:|---:|---:|
+| W5 | 47,307,604 | 47,263,843 | -0.09% |
+| W6 | 392,013,914 | 388,972,670 | **-0.78%** |
+| W8 | 461,038,457 | 457,997,017 | **-0.66%** |
+| W10 | 568,015,893 | 566,662,487 | **-0.24%** |
+
+The unchanged mature profile clears the complete same-run production gate:
+
+| workload | round 211 | round 212 | delta |
+|---|---:|---:|---:|
+| W1 | 37,262,739 | 37,246,741 | -0.04% |
+| W5 | 46,969,594 | 46,984,870 | +0.03% |
+| W6 | 376,663,603 | 374,189,988 | **-0.65%** |
+| W8 | 437,701,742 | 435,198,636 | **-0.57%** |
+| W10 | 541,252,206 | 540,180,859 | **-0.19%** |
+| musl | 5,044,693 | 5,051,142 | +0.12% |
+| W6 null relink | 1,727,789 | 1,728,929 | +0.06% |
+
+A 201-pair native A/B put W6 at 0.997, W8 at 0.994, and W10 at 1.000 by
+paired median. Median minor faults are exactly unchanged—148 on W6, 148 on
+W8, and 139 on W10—with zero major faults. Sequential final writes therefore
+preserve first-touch order while the recycled allocation avoids later faults
+altogether.
+
+Output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`;
+the shipping binary is
+`dcffc1df43fd3af4275b474837f80de1135c27cc68fc33978aba949c2255f0a2`.
+
+The full validation set is green: 173 ELF integration tests; 50/50 ELF, 30/30
+PE, and 30/30 Mach-O differential cases; all eight 20-second fuzzers; the
+475-cycle incremental soak; byte-identical self-hosting; and the executable
+corpus. Platform-specific skips remain loud in the suite census.
 
 ## Update — 2026-08-06 (round 211): sparsely prefault the symbol-resolution counting sort
 
