@@ -886,10 +886,26 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
             })
             .collect(),
     );
+    let representative_frags: usize = scanned
+        .iter()
+        .enumerate()
+        .filter(|&(si, _)| representatives[si] as usize == si)
+        .map(|(_, scan)| scan.0.len())
+        .sum();
+    // Debug-heavy links are about 29% distinct fragments (W10: 121k/417k).
+    // Reserve 30% once so hashbrown selects the same final bucket count it
+    // would reach by repeated growth, without the grow-and-rehash passes.
+    // The old worst-case pre-size reserved for every fragment, committed 4x
+    // the eventual table footprint, and lost; keep ordinary links at zero.
+    let initial_table_capacity = if representative_frags >= 65_536 {
+        representative_frags.saturating_mul(3) / (10 * NSH)
+    } else {
+        0
+    };
     let shard_sizes: Vec<Vec<u64>> = (0..NSH)
         .into_par_iter()
         .map(|sh| {
-            let mut table: HashTable<DedupEntry> = HashTable::new();
+            let mut table: HashTable<DedupEntry> = HashTable::with_capacity(initial_table_capacity);
             let mut local = vec![0u64; nnames];
             for (si, &(scan, offsets)) in scanned.iter().enumerate() {
                 if representatives[si] as usize != si {

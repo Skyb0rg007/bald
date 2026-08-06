@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-192 rounds of updates follow, newest first. This section is the distillation:
+193 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,69 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 193): pre-size large merge-dedup tables from the observed workload
+
+Round 192 made each merge-dedup shard's SwissTable fingerprint fully random,
+then exposed the next source of avoidable work: W10 grew each of its eight
+tables repeatedly while inserting 417,148 representative fragments. Only
+121,080 fragments survive as distinct values (29.0%), distributed tightly at
+14,995-15,361 entries per shard. The grow-and-rehash path retired 12.12M
+instructions even though the final capacity class was predictable before the
+first insertion.
+
+`dedup_frags` now counts the fragments in representative sections and, for
+genuinely large jobs, reserves 30% of that count across the eight shards.
+That selects the same bucket class the W10 tables eventually reached, while
+retaining exact byte comparison as the collision authority. The 65,536-entry
+gate matters: W6/W8 have 6,028 representative fragments and W5 has 29,441, so
+ordinary links keep the zero-capacity tables and pay neither speculative
+memory nor a new allocation. This also avoids repeating an older failed
+experiment which reserved for every fragment and committed about four times
+the eventual table footprint.
+
+On the source-matched plain build, W10's whole-link callgrind count fell from
+669.89M to 658.97M (-1.63%); `dedup_frags` fell from 63.19M to 52.26M
+(-17.3%), and `reserve_rehash` from 12.12M to 1.13M. Cachegrind independently
+reports 2.51M fewer data references, 128k fewer L1 data misses, 27.5k fewer
+last-level misses, 1.29M fewer branches, and 66.7k fewer mispredictions. A
+512-entry direct-mapped duplicate cache found 185,789 repeated fragments but
+was correctly rejected: it added 5.49M instructions, 74k L1 misses and 101k
+branch mispredictions. Adaptive reservations after the first 1,024 or 4,096
+fragments were more general but recovered only about half the deterministic
+win because the first growth passes had already happened.
+
+Profile feedback required unusual care. A fresh source-matched three-pass
+profile made W10 faster but perturbed unrelated code placement by 0.6%-1.1%.
+Reusing round 192's profile was not valid either: LLVM rejected the changed
+`dedup_frags` record on its control-flow hash. Merging the old and new
+profiles gives unchanged functions six corpus passes of stable history while
+selecting the matching new record for the changed function. With that merged
+profile, 201 production-default pairs put W10 at 0.984 candidate/control;
+301 reversed pairs independently put it at about 0.979. W6/W8 were neutral
+within noise. The exact shipping one-worker, cache-off trace is:
+
+| workload | round 192 Ir | round 193 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,525,128 | 37,594,187 | +0.18% |
+| W5 | 49,407,654 | 49,309,286 | -0.19% |
+| W6 | 379,656,650 | 379,785,404 | +0.03% |
+| W8 | 440,993,257 | 441,287,722 | +0.06% |
+| W10 | 646,032,065 | 632,222,154 | **-2.14%** |
+| musl | 5,087,544 | 5,080,491 | -0.13% |
+| W6 null | 1,734,080 | 1,732,983 | -0.06% |
+
+In that final W10 pair, `dedup_frags` falls from 67,250,697 to 54,406,919
+instructions (-19.1%). Both outputs have SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`,
+execute, and the output DWARF decodes. The retained merged profile SHA-256 is
+`5dc2f7cb639f4eb666e3852b6242337bccb4a498192f486afffa31c384230684`;
+the shipping binary is
+`003fbd8ee97b83d4a6fd0c53c60bcf50060f43ff5de4f2e3f70073ca6f3ad70a`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 192): preserve hash-table entropy inside merge shards
 
