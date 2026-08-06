@@ -95,6 +95,18 @@ const _: [(); 28] = [(); size_of::<DedupEntry>()];
 /// (stable), plus the shard boundary offsets.
 type ScanSec = (&'static [FragScan], &'static [u32; NSH + 1]);
 
+struct ScannedSections {
+    sections: Vec<(ScanSec, bool)>,
+    /// First byte-identical section with the same output name and fragment
+    /// grammar. A representative points to itself.
+    representatives: Vec<u32>,
+}
+
+struct DedupScans {
+    sections: Vec<ScanSec>,
+    representatives: Vec<u32>,
+}
+
 /// Stable counting sort of one section's fragments into NSH shard groups.
 ///
 /// The scan-order staging table retains only each fragment's hash and length.
@@ -176,6 +188,82 @@ fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
     None
 }
 
+#[inline]
+fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Result<(ScanSec, bool)> {
+    let obj = &files[file_idx as usize];
+    // Warm path: the fragment boundaries, hashes (FxHasher — unkeyed,
+    // deterministic), and shard sort are pure functions of the section
+    // bytes, all pinned by the file's validated cache entry.
+    if let Some(sec) = cached_merge_scan(obj.name, shndx) {
+        return Ok((sec, true));
+    }
+    let shdr = &obj.sections[shndx as usize];
+    let data = obj.section_bytes(shndx as usize)?;
+    let hash = |b: &[u8]| {
+        let mut h = FxHasher::default();
+        h.write(b);
+        h.finish()
+    };
+    // Arena-backed, counted up front (a SIMD NUL count for strings,
+    // arithmetic otherwise): no Vec per merge section.
+    if shdr.sh_flags & SHF_STRINGS != 0 {
+        // is_mergeable validated the trailing NUL. Tiny sections (every
+        // object's `.comment`) use plain byte loops: two SIMD passes cost
+        // more in setup than the whole scan. Larger ones (`.debug_str`,
+        // rodata string pools) keep the memchr passes, which win from ~100
+        // bytes up. Unlike the persistent shard-sorted table below, this
+        // scan-order staging buffer dies after bucketing. Growing a Vec
+        // avoids a full NUL-count pass and lets the allocator recycle the
+        // storage on this worker. One slot per 32 input bytes is deliberately
+        // generous for debug strings; the bump allocator extends the rare
+        // underestimate in place.
+        let mut v = Vec::with_capacity((data.len() / 32).max(4));
+        let mut counts = [0u32; NSH];
+        let mut start = 0usize;
+        if data.len() < 128 {
+            for (pos, &b) in data.iter().enumerate() {
+                if b == 0 {
+                    let h = hash(&data[start..=pos]);
+                    v.push(FragStage {
+                        h,
+                        len: (pos + 1 - start) as u32,
+                    });
+                    counts[shard_of(h)] += 1;
+                    start = pos + 1;
+                }
+            }
+        } else {
+            for nul in memchr::memchr_iter(0, data) {
+                let h = hash(&data[start..=nul]);
+                v.push(FragStage {
+                    h,
+                    len: (nul + 1 - start) as u32,
+                });
+                counts[shard_of(h)] += 1;
+                start = nul + 1;
+            }
+        }
+        let sec = bucket_by_shard(&v, counts);
+        Ok((sec, false))
+    } else {
+        let entsize = (shdr.sh_entsize as usize).max(1);
+        let count = data.len() / entsize;
+        let v = bald_input::arena_slice_zeroed::<FragStage>(count);
+        let mut counts = [0u32; NSH];
+        for (i, slot) in v.iter_mut().enumerate() {
+            let pos = i * entsize;
+            let h = hash(&data[pos..pos + entsize]);
+            *slot = FragStage {
+                h,
+                len: entsize as u32,
+            };
+            counts[shard_of(h)] += 1;
+        }
+        let sec = bucket_by_shard(v, counts);
+        Ok((sec, false))
+    }
+}
+
 /// Scan every SHF_MERGE input section into fragments.
 ///
 /// Cache recording is NOT done here. It used to be: one
@@ -186,88 +274,142 @@ fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
 /// full by the default configuration. The scan now returns whether each
 /// section came from the cache, and the caller records the whole batch
 /// under one pair of locks.
-fn scan_merge_sections(
-    files: &[FileRef],
-    merge_inputs: &[(u32, u32)],
-) -> Result<Vec<(ScanSec, bool)>> {
-    bald_input::par_collect_ok(merge_inputs.par_iter().map(
-        |&(file_idx, shndx)| -> Result<(ScanSec, bool)> {
-            let obj = &files[file_idx as usize];
-            // Warm path: the fragment boundaries, hashes (FxHasher —
-            // unkeyed, deterministic), and shard sort are pure functions
-            // of the section bytes, all pinned by the file's validated
-            // cache entry.
-            if let Some(sec) = cached_merge_scan(obj.name, shndx) {
-                return Ok((sec, true));
-            }
-            let shdr = &obj.sections[shndx as usize];
-            let data = obj.section_bytes(shndx as usize)?;
-            let hash = |b: &[u8]| {
+fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result<ScannedSections> {
+    struct WholeKey {
+        h: u64,
+        name: &'static [u8],
+        strings: u64,
+        entsize: u64,
+        data: &'static [u8],
+    }
+    struct WholeEntry {
+        h: u64,
+        si: u32,
+    }
+
+    // Most compiler-generated merge sections are exact whole-section
+    // duplicates (`.comment` is the extreme case). When the entire candidate
+    // corpus is small, hash it once and retain only the first exact occurrence
+    // for fragment scanning and dedup. The byte budget is the guardrail: a
+    // debug link with tens of MiB of mostly-unique strings must not acquire a
+    // second whole-content pass. Hash equality is only routing; bytes and
+    // fragment grammar are checked before an alias is accepted.
+    const WHOLE_DEDUP_MIN_SECTIONS: usize = 2048;
+    const WHOLE_DEDUP_BYTE_BUDGET: u64 = 1 << 20;
+    let stats = std::env::var_os("BALD_BIN_STATS").is_some();
+    let enough_sections = merge_inputs.len() >= WHOLE_DEDUP_MIN_SECTIONS;
+    let total_bytes: u64 = if enough_sections || stats {
+        merge_inputs
+            .iter()
+            .map(|&(f, s)| files[f as usize].sections[s as usize].sh_size)
+            .sum()
+    } else {
+        0
+    };
+    let whole_enabled = enough_sections && total_bytes <= WHOLE_DEDUP_BYTE_BUDGET;
+    if !whole_enabled {
+        if stats {
+            eprintln!(
+                "merge.whole_dedup: 0/{} sections aliased ({:.1} MB, enabled=false)",
+                merge_inputs.len(),
+                total_bytes as f64 / 1e6,
+            );
+        }
+        let sections = bald_input::par_collect_ok(
+            merge_inputs
+                .par_iter()
+                .map(|&input| scan_merge_section(files, input)),
+        )?;
+        return Ok(ScannedSections {
+            sections,
+            representatives: (0..merge_inputs.len() as u32).collect(),
+        });
+    }
+
+    let (representatives, unique) = {
+        let keys: Vec<WholeKey> = bald_input::par_collect_ok(merge_inputs.par_iter().map(
+            |&(file_idx, shndx)| -> Result<WholeKey> {
+                let obj = &files[file_idx as usize];
+                let shdr = &obj.sections[shndx as usize];
+                let data = obj.section_bytes(shndx as usize)?;
                 let mut h = FxHasher::default();
-                h.write(b);
-                h.finish()
+                h.write(data);
+                Ok(WholeKey {
+                    h: h.finish(),
+                    name: output_name(obj.section_name(shdr)),
+                    strings: shdr.sh_flags & SHF_STRINGS,
+                    entsize: shdr.sh_entsize,
+                    data,
+                })
+            },
+        ))?;
+        let mut whole: HashTable<WholeEntry> = HashTable::new();
+        let mut representatives = Vec::with_capacity(keys.len());
+        let mut unique = Vec::new();
+        for (si, key) in keys.iter().enumerate() {
+            let rep = match whole.entry(
+                key.h,
+                |e| {
+                    let old = &keys[e.si as usize];
+                    old.h == key.h
+                        && old.strings == key.strings
+                        && old.entsize == key.entsize
+                        && (std::ptr::eq(old.name, key.name) || old.name == key.name)
+                        && old.data == key.data
+                },
+                |e| e.h,
+            ) {
+                hashbrown::hash_table::Entry::Occupied(e) => e.get().si,
+                hashbrown::hash_table::Entry::Vacant(e) => {
+                    let si = si as u32;
+                    e.insert(WholeEntry { h: key.h, si });
+                    unique.push(si);
+                    si
+                }
             };
-            // Arena-backed, counted up front (a SIMD NUL count for
-            // strings, arithmetic otherwise): no Vec per merge section.
-            if shdr.sh_flags & SHF_STRINGS != 0 {
-                // is_mergeable validated the trailing NUL. Tiny sections
-                // (every object's `.comment`) use plain byte loops: two
-                // SIMD passes cost more in setup than the whole scan.
-                // Larger ones (`.debug_str`, rodata string pools) keep
-                // the memchr passes, which win from ~100 bytes up.
-                // Unlike the persistent shard-sorted table below, this
-                // scan-order staging buffer dies after bucketing. Growing a
-                // Vec avoids a full NUL-count pass and lets the allocator
-                // recycle the storage on this worker. One slot per 32 input
-                // bytes is deliberately generous for debug strings; the bump
-                // allocator extends the rare underestimate in place.
-                let mut v = Vec::with_capacity((data.len() / 32).max(4));
-                let mut counts = [0u32; NSH];
-                let mut start = 0usize;
-                if data.len() < 128 {
-                    for (pos, &b) in data.iter().enumerate() {
-                        if b == 0 {
-                            let h = hash(&data[start..=pos]);
-                            v.push(FragStage {
-                                h,
-                                len: (pos + 1 - start) as u32,
-                            });
-                            counts[shard_of(h)] += 1;
-                            start = pos + 1;
-                        }
-                    }
-                } else {
-                    for nul in memchr::memchr_iter(0, data) {
-                        let h = hash(&data[start..=nul]);
-                        v.push(FragStage {
-                            h,
-                            len: (nul + 1 - start) as u32,
-                        });
-                        counts[shard_of(h)] += 1;
-                        start = nul + 1;
-                    }
+            representatives.push(rep);
+        }
+        (representatives, unique)
+    };
+    if stats {
+        let duplicates = representatives
+            .iter()
+            .enumerate()
+            .filter(|&(si, &rep)| si != rep as usize)
+            .count();
+        eprintln!(
+            "merge.whole_dedup: {duplicates}/{} sections aliased ({:.1} MB, enabled={whole_enabled})",
+            merge_inputs.len(),
+            total_bytes as f64 / 1e6,
+        );
+    }
+
+    let unique_scans: Vec<(ScanSec, bool)> = bald_input::par_collect_ok(
+        unique
+            .par_iter()
+            .map(|&si| scan_merge_section(files, merge_inputs[si as usize])),
+    )?;
+    let mut rep_scans: Vec<Option<(ScanSec, bool)>> = vec![None; merge_inputs.len()];
+    for (&si, scan) in unique.iter().zip(unique_scans) {
+        rep_scans[si as usize] = Some(scan);
+    }
+    let sections = representatives
+        .iter()
+        .enumerate()
+        .map(|(si, &rep)| {
+            if si != rep as usize {
+                let (file_idx, shndx) = merge_inputs[si];
+                if let Some(sec) = cached_merge_scan(files[file_idx as usize].name, shndx) {
+                    return (sec, true);
                 }
-                let sec = bucket_by_shard(&v, counts);
-                Ok((sec, false))
-            } else {
-                let entsize = (shdr.sh_entsize as usize).max(1);
-                let count = data.len() / entsize;
-                let v = bald_input::arena_slice_zeroed::<FragStage>(count);
-                let mut counts = [0u32; NSH];
-                for (i, slot) in v.iter_mut().enumerate() {
-                    let pos = i * entsize;
-                    let h = hash(&data[pos..pos + entsize]);
-                    *slot = FragStage {
-                        h,
-                        len: entsize as u32,
-                    };
-                    counts[shard_of(h)] += 1;
-                }
-                let sec = bucket_by_shard(v, counts);
-                Ok((sec, false))
             }
-        },
-    ))
+            rep_scans[rep as usize].expect("representative scan")
+        })
+        .collect();
+    Ok(ScannedSections {
+        sections,
+        representatives,
+    })
 }
 
 /// Is this a section whose contents we deduplicate at fragment granularity?
@@ -599,23 +741,28 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
 fn record_and_strip(
     files: &[FileRef],
     merge_inputs: &[(u32, u32)],
-    scanned: Vec<(ScanSec, bool)>,
-) -> Vec<ScanSec> {
-    bald_input::cache::record_mergescan_batch(merge_inputs.iter().zip(scanned.iter()).map(
-        |(&(file_idx, shndx), &(sec, hit))| {
-            (
-                files[file_idx as usize].name,
-                bald_input::cache::MergeScanSec {
-                    shndx,
-                    nfrags: sec.0.len() as u32,
-                    offsets: bytemuck::cast_slice(&sec.1[..]),
-                    frags: bytemuck::cast_slice(sec.0),
-                },
-                hit,
-            )
-        },
-    ));
-    scanned.into_iter().map(|(sec, _)| sec).collect()
+    scanned: ScannedSections,
+) -> DedupScans {
+    bald_input::cache::record_mergescan_batch(
+        merge_inputs.iter().zip(scanned.sections.iter()).map(
+            |(&(file_idx, shndx), &(sec, hit))| {
+                (
+                    files[file_idx as usize].name,
+                    bald_input::cache::MergeScanSec {
+                        shndx,
+                        nfrags: sec.0.len() as u32,
+                        offsets: bytemuck::cast_slice(&sec.1[..]),
+                        frags: bytemuck::cast_slice(sec.0),
+                    },
+                    hit,
+                )
+            },
+        ),
+    );
+    DedupScans {
+        sections: scanned.sections.into_iter().map(|(sec, _)| sec).collect(),
+        representatives: scanned.representatives,
+    }
 }
 
 /// Everything about SHF_MERGE dedup that depends only on section CONTENT:
@@ -638,7 +785,10 @@ pub struct PreDedup {
     name_align: Vec<u64>,
     /// Name index per merge input.
     sec_ni: Vec<u32>,
-    frag_tables: Vec<&'static mut [MergeFrag]>,
+    representatives: Vec<u32>,
+    /// Only whole-section representatives own a fragment table. Exact
+    /// duplicates share that table after it has been rebased.
+    frag_tables: Vec<Option<&'static mut [MergeFrag]>>,
     /// Deduped bytes per shard, per name index.
     shard_sizes: Vec<Vec<u64>>,
 }
@@ -651,7 +801,11 @@ pub struct PreDedup {
 /// functions of the input alone, not of scheduling. (A serial dedup here
 /// measured ~8M instructions on a 300-object -g C++ link — .debug_str
 /// duplicates the same mangled names in every object.)
-fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scanned: Vec<ScanSec>) -> PreDedup {
+fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans) -> PreDedup {
+    let DedupScans {
+        sections: scanned,
+        representatives,
+    } = scans;
     let nsec = merge_inputs.len();
     let mut names: Vec<&'static [u8]> = Vec::new();
     let mut name_meta: Vec<(u64, u32)> = Vec::new();
@@ -686,12 +840,15 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scanned: Vec<Scan
     // The fragment tables don't depend on interning order — allocate and
     // fill them in parallel (the zero-fill of ~1MB of MergeFrag slots was
     // most of the old serial phase's time).
-    let mut frag_tables: Vec<&'static mut [MergeFrag]> = (0..nsec)
+    let mut frag_tables: Vec<Option<&'static mut [MergeFrag]>> = (0..nsec)
         .into_par_iter()
         .map(|si| {
+            if representatives[si] as usize != si {
+                return None;
+            }
             // Pre-filled, not virgin pages: shards write their own fragments'
             // slots, scattered across this table — see `bucket_by_shard`.
-            bald_input::arena_slice(
+            Some(bald_input::arena_slice(
                 scanned[si].0.len(),
                 MergeFrag {
                     in_off: 0,
@@ -699,7 +856,7 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scanned: Vec<Scan
                     len: 0,
                     owned: false,
                 },
-            )
+            ))
         })
         .collect();
     let nnames = names.len();
@@ -720,7 +877,10 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scanned: Vec<Scan
     let tables_ptr = FragTables(
         frag_tables
             .iter_mut()
-            .map(|s| (s.as_mut_ptr(), s.len()))
+            .map(|s| {
+                s.as_mut()
+                    .map_or((std::ptr::null_mut(), 0), |s| (s.as_mut_ptr(), s.len()))
+            })
             .collect(),
     );
     let shard_sizes: Vec<Vec<u64>> = (0..NSH)
@@ -729,6 +889,9 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scanned: Vec<Scan
             let mut table: HashTable<DedupEntry> = HashTable::new();
             let mut local = vec![0u64; nnames];
             for (si, &(scan, offsets)) in scanned.iter().enumerate() {
+                if representatives[si] as usize != si {
+                    continue;
+                }
                 let own = &scan[offsets[sh] as usize..offsets[sh + 1] as usize];
                 if own.is_empty() {
                     continue;
@@ -792,6 +955,7 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scanned: Vec<Scan
         name_meta,
         name_align,
         sec_ni,
+        representatives,
         frag_tables,
         shard_sizes,
     }
@@ -2034,6 +2198,7 @@ fn finish_bin(
             name_meta,
             name_align,
             sec_ni,
+            representatives,
             mut frag_tables,
             shard_sizes,
         } = pd;
@@ -2091,6 +2256,9 @@ fn finish_bin(
             .par_iter_mut()
             .enumerate()
             .for_each(|(si, frags)| {
+                let Some(frags) = frags.as_mut() else {
+                    return;
+                };
                 let osec = sec_out[si] as usize;
                 let (scan, offsets) = scanned[si];
                 for sh in 0..NSH {
@@ -2100,13 +2268,23 @@ fn finish_bin(
                     }
                 }
             });
-        for (si, frags) in frag_tables.into_iter().enumerate() {
+        let frag_tables: Vec<Option<&'static [MergeFrag]>> = frag_tables
+            .into_iter()
+            .map(|frags| frags.map(|frags| &*frags))
+            .collect();
+        for (si, &rep) in representatives.iter().enumerate() {
             let (file_idx, shndx) = merge_inputs[si];
             // MERGE_SEC placements do not otherwise use `offset`; carrying
             // the dense map index there replaces every later (file, section)
             // hash probe with two indexed loads and costs no extra table.
             placements[file_idx as usize][shndx as usize].offset = merge.len() as u64;
-            merge.push(FragMap::new(sec_out[si], frags));
+            let frags = frag_tables[rep as usize].expect("representative fragment table");
+            merge.push(if rep as usize == si {
+                FragMap::new(sec_out[si], frags)
+            } else {
+                debug_assert_eq!(sec_out[si], sec_out[rep as usize]);
+                FragMap::alias(sec_out[si], frags)
+            });
         }
         fmark("merge_2cd");
     }

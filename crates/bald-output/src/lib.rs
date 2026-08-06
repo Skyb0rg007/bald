@@ -564,6 +564,7 @@ pub fn write(
                 // it so the uncompressed strings don't overwrite the blob and
                 // overrun the now smaller section.
                 layout.outsecs[fm.outsec as usize].flags & SHF_COMPRESSED == 0
+                    && fm.owns_fragments()
                     && fm.frags.iter().any(|f| f.owned)
             })
             .collect();
@@ -1875,7 +1876,7 @@ pub fn compress_debug_sections(
         // so the assembled buffer matches what `write` would have emitted.
         if ok && is_merge {
             for (&(fi, shndx), fm) in layout.merge_inputs.iter().zip(layout.merge.iter()) {
-                if fm.outsec != idx as u32 {
+                if fm.outsec != idx as u32 || !fm.owns_fragments() {
                     continue;
                 }
                 let Ok(data) = files[fi as usize].section_bytes(shndx as usize) else {

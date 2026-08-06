@@ -62,17 +62,18 @@ linker build.
 
 ### Where it leaves the linker
 
-bald beats mold on all six workloads (1.44x-1.94x). Against wild it wins the
-three many-small-input links (musl 1.97x, W1 1.75x, W5 1.57x) and has brought
-W10 into the arm-order envelope. Round 168 corrected cross-arm contamination
-from Bald's background cache child: cache-off floors put W6 at 1.066x and W8
-at 1.137x Wild. W10 was 1.56x at discovery. Round 164 corrected round 163's
+bald beats mold on all six workloads (1.44x-1.94x). Round 188's final
+cache-off standings also put it ahead of wild on all six: 1.09x-1.18x on the
+three large links and 1.38x-2.18x on the smaller/archive-heavy links by the
+minimum or median. Round 168 corrected cross-arm contamination from Bald's
+background cache child; W6 and W8 were still 1.066x and 1.137x behind Wild at
+that point. W10 was 1.56x behind at discovery. Round 164 corrected round 163's
 closure: the layout->write barrier is structural, but independent work
 *inside* layout and required pre-return teardown were still movable.
 
 ## How to measure this linker
 
-187 rounds of updates follow, newest first. This section is the distillation:
+188 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -152,6 +153,79 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 188): deduplicate exact merge sections before parsing fragments
+
+The W8 merge prescan looked irreducible because it had to parse, hash, shard,
+and fragment-deduplicate 9,391 `SHF_MERGE` sections. Looking one level above
+the fragment algorithm exposed the missing invariant: 8,778 of those sections
+(93.5%) are exact whole-section duplicates, while their combined contents are
+only 0.7 MiB. Bald now hashes that small corpus once, scans and deduplicates
+only the first exact occurrence, and lets every later occurrence share the
+representative's finished `FragMap`.
+
+The hash is only a routing hint. An alias requires the same canonical output
+name, string/non-string fragment grammar, entry size, and byte-for-byte
+contents, so collisions cannot affect correctness. Representatives alone own
+and emit fragments; aliases share their immutable offset map for relocations
+but are excluded from the merge writer and debug-compression assembler. First
+occurrence wins in input order, preserving deterministic output order.
+
+The apparently obvious version was not generally fast. Hashing every merge
+section added a second 19.9 MiB content pass to W10, where only 1,662 of 3,296
+sections repeat, and regressed it 2.8%; W5 regressed 2.2%. Even a 128-byte
+per-section cap retained enough lookup/setup work to lose on those shapes.
+The final algorithm therefore runs only with at least 2,048 merge sections
+and at most 1 MiB of total merge contents. Smaller or byte-heavy links jump
+straight into the old scanner without even computing a byte total or building
+the representative table. The gate is a workload-shape guardrail, not a
+correctness dependency.
+
+On the source-matched plain build, 301 interleaved pairs against round 187
+gave paired ratios of 0.987 on W6 and 0.984 on W8; W5 was 1.010 (about 0.05
+ms). The deterministic one-worker instruction comparison separates the real
+effect from that sub-millisecond wall noise:
+
+| workload | round 187 Ir | round 188 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,091,354 | 37,395,448 | +0.81% |
+| W5 | 50,142,790 | 50,417,435 | +0.54% |
+| W6 | 414,552,525 | 401,220,349 | **-3.21%** |
+| W8 | 483,577,444 | 470,250,669 | **-2.75%** |
+| musl | 5,573,053 | 5,580,747 | +0.13% |
+| W6 null | 1,735,245 | 1,739,676 | +0.25% |
+
+After the canonical source-matched three-pass PGO retrain, 101 cache-off,
+production-default pairs gave paired ratios of 0.980 (W6), 0.980 (W8), 1.006
+(W10), 1.005 (W5), 1.006 (W1), and 1.006 (musl). The final PGO instruction
+gate improves W6 by 3.84% and W8 by 3.53%; W1 +0.37%, W5 +0.25%, musl +0.82%,
+and W6 null -0.20% all remain inside the 1.50% ceiling.
+
+The corresponding 101-run interleaved standings against Wild used unique
+outputs, disabled Bald's cache child, production defaults, and executed every
+linked program:
+
+| workload | Bald minimum / median | Wild minimum / median | Wild/Bald |
+|---|---:|---:|---:|
+| W6 | **22.37 / 25.53 ms** | 24.38 / 29.38 ms | 1.09x / 1.15x |
+| W8 | **22.27 / 24.21 ms** | 22.89 / 26.22 ms | 1.03x / 1.08x |
+| W10 | **25.79 / 34.00 ms** | 28.58 / 40.12 ms | 1.11x / 1.18x |
+| W5 | **4.75 / 5.72 ms** | 6.62 / 7.87 ms | 1.39x / 1.38x |
+| W1 | **5.43 / 5.93 ms** | 11.47 / 12.92 ms | 2.11x / 2.18x |
+| musl | **2.00 / 2.29 ms** | 3.81 / 4.21 ms | 1.91x / 1.84x |
+
+W6 and W8 remain byte-identical to round 187 and execute, with SHA-256
+respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`.
+The source-matched profile SHA-256 is
+`6273598f6542904158b1aecebb1faf925aa36e151452606de4bd9b88352f7437`;
+the shipping binary is
+`e66812dd30e1664f55d8d4b456bedae535a7b97efcd8d5ccd7ea2e320964581c`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 187): overlap both halves of the build-ID hash
 

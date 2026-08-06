@@ -560,6 +560,10 @@ pub struct FragMap {
     /// Fragments in input order, arena-backed (one table per mergeable
     /// input section, alive for the rest of the link).
     pub frags: &'static [MergeFrag],
+    /// False when this input is an exact whole-section duplicate sharing the
+    /// first occurrence's fragment table. Offset mapping is identical, but
+    /// only the representative may emit bytes.
+    whole_owner: bool,
     /// Radix accelerator, built LAZILY on the first lookup: `bucket[b]` is
     /// the index of the last fragment whose `in_off` is at or below the
     /// bucket floor `b << SHIFT` (0 while no fragment starts that early).
@@ -580,8 +584,23 @@ impl FragMap {
         FragMap {
             outsec,
             frags,
+            whole_owner: true,
             bucket: std::sync::OnceLock::new(),
         }
+    }
+
+    pub fn alias(outsec: u32, frags: &'static [MergeFrag]) -> Self {
+        FragMap {
+            outsec,
+            frags,
+            whole_owner: false,
+            bucket: std::sync::OnceLock::new(),
+        }
+    }
+
+    #[inline]
+    pub fn owns_fragments(&self) -> bool {
+        self.whole_owner
     }
 
     /// Map an input-section offset to its absolute output address.
