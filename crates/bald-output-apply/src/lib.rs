@@ -120,6 +120,13 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
     let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
 
     let mut last_merge: Option<(u32, &bald_layout_types::FragMap, u64)> = None;
+    // Merge-heavy debug links repeatedly name the same short working set of
+    // string offsets, but almost never twice in a row. Keep a 32-entry direct
+    // memo per job. MaybeUninit makes its cold/no-merge cost just the validity
+    // mask: only slots whose bit is set are read. A section switch clears the
+    // mask, so entries need store only (input offset, mapped offset).
+    let mut merge_cache = [std::mem::MaybeUninit::<(u64, u64)>::uninit(); 32];
+    let mut merge_cache_valid = 0u32;
     let mut i = 0;
     // Four things were tried in this loop and none paid. Recorded with their
     // measurements so the next person spends the time elsewhere.
@@ -232,13 +239,40 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                     let fm = &layout.merge[p.offset as usize];
                     let base = layout.outsecs[fm.outsec as usize].addr;
                     last_merge = Some((shndx, fm, base));
+                    if MERGE_FIRST {
+                        merge_cache_valid = 0;
+                    }
                     (fm, base)
                 }
             };
             let in_off = sym.st_value.wrapping_add(a as u64);
-            s = (base
-                + fm.map_offset(in_off)
-                    .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?) as i64;
+            let mapped;
+            if MERGE_FIRST {
+                let ci = in_off as usize & (merge_cache.len() - 1);
+                let bit = 1u32 << ci;
+                let cached = if merge_cache_valid & bit != 0 {
+                    // SAFETY: a validity bit is set only after its slot is written.
+                    Some(unsafe { merge_cache[ci].assume_init_ref() })
+                } else {
+                    None
+                };
+                if let Some(&(cached_in, cached_out)) = cached
+                    && cached_in == in_off
+                {
+                    mapped = cached_out;
+                } else {
+                    mapped = fm
+                        .map_offset(in_off)
+                        .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?;
+                    merge_cache[ci].write((in_off, mapped));
+                    merge_cache_valid |= bit;
+                }
+            } else {
+                mapped = fm
+                    .map_offset(in_off)
+                    .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?;
+            }
+            s = (base + mapped) as i64;
             a = 0;
         }
         let p = (job.addr + off as u64) as i64;

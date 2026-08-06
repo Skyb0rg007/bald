@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-195 rounds of updates follow, newest first. This section is the distillation:
+196 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,65 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 196): memoize the recurring merge-offset working set
+
+Round 195 made each individual fragment lookup cheaper, but W10 still made
+1,001,171 of them. A census of the actual relocation streams exposed a
+non-obvious reuse shape: fewer than 1% of merge offsets repeat immediately,
+yet 58.2% repeat somewhere within the same input merge section. This is why a
+conventional last-value cache looks pointless even though substantial reuse
+is present. A 32-entry direct map captures about 45% of the executed lookups;
+64 entries capture more, but not enough to pay for their larger hot footprint.
+
+The merge-heavy relocation specialization now keeps that 32-entry memo on
+each copy job's stack. Its index is the low five bits of the input offset and
+each valid entry stores the exact input offset and mapped output offset. The
+existing last-section cache tells us exactly when the target merge section
+changes, so clearing one `u32` validity mask on that transition removes the
+need to tag all 32 entries with a section index. The complete memo is 512
+bytes. `MaybeUninit` avoids filling it on entry; a slot is read only after its
+validity bit is set. The `MERGE_FIRST` const generic compiles the entire memo
+out of ordinary links and AArch64.
+
+That compact representation mattered. Storing the section index in every
+entry made the table 768 bytes and cost 4.92M more W10 instructions. A compact
+64-entry table removed another 2.85M instructions, but was about 0.1% slower
+in 301 production-default pairs, so it was rejected. The retained exact PGO
+binary falls from 629,721,591 to 613,326,917 one-worker W10 instructions
+(-2.60%), eliminating about 450,000 complete fragment-map walks. Cachegrind
+independently reports 8.35M fewer data reads, 3.76M fewer conditional
+branches and 145k fewer conditional mispredictions. It adds 2.10M memo writes,
+but only 5,988 L1 write misses, and last-level misses are effectively flat.
+
+The matching relocation profile needed the same separation from stable
+history as round 194. An equal old/new merge perturbed unrelated code layout
+by as much as 1.29%. Giving the round-195 profile 1000:1 weight preserves its
+unchanged-function decisions, while the changed relocation function can only
+take a matching record from the new three-pass corpus profile. The resulting
+same-run gate is neutral outside W10:
+
+| workload | round 195 Ir | round 196 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,250,557 | 37,300,290 | +0.13% |
+| W5 | 49,565,943 | 49,511,973 | -0.10% |
+| W6 | 379,405,502 | 379,212,716 | -0.05% |
+| W8 | 440,397,524 | 440,235,137 | -0.03% |
+| W10 | 629,721,591 | 613,326,917 | **-2.60%** |
+| musl | 5,088,058 | 5,084,425 | -0.07% |
+| W6 null | 1,731,102 | 1,731,212 | +0.00% |
+
+Two exact-binary 301-pair runs with reversed arms put W10 at 0.997 and
+approximately 0.996 candidate/control. The output remains byte-identical with
+SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`,
+executes, and its DWARF decodes. The retained profile SHA-256 is
+`f01e0dd7689f3a529d816813f6b16343c1480af865de34e8dd88307358ac07fd`;
+the shipping binary is
+`cc75ad302686b9d70e24202f38c0223cffae56b9a77581d6fa9779390e4eda0c`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential cases; all eight 20-second fuzzers; the 475-cycle
+incremental soak; byte-identical self-hosting; and the executable corpus.
 
 ## Update — 2026-08-06 (round 195): build lazy fragment radices without writing every slot twice
 
