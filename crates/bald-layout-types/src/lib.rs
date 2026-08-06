@@ -688,12 +688,16 @@ impl FragMap {
                 return &[];
             };
             let nb = (last.in_off as usize >> FRAG_BUCKET_SHIFT) + 1;
-            let mut b = vec![0u32; nb];
+            // Every slot is assigned below. Write through spare capacity so
+            // the allocator does not zero the index immediately before this
+            // pass overwrites it.
+            let mut bucket: Vec<u32> = Vec::with_capacity(nb);
+            let slots = &mut bucket.spare_capacity_mut()[..nb];
             // Same shape as the lookup walk, and the same reason for writing
             // it as a slice walk rather than an index: fi only ever advances,
             // so the whole build is one pass over the fragments.
             let mut fi = 0usize;
-            for (bi, slot) in b.iter_mut().enumerate() {
+            for (bi, slot) in slots.iter_mut().enumerate() {
                 let lim = (bi as u64) << FRAG_BUCKET_SHIFT;
                 for f in &self.frags[fi.saturating_add(1).min(self.frags.len())..] {
                     if (f.in_off as u64) > lim {
@@ -701,9 +705,11 @@ impl FragMap {
                     }
                     fi += 1;
                 }
-                *slot = fi as u32;
+                slot.write(fi as u32);
             }
-            Vec::leak(b)
+            // SAFETY: the loop writes each of the `nb` spare slots exactly once.
+            unsafe { bucket.set_len(nb) };
+            Vec::leak(bucket)
         })
     }
 }

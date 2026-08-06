@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-194 rounds of updates follow, newest first. This section is the distillation:
+195 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,57 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 195): build lazy fragment radices without writing every slot twice
+
+Round 194's relocation work made `FragMap::map_offset` the next clear W10
+target. Its lazy 64-byte radix is built for 2,035 merge sections and contains
+309,976 `u32` slots. The builder allocated each index with `vec![0; nb]`, then
+immediately walked the same complete slice and overwrote every zero with the
+fragment index at that bucket floor. The initial fill had no semantic purpose:
+there is no early exit, and no bucket is left unwritten.
+
+The builder now allocates capacity, writes every element through the vector's
+`MaybeUninit` spare-capacity slice, and sets the length only after all slots
+are initialized. The unsafe operation is narrow and auditable: the loop is
+over the exact `[..nb]` spare slice and writes its current slot once on every
+iteration. The existing lazy policy is unchanged, so links that never look up
+merge offsets still build no radix at all.
+
+One-worker W10 with the exact merged PGO profile falls from 633,087,453 to
+629,716,500 instructions (-0.53%). The builder itself falls from 10,775,130
+to 9,772,194 instructions (-9.3%). Cachegrind independently reports 1.16M
+fewer data writes and 0.96M fewer conditional branches; L1 and last-level
+misses are effectively unchanged. The complete same-run gate is:
+
+| workload | round 194 Ir | round 195 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,378,053 | 37,256,395 | -0.33% |
+| W5 | 49,567,981 | 49,564,288 | -0.01% |
+| W6 | 379,149,017 | 379,388,833 | +0.06% |
+| W8 | 440,169,458 | 440,406,323 | +0.05% |
+| W10 | 633,087,453 | 629,716,500 | **-0.53%** |
+| musl | 5,091,370 | 5,093,427 | +0.04% |
+| W6 null | 1,730,782 | 1,727,974 | -0.16% |
+
+Two 301-pair production-default runs, with the arms reversed, put W10 at
+1.001 candidate/control and then approximately 0.999. The deterministic work
+reduction therefore does not yet resolve above wall-clock noise, and is not
+claimed as one. A denser 32-byte radix removed more walk instructions but
+added cache misses and reproducibly lost about 0.3%-0.4% wall time. Packing
+its indices to 16 bits restored the old footprint, but the required per-lookup
+representation dispatch made plain W10 3.07M instructions worse. A 16-byte
+radix was worse still. All were reverted.
+
+W10 remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile SHA-256 is
+`67b2426776294389a84d16cc95b355136c88d1b530db4b6ce3e519f98d87f961`;
+the shipping binary is
+`5aee49997c1a13db2af85dbf9cd69bf963e50a0affd9c7b5c325256af6f2d826`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential cases; all eight 20-second fuzzers; the 475-cycle
+incremental soak; self-hosting; and the executable corpus.
 
 ## Update — 2026-08-06 (round 194): skip discarded symbol-value loads on merge-heavy relocations
 
