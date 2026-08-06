@@ -187,10 +187,28 @@ fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
             let offsets: &'static [u32] = bytemuck::cast_slice(&blob[obytes.0..obytes.1]);
             let offsets: &'static [u32; NSH + 1] = offsets.try_into().ok()?;
             let frags: &'static [FragScan] = bytemuck::cast_slice(&blob[fbytes.0..fbytes.1]);
-            // Internal consistency: the shard offsets must partition the
-            // fragment table.
-            if *offsets.last()? as usize != frags.len() {
+            // Internal consistency: shard offsets partition the fragment
+            // table and `fi` is a permutation of 0..len. The latter upholds
+            // both the bounds and disjointness of dedup_frags' parallel raw
+            // writes.
+            if offsets[0] != 0
+                || *offsets.last()? as usize != frags.len()
+                || offsets.windows(2).any(|w| w[0] > w[1])
+            {
                 return None;
+            }
+            let mut seen = vec![0u64; frags.len().div_ceil(64)];
+            for e in frags {
+                let fi = e.fi as usize;
+                if fi >= frags.len() {
+                    return None;
+                }
+                let bit = 1u64 << (fi & 63);
+                let word = &mut seen[fi >> 6];
+                if *word & bit != 0 {
+                    return None;
+                }
+                *word |= bit;
             }
             return Some((frags, offsets));
         }
@@ -2302,7 +2320,14 @@ fn finish_bin(
                 for sh in 0..NSH {
                     let base = shard_base[osec][sh] as u32;
                     for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                        frags[e.fi as usize].out_off += base;
+                        let fi = e.fi as usize;
+                        debug_assert!(fi < frags.len());
+                        // SAFETY: fresh scans assign `fi` from
+                        // `enumerate()` over exactly this table's length;
+                        // cached scans validate the same invariant above.
+                        unsafe {
+                            frags.get_unchecked_mut(fi).out_off += base;
+                        }
                     }
                 }
             });

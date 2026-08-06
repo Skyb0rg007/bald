@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-199 rounds of updates follow, newest first. This section is the distillation:
+200 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,64 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 200): validate cached fragment indices once, not every rebase
+
+Phase 2d rebases every deduplicated fragment's shard-local output offset.
+`FragScan::fi` is guaranteed to index the matching `MergeFrag` table: fresh
+scans assign it from `enumerate()` over exactly that table length. Bald still
+used safe slice indexing for all 417,148 W10 fragments, repeating a bounds
+check after the construction proof.
+
+Warm-cache records complicated the obvious optimization. Their fragment
+indices came from persistent bytes, and `cached_merge_scan` checked the blob
+extent and final shard boundary but not each `fi`. More importantly, the
+parallel dedup scatter already used `ptr.add(fi).write(...)`; a corrupt cache
+could therefore turn an unchecked index into undefined behavior before the
+rebase pass was reached. The decoder now validates monotone shard boundaries
+and that `fi` is a complete permutation of `0..len` (a compact bitset rejects
+both out-of-range and duplicate indices). With both fresh and cached sources
+establishing the invariant, rebase uses one documented unchecked lookup per
+fragment. Validation is paid only when decoding a warm cache record; the hot
+cold-link rebase no longer repeats it.
+
+Exact one-worker W10 falls from 588,982,107 to 588,538,802 instructions
+(-0.075%), with byte-identical output. Cachegrind reports 423,836 fewer
+instructions, 415,524 fewer total branches, and 62,443 fewer total branch
+mispredictions; last-level reads/writes move by -74/-58. Its simple cache model
+attributes 811k additional data reads but only 2.6k additional writes to the
+reshaped loop. Two exact-binary 301-pair runs with reversed arms bracket
+candidate/control at 1.002 and approximately 0.994, unresolved at this scale;
+the safety fix does not claim a wall-clock win. The complete same-run gate is
+clean:
+
+| workload | round 199 Ir | round 200 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,401,370 | 37,399,511 | +0.00% |
+| W5 | 49,164,399 | 49,117,889 | -0.09% |
+| W6 | 381,824,955 | 381,840,152 | +0.00% |
+| W8 | 442,750,015 | 442,759,259 | +0.00% |
+| W10 | 588,982,107 | 588,538,802 | **-0.075%** |
+| musl | 5,088,643 | 5,069,947 | -0.36% |
+| W6 null | 1,728,373 | 1,731,490 | +0.18% |
+
+A more ambitious sequential rebase was measured and rejected twice. Storing
+the shard in `MergeFrag`'s existing tail padding preserved its 16-byte size,
+but changing the public type invalidated several downstream PGO records and
+cost 4.31M instructions. A private one-byte side table confined the type
+change but invalidated `dedup_frags`' hot record and cost 4.38M. Likewise,
+folding `sym_real_shndx`'s two comparisons into one invalidated widely inlined
+layout callers and cost 5.34M. All three representations were removed.
+
+The output SHA-256 remains
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile is unchanged at
+`f01e0dd7689f3a529d816813f6b16343c1480af865de34e8dd88307358ac07fd`;
+the round-200 shipping binary is
+`9a38f7234ad02af98bf511e8d69857077140922fb59dddd4e68ba0f265bd76cd`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential cases; all eight 20-second fuzzers; the 475-cycle
+incremental soak; byte-identical self-hosting; and the executable corpus.
 
 ## Update — 2026-08-06 (round 199): remove invariant work from merge scan, dedup, and apply
 
