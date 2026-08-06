@@ -217,6 +217,184 @@ fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
     None
 }
 
+// rustc-hash 2.1's 64-bit byte hash. The merge scanner used to find a NUL
+// with memchr and then make a second pass through the same string here. Keep
+// the exact hash (and therefore output order) while folding its 16-byte bulk
+// rounds into the boundary scan. The test below pins this copy to FxHasher so
+// a dependency update cannot silently make the small and large scan paths
+// disagree about equal strings.
+#[cfg(target_pointer_width = "64")]
+const FX_MERGE_K: u64 = 0xf135_7aea_2e62_a9c5;
+#[cfg(target_pointer_width = "64")]
+const FX_MERGE_SEED1: u64 = 0x243f_6a88_85a3_08d3;
+#[cfg(target_pointer_width = "64")]
+const FX_MERGE_SEED2: u64 = 0x1319_8a2e_0370_7344;
+#[cfg(target_pointer_width = "64")]
+const FX_MERGE_ZERO_GUARD: u64 = 0xa409_3822_299f_31d0;
+
+#[cfg(target_pointer_width = "64")]
+#[inline]
+fn merge_hash_mix(x: u64, y: u64) -> u64 {
+    let full = (x as u128).wrapping_mul(y as u128);
+    (full as u64) ^ (full >> 64) as u64
+}
+
+#[cfg(all(target_pointer_width = "64", target_arch = "x86_64"))]
+#[inline]
+fn load_merge_hash_scan_16(data: *const u8) -> (u64, u64, usize) {
+    use core::arch::x86_64::{
+        __m128i, _mm_cmpeq_epi8, _mm_cvtsi128_si64, _mm_loadu_si128, _mm_movemask_epi8,
+        _mm_setzero_si128, _mm_unpackhi_epi64,
+    };
+
+    // SAFETY: the caller proves that 16 bytes are available. SSE2 is part of
+    // the x86-64 baseline, so this needs no runtime feature dispatch.
+    unsafe {
+        let block = _mm_loadu_si128(data.cast::<__m128i>());
+        let hi = _mm_unpackhi_epi64(block, block);
+        let mask = _mm_movemask_epi8(_mm_cmpeq_epi8(block, _mm_setzero_si128())) as u32;
+        (
+            u64::from_le(_mm_cvtsi128_si64(block) as u64),
+            u64::from_le(_mm_cvtsi128_si64(hi) as u64),
+            if mask == 0 {
+                16
+            } else {
+                mask.trailing_zeros() as usize
+            },
+        )
+    }
+}
+
+#[cfg(all(target_pointer_width = "64", not(target_arch = "x86_64")))]
+#[inline]
+fn load_merge_hash_scan_16(data: *const u8) -> (u64, u64, usize) {
+    // SAFETY: the caller proves that 16 bytes are available.
+    unsafe {
+        let x = u64::from_le(data.cast::<u64>().read_unaligned());
+        let y = u64::from_le(data.add(8).cast::<u64>().read_unaligned());
+        let zx = x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080;
+        let zy = y.wrapping_sub(0x0101_0101_0101_0101) & !y & 0x8080_8080_8080_8080;
+        let zero = if zx != 0 {
+            zx.trailing_zeros() as usize / 8
+        } else if zy != 0 {
+            8 + zy.trailing_zeros() as usize / 8
+        } else {
+            16
+        };
+        (x, y, zero)
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[inline]
+fn finish_merge_string_hash(data: &[u8], len: usize, mut s0: u64, mut s1: u64) -> u64 {
+    if len <= 16 {
+        s0 = FX_MERGE_SEED1;
+        s1 = FX_MERGE_SEED2;
+        if len >= 8 {
+            // SAFETY: both unaligned words lie within `data[..len]`.
+            unsafe {
+                let p = data.as_ptr();
+                s0 ^= u64::from_le(p.cast::<u64>().read_unaligned());
+                s1 ^= u64::from_le(p.add(len - 8).cast::<u64>().read_unaligned());
+            }
+        } else if len >= 4 {
+            // SAFETY: both unaligned words lie within `data[..len]`.
+            unsafe {
+                let p = data.as_ptr();
+                s0 ^= u32::from_le(p.cast::<u32>().read_unaligned()) as u64;
+                s1 ^= u32::from_le(p.add(len - 4).cast::<u32>().read_unaligned()) as u64;
+            }
+        } else {
+            let lo = data[0];
+            let mid = data[len / 2];
+            let hi = data[len - 1];
+            s0 ^= lo as u64;
+            s1 ^= ((hi as u64) << 8) | mid as u64;
+        }
+    } else {
+        // rustc-hash finishes a long input with its last 16 bytes, partially
+        // overlapping the last bulk block when necessary.
+        // SAFETY: len > 16 and scan_merge_string_hash proved len <= data.len().
+        unsafe {
+            let p = data.as_ptr().add(len - 16);
+            s0 ^= u64::from_le(p.cast::<u64>().read_unaligned());
+            s1 ^= u64::from_le(p.add(8).cast::<u64>().read_unaligned());
+        }
+    }
+    let hash_bytes = merge_hash_mix(s0, s1) ^ len as u64;
+    hash_bytes.wrapping_mul(FX_MERGE_K).rotate_left(26)
+}
+
+/// Length (including the first NUL) and FxHash of that exact string.
+#[cfg(target_pointer_width = "64")]
+#[inline]
+fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
+    let mut s0 = FX_MERGE_SEED1;
+    let mut s1 = FX_MERGE_SEED2;
+    let mut pos = 0usize;
+
+    // Two rustc-hash rounds at a time. With no NUL they are independent:
+    // round two consumes the old s1 while round one consumes the old s0.
+    while pos + 32 <= data.len() {
+        // SAFETY: the loop guard bounds both 16-byte loads.
+        let ((w0, w1, z0), (w2, w3, z1)) = unsafe {
+            let p = data.as_ptr().add(pos);
+            (
+                load_merge_hash_scan_16(p),
+                load_merge_hash_scan_16(p.add(16)),
+            )
+        };
+        if z0 != 16 || z1 != 16 {
+            let rel = if z0 != 16 {
+                z0
+            } else {
+                // The first 16 bytes are a complete bulk block.
+                let t = merge_hash_mix(s0 ^ w0, FX_MERGE_ZERO_GUARD ^ w1);
+                s0 = s1;
+                s1 = t;
+                16 + z1
+            };
+            let len = pos + rel + 1;
+            return (len, finish_merge_string_hash(data, len, s0, s1));
+        }
+        let t0 = merge_hash_mix(s0 ^ w0, FX_MERGE_ZERO_GUARD ^ w1);
+        let t1 = merge_hash_mix(s1 ^ w2, FX_MERGE_ZERO_GUARD ^ w3);
+        s0 = t0;
+        s1 = t1;
+        pos += 32;
+    }
+
+    while pos + 16 <= data.len() {
+        // SAFETY: the loop guard bounds the 16-byte load.
+        let (x, y, zero) = unsafe { load_merge_hash_scan_16(data.as_ptr().add(pos)) };
+        if zero != 16 {
+            let len = pos + zero + 1;
+            return (len, finish_merge_string_hash(data, len, s0, s1));
+        }
+        let t = merge_hash_mix(s0 ^ x, FX_MERGE_ZERO_GUARD ^ y);
+        s0 = s1;
+        s1 = t;
+        pos += 16;
+    }
+
+    let rel = data[pos..]
+        .iter()
+        .position(|&b| b == 0)
+        .expect("validated SHF_STRINGS section must end in NUL");
+    let len = pos + rel + 1;
+    (len, finish_merge_string_hash(data, len, s0, s1))
+}
+
+#[cfg(not(target_pointer_width = "64"))]
+#[inline]
+fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
+    let len = memchr::memchr(0, data).expect("validated SHF_STRINGS section must end in NUL") + 1;
+    let mut h = FxHasher::default();
+    h.write(&data[..len]);
+    (len, h.finish())
+}
+
 #[inline]
 fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Result<(ScanSec, bool)> {
     let obj = &files[file_idx as usize];
@@ -237,15 +415,16 @@ fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Resul
     // arithmetic otherwise): no Vec per merge section.
     if shdr.sh_flags & SHF_STRINGS != 0 {
         // is_mergeable validated the trailing NUL. Tiny sections (every
-        // object's `.comment`) use plain byte loops: two SIMD passes cost
-        // more in setup than the whole scan. Larger ones (`.debug_str`,
-        // rodata string pools) keep the memchr passes, which win from ~100
-        // bytes up. Unlike the persistent shard-sorted table below, this
-        // scan-order staging buffer dies after bucketing. Growing a Vec
-        // avoids a full NUL-count pass and lets the allocator recycle the
-        // storage on this worker. One slot per 32 input bytes is deliberately
-        // generous for debug strings; the bump allocator extends the rare
-        // underestimate in place.
+        // object's `.comment`) use a plain byte loop: setting up the fused
+        // word scanner costs more than the whole section. Larger ones
+        // (`.debug_str`, rodata string pools) find each terminator while
+        // computing its FxHash, avoiding separate memchr and hash passes.
+        // Unlike the persistent shard-sorted table below, this scan-order
+        // staging buffer dies after bucketing. Growing a Vec avoids a full
+        // NUL-count pass and lets the allocator recycle the storage on this
+        // worker. One slot per 32 input bytes is deliberately generous for
+        // debug strings; the bump allocator extends the rare underestimate
+        // in place.
         let mut v = Vec::with_capacity((data.len() / 32).max(4));
         let mut counts = [0u32; NSH];
         let mut start = 0usize;
@@ -262,14 +441,11 @@ fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Resul
                 }
             }
         } else {
-            for nul in memchr::memchr_iter(0, data) {
-                let h = hash(&data[start..=nul]);
-                v.push(FragStage {
-                    h,
-                    len: (nul + 1 - start) as u32,
-                });
+            while start < data.len() {
+                let (len, h) = scan_merge_string_hash(&data[start..]);
+                v.push(FragStage { h, len: len as u32 });
                 counts[shard_of(h)] += 1;
-                start = nul + 1;
+                start += len;
             }
         }
         let sec = bucket_by_shard(&v, counts);
@@ -2493,4 +2669,27 @@ fn is_and_property(pr_type: u32) -> bool {
 fn is_or_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
         || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fused_merge_string_scan_matches_fxhasher() {
+        for len in 1..=1024 {
+            let mut data: Vec<u8> = (0..len)
+                .map(|i| ((i * 37 + len * 11) % 255 + 1) as u8)
+                .collect();
+            data[len - 1] = 0;
+            data.extend((0..65).map(|i| (i % 255 + 1) as u8));
+            data.push(0);
+
+            let (got_len, got_hash) = scan_merge_string_hash(&data);
+            let mut expected = FxHasher::default();
+            expected.write(&data[..len]);
+            assert_eq!(got_len, len, "length {len}");
+            assert_eq!(got_hash, expected.finish(), "length {len}");
+        }
+    }
 }

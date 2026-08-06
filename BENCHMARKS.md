@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-200 rounds of updates follow, newest first. This section is the distillation:
+202 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,53 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 202): scan and hash merge strings in one vector pass
+
+W10's largest remaining layout block was `scan_merge_section`: 3,296 merge
+sections and 417,148 fragments. String sections took two complete trips over
+their bytes. `memchr` first found each NUL, then `FxHasher::write` reread the
+same string in 16-byte chunks. The two operations looked unrelated because
+the terminator search is a boundary problem while FxHash is a reduction, and
+`rustc-hash` keeps its byte-hash helper private.
+
+The scanner now fuses them. Each baseline-SSE2 16-byte load is compared with
+zero and split into the two words consumed by the existing hash round. Two
+zero-free rounds are independent and execute together; the first block that
+contains a NUL is finished with the exact `rustc-hash` suffix rule. This keeps
+the same hash, shard, fragment order and output bytes while eliminating the
+redundant load pass. Non-x86-64 64-bit targets use the same algorithm with a
+portable word-at-a-time zero test, and 32-bit targets keep the prior library
+hash path. A unit test checks the fused result against `FxHasher` at every
+length from 1 through 1,024, covering all 16/32-byte boundaries and preventing
+a future dependency update from silently diverging.
+
+The first scalar fusion was rejected: restarting a word-at-a-time scan for
+each short string raised W10 from 615.74M to 618.73M instructions (+0.49%).
+Reusing an SSE2 load for both jobs is the breakthrough. On the same plain-build
+pair, merge scanning falls from 76.43M to 55.73M instructions (-27.1%) and the
+whole W10 link falls from 615,738,036 to 595,043,812 (-3.36%). Both outputs are
+byte-identical (`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`).
+
+The retained-profile gate confirms that the result survives the production
+build rather than depending on fresh profile data:
+
+| workload | round 201 Ir | round 202 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,379,059 | 37,366,471 | -0.03% |
+| W5 | 49,125,715 | 47,812,263 | **-2.67%** |
+| W6 | 381,830,148 | 381,658,260 | -0.04% |
+| W8 | 442,805,373 | 442,623,949 | -0.04% |
+| W10 | 588,539,229 | 569,520,098 | **-3.23%** |
+| musl | 5,096,414 | 5,091,144 | -0.10% |
+| W6 null | 1,735,989 | 1,726,361 | -0.55% |
+
+Default-thread W10 wall time on a loaded host moved in the expected direction
+at min/p10/median (24.85/25.14/26.07 to 24.36/24.89/25.85 ms), but its paired
+median was unresolved at 1.003. With one worker the paired median was 0.988;
+raw medians were overwhelmed by scheduler noise. The deterministic work
+reduction is the acceptance signal. The full release test suite is green
+(384 passed, one ignored), including the new exact-hash test.
 
 ## Update — 2026-08-06 (round 201): one performance gate, no selectable meanings
 
