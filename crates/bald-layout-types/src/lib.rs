@@ -637,15 +637,29 @@ impl FragMap {
     /// hot path.
     #[inline]
     pub fn map_offset(&self, in_off: u64) -> Result<u64> {
+        let bucket = self.prepare_offset_map();
+        self.map_offset_prepared(bucket, in_off)
+    }
+
+    /// Prepare the immutable radix used by repeated offset lookups. A caller
+    /// that already caches this `FragMap` may retain the returned slice and
+    /// avoid probing the `OnceLock` again for every lookup.
+    #[inline]
+    pub fn prepare_offset_map(&self) -> &'static [u32] {
+        match self.bucket.get() {
+            Some(b) => *b,
+            None => self.build_bucket(),
+        }
+    }
+
+    /// Map with the radix returned by this map's `prepare_offset_map`.
+    #[inline]
+    pub fn map_offset_prepared(&self, bucket: &[u32], in_off: u64) -> Result<u64> {
         // The index is built once per merge section and read millions of
         // times. Both the build and the error path are outlined so this is
         // small enough to inline into the relocation applier — with the
         // builder's closure sitting in the middle it was not, and the call
         // cost more than the lookup.
-        let bucket = match self.bucket.get() {
-            Some(b) => *b,
-            None => self.build_bucket(),
-        };
         // Clamp offsets past the last bucket onto it: the forward walk
         // still lands on the last fragment at or below the target.
         let b = ((in_off >> FRAG_BUCKET_SHIFT) as usize).min(bucket.len().wrapping_sub(1));

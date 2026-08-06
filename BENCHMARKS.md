@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-204 rounds of updates follow, newest first. This section is the distillation:
+205 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,48 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 205): cache the prepared fragment radix with the merge section
+
+The relocation applier already caches the current merge section's `FragMap`
+and output base, and clears its small direct-mapped offset memo when that
+section changes. A memo miss still entered `FragMap::map_offset`, however,
+which probed the map's `OnceLock` on every call even though the immutable radix
+had necessarily been prepared on the first lookup.
+
+The applier now prepares and caches the radix at that same section transition,
+then passes it to the mapping body on memo misses. The ordinary `map_offset`
+entry point remains for callers without this lifetime knowledge. This is an
+internal hot-path invariant, not a new runtime mode or user-visible gate.
+
+On matched plain builds, one-worker W10 falls from 587,586,414 to 584,753,808
+instructions (-0.482%). Its output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+
+This small source change illustrates why profile validation is part of the
+optimisation rather than an afterthought. The old profile reversed the plain
+win into a 0.66% W10 regression because the changed inline body invalidated
+three caller records. Replacing those callers from the general corpus made
+W10 1.66% worse; a W10-only relocation record made W10 1.81% better but
+overfit badly enough to fail W5 and W6. The shipping profile therefore gives
+equal weight to the general and W10 relocation records while retaining the
+mature records elsewhere. The exact shipping-path gate reports:
+
+| workload | round 204 Ir | round 205 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,289,708 | 37,245,646 | -0.11% |
+| W5 | 47,432,081 | 47,634,498 | +0.42% |
+| W6 | 381,431,564 | 381,309,062 | -0.03% |
+| W8 | 442,355,355 | 442,378,187 | +0.00% |
+| W10 | 562,339,181 | 554,537,163 | **-1.38%** |
+| musl | 5,079,859 | 5,080,922 | +0.02% |
+| W6 null | 1,728,767 | 1,727,509 | -0.07% |
+
+The full release suite is green: 385 passed, one ignored. The balanced profile
+SHA-256 is
+`c50551dbf6e0c5bb5f5d5e3d655600e90aeffb00785728da12388039321c9c35`;
+the shipping binary is
+`3d6a00fbef82c662ffdccd74f6b3c32c41e37aa417aa50d494fd5873c337b2d7`.
 
 ## Update — 2026-08-06 (round 204): consume keyed symbol hashes as word pairs
 

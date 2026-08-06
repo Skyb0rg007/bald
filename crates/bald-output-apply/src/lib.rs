@@ -120,6 +120,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
     let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
 
     let mut last_merge: Option<(u32, &bald_layout_types::FragMap, u64)> = None;
+    let mut last_merge_bucket: Option<&'static [u32]> = None;
     let mut last_merge_sym = usize::MAX;
     let mut last_merge_sym_value = 0;
     // Merge-heavy debug links repeatedly name the same short working set of
@@ -249,6 +250,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                         let base = layout.outsecs[fm.outsec as usize].addr;
                         last_merge = Some((shndx, fm, base));
                         if MERGE_FIRST {
+                            last_merge_bucket = Some(fm.prepare_offset_map());
                             merge_cache_keys.write([0; 32]);
                         }
                         (fm, base)
@@ -271,7 +273,10 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                     mapped = unsafe { *merge_cache_values[ci].assume_init_ref() };
                 } else {
                     mapped = fm
-                        .map_offset(in_off)
+                        .map_offset_prepared(
+                            last_merge_bucket.expect("merge section prepares its offset map"),
+                            in_off,
+                        )
                         .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?;
                     merge_cache_values[ci].write(mapped);
                     keys[ci] = cache_key;
