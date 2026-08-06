@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-190 rounds of updates follow, newest first. This section is the distillation:
+191 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,58 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 191): fuse static-symbol planning into layout
+
+The writer still opened with a hard barrier before `set_len`/`mmap`: build the
+complete output `.symtab` plan, then count its string bytes so the final file
+size was known. On W6/W8, `collect_symtab` cost about 0.75-0.93 ms while the
+fresh-output open arm cost only 0.04-0.06 ms. A prior attempt to mmap an upper
+bound and collect symbols beside copy+relocate lost roughly 4 ms because it
+put collection on the main writer join and prevented precise tail prefaulting.
+
+The missing observation was that layout had just streamed every one of those
+symbols already. Its global pass assigns each resolved global's final value;
+its per-file pass assigns every local value and merge-section flag. Both now
+emit the corresponding static-symbol record while the symbol, placement, and
+value are hot. Global compaction overlaps the per-file value pass, and a
+`SymtabPlan` carries the stable file-then-resolution order into the writer.
+Incremental input-to-output symbol origins travel with the same plan. `-s`
+skips the extra records and their section-index table entirely.
+
+This is deletion by fusion rather than phase shifting: the old second global
+walk, second local walk, and separate writer barrier are gone. Writer startup
+now performs only the name-byte size reduction beside `open`, taking about
+0.08-0.09 ms in total. W6/W8 and stripped W6 remain byte-identical to round
+190, including their static tables and incremental slot ordering.
+
+On 301 interleaved plain-build pairs against round 190, paired ratios are
+0.990 (W6), 0.988 (W8), and 0.992 (W5; its unpaired median ratio is 0.978).
+After the canonical source-matched three-pass PGO retrain, 101
+production-default pairs give 0.994 (W6), 0.989 (W8), 0.993 (W10), 0.998
+(W5), 0.981 (W1), and 1.008 (musl, roughly 0.02 ms). The same-run PGO
+instruction gate improves every full link:
+
+| workload | round 190 Ir | round 191 Ir | change |
+|---|---:|---:|---:|
+| W1 | 38,067,869 | 37,666,340 | -1.05% |
+| W5 | 49,712,845 | 49,480,736 | -0.46% |
+| W6 | 382,922,305 | 379,741,522 | -0.83% |
+| W8 | 444,264,515 | 440,991,831 | -0.73% |
+| musl | 5,145,595 | 5,079,450 | -1.28% |
+| W6 null | 1,731,646 | 1,730,791 | -0.04% |
+
+W6 and W8 retain SHA-256 respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`.
+The source-matched profile SHA-256 is
+`4bf3c828fdd107b991d1b8873781ea971406b413c6be0eaef803c3e978758a8b`;
+the shipping binary is
+`b1d680df5bd5b49ef2f970f62248155a076f9a5bcfbaabf5776bb24965acbbe4`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 190): pre-shard COMDATs while parsing
 

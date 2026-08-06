@@ -560,6 +560,7 @@ fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimat
             .and_then(|n| n.to_str())
             .unwrap_or("a.out"),
         strip_debug: args.strip_debug || args.strip_all,
+        strip_all: args.strip_all,
         incremental: args.incremental && !args.relocatable,
         bsymbolic: args.bsymbolic,
         exclude_libs: &args.exclude_libs,

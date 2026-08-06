@@ -435,6 +435,21 @@ pub struct TlsInfo {
     pub align: u64,
 }
 
+/// Final static-symbol records gathered while layout already has each input
+/// symbol and placement hot. The writer assigns string offsets and scatters
+/// these records directly into the output mapping.
+pub type SymChunk = &'static [(Sym, &'static [u8])];
+
+#[derive(Default)]
+pub struct SymtabPlan {
+    pub local_chunks: Vec<SymChunk>,
+    pub global_syms: Vec<(Sym, &'static [u8])>,
+    /// Patch-support origins, populated only while incremental recording is
+    /// active: input indices parallel to local chunks and global records.
+    pub local_idxs: Vec<&'static [u32]>,
+    pub global_origins: Vec<Option<(u32, u32)>>,
+}
+
 pub struct Layout {
     /// Target architecture (drives relocation application and e_machine).
     pub arch: Arch,
@@ -498,6 +513,8 @@ pub struct Layout {
     pub phnum: u64,
     /// Fully resolved symbol values for every file: values[file][sym_idx].
     pub values: Vec<&'static [u64]>,
+    /// Static output symbols fused into the final value-assignment scans.
+    pub symtab: SymtabPlan,
     /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
     /// SHF_MERGE output section, so the apply pass must remap S+A through the
     /// fragment table. Precomputed to keep that per-relocation test to one load.
@@ -734,6 +751,8 @@ pub struct Options<'a> {
     pub output_basename: &'a str,
     /// Drop .debug_* input sections (-S/--strip-debug, implied by -s).
     pub strip_debug: bool,
+    /// Omit the static symbol and string tables entirely (-s).
+    pub strip_all: bool,
     /// --incremental: pad every .text-class section's slot with growth
     /// slack so a future size-drifting edit can be patched in place.
     /// Costs output size; the padding rule is deterministic, so repeated

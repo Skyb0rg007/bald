@@ -78,116 +78,117 @@ pub fn write(
     let shstrtab_name = shstrtab.len() as u32;
     shstrtab.extend_from_slice(b".shstrtab\0");
 
-    // Independent startup jobs share one join: parallel symbol collection
-    // and output-file open/rename-aside. A reused inode also builds its
-    // ordered copy jobs here (gap restoration needs them before mmap
-    // writers); a fresh inode defers the scan into copy+relocate below.
+    let bald_layout_types::SymtabPlan {
+        local_chunks,
+        global_syms,
+        local_idxs,
+        global_origins,
+    } = &layout.symtab;
+
+    // Independent startup jobs share one join: the small name-byte reduction
+    // over layout's already-gathered symbols and output-file open/rename-aside.
+    // A reused inode also builds its ordered copy jobs here (gap restoration
+    // needs them before mmap writers); a fresh inode defers the scan into
+    // copy+relocate below.
     // Only set_len/mmap need the symbol sizes, so they wait below.
-    let (
-        (local_chunks, global_syms, local_idxs, global_origins),
-        (file_res, jobs, job_gaps, upfront),
-    ) = rayon::join(
-        || {
-            let t = std::time::Instant::now();
-            let r = if strip {
-                (Vec::new(), Vec::new(), Vec::new(), Vec::new())
-            } else {
-                collect_symtab(files, resolution, layout)
-            };
-            if dbg {
-                eprintln!(
-                    "write.collect_symtab: {:.3} ms",
-                    t.elapsed().as_secs_f64() * 1e3
-                );
-            }
-            r
-        },
-        || {
-            let t = std::time::Instant::now();
-            let file_res = open_output(path);
-            if dbg {
-                eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
-            }
-            let reused_hint = matches!(&file_res, Ok((_, true)));
-            // A reused inode needs ordered jobs now to restore every gap in
-            // its old contents. A fresh inode is already zeroed: defer its
-            // dense section walk to copy+relocate, where it can overlap the
-            // dynamic/eh writers instead of gating mmap and every writer.
-            let (mut jobs, spans) = if reused_hint {
-                build_jobs(files, layout, true)
-            } else {
-                (Vec::new(), Vec::new())
-            };
-            let mut job_gaps: Vec<(u32, u32)> = Vec::with_capacity(jobs.len());
-            for &(i, start, len) in &spans {
-                let b = &mut jobs[start as usize..(start + len) as usize];
-                if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
-                    b.sort_unstable_by_key(|j| j.out_off);
+    let ((n_locals, local_meta, gchunk, global_meta), (file_res, jobs, job_gaps, upfront)) =
+        rayon::join(
+            || {
+                let t = std::time::Instant::now();
+                let n_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
+                let local_meta: Vec<usize> = local_chunks
+                    .par_iter()
+                    .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
+                    .collect();
+                let gchunk = (global_syms.len() / 16).max(1024);
+                let global_meta: Vec<usize> = global_syms
+                    .par_chunks(gchunk)
+                    .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
+                    .collect();
+                if dbg {
+                    eprintln!(
+                        "write.symtab_sizes: {:.3} ms",
+                        t.elapsed().as_secs_f64() * 1e3
+                    );
                 }
+                (n_locals, local_meta, gchunk, global_meta)
+            },
+            || {
+                let t = std::time::Instant::now();
+                let file_res = open_output(path);
+                if dbg {
+                    eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+                }
+                let reused_hint = matches!(&file_res, Ok((_, true)));
+                // A reused inode needs ordered jobs now to restore every gap in
+                // its old contents. A fresh inode is already zeroed: defer its
+                // dense section walk to copy+relocate, where it can overlap the
+                // dynamic/eh writers instead of gating mmap and every writer.
+                let (mut jobs, spans) = if reused_hint {
+                    build_jobs(files, layout, true)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                let mut job_gaps: Vec<(u32, u32)> = Vec::with_capacity(jobs.len());
+                for &(i, start, len) in &spans {
+                    let b = &mut jobs[start as usize..(start + len) as usize];
+                    if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
+                        b.sort_unstable_by_key(|j| j.out_off);
+                    }
+                    if reused_hint {
+                        // Reused inode: every byte of the previous output must be
+                        // either overwritten or re-zeroed. Padding INSIDE a
+                        // job-bearing output section is assigned to its copy jobs
+                        // (each zeroes its leading gap; the section's last job
+                        // takes the tail up to the section end) — zeroed inline,
+                        // cache-hot, instead of a whole-content sweep that
+                        // rewrote 30MB to refresh 2. Everything outside
+                        // job-bearing sections (synthetic sections, merge-only
+                        // sections, inter-section padding) is zeroed up front —
+                        // it must be zero BEFORE the concurrent dynamic/eh
+                        // writers run.
+                        let osec = &layout.outsecs[i as usize];
+                        let mut prev_end = osec.offset;
+                        for j in b.iter() {
+                            job_gaps.push(((j.out_off - prev_end) as u32, 0));
+                            prev_end = j.out_off + j.size;
+                        }
+                        if let Some(last) = job_gaps.last_mut() {
+                            last.1 = (osec.offset + osec.size - prev_end) as u32;
+                        }
+                    }
+                }
+                // Up-front zero list: the content region minus job-bearing
+                // output-section spans, coalesced (a few dozen ranges).
+                let mut upfront: Vec<(u64, u64)> = Vec::new();
                 if reused_hint {
-                    // Reused inode: every byte of the previous output must be
-                    // either overwritten or re-zeroed. Padding INSIDE a
-                    // job-bearing output section is assigned to its copy jobs
-                    // (each zeroes its leading gap; the section's last job
-                    // takes the tail up to the section end) — zeroed inline,
-                    // cache-hot, instead of a whole-content sweep that
-                    // rewrote 30MB to refresh 2. Everything outside
-                    // job-bearing sections (synthetic sections, merge-only
-                    // sections, inter-section padding) is zeroed up front —
-                    // it must be zero BEFORE the concurrent dynamic/eh
-                    // writers run.
-                    let osec = &layout.outsecs[i as usize];
-                    let mut prev_end = osec.offset;
-                    for j in b.iter() {
-                        job_gaps.push(((j.out_off - prev_end) as u32, 0));
-                        prev_end = j.out_off + j.size;
+                    let mut cursor = 0u64;
+                    for &(i, _, _) in &spans {
+                        let osec = &layout.outsecs[i as usize];
+                        if osec.offset > cursor {
+                            upfront.push((cursor, osec.offset));
+                        }
+                        cursor = cursor.max(osec.offset + osec.size);
                     }
-                    if let Some(last) = job_gaps.last_mut() {
-                        last.1 = (osec.offset + osec.size - prev_end) as u32;
+                    if layout.file_data_end > cursor {
+                        upfront.push((cursor, layout.file_data_end));
                     }
                 }
-            }
-            // Up-front zero list: the content region minus job-bearing
-            // output-section spans, coalesced (a few dozen ranges).
-            let mut upfront: Vec<(u64, u64)> = Vec::new();
-            if reused_hint {
-                let mut cursor = 0u64;
-                for &(i, _, _) in &spans {
-                    let osec = &layout.outsecs[i as usize];
-                    if osec.offset > cursor {
-                        upfront.push((cursor, osec.offset));
-                    }
-                    cursor = cursor.max(osec.offset + osec.size);
+                if dbg {
+                    eprintln!("write.open+jobs: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
                 }
-                if layout.file_data_end > cursor {
-                    upfront.push((cursor, layout.file_data_end));
-                }
-            }
-            if dbg {
-                eprintln!("write.open+jobs: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
-            }
-            (file_res, jobs, job_gaps, upfront)
-        },
-    );
+                (file_res, jobs, job_gaps, upfront)
+            },
+        );
     let (file, reused) = file_res?;
-    mark("symtab+open+jobs");
-    // Sizes are known from the collected symbols; the tables themselves are
-    // assembled directly into the output mapping below, sparing an
+    mark("symtab-sizes+open+jobs");
+    // Sizes are known from the layout-gathered symbols; the tables themselves
+    // are assembled directly into the output mapping below, sparing an
     // intermediate copy of half a megabyte on a large link.
     // Per-chunk (symbol count, name bytes incl. NUL) totals, computed in
     // parallel: they yield the table sizes here AND the per-chunk scatter
     // bases that let the tail assembly below run in parallel — the serial
     // per-symbol append was ~14 ms of one worker on a 111k-symbol link.
-    let n_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
-    let local_meta: Vec<usize> = local_chunks
-        .par_iter()
-        .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
-        .collect();
-    let gchunk = (global_syms.len() / 16).max(1024);
-    let global_meta: Vec<usize> = global_syms
-        .par_chunks(gchunk)
-        .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
-        .collect();
     let (symtab_size, strtab_size, first_global) = if strip {
         (0u64, 0u64, 0u32)
     } else {
@@ -2117,270 +2118,6 @@ fn build_jobs(
 
 fn align_up(v: u64, align: u64) -> u64 {
     (v + align - 1) & !(align - 1)
-}
-
-/// Build the output .symtab/.strtab: named locals from every input, then
-/// defined globals, with output section indices. This is what makes nm, gdb,
-
-type SymChunk = &'static [(Sym, &'static [u8])];
-
-/// Gather the output symbol table's entries — named locals per file (in
-/// parallel) and defined globals — with final values and section indices.
-/// Assembly into bytes happens straight into the output mapping in `write`.
-fn collect_symtab(
-    files: &[FileRef],
-    resolution: &Resolution,
-    layout: &Layout,
-) -> (
-    Vec<SymChunk>,
-    Vec<(Sym, &'static [u8])>,
-    // Patch-support origins, only under --incremental recording: per file
-    // the kept locals' input indices (lockstep with the chunk), and per
-    // emitted global its (file, input sym) when section-defined.
-    Vec<&'static [u32]>,
-    Vec<Option<(u32, u32)>>,
-) {
-    use bald_resolve::Definition;
-
-    // Output section index (in the section header table) per outsec.
-    let mut sec_shndx = vec![0u16; layout.outsecs.len()];
-    for (pos, &i) in layout.order.iter().enumerate() {
-        sec_shndx[i as usize] = (pos + 1) as u16;
-    }
-    let tls_vaddr = layout.tls.map(|t| t.vaddr).unwrap_or(0);
-    let bss_shndx = layout
-        .outsecs
-        .iter()
-        .position(|s| s.name == b".bss")
-        .map(|i| sec_shndx[i])
-        .unwrap_or(SHN_ABS);
-
-    // Each emitted symbol is computed independently and carries its (static)
-    // name; the small st_name string-table offset is assigned in the serial
-    // concatenation below. The heavy per-symbol work (section-index lookups,
-    // TLS/value math over 100k+ symbols) parallelizes; only the cheap name
-    // append stays serial, so the assembled bytes are identical to a serial
-    // build (names are appended in the same file-then-global order).
-    let sec_shndx = &sec_shndx;
-
-    // Named locals from every input, in file order. Arena-backed, reserved
-    // at the per-file local-symbol count (the filter only shrinks it): no
-    // malloc/free pair per file, and the enum-free slices are two pointers.
-    let record_origins = bald_input::cache::incremental_recording();
-    let locals_with_idx: Vec<(&'static [(Sym, &'static [u8])], &'static [u32])> = files
-        .par_iter()
-        .enumerate()
-        .map(|(file_idx, obj)| {
-            let out = bald_input::arena_slice_uninit::<(Sym, &'static [u8])>(
-                obj.first_global.min(obj.symbols.len()),
-            );
-            let idxs = if record_origins {
-                bald_input::arena_slice_zeroed::<u32>(obj.first_global.min(obj.symbols.len()))
-            } else {
-                &mut [] as &mut [u32]
-            };
-            let mut n = 0usize;
-            for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
-                let ty = sym.sym_type();
-                if ty == STT_SECTION || sym.is_undef() {
-                    continue;
-                }
-                // STT_FILE carries the source file name and applies to the
-                // local symbols that follow it — what `nm` prints as the file
-                // heading. GNU ld emits 758 of them on the mold self-link and
-                // mold 752; bald emitted none, the one symbol class where it
-                // was BELOW its peers. Absolute by definition (SHN_ABS,
-                // value 0), so it takes the abs path below without consulting
-                // the layout.
-                let name_tail = obj.sym_name_tail(sym);
-                if name_tail.first().copied().unwrap_or(0) == 0 {
-                    continue;
-                }
-                // Compiler temporaries (the ELF local-label prefix `.L`:
-                // `.LC0` string constants, `.LFB`/`.LFE` frame bounds, jump
-                // tables) are assembler bookkeeping that survives into an
-                // object's symtab only because debug info or cross-section
-                // relocations reference them. EVERY other linker drops them:
-                // on the mold self-link GNU ld, mold and wild each emit 0
-                // while bald emitted 32,002 of the 32,117 present in the
-                // inputs — 28% of its whole symbol table, ~1 MB of output,
-                // and a visible difference in `nm` output against every
-                // other toolchain.
-                if name_tail.starts_with(b".L") {
-                    continue;
-                }
-                let eff = obj.sym_shndx(i);
-                let shndx = if sym.is_abs() {
-                    SHN_ABS
-                } else {
-                    let Some(p) = layout.placements[file_idx].get(eff as usize) else {
-                        continue;
-                    };
-                    if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
-                        continue;
-                    }
-                    if p.out_sec == MERGE_SEC {
-                        let fm = &layout.merge[p.offset as usize];
-                        sec_shndx[fm.outsec as usize]
-                    } else {
-                        sec_shndx[p.out_sec as usize]
-                    }
-                };
-                // Only surviving locals need the full NUL scan. Most inputs'
-                // named locals are `.L` temporaries or belong to discarded
-                // sections, so bounding the name earlier was wasted work.
-                let name = obj.sym_name(sym);
-                let value = layout.values[file_idx][i];
-                out[n].write((
-                    Sym {
-                        st_name: 0,
-                        st_info: sym.st_info,
-                        st_other: 0,
-                        st_shndx: shndx,
-                        st_value: if ty == STT_TLS {
-                            value - tls_vaddr
-                        } else {
-                            value
-                        },
-                        st_size: sym.st_size,
-                    },
-                    name,
-                ));
-                if record_origins {
-                    idxs[n] = i as u32;
-                }
-                n += 1;
-            }
-            // SAFETY: every slot below n was initialized exactly once; the
-            // filtered suffix remains MaybeUninit and is never exposed.
-            let out = unsafe {
-                std::slice::from_raw_parts(out.as_ptr().cast::<(Sym, &'static [u8])>(), n)
-            };
-            (out, if record_origins { &idxs[..n] } else { &[] })
-        })
-        .collect();
-    let local_chunks: Vec<SymChunk> = locals_with_idx.iter().map(|(c, _)| *c).collect();
-    let local_idxs: Vec<&'static [u32]> = locals_with_idx.into_iter().map(|(_, i)| i).collect();
-
-    // Defined globals, in resolution order. Two-phase: an indexed parallel
-    // map fills a same-length Option table in place (a filter_map collect is
-    // non-indexed and shuffles results through merge buffers), then a serial
-    // pass compacts it.
-    let global_opts: Vec<Option<(Sym, &'static [u8], Option<(u32, u32)>)>> = resolution
-        .globals
-        .par_iter()
-        .map(|g| {
-            let mut origin = None;
-            let (st_info, shndx, size, value) = match g.def {
-                Definition::Section(r) => {
-                    let obj = &files[r.file as usize];
-                    let sym = &obj.symbols[r.sym as usize];
-                    let eff = obj.sym_shndx(r.sym as usize);
-                    let shndx = if sym.is_abs() {
-                        SHN_ABS
-                    } else {
-                        let p = &layout.placements[r.file as usize][eff as usize];
-                        if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
-                            return None;
-                        }
-                        if p.out_sec == MERGE_SEC {
-                            let fm = &layout.merge[p.offset as usize];
-                            sec_shndx[fm.outsec as usize]
-                        } else {
-                            sec_shndx[p.out_sec as usize]
-                        }
-                    };
-                    let value = if sym.sym_type() == STT_TLS {
-                        g.value - tls_vaddr
-                    } else {
-                        g.value
-                    };
-                    origin = Some((r.file, r.sym));
-                    (sym.st_info, shndx, sym.st_size, value)
-                }
-                Definition::Common { size, .. } => {
-                    ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
-                }
-                Definition::LinkerDefined => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value),
-                Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v),
-                // Imports live in .dynsym; keep the static symtab local-only.
-                Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. } => {
-                    return None;
-                }
-            };
-            Some((
-                Sym {
-                    st_name: 0,
-                    st_info,
-                    st_other: 0,
-                    st_shndx: shndx,
-                    st_value: value,
-                    st_size: size,
-                },
-                g.name,
-                origin,
-            ))
-        })
-        .collect();
-    // Compact the Option table the same way: count per chunk in parallel,
-    // prefix-sum the chunk bases, then scatter. The serial count-then-push
-    // pair this replaces walked every global twice on one thread — ~1 ms of
-    // the write phase's critical path on a 200k-global link, and it was the
-    // reason `collect_symtab` scaled only 2.1x.
-    const CCHUNK: usize = 4096;
-    let counts: Vec<usize> = global_opts
-        .par_chunks(CCHUNK)
-        .map(|c| c.iter().filter(|o| o.is_some()).count())
-        .collect();
-    let mut starts: Vec<usize> = Vec::with_capacity(counts.len());
-    let mut acc = 0usize;
-    for &c in &counts {
-        starts.push(acc);
-        acc += c;
-    }
-    let n_globals = acc;
-    let mut global_syms: Vec<(Sym, &'static [u8])> = Vec::with_capacity(n_globals);
-    // Origins only exist to support incremental patching; without recording
-    // they are a 200k-entry allocation nothing reads.
-    let mut global_origins: Vec<Option<(u32, u32)>> =
-        Vec::with_capacity(if record_origins { n_globals } else { 0 });
-    struct GlobView(*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>);
-    // SAFETY: chunk k owns slots starts[k]..starts[k]+counts[k], disjoint by
-    // construction, and every slot below n_globals is written exactly once.
-    unsafe impl Sync for GlobView {}
-    impl GlobView {
-        fn ptrs(&self) -> (*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>) {
-            (self.0, self.1)
-        }
-    }
-    let view = GlobView(global_syms.as_mut_ptr(), global_origins.as_mut_ptr());
-    global_opts
-        .par_chunks(CCHUNK)
-        .zip(starts.par_iter())
-        .for_each(|(chunk, &start)| {
-            let (syms, origins) = view.ptrs();
-            let mut i = start;
-            for entry in chunk.iter().flatten() {
-                let (sym, name, origin) = *entry;
-                // SAFETY: i stays inside this chunk's reserved run.
-                unsafe {
-                    syms.add(i).write((sym, name));
-                    if record_origins {
-                        origins.add(i).write(origin);
-                    }
-                }
-                i += 1;
-            }
-        });
-    // SAFETY: all n_globals slots were written above (origins only when the
-    // vector was reserved for them).
-    unsafe {
-        global_syms.set_len(n_globals);
-        if record_origins {
-            global_origins.set_len(n_globals);
-        }
-    }
-    (local_chunks, global_syms, local_idxs, global_origins)
 }
 
 #[cfg(test)]

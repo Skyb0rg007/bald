@@ -749,126 +749,241 @@ fn assign_addresses(
         let bss_addr = outsecs[*by_name.get(b".bss".as_slice()).unwrap() as usize].addr;
         resolution.globals[*gidx as usize].value = bss_addr + offset;
     }
+    // Output section index (in the section header table) per outsec. Static
+    // symbol records are emitted below while the value-assignment passes
+    // already have each symbol and placement hot; the writer no longer needs
+    // to rescan both tables before it can size the output mapping.
+    let emit_symtab = !opts.strip_all;
+    let record_origins = emit_symtab && bald_input::cache::incremental_recording();
+    let mut sec_shndx = Vec::new();
+    if emit_symtab {
+        sec_shndx.resize(outsecs.len(), 0u16);
+        for (pos, &i) in order.iter().enumerate() {
+            sec_shndx[i as usize] = (pos + 1) as u16;
+        }
+    }
+    let bss_shndx = if emit_symtab {
+        outsecs
+            .iter()
+            .position(|s| s.name == b".bss")
+            .map(|i| sec_shndx[i])
+            .unwrap_or(SHN_ABS)
+    } else {
+        SHN_ABS
+    };
+    let tls_vaddr = tls.map(|t| t.vaddr).unwrap_or(0);
+
     // Each global's value depends only on read-only shared state (placements,
     // outsecs, merge, iplt, dyn_info) and writes only its own slot, so this
     // scatters across cores. On large links (100k+ globals) it is a serial
-    // hotspot otherwise.
-    // Infallible fold + error slot (see the write loop): the only failure is
-    // a malformed symbol, so the per-item `Result` plumbing of
-    // `try_for_each` is pure overhead on the hot path.
-    let val_err = std::sync::Mutex::new(None);
-    resolution
-        .globals
-        .par_iter_mut()
-        .enumerate()
-        .for_each(|(gidx, g)| {
-            let r = (|g: &mut bald_resolve::Global| -> Result<()> {
-                match g.def {
-                    Definition::Section(r) => {
-                        let obj = &files[r.file as usize];
-                        // Globals whose defining section was garbage-collected are
-                        // unreferenced by construction; give them address 0.
-                        if let Some(shndx) = obj.sym_real_shndx(r.sym as usize)
-                            && placements[r.file as usize][shndx as usize].out_sec == DROPPED
-                        {
-                            g.value = 0;
-                            return Ok(());
+    // hotspot otherwise. The optional output record is a by-product of the
+    // same pass, replacing collect_symtab's second walk.
+    type GlobalOut = (Sym, &'static [u8], Option<(u32, u32)>);
+    let resolve_global = |gidx: usize, g: &mut bald_resolve::Global| -> Result<Option<GlobalOut>> {
+        let emitted = match g.def {
+            Definition::Section(r) => {
+                let obj = &files[r.file as usize];
+                let sym = &obj.symbols[r.sym as usize];
+                // Globals whose defining section was garbage-collected are
+                // unreferenced by construction; give them address 0.
+                if let Some(shndx) = obj.sym_real_shndx(r.sym as usize)
+                    && placements[r.file as usize][shndx as usize].out_sec == DROPPED
+                {
+                    g.value = 0;
+                    return Ok(None);
+                }
+                g.value = section_sym_value(
+                    obj,
+                    r.file,
+                    r.sym as usize,
+                    &placements[r.file as usize],
+                    &outsecs,
+                    &merge,
+                    deletions,
+                )
+                .with_context(|| {
+                    format!(
+                        "resolving symbol {} in {}",
+                        String::from_utf8_lossy(g.name),
+                        obj.name
+                    )
+                })?;
+                // Referenced IFUNCs get a canonical .iplt stub address; the
+                // raw resolver address feeds the IRELATIVE record instead.
+                if sym.sym_type() == STT_GNU_IFUNC
+                    && let Some(&slot) = iplt.slots.get(&GotTarget::Global(gidx as u32))
+                {
+                    g.value = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                }
+                if !emit_symtab {
+                    None
+                } else {
+                    let eff = obj.sym_shndx(r.sym as usize);
+                    let shndx = if sym.is_abs() {
+                        SHN_ABS
+                    } else {
+                        let p = &placements[r.file as usize][eff as usize];
+                        if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+                            return Ok(None);
                         }
-                        g.value = section_sym_value(
-                            obj,
-                            r.file,
-                            r.sym as usize,
-                            &placements[r.file as usize],
-                            &outsecs,
-                            &merge,
-                            deletions,
-                        )
-                        .with_context(|| {
-                            format!(
-                                "resolving symbol {} in {}",
-                                String::from_utf8_lossy(g.name),
-                                obj.name
-                            )
-                        })?;
-                        // Referenced IFUNCs get a canonical .iplt stub address; the
-                        // raw resolver address feeds the IRELATIVE record instead.
-                        if obj.symbols[r.sym as usize].sym_type() == STT_GNU_IFUNC
-                            && let Some(&slot) = iplt.slots.get(&GotTarget::Global(gidx as u32))
-                        {
-                            g.value = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                        if p.out_sec == MERGE_SEC {
+                            let fm = &merge[p.offset as usize];
+                            sec_shndx[fm.outsec as usize]
+                        } else {
+                            sec_shndx[p.out_sec as usize]
                         }
-                    }
-                    Definition::Common { .. } => {} // set above
-                    Definition::Absolute(v) => g.value = v, // --defsym
-                    Definition::WeakUndef => g.value = 0,
-                    Definition::DeferredUndef => g.value = DEFERRED_VALUE,
-                    Definition::Dynamic { .. } => {
-                        // Canonical PLT entry for functions, .bss copy for data with
-                        // direct references, 0 (GLOB_DAT slot) otherwise.
-                        g.value = 0;
-                        if let Some(d) = &dyn_info {
-                            if d.plt_map.contains_key(&(gidx as u32)) {
-                                g.value = d.plt_addr(&outsecs, gidx as u32);
-                            } else if let Some(&(_, addr)) =
-                                d.copies.iter().find(|(gi, _)| *gi == gidx as u32)
-                            {
-                                g.value = addr;
-                            }
-                        }
-                    }
-                    Definition::LinkerDefined => {
-                        g.value = match g.name {
-                            b"__ehdr_start" | b"__executable_start" => base,
-                            b"_edata" | b"edata" => file_backed_end,
-                            b"etext" | b"_etext" | b"__etext" => exec_end,
-                            b"__bss_start" => bss_start,
-                            b"_end" | b"end" => image_end,
-                            b"_GLOBAL_OFFSET_TABLE_" => got_addr,
-                            // riscv64 GP anchor. GNU ld sets __global_pointer$ to
-                            // __SDATA_BEGIN__ + 0x800 — the start of the small-data
-                            // region (.sdata, else .data, else the bss anchor) offset
-                            // by half a signed-12-bit range so gp+/-2KiB covers it.
-                            // bald does not relax gp-relative accesses, so the precise
-                            // value is not load-bearing; the crt startup only needs the
-                            // symbol defined to initialise gp.
-                            b"__global_pointer$" => by_name
-                                .get(b".sdata".as_slice())
-                                .or_else(|| by_name.get(b".data".as_slice()))
-                                .map(|&i| outsecs[i as usize].addr)
-                                .unwrap_or(bss_start)
-                                .wrapping_add(0x800),
-                            b"_DYNAMIC" => array_bounds(b".dynamic").0,
-                            b"__init_array_start" => array_bounds(b".init_array").0,
-                            b"__init_array_end" => array_bounds(b".init_array").1,
-                            b"__fini_array_start" => array_bounds(b".fini_array").0,
-                            b"__fini_array_end" => array_bounds(b".fini_array").1,
-                            b"__preinit_array_start" | b"__preinit_array_end" => 0,
-                            b"__rela_iplt_start" => rela_iplt_bounds.0,
-                            b"__rela_iplt_end" => rela_iplt_bounds.1,
-                            // Encapsulation symbols: bounds of the same-named output
-                            // section (resolve only defines them when it exists).
-                            n if n.starts_with(b"__start_") => {
-                                array_bounds(&n[b"__start_".len()..]).0
-                            }
-                            n if n.starts_with(b"__stop_") => {
-                                array_bounds(&n[b"__stop_".len()..]).1
-                            }
-                            _ => unreachable!(),
-                        };
+                    };
+                    Some((
+                        Sym {
+                            st_name: 0,
+                            st_info: sym.st_info,
+                            st_other: 0,
+                            st_shndx: shndx,
+                            st_value: if sym.sym_type() == STT_TLS {
+                                g.value - tls_vaddr
+                            } else {
+                                g.value
+                            },
+                            st_size: sym.st_size,
+                        },
+                        g.name,
+                        Some((r.file, r.sym)),
+                    ))
+                }
+            }
+            Definition::Common { size, .. } => emit_symtab.then(|| {
+                (
+                    Sym {
+                        st_name: 0,
+                        st_info: (STB_GLOBAL << 4) | STT_OBJECT,
+                        st_other: 0,
+                        st_shndx: bss_shndx,
+                        st_value: g.value,
+                        st_size: size,
+                    },
+                    g.name,
+                    None,
+                )
+            }),
+            Definition::Absolute(v) => {
+                g.value = v;
+                emit_symtab.then(|| {
+                    (
+                        Sym {
+                            st_name: 0,
+                            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+                            st_other: 0,
+                            st_shndx: SHN_ABS,
+                            st_value: v,
+                            st_size: 0,
+                        },
+                        g.name,
+                        None,
+                    )
+                })
+            }
+            Definition::WeakUndef => {
+                g.value = 0;
+                None
+            }
+            Definition::DeferredUndef => {
+                g.value = DEFERRED_VALUE;
+                None
+            }
+            Definition::Dynamic { .. } => {
+                // Canonical PLT entry for functions, .bss copy for data with
+                // direct references, 0 (GLOB_DAT slot) otherwise.
+                g.value = 0;
+                if let Some(d) = &dyn_info {
+                    if d.plt_map.contains_key(&(gidx as u32)) {
+                        g.value = d.plt_addr(&outsecs, gidx as u32);
+                    } else if let Some(&(_, addr)) =
+                        d.copies.iter().find(|(gi, _)| *gi == gidx as u32)
+                    {
+                        g.value = addr;
                     }
                 }
-                Ok(())
-            })(g);
-            if let Err(e) = r {
-                // Poison is not propagated here or anywhere else in this file: a poisoned
-                // lock means another thread ALREADY panicked, and unwrapping would bury
-                // that first failure under a second one. Take the guard and let the
-                // original error surface.
-                *val_err
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                None
             }
-        });
+            Definition::LinkerDefined => {
+                g.value = match g.name {
+                    b"__ehdr_start" | b"__executable_start" => base,
+                    b"_edata" | b"edata" => file_backed_end,
+                    b"etext" | b"_etext" | b"__etext" => exec_end,
+                    b"__bss_start" => bss_start,
+                    b"_end" | b"end" => image_end,
+                    b"_GLOBAL_OFFSET_TABLE_" => got_addr,
+                    // riscv64 GP anchor. GNU ld sets __global_pointer$ to
+                    // __SDATA_BEGIN__ + 0x800 so gp+/-2KiB covers it.
+                    b"__global_pointer$" => by_name
+                        .get(b".sdata".as_slice())
+                        .or_else(|| by_name.get(b".data".as_slice()))
+                        .map(|&i| outsecs[i as usize].addr)
+                        .unwrap_or(bss_start)
+                        .wrapping_add(0x800),
+                    b"_DYNAMIC" => array_bounds(b".dynamic").0,
+                    b"__init_array_start" => array_bounds(b".init_array").0,
+                    b"__init_array_end" => array_bounds(b".init_array").1,
+                    b"__fini_array_start" => array_bounds(b".fini_array").0,
+                    b"__fini_array_end" => array_bounds(b".fini_array").1,
+                    b"__preinit_array_start" | b"__preinit_array_end" => 0,
+                    b"__rela_iplt_start" => rela_iplt_bounds.0,
+                    b"__rela_iplt_end" => rela_iplt_bounds.1,
+                    n if n.starts_with(b"__start_") => array_bounds(&n[b"__start_".len()..]).0,
+                    n if n.starts_with(b"__stop_") => array_bounds(&n[b"__stop_".len()..]).1,
+                    _ => unreachable!(),
+                };
+                emit_symtab.then(|| {
+                    (
+                        Sym {
+                            st_name: 0,
+                            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+                            st_other: 0,
+                            st_shndx: SHN_ABS,
+                            st_value: g.value,
+                            st_size: 0,
+                        },
+                        g.name,
+                        None,
+                    )
+                })
+            }
+        };
+        Ok(emitted)
+    };
+
+    // Infallible fold + error slot (see the write loop): the only failure is
+    // a malformed symbol, so Result is kept off rayon's per-item plumbing.
+    let val_err = std::sync::Mutex::new(None);
+    let global_opts: Vec<Option<GlobalOut>> = if emit_symtab {
+        resolution
+            .globals
+            .par_iter_mut()
+            .enumerate()
+            .map(|(gidx, g)| match resolve_global(gidx, g) {
+                Ok(out) => out,
+                Err(e) => {
+                    *val_err
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                    None
+                }
+            })
+            .collect()
+    } else {
+        resolution
+            .globals
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(gidx, g)| {
+                if let Err(e) = resolve_global(gidx, g) {
+                    *val_err
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                }
+            });
+        Vec::new()
+    };
     if let Some(e) = val_err.into_inner().unwrap() {
         return Err(e);
     }
@@ -882,60 +997,218 @@ fn assign_addresses(
     // form is three loads including a nested `placements` index; a per-symbol
     // flag collapses it to one. The addend still selects the fragment at apply
     // time, so only the *predicate* is precomputed here, not the value.
-    let (values, merge_sym): (Vec<&'static [u64]>, Vec<&'static [bool]>) = files
-        .par_iter()
-        .enumerate()
-        .map(|(file_idx, obj)| {
-            // Arena-backed: these tables live for the rest of the link, so a
-            // malloc/free pair per file is pure overhead.
-            let vals = bald_input::arena_slice_zeroed::<u64>(obj.symbols.len());
-            let mflags = bald_input::arena_slice(obj.symbols.len(), false);
-            for (i, sym) in obj.symbols.iter().enumerate() {
-                let real = obj.sym_real_shndx(i);
-                mflags[i] = sym.sym_type() == STT_SECTION
-                    && real.is_some_and(|x| {
-                        placements[file_idx]
-                            .get(x as usize)
-                            .is_some_and(|p| p.out_sec == MERGE_SEC)
-                    });
-                if i >= obj.first_global {
-                    let gidx = resolution.file_globals[file_idx][i - obj.first_global];
-                    vals[i] = resolution.globals[gidx as usize].value;
-                } else if !sym.is_undef() {
-                    // Locals in dropped or eh-frame sections keep value 0;
-                    // relocations against them only occur from sections we also
-                    // dropped. Checking this cheaply here matters: with
-                    // --gc-sections most local symbols land in dropped sections,
-                    // and letting section_sym_value take its error path for each
-                    // would build tens of thousands of throwaway format! strings.
-                    let dropped = real.is_some_and(|x| {
-                        placements[file_idx]
-                            .get(x as usize)
-                            .is_some_and(|p| p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC)
-                    });
-                    if !dropped {
-                        vals[i] = section_sym_value(
-                            obj,
-                            file_idx as u32,
-                            i,
-                            &placements[file_idx],
-                            &outsecs,
-                            &merge,
-                            deletions,
-                        )
-                        .unwrap_or(0);
-                        if sym.sym_type() == STT_GNU_IFUNC
-                            && let Some(&slot) =
-                                iplt.slots.get(&GotTarget::Local(file_idx as u32, i as u32))
-                        {
-                            vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
-                        }
-                    }
+    // Compact globals concurrently with the per-file value/local-symbol
+    // pass. Both are stable indexed scatters, preserving the established
+    // file-then-resolution output order byte for byte.
+    const CCHUNK: usize = 4096;
+    let ((global_syms, global_origins), per_file) = rayon::join(
+        || {
+            if !emit_symtab {
+                return (Vec::new(), Vec::new());
+            }
+            let counts: Vec<usize> = global_opts
+                .par_chunks(CCHUNK)
+                .map(|c| c.iter().filter(|o| o.is_some()).count())
+                .collect();
+            let mut starts: Vec<usize> = Vec::with_capacity(counts.len());
+            let mut acc = 0usize;
+            for &c in &counts {
+                starts.push(acc);
+                acc += c;
+            }
+            let n_globals = acc;
+            let mut syms: Vec<(Sym, &'static [u8])> = Vec::with_capacity(n_globals);
+            let mut origins: Vec<Option<(u32, u32)>> =
+                Vec::with_capacity(if record_origins { n_globals } else { 0 });
+            struct GlobView(*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>);
+            // SAFETY: each parallel chunk owns a distinct run determined by
+            // the prefix sums below; no two workers write the same slot.
+            unsafe impl Sync for GlobView {}
+            impl GlobView {
+                fn ptrs(&self) -> (*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>) {
+                    (self.0, self.1)
                 }
             }
-            (&*vals, &*mflags)
-        })
-        .unzip();
+            let view = GlobView(syms.as_mut_ptr(), origins.as_mut_ptr());
+            global_opts
+                .par_chunks(CCHUNK)
+                .zip(starts.par_iter())
+                .for_each(|(chunk, &start)| {
+                    let (symp, originp) = view.ptrs();
+                    let mut i = start;
+                    for entry in chunk.iter().flatten() {
+                        let (sym, name, origin) = *entry;
+                        // SAFETY: i stays inside this chunk's reserved run,
+                        // and the runs are disjoint by construction.
+                        unsafe {
+                            symp.add(i).write((sym, name));
+                            if record_origins {
+                                originp.add(i).write(origin);
+                            }
+                        }
+                        i += 1;
+                    }
+                });
+            // SAFETY: every slot below n_globals was initialized exactly once
+            // above (origins only when their vector reserved matching space).
+            unsafe {
+                syms.set_len(n_globals);
+                if record_origins {
+                    origins.set_len(n_globals);
+                }
+            }
+            (syms, origins)
+        },
+        || {
+            files
+                .par_iter()
+                .enumerate()
+                .map(|(file_idx, obj)| {
+                    // Arena-backed: these tables live for the rest of the link, so a
+                    // malloc/free pair per file is pure overhead.
+                    let vals = bald_input::arena_slice_zeroed::<u64>(obj.symbols.len());
+                    let mflags = bald_input::arena_slice(obj.symbols.len(), false);
+                    let local_cap = obj.first_global.min(obj.symbols.len());
+                    let local_out = if emit_symtab {
+                        bald_input::arena_slice_uninit::<(Sym, &'static [u8])>(local_cap)
+                    } else {
+                        &mut []
+                    };
+                    let idxs = if record_origins {
+                        bald_input::arena_slice_zeroed::<u32>(local_cap)
+                    } else {
+                        &mut []
+                    };
+                    let mut nlocal = 0usize;
+                    for (i, sym) in obj.symbols.iter().enumerate() {
+                        let ty = sym.sym_type();
+                        let real = obj.sym_real_shndx(i);
+                        mflags[i] = ty == STT_SECTION
+                            && real.is_some_and(|x| {
+                                placements[file_idx]
+                                    .get(x as usize)
+                                    .is_some_and(|p| p.out_sec == MERGE_SEC)
+                            });
+                        if i >= obj.first_global {
+                            let gidx = resolution.file_globals[file_idx][i - obj.first_global];
+                            vals[i] = resolution.globals[gidx as usize].value;
+                        } else if !sym.is_undef() {
+                            // Locals in dropped or eh-frame sections keep value 0;
+                            // relocations against them only occur from sections we also
+                            // dropped. Checking this cheaply here matters: with
+                            // --gc-sections most local symbols land in dropped sections,
+                            // and letting section_sym_value take its error path for each
+                            // would build tens of thousands of throwaway format! strings.
+                            let dropped = real.is_some_and(|x| {
+                                placements[file_idx].get(x as usize).is_some_and(|p| {
+                                    p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC
+                                })
+                            });
+                            if !dropped {
+                                vals[i] = section_sym_value(
+                                    obj,
+                                    file_idx as u32,
+                                    i,
+                                    &placements[file_idx],
+                                    &outsecs,
+                                    &merge,
+                                    deletions,
+                                )
+                                .unwrap_or(0);
+                                if ty == STT_GNU_IFUNC
+                                    && let Some(&slot) =
+                                        iplt.slots.get(&GotTarget::Local(file_idx as u32, i as u32))
+                                {
+                                    vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
+                                }
+                            }
+                        }
+                        if !emit_symtab
+                            || i >= obj.first_global
+                            || ty == STT_SECTION
+                            || sym.is_undef()
+                        {
+                            continue;
+                        }
+                        let name_tail = obj.sym_name_tail(sym);
+                        if name_tail.first().copied().unwrap_or(0) == 0
+                            || name_tail.starts_with(b".L")
+                        {
+                            continue;
+                        }
+                        let eff = obj.sym_shndx(i);
+                        let shndx = if sym.is_abs() {
+                            SHN_ABS
+                        } else {
+                            let Some(p) = placements[file_idx].get(eff as usize) else {
+                                continue;
+                            };
+                            if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+                                continue;
+                            }
+                            if p.out_sec == MERGE_SEC {
+                                let fm = &merge[p.offset as usize];
+                                sec_shndx[fm.outsec as usize]
+                            } else {
+                                sec_shndx[p.out_sec as usize]
+                            }
+                        };
+                        local_out[nlocal].write((
+                            Sym {
+                                st_name: 0,
+                                st_info: sym.st_info,
+                                st_other: 0,
+                                st_shndx: shndx,
+                                st_value: if ty == STT_TLS {
+                                    vals[i] - tls_vaddr
+                                } else {
+                                    vals[i]
+                                },
+                                st_size: sym.st_size,
+                            },
+                            obj.sym_name(sym),
+                        ));
+                        if record_origins {
+                            idxs[nlocal] = i as u32;
+                        }
+                        nlocal += 1;
+                    }
+                    // SAFETY: each slot below nlocal was initialized exactly
+                    // once; the MaybeUninit suffix is never exposed.
+                    let local_out = unsafe {
+                        std::slice::from_raw_parts(
+                            local_out.as_ptr().cast::<(Sym, &'static [u8])>(),
+                            nlocal,
+                        )
+                    };
+                    (
+                        &*vals,
+                        &*mflags,
+                        local_out,
+                        if record_origins { &idxs[..nlocal] } else { &[] },
+                    )
+                })
+                .collect::<Vec<_>>()
+        },
+    );
+    let mut values = Vec::with_capacity(per_file.len());
+    let mut merge_sym = Vec::with_capacity(per_file.len());
+    let mut local_chunks = Vec::with_capacity(if emit_symtab { per_file.len() } else { 0 });
+    let mut local_idxs = Vec::with_capacity(if emit_symtab { per_file.len() } else { 0 });
+    for (vals, mflags, locals, idxs) in per_file {
+        values.push(vals);
+        merge_sym.push(mflags);
+        if emit_symtab {
+            local_chunks.push(locals);
+            local_idxs.push(idxs);
+        }
+    }
+    let symtab = SymtabPlan {
+        local_chunks,
+        global_syms,
+        local_idxs,
+        global_origins,
+    };
 
     // Raw resolver addresses for the IRELATIVE records (the canonical
     // values above point at the stubs, deliberately).
@@ -1011,6 +1284,7 @@ fn assign_addresses(
         file_data_end,
         phnum,
         values,
+        symtab,
         merge_sym,
         entry_addr,
         stack_exec,
