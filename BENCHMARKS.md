@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-186 rounds of updates follow, newest first. This section is the distillation:
+187 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -152,6 +152,57 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 187): overlap both halves of the build-ID hash
+
+The output writer already hid most content hashing under metadata assembly,
+but its final digest still read every chunk from the content/metadata boundary
+through the end of the file. On W8 that is roughly 18 MiB of completed symbol
+and string tables serialized after the writer join. The important observation
+is that the metadata arm owns that entire tail: once it has assembled the
+section headers, no other arm can change any globally aligned chunk wholly
+inside its slice. It now hashes those chunks itself while the content arm
+hashes its own completed chunks. The single 1 MiB chunk straddling the slice
+boundary remains after the join.
+
+Wide hash builds also finalize the ELF and program headers in the content arm
+before that arm starts hashing. This makes chunk zero final early as well, so
+the serial digest falls from the header plus the whole metadata tail to only
+the boundary chunk. Narrow pools retain the old post-join ordering: duplicating
+parallel work there cost more than it hid, and an early prototype that hashed
+the tail before a small-file fallback exposed exactly that trap.
+
+The digest is unchanged. W6 and W8 remain byte-identical to round 186 and
+execute, with SHA-256 respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`.
+An unaligned-split unit test also reconstructs the same partial sequence and
+final digest as a whole-file hash.
+
+On 51 fresh, interleaved W8 phase pairs, the required writer suffix
+(`copy+reloc+tail` plus `headers+tail`) fell from a 5.799 ms median to 5.592
+ms. The paired median saving was 0.164 ms and the mean saving 0.246 ms; W6 was
+neutral to slightly faster at -0.017 ms paired. The final serial
+`write.digest` itself fell from about 0.399 ms to 0.057-0.066 ms. A separate
+301-pair isolation of finalizing the headers early improved W6 by 0.2% and W8
+by 0.4%, with W10 neutral.
+
+After the canonical source-matched three-pass PGO retrain, 101
+production-default pairs against round 186 gave paired ratios of 0.990 (W6),
+1.003 (W8), 0.997 (W10), 1.002 (W5), 0.997 (W1), and 0.987 (musl). The
+one-worker path deliberately does not schedule the parallel digest; its plain
+instruction gate is correspondingly neutral (-0.06% to +0.01% across the
+large corpus, with musl -0.17%), and the shipping PGO gate remains within its
+1.50% limit on every row.
+
+The source-matched profile SHA-256 is
+`a0093a63e59081df3d961426e6bc3c02205fc1b925124ecffabaa21e6e7d2dc6`;
+the shipping binary is
+`4c08f0ddc74d0cdfce31bfbbc7729805166a58480f76e15c0d18173eea99758f`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 186): exact-read known small inputs
 

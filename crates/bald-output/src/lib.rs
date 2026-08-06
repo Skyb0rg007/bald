@@ -773,6 +773,16 @@ pub fn write(
         Ok(())
     };
 
+    // Wide hash builds can digest every globally aligned chunk wholly inside
+    // the metadata tail once that arm has finished.  The one chunk straddling
+    // `symtab_off` stays for the final pass, after both writers have joined.
+    let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
+    let hash_id = boundary_chunk > 1
+        && layout.build_id_sec.is_some()
+        && matches!(&layout.build_id, Some(bald_args::BuildId::Hash(_)))
+        && rayon::current_num_threads() >= 8;
+    let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
+
     // Metadata half, into `tail` (offsets shifted down by `symtab_off`).
     let tail_side = || {
         let tt0 = std::time::Instant::now();
@@ -971,25 +981,40 @@ pub fn write(
                 tt0.elapsed().as_secs_f64() * 1e3
             );
         }
+        hash_id.then(|| {
+            let t = std::time::Instant::now();
+            let tail_start = (tail_chunk * DIGEST_CHUNK - tail_off).min(tail.len());
+            let r = digest_partials_from(&tail[tail_start..], tail_chunk);
+            if dbg {
+                eprintln!(
+                    "write.digest_tail: {:.3} ms",
+                    t.elapsed().as_secs_f64() * 1e3
+                );
+            }
+            r
+        })
     };
 
-    // Once the content writers finish, all but the header and metadata-tail
-    // chunks are final. Hash that middle while the independent tail arm is
-    // still assembling. Narrow pools leave the whole digest until the end:
-    // competing with the tail there costs more than the overlap saves.
-    let hash_id = layout.build_id_sec.is_some()
-        && matches!(&layout.build_id, Some(bald_args::BuildId::Hash(_)))
-        && rayon::current_num_threads() >= 8;
-    let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
-    let ((content_res, dyn_eh_res, content_partials), ()) = rayon::join(
+    // Once each writer finishes, hash the full chunks final in its half while
+    // the other arm is still working. Narrow pools leave the whole digest
+    // until the end: competing with the tail there costs more than the overlap
+    // saves. The wide path also finalizes its headers before hashing content,
+    // so after the join only the chunk straddling the split remains.
+    let ((content_res, dyn_eh_res, content_partials), tail_partials) = rayon::join(
         || {
             let (a, b) = rayon::join(content_side, dyn_eh_side);
-            let cp = (hash_id && a.is_ok() && b.is_ok() && boundary_chunk > 1).then(|| {
+            // Wide hash builds finalize the layout-only headers here, before
+            // the content half is hashed, so chunk zero can join the early
+            // digest. Narrow builds retain the cheaper post-join ordering.
+            let content = unsafe { content_view.slice() };
+            if hash_id {
+                write_elf_headers(content, layout, shoff, shnum);
+            }
+            let cp = (hash_id && a.is_ok() && b.is_ok()).then(|| {
                 let t = std::time::Instant::now();
                 // SAFETY: read-only view of [0, symtab_off); the tail arm
                 // writes only at or past symtab_off.
-                let content = unsafe { content_view.slice() };
-                let r = digest_partials(&content[..symtab_off as usize], 1, boundary_chunk);
+                let r = digest_partials(&content[..symtab_off as usize], 0, boundary_chunk);
                 if dbg {
                     eprintln!(
                         "write.digest_pre: {:.3} ms",
@@ -1016,7 +1041,109 @@ pub fn write(
     }
     mark("copy+reloc+tail");
 
-    // --- ELF header.
+    if !hash_id {
+        write_elf_headers(out, layout, shoff, shnum);
+    }
+
+    // --- Build-ID: hash the finished output (descriptor region still zero)
+    // and write the digest into the note. Must be the last write.
+    if let Some(bi) = layout.build_id_sec {
+        let desc = layout.outsecs[bi as usize].offset as usize + 16;
+        // For the patch path: where the descriptor lives and whether it is
+        // a content hash (which a patch must recompute).
+        let kind = match &layout.build_id {
+            Some(bald_args::BuildId::Hash(_)) => 1u8,
+            Some(bald_args::BuildId::Hex(_)) => 2,
+            None => 0,
+        };
+        let len = layout
+            .build_id
+            .as_ref()
+            .map_or(0, |b| b.len().min(bald_layout_types::BUILD_ID_LEN));
+        bald_input::cache::record_build_id(desc as u64, len as u32, kind);
+        match &layout.build_id {
+            // An explicit id is emitted verbatim; a hash id is a content hash
+            // of the finished output, truncated to the style's length.
+            Some(bald_args::BuildId::Hex(bytes)) => {
+                out[desc..desc + bytes.len()].copy_from_slice(bytes);
+            }
+            Some(bald_args::BuildId::Hash(n)) => {
+                let dt = std::time::Instant::now();
+                let nchunks = out.len().div_ceil(DIGEST_CHUNK);
+                let digest = match (&content_partials, &tail_partials) {
+                    (Some(cp), Some(tp)) => {
+                        let mut partials = Vec::with_capacity(nchunks);
+                        partials.extend_from_slice(cp);
+                        partials.extend(digest_partials(out, boundary_chunk, tail_chunk));
+                        partials.extend_from_slice(tp);
+                        debug_assert_eq!(partials.len(), nchunks);
+                        digest_finish(&partials, out.len())
+                    }
+                    _ => build_id_digest(out),
+                };
+                if dbg {
+                    eprintln!("write.digest: {:.3} ms", dt.elapsed().as_secs_f64() * 1e3);
+                }
+                let n = (*n).min(bald_layout_types::BUILD_ID_LEN);
+                out[desc..desc + n].copy_from_slice(&digest[..n]);
+            }
+            None => {}
+        }
+    }
+
+    mark("headers+tail");
+
+    // No msync: the page cache is coherent for any subsequent reader, and
+    // the kernel writes dirty pages back on its own. An explicit flush would
+    // serialize on disk I/O for no correctness benefit.
+    //
+    // The munmap DOES stay on the critical path, and must: a writable shared
+    // mapping holds the inode's writecount, so a build that links and then
+    // executes the output gets ETXTBSY until it is gone. Leaking it into the
+    // teardown child (tried, measured, reverted) made every "link then run"
+    // racy — the benchmark harness caught it immediately.
+    //
+    // On Linux, discard the completed mapping's PTEs in parallel before the
+    // final unmap. MADV_DONTNEED on a shared file mapping keeps the page-cache
+    // contents (including dirty output bytes); it only drops this process's
+    // translations. The final drop below still releases the inode writecount
+    // before the caller is notified, while having far fewer PTEs left to tear
+    // down serially.
+    #[cfg(target_os = "linux")]
+    if out.len() >= 8 << 20 && rayon::current_num_threads() >= 8 {
+        // Linux also runs on 16K/64K-page targets; MADV_DONTNEED rejects an
+        // address that is not aligned to the host page size.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page > 0 {
+            let page = page as usize;
+            let base = out.as_mut_ptr() as usize;
+            let len = out.len();
+            let pages = len.div_ceil(page);
+            let parts = rayon::current_num_threads().min(pages);
+            (0..parts).into_par_iter().for_each(|i| {
+                let start = pages * i / parts * page;
+                let end = (pages * (i + 1) / parts * page).min(len);
+                if end > start {
+                    // SAFETY: mmap bases and page-derived offsets are page aligned;
+                    // every range lies within this live mapping and is disjoint.
+                    unsafe {
+                        libc::madvise(
+                            (base + start) as *mut libc::c_void,
+                            end - start,
+                            libc::MADV_DONTNEED,
+                        );
+                    }
+                }
+            });
+            mark("dontneed");
+        }
+    }
+    drop(map);
+    mark("unmap");
+    Ok(())
+}
+
+fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
     ident[4] = ELFCLASS64;
@@ -1042,7 +1169,7 @@ pub fn write(
     };
     out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
 
-    // --- Program headers. PT_PHDR and PT_INTERP must precede the LOADs.
+    // PT_PHDR and PT_INTERP must precede the LOADs.
     let mut phdrs: Vec<Phdr> = Vec::with_capacity(layout.phnum as usize);
     if let Some(d) = &layout.dynamic {
         phdrs.push(Phdr {
@@ -1167,102 +1294,6 @@ pub fn write(
     });
     let phdr_bytes: &[u8] = bytemuck::cast_slice(&phdrs);
     out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()].copy_from_slice(phdr_bytes);
-
-    // --- Build-ID: hash the finished output (descriptor region still zero)
-    // and write the digest into the note. Must be the last write.
-    if let Some(bi) = layout.build_id_sec {
-        let desc = layout.outsecs[bi as usize].offset as usize + 16;
-        // For the patch path: where the descriptor lives and whether it is
-        // a content hash (which a patch must recompute).
-        let kind = match &layout.build_id {
-            Some(bald_args::BuildId::Hash(_)) => 1u8,
-            Some(bald_args::BuildId::Hex(_)) => 2,
-            None => 0,
-        };
-        let len = layout
-            .build_id
-            .as_ref()
-            .map_or(0, |b| b.len().min(bald_layout_types::BUILD_ID_LEN));
-        bald_input::cache::record_build_id(desc as u64, len as u32, kind);
-        match &layout.build_id {
-            // An explicit id is emitted verbatim; a hash id is a content hash
-            // of the finished output, truncated to the style's length.
-            Some(bald_args::BuildId::Hex(bytes)) => {
-                out[desc..desc + bytes.len()].copy_from_slice(bytes);
-            }
-            Some(bald_args::BuildId::Hash(n)) => {
-                let dt = std::time::Instant::now();
-                let nchunks = out.len().div_ceil(DIGEST_CHUNK);
-                let digest = match &content_partials {
-                    Some(cp) => {
-                        let mut partials = Vec::with_capacity(nchunks);
-                        partials.extend(digest_partials(out, 0, 1));
-                        partials.extend_from_slice(cp);
-                        partials.extend(digest_partials(out, boundary_chunk, nchunks));
-                        digest_finish(&partials, out.len())
-                    }
-                    None => build_id_digest(out),
-                };
-                if dbg {
-                    eprintln!("write.digest: {:.3} ms", dt.elapsed().as_secs_f64() * 1e3);
-                }
-                let n = (*n).min(bald_layout_types::BUILD_ID_LEN);
-                out[desc..desc + n].copy_from_slice(&digest[..n]);
-            }
-            None => {}
-        }
-    }
-
-    mark("headers+tail");
-
-    // No msync: the page cache is coherent for any subsequent reader, and
-    // the kernel writes dirty pages back on its own. An explicit flush would
-    // serialize on disk I/O for no correctness benefit.
-    //
-    // The munmap DOES stay on the critical path, and must: a writable shared
-    // mapping holds the inode's writecount, so a build that links and then
-    // executes the output gets ETXTBSY until it is gone. Leaking it into the
-    // teardown child (tried, measured, reverted) made every "link then run"
-    // racy — the benchmark harness caught it immediately.
-    //
-    // On Linux, discard the completed mapping's PTEs in parallel before the
-    // final unmap. MADV_DONTNEED on a shared file mapping keeps the page-cache
-    // contents (including dirty output bytes); it only drops this process's
-    // translations. The final drop below still releases the inode writecount
-    // before the caller is notified, while having far fewer PTEs left to tear
-    // down serially.
-    #[cfg(target_os = "linux")]
-    if out.len() >= 8 << 20 && rayon::current_num_threads() >= 8 {
-        // Linux also runs on 16K/64K-page targets; MADV_DONTNEED rejects an
-        // address that is not aligned to the host page size.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        if page > 0 {
-            let page = page as usize;
-            let base = out.as_mut_ptr() as usize;
-            let len = out.len();
-            let pages = len.div_ceil(page);
-            let parts = rayon::current_num_threads().min(pages);
-            (0..parts).into_par_iter().for_each(|i| {
-                let start = pages * i / parts * page;
-                let end = (pages * (i + 1) / parts * page).min(len);
-                if end > start {
-                    // SAFETY: mmap bases and page-derived offsets are page aligned;
-                    // every range lies within this live mapping and is disjoint.
-                    unsafe {
-                        libc::madvise(
-                            (base + start) as *mut libc::c_void,
-                            end - start,
-                            libc::MADV_DONTNEED,
-                        );
-                    }
-                }
-            });
-            mark("dontneed");
-        }
-    }
-    drop(map);
-    mark("unmap");
-    Ok(())
 }
 
 /// Incremental stage 2: apply a shape-preserving patch to the existing
@@ -1573,10 +1604,13 @@ fn digest_chunk_partial(ci: usize, chunk: &[u8]) -> DigestPartial {
 fn digest_partials(data: &[u8], from: usize, to: usize) -> Vec<DigestPartial> {
     let lo = (from * DIGEST_CHUNK).min(data.len());
     let hi = (to * DIGEST_CHUNK).min(data.len());
-    data[lo..hi]
-        .par_chunks(DIGEST_CHUNK)
+    digest_partials_from(&data[lo..hi], from)
+}
+
+fn digest_partials_from(data: &[u8], first_chunk: usize) -> Vec<DigestPartial> {
+    data.par_chunks(DIGEST_CHUNK)
         .enumerate()
-        .map(|(k, chunk)| digest_chunk_partial(from + k, chunk))
+        .map(|(k, chunk)| digest_chunk_partial(first_chunk + k, chunk))
         .collect()
 }
 
@@ -2379,6 +2413,27 @@ mod tests {
         let mut spliced = digest_partials(&data, 0, 1);
         spliced.extend(digest_partials(&data, 1, 3));
         spliced.extend(digest_partials(&data, 3, 4));
+        assert_eq!(spliced, all);
+        assert_eq!(digest_finish(&spliced, data.len()), build_id_digest(&data));
+    }
+
+    #[test]
+    fn digest_unaligned_tail_splice_matches_whole_file() {
+        let len = DIGEST_CHUNK * 4 + 117;
+        let split = DIGEST_CHUNK * 2 + 193;
+        let data: Vec<u8> = (0..len)
+            .map(|i| (i as u8).wrapping_mul(71).wrapping_add((i >> 7) as u8))
+            .collect();
+        let boundary = split / DIGEST_CHUNK;
+        let tail_chunk = split.div_ceil(DIGEST_CHUNK);
+        let mut spliced = digest_partials(&data, 0, 1);
+        spliced.extend(digest_partials(&data[..split], 1, boundary));
+        spliced.extend(digest_partials(&data, boundary, tail_chunk));
+        spliced.extend(digest_partials_from(
+            &data[tail_chunk * DIGEST_CHUNK..],
+            tail_chunk,
+        ));
+        let all = digest_partials(&data, 0, data.len().div_ceil(DIGEST_CHUNK));
         assert_eq!(spliced, all);
         assert_eq!(digest_finish(&spliced, data.len()), build_id_digest(&data));
     }
