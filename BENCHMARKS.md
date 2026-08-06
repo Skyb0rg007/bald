@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-202 rounds of updates follow, newest first. This section is the distillation:
+203 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,46 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 203): validate merge-fragment byte ranges once
+
+Merge dedup receives each fragment as an `(input offset, length)` recorded by
+the scan pass, but rebuilt a checked Rust slice for every one of W10's 417,148
+fragments. Fresh scans already construct those ranges while walking the exact
+input section. The only source that had not established the same invariant was
+the persistent warm-cache decoder: it validated the blob extent, shard
+partition, and fragment-index permutation, but not each input byte range.
+
+The cache decoder now rejects any fragment whose range exceeds the current
+input section, and fresh scans reject merge sections too large for their u32
+offset representation. With both producers proving the invariant once, the
+dedup probe constructs its fragment slice directly from the input pointer.
+This removes repeated slice-end arithmetic and bounds branches from the hot
+hash-table loop while making corrupted cache data less trusted, not more.
+
+On matched plain builds, one-worker W10 falls from 595,043,812 to 590,642,364
+instructions (-0.740%). The output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The unchanged retained profile improves the shipping build more broadly:
+
+| workload | round 202 Ir | round 203 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,373,830 | 37,312,322 | -0.16% |
+| W5 | 47,816,328 | 47,432,902 | **-0.80%** |
+| W6 | 381,692,761 | 381,611,920 | -0.02% |
+| W8 | 442,589,088 | 442,565,316 | +0.00% |
+| W10 | 569,544,532 | 564,336,552 | **-0.91%** |
+| musl | 5,096,403 | 5,091,446 | -0.09% |
+| W6 null | 1,730,283 | 1,728,640 | -0.09% |
+
+Wall time remains below the noise floor: reversing run order moved the paired
+median candidate/control ratio from 1.005 over 101 pairs to 0.996 over 201
+pairs. The deterministic instruction result is the acceptance signal. The full
+release suite is green: 384 passed, one ignored, including corrupted-cache,
+warm-cache and merge-string integration coverage. The retained profile is unchanged at
+`f01e0dd7689f3a529d816813f6b16343c1480af865de34e8dd88307358ac07fd`;
+the shipping binary is
+`63ed3b8fb4167ae75dbbed0d2300b48dd1bb73662e67e2a92ea7da5fe8cf7663`.
 
 ## Update — 2026-08-06 (round 202): scan and hash merge strings in one vector pass
 

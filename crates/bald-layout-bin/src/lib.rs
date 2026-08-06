@@ -160,8 +160,9 @@ fn bucket_by_shard(v: &[FragStage], counts: [u32; NSH]) -> ScanSec {
 /// Serve one merge section's scan from the warm-relink cache: walk the
 /// file's blob for a record with this section index, and check the shard
 /// count still matches. The tables are Pod slices into the cache mmap.
-fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
-    let blob = bald_input::cache::mergescan(name)?;
+fn cached_merge_scan(obj: &ObjectFile, shndx: u32) -> Option<ScanSec> {
+    let blob = bald_input::cache::mergescan(obj.name)?;
+    let section_len = obj.section_bytes(shndx as usize).ok()?.len() as u64;
     if blob.len() < 8 {
         return None;
     }
@@ -188,9 +189,9 @@ fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
             let offsets: &'static [u32; NSH + 1] = offsets.try_into().ok()?;
             let frags: &'static [FragScan] = bytemuck::cast_slice(&blob[fbytes.0..fbytes.1]);
             // Internal consistency: shard offsets partition the fragment
-            // table and `fi` is a permutation of 0..len. The latter upholds
-            // both the bounds and disjointness of dedup_frags' parallel raw
-            // writes.
+            // table, every byte range lies within its input section, and `fi`
+            // is a permutation of 0..len. These uphold the unchecked reads and
+            // parallel raw writes in dedup_frags.
             if offsets[0] != 0
                 || *offsets.last()? as usize != frags.len()
                 || offsets.windows(2).any(|w| w[0] > w[1])
@@ -200,7 +201,7 @@ fn cached_merge_scan(name: &str, shndx: u32) -> Option<ScanSec> {
             let mut seen = vec![0u64; frags.len().div_ceil(64)];
             for e in frags {
                 let fi = e.fi as usize;
-                if fi >= frags.len() {
+                if fi >= frags.len() || e.in_off as u64 + e.len as u64 > section_len {
                     return None;
                 }
                 let bit = 1u64 << (fi & 63);
@@ -401,11 +402,14 @@ fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Resul
     // Warm path: the fragment boundaries, hashes (FxHasher — unkeyed,
     // deterministic), and shard sort are pure functions of the section
     // bytes, all pinned by the file's validated cache entry.
-    if let Some(sec) = cached_merge_scan(obj.name, shndx) {
+    if let Some(sec) = cached_merge_scan(obj, shndx) {
         return Ok((sec, true));
     }
     let shdr = &obj.sections[shndx as usize];
     let data = obj.section_bytes(shndx as usize)?;
+    if data.len() > u32::MAX as usize {
+        bail!("{}: merge section is larger than 4 GiB", obj.name);
+    }
     let hash = |b: &[u8]| {
         let mut h = FxHasher::default();
         h.write(b);
@@ -604,7 +608,7 @@ fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result
         .map(|(si, &rep)| {
             if si != rep as usize {
                 let (file_idx, shndx) = merge_inputs[si];
-                if let Some(sec) = cached_merge_scan(files[file_idx as usize].name, shndx) {
+                if let Some(sec) = cached_merge_scan(files[file_idx as usize], shndx) {
                     return (sec, true);
                 }
             }
@@ -1127,7 +1131,12 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                     .section_bytes(shndx as usize)
                     .expect("validated in phase 1");
                 for &FragScan { h, fi, in_off, len } in own {
-                    let frag = &data[in_off as usize..(in_off + len) as usize];
+                    debug_assert!(in_off as usize + len as usize <= data.len());
+                    // Fresh scans construct each range while walking `data`;
+                    // cached scans validate it once at decode above.
+                    let frag = unsafe {
+                        std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize)
+                    };
                     let (out, owned) = match table.entry(
                         h,
                         |e| {
