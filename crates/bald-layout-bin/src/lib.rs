@@ -45,6 +45,19 @@ const NSH: usize = 8;
 const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;
 
 #[inline]
+fn arena_slice_sparse_prefault<T>(len: usize) -> &'static mut [std::mem::MaybeUninit<T>] {
+    let slice = bald_input::arena_slice_uninit::<T>(len);
+    let bytes = std::mem::size_of_val(slice);
+    for off in (0..bytes).step_by(4096) {
+        // SAFETY: `off` is within the allocated MaybeUninit byte range.
+        unsafe {
+            std::ptr::write_volatile(slice.as_mut_ptr().cast::<u8>().add(off), 0);
+        }
+    }
+    slice
+}
+
+#[inline]
 fn shard_of(h: u64) -> usize {
     (h >> 32) as usize & (NSH - 1)
 }
@@ -134,14 +147,7 @@ fn bucket_by_shard(v: &[FragStage], counts: [u32; NSH]) -> ScanSec {
     // every record merely to overwrite them below. At most one unaligned
     // trailing page remains for the scatter to touch. Volatile keeps these
     // deliberately dead byte stores from being removed before the scatter.
-    let sorted = bald_input::arena_slice_uninit::<FragScan>(v.len());
-    let sorted_bytes = std::mem::size_of_val(sorted);
-    for off in (0..sorted_bytes).step_by(4096) {
-        // SAFETY: `off` is within the allocated MaybeUninit byte range.
-        unsafe {
-            std::ptr::write_volatile(sorted.as_mut_ptr().cast::<u8>().add(off), 0);
-        }
-    }
+    let sorted = arena_slice_sparse_prefault::<FragScan>(v.len());
     let mut cursor = offsets;
     let mut in_off = 0u32;
     for (fi, &FragStage { h, len }) in v.iter().enumerate() {
@@ -1069,25 +1075,20 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
         sec_ni.push(ni as u32);
         sec_align.push(align);
     }
-    // The fragment tables don't depend on interning order — allocate and
-    // fill them in parallel (the zero-fill of ~1MB of MergeFrag slots was
-    // most of the old serial phase's time).
-    let mut frag_tables: Vec<Option<&'static mut [MergeFrag]>> = (0..nsec)
+    // The fragment tables don't depend on interning order — allocate them in
+    // parallel; content shards fill them below. The old zero-fill of ~1MB of
+    // MergeFrag slots was most of the old serial phase's time.
+    let mut frag_tables: Vec<Option<&'static mut [std::mem::MaybeUninit<MergeFrag>]>> = (0..nsec)
         .into_par_iter()
         .map(|si| {
             if representatives[si] as usize != si {
                 return None;
             }
-            // Pre-filled, not virgin pages: shards write their own fragments'
-            // slots, scattered across this table — see `bucket_by_shard`.
-            Some(bald_input::arena_slice(
+            // The shard writers below scatter by content hash. Prefault the
+            // destination sequentially without filling values that every
+            // fragment write will replace.
+            Some(arena_slice_sparse_prefault::<MergeFrag>(
                 scanned[si].0.len(),
-                MergeFrag {
-                    in_off: 0,
-                    out_off: 0,
-                    len: 0,
-                    owned: false,
-                },
             ))
         })
         .collect();
@@ -1110,8 +1111,9 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
         frag_tables
             .iter_mut()
             .map(|s| {
-                s.as_mut()
-                    .map_or((std::ptr::null_mut(), 0), |s| (s.as_mut_ptr(), s.len()))
+                s.as_mut().map_or((std::ptr::null_mut(), 0), |s| {
+                    (s.as_mut_ptr().cast::<MergeFrag>(), s.len())
+                })
             })
             .collect(),
     );
@@ -1205,6 +1207,22 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                 }
             }
             local
+        })
+        .collect();
+    let frag_tables: Vec<Option<&'static mut [MergeFrag]>> = frag_tables
+        .into_iter()
+        .map(|table| {
+            table.map(|table| {
+                // SAFETY: each representative scan contains every fragment
+                // index exactly once, the shard ranges partition that scan,
+                // and the completed parallel collect above is a write barrier.
+                unsafe {
+                    std::slice::from_raw_parts_mut(
+                        table.as_mut_ptr().cast::<MergeFrag>(),
+                        table.len(),
+                    )
+                }
+            })
         })
         .collect();
     PreDedup {

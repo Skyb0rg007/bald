@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-209 rounds of updates follow, newest first. This section is the distillation:
+210 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,58 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 210): stop clearing the parallel merge-fragment tables
+
+Round 209 removed the redundant full fill before the first merge-fragment
+scatter. A second table one phase later had the same shape: every
+whole-section representative allocated a pre-filled `MergeFrag` slice, then
+the content shards overwrote its slots at scattered fragment indices. This
+fill was already parallelized because its old serial form was expensive, but
+parallel redundant work is still redundant work.
+
+Representative tables are now allocated as `MaybeUninit<MergeFrag>` through
+the same inlined sparse-prefault primitive as the scan table. The proof at the
+unsafe boundary is local: the scan contains every fragment index exactly once,
+the shard offsets partition that scan, and each shard is the only writer for
+its range. The completed Rayon collect is the barrier before the slices are
+cast to initialized `MergeFrag` and rebased. Consolidating both users behind
+one helper also leaves one prefault policy rather than two implementations or
+any user-visible mode.
+
+On matched plain builds, one-worker W10 falls from 569,805,979 to 568,788,099
+instructions (-0.18%). W5 rises slightly from 47,229,814 to 47,293,447
+(+0.13%), but the production PGO build reverses that movement and clears the
+complete same-run gate:
+
+| workload | round 209 | round 210 | delta |
+|---|---:|---:|---:|
+| W1 | 37,239,195 | 37,243,753 | +0.01% |
+| W5 | 47,049,887 | 46,976,400 | **-0.15%** |
+| W6 | 378,373,715 | 378,430,728 | +0.01% |
+| W8 | 439,405,697 | 439,458,043 | +0.01% |
+| W10 | 543,017,432 | 542,019,751 | **-0.18%** |
+| musl | 5,058,947 | 5,055,615 | -0.06% |
+| W6 null relink | 1,729,715 | 1,727,270 | -0.14% |
+
+A 201-pair native A/B put W10 candidate/control at 0.987 by raw median and
+0.993 by paired median. W5's raw median was 0.983 but its paired median was
+1.011, below the resolution of a roughly 6 ms link. Process accounting moved
+from 138 to 139 median minor faults on W10 and from 135 to 137 on W5, with zero
+major faults throughout; the sparse pass therefore retains the page behavior
+that the old full fill was protecting.
+
+Output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`;
+the shipping binary is
+`2d16874d4da8a05519abc45ee833868053ee2a1cb1b005ddb7cf54bcb1949e77`.
+
+The full validation set is green: 173 ELF integration tests; 50/50 ELF, 30/30
+PE, and 30/30 Mach-O differential cases; all eight 20-second fuzzers; the
+475-cycle incremental soak; byte-identical self-hosting; and the executable
+corpus. Platform-specific skips remain loud in the suite census.
 
 ## Update — 2026-08-06 (round 209): prefault the merge scatter without clearing it
 
