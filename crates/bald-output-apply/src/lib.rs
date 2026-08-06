@@ -121,6 +121,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
 
     let mut last_merge: Option<(u32, &bald_layout_types::FragMap, u64)> = None;
     let mut last_merge_sym = usize::MAX;
+    let mut last_merge_sym_value = 0;
     // Merge-heavy debug links repeatedly name the same short working set of
     // string offsets, but almost never twice in a row. Keep a 32-entry direct
     // memo per job. Keys use input_offset + 1, reserving zero for an empty
@@ -227,16 +228,17 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
         // for exactly this reason.) The predicate is precomputed per symbol
         // (`merge_sym`) so this common-case test is a single indexed load.
         if is_merge {
-            let sym = &obj.symbols[sym_idx];
             // Merge references in one section overwhelmingly target the same
             // merge section (e.g. .debug_str), so cache the last FragMap and its
             // output-section base instead of re-hashing `(file, shndx)` and
-            // reloading the base address on every one.
-            let (fm, base) = if MERGE_FIRST && last_merge_sym == sym_idx {
+            // reloading the base address on every one. Cache the section
+            // symbol's value with them: repeated references can then form the
+            // fragment offset without returning to the ELF symbol table.
+            let (fm, base, sym_value) = if MERGE_FIRST && last_merge_sym == sym_idx {
                 let Some((_, fm, base)) = last_merge else {
                     unreachable!("a cached merge symbol must have a cached section")
                 };
-                (fm, base)
+                (fm, base, last_merge_sym_value)
             } else {
                 let shndx = obj.sym_shndx(sym_idx);
                 let cached = match last_merge {
@@ -253,9 +255,10 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                     }
                 };
                 last_merge_sym = sym_idx;
-                cached
+                last_merge_sym_value = obj.symbols[sym_idx].st_value;
+                (cached.0, cached.1, last_merge_sym_value)
             };
-            let in_off = sym.st_value.wrapping_add(a as u64);
+            let in_off = sym_value.wrapping_add(a as u64);
             let mapped;
             if MERGE_FIRST {
                 let ci = in_off as usize & (merge_cache_values.len() - 1);

@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-198 rounds of updates follow, newest first. This section is the distillation:
+199 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,64 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 199): remove invariant work from merge scan, dedup, and apply
+
+Round 198 shortened the merge-relocation loop enough to expose one remaining
+symbol-table load: although a repeated merge symbol inherited its cached
+`FragMap` and output base, Bald still reloaded that symbol's `st_value` to
+form the input fragment offset. The identity cache now retains `st_value` as
+well. This first bounded change is small but exact: one-worker W10 falls from
+593,693,677 to 593,331,566 instructions (-0.061%).
+
+The larger win came from following the profile into merge layout rather than
+forcing the relocation cache farther. Two invariants were expressed directly:
+
+- `bucket_by_shard`'s counts are accumulated from exactly the slice it then
+  scatters. Their prefix sums partition `0..v.len()`, and each shard cursor is
+  incremented exactly once per member, so the destination index is already
+  proved in range. A documented unchecked pointer write removes the redundant
+  release-mode bounds check from all 417,148 fragment scatters.
+- Dedup selects its destination fragment table by section, but reloaded the
+  table pointer and length inside every fragment iteration. Hoisting that
+  lookup above the inner loop removes roughly 417k repeated Vec indexes and,
+  through better surrounding code generation, 3.06M W10 instructions.
+
+Together the exact one-worker W10 count is 588,961,661, down 4,732,016
+instructions (-0.80%) from round 198, with byte-identical output. Cachegrind
+independently reports 4.71M fewer instructions, 3.00M fewer data reads, and
+2.22M fewer conditional branches. Last-level misses remain flat (read +204,
+write -52); data writes rise by 414k and branch mispredictions by 56.6k, so
+this is an instruction/front-end win rather than a locality claim.
+
+The complete same-run regression gate remains within its 1.50% tolerance:
+
+| workload | round 198 Ir | round 199 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,361,833 | 37,419,954 | +0.15% |
+| W5 | 49,167,187 | 49,161,550 | -0.01% |
+| W6 | 380,886,401 | 381,784,859 | +0.23% |
+| W8 | 441,858,123 | 442,750,570 | +0.20% |
+| W10 | 593,693,677 | 588,961,661 | **-0.80%** |
+| musl | 5,081,984 | 5,094,583 | +0.24% |
+| W6 null | 1,727,484 | 1,727,026 | -0.02% |
+
+Two 301-pair wall runs with reversed arms bracket candidate/control at 0.998
+and approximately 1.003, correctly unresolved on this host. Two attractive
+extensions were measured and removed: using the cached symbol identity to
+skip the `merge_sym` load increased W10 by 3.42M instructions, while caching
+a section-wide 32-bit range proof increased it by 4.08M. Both altered branch
+shape/register allocation enough to lose despite doing less source-level work.
+
+The output SHA-256 remains
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile is unchanged at
+`f01e0dd7689f3a529d816813f6b16343c1480af865de34e8dd88307358ac07fd`;
+the round-199 shipping binary is
+`b6c4b612402a5f96527f452ae1cecc01eee345a1a380b5c7580e675d8fd7f9d3`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential cases; all eight 20-second fuzzers; the 475-cycle
+incremental soak; byte-identical self-hosting; and the executable corpus.
 
 ## Update — 2026-08-06 (round 198): repeated merge symbols inherit the cached section
 

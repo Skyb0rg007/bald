@@ -130,12 +130,19 @@ fn bucket_by_shard(v: &[FragStage], counts: [u32; NSH]) -> ScanSec {
     let mut in_off = 0u32;
     for (fi, &FragStage { h, len }) in v.iter().enumerate() {
         let sh = shard_of(h);
-        sorted[cursor[sh] as usize] = FragScan {
-            h,
-            fi: fi as u32,
-            in_off,
-            len,
-        };
+        let pos = cursor[sh] as usize;
+        debug_assert!(pos < sorted.len());
+        // SAFETY: `counts` was accumulated from exactly the entries in `v`.
+        // `offsets` partitions `0..v.len()` by those counts, and each shard's
+        // cursor advances once for every entry assigned to that shard.
+        unsafe {
+            sorted.as_mut_ptr().add(pos).write(FragScan {
+                h,
+                fi: fi as u32,
+                in_off,
+                len,
+            });
+        }
         cursor[sh] += 1;
         in_off += len;
     }
@@ -918,6 +925,7 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                 if own.is_empty() {
                     continue;
                 }
+                let (ptr, n) = tables_ptr.slot(si);
                 let ni = sec_ni[si];
                 let align = sec_align[si];
                 let (file_idx, shndx) = merge_inputs[si];
@@ -954,7 +962,6 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                             (o, true)
                         }
                     };
-                    let (ptr, n) = tables_ptr.slot(si);
                     debug_assert!((fi as usize) < n);
                     // SAFETY: `fi < n`, and this shard is the only writer
                     // of this slot (see FragTables).
