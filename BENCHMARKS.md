@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-196 rounds of updates follow, newest first. This section is the distillation:
+197 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,76 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 197): terminate the dominant merge relocation before generic dispatch
+
+Round 196 removed almost half of W10's fragment-map walks, then exposed a
+second uniformity in the same stream. Of 1,001,171 relocations naming an
+`SHF_MERGE` section, 989,373 are `R_X86_64_32`, 11,766 are `R_X86_64_64`,
+32 are `R_X86_64_PC32`, and none use another type. The dominant case is
+therefore 98.82% of the merge stream, but after mapping its fragment Bald
+still rejoined the generic relocation tail: it computed the place address,
+ran the widened width check, and entered the relocation `match` before doing
+an absolute four-byte write.
+
+The merge-heavy const-generic loop now finishes `R_X86_64_32` immediately
+after mapping. It retains the same bounds and range errors and writes the
+same value, while the const generic removes the arm completely from ordinary
+links and AArch64. This is a useful form of specialization because it cuts
+an entire control-flow suffix for nearly a million iterations rather than
+trying to make any one instruction in that suffix cheaper.
+
+The round also makes the 32-entry merge memo's empty state cheaper. Round 196
+used a `u32` validity mask; every lookup formed a shifted bit, tested it, and
+updated it on a miss. The table now has separately cleared keys and
+uninitialized values. A key stores `input_offset + 1`, reserving zero for an
+empty slot, and the zero-key case is explicitly rejected before any value is
+read. Values are written before their nonzero keys are published. Clearing
+32 keys on a merge-section transition writes about 2.4 MB over the complete
+W10 link, but removes the mask operations from all 1,001,171 lookups.
+
+The cache geometry was measured rather than guessed. Low-bit direct mapping
+hits 44.75%; xor-folded and multiplicative indices reach only 44.99%. A
+same-size two-way LRU reaches 49.40%, but its second probe and replacement
+bookkeeping cost 6.5M more instructions than the sentinel direct map. FIFO,
+four-way and skewed alternatives were worse, so all associative experiments
+were removed.
+
+On source-matched plain builds the combined change reduces one-worker W10
+from 633,260,776 to 626,236,815 instructions (-1.11%). PGO again required
+care: a fresh source-matched three-pass corpus profile produced 603,710,245
+instructions, 2.58M more than leaving this new function record unprofiled.
+The retained round-196 profile deliberately preserves every unchanged-function
+decision while LLVM discards only the changed relocation record. The exact
+repository PGO binary reduces W10 from 613,378,690 to 601,150,564 instructions
+(-1.99%). The full same-run gate is:
+
+| workload | round 196 Ir | round 197 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,296,208 | 37,350,440 | +0.14% |
+| W5 | 49,504,905 | 49,167,966 | -0.68% |
+| W6 | 379,199,069 | 380,936,607 | +0.45% |
+| W8 | 440,249,657 | 441,877,185 | +0.36% |
+| W10 | 613,378,690 | 601,150,564 | **-1.99%** |
+| musl | 5,095,536 | 5,095,196 | +0.00% |
+| W6 null | 1,728,221 | 1,731,240 | +0.17% |
+
+Cachegrind independently reports 12.22M fewer instructions, 1.86M fewer
+data reads, 1.43M fewer data writes, 989,432 fewer indirect branches and
+161,953 fewer total branch mispredictions; last-level misses are effectively
+flat. Two 301-pair wall runs with reversed arms put W10 candidate/control at
+0.999 and approximately 0.991 on a loaded host, so the deterministic work
+cut is at least directionally visible without overstating the noisy clock.
+
+The W10 output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`,
+executes, and its DWARF decodes. The retained profile is unchanged at
+`f01e0dd7689f3a529d816813f6b16343c1480af865de34e8dd88307358ac07fd`;
+the shipping binary is
+`02b99d425357ef6ae281a383e0c9f8991b67f92d24c378424c0bf8c5a5fe2048`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential cases; all eight 20-second fuzzers; the 475-cycle
+incremental soak; byte-identical self-hosting; and the executable corpus.
 
 ## Update — 2026-08-06 (round 196): memoize the recurring merge-offset working set
 
