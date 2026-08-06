@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-207 rounds of updates follow, newest first. This section is the distillation:
+208 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,69 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 208): let the dedup dictionaries carry their own partition and hash
+
+Round 207 removed the output-name field from each merge-dedup entry by mixing
+the name into its hash, but the entry still retained that complete 64-bit hash
+for equality and for hashbrown's possible grow-and-rehash path. The Swiss table
+already stores the routing information in its control bytes. The remaining
+duplication existed only because one table held fragments for every output
+name.
+
+Each content shard now owns one dictionary per canonical output name. The
+dictionary itself therefore carries the output partition, and hashbrown's
+control bytes carry the routing hash; the random-read entry needs only the
+input pointer, length, and assigned output offset. Exact length and byte
+comparison remain the equality authority after a tag collision. This shrinks
+`DedupEntry` from 24 to 16 bytes, with no user option or new policy gate. The
+content shard and the relative insertion order within each output name are
+unchanged, so ownership, offsets, and output bytes remain deterministic.
+
+Omitting the full hash makes an unexpected table growth re-read entry bytes to
+reconstruct it. An early version sized only W10-scale tables and exposed that
+cost on W5: its PGO instruction count rose 1.47%. The final implementation uses
+the already-known representative-fragment census to reserve the observed 30%
+distinct set independently for every output name and shard. W5 instead falls
+0.54% in the shipping gate. The table selection is also hoisted once per input
+section rather than repeated for every fragment. Reserving from each shard's
+exact count looked stricter but crossed hashbrown bucket-size boundaries and
+raised plain W10 by 1.76M instructions, so the smaller even estimate remains.
+
+On matched plain builds, one-worker W10 falls from 577,962,113 to 577,680,683
+instructions (-0.049%), and W5 falls from 47,767,348 to 47,458,055 (-0.65%).
+The important W10 effect is locality rather than instruction count: a combined
+cache simulation reports 96,033 fewer L1 data misses (-0.81%) and 8,728 fewer
+last-level data misses (-0.15%). The output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+
+The unchanged mature profile clears the complete same-run gate:
+
+| workload | round 207 | round 208 | delta |
+|---|---:|---:|---:|
+| W1 | 37,202,222 | 37,236,557 | +0.09% |
+| W5 | 47,355,988 | 47,099,743 | **-0.54%** |
+| W6 | 378,461,740 | 378,397,781 | -0.01% |
+| W8 | 439,500,170 | 439,421,190 | -0.01% |
+| W10 | 550,062,761 | 550,899,566 | +0.15% |
+| musl | 5,060,825 | 5,023,214 | -0.74% |
+| W6 null relink | 1,724,029 | 1,730,299 | +0.36% |
+
+Two final 201-pair production-default W10 runs with binary roles reversed put
+candidate/control at 0.994 and approximately 1.005 by paired median: below the
+host's wall-clock resolution, consistent with a locality improvement too small
+to time reliably. A fresh whole-corpus profile raised W10 to 555,440,898
+instructions; replacing the whole layout-bin profile reached 551,669,986.
+Even a 13-record splice did not repeat across the full gate, so all profile
+experiments were rejected and the retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`.
+The shipping binary is
+`337f1b5bc5f8a7e21fea82aed5d46dccf47d359f68d6a95abf11994560bcc526`.
+
+The full validation set is green: 173 ELF integration tests; 50/50 ELF, 30/30
+PE, and 30/30 Mach-O differential cases; all eight 20-second fuzzers; the
+475-cycle incremental soak; byte-identical self-hosting; and the executable
+corpus. Platform-specific skips remain loud in the suite census.
 
 ## Update — 2026-08-06 (round 207): make the merge output partition part of the hash key
 

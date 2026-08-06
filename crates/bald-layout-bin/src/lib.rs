@@ -80,21 +80,34 @@ struct FragStage {
 
 const _: [(); 12] = [(); size_of::<FragStage>()];
 
-/// One distinct fragment in a shard's transient dedup table. The input files
-/// stay mapped for the link, so pointer + length represents the fragment
-/// without a 16-byte fat slice. The output-name index is mixed into `h`, so
-/// equal bytes bound for different output sections cannot collide and do not
-/// need another field. Packed, this is 24 bytes instead of the old
-/// tuple's 40; this table dominates random reads on debug-heavy links.
-#[repr(C, packed)]
+/// One distinct fragment in a shard/output-name transient dedup table. The
+/// input files stay mapped for the link, so pointer + length represents the
+/// fragment without a 16-byte fat slice. The table's Swiss control bytes
+/// retain the routing hash; exact bytes confirm the rare tag collision, so
+/// the entry itself needs neither the full hash nor an output-name field.
+/// This table dominates random reads on debug-heavy links.
+#[repr(C)]
 struct DedupEntry {
-    h: u64,
     frag: *const u8,
     len: u32,
     out: u32,
 }
 
-const _: [(); 24] = [(); size_of::<DedupEntry>()];
+const _: [(); 16] = [(); size_of::<DedupEntry>()];
+
+/// Hashbrown asks for an entry hasher only when a table outgrows its fragment
+/// census estimate. Keeping that recovery path outlined prevents it from
+/// inflating the usual no-growth dedup loop.
+#[cold]
+#[inline(never)]
+fn rehash_dedup_entry(e: &DedupEntry) -> u64 {
+    // SAFETY: every entry points into an input mapping that lives for the
+    // entire link, and `len` was validated before the entry was inserted.
+    let frag = unsafe { std::slice::from_raw_parts(e.frag, e.len as usize) };
+    let mut h = FxHasher::default();
+    h.write(frag);
+    h.finish()
+}
 
 /// One merge section's scan result: fragments counting-sorted by shard
 /// (stable), plus the shard boundary offsets.
@@ -1094,27 +1107,34 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
             })
             .collect(),
     );
-    let representative_frags: usize = scanned
-        .iter()
-        .enumerate()
-        .filter(|&(si, _)| representatives[si] as usize == si)
-        .map(|(_, scan)| scan.0.len())
-        .sum();
+    let mut representative_frags_by_name = vec![0usize; nnames];
+    for (si, scan) in scanned.iter().enumerate() {
+        if representatives[si] as usize == si {
+            representative_frags_by_name[sec_ni[si] as usize] += scan.0.len();
+        }
+    }
+    let representative_frags: usize = representative_frags_by_name.iter().sum();
     // Debug-heavy links are about 29% distinct fragments (W10: 121k/417k).
-    // Reserve 30% once so hashbrown selects the same final bucket count it
-    // would reach by repeated growth, without the grow-and-rehash passes.
-    // The old worst-case pre-size reserved for every fragment, committed 4x
-    // the eventual table footprint, and lost; keep ordinary links at zero.
+    // Reserve 30% per output name once so hashbrown selects the same final
+    // bucket count it would reach by repeated growth, without re-reading
+    // fragment bytes to reconstruct omitted hashes. The old worst-case
+    // pre-size reserved for every fragment and committed 4x the eventual
+    // table footprint; this estimate tracks the observed distinct set.
     let many_merge_frags = representative_frags >= 65_536;
-    let initial_table_capacity = if many_merge_frags {
-        representative_frags.saturating_mul(3) / (10 * NSH)
-    } else {
-        0
-    };
+    let initial_table_capacity: Vec<usize> = representative_frags_by_name
+        .iter()
+        .map(|&n| n.saturating_mul(3) / (10 * NSH))
+        .collect();
     let shard_sizes: Vec<Vec<u64>> = (0..NSH)
         .into_par_iter()
         .map(|sh| {
-            let mut table: HashTable<DedupEntry> = HashTable::with_capacity(initial_table_capacity);
+            // Deduplication is independent per canonical output name. Keeping
+            // that partition as separate dictionaries removes both the name
+            // and the full routing hash from every random-read entry.
+            let mut tables: Vec<HashTable<DedupEntry>> = initial_table_capacity
+                .iter()
+                .map(|&n| HashTable::with_capacity(n))
+                .collect();
             let mut local = vec![0u64; nnames];
             for (si, &(scan, offsets)) in scanned.iter().enumerate() {
                 if representatives[si] as usize != si {
@@ -1131,14 +1151,8 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                 let data = files[file_idx as usize]
                     .section_bytes(shndx as usize)
                     .expect("validated in phase 1");
-                let name_salt = (ni as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                let table = &mut tables[ni as usize];
                 for &FragScan { h, fi, in_off, len } in own {
-                    // Deduplication is per output section. Mix that partition
-                    // into the hash-table key rather than storing and testing
-                    // `ni` in every random-read entry. The outer scan shard
-                    // remains content-hash based, preserving its schedule and
-                    // deterministic first-occurrence order.
-                    let key_h = h ^ name_salt;
                     debug_assert!(in_off as usize + len as usize <= data.len());
                     // Fresh scans construct each range while walking `data`;
                     // cached scans validate it once at decode above.
@@ -1146,24 +1160,22 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                         std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize)
                     };
                     let (out, owned) = match table.entry(
-                        key_h,
+                        h,
                         |e| {
-                            e.h == key_h
-                                && e.len == len
+                            e.len == len
                                 // SAFETY: the pointer addresses `data`, whose
                                 // input mapping lives for the whole link.
                                 && unsafe {
                                     std::slice::from_raw_parts(e.frag, e.len as usize) == frag
                                 }
                         },
-                        |e| e.h,
+                        rehash_dedup_entry,
                     ) {
                         hashbrown::hash_table::Entry::Occupied(o) => (o.get().out as u64, false),
                         hashbrown::hash_table::Entry::Vacant(vac) => {
                             let o = align_up(local[ni as usize], align);
                             local[ni as usize] = o + len as u64;
                             vac.insert(DedupEntry {
-                                h: key_h,
                                 frag: frag.as_ptr(),
                                 len,
                                 out: o as u32,
