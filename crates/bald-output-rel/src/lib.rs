@@ -32,9 +32,11 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         .iter()
         .enumerate()
         .map(|(fi, obj)| {
-            obj.group_sections
+            obj.sections
                 .iter()
-                .copied()
+                .enumerate()
+                .filter(|(_, shdr)| shdr.sh_type == SHT_GROUP)
+                .map(|(gsec, _)| gsec as u32)
                 .filter(|&gsec| {
                     obj.group_content(gsec as usize).is_ok_and(|c| {
                         c.first().is_some_and(|&f| f & GRP_COMDAT != 0)

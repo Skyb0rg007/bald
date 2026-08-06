@@ -59,6 +59,7 @@ pub struct GsymMeta {
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.
 pub const NAME_SHARDS: usize = 16;
+static COMDAT_OFFSETS_ZERO: [u32; NAME_SHARDS + 1] = [0; NAME_SHARDS + 1];
 
 /// Parse-time COMDAT descriptor. Dedup needs only the deterministic shard,
 /// keyed identity, signature length, and member list — retaining the full
@@ -1146,13 +1147,16 @@ pub struct ObjectFile {
     /// the parser installs the per-section relocation slices, so GC can size
     /// its edge builder without walking every section a second time.
     pub alloc_rela_count: usize,
-    /// Indices of SHT_GROUP sections (COMDAT candidates).
-    pub group_sections: &'static [u32],
     /// COMDAT groups decoded at parse. COMDAT dedup consumes this instead of
     /// re-reading scattered group sections and re-hashing long mangled
     /// signatures on resolve's critical path; validation (signature index
     /// bounds, group alignment) happens here, identically.
     pub comdat_groups: &'static [ComdatGroup],
+    /// Stable group indices partitioned by `ComdatGroup::shard`, plus shard
+    /// boundaries. Built while the decoded descriptors are cache-hot so
+    /// resolution does not need a separate two-pass permutation phase.
+    pub comdat_order: &'static [u32],
+    pub comdat_offsets: &'static [u32; NAME_SHARDS + 1],
     /// (name length, deterministic route, keyed hash) per GLOBAL symbol
     /// (`symbols[first_global..]`),
     /// computed once at parse: extraction seeding, resolution phase 1, and
@@ -1423,11 +1427,6 @@ impl ObjectFile {
             }
         }
         let decompressed = (!decompressed.is_empty()).then(|| &*arena_box(decompressed));
-        let group_sections: &'static [u32] = if group_sections.is_empty() {
-            &[]
-        } else {
-            &*arena_box(group_sections).as_slice()
-        };
         // Warm-relink cache: after the file passes every validator (size,
         // mtime_ns, table shapes, and a content probe over the whole
         // symtab), the previous link's hash tables — per-global name
@@ -1482,8 +1481,12 @@ impl ObjectFile {
         };
 
         let mut sig_meta: &'static [GsymMeta] = &[];
-        let comdat_groups: &'static [ComdatGroup] = if group_sections.is_empty() {
-            &[]
+        let (comdat_groups, comdat_order, comdat_offsets): (
+            &'static [ComdatGroup],
+            &'static [u32],
+            &'static [u32; NAME_SHARDS + 1],
+        ) = if group_sections.is_empty() {
+            (&[], &[], &COMDAT_OFFSETS_ZERO)
         } else {
             let empty = ComdatGroup {
                 confirm: 0,
@@ -1494,8 +1497,9 @@ impl ObjectFile {
             let out = arena_slice(group_sections.len(), empty);
             let sig_out = arena_slice_zeroed::<GsymMeta>(group_sections.len());
             let cached_sigs = served.map(|(_, s, _)| s);
+            let mut shard_counts = [0u32; NAME_SHARDS];
             let mut n = 0usize;
-            for &gsec in group_sections {
+            for &gsec in &group_sections {
                 let shdr = &sections[gsec as usize];
                 let count = (shdr.sh_size / 4) as usize;
                 let content = aligned_slice::<u32>(data, shdr.sh_offset, count, "section group")
@@ -1535,16 +1539,29 @@ impl ObjectFile {
                     h: hash,
                     c: confirm,
                 };
+                let shard = (hash as usize & (NAME_SHARDS - 1)) as u8;
                 out[n] = ComdatGroup {
                     confirm,
                     content,
                     sig_len: sig.len() as u32,
-                    shard: (hash as usize & (NAME_SHARDS - 1)) as u8,
+                    shard,
                 };
+                shard_counts[shard as usize] += 1;
                 n += 1;
             }
             sig_meta = &sig_out[..n];
-            &out[..n]
+            let mut offsets = [0u32; NAME_SHARDS + 1];
+            for sh in 0..NAME_SHARDS {
+                offsets[sh + 1] = offsets[sh] + shard_counts[sh];
+            }
+            let order = arena_slice_zeroed::<u32>(n);
+            let mut cursor = offsets;
+            for (gi, g) in out[..n].iter().enumerate() {
+                let sh = g.shard as usize;
+                order[cursor[sh] as usize] = gi as u32;
+                cursor[sh] += 1;
+            }
+            (&out[..n], &*order, &*arena_box(offsets))
         };
 
         let sec_name_lens: &'static [u32] = match served {
@@ -1594,8 +1611,9 @@ impl ObjectFile {
             first_global,
             relas,
             alloc_rela_count,
-            group_sections,
             comdat_groups,
+            comdat_order,
+            comdat_offsets,
             gsym_meta,
             sec_name_lens,
             decompressed,

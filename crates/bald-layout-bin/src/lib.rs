@@ -1889,8 +1889,13 @@ pub fn bin_core(
         // into their own (unmerged) output sections.
         let mut group_member = vec![false; obj.sections.len()];
         if relocatable {
-            for &gsec in obj.group_sections {
-                let content = obj.group_content(gsec as usize)?;
+            for (gsec, _) in obj
+                .sections
+                .iter()
+                .enumerate()
+                .filter(|(_, shdr)| shdr.sh_type == SHT_GROUP)
+            {
+                let content = obj.group_content(gsec)?;
                 if content.first().is_none_or(|&f| f & GRP_COMDAT == 0) {
                     continue;
                 }

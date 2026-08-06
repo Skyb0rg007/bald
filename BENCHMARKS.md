@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-189 rounds of updates follow, newest first. This section is the distillation:
+190 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,61 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 190): pre-shard COMDATs while parsing
+
+Round 189 made each COMDAT descriptor small, but resolution still began with a
+parallel per-file counting sort: stream every descriptor once to count its
+shard, allocate an order array and offsets, then stream the descriptors again
+to scatter their indices. Only after that whole parallel phase and its barrier
+could the 16 ownership shards start. That work was unavoidable only because
+the partition was being built too late.
+
+Parsing now counts each descriptor's shard as it is decoded, then builds the
+same stable index partition while the just-written descriptor table is still
+cache-hot. Resolution directly streams those prebuilt ranges, removing the
+per-file allocation phase and its barrier without changing first-in-link-order
+ownership. The old raw `SHT_GROUP` index array also became redundant after
+decoding and is no longer copied into the persistent arena. Relocatable links,
+the only later users, discover their `SHT_GROUP` sections from the section
+headers on their cold path. On W6 that removes about 272 KB of persistent
+indices; one representative one-worker run reduced resolve allocation from
+18.2 to 17.9 MB and resolve faults from 2,728 to 2,679.
+
+The distinction between *where* and *how much* work happens mattered here.
+The plain one-worker instruction gate is almost neutral: W1 +0.18%, W5
++0.01%, W6/W8 +0.09%, musl +0.04%, and W6 null +0.03%. Nevertheless, 301
+interleaved plain-build pairs against round 189 improve by 1.2% on W6, 1.9%
+on W8, and 2.1% on W5 by paired median. The saved cache misses, page faults,
+allocation traffic, and resolve barrier are not represented by retired
+instruction count.
+
+After the canonical source-matched three-pass PGO retrain, 101
+production-default pairs give candidate/control paired ratios of 0.990 (W6),
+0.985 (W8), 0.993 (W10), 1.000 (W5), 1.003 (W1), and 1.009 (musl; roughly
+0.02 ms). The final same-run PGO instruction gate remains below the 1.50%
+ceiling on every row:
+
+| workload | round 189 Ir | round 190 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,608,600 | 38,043,338 | +1.15% |
+| W5 | 49,552,566 | 49,708,546 | +0.31% |
+| W6 | 380,022,209 | 382,923,625 | +0.76% |
+| W8 | 441,088,790 | 444,244,860 | +0.71% |
+| musl | 5,082,957 | 5,108,203 | +0.49% |
+| W6 null | 1,732,370 | 1,738,686 | +0.36% |
+
+W6 and W8 remain byte-identical to round 189, with SHA-256 respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`.
+The source-matched profile SHA-256 is
+`7974ac28e6146da89bee8e9eed5eab4aa32c0d9b27826750871ca8be69ebf0c6`;
+the shipping binary is
+`7cfa27e93f9c301e2c51340c6ee5f5d8be09807ce1ed4172f722dd045c672134`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 189): pack the COMDAT working set
 
