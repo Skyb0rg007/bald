@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-212 rounds of updates follow, newest first. This section is the distillation:
+213 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,61 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 213): build per-symbol merge flags without a default pass
+
+The per-file symbol layout builds a boolean table marking section symbols that
+refer into rebuilt SHF_MERGE output. It allocated the table filled with
+`false`, then the immediately following symbol-order loop assigned every slot
+from the symbol type and placement. Unlike a sparse bitmap, no default value
+can survive this loop.
+
+The table is now allocated as `MaybeUninit<bool>`, written once per symbol,
+and exposed only after the complete sequential walk. That walk naturally
+first-touches pages in order, so this is the simple sequential case rather
+than a scatter requiring sparse prefaults. The unsafe proof is the direct
+`enumerate()` over the allocation's exact `obj.symbols.len()` length. There is
+no mode, threshold, or policy gate.
+
+On matched plain builds, one-worker instruction counts improve everywhere
+measured:
+
+| workload | round 212 | round 213 | delta |
+|---|---:|---:|---:|
+| W5 | 47,263,843 | 47,228,440 | -0.07% |
+| W6 | 388,972,670 | 388,539,679 | -0.11% |
+| W8 | 457,997,017 | 457,560,237 | -0.09% |
+| W10 | 566,662,487 | 566,308,911 | -0.06% |
+
+The unchanged mature profile makes the production effect larger and clears
+the complete same-run gate:
+
+| workload | round 212 | round 213 | delta |
+|---|---:|---:|---:|
+| W1 | 37,252,421 | 37,132,648 | **-0.32%** |
+| W5 | 46,982,293 | 46,865,232 | **-0.24%** |
+| W6 | 374,150,725 | 373,067,382 | **-0.28%** |
+| W8 | 435,210,127 | 434,104,346 | **-0.25%** |
+| W10 | 540,178,340 | 539,289,970 | **-0.16%** |
+| musl | 5,036,973 | 5,048,897 | +0.23% |
+| W6 null relink | 1,729,845 | 1,731,293 | +0.08% |
+
+A 201-pair native A/B leaves the large links at the host's resolution (W6
+1.001, W8 1.001, W10 1.000 by paired median) and puts W5 at 0.990. Median
+minor faults are exactly unchanged—148 on W6, 148 on W8, 139 on W10, and 136
+on W5—with zero major faults.
+
+Output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`;
+the shipping binary is
+`49aa42fb6780ae7df0768d2f15fe2fb202c08feafc8da2a600808f15a2231559`.
+
+The full validation set is green: 173 ELF integration tests; 50/50 ELF, 30/30
+PE, and 30/30 Mach-O differential cases; all eight 20-second fuzzers; the
+475-cycle incremental soak; byte-identical self-hosting; and the executable
+corpus. Platform-specific skips remain loud in the suite census.
 
 ## Update — 2026-08-06 (round 212): write the recycled resolution scratch only once
 

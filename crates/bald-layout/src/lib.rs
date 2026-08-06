@@ -1068,7 +1068,7 @@ fn assign_addresses(
                     // Arena-backed: these tables live for the rest of the link, so a
                     // malloc/free pair per file is pure overhead.
                     let vals = bald_input::arena_slice_zeroed::<u64>(obj.symbols.len());
-                    let mflags = bald_input::arena_slice(obj.symbols.len(), false);
+                    let mflags = bald_input::arena_slice_uninit::<bool>(obj.symbols.len());
                     let local_cap = obj.first_global.min(obj.symbols.len());
                     let local_out = if emit_symtab {
                         bald_input::arena_slice_uninit::<(Sym, &'static [u8])>(local_cap)
@@ -1084,12 +1084,14 @@ fn assign_addresses(
                     for (i, sym) in obj.symbols.iter().enumerate() {
                         let ty = sym.sym_type();
                         let real = obj.sym_real_shndx(i);
-                        mflags[i] = ty == STT_SECTION
-                            && real.is_some_and(|x| {
-                                placements[file_idx]
-                                    .get(x as usize)
-                                    .is_some_and(|p| p.out_sec == MERGE_SEC)
-                            });
+                        mflags[i].write(
+                            ty == STT_SECTION
+                                && real.is_some_and(|x| {
+                                    placements[file_idx]
+                                        .get(x as usize)
+                                        .is_some_and(|p| p.out_sec == MERGE_SEC)
+                                }),
+                        );
                         if i >= obj.first_global {
                             let gidx = resolution.file_globals[file_idx][i - obj.first_global];
                             vals[i] = resolution.globals[gidx as usize].value;
@@ -1182,9 +1184,14 @@ fn assign_addresses(
                             nlocal,
                         )
                     };
+                    // SAFETY: the symbol loop initializes every flag slot
+                    // exactly once before any per-file table is exposed.
+                    let mflags = unsafe {
+                        std::slice::from_raw_parts(mflags.as_ptr().cast::<bool>(), mflags.len())
+                    };
                     (
                         &*vals,
-                        &*mflags,
+                        mflags,
                         local_out,
                         if record_origins { &idxs[..nlocal] } else { &[] },
                     )
