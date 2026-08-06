@@ -154,6 +154,46 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-08-06 (round 201): one performance gate, no selectable meanings
+
+`perf-gate.sh` used to have several subtly different contracts. The control
+could be positional or come from `BALD_BASELINE`; `BALD`, `BENCH`,
+`MOLD_BUILD`, and `BALD_GATE_TMPDIR` could silently change what was being
+tested; and missing prerequisites printed `SKIPPED` but returned success. The
+`test-all.sh --full` wrapper invoked that ambiguous command even when it had no
+control to compare.
+
+There is now one contract. `scripts/perf-gate.sh CONTROL_BINARY` compares that
+control with the canonical PGO candidate at `target/release/bald`, on the
+source-controlled workload list and tolerance. Missing arguments, tools, or
+corpus inputs fail non-zero. W10 is now a required seventh row rather than a
+manual companion measurement. `test-all.sh` remains the correctness entry
+point; callers that require performance validation invoke the performance gate
+explicitly with the pre-change binary.
+
+An attempted cleanup of the `many_merge_frags` policy was also rejected. Even
+renaming its public layout field changed Rust crate identities, invalidated hot
+downstream PGO records, and raised W1/W6/W10 instruction counts by
+1.6%/1.4%/1.0%. Splitting the condition into two independently evaluated
+cutoffs additionally changed the dedup control-flow profile. There is no
+evidence for two distinct crossover points, so no second policy or public-type
+churn was retained.
+
+The final Rust source and PGO binary are byte-for-byte unchanged from round
+200 (`9a38f7234ad02af98bf511e8d69857077140922fb59dddd4e68ba0f265bd76cd`).
+Running the stricter gate against an exact snapshot validates the new W10 row
+and the complete command path:
+
+| workload | control Ir | candidate Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,383,670 | 37,367,497 | -0.04% |
+| W5 | 49,100,268 | 49,104,719 | +0.00% |
+| W6 | 381,815,318 | 381,818,901 | +0.00% |
+| W8 | 442,748,227 | 442,783,168 | +0.00% |
+| W10 | 588,530,578 | 588,525,153 | +0.00% |
+| musl | 5,068,067 | 5,073,695 | +0.11% |
+| W6 null | 1,728,897 | 1,730,350 | +0.08% |
+
 ## Update — 2026-08-06 (round 200): validate cached fragment indices once, not every rebase
 
 Phase 2d rebases every deduplicated fragment's shard-local output offset.

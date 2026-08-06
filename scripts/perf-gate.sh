@@ -6,19 +6,18 @@
 #   # edit, then rebuild the candidate with scripts/build-pgo.sh
 #   scripts/perf-gate.sh /tmp/bald-control
 #
-# BALD selects the candidate (default: target/release/bald). The control may
-# instead be supplied as BALD_BASELINE. Both binaries are callgrinded against
-# the same machine-local corpus, with RAYON_NUM_THREADS pinned to one. This is
+# The candidate is always target/release/bald and the control is always the
+# single positional argument. Both binaries are callgrinded against the same
+# machine-local corpus, with RAYON_NUM_THREADS pinned to one. This is
 # deliberate: callgrind counts every instruction retired by rayon's idle
 # workers, whose spin duration depends on worker count, host scheduling and
 # load. Parallel performance belongs in the paired wall-clock harnesses; this
 # gate answers only whether the candidate does more deterministic user-space
 # work than its control.
 #
-# Large mmap outputs use a sufficiently spacious /dev/shm by default. Override
-# with BALD_GATE_TMPDIR when the machine has no tmpfs or its capacity is needed
-# elsewhere; Valgrind has produced SIGBUS on this host when instrumented shared
-# mappings were backed by /tmp's regular filesystem.
+# Large mmap outputs use a sufficiently spacious /dev/shm when available;
+# Valgrind has produced SIGBUS on this host when instrumented shared mappings
+# were backed by /tmp's regular filesystem.
 #
 # A checked-in absolute Ir ledger used to live in perf/baselines.txt. It was
 # invalid across machines because neither worker count, compiler/PGO pairing,
@@ -30,44 +29,43 @@ cd "$(dirname "$0")/.."
 usage() {
     cat <<'EOF'
 usage: scripts/perf-gate.sh CONTROL_BINARY
-   or: BALD_BASELINE=CONTROL_BINARY scripts/perf-gate.sh
-
-BALD may select a candidate other than target/release/bald.
 EOF
 }
 
 case ${1:-} in
     -h|--help) usage; exit 0 ;;
 esac
-if [ "$#" -gt 1 ]; then
+if [ "$#" -ne 1 ]; then
+    echo "perf-gate: exactly one control binary is required" >&2
     usage >&2
     exit 2
 fi
 
-BALD=${BALD:-$PWD/target/release/bald}
-CONTROL=${1:-${BALD_BASELINE:-}}
-BENCH=${BENCH:-/home/user/reference/bench}
-MOLD_BUILD=${MOLD_BUILD:-/home/user/reference/mold/build}
+BALD=$PWD/target/release/bald
+CONTROL=$1
+BENCH=/home/user/reference/bench
+MOLD_BUILD=/home/user/reference/mold/build
 TOL_BP=150 # basis points: fail only above +1.50%
 
-if [ -z "$CONTROL" ]; then
-    echo "perf-gate: SKIPPED — no same-run control binary was supplied."
-    echo "perf-gate: snapshot the pre-change PGO binary, then pass its path as"
-    echo "perf-gate: scripts/perf-gate.sh CONTROL or set BALD_BASELINE."
-    exit 0
+if ! command -v valgrind >/dev/null; then
+    echo "perf-gate: valgrind is required" >&2
+    exit 1
 fi
-if ! command -v valgrind >/dev/null || [ ! -d "$BENCH/w1" ] || [ ! -d "$MOLD_BUILD" ]; then
-    echo "perf-gate: SKIPPED — benchmark corpus or valgrind not present on this machine."
-    echo "perf-gate: this is a loud skip, not a pass: no instruction counts were checked."
-    exit 0
+if [ ! -d "$BENCH/w1" ]; then
+    echo "perf-gate: required benchmark corpus is missing: $BENCH/w1" >&2
+    exit 1
+fi
+if [ ! -d "$MOLD_BUILD" ]; then
+    echo "perf-gate: required benchmark corpus is missing: $MOLD_BUILD" >&2
+    exit 1
 fi
 for f in "$BENCH/mold-link.rsp" "$BENCH/mold-fs-link.rsp" \
-         "$BENCH/musl/main.o" /usr/lib/x86_64-linux-musl/crt1.o \
+         "$BENCH/rgd/link.rsp" "$BENCH/musl/main.o" \
+         /usr/lib/x86_64-linux-musl/crt1.o \
          /usr/lib/x86_64-linux-musl/libc.a; do
     if [ ! -f "$f" ]; then
-        echo "perf-gate: SKIPPED — corpus input missing: $f"
-        echo "perf-gate: this is a loud skip, not a pass."
-        exit 0
+        echo "perf-gate: required corpus input is missing: $f" >&2
+        exit 1
     fi
 done
 if [ ! -x "$BALD" ]; then
@@ -97,17 +95,13 @@ if [ "$BALD" = "$PWD/target/release/bald" ]; then
     fi
 fi
 
-GATE_TMPROOT=${BALD_GATE_TMPDIR:-}
-if [ -z "$GATE_TMPROOT" ]; then
-    # The full six-row run retains its callgrind files until the comparison,
-    # so require 1 GiB rather than blindly choosing a nearly-full tmpfs.
-    shm_avail=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 { print $4 }')
-    if [ -d /dev/shm ] && [ -w /dev/shm ] \
-        && [[ ${shm_avail:-0} =~ ^[0-9]+$ ]] && [ "$shm_avail" -ge 1048576 ]; then
-        GATE_TMPROOT=/dev/shm
-    else
-        GATE_TMPROOT=${TMPDIR:-/tmp}
-    fi
+GATE_TMPROOT=${TMPDIR:-/tmp}
+# The full seven-row run retains its callgrind files until the comparison,
+# so require 1 GiB rather than blindly choosing a nearly-full tmpfs.
+shm_avail=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 { print $4 }')
+if [ -d /dev/shm ] && [ -w /dev/shm ] \
+    && [[ ${shm_avail:-0} =~ ^[0-9]+$ ]] && [ "$shm_avail" -ge 1048576 ]; then
+    GATE_TMPROOT=/dev/shm
 fi
 T=$(mktemp -d "$GATE_TMPROOT/bald-perf-gate.XXXXXX")
 trap 'rm -rf "$T"' EXIT
@@ -184,6 +178,7 @@ run_pair w1 "$BENCH/w1" "${W1_ARGS[@]}"
 run_pair w5 "$BENCH" "@$T/w5.rsp"
 run_pair w6 "$MOLD_BUILD" "@$BENCH/mold-link.rsp"
 run_pair w8 "$MOLD_BUILD" "@$BENCH/mold-fs-link.rsp"
+run_pair w10 "$BENCH" "@$BENCH/rgd/link.rsp"
 run_pair musl "$BENCH" /usr/lib/x86_64-linux-musl/crt1.o \
     "$BENCH/musl/main.o" /usr/lib/x86_64-linux-musl/libc.a
 BASE[w6null]=$(measure_null base "$CONTROL")
@@ -195,7 +190,7 @@ echo "perf-gate: candidate $(sha256sum "$BALD" | awk '{print $1}')  $BALD"
 
 fail=0
 printf "%-8s %14s %14s %9s\n" load control candidate delta
-for name in w1 w5 w6 w8 musl w6null; do
+for name in w1 w5 w6 w8 w10 musl w6null; do
     base=${BASE[$name]}
     cur=${CUR[$name]}
     # Hundredths of a percent for display; exact cross-multiplication for the

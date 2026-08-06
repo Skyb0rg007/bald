@@ -89,19 +89,6 @@ if [ "$FULL" = 1 ]; then
     echo
     echo "== execute-what-you-link corpus =="
     ./scripts/corpus-check.sh || exit 1
-    echo
-    echo "== instruction-count gate =="
-    # Instruction counts are meaningful only as a same-run comparison against
-    # a pre-change control binary. Without one, perf-gate emits a loud skip;
-    # do not resurrect the old machine-specific absolute ledger. The suite
-    # above clobbers target/release/bald with a plain build, so restore PGO only
-    # when there is actually a control to compare it with.
-    if [ -n "${BALD_BASELINE:-}" ]; then
-        ./scripts/build-pgo.sh >/dev/null 2>&1
-        ./scripts/perf-gate.sh "$BALD_BASELINE" || exit 1
-    else
-        ./scripts/perf-gate.sh || exit 1
-    fi
 fi
 
 echo
