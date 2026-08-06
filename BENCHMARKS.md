@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-185 rounds of updates follow, newest first. This section is the distillation:
+186 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -152,6 +152,66 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 186): exact-read known small inputs
+
+The input loader had one 4 KiB constant doing two different jobs. On links
+that deliberately skip file metadata it is the optimistic read probe: bytes
+past EOF save a stat and mmap, but bytes below a larger file's EOF are thrown
+away before that file is mapped. Four KiB remains the measured right bound for
+that speculation. Large-link mode, however, already obtains each input's size
+to suppress memmap2's own `fstat`; it can choose an exact read without wasting
+a byte. That path now reads known-size objects through 16 KiB directly into
+the arena while the unknown-size probe stays at 4 KiB.
+
+On W8, 294 inputs fit under 4 KiB and 321 fit under 16 KiB. The extra 27
+objects total only 328,400 bytes. `strace -f -c` confirms the intended syscall
+exchange on a source-matched plain build: `mmap` falls 508 -> 478 and `pread64`
+rises 303 -> 331, with the 833 `statx` calls unchanged. The output stays
+byte-identical. Sixty-one pinned, interleaved plain-build pairs gave paired
+ratios of 0.980 on W6 and 0.988 on W8; W10 was 0.993, W5 0.999, W1 1.000 and
+musl 1.012.
+
+The bound was swept rather than assumed. At 32 KiB another 65 W8 objects move
+off mmap, but that copies about 1.4 MiB more input into private arena pages.
+Under the fault-contended run W8 regressed 1.101 paired while W6 improved;
+controls were neutral. Sixteen KiB is retained as the point that removes mmap
+traffic without pushing GC's already larger resident set into the next
+regime.
+
+After a source-matched full-corpus PGO retrain, 101 production-default pairs
+against round 185 gave paired ratios of 0.991 (W6), 0.997 (W8), 0.984 (W10),
+0.970 (W5), 1.004 (W1), and 0.985 (musl). The large-link wall gain is modest,
+but the deterministic one-worker gate improves every row:
+
+| workload | round 185 Ir | round 186 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,594,794 | 37,460,254 | -0.35% |
+| W5 | 49,395,581 | 49,107,589 | -0.58% |
+| W6 | 398,094,289 | 395,220,545 | -0.72% |
+| W8 | 460,465,037 | 456,075,382 | -0.95% |
+| musl | 5,124,702 | 5,055,876 | -1.34% |
+| W6 null | 1,734,393 | 1,724,601 | -0.56% |
+
+This round also repaired the tools that certify those numbers. Valgrind
+reproducibly raised `SIGBUS` while its large shared output mapping lived on
+this host's regular `/tmp`; `perf-gate.sh` now prefers `/dev/shm` when at least
+1 GiB is free and exposes `BALD_GATE_TMPDIR` as an override. PGO generation
+then found the desktop runtime tmpfs completely full and lost several raw
+profiles; `pgo-train.sh` applies the same capacity check, supports
+`BALD_PGO_TMPDIR`, and removes its exact scratch directory on failure.
+
+W6/W8 remain byte-identical to round 185 (SHA-256 respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`).
+The source-matched profile SHA-256 is
+`418158b68c2810e5e246434cb052c4851ed5f59ab807c53e8fd728a1baa8e1f7`;
+the shipping binary is
+`ae30beca5551fedf03d144eda52a51bf69c125c2aa01ac691caac7da452e6f0f`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 185): use hardware POPCNT for GC edge ranks
 

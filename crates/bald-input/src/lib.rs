@@ -417,12 +417,18 @@ where
 /// >2x faster over 2000 small objects, before counting the avoided faults).
 /// Large files — archives above all — keep mmap: their unused members' pages
 /// are never faulted in at all, which reading would forfeit.
-/// Size of the optimistic first read. Covers the overwhelming majority of
-/// small relocatable objects, so their whole load is open + one read + close,
-/// with no stat. Anything larger is mmapped. Small enough that the probe
-/// wasted on an mmap-bound file is noise.
+/// Size of the optimistic read when the caller deliberately skipped stat.
+/// An object that exceeds this probe will be mmapped, so every speculative
+/// byte is otherwise wasted. This also tells the driver when the sampled
+/// input shape is large enough to prefer one size lookup over probing.
 pub const SMALL_READ_LIMIT: u64 = 4 * 1024;
 const PROBE: usize = SMALL_READ_LIMIT as usize;
+
+/// Once a file size is already known, objects through this larger limit are
+/// read directly into the arena. There is no abandoned probe in this mode:
+/// it avoids a contended mmap plus later page faults at the cost of copying
+/// only bytes that the parser will consume.
+const KNOWN_READ_LIMIT: usize = 16 * 1024;
 
 /// `mmap_input` plus the file's mtime in nanoseconds, for the warm-relink
 /// cache key. The fstat is on the already-open fd (no path walk) and is
@@ -472,7 +478,7 @@ fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'st
         // Passing a known length to MmapOptions below suppresses its fstat;
         // below the cutoff it also turns the old probe+EOF read into one
         // exact read.
-        Some(len) if len <= PROBE => {
+        Some(len) if len <= KNOWN_READ_LIMIT => {
             ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
                 let buf = a.alloc(len);
                 let n = read_full(&file, buf)?;

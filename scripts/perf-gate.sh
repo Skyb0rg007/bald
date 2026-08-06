@@ -15,6 +15,11 @@
 # gate answers only whether the candidate does more deterministic user-space
 # work than its control.
 #
+# Large mmap outputs use a sufficiently spacious /dev/shm by default. Override
+# with BALD_GATE_TMPDIR when the machine has no tmpfs or its capacity is needed
+# elsewhere; Valgrind has produced SIGBUS on this host when instrumented shared
+# mappings were backed by /tmp's regular filesystem.
+#
 # A checked-in absolute Ir ledger used to live in perf/baselines.txt. It was
 # invalid across machines because neither worker count, compiler/PGO pairing,
 # nor the external corpus was fixed. Never replace the control below with
@@ -92,7 +97,19 @@ if [ "$BALD" = "$PWD/target/release/bald" ]; then
     fi
 fi
 
-T=$(mktemp -d)
+GATE_TMPROOT=${BALD_GATE_TMPDIR:-}
+if [ -z "$GATE_TMPROOT" ]; then
+    # The full six-row run retains its callgrind files until the comparison,
+    # so require 1 GiB rather than blindly choosing a nearly-full tmpfs.
+    shm_avail=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 { print $4 }')
+    if [ -d /dev/shm ] && [ -w /dev/shm ] \
+        && [[ ${shm_avail:-0} =~ ^[0-9]+$ ]] && [ "$shm_avail" -ge 1048576 ]; then
+        GATE_TMPROOT=/dev/shm
+    else
+        GATE_TMPROOT=${TMPDIR:-/tmp}
+    fi
+fi
+T=$(mktemp -d "$GATE_TMPROOT/bald-perf-gate.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/base" "$T/cand"
 

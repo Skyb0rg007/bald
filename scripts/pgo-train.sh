@@ -9,7 +9,22 @@
 # --gc-sections), cold and warm.
 set -e
 cd "$(dirname "$0")/.."
-PROF=$(mktemp -d)
+PGO_TMPROOT=${BALD_PGO_TMPDIR:-}
+if [ -z "$PGO_TMPROOT" ]; then
+    # Instrumented links retain one raw profile per forked process until the
+    # final merge. Prefer tmpfs when it has at least 1 GiB free; the desktop
+    # runtime tmpdir can be much smaller and LLVM silently loses profiles when
+    # it fills. BALD_PGO_TMPDIR remains the explicit override.
+    shm_avail=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 { print $4 }')
+    if [ -d /dev/shm ] && [ -w /dev/shm ] \
+        && [ "${shm_avail:-0}" -ge 1048576 ] 2>/dev/null; then
+        PGO_TMPROOT=/dev/shm
+    else
+        PGO_TMPROOT=${TMPDIR:-/tmp}
+    fi
+fi
+PROF=$(mktemp -d "$PGO_TMPROOT/bald-pgo-prof.XXXXXX")
+trap 'rm -rf "$PROF"' EXIT HUP INT TERM
 RUSTFLAGS="-Cprofile-generate=$PROF" cargo build --release --target-dir target-pgo
 # The linker forks before doing the real work. Parent and child otherwise
 # inherit the same default profile filename and can concurrently corrupt it;
@@ -24,4 +39,5 @@ PROFDATA="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm
 [ -x "$PROFDATA" ] || { echo "no llvm-profdata in $(rustc --print sysroot) — rustup component add llvm-tools"; exit 1; }
 "$PROFDATA" merge -o pgo/bald.profdata "$PROF"/*.profraw
 rm -rf "$PROF"
+trap - EXIT HUP INT TERM
 echo "wrote pgo/bald.profdata"
