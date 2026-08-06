@@ -72,7 +72,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-184 rounds of updates follow, newest first. This section is the distillation:
+185 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -145,6 +145,58 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 185): use hardware POPCNT for GC edge ranks
+
+GC compacts its global-symbol edge set before graph traversal. It first builds
+a rank table over a referenced-symbol bitmap, then rewrites every global edge
+by counting the set bits below its original symbol index. W8 performs 335,628
+of those edge rewrites. Rust's generic x86-64 target does not include POPCNT,
+so each `count_ones` in both loops expanded into a software bit-count sequence.
+
+The rank-and-renumber operation now dispatches once per file. CPUs advertising
+POPCNT use one target-feature helper for both loops, keeping CPUID out of the
+per-word and per-edge paths; other architectures and older x86-64 CPUs execute
+the exact previous portable implementation. The dense-rank representation and
+all bounds checks remain unchanged.
+
+After a canonical source-matched three-pass PGO retrain, the shipping same-run
+one-worker gate reports:
+
+| workload | round 184 Ir | round 185 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,389,690 | 37,576,020 | +0.49% |
+| W5 | 49,048,658 | 49,363,601 | +0.64% |
+| W6 | 394,120,996 | 398,118,293 | +1.01% |
+| W8 | 463,632,296 | 460,435,548 | **-0.68%** |
+| musl | 5,060,986 | 5,098,591 | +0.74% |
+| W6 null | 1,714,887 | 1,729,978 | +0.87% |
+
+The non-GC workloads expose PGO layout variation rather than work in this new
+path: before PGO, W6 is exactly neutral while W8 falls 1.86%. Cachegrind gives
+the GC-heavy result a direct source attribution: `bald-gc` instructions fall
+36,454,620 -> 34,680,193 (-4.87%), and the whole W8 link falls 0.68%. Its
+whole-link last-level misses rise 0.21%, while D1 misses (+0.12%), branch
+misses (-0.04%), and page faults (-0.13%) are below the measurement floor.
+The host was heavily loaded, so no wall-time percentage is claimed.
+
+Three broader-looking variants were measured and rejected. Specialising the
+entire relocation scanner by output kind won 0.45-0.55% before PGO but grew a
+roughly 24 KB hot function and regressed the source-matched PGO build by
+0.80-1.14%. Returning section names directly by index was neutral (-0.02%). A
+sparse representation for rarely set `merge_sym` flags won 0.64-0.76% before
+PGO but likewise lost after retraining. The accepted loop is narrower: it
+changes only instructions that the GC workload actually executes.
+
+W6 and W8 remain byte-identical to round 184 (SHA-256 respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`),
+repeat deterministically, and execute. The source-matched profile SHA-256 is
+`0f21ffda6280624d639bf6b1f2c1164116cc533850f0852457ee95c8f126070d`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and the available
+transitive-link/ICF corpus checks.
 
 ## Update — 2026-08-06 (round 184): hoist the per-file relocation map
 
