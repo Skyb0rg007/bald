@@ -8,6 +8,8 @@ median for each plus the median of the per-pair ratio — the paired statistic
 is what survives a noisy box, since both arms see the same interference.
 Every output is executed and its exit code checked, so a fast-but-broken
 link fails loudly rather than winning the A/B.
+The cache child is disabled: every output path is unique, so it cannot help
+either arm and would otherwise overlap the following measurement.
 
 Snapshot the binary you are comparing against BEFORE editing (the workflow
 is: cp target/release/bald /tmp/base, change, rebuild with build-pgo.sh,
@@ -46,7 +48,7 @@ WL = {
 def run(binary, wl, tag, threads=None):
     cwd, args, expect = WL[wl]
     out = f"{OUTD}/{wl}.{tag}"
-    env = dict(os.environ)
+    env = dict(os.environ, BALD_CACHE="0")
     if threads:
         env["RAYON_NUM_THREADS"] = str(threads)
     t0 = time.perf_counter()

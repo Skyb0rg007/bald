@@ -19,6 +19,10 @@ Usage: bench-cpu.py <workload>[,<workload>...] [runs] [arm[,arm...]]
 
 An arm is a linker name, optionally with a bald worker count: "bald",
 "bald@24", "wild", "mold". Default arms are bald,wild,mold.
+
+By default this includes Bald's asynchronous cache construction because the
+question is total machine cost. Set BALD_CACHE=0 when comparing cold-link work
+alone: unique output paths cannot reuse the cache.
 """
 import os
 import subprocess
@@ -120,10 +124,13 @@ def run_one(cg, linker, wl, tag):
     drained = drain(cg)
     a_tot, a_usr, a_sys = cpu_usec(cg)
     ok = p.returncode == 0 and drained
-    try:
-        os.unlink(out)
-    except FileNotFoundError:
-        pass
+    # The cgroup is drained, so a forked cache child can no longer recreate
+    # either file after cleanup (the wall harnesses instead disable it).
+    for f in (out, out + ".bald-cache"):
+        try:
+            os.unlink(f)
+        except FileNotFoundError:
+            pass
     return (wall, (a_tot - b_tot) / 1000.0, (a_usr - b_usr) / 1000.0,
             (a_sys - b_sys) / 1000.0, ok)
 

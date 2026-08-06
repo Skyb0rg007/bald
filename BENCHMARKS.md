@@ -121,6 +121,13 @@ others structurally could not see:
 6. **Tuning on a loaded box.** Rounds 130-132 fitted a constant on load
    average 2.9-6.7; a quiet-box audit falsified two of its three data points
    (r134). Check `uptime` before fitting anything.
+7. **Cleaning a file while its producer is still alive.** A unique output
+   path prevents a cache hit, but Bald's asynchronous cache child can outlive
+   the measured parent, recreate the just-unlinked `.bald-cache`, and overlap
+   the next arm. That accumulated 18.7 GB in the wall/thread harnesses, filled
+   `/dev/shm`, and produced misleading W10 failures. Cold wall, A/B, and
+   thread-count harnesses now set `BALD_CACHE=0`; the total-CPU harness keeps
+   production defaults but drains the descendant cgroup before cleanup.
 
 ### Attribution recipes
 

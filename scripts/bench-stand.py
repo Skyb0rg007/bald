@@ -3,6 +3,8 @@
 
 - alternates linkers sample by sample so system drift cancels
 - unique output path every run (nothing can null-link / reuse cache)
+- disables Bald's cache child (unique cold outputs cannot benefit, and the
+  child would otherwise overlap the next competitor and recreate cache files)
 - production defaults (each linker's own fork trick counted)
 - every output is executed and its exit code verified
 - reports min / p25 / median / max
@@ -58,6 +60,8 @@ def run_rg(linker, tag):
     """W9 replays a captured link script; it sets its own arguments."""
     out = f"{OUTD}/rg.{linker}.{tag}"
     env = dict(os.environ, OUT=out)
+    if linker == "bald":
+        env["BALD_CACHE"] = "0"
     t0 = time.perf_counter()
     p = subprocess.run(["bash", RG_RUNWITH, LINKERS[linker][0]], env=env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -83,6 +87,8 @@ def run_one(linker, wl, tag):
     # last -o wins. (Putting ours first silently relinked mold's build tree.)
     cmd += args + ["-o", out]
     env = dict(os.environ)
+    if linker == "bald":
+        env["BALD_CACHE"] = "0"
     t0 = time.perf_counter()
     p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, env=env)
@@ -129,13 +135,16 @@ def main():
                     bad[l] += 1
         print(f"=== {wl}  (n={n}, interleaved, out={OUTD}) ===")
         base = None
+        base_name = None
         for l in linkers:
             s = stats(res[l])
             if base is None:
                 base = s
+                base_name = l
                 rel = ""
             else:
-                rel = f"   bald {s['min']/base['min']:.2f}x min / {s['med']/base['med']:.2f}x med"
+                rel = (f"   {l}/{base_name} {s['min']/base['min']:.2f}x min / "
+                       f"{s['med']/base['med']:.2f}x med")
             flag = "" if bad[l] == 0 else f"  [{bad[l]}/{n} BAD OUTPUT]"
             print(f"  {l:5s} min {s['min']:8.2f}  p25 {s['p25']:8.2f}  med {s['med']:8.2f} "
                   f" max {s['max']:8.2f}{rel}{flag}")

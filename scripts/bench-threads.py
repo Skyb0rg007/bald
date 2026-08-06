@@ -4,6 +4,8 @@
 Same protocol as bench-stand.py (unique output per run so nothing null-links,
 every output executed, arms alternated sample by sample so drift cancels) but
 the arms are thread counts of one binary rather than different linkers.
+Bald's cache is disabled because these unique cold outputs cannot reuse it;
+otherwise its forked child can outlive cleanup and contaminate the next arm.
 
 Usage: bench-threads.py <workload>[,<workload>...] [runs] [n1,n2,...]
 """
@@ -52,8 +54,10 @@ def run_one(wl, threads, tag):
     if threads:
         cmd.append(f"--threads={threads}")
     cmd += args + ["-o", out]
+    env = dict(os.environ, BALD_CACHE="0")
     t0 = time.perf_counter()
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.run(cmd, cwd=cwd, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     ms = (time.perf_counter() - t0) * 1000.0
     ok = p.returncode == 0
     if ok:
