@@ -56,6 +56,23 @@ pub struct GsymMeta {
     pub h: u64,
     pub c: u64,
 }
+
+/// Shared width of the name-route partitions used by resolution and COMDAT.
+pub const NAME_SHARDS: usize = 16;
+
+/// Parse-time COMDAT descriptor. Dedup needs only the deterministic shard,
+/// keyed identity, signature length, and member list — retaining the full
+/// route hash plus a fat signature slice made every record 48 bytes for data
+/// that was never read again.
+#[derive(Clone, Copy)]
+pub struct ComdatGroup {
+    pub confirm: u64,
+    pub content: &'static [u32],
+    pub sig_len: u32,
+    pub shard: u8,
+}
+
+const _: [(); 32] = [(); std::mem::size_of::<ComdatGroup>()];
 use bald_args::{Input, InputKind};
 use bald_elf::*;
 
@@ -1131,12 +1148,11 @@ pub struct ObjectFile {
     pub alloc_rela_count: usize,
     /// Indices of SHT_GROUP sections (COMDAT candidates).
     pub group_sections: &'static [u32],
-    /// COMDAT groups decoded at parse: (signature route, keyed hash,
-    /// signature name, group content incl. leading flags word). COMDAT dedup consumes this
-    /// instead of re-reading scattered group sections and re-hashing long
-    /// mangled signatures on resolve's critical path; validation (signature
-    /// index bounds, group alignment) happens here, identically.
-    pub comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])],
+    /// COMDAT groups decoded at parse. COMDAT dedup consumes this instead of
+    /// re-reading scattered group sections and re-hashing long mangled
+    /// signatures on resolve's critical path; validation (signature index
+    /// bounds, group alignment) happens here, identically.
+    pub comdat_groups: &'static [ComdatGroup],
     /// (name length, deterministic route, keyed hash) per GLOBAL symbol
     /// (`symbols[first_global..]`),
     /// computed once at parse: extraction seeding, resolution phase 1, and
@@ -1466,12 +1482,15 @@ impl ObjectFile {
         };
 
         let mut sig_meta: &'static [GsymMeta] = &[];
-        let comdat_groups: &'static [(u64, u64, &'static [u8], &'static [u32])] = if group_sections
-            .is_empty()
-        {
+        let comdat_groups: &'static [ComdatGroup] = if group_sections.is_empty() {
             &[]
         } else {
-            let empty: (u64, u64, &'static [u8], &'static [u32]) = (0, 0, b"", &[]);
+            let empty = ComdatGroup {
+                confirm: 0,
+                content: &[],
+                sig_len: 0,
+                shard: 0,
+            };
             let out = arena_slice(group_sections.len(), empty);
             let sig_out = arena_slice_zeroed::<GsymMeta>(group_sections.len());
             let cached_sigs = served.map(|(_, s, _)| s);
@@ -1516,7 +1535,12 @@ impl ObjectFile {
                     h: hash,
                     c: confirm,
                 };
-                out[n] = (hash, confirm, sig, content);
+                out[n] = ComdatGroup {
+                    confirm,
+                    content,
+                    sig_len: sig.len() as u32,
+                    shard: (hash as usize & (NAME_SHARDS - 1)) as u8,
+                };
                 n += 1;
             }
             sig_meta = &sig_out[..n];

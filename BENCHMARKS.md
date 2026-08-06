@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-188 rounds of updates follow, newest first. This section is the distillation:
+189 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,62 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 189): pack the COMDAT working set
+
+After round 188 shortened merge prescan, W8's next exposed prologue arm was
+COMDAT dedup. Its 67,983 groups spend about 1.4-1.5 ms building per-file shard
+permutations, versus roughly 0.35-0.50 ms deciding ownership and 0.35-0.40 ms
+filling the 25,843 losing groups' discard masks. The partition pass streamed
+48-byte parse records twice even though it only needed four facts: the 4-bit
+deterministic route, keyed identity, signature length, and member slice.
+
+`ComdatGroup` now carries exactly those facts in 32 bytes. The full route hash
+becomes its already-final shard byte, and the signature fat pointer becomes a
+length; the member slice remains intact for loser masks. A shared shard-count
+constant keeps parse and resolution coupled at compile time. This retains both
+independent name-identity lanes: the deterministic route still selects the
+partition and the keyed confirmation plus length still decides equality.
+The 67,983-record table falls from 3.26 MB to 2.18 MB, measured arena use falls
+1.1 MB, and one representative W6 run saw about 75 fewer resolve-phase faults.
+
+Two more ambitious alternatives were measured and rejected. One global stable
+counting sort saved only ~0.15 ms of setup and made ownership 0.3-0.9 ms slower
+by losing per-file locality. Letting all 16 shards scan every parse table
+removed setup entirely but moved 1.5-2.2 ms into redundant reads. Packing wins
+without adding work or changing the proven first-in-link-order algorithm.
+
+On 301 interleaved plain-build pairs against round 188, paired ratios were
+0.991 (W6), 0.996 (W8), and 0.989 (W5). The plain one-worker gate was
+instruction-neutral (-0.02% W6/W8, +0.00% W5), as expected for a locality and
+page-footprint change. W6, W8, and W5 outputs are byte-identical and execute.
+
+After the canonical source-matched three-pass PGO retrain, 101
+production-default pairs gave 1.001 (W6), 0.989 (W8), 0.992 (W10), 0.983
+(W5), 1.025 (W1), and 0.973 (musl). W1's apparent 0.16 ms regression reversed
+to 0.992 over 301 pairs; W6 remained neutral at 1.002. The deterministic PGO
+gate improves five of six full-link rows:
+
+| workload | round 188 Ir | round 189 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,778,240 | 37,586,668 | -0.50% |
+| W5 | 49,644,504 | 49,582,981 | -0.12% |
+| W6 | 383,021,437 | 380,096,498 | -0.76% |
+| W8 | 443,721,509 | 441,123,538 | -0.58% |
+| musl | 5,115,178 | 5,110,369 | -0.09% |
+| W6 null | 1,736,633 | 1,737,870 | +0.07% |
+
+W6 and W8 remain byte-identical to round 188, with SHA-256 respectively
+`e61581a8a812d3d712873a53ff8601f1f9dbad72d07385dd5910feefede023f7`
+and `82bbe9f68f3ce242645011851261695ced5a9b0d4a552dcbe99487d334ca283e`.
+The source-matched profile SHA-256 is
+`74c0ab472a1253a3472332cae87177d61b60e37edf9c743c38e92b9079c230b8`;
+the shipping binary is
+`b7e91e55163932ecc5235c98da052931a8379b8a8154afe6e2a850fae0f78862`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 188): deduplicate exact merge sections before parsing fragments
 
