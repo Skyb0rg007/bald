@@ -82,18 +82,19 @@ const _: [(); 12] = [(); size_of::<FragStage>()];
 
 /// One distinct fragment in a shard's transient dedup table. The input files
 /// stay mapped for the link, so pointer + length represents the fragment
-/// without a 16-byte fat slice. Packed, this is 28 bytes instead of the old
+/// without a 16-byte fat slice. The output-name index is mixed into `h`, so
+/// equal bytes bound for different output sections cannot collide and do not
+/// need another field. Packed, this is 24 bytes instead of the old
 /// tuple's 40; this table dominates random reads on debug-heavy links.
 #[repr(C, packed)]
 struct DedupEntry {
     h: u64,
     frag: *const u8,
     len: u32,
-    ni: u32,
     out: u32,
 }
 
-const _: [(); 28] = [(); size_of::<DedupEntry>()];
+const _: [(); 24] = [(); size_of::<DedupEntry>()];
 
 /// One merge section's scan result: fragments counting-sorted by shard
 /// (stable), plus the shard boundary offsets.
@@ -1130,7 +1131,14 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                 let data = files[file_idx as usize]
                     .section_bytes(shndx as usize)
                     .expect("validated in phase 1");
+                let name_salt = (ni as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
                 for &FragScan { h, fi, in_off, len } in own {
+                    // Deduplication is per output section. Mix that partition
+                    // into the hash-table key rather than storing and testing
+                    // `ni` in every random-read entry. The outer scan shard
+                    // remains content-hash based, preserving its schedule and
+                    // deterministic first-occurrence order.
+                    let key_h = h ^ name_salt;
                     debug_assert!(in_off as usize + len as usize <= data.len());
                     // Fresh scans construct each range while walking `data`;
                     // cached scans validate it once at decode above.
@@ -1138,10 +1146,9 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                         std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize)
                     };
                     let (out, owned) = match table.entry(
-                        h,
+                        key_h,
                         |e| {
-                            e.h == h
-                                && e.ni == ni
+                            e.h == key_h
                                 && e.len == len
                                 // SAFETY: the pointer addresses `data`, whose
                                 // input mapping lives for the whole link.
@@ -1156,10 +1163,9 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                             let o = align_up(local[ni as usize], align);
                             local[ni as usize] = o + len as u64;
                             vac.insert(DedupEntry {
-                                h,
+                                h: key_h,
                                 frag: frag.as_ptr(),
                                 len,
-                                ni,
                                 out: o as u32,
                             });
                             (o, true)

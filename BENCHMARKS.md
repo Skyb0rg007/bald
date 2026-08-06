@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-206 rounds of updates follow, newest first. This section is the distillation:
+207 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,56 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 207): make the merge output partition part of the hash key
+
+Fragment deduplication is scoped to an output section, but each random-read
+hash-table entry stored both the fragment hash and a separate 32-bit output-name
+index. Every candidate then compared both fields before its exact byte check.
+The name index is now mixed into the table hash once per input section. The
+64-bit product uses an odd constant, so distinct `u32` name indices have
+distinct salts; equal bytes in different output sections therefore cannot
+collapse. Exact byte comparison remains the final equality authority for hash
+collisions.
+
+This deletes the name field and its comparison, shrinking `DedupEntry` from 28
+to 24 bytes without adding a pass, a scheduling barrier, a runtime mode, or a
+new policy gate. The content-hash shard assignment is unchanged, so shard
+balance, first-occurrence order, and deterministic output layout are also
+unchanged. On matched plain builds, one-worker W10 falls from 579,820,268 to
+577,962,113 instructions (-0.320%). Its output remains byte-identical with
+SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+
+The retained round-206 profile improves the production build without a
+retrain. The complete same-run gate is:
+
+| workload | round 206 | round 207 | delta |
+|---|---:|---:|---:|
+| W1 | 37,173,952 | 37,213,842 | +0.10% |
+| W5 | 47,510,107 | 47,359,415 | -0.31% |
+| W6 | 378,388,415 | 378,464,914 | +0.02% |
+| W8 | 439,411,632 | 439,536,340 | +0.02% |
+| W10 | 552,402,584 | 550,045,828 | **-0.42%** |
+| musl | 5,039,229 | 5,029,272 | -0.19% |
+| W6 null relink | 1,724,822 | 1,730,231 | +0.31% |
+
+Two 201-pair production-default W10 runs with the binary roles reversed put
+candidate/control at 1.001 and approximately 0.989 by paired median. Wall time
+is below this loaded host's reliable resolution, with no evidence of a
+regression; the deterministic work reduction is the acceptance signal. The
+full release suite passes (385 passed, 1 ignored). The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`; the
+shipping binary is
+`36f1b1dd253783ee6bdd0402fde88667fc9ad938fa8163ef53940f0368c642a8`.
+
+Two broader variants were measured and rejected. Discovering exact
+whole-section aliases after the mandatory scan found 1,662 duplicate sections,
+but they contained only 2,740 of W10's 417,148 fragments; its bookkeeping cost
+slightly more than the probes it removed. Compressing the routing hash to 32
+bits made entries 20 bytes, but reconstructing a well-distributed hash cost
+4.79M instructions while saving only about 5.3k simulated L1 read misses. Both
+experiments were fully removed.
 
 ## Update — 2026-08-06 (round 206): load partial NH words from an in-bounds overlap
 
