@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-193 rounds of updates follow, newest first. This section is the distillation:
+194 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,76 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 194): skip discarded symbol-value loads on merge-heavy relocations
+
+W10 applies 1,675,532 relocations, and 1,001,171 of them (59.75%) target a
+section symbol in an `SHF_MERGE` section. Those relocations cannot use the
+ordinary precomputed symbol value: ELF's `S+A` names a fragment, so the apply
+loop replaces it with the fragment's deduplicated output address. Bald was
+nevertheless loading `values[sym_idx]` and testing it for the deferred-value
+sentinel before learning from the adjacent `merge_sym` table that the value
+would immediately be discarded.
+
+The loop now has a merge-first x86-64 instantiation for genuinely large merge
+jobs. It tests `merge_sym` first and loads `values` only on the minority
+non-merge path; ordinary links and AArch64 retain the previous value-first
+ordering. The selection is free: round 193 already counted representative
+fragments to pre-size the dedup tables, and its 65,536-fragment gate now also
+travels through `Bin` and `Layout`. W10 crosses it with 417,148 fragments;
+W5 has 29,441 and W6/W8 have 6,028, so their hot loops do not change. This is
+shape specialization rather than a workload-name special case.
+
+The distribution is stronger at job granularity than the global percentage
+suggests. Of 9,157 output jobs containing merge references, 8,053 contain
+only merge relocations; together those jobs account for 1,200,113
+relocations. The merge-first loop therefore removes a dependent value-table
+load and its sentinel comparison from long, internally uniform runs. On a
+source-matched plain build, deterministic one-worker W10 fell from
+658,922,302 to 651,247,523 instructions (-1.16%), and `apply_relocations`
+itself fell from 83,565,982 to 80,105,965. Cachegrind independently reports
+10.71M fewer data references, 1.02M fewer branches, and 25,398 fewer branch
+mispredictions, with effectively unchanged last-level misses. The output is
+byte-identical.
+
+PGO made this unusually hard to retain. All three architecture/ordering
+instantiations inline into one public function, while the training corpus
+invokes the ordinary W6/W8 shape three times as often as W10. A fresh profile
+therefore laid out the merge-first clone worse even though its internal loop
+was busier. Reweighting only that LLVM record, using a W10-only profile,
+outlining the loop, a runtime mode branch, and a one-test control-flow rewrite
+were all measured and rejected: each improved its local-looking metric while
+raising whole-link instructions by 0.5%-4.4%. The retained profile merges the
+stable round-193 history with a source-matched corpus profile and is the only
+variant that preserved the wall-time win without disturbing the broad gate.
+
+The exact final PGO instruction gate is deliberately reported rather than
+hidden behind the stronger plain-build result:
+
+| workload | round 193 Ir | round 194 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,579,979 | 37,359,180 | -0.58% |
+| W5 | 49,319,181 | 49,554,407 | +0.47% |
+| W6 | 379,782,773 | 379,165,367 | -0.16% |
+| W8 | 441,276,732 | 440,240,917 | -0.23% |
+| W10 | 632,225,174 | 633,092,263 | +0.14% |
+| musl | 5,093,542 | 5,083,451 | -0.19% |
+| W6 null | 1,730,380 | 1,732,880 | +0.14% |
+
+Despite that essentially flat W10 instruction result, 201 interleaved
+production-default pairs put candidate/control at 0.997 paired median; an
+independent run with the arms reversed put it at about 0.996. This agrees
+with the reduced load/dependency traffic rather than claiming an instruction
+count win. W10 outputs have SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile SHA-256 is
+`a657f885b5751a3cc11d8c4614d3b1ec517188f4a400a2da1e15adfd1f2942d3`;
+the shipping binary is
+`eb5b307c5ba30cf8d8982c4f62c14167569d85b7bf9d95b8134515599c25d852`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 193): pre-size large merge-dedup tables from the observed workload
 

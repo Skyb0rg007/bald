@@ -89,13 +89,15 @@ pub fn apply_relocations(
     // link), and the compile-time split also drops the entire aarch64
     // block out of the x86-64 instantiation's hot loop.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<true, false>(job, dst, obj, resolution, layout, src)
+    } else if layout.many_merge_frags {
+        apply_relocations_arch::<false, true>(job, dst, obj, resolution, layout, src)
     } else {
-        apply_relocations_arch::<false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false>(job, dst, obj, resolution, layout, src)
     }
 }
 
-fn apply_relocations_arch<const A64: bool>(
+fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
     job: &Job,
     dst: &mut [u8],
     obj: &ObjectFile,
@@ -166,24 +168,49 @@ fn apply_relocations_arch<const A64: bool>(
             continue;
         }
         let sym_idx = rela.sym() as usize;
-        // Guard against `values.len()` (== `obj.symbols.len()` by construction):
-        // this bound directly dominates the hot `values[sym_idx]` load below, so
-        // the compiler can elide that load's own bounds check.
+        // Guard against `values.len()` (== `obj.symbols.len()` by construction).
+        // `merge_sym` was resliced to the same length above, so this one check
+        // also dominates both indexed loads below.
         if sym_idx >= values.len() {
             bail!(
                 "{}: relocation references bad symbol index {sym_idx}",
                 obj.name
             );
         }
-        if values[sym_idx] == DEFERRED_VALUE {
-            bail!(
-                "{}: undefined symbol {} (reference survived TLS relaxation)",
-                obj.name,
-                String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx]))
-            );
-        }
-        let mut s = values[sym_idx] as i64;
+        // On debug-heavy links most relocations name a merge-section symbol,
+        // whose ordinary precomputed value is unused: S+A must be replaced by
+        // a fragment-map lookup. Select that load order once per job. Ordinary
+        // links retain the value-first loop; the large-fragment loop avoids a
+        // value load and its deferred-value check on the merge-majority path.
+        let (value, is_merge) = if MERGE_FIRST {
+            let is_merge = merge_sym[sym_idx];
+            let value = if is_merge {
+                0
+            } else {
+                let value = values[sym_idx];
+                if value == DEFERRED_VALUE {
+                    bail!(
+                        "{}: undefined symbol {} (reference survived TLS relaxation)",
+                        obj.name,
+                        String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx]))
+                    );
+                }
+                value
+            };
+            (value, is_merge)
+        } else {
+            let value = values[sym_idx];
+            if value == DEFERRED_VALUE {
+                bail!(
+                    "{}: undefined symbol {} (reference survived TLS relaxation)",
+                    obj.name,
+                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx]))
+                );
+            }
+            (value, merge_sym[sym_idx])
+        };
         let mut a = rela.r_addend;
+        let mut s = value as i64;
         // Section-symbol references into SHF_MERGE sections: the addend
         // selects a fragment whose output position is independent of its
         // neighbors, so S+A must be mapped as a unit. (Named symbols in
@@ -191,7 +218,7 @@ fn apply_relocations_arch<const A64: bool>(
         // already mapped in the precomputed value table; gas preserves them
         // for exactly this reason.) The predicate is precomputed per symbol
         // (`merge_sym`) so this common-case test is a single indexed load.
-        if merge_sym[sym_idx] {
+        if is_merge {
             let sym = &obj.symbols[sym_idx];
             let shndx = obj.sym_shndx(sym_idx);
             // Merge references in one section overwhelmingly target the same

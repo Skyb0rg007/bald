@@ -519,6 +519,10 @@ pub struct Layout {
     /// SHF_MERGE output section, so the apply pass must remap S+A through the
     /// fragment table. Precomputed to keep that per-relocation test to one load.
     pub merge_sym: Vec<&'static [bool]>,
+    /// Large fragment populations are dominated by merge-section-symbol
+    /// relocations, so their apply loop can test the marker before loading a
+    /// symbol value that would immediately be overwritten.
+    pub many_merge_frags: bool,
     pub entry_addr: u64,
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,

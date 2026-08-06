@@ -24,6 +24,7 @@ pub struct Bin {
     /// input's otherwise-unused MERGE_SEC placement offset stores its index.
     pub merge: Vec<FragMap>,
     pub merge_inputs: Vec<(u32, u32)>,
+    pub many_merge_frags: bool,
     /// (global idx, offset in .bss) per common symbol.
     pub common_offsets: Vec<(u32, u64)>,
     pub gnu_properties: Vec<(u32, u32)>,
@@ -794,6 +795,7 @@ pub struct PreDedup {
     frag_tables: Vec<Option<&'static mut [MergeFrag]>>,
     /// Deduped bytes per shard, per name index.
     shard_sizes: Vec<Vec<u64>>,
+    many_merge_frags: bool,
 }
 
 /// Phase 2 of SHF_MERGE dedup, minus anything that needs the outsec table:
@@ -897,7 +899,8 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
     // would reach by repeated growth, without the grow-and-rehash passes.
     // The old worst-case pre-size reserved for every fragment, committed 4x
     // the eventual table footprint, and lost; keep ordinary links at zero.
-    let initial_table_capacity = if representative_frags >= 65_536 {
+    let many_merge_frags = representative_frags >= 65_536;
+    let initial_table_capacity = if many_merge_frags {
         representative_frags.saturating_mul(3) / (10 * NSH)
     } else {
         0
@@ -977,6 +980,7 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
         representatives,
         frag_tables,
         shard_sizes,
+        many_merge_frags,
     }
 }
 
@@ -2201,6 +2205,7 @@ fn finish_bin(
     // and relocation remapping. Sequential and in command-line order, so
     // output offsets are deterministic.
     let mut merge: Vec<FragMap> = Vec::with_capacity(merge_inputs.len());
+    let many_merge_frags;
     {
         // Phase 1+2b: the scan and the content-keyed dedup, normally already
         // done off the critical path (during resolve on non-gc links, during
@@ -2225,7 +2230,9 @@ fn finish_bin(
             representatives,
             mut frag_tables,
             shard_sizes,
+            many_merge_frags: has_many_merge_frags,
         } = pd;
+        many_merge_frags = has_many_merge_frags;
         fmark("merge_scan+dedup");
 
         // Phase 2a (serial, cheap): intern the canonical output names in
@@ -2400,6 +2407,7 @@ fn finish_bin(
         placements,
         merge,
         merge_inputs,
+        many_merge_frags,
         common_offsets,
         gnu_properties,
         gnu_property_sec,
