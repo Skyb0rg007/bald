@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-203 rounds of updates follow, newest first. This section is the distillation:
+204 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,48 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 204): consume keyed symbol hashes as word pairs
+
+Archive and other lazy symbol names use `name_confirm`, whose NH universal
+hash is mathematically a sequence of keyed word *pairs*. Its generic chunk
+kernel nevertheless consumed one eight-byte word at a time and represented
+the midpoint of every pair with `Option<u64>`. W10 retired about 4.7 million
+instructions around that helper and loop after the merge work was reduced.
+
+`nh_chunk` now loads each complete 16-byte pair together and performs its one
+widening multiply directly. The final 0–15 bytes still use the compact shared
+tail. That split matters: a first version also synthesized the tail as direct
+pairs, but source-matched PGO made musl 2.93% worse and left W10 neutral.
+Restoring the small-name tail both avoids charging C symbols for the long-name
+fast path and makes the W10 reduction larger. The keyed hash remains
+bit-identical; the existing cross-producer test checks `c_str_hash2` against
+`name_confirm` through word, pair and 8 KiB chunk boundaries.
+
+On matched plain builds, one-worker W10 falls from 590,642,364 to 587,586,414
+instructions (-0.517%). Its output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+
+Changing this function invalidated only its old LLVM profile record. A full
+fresh profile perturbed unrelated code, so the shipping profile retains the
+mature round-203 records and splices in only the source-matched `nh_chunk`
+record. The exact shipping-path gate reports:
+
+| workload | round 203 Ir | round 204 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,314,508 | 37,309,603 | -0.01% |
+| W5 | 47,408,245 | 47,428,202 | +0.04% |
+| W6 | 381,606,902 | 381,451,875 | -0.04% |
+| W8 | 442,550,856 | 442,359,109 | -0.04% |
+| W10 | 564,316,965 | 562,364,284 | **-0.34%** |
+| musl | 5,066,736 | 5,101,184 | +0.67% |
+| W6 null | 1,726,880 | 1,724,011 | -0.16% |
+
+The full release suite is green: 384 passed, one ignored. The source-matched
+profile SHA-256 is
+`75247254c3b0395beb521584340491a7c6af2058e1a4550ef9c39f9519071564`;
+the shipping binary is
+`b324dcfddb18a5e83018734f0a9a215ef43eb4c0b6f3cd1266b4b1a497695424`.
 
 ## Update — 2026-08-06 (round 203): validate merge-fragment byte ranges once
 

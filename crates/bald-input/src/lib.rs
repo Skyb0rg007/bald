@@ -1040,13 +1040,30 @@ fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
     debug_assert!(bytes.len() <= NH_CHUNK_WORDS * 8);
     let mut acc: u128 = 0;
     let mut wi = 0usize; // word index (key position)
-    let mut pending: Option<u64> = None;
     let mut i = 0usize;
     unsafe {
         let p = bytes.as_ptr();
-        while i + 8 <= bytes.len() {
-            // SAFETY: i + 8 <= len bounds the read.
-            let w = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+        while i + 16 <= bytes.len() {
+            // SAFETY: i + 16 <= len bounds both reads. NH consumes pairs,
+            // so keep the pair together instead of representing its midpoint
+            // with an Option on every word.
+            let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+            let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
+            let a = w0.wrapping_add(keys[wi]);
+            let b = w1.wrapping_add(keys[wi + 1]);
+            acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+            wi += 2;
+            i += 16;
+        }
+    }
+
+    // The final 0..15 bytes are not a bulk pair. Keep the compact shared tail
+    // for them; short C names should not pay for a branchy pair synthesizer.
+    let mut pending: Option<u64> = None;
+    unsafe {
+        if i + 8 <= bytes.len() {
+            // SAFETY: the guard bounds the read.
+            let w = u64::from_le(bytes.as_ptr().add(i).cast::<u64>().read_unaligned());
             nh_push(w, &mut wi, &mut pending, &mut acc, keys);
             i += 8;
         }
