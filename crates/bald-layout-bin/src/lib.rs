@@ -62,13 +62,6 @@ struct FragScan {
 
 const _: [(); 20] = [(); size_of::<FragScan>()];
 
-const FRAG_ZERO: FragScan = FragScan {
-    h: 0,
-    fi: 0,
-    in_off: 0,
-    len: 0,
-};
-
 /// Scan-order staging record. The slice index is the fragment index and the
 /// input offset is the prefix sum of `len`, so neither needs to be stored.
 #[repr(C, packed)]
@@ -134,12 +127,21 @@ fn bucket_by_shard(v: &[FragStage], counts: [u32; NSH]) -> ScanSec {
     for sh in 0..NSH {
         offsets[sh + 1] = offsets[sh] + counts[sh];
     }
-    // Deliberately pre-filled rather than taking virgin zero pages: the
-    // scatter below writes in shard order, so on untouched pages its first
-    // touches fault in random order. The fill costs instructions but faults
-    // the destination in sequentially, which measured 4.8% faster on a debug
-    // Rust link (and +5.6k minor faults without it).
-    let sorted = bald_input::arena_slice(v.len(), FRAG_ZERO);
+    // The scatter below writes in shard order, so letting it make the first
+    // touch on virgin pages faults them in random order (measured 4.8% slower
+    // on a debug Rust link, with +5.6k minor faults). Prefault one byte per
+    // 4 KiB allocation span sequentially, but do not memset all 20 bytes of
+    // every record merely to overwrite them below. At most one unaligned
+    // trailing page remains for the scatter to touch. Volatile keeps these
+    // deliberately dead byte stores from being removed before the scatter.
+    let sorted = bald_input::arena_slice_uninit::<FragScan>(v.len());
+    let sorted_bytes = std::mem::size_of_val(sorted);
+    for off in (0..sorted_bytes).step_by(4096) {
+        // SAFETY: `off` is within the allocated MaybeUninit byte range.
+        unsafe {
+            std::ptr::write_volatile(sorted.as_mut_ptr().cast::<u8>().add(off), 0);
+        }
+    }
     let mut cursor = offsets;
     let mut in_off = 0u32;
     for (fi, &FragStage { h, len }) in v.iter().enumerate() {
@@ -150,17 +152,23 @@ fn bucket_by_shard(v: &[FragStage], counts: [u32; NSH]) -> ScanSec {
         // `offsets` partitions `0..v.len()` by those counts, and each shard's
         // cursor advances once for every entry assigned to that shard.
         unsafe {
-            sorted.as_mut_ptr().add(pos).write(FragScan {
-                h,
-                fi: fi as u32,
-                in_off,
-                len,
-            });
+            sorted
+                .as_mut_ptr()
+                .add(pos)
+                .write(std::mem::MaybeUninit::new(FragScan {
+                    h,
+                    fi: fi as u32,
+                    in_off,
+                    len,
+                }));
         }
         cursor[sh] += 1;
         in_off += len;
     }
-    (&*sorted, &*bald_input::arena_box(offsets))
+    // SAFETY: the counting scatter above initializes every slot exactly once.
+    let sorted =
+        unsafe { std::slice::from_raw_parts(sorted.as_ptr().cast::<FragScan>(), sorted.len()) };
+    (sorted, &*bald_input::arena_box(offsets))
 }
 
 /// Phase 1 of SHF_MERGE dedup (parallel): split each mergeable section into

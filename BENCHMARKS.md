@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-208 rounds of updates follow, newest first. This section is the distillation:
+209 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,59 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 209): prefault the merge scatter without clearing it
+
+Round 118 established an important constraint on the merge-fragment scatter:
+letting its shard-ordered writes first-touch virgin pages saved a fill pass in
+callgrind but made the real link 4.8% slower and added roughly 5,600 minor
+faults. The sequential prefill was therefore necessary for page placement, but
+not for its values: every 20-byte `FragScan` record is overwritten exactly once
+by the counted scatter.
+
+The destination is now allocated as `MaybeUninit<FragScan>`. One volatile byte
+store per 4 KiB allocation span prefaults essentially all of it sequentially;
+at most one unaligned trailing page remains for the scatter. The scatter then
+initializes every slot and exposes the completed slice. This retains the page
+order that recovered round 118 while avoiding the otherwise redundant full
+write of roughly 8 MiB on W10. The counting invariant is explicit at the unsafe
+boundary: the per-shard counts partition `0..len`, and each cursor advances
+once for every input assigned to that shard. There is no user option or policy
+gate.
+
+On matched plain builds, one-worker W10 falls from 577,680,683 to 569,805,979
+instructions (-1.36%), and W5 falls from 47,458,055 to 47,229,814 (-0.48%).
+The unchanged mature profile clears the complete same-run gate:
+
+| workload | round 208 | round 209 | delta |
+|---|---:|---:|---:|
+| W1 | 37,224,378 | 37,228,823 | +0.01% |
+| W5 | 47,073,449 | 47,042,304 | -0.06% |
+| W6 | 378,391,079 | 378,354,278 | +0.00% |
+| W8 | 439,423,347 | 439,408,710 | +0.00% |
+| W10 | 550,899,272 | 542,999,374 | **-1.43%** |
+| musl | 5,032,919 | 5,025,828 | -0.14% |
+| W6 null relink | 1,729,753 | 1,726,575 | -0.18% |
+
+Native W10 remains below this host's wall-clock resolution: a 101-pair
+alternating A/B measured candidate/control at 1.001 by raw median and 1.007 by
+paired median; a 201-pair rerun tightened those to 1.0003 and 1.0026. W5 was
+likewise flat. Crucially for this change, process accounting measured 137 minor
+faults for the full-prefill control and 138 for the sparse-prefault candidate,
+with zero major faults for both. The instruction saving therefore does not
+reintroduce round 118's fault regression.
+
+Output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`;
+the shipping binary is
+`9beed1a958d5709738c1c60a95367b13225ba96e4411a3e4c932afe42a70b9d1`.
+
+The full validation set is green: 173 ELF integration tests; 50/50 ELF, 30/30
+PE, and 30/30 Mach-O differential cases; all eight 20-second fuzzers; the
+475-cycle incremental soak; byte-identical self-hosting; and the executable
+corpus. Platform-specific skips remain loud in the suite census.
 
 ## Update — 2026-08-06 (round 208): let the dedup dictionaries carry their own partition and hash
 
