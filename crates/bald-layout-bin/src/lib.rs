@@ -35,14 +35,17 @@ pub struct Bin {
     pub has_eh_frame: bool,
 }
 
-/// Dedup shard count and selector (high hash bits): fragments partition by
-/// content, so the merge layout that falls out is deterministic.
+/// Dedup shard count and selector: fragments partition by content, so the
+/// merge layout that falls out is deterministic. Use middle hash bits: the
+/// low bits select hashbrown's initial bucket and its SIMD tag uses the top
+/// seven. Keeping the shard selector independent preserves both sources of
+/// entropy inside each shard.
 const NSH: usize = 8;
 const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;
 
 #[inline]
 fn shard_of(h: u64) -> usize {
-    (h >> 57) as usize & (NSH - 1)
+    (h >> 32) as usize & (NSH - 1)
 }
 
 /// One scanned fragment: its hash, original index within the section

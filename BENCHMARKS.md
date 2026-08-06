@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-191 rounds of updates follow, newest first. This section is the distillation:
+192 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,67 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 192): preserve hash-table entropy inside merge shards
+
+Round 191 exposed W10's next critical arm: deduplicating 413,951
+`SHF_MERGE` fragments took about 4.4 ms, versus only 4,813 fragments after
+whole-section aliases on W6/W8. The fragment hash looked uniformly random and
+the eight content shards looked balanced, but the shard selector and the
+per-shard hash table were silently consuming the same entropy. Bald selected
+a shard with the hash's top three bits; hashbrown's SwissTable also stores the
+top seven bits as its SIMD control-byte fingerprint. Every entry in one table
+therefore shared three fingerprint bits, leaving only four effective bits and
+admitting roughly eight times as many false fingerprint candidates as the
+table design expects.
+
+The fix is deliberately smaller than the diagnosis: select the deterministic
+shard from three middle hash bits. Practical table capacities consume low
+bits for their initial bucket, while the control byte retains all seven high
+bits, so both remain fully distributed inside a shard. No hash is weakened,
+no extra instruction is added per fragment, and exact byte comparison remains
+the collision authority. Fragment order changes deterministically because
+the shard partition changes; W6/W8/W10 repeat byte-for-byte from the new
+source, execute, and W10's DWARF decodes cleanly.
+
+This interaction was difficult to see in ordinary profiles: the excess work
+is attributed to generic hashbrown probing, both component algorithms are
+individually sound, and whole-section dedup hides the problem almost entirely
+on W6/W8. Re-keying each table hash with an odd multiply first confirmed the
+mechanism and improved plain W10, but middle-bit sharding removed the ongoing
+multiply as well. Sixteen shards appeared faster in one short parallel run;
+a 201-pair audit made it neutral while one-worker instructions regressed, so
+both the fixed and adaptive variants were reverted.
+
+On the source-matched plain build, 101 interleaved pairs against round 191
+gave 0.981 on W10, 1.001 on W6, and 0.990 on W8. The deterministic W10 trace
+reduced `dedup_frags` from 65.71M to 63.19M instructions (-3.83%) and the
+whole link from 672.42M to 669.91M (-0.37%). The final shipping build retains
+round 191's compatible profile: a new three-pass profile made unrelated code
+placement about 0.7% dearer across W6/W8 despite making the target function
+faster, so it was measured and rejected. On 301 PGO pairs, W10, W6, and W8
+each report a 0.997 candidate/control paired median. The exact shipping W10
+trace falls from 647,286,765 to 646,057,360 instructions (-0.19%); its
+`dedup_frags` region falls from 68,464,705 to 67,250,697 (-1.77%). The complete
+same-run PGO gate is neutral or better on every row:
+
+| workload | round 191 Ir | round 192 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,653,970 | 37,538,293 | -0.30% |
+| W5 | 49,493,426 | 49,416,767 | -0.15% |
+| W6 | 379,688,634 | 379,670,738 | 0.00% |
+| W8 | 441,004,575 | 440,954,751 | -0.01% |
+| musl | 5,082,397 | 5,068,987 | -0.26% |
+| W6 null | 1,733,348 | 1,731,485 | -0.10% |
+
+The retained profile SHA-256 is
+`4bf3c828fdd107b991d1b8873781ea971406b413c6be0eaef803c3e978758a8b`;
+the shipping binary is
+`c583385cc331fdce845f6b2a6cbb7853a3c215d764f47a189432c5263e2b7eb3`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential programs; all eight 20-second fuzzers; 475
+incremental soak cycles; byte-identical self-host; and all available corpus
+checks. Cross-platform-only skips remain loud in the census.
 
 ## Update — 2026-08-06 (round 191): fuse static-symbol planning into layout
 
