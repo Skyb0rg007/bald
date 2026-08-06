@@ -346,6 +346,23 @@ pub fn arena_slice_uninit<T>(len: usize) -> &'static mut [std::mem::MaybeUninit<
     })
 }
 
+/// Bump-allocate uninitialized slots and touch one byte per 4 KiB span in
+/// allocation order. Counting-sort scatters can then initialize every slot
+/// without paying either a full-value fill or random first-touch faults. At
+/// most one unaligned trailing page is left for the scatter to touch.
+#[inline]
+pub fn arena_slice_sparse_prefault<T>(len: usize) -> &'static mut [std::mem::MaybeUninit<T>] {
+    let slice = arena_slice_uninit::<T>(len);
+    let bytes = std::mem::size_of_val(slice);
+    for off in (0..bytes).step_by(4096) {
+        // SAFETY: `off` is within the allocated MaybeUninit byte range.
+        unsafe {
+            std::ptr::write_volatile(slice.as_mut_ptr().cast::<u8>().add(off), 0);
+        }
+    }
+    slice
+}
+
 /// allocator-api2 Allocator backed by the leaked thread-local arena, for
 /// hash tables that live to the end of the link (resolve's interning
 /// shards, COMDAT dedup). The glibc heap serves such tables from plain

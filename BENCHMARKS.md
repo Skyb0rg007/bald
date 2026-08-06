@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-210 rounds of updates follow, newest first. This section is the distillation:
+211 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,64 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 211): sparsely prefault the symbol-resolution counting sort
+
+Rounds 209-210 established a replacement for full-prefilling scatter
+destinations: allocate `MaybeUninit`, touch one byte per 4 KiB span in order,
+then let a proved-complete counting scatter initialize the values. Symbol
+resolution had a third and broader instance. For every input file it filled an
+`Occ` array with zero values, then stable-counting-sorted every global symbol
+into that array in shard order.
+
+The sparse-prefault primitive now lives with the arena allocator in
+`bald-input`, and all three users share it. Resolution writes `MaybeUninit<Occ>`
+slots and casts only after the scatter. Its proof is the count itself: shard
+prefix sums partition `0..n`, and every scratch occurrence increments exactly
+one matching cursor. No default value can survive, and there is no mode,
+threshold, or user-visible gate.
+
+This reaches workloads with little SHF_MERGE content. On matched plain builds,
+one-worker instruction counts move as follows:
+
+| workload | round 210 | round 211 | delta |
+|---|---:|---:|---:|
+| W5 | 47,293,447 | 47,307,604 | +0.03% |
+| W6 | 393,752,445 | 392,013,914 | **-0.44%** |
+| W8 | 462,767,502 | 461,038,457 | **-0.37%** |
+| W10 | 568,788,099 | 568,015,893 | **-0.14%** |
+
+The unchanged mature profile clears the complete same-run production gate:
+
+| workload | round 210 | round 211 | delta |
+|---|---:|---:|---:|
+| W1 | 37,256,319 | 37,264,943 | +0.02% |
+| W5 | 46,969,741 | 46,969,392 | +0.00% |
+| W6 | 378,405,553 | 376,619,750 | **-0.47%** |
+| W8 | 439,448,832 | 437,724,963 | **-0.39%** |
+| W10 | 542,003,061 | 541,214,075 | **-0.14%** |
+| musl | 5,058,520 | 5,057,019 | -0.02% |
+| W6 null relink | 1,725,713 | 1,729,838 | +0.23% |
+
+Native timing agrees where this host can resolve it. A 201-pair A/B put W8 at
+0.998 and W10 at 0.997 by paired median. W6's first orientation reported
+1.011 despite a flat raw median; reversing the binary roles and raising the
+sample to 401 put round-210/round-211 at 1.004, or about a 0.4% candidate win.
+Median minor faults are exactly unchanged—148 on W6, 148 on W8, and 139 on
+W10—with zero major faults. The instruction reduction therefore preserves the
+full fill's page-ordering benefit.
+
+Output remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`;
+the shipping binary is
+`5aa73444d1ffe5b95a19ee891d9c01980d8ea12b4f870176b6f808b8f6ab2288`.
+
+The full validation set is green: 173 ELF integration tests; 50/50 ELF, 30/30
+PE, and 30/30 Mach-O differential cases; all eight 20-second fuzzers; the
+475-cycle incremental soak; byte-identical self-hosting; and the executable
+corpus. Platform-specific skips remain loud in the suite census.
 
 ## Update — 2026-08-06 (round 210): stop clearing the parallel merge-fragment tables
 
