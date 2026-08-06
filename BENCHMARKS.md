@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-197 rounds of updates follow, newest first. This section is the distillation:
+198 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,55 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 198): repeated merge symbols inherit the cached section
+
+Round 197 removed the generic relocation tail from the dominant merge case,
+making the work before the fragment memo newly visible. Bald already cached
+the last merge section's `(section index, FragMap, output base)`, but reached
+that cache by calling `sym_shndx` for every merge relocation. In the common
+run of relocations naming the same section symbol, this repeatedly loaded the
+symbol's `st_shndx`, tested the rare `SHN_XINDEX` case, and then compared the
+result with the section index it had just used.
+
+The merge-heavy loop now also remembers the symbol index that established
+the cached section. Repeating that symbol can inherit the existing FragMap
+and base directly: a symbol-table entry cannot change sections within one
+object. When the symbol changes, the old complete path still computes its
+effective section index and compares it with the cached section, preserving
+multiple-symbol aliases and section transitions exactly. No symbol value,
+hash table, or extra payload is cached. This is why it differs from the
+generic per-symbol resolution cache rejected in the apply-loop ledger: that
+cache added a data-dependent branch in front of already-hot dense arrays;
+this guard removes a symbol-table load and the following section decision.
+
+With the unchanged round-196 profile, exact one-worker W10 falls from
+601,131,895 to 593,716,568 instructions (-1.23%). Cachegrind independently
+reports 7.42M fewer instructions, 3.57M fewer data reads, 1.00M fewer data
+writes, and 968,490 fewer conditional branches. L1 and last-level miss counts
+are effectively flat. The complete same-run gate is correspondingly clean:
+
+| workload | round 197 Ir | round 198 Ir | change |
+|---|---:|---:|---:|
+| W1 | 37,358,408 | 37,365,404 | +0.01% |
+| W5 | 49,154,590 | 49,169,434 | +0.03% |
+| W6 | 380,880,222 | 380,878,383 | +0.00% |
+| W8 | 441,859,187 | 441,863,356 | +0.00% |
+| W10 | 601,131,895 | 593,716,568 | **-1.23%** |
+| musl | 5,093,009 | 5,087,897 | -0.10% |
+| W6 null | 1,734,571 | 1,727,033 | -0.43% |
+
+Two quiet-host 301-pair runs with reversed arms put W10 candidate/control at
+0.998 and approximately 0.997. The output remains byte-identical with
+SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`,
+executes, and its DWARF decodes. The retained profile remains
+`f01e0dd7689f3a529d816813f6b16343c1480af865de34e8dd88307358ac07fd`;
+the shipping binary is
+`8c2b171dadd27c7d6a5a466af3cb60181a8df544537c235efa8ca577333d8431`.
+The full suite is green: 173 ELF integration tests; 50/50 ELF, 30/30 PE and
+30/30 Mach-O differential cases; all eight 20-second fuzzers; the 475-cycle
+incremental soak; byte-identical self-hosting; and the executable corpus.
 
 ## Update — 2026-08-06 (round 197): terminate the dominant merge relocation before generic dispatch
 

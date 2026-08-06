@@ -120,6 +120,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
     let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
 
     let mut last_merge: Option<(u32, &bald_layout_types::FragMap, u64)> = None;
+    let mut last_merge_sym = usize::MAX;
     // Merge-heavy debug links repeatedly name the same short working set of
     // string offsets, but almost never twice in a row. Keep a 32-entry direct
     // memo per job. Keys use input_offset + 1, reserving zero for an empty
@@ -227,23 +228,32 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
         // (`merge_sym`) so this common-case test is a single indexed load.
         if is_merge {
             let sym = &obj.symbols[sym_idx];
-            let shndx = obj.sym_shndx(sym_idx);
             // Merge references in one section overwhelmingly target the same
             // merge section (e.g. .debug_str), so cache the last FragMap and its
             // output-section base instead of re-hashing `(file, shndx)` and
             // reloading the base address on every one.
-            let (fm, base) = match last_merge {
-                Some((s, fm, base)) if s == shndx => (fm, base),
-                _ => {
-                    let p = &layout.placements[job.file as usize][shndx as usize];
-                    let fm = &layout.merge[p.offset as usize];
-                    let base = layout.outsecs[fm.outsec as usize].addr;
-                    last_merge = Some((shndx, fm, base));
-                    if MERGE_FIRST {
-                        merge_cache_keys.write([0; 32]);
+            let (fm, base) = if MERGE_FIRST && last_merge_sym == sym_idx {
+                let Some((_, fm, base)) = last_merge else {
+                    unreachable!("a cached merge symbol must have a cached section")
+                };
+                (fm, base)
+            } else {
+                let shndx = obj.sym_shndx(sym_idx);
+                let cached = match last_merge {
+                    Some((s, fm, base)) if s == shndx => (fm, base),
+                    _ => {
+                        let p = &layout.placements[job.file as usize][shndx as usize];
+                        let fm = &layout.merge[p.offset as usize];
+                        let base = layout.outsecs[fm.outsec as usize].addr;
+                        last_merge = Some((shndx, fm, base));
+                        if MERGE_FIRST {
+                            merge_cache_keys.write([0; 32]);
+                        }
+                        (fm, base)
                     }
-                    (fm, base)
-                }
+                };
+                last_merge_sym = sym_idx;
+                cached
             };
             let in_off = sym.st_value.wrapping_add(a as u64);
             let mapped;
