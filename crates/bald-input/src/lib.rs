@@ -832,6 +832,37 @@ pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
     (name, name_route_hash(name))
 }
 
+/// Pack the final 1..7 bytes at `start` as a zero-extended little-endian
+/// word. Once the complete input is at least one word long, an overlapping
+/// load ending at `bytes.len()` is in bounds; shifting away the preceding
+/// bytes avoids rebuilding the tail one byte at a time.
+#[inline]
+fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
+    let n = bytes.len() - start;
+    debug_assert!(n > 0 && n < 8);
+    if bytes.len() >= 8 {
+        // SAFETY: the unaligned word is exactly the last eight bytes of the
+        // slice. After little-endian conversion, its high `n` bytes are the
+        // requested tail.
+        let word = unsafe {
+            u64::from_le(
+                bytes
+                    .as_ptr()
+                    .add(bytes.len() - 8)
+                    .cast::<u64>()
+                    .read_unaligned(),
+            )
+        };
+        word >> ((8 - n) * 8)
+    } else {
+        let mut word = 0u64;
+        for (i, &b) in bytes.iter().enumerate() {
+            word |= (b as u64) << (i * 8);
+        }
+        word
+    }
+}
+
 /// `c_str_hash` plus the keyed identity hash (`name_confirm`). Names longer
 /// than one NH chunk (8KB) fall back to `name_confirm`'s recursive path — the
 /// confirm value must be bit-identical because probe-time equality compares
@@ -879,12 +910,7 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
         }
         let n = len - i;
         if n > 0 {
-            // The last word may cross the buffer end; assemble bytewise
-            // (same packed value the old loop masked out of a full read).
-            let mut x = 0u64;
-            for j in 0..n {
-                x |= (*p.add(i + j) as u64) << (j * 8);
-            }
+            let x = load_partial_word(name, i);
             if len <= NH_CHUNK_WORDS * 8 {
                 nh_push(x, &mut wi, &mut pending, &mut acc, keys);
             }
@@ -1069,10 +1095,7 @@ fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
         }
     }
     if i < bytes.len() {
-        let mut x = 0u64;
-        for (n, &b) in bytes[i..].iter().enumerate() {
-            x |= (b as u64) << (n * 8);
-        }
+        let x = load_partial_word(bytes, i);
         nh_push(x, &mut wi, &mut pending, &mut acc, keys);
     }
     nh_push(tag, &mut wi, &mut pending, &mut acc, keys);

@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-205 rounds of updates follow, newest first. This section is the distillation:
+206 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,43 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-06 (round 206): load partial NH words from an in-bounds overlap
+
+Both `c_str_hash2` and `nh_chunk` rebuilt the final 1..7 bytes of an input one
+byte at a time. When the complete input is at least eight bytes long, those
+bytes can instead come from a single unaligned load of the last eight bytes:
+the load ends exactly at the slice boundary, and a shift discards the bytes
+which precede the tail. Inputs shorter than eight bytes retain the small
+bytewise fallback. This neither reads beyond the input nor adds a policy,
+runtime option, or user-visible gate.
+
+The existing exhaustive hash test covers every length through 63 bytes,
+multiple backing-buffer alignments, the 8 KiB NH boundary, and agreement
+between both hash producers. The linked W10 output remains byte-identical with
+SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+On matched plain builds, one-worker W10 falls from 584,725,396 to 579,820,268
+instructions (-0.839%).
+
+The mature profile initially hid that local win, so only the source-matched
+`c_str_hash2` and `nh_chunk` records were replaced; every other record remains
+from round 205. The final same-run PGO gate against round 205 is:
+
+| workload | round 205 | round 206 | delta |
+|---|---:|---:|---:|
+| W1 | 37,253,744 | 37,162,604 | -0.24% |
+| W5 | 47,626,649 | 47,512,217 | -0.24% |
+| W6 | 381,297,543 | 378,357,030 | -0.77% |
+| W8 | 442,369,193 | 439,398,650 | -0.67% |
+| W10 | 554,513,980 | 552,367,612 | -0.38% |
+| musl | 5,071,676 | 5,034,408 | -0.73% |
+| W6 null relink | 1,733,156 | 1,730,764 | -0.13% |
+
+The full release suite passes (385 passed, 1 ignored). The shipping profile is
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`; the
+shipping binary is
+`97b26f05f290a03cbbb9d04e38db1596865d5d0f340902e94a6db5b2f90f1270`.
 
 ## Update — 2026-08-06 (round 205): cache the prepared fragment radix with the merge section
 
