@@ -97,13 +97,16 @@ def safe(name):
 def make_cgroup(parent, name):
     """A fresh empty child cgroup to charge one batch to.
 
-    bench-cpu.py measures deltas of the cgroup the harness itself runs in.
-    That cannot work for the drain check: a login shell's scope holds the
-    shell, the harness and its own children, so `cgroup.procs` is never empty
-    and every batch would report as un-drained. A dedicated child empties
-    exactly when the links and their forked teardown/cache children are gone,
-    and its counters start at zero, so no delta arithmetic is needed and no
-    unrelated process in the shell's scope can contaminate the total.
+    bench-cpu.py uses one shared child cgroup for every run and takes deltas
+    around each link, which is correct for its sequential single-link
+    measurements. A batch here holds N concurrent links plus their forked
+    teardown and cache children, so a fresh cgroup per batch is easier to
+    reason about: counters start at zero (no delta arithmetic), and the drain
+    check has an unambiguous answer because nothing else was ever in it.
+
+    Either way the cgroup must be a *child*. The scope the harness itself runs
+    in holds the shell and the harness, so its `cgroup.procs` never empties
+    and a drain check against it could not pass.
 
     `cpu.stat` is present in a v2 cgroup whether or not the cpu controller is
     enabled for the subtree, which matters here: this scope delegates only
