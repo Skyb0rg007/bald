@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-214 rounds of updates follow, newest first. This section is the distillation:
+215 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,45 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-07 (round 215): reuse the already-bound object in definition filtering
+
+Round 214 hoisted the per-file destination row out of resolution's inner
+occurrence loop. The same loop had a second, smaller invariant hidden in plain
+sight: its outer iterator already binds `obj = &files[file_idx]`, but COMDAT
+definition filtering indexed `files[file_idx]` again for every definition
+before calling `sym_real_shndx`. Using the bound object removes that repeated
+Vec index/bounds path and expresses the ownership the loop already has.
+
+This is a one-line source change with no representation, ordering, option, or
+gate change. It composes with round 214 on matched plain builds:
+
+| workload | round 214 | round 215 | delta |
+|---|---:|---:|---:|
+| W5 | 47,071,435 | 47,039,662 | -0.07% |
+| W6 | 387,996,449 | 387,751,176 | -0.06% |
+| W8 | 457,038,194 | 456,753,296 | -0.06% |
+| W10 | 566,100,134 | 566,015,297 | -0.01% |
+
+The retained-profile production gate is lower on every ordinary link:
+
+| workload | round 214 | round 215 | delta |
+|---|---:|---:|---:|
+| W1 | 37,135,294 | 37,119,918 | -0.04% |
+| W5 | 46,770,003 | 46,757,812 | -0.02% |
+| W6 | 372,213,426 | 371,944,949 | -0.07% |
+| W8 | 433,277,330 | 433,009,754 | -0.06% |
+| W10 | 538,840,507 | 538,766,917 | -0.01% |
+| musl | 5,055,714 | 5,028,988 | -0.52% |
+| W6 null relink | 1,727,644 | 1,733,743 | +0.35% |
+
+A 201-pair native A/B put candidate/control at 0.996 on W6, 0.992 on W8,
+and an unresolved 1.002 on W10 by paired median. Output remains
+byte-identical. The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`;
+the shipping PGO binary is
+`bf7a9219205426830fbd290e3a2faf295da2f6543612328b1ce560a577e75da1`.
+The release suite is green (385 passed, one ignored).
 
 ## Update — 2026-08-07 (round 214): hoist the resolution destination row once per file
 
