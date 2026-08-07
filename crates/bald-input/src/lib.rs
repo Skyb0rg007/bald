@@ -1956,10 +1956,15 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
             .with_context(|| format!("{name}: truncated"))
     };
+    // `let ... else` rather than `with_context`: the receiver is an Option, so
+    // there is no source error to preserve, and anyhow's Context conversion
+    // carries success-path code that this closure pays several times per
+    // archive member. The message is unchanged.
     let rd_u64 = |off: usize| -> Result<u64> {
-        data.get(off..off + 8)
-            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
-            .with_context(|| format!("{name}: truncated"))
+        let Some(b) = data.get(off..off + 8) else {
+            bail!("{name}: truncated");
+        };
+        Ok(u64::from_le_bytes(b.try_into().unwrap()))
     };
 
     if is_bitcode(data) {
@@ -1988,11 +1993,13 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
     // Bound the section-header table once so each 64-byte header can be read
     // as a fixed-size array without per-field bounds checks (see the symbol
     // loop below for the same idea).
-    let sh_bytes = shnum
+    let Some(sh_bytes) = shnum
         .checked_mul(64)
         .and_then(|n| shoff.checked_add(n))
         .and_then(|end| data.get(shoff..end))
-        .with_context(|| format!("{name}: section headers out of bounds"))?;
+    else {
+        bail!("{name}: section headers out of bounds");
+    };
     let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
 
     // Section-name string table, for the `.gnu.lto_*` probe. Best-effort: a

@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-220 rounds of updates follow, newest first. This section is the distillation:
+221 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,58 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-08 (round 221): anyhow's success-path cost is real, and PGO already eats it
+
+Prompted by a report that `anyhow` carries surprising performance penalties,
+with `thiserror` proposed as the replacement. The first half is true here and
+worth recording; the second does not follow.
+
+`--separate-callers=2` put all of anyhow's musl cost in `context.rs`, and 96%
+of it in two callers: `scan_member` (12,054 Ir) and `parse_archive`'s closure
+(10,736), both per archive member — so this is success-path plumbing, not
+error construction. Five of the seven sites take an **Option** receiver, where
+`with_context` is doing double duty: converting `Option -> Result` *and*
+attaching a message. An Option carries no source error, so nothing is chained
+and `let ... else { bail!(...) }` is exactly equivalent:
+
+```rust
+    let Some(b) = data.get(off..off + 8) else { bail!("{name}: truncated") };
+```
+
+Messages are byte-identical. The other two (`member_name`, `mmap_input_meta`)
+take a Result, where `with_context` genuinely preserves the underlying error
+as the source; rewriting those would drop the cause from the diagnostic to buy
+a rounding error, so they keep anyhow.
+
+**The two instruments disagree, and the disagreement is the finding:**
+
+| | musl |
+|---|---:|
+| matched plain builds | 5,196,968 -> 5,183,434 (**-0.26%**) |
+| PGO gate, shipping | 4,822,887 -> 4,819,784 (**-0.06%**) |
+
+The plain build confirms the mechanism — 13,534 instructions gone, 59% of what
+anyhow cost at those sites. But the shipping build keeps only an eighth of it:
+**PGO inlines the Context conversion away on its own.** And 0.06% is inside
+musl's own layout-noise floor of ±0.37% (round 218), so in the configuration
+that ships, this change is not distinguishable from noise. It is committed as
+a neutral cleanup that helps non-PGO builds, not as a win. Every other
+workload is flat: w1 +0.03%, w5 -0.02%, w6 +0.00%, w8 +0.00%, w10 +0.08%.
+
+**So the `thiserror` migration is priced and declined.** Its ceiling is
+anyhow's entire self-cost — 0.47% of musl, 0.02% of W6/W8/W10 — of which PGO
+already collects seven eighths, leaving ~0.06% on one workload to chase across
+32 files and 35 crates. It would also work against itself: `anyhow::Error` is
+a thin pointer, so `Result<&[u8], anyhow::Error>` is 16 bytes, while a
+concrete enum carrying the archive name and offset these messages interpolate
+measures 40 — every hot Result widening 2.5x on the exact per-member path
+being optimised. Worth noting the classic anyhow footgun is already absent:
+every site uses the lazy `with_context(|| format!(...))`, never the eager
+`context(format!(...))` that formats a String on success.
+
+Release suite green (385 passed, one ignored); archive fuzzer clean over
+14,765 runs.
 
 ## Update — 2026-08-07 (round 220): size the COMDAT dedup table from the counts parse already has
 
