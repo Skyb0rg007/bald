@@ -405,7 +405,14 @@ fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
 #[cfg(not(target_pointer_width = "64"))]
 #[inline]
 fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
-    let len = memchr::memchr(0, data).expect("validated SHF_STRINGS section must end in NUL") + 1;
+    // Byte-at-a-time, as the 64-bit path's own tail scan already is: this
+    // fallback exists for non-64-bit targets, and carrying a dependency for
+    // it alone is not worth it.
+    let len = data
+        .iter()
+        .position(|&b| b == 0)
+        .expect("validated SHF_STRINGS section must end in NUL")
+        + 1;
     let mut h = FxHasher::default();
     h.write(&data[..len]);
     (len, h.finish())

@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-218 rounds of updates follow, newest first. This section is the distillation:
+219 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,59 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-07 (round 219): the `memchr` dependency, down to one call and then none
+
+`memchr` had been squeezed out of every hot path without anyone removing it.
+Two call sites remained. The one in `bald-layout-bin` is inside
+`#[cfg(not(target_pointer_width = "64"))]` and never compiles here — the
+64-bit merge-string path replaced it long ago with a fused scan that finds the
+NUL and computes the FxHash in one pass. The only live one was in
+`scan_member`, parsing archive member symbol tables, reached through a wrapper
+whose comment still claimed symbol-name lookups "run over long mangled Rust
+names all over the link". They had not for a long time: object symbol names go
+through `c_str_hash2` -> `nul_len`.
+
+It was not free. On musl — the archive regime — the three `memchr` frames cost
+161,654 instructions, **3.2% of a 5.01M link**, much of it the crate's
+per-call runtime dispatch (`find_avx2` + `find_raw`) rather than the scan.
+`nul_len`'s contract is character-for-character the same as
+`memchr(0, rest).unwrap_or(rest.len())` — "byte offset of the first NUL,
+`rest.len()` if none" — so it is a drop-in, and it reaches libc's
+IFUNC-resolved `strlen` once the trailing NUL is proven, falling back to the
+bounded SIMD scan for a malformed member whose string table has none. The
+32-bit fallback now scans byte-at-a-time, as the 64-bit path's own tail
+already does.
+
+`cargo tree -i memchr` showed nothing outside bald pulled it in, so the crate
+is gone from `Cargo.lock` entirely.
+
+| workload | round 218 | round 219 | delta |
+|---|---:|---:|---:|
+| w1 | 36,791,647 | 36,795,234 | +0.00% |
+| w5 | 46,063,573 | 45,990,660 | -0.15% |
+| w6 | 365,842,974 | 365,698,144 | -0.03% |
+| w8 | 426,872,869 | 426,981,249 | +0.02% |
+| w10 | 539,912,069 | 539,330,002 | -0.10% |
+| musl | 5,009,147 | 4,818,959 | **-3.79%** |
+| W6 null relink | 1,715,665 | 1,712,641 | -0.17% |
+
+Matched plain builds agree at -3.34% on musl, and everything that is not the
+archive path sits inside the gate's own ~0.15% layout-noise floor. Release
+suite green (385 passed, one ignored); the archive fuzzer is clean over 23,380
+runs, which is the check that matters for a scanner change on untrusted input.
+
+**The trap this round is worth more than the win: removing a dependency
+silently disables PGO.** The first gate run after the change reported a
+uniform regression — w1 +8.50%, w6 +9.18%, w8 +9.11%, w10 +7.61% — with no
+rustc warning of any kind. None of it was the code. Dropping a crate shifts
+the dependency graph, so the symbol hashes the profile keys on move, and the
+committed profile matched nothing. The tell was that the candidate's *PGO*
+musl (5,193,445) was within 0.01% of its *plain* musl (5,194,098): PGO had
+stopped applying, not the change gone wrong. A canonical `pgo-train.sh` +
+`pgo-corpus.sh` retrain restored the table above. Any change to the crate
+graph — adding a dependency as much as removing one — needs a retrain before
+its gate numbers mean anything.
 
 ## Update — 2026-08-07 (round 218): the efficiency cores get no worker on Linux either
 

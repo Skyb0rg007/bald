@@ -1161,14 +1161,6 @@ pub fn name_confirm(name: &[u8]) -> u64 {
     (acc128 as u64) ^ ((acc128 >> 64) as u64)
 }
 
-#[inline]
-fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
-    // Symbol-name NUL-termination lookups run over long mangled Rust names all
-    // over the link, so use the SIMD-accelerated `memchr` crate (AVX2/SSE2 with
-    // runtime detection) rather than a byte- or word-at-a-time scan.
-    memchr::memchr(needle, haystack)
-}
-
 /// A parsed object, shared by reference for the rest of the link. Objects
 /// live in the arena where they were parsed; the dense per-file tables all
 /// hold these two-word borrows, so nothing ever moves a parsed object again.
@@ -2081,8 +2073,12 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
             let st_shndx = u16::from_le_bytes([e[6], e[7]]);
             let nm = {
                 let rest = strtab.get(st_name..).unwrap_or(b"");
-                let end = memchr(0, rest).unwrap_or(rest.len());
-                &rest[..end]
+                // Same scanner the object path uses: `nul_len` reaches libc's
+                // IFUNC-resolved `strlen` once it has proven a terminator is
+                // present, and falls back to the bounded SIMD scan when a
+                // malformed member's string table has none. That avoids
+                // memchr's per-call dispatch, which was 3.2% of the musl link.
+                &rest[..nul_len(rest)]
             };
             let binding = st_info >> 4;
             if st_shndx == SHN_UNDEF {

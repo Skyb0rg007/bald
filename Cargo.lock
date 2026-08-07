@@ -141,7 +141,6 @@ dependencies = [
  "bald-elf",
  "bytemuck",
  "libc",
- "memchr",
  "memmap2",
  "miniz_oxide",
  "rayon",
@@ -177,7 +176,6 @@ dependencies = [
  "bald-resolve",
  "bytemuck",
  "hashbrown",
- "memchr",
  "rayon",
  "rustc-hash",
 ]
@@ -585,12 +583,6 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
-
-[[package]]
-name = "memchr"
-version = "2.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "memmap2"
