@@ -84,6 +84,16 @@ def my_cgroup():
     return "/sys/fs/cgroup" + rel
 
 
+def safe(name):
+    """Flatten an arm into one cgroup directory component.
+
+    A `bin=<path>` arm contains slashes; unsanitised, os.makedirs would
+    turn them into nested cgroups and the leaf's parents would be left
+    behind on cleanup.
+    """
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+
+
 def make_cgroup(parent, name):
     """A fresh empty child cgroup to charge one batch to.
 
@@ -190,6 +200,7 @@ def start_load(parent, k, tag):
     compilers, their throughput drops here. A TU is ~31 ms, the same order as
     a link, so neither side is a rounding error against the other.
     """
+    tag = safe(tag)
     cg = make_cgroup(parent, f"bparload-{os.getpid()}-{tag}")
     cdir = f"{OUTD}/cc-{tag}"
     os.makedirs(cdir, exist_ok=True)
@@ -255,7 +266,7 @@ def verify(out, check, cwd):
 def run_batch(parent, wl, arm, jobs, tag):
     """Launch `jobs` links at once; return (makespan_ms, total, user, sys, ok)."""
     cwd, args, check = WORKLOADS[wl]
-    cg = make_cgroup(parent, f"bpar-{os.getpid()}-{tag}-{arm.replace('+', '_')}-{jobs}")
+    cg = make_cgroup(parent, f"bpar-{os.getpid()}-{tag}-{safe(arm)}-{jobs}")
     spec = arm_spec(arm)
     if spec is None:
         return None
