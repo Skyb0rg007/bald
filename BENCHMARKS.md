@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-217 rounds of updates follow, newest first. This section is the distillation:
+218 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,87 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-07 (round 218): the efficiency cores get no worker on Linux either
+
+Round 163 measured thread placement at 23% and did not land it: "pinning to
+P-cores makes a solo link consistent and makes bald a worse citizen under
+`make -j`". That was a judgement with no instrument behind it. It is now
+measured, and it is wrong — under a real build mix, pinning is better on
+every axis, including the compilers' own throughput.
+
+`performance_cores()` existed for exactly this and answered only on macOS
+(`hw.perflevel0.physicalcpu`). On Linux it returned `None`, so `threads()`
+fell through to `logical / logical_per_core()` — and `logical_per_core()`
+reads *cpu0's* sibling list, which on a hybrid part is a P-core. That
+assumes uniform SMT: 32/2 = 16 on this i9, where the true physical count is
+24 (8 P + 16 E). `install_sized` then added its half-core SMT reserve on top,
+so a byte-large link ran 24 workers and the reserve meant to buy fast SMT
+siblings bought efficiency cores instead — each one a straggler gating the
+next join at 0.66 insn/cycle against the P-cores' 1.34.
+
+Linux answers the question in one read. An Intel hybrid part exposes its two
+core classes as separate PMUs: `/sys/devices/cpu_core/cpus` is "0-15" here,
+`/sys/devices/cpu_atom/cpus` is "16-31". Requiring both is what proves the
+machine is heterogeneous rather than mistaking a uniform host for one.
+
+**Sizing alone is not the fix — the mask is.** Three arms, W5, interleaved:
+
+| arm | makespan min | p25 |
+|---|---:|---:|
+| default (24 workers, P+E) | 24.12 ms | 40.91 |
+| 12 workers, no affinity | 24.39 | 40.99 |
+| 12 workers, P-cores only | **21.53** | **25.80** |
+
+Twelve unpinned workers are indistinguishable from the 24-worker default:
+same count, same fault concurrency, and the scheduler still places some of
+them on E-cores. So the change pins the process before the pool is built —
+workers and the forked teardown child inherit it — and the *existing*
+arithmetic then recomputes itself correctly: `available_parallelism()` reads
+the mask (16), `logical_per_core()` is still 2, `threads()` yields 8, and the
+SMT reserve makes it 12. The number round 163's own sweep found best, from
+policy that was already there and only ever fed the wrong CPU set.
+
+The `make -j` claim needed an instrument that did not exist: every workload in
+this corpus is a solo link on an idle box. `scripts/bench-parallel.py` runs N
+links at once against K background compile jobs and reports makespan, total
+machine CPU, and the compilers' throughput across the link window. Old binary
+against new, interleaved, W5, 8 concurrent links, 16 compile jobs, 15 rounds:
+
+| | makespan | CPU total | CPU/link | compiles/s |
+|---|---:|---:|---:|---:|
+| round 217 | 44.08 ms | 428.5 | 53.6 | 553.0 |
+| round 218 | **35.46** | **289.8** | **36.2** | **585.4** |
+| | -19.6% | -32.4% | -32.5% | +5.9% |
+
+Solo under the same load: 19.08 -> 16.33 ms (-14%), 58.9 -> 37.0 CPU (-37%).
+bald finishes sooner, occupies a third less of the machine, and leaves the
+compile jobs *more* throughput, not less — it confines itself to 16 P-core
+threads and hands the 16 E-cores back. Round 163's citizenship concern is
+refuted on the axis it named. Without the compile load the picture differs
+(link-vs-link contention alone favours the unpinned default, 31.55 vs 35.80),
+which is precisely why the mix is the thing to measure.
+
+Guards, all verified by `strace`: an explicit `--threads`/`RAYON_NUM_THREADS`
+suppresses placement as well as sizing; an existing affinity mask is
+intersected, never widened (pinned to 6-20, bald narrows to 6-15; pinned to
+E-cores only, it does nothing); `BALD_PCORE=0` disables it; a non-hybrid host
+has no `cpu_atom` and falls through untouched. Release suite green, 385
+passed and one ignored, unchanged.
+
+Two corrections to this file fell out of the work. **Hardware counters are
+available** — the "unavailable in this container" premise behind round 14's
+closing advice is false twice over: this is bare metal (`systemd-detect-virt`
+= none, PID 1 systemd), and `perf stat` works via
+`/usr/lib/linux-tools-6.8.0-137/perf` (the `/usr/bin/perf` shim fails for
+this kernel, which is likely how it came to be recorded as impossible). The
+first reading with it: a cold W6 link spends **more time in the kernel than
+in userspace** (sys 0.45s vs user 0.36s), so ~217 rounds of instruction
+dieting have been working the smaller half. And **the PGO gate has a
+layout-noise floor of roughly 0.15% on the big workloads and 0.4% on musl**,
+measured with a provably no-op source change that it nonetheless scored at
+-0.13% on W6; matched plain builds moved 0.005%. Sub-0.4% gate deltas are not
+evidence on their own.
 
 ## Update — 2026-08-07 (round 217): scatter resolution directly from parse metadata
 

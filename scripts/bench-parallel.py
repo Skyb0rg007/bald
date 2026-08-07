@@ -156,8 +156,8 @@ def pcore_cpus():
 
 
 def arm_spec(arm):
-    """Parse an arm into (command prefix, extra bald args), or None if unusable."""
-    prefix, extra = [], []
+    """Parse an arm into (prefix, extra bald args, binary), or None if unusable."""
+    prefix, extra, binary = [], [], BALD
     for part in arm.split("+"):
         if part == "default":
             continue
@@ -166,11 +166,17 @@ def arm_spec(arm):
             if not cpus:
                 return None
             prefix = ["taskset", "-c", cpus]
+        elif part.startswith("bin="):
+            # Comparing two binaries needs them interleaved, not run as two
+            # separate invocations minutes apart.
+            binary = part[4:]
+            if not os.access(binary, os.X_OK):
+                sys.exit(f"bench-parallel: {binary} is not executable")
         elif part.startswith("t") and part[1:].isdigit():
             extra.append(f"--threads={part[1:]}")
         else:
             sys.exit(f"bench-parallel: unknown arm component {part!r}")
-    return prefix, extra
+    return prefix, extra, binary
 
 
 def start_load(parent, k, tag):
@@ -253,7 +259,7 @@ def run_batch(parent, wl, arm, jobs, tag):
     spec = arm_spec(arm)
     if spec is None:
         return None
-    prefix, extra = spec
+    prefix, extra, binary = spec
     outs = [f"{OUTD}/{wl}.{tag}.{i}" for i in range(jobs)]
     for o in outs:
         for f in (o, o + ".bald-cache"):
@@ -269,7 +275,7 @@ def run_batch(parent, wl, arm, jobs, tag):
             f.write(str(os.getpid()))
 
     t0 = time.perf_counter()
-    procs = [subprocess.Popen(prefix + [BALD] + extra + args + ["-o", o], cwd=cwd,
+    procs = [subprocess.Popen(prefix + [binary] + extra + args + ["-o", o], cwd=cwd,
                               preexec_fn=enter, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL)
              for o in outs]
@@ -343,14 +349,18 @@ def main():
         print(f"bench-parallel: {cc} background compile jobs "
               f"(cc/s = TUs finished per second during the link window; "
               f"higher means bald starved them less)")
-    print(f"{'arm':<14}{'jobs':>5}{'makespan':>11}{'ms/link':>9}"
+    def label(a):  # keep bin=<long path> from breaking the columns
+        return "+".join("bin:" + os.path.basename(x[4:]) if x.startswith("bin=") else x
+                        for x in a.split("+"))[:21]
+
+    print(f"{'arm':<22}{'jobs':>5}{'makespan':>11}{'ms/link':>9}"
           f"{'CPU tot':>10}{'user':>9}{'sys':>9}{'CPU/link':>10}"
           + (f"{'cc/s':>9}" if cc else ""))
     for a in arms:
         for j in (1, jobs):
             rows = cells[(a, j)]
             if not rows:
-                print(f"{a:<14}{j:>5}{'  (no data)':>11}")
+                print(f"{label(a):<22}{j:>5}{'  (no data)':>11}")
                 continue
             # Min makespan, median CPU: minima are the stable wall statistic on
             # this box, while CPU is a work total and does not benefit from it.
@@ -358,7 +368,7 @@ def main():
             tot = statistics.median(r[1] for r in rows)
             usr = statistics.median(r[2] for r in rows)
             sysd = statistics.median(r[3] for r in rows)
-            line = (f"{a:<14}{j:>5}{span:>10.2f}{span / j:>9.2f}"
+            line = (f"{label(a):<22}{j:>5}{span:>10.2f}{span / j:>9.2f}"
                     f"{tot:>10.1f}{usr:>9.1f}{sysd:>9.1f}{tot / j:>10.1f}")
             if cc:
                 line += f"{statistics.median(r[5] for r in rows):>9.1f}"
