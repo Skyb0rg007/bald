@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-215 rounds of updates follow, newest first. This section is the distillation:
+216 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,57 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-07 (round 216): carry validated symbol-name bounds into resolution
+
+Resolution phase 1 obtains every normal global's name through
+`sym_name_hashed2_at`, which validates the symbol's string-table offset and
+terminator, then records the exact name length in `Occ`. Phase 2 rebuilt that
+same immutable slice with ordinary range indexing, paying both bounds checks
+again for every non-empty occurrence.
+
+Phase 2 now uses `get_unchecked` for that one reconstruction. The unsafe proof
+is local and stronger than an assumption about ELF input: the immediately
+preceding phase successfully constructed this exact `(st_name, len)` slice
+from the same `ObjectFile`, and neither symbols nor the string table can change
+between phases. Wrapped names and empty names retain their existing separate
+paths. No input validation, output ordering, representation, option, or gate
+changes.
+
+Matched plain builds at one worker remove roughly two instructions per normal
+global occurrence:
+
+| workload | round 215 | round 216 | delta |
+|---|---:|---:|---:|
+| W5 | 47,039,662 | 46,990,623 | -0.10% |
+| W6 | 387,751,176 | 387,081,482 | **-0.17%** |
+| W8 | 456,753,296 | 456,097,256 | **-0.14%** |
+| W10 | 566,015,297 | 565,709,879 | -0.05% |
+
+The unchanged retained profile clears the complete production gate:
+
+| workload | round 215 | round 216 | delta |
+|---|---:|---:|---:|
+| W1 | 37,095,815 | 37,149,653 | +0.14% |
+| W5 | 46,748,546 | 46,703,317 | -0.09% |
+| W6 | 371,970,045 | 371,445,704 | **-0.14%** |
+| W8 | 432,946,504 | 432,495,420 | **-0.10%** |
+| W10 | 538,744,376 | 538,520,836 | -0.04% |
+| musl | 5,037,938 | 5,030,709 | -0.14% |
+| W6 null relink | 1,731,228 | 1,730,542 | -0.03% |
+
+Native time was below resolution on a heavily loaded interval: 301-pair
+candidate/control medians were 1.006 on W5, 1.008 on W6, 1.000 on W8, and
+1.001 on W10. The deterministic work reduction is the acceptance signal; all
+measured outputs remain byte-identical. The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`;
+the shipping PGO binary is
+`7a0efb07f59085eb9430afcb3fcd76b73434bbca2af3d82a6b1a1216fcc45a5d`.
+
+Because this change carries a validation proof across an unsafe boundary, it
+was checked beyond byte identity: the release suite is green (385 passed, one
+ignored), and 50/50 ELF, 30/30 PE, and 30/30 Mach-O differential programs all
+agree with their reference linkers.
 
 ## Update — 2026-08-07 (round 215): reuse the already-bound object in definition filtering
 
