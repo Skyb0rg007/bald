@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-213 rounds of updates follow, newest first. This section is the distillation:
+214 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,68 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-07 (round 214): hoist the resolution destination row once per file
+
+Symbol resolution phase 2 is sharded by name, then walks every input file and
+that shard's global-symbol occurrences. The destination metadata for those
+writes — the file's output pointer, table length, and first-global symbol
+index — is a function of the outer file alone. It was nevertheless reloaded
+from `FileGlobalsOut` inside the occurrence loop, once per global occurrence.
+
+The lookup now happens once per file, immediately beside the already-hoisted
+COMDAT mask. The destination slices and their ownership are unchanged: a
+symbol name belongs to exactly one shard, and that shard remains the sole
+writer of its `(file, symbol)` slot. This is a loop-invariant-code motion in
+the source, with no new representation, mode, threshold, or policy gate.
+
+Matched plain builds at one worker show the expected workload scaling:
+
+| workload | round 213 | round 214 | delta |
+|---|---:|---:|---:|
+| W5 | 47,090,993 | 47,071,435 | -0.04% |
+| W6 | 388,595,480 | 387,996,449 | **-0.15%** |
+| W8 | 457,653,346 | 457,038,194 | **-0.13%** |
+| W10 | 566,310,321 | 566,100,134 | -0.04% |
+
+The unchanged mature profile keeps and broadens the reduction in the complete
+same-run production gate:
+
+| workload | round 213 | round 214 | delta |
+|---|---:|---:|---:|
+| W1 | 37,150,914 | 37,121,591 | -0.07% |
+| W5 | 46,876,575 | 46,796,799 | **-0.17%** |
+| W6 | 373,083,285 | 372,247,228 | **-0.22%** |
+| W8 | 434,128,325 | 433,264,119 | **-0.19%** |
+| W10 | 539,301,578 | 538,831,239 | -0.08% |
+| musl | 5,049,101 | 5,057,015 | +0.15% |
+| W6 null relink | 1,732,741 | 1,729,610 | -0.18% |
+
+A 201-pair production-default A/B put candidate/control at 0.995 on W6,
+0.999 on W8, and 0.995 on W10 by paired median. W5 reported 1.010 on its
+roughly 5 ms link, below the host's useful wall-clock resolution and opposite
+its deterministic instruction reduction.
+
+Several wider-looking changes were deliberately rejected before this keeper.
+Combining the merge-string scanner's two zero masks increased W10 instructions
+by 0.56%; making its second 16-byte load conditional saved instructions but
+made native W10 and W5 slightly slower. A section-wide AVX2 version was the
+important negative: it removed 2.90M plain W10 instructions (-0.51%) and
+cleared the PGO instruction gate, yet native paired medians regressed 1.2% on
+W10 and 1.7% on W5. Wider lanes and fewer instructions did not repay their
+dependency/transition costs on this CPU, so all three scanner variants were
+removed. Cursor-row mutation and a zero-sentinel GOT table were likewise
+measured and removed.
+
+Outputs remain byte-identical; W10's SHA-256 is
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The retained profile remains
+`7b8d870bf5b2d81220921460d74f800816268cf3616f669c720953b82e70a7f5`;
+the shipping binary is
+`099bb204b23626b017d4d8cc9027d61eb6d1f3d9192e7f5f42f4d9edba798575`.
+The release test suite is green (385 passed, one ignored), as are 50/50 ELF,
+30/30 PE, and 30/30 Mach-O differential programs, the executable corpus, and
+byte-identical self-hosting.
 
 ## Update — 2026-08-06 (round 213): build per-symbol merge flags without a default pass
 
