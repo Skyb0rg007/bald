@@ -169,6 +169,37 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
     // mispredicts 2.93M of 95.4M branches, and only 402k are indirect (at a
     // 15.3% rate). The other 2.52M are conditional branches at 2.7% —
     // diffuse across the program, not concentrated in this dispatch.
+    //
+    // Three more were considered against a W10 profile (1,675,532
+    // relocations, ~72 Ir each, 22% of the link) and closed without being
+    // built. The first is a soundness trap and the reason lives in another
+    // crate, so it is repeated here.
+    //
+    // 5. REPLACING THE `sym_idx >= values.len()` GUARD with `get_unchecked`,
+    //    on the theory that parse already validated symbol indices. It does
+    //    NOT, and this guard is load-bearing. `ObjectFile::parse_impl`
+    //    validates indices ONLY for relocations whose target has SHF_ALLOC;
+    //    non-alloc targets — the DWARF flood, 88% of all relocations on a -g
+    //    C++ link — are deliberately exempt precisely because this function,
+    //    gc's `target_of` and the -r rewriter each check per relocation.
+    //    Validating them eagerly at parse was measured at ~1M instructions
+    //    and ~65k cache misses per link and rejected. Removing the check
+    //    here would make 88% of relocations an unchecked index. Worth 2 Ir
+    //    per relocation (0.62% of W10) and not available.
+    //
+    // 6. FOLDING `R_X86_64_NONE` INTO THE MATCH to drop the pre-test (also
+    //    0.62%). The match's fallback bails on unknown types, so NONE needs
+    //    an explicit arm — but reaching it means first running the symbol
+    //    bounds check and the `DEFERRED_VALUE` test, so a NONE relocation
+    //    naming a deferred symbol would start failing links that link today.
+    //    The early `continue` is what makes NONE cost nothing but the test.
+    //
+    // 7. TIGHTENING `FRAG_BUCKET_SHIFT` to shorten the merge-fragment walk
+    //    (`map_offset_prepared`'s scan is 1.63% of W10, average 3 steps).
+    //    Halving the window halves the walk but doubles the bucket count,
+    //    and `build_bucket` is already 1.81% — the two move opposite ways,
+    //    and a window size fitted on one workload is what rounds 120 and 133
+    //    were burned by. Needs a workload sweep, not a guess.
     while i < relas.len() {
         let rela = &relas[i];
         i += 1;
