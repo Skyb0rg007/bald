@@ -196,10 +196,10 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
     //
     // 7. TIGHTENING `FRAG_BUCKET_SHIFT` to shorten the merge-fragment walk
     //    (`map_offset_prepared`'s scan is 1.63% of W10, average 3 steps).
-    //    Halving the window halves the walk but doubles the bucket count,
-    //    and `build_bucket` is already 1.81% — the two move opposite ways,
-    //    and a window size fitted on one workload is what rounds 120 and 133
-    //    were burned by. Needs a workload sweep, not a guess.
+    //    Swept 4..8 across W5/W6/W8/W10 rather than guessed: 6 is W10's true
+    //    minimum with both neighbours 0.4-0.6% worse, and no other value wins
+    //    anywhere by more than 0.29%. The table is at `FRAG_BUCKET_SHIFT`.
+    //    Closed — the constant is already right.
     while i < relas.len() {
         let rela = &relas[i];
         i += 1;
