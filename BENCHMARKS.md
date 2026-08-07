@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-219 rounds of updates follow, newest first. This section is the distillation:
+220 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,58 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-07 (round 220): size the COMDAT dedup table from the counts parse already has
+
+Auditing what the external dependencies actually cost turned up only one with
+a real share — `hashbrown`, at 1.98% of musl, 2.83% of W5, 2.33% of W6 and
+3.47% of W10 — and most of that is bald's own hash/eq closures inlined into
+its probe loops rather than hashbrown's logic. (The same attribution trap as
+the `rayon::...::helper` frames, which live in *bald's* source files: a
+dependency's cost is the code under `registry/src/`, not the generic that
+inlined yours. Note also that `std`'s `HashMap` vendors its own hashbrown,
+another 1.03% of W10 that a per-crate accounting never sees.)
+
+What was reducible was `reserve_rehash` — 0.94% of W6 across both copies.
+`--separate-callers=3` put the largest single share in COMDAT phase A, which
+built its per-shard signature table with `HashTable::new_in` and grew it from
+empty. A C++ link carries tens of thousands of groups (66k on the mold
+self-link), so each shard climbed the doubling ladder, and every step rehashes
+and reinserts every entry that survived the previous one.
+
+The size was already known. Occurrences routed to a shard bound the distinct
+signatures it can hold, and parse records each file's per-shard range in
+`comdat_offsets`, so the bound is one subtraction per file — no threshold, no
+fitted constant, no sampling. Just `with_capacity_in`.
+
+| workload | round 219 | round 220 | delta |
+|---|---:|---:|---:|
+| w1 | 36,814,171 | 36,819,286 | +0.01% |
+| w5 | 46,005,785 | 46,041,303 | +0.07% |
+| w6 | 365,708,735 | 363,732,113 | **-0.54%** |
+| w8 | 426,967,165 | 424,994,935 | **-0.46%** |
+| w10 | 539,341,430 | 539,430,600 | +0.01% |
+| musl | 4,814,416 | 4,814,411 | +0.00% |
+| W6 null relink | 1,715,168 | 1,711,195 | -0.23% |
+
+Matched plain builds agree and are the confirmation that matters: W6
+379,466,851 -> 377,290,275 (-0.57%), W8 448,544,973 -> 446,345,753 (-0.49%).
+The 2.18M instructions removed from W6 match the 2.17M that
+`--separate-callers` attributed to this exact site, which is the check that
+the mechanism is the one that was measured rather than a coincidence at the
+same magnitude. The gain is confined to the COMDAT-heavy links by
+construction: W5's 300 TUs carry few groups, and musl none.
+
+Outputs byte-identical: W6 and W8 compare equal between arms and W10 still
+hashes `d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+Release suite green (385 passed, one ignored).
+
+Deliberately not extended to the other rehash site. `bald_reloc::scan_file`
+dedups with `FxHashSet::default()`, and its length is a terrible capacity
+hint: the mold self-link offers 159,555 import references for 296 distinct
+ones, so `with_capacity(len)` would allocate three orders of magnitude too
+much and pay it back in faults. The COMDAT table is worth sizing precisely
+because occurrences and distinct entries are the same order there.
 
 ## Update — 2026-08-07 (round 219): the `memchr` dependency, down to one call and then none
 
