@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-216 rounds of updates follow, newest first. This section is the distillation:
+217 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,70 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-07 (round 217): scatter resolution directly from parse metadata
+
+Resolution phase 1 stable-counting-sorts every global symbol into one of 16
+name shards. The parser had already produced the complete durable record this
+needs for ordinary symbols: name length, deterministic route, and keyed
+identity. Phase 1 nevertheless copied those fields plus the symbol index into
+a recycled 24-byte scratch record for every global, read the scratch back to
+scatter a retained 16-byte `Occ`, then discarded the wider table.
+
+The count pass and scatter now walk the parse metadata directly. Symbol order
+is the metadata index plus `first_global`; the prefix sum still proves every
+destination slot is initialized once, and the retained table and shard order
+are unchanged. `--wrap` is not a second all-symbol algorithm: only genuinely
+renamed undefined references enter a tiny side list carrying their replacement
+route and identity, while every ordinary row still comes from parse metadata.
+There is no size threshold, tuning knob, or selectable performance mode.
+
+The exact metadata contract mattered. A first defensive prototype used
+optional row lookups and per-symbol fallback closures in both passes. That
+version regressed W6/W8/W10 by 0.56%/0.41%/2.76% instructions and was removed.
+`ObjectFile` construction always supplies one `GsymMeta` per global; checking
+that invariant once per file exposes two straight slice walks and reverses the
+result decisively. Matched plain one-worker builds report:
+
+| workload | round 216 | round 217 | delta |
+|---|---:|---:|---:|
+| W5 | 47,012,666 | 46,365,770 | **-1.37%** |
+| W6 | 387,096,050 | 379,809,243 | **-1.88%** |
+| W8 | 456,120,496 | 448,845,665 | **-1.59%** |
+| W10 | 565,706,584 | 561,968,052 | **-0.66%** |
+
+Because the changed phase-1 record correctly stopped matching the old PGO
+profile, the shipping build uses a canonical source-matched three-pass corpus
+retrain. A mature-history/new-profile blend was also measured and rejected:
+it preserved less of the W5/W6/W8 reduction without improving W10. The final
+same-run production gate against round 216 is:
+
+| workload | round 216 | round 217 | delta |
+|---|---:|---:|---:|
+| W1 | 37,158,398 | 36,776,133 | **-1.02%** |
+| W5 | 46,725,691 | 46,045,798 | **-1.45%** |
+| W6 | 371,448,012 | 365,328,124 | **-1.64%** |
+| W8 | 432,543,257 | 426,369,102 | **-1.42%** |
+| W10 | 538,538,520 | 539,645,114 | +0.20% |
+| musl | 5,039,813 | 5,010,308 | -0.58% |
+| W6 null relink | 1,724,966 | 1,733,453 | +0.49% |
+
+Cache simulation confirms that the cut does not trade instructions for
+traffic: W6 D1 misses fall 0.79%, last-level misses are flat (+0.019%), and
+median page faults are unchanged. A 301-pair production-default A/B after the
+retrain put candidate/control at 0.997 on W5, 1.003 on W6 and W8, and 1.001
+on W10, all below this host's wall-clock resolution. The deterministic work
+and traffic reductions are the acceptance signal.
+
+The focused `--wrap` test and full release suite are green (385 passed, one
+ignored). So are 50/50 ELF, 30/30 PE, and 30/30 Mach-O differential programs,
+the available executable/ICF corpus, and byte-identical self-hosting. W10's
+output remains
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503`.
+The profile is
+`81bcd04e9cf9e0c2dd5a86640fc9e0a26b8f06ae8c1793abf26fa9ce6f410cd9`;
+the shipping binary is
+`9da7797e1000af7e450884011bf8c255f8aefb6861197c4ad441803cd02c5574`.
 
 ## Update — 2026-08-07 (round 216): carry validated symbol-name bounds into resolution
 
