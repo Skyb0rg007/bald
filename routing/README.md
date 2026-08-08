@@ -14,6 +14,9 @@ to validate a cheap pre-expansion `{8, 12}` router are in
 The rule, unseen repositories, loss, and pass/fail criteria were frozen before
 holdout collection in
 [`HOLDOUT-PLAN-2026-08-08.md`](HOLDOUT-PLAN-2026-08-08.md).
+The completed CMake/bat validation, its passing gate, and the deliberately
+limited opt-in decision are in
+[`HOLDOUT-RESULT-2026-08-08.md`](HOLDOUT-RESULT-2026-08-08.md).
 
 ## First experiment: worker-pool width
 
