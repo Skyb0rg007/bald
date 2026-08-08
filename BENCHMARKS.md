@@ -173,6 +173,106 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-08 (round 229): what Rayon actually does for Bald
+
+Round 228 answered the library-replacement question from the outside. This
+round instrumented the exact locked versions (`rayon 1.12.0`, `rayon-core
+1.13.0`) and followed every Bald operation through the scheduler. The result
+is more specific: several mechanisms look extravagant in isolation, but only
+one remains a plausible Bald-specific target, and it is not the iterator
+bridge.
+
+### The execution model we actually use
+
+- The main thread is outside the pool. Each top-level `install` puts one
+  stack-backed job in Rayon's global injector and waits on a latch. A worker
+  takes it; nested Rayon calls made by that worker execute directly. There are
+  only 12-17 such outside entries in a full link.
+- Every Bald parallel iterator observed was **indexed**. The indexed bridge
+  starts with a split budget equal to the worker count, bisects the producer,
+  pushes the right half as a stack job, and executes the left half inline.
+  Ordered collection is retained because the consumer is split into disjoint
+  output ranges. None of the measured links entered Rayon's unindexed bridge.
+- The policy is thief-splitting. A subtree actually stolen by another worker
+  replenishes its split budget to the worker count, allowing that worker to
+  expose more parallelism. `with_min_len` is the only hard grain bound; almost
+  all Bald roots use its default of one.
+- A steal attempt checks every other worker deque, beginning at a random
+  victim, before checking the global injector. After an unsuccessful work
+  search an idle worker yields 32 times, announces itself sleepy, and then
+  blocks on the pool condition variable.
+- `rayon::join` uses stack jobs. `Scope::spawn`, needed by GC reachability and
+  archive-parse pipelining, instead boxes a `HeapJob`, pushes it locally (or
+  injects it if called externally), and accounts it against the scope latch.
+
+Temporary relaxed-atomic counters measured the following representative
+links. Counts are schedule-sensitive, so these are shape measurements rather
+than performance baselines:
+
+| load / workers | indexed roots | leaves | <=1-item leaves | steals | victim probes | idle yields | scoped heap jobs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| musl / 4 | 27 | 712 | 460 | 145 | 7,104 | 2,199 | 0 |
+| W1 / 8 | 25 | 7,957 | 3,163 | 882 | 36,630 | 4,844 | 0 |
+| W6 / 12 | 53 | 14,428 | 6,867 | 1,745 | 191,678 | 16,592 | 0 |
+| W8 / 12 | 57 | 13,764 | 6,831 | 1,850 | 145,396 | 12,464 | 411 |
+| W10 / 12 | 215 | 14,377 | 7,081 | 2,469 | 183,289 | 15,389 | 1,065 |
+
+One split maps almost exactly to one `join`. The largest task trees on W6 are
+the 62,376-global layout/dynamic/relocation passes, the 9,391 merge-fragment
+passes, and many 760-file passes; each stolen branch can expose a fresh wave
+of work. The 191k victim probes are mostly failed searches while the pool has
+no immediately stealable task, not 191k delays on the critical path.
+
+### Which apparent inefficiencies survive a counterfactual
+
+**Tiny stolen leaves are load balancing, not gratuitous overhead.** A matched
+local Rayon changed only `LengthSplitter`: a stolen range below 16 items kept
+its remaining budget instead of replenishing it. It did reduce some singleton
+leaves, but 31-pair wall A/Bs read musl 1.013, W1 0.992, W5 0.984, W6 1.036,
+W8 1.023 and W10 1.007 (candidate/control paired median; lower is better).
+The large irregular links need the fine tail. A global `min_len` or custom
+coarse scheduler would trade away useful balance, agreeing with the earlier
+archive `with_min_len` sweep whose best direction inverted by workload.
+
+**One-worker splitting is genuinely redundant, but immaterial.** With one
+worker W6 created 84 indexed splits for 50 roots and 134 leaves. Starting the
+split budget at zero for a one-worker pool removed all 84, but callgrind moved
+only 376,121,301 -> 376,042,440 instructions (-0.021%) and wall time had no
+reliable win. This is a real Rayon edge inefficiency, below the threshold for
+carrying a fork.
+
+**The empty searches are real CPU consumption, but naïve fixes lose wall
+time.** Full-deque victim scans explain the high probe/steal ratio; the
+yield-then-condvar policy explains the idle calls at every phase boundary.
+Round 228 already tested prompt blocking and PAUSE-based waits: both lost
+because the apparent waste is also the pool's phase-to-phase response window.
+A lower-power/server-oriented mode could make a different trade, but it is not
+a faster linker scheduler.
+
+**Top-level injection is too rare to matter.** The measured 12-17 operations
+per link put a hard bound on this path, and the PGO-retrained
+`use_current_thread` experiment already showed no large-link win. Replacing
+the pool cannot remove Bald's post-fork thread creation either.
+
+**Scoped jobs are the one credible custom-code seam, not yet a demonstrated
+win.** W8 and W10 create hundreds to about a thousand boxed jobs in two
+places: GC's batch-64 asynchronous reachability traversal and archive parse
+prefill. Both deliberately need dynamic scoped spawning; flattening either to
+an indexed iterator would restore the barriers those designs removed. A
+Bald-specific arena/slab-backed task group could preserve those semantics and
+avoid one box per spawn, but it should be attempted only after a profile
+attributes at least 5% to those allocations/scheduling. The existing spawn
+thresholds and batch size were already tuned around measured task cost, and
+W6 creates no scoped jobs at all.
+
+**Decision: keep Rayon, and optimize call sites or the phase graph.** The
+next defensible experiments are per-root grain bounds where item cost is
+known uniform, or a scoped-job slab limited to the two dynamic traversals after
+allocation attribution. A wholesale iterator/pool replacement would recreate
+indexed collection, nested helping, panic/lifetime semantics, and adaptive
+balancing while discarding the behavior the counterfactual says the large
+links need.
+
 ## Update - 2026-08-08 (round 228): replacing Rayon is a measured no
 
 Rayon is visible everywhere in the source (49 `par_iter` sites, 14
