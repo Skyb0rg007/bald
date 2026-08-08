@@ -19,7 +19,7 @@ from typing import Iterator
 
 
 SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2}
+VERSIONS = {1, 2, 3}
 VARIABLE_GROUPS = {"pid", "recorded_unix_ns", "workload_id", "route", "phases"}
 
 
@@ -137,7 +137,14 @@ def feature_summary(shape: dict) -> dict:
 def analyze_one(path: Path, objective: str) -> dict:
     by_width: dict[int, list[int]] = {}
     route_pool_by_width: dict[int, list[int]] = {}
+    startup_wall_by_width: dict[int, list[int]] = {}
+    bootstrap_pool_wall_by_width: dict[int, list[int]] = {}
+    expand_work_wall_by_width: dict[int, list[int]] = {}
+    expand_work_cpu_by_width: dict[int, list[int]] = {}
+    expand_wall_by_width: dict[int, list[int]] = {}
+    expand_cpu_by_width: dict[int, list[int]] = {}
     bootstrap_by_width: dict[int, set[int]] = {}
+    lifecycle_by_width: dict[int, set[str]] = {}
     shape = None
     count = 0
     for record in records(path):
@@ -161,10 +168,67 @@ def analyze_one(path: Path, objective: str) -> dict:
             route_pool_by_width.setdefault(width, []).append(
                 int(route_pool["wall_ns"])
             )
+        startup = next(
+            (
+                phase
+                for phase in record.get("phases", [])
+                if phase.get("name") == "startup"
+            ),
+            None,
+        )
+        bootstrap_pool = next(
+            (
+                phase
+                for phase in record.get("phases", [])
+                if phase.get("name") == "bootstrap-pool"
+            ),
+            None,
+        )
+        expand = next(
+            (
+                phase
+                for phase in record.get("phases", [])
+                if phase.get("name") == "expand"
+            ),
+            None,
+        )
+        expand_work = next(
+            (
+                phase
+                for phase in record.get("phases", [])
+                if phase.get("name") == "expand-work"
+            ),
+            None,
+        )
+        if startup is not None:
+            startup_wall_by_width.setdefault(width, []).append(
+                int(startup["wall_ns"])
+            )
+        if bootstrap_pool is not None:
+            bootstrap_pool_wall_by_width.setdefault(width, []).append(
+                int(bootstrap_pool["wall_ns"])
+            )
+        if expand_work is not None:
+            expand_work_wall_by_width.setdefault(width, []).append(
+                int(expand_work["wall_ns"])
+            )
+            expand_work_cpu_by_width.setdefault(width, []).append(
+                int(expand_work["cpu_ns"])
+            )
+        if expand is not None:
+            expand_wall_by_width.setdefault(width, []).append(int(expand["wall_ns"]))
+            expand_cpu_by_width.setdefault(width, []).append(int(expand["cpu_ns"]))
         if record["version"] >= 2:
             bootstrap_by_width.setdefault(width, set()).add(
                 int(record["route"]["bootstrap_workers"])
             )
+        route_pool_present = any(
+            phase.get("name") == "route-pool" for phase in record.get("phases", [])
+        )
+        lifecycle = record["route"].get(
+            "pool_lifecycle", "fresh" if route_pool_present else "single"
+        )
+        lifecycle_by_width.setdefault(width, set()).add(lifecycle)
         count += 1
     if shape is None:
         raise ValueError(f"{path}: no records")
@@ -194,13 +258,51 @@ def analyze_one(path: Path, objective: str) -> dict:
                     f"{path}: route-pool phase is missing from some records"
                 )
             widths[width]["route_pool_median_ns"] = statistics.median(pool_samples)
+    for width, samples in by_width.items():
+        startup_samples = startup_wall_by_width.get(width, [])
+        bootstrap_pool_samples = bootstrap_pool_wall_by_width.get(width, [])
+        expand_work_wall_samples = expand_work_wall_by_width.get(width, [])
+        expand_work_cpu_samples = expand_work_cpu_by_width.get(width, [])
+        expand_wall_samples = expand_wall_by_width.get(width, [])
+        expand_cpu_samples = expand_cpu_by_width.get(width, [])
+        if len(startup_samples) == len(samples):
+            widths[width]["startup_wall_median_ns"] = statistics.median(
+                startup_samples
+            )
+        if len(bootstrap_pool_samples) == len(samples):
+            widths[width]["bootstrap_pool_wall_median_ns"] = statistics.median(
+                bootstrap_pool_samples
+            )
+        if len(expand_work_wall_samples) == len(samples):
+            widths[width]["expand_work_wall_median_ns"] = statistics.median(
+                expand_work_wall_samples
+            )
+        if len(expand_work_cpu_samples) == len(samples):
+            widths[width]["expand_work_cpu_median_ns"] = statistics.median(
+                expand_work_cpu_samples
+            )
+        if len(expand_wall_samples) == len(samples):
+            widths[width]["expand_wall_median_ns"] = statistics.median(
+                expand_wall_samples
+            )
+        if len(expand_cpu_samples) == len(samples):
+            widths[width]["expand_cpu_median_ns"] = statistics.median(
+                expand_cpu_samples
+            )
     for width, bootstrap_values in bootstrap_by_width.items():
         if len(bootstrap_values) != 1:
             raise ValueError(
                 f"{path}: route {width} used bootstrap widths "
                 f"{sorted(bootstrap_values)}"
             )
+    for width, lifecycle_values in lifecycle_by_width.items():
+        if len(lifecycle_values) != 1:
+            raise ValueError(
+                f"{path}: route {width} used pool lifecycles "
+                f"{sorted(lifecycle_values)}"
+            )
     all_bootstrap = set().union(*bootstrap_by_width.values()) if bootstrap_by_width else set()
+    all_lifecycles = set().union(*lifecycle_by_width.values())
     best_width = min(widths, key=lambda width: (widths[width]["median_ns"], width))
     best = widths[best_width]["median_ns"]
     for row in widths.values():
@@ -213,6 +315,9 @@ def analyze_one(path: Path, objective: str) -> dict:
         "schema_version": shape["version"],
         "bootstrap_workers": next(iter(all_bootstrap))
         if len(all_bootstrap) == 1
+        else None,
+        "pool_lifecycle": next(iter(all_lifecycles))
+        if len(all_lifecycles) == 1
         else None,
         "records": count,
         "best_width": best_width,
@@ -254,11 +359,16 @@ def print_report(report: dict) -> None:
         if workload["schema_version"] == 1:
             print("pool: schema v1; bootstrap width was not recorded separately")
         elif workload["bootstrap_workers"] is None:
-            print("pool: schema v2; bootstrap width varies with the route")
+            print(
+                f"pool: schema v{workload['schema_version']}; bootstrap width "
+                f"varies with the route; "
+                f"lifecycle={workload['pool_lifecycle'] or 'varies'}"
+            )
         else:
             print(
-                f"pool: schema v2; fixed bootstrap "
-                f"{workload['bootstrap_workers']} workers"
+                f"pool: schema v{workload['schema_version']}; fixed bootstrap "
+                f"{workload['bootstrap_workers']} workers; "
+                f"lifecycle={workload['pool_lifecycle'] or 'varies'}"
             )
         print(
             "shape: "

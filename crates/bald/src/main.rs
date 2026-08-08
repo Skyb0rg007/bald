@@ -406,49 +406,84 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
     };
     timer.phase("expand");
     let workers = rayon::current_num_threads();
-    link_expanded(args, input_estimate, timer, raw, workers, workers)
+    link_expanded(
+        args,
+        input_estimate,
+        timer,
+        raw,
+        route::PoolLifecycle::Single,
+        workers,
+        workers,
+    )
+}
+
+fn build_primed_route_pool(workers: usize) -> Result<rayon::ThreadPool> {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build()?;
+    // Local ThreadPoolBuilder::build returns before every worker is primed
+    // (build_global waits). A broadcast is the public readiness barrier.
+    pool.broadcast(|_| ());
+    Ok(pool)
 }
 
 /// Experimental two-stage execution used only with workload recording.
 ///
-/// The bootstrap pool is completely dropped before the post-expand pool is
-/// built, so idle workers from one arm cannot contaminate the other. Bootstrap
-/// construction, priming, execution and teardown are charged before the
-/// `expand` boundary. Post-pool construction and priming are charged after it;
-/// the pool itself is leaked after the write, matching Bald's one-shot
-/// global-pool lifecycle and keeping worker teardown off the critical path.
+/// The bootstrap pool is completely dropped before post-expand work begins.
+/// The fresh control builds its post pool afterward; precreated retains an
+/// already-ready pool while bootstrap runs, and prewarmed is the matched
+/// build/prime/drop placebo. Every lifecycle prices its construction in total
+/// time. The active post pool is leaked after the write, matching Bald's
+/// one-shot global-pool lifecycle and keeping teardown off the critical path.
 fn link_full_two_stage(
     args: &args::Args,
     input_estimate: InputEstimate,
     timer: &mut Timer,
     requested_bootstrap_workers: usize,
 ) -> Result<()> {
+    let pool_lifecycle = route::pool_lifecycle()?;
+    let requested_post_workers = pool::threads(args.threads);
+    // This is an optimistic reusable-executor control: construction and
+    // priming happen before expansion, then the pool is left idle while the
+    // fixed bootstrap pool runs. Startup and total time still price the work;
+    // post-expand time sees only the ready-pool transition. Expansion's CPU
+    // and wall samples reveal whether those idle workers contaminate it.
+    let mut precreated_post_pool = match pool_lifecycle {
+        route::PoolLifecycle::Precreated => Some(build_primed_route_pool(requested_post_workers)?),
+        route::PoolLifecycle::Prewarmed => {
+            drop(build_primed_route_pool(requested_post_workers)?);
+            None
+        }
+        route::PoolLifecycle::Fresh => None,
+        route::PoolLifecycle::Single => unreachable!("two-stage lifecycle cannot be single"),
+    };
     timer.phase("startup");
-    let bootstrap_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(requested_bootstrap_workers)
-        .build()?;
-    // Local ThreadPoolBuilder::build returns before every worker is primed
-    // (build_global waits). A broadcast is the public barrier that makes the
-    // two controls comparable and prevents delayed startup from leaking into
-    // the first measured linker phase.
-    bootstrap_pool.broadcast(|_| ());
+    let bootstrap_pool = build_primed_route_pool(requested_bootstrap_workers)?;
     let bootstrap_workers = bootstrap_pool.current_num_threads();
+    // Keep bootstrap construction and Rayon's one-time process initialisation
+    // out of the expansion sample. Without this boundary, creating the post
+    // pool first appears to speed up expansion merely because it paid that
+    // shared initialisation in `startup` instead.
+    timer.phase("bootstrap-pool");
     let raw = bootstrap_pool.install(|| {
         if input_estimate.prefer_known_len {
             input::expand_inputs_known_lengths(&args.inputs, &args.lib_dirs, args.static_mode)
         } else {
             input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)
         }
-    });
+    })?;
+    // Measure the fixed-width expansion itself before dropping its executor.
+    // The following `expand` boundary preserves the routing objective: it is
+    // still after bootstrap teardown, while this sample can diagnose whether
+    // idle precreated post workers interfere with the actual input work.
+    timer.phase("expand-work");
     drop(bootstrap_pool);
-    let raw = raw?;
     timer.phase("expand");
 
-    let requested_post_workers = pool::threads(args.threads);
-    let post_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(requested_post_workers)
-        .build()?;
-    post_pool.broadcast(|_| ());
+    let post_pool = match precreated_post_pool.take() {
+        Some(pool) => pool,
+        None => build_primed_route_pool(requested_post_workers)?,
+    };
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
     let result = post_pool.install(|| {
@@ -457,6 +492,7 @@ fn link_full_two_stage(
             input_estimate,
             timer,
             raw,
+            pool_lifecycle,
             bootstrap_workers,
             post_workers,
         )
@@ -470,12 +506,19 @@ fn link_expanded(
     input_estimate: InputEstimate,
     timer: &mut Timer,
     raw: Vec<input::RawInput>,
+    pool_lifecycle: route::PoolLifecycle,
     bootstrap_workers: usize,
     workers: usize,
 ) -> Result<()> {
     let mut route_record = if timer.capture {
         timer.exclude(|| {
-            route::WorkloadRecord::new(args, input_estimate.bytes, bootstrap_workers, workers)
+            route::WorkloadRecord::new(
+                args,
+                input_estimate.bytes,
+                pool_lifecycle,
+                bootstrap_workers,
+                workers,
+            )
         })
     } else {
         None

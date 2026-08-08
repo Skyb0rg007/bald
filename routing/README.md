@@ -8,10 +8,13 @@ The first completed two-stage pilot and its then-current no-ship conclusion
 are in [`PILOT-2026-08-08.md`](PILOT-2026-08-08.md). The follow-up large-link
 wave establishes useful wider bands and records the next executor experiment
 in [`LARGE-WAVE-2026-08-08.md`](LARGE-WAVE-2026-08-08.md).
+The completed fresh/prewarmed/precreated executor comparison and its decision
+to validate a cheap pre-expansion `{8, 12}` router are in
+[`LIFECYCLE-2026-08-08.md`](LIFECYCLE-2026-08-08.md).
 
 ## First experiment: worker-pool width
 
-Set `BALD_ROUTE_DIR` to capture one schema-v2 JSON record per successful full
+Set `BALD_ROUTE_DIR` to capture one schema-v3 JSON record per successful full
 ELF link. Recording is off when the variable is absent or empty. Records omit
 input and output paths; `BALD_ROUTE_WORKLOAD_ID`, when supplied by a collector,
 is the only free-form identifier.
@@ -87,16 +90,36 @@ python3 scripts/route-sweep.py \
   -- /absolute/path/to/bald @/absolute/path/to/link.rsp
 ```
 
-The bootstrap pool is dropped before the post pool is built, so its idle
-workers cannot contaminate the measured stage. Bootstrap construction and
-teardown fall before the objective boundary; post-pool construction is after
-it and is therefore priced as routing overhead. Both local pools are explicitly
-primed because Rayon's local builder may return before every worker is ready.
-Schema v2 records both actual widths and an explicit `route-pool` phase.
+In the default `fresh` lifecycle, the bootstrap pool is dropped before the
+post pool is built, so its idle workers cannot contaminate the measured stage.
+Bootstrap construction and teardown fall before the objective boundary;
+fresh post-pool construction is after it and is therefore priced as routing
+overhead. Both local pools are explicitly primed because Rayon's local builder
+may return before every worker is ready.
+Schema v3 records both actual widths, the pool lifecycle, and an explicit
+`route-pool` phase.
 `--objective post-pool` is available as a diagnostic for how the later work
 scales once the replacement pool is ready; the default `post-expand` remains
 the real routing objective because it prices the transition. This is still
 forced experimental control, not a production routing policy.
+
+Compare the fresh-pool control with an optimistic precreated post pool by
+adding `--pool-lifecycle precreated`. That pool is built and primed before the
+bootstrap pool, remains idle during expansion, and is entered after expansion.
+Its construction moves into startup rather than disappearing: use the
+`expand-work` CPU/wall samples to test idle-worker interference and `--objective
+total` to price its full lifecycle. The forced width is known before expansion
+in this control, so it is a bound on a reusable executor rather than a
+deployable post-expansion routing policy. The precise contract is in
+[`schema-v3.md`](schema-v3.md).
+
+Use `--pool-lifecycle prewarmed` as the interference placebo: it performs the
+same early selected-width construction and priming but drops that pool before
+bootstrap and still constructs a fresh pool after expansion. Compare its
+`expand-work` samples with `precreated`; this holds early initialization and
+warmup approximately constant while changing whether the workers remain idle.
+`scripts/route-lifecycle-analyze.py` compares matched `route-analyze` JSON
+reports and requires the lifecycle names in their batch labels.
 
 Per-invocation files make concurrent capture atomic but are inefficient for
 long-term storage. Validate and compact a completed batch with:
