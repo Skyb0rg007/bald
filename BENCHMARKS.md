@@ -154,6 +154,54 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-08-08 (round 223): hash extracted-member globals once, not twice
+
+The archive summary pass already found every global name and the extraction
+fixpoint already hashed those names in parallel. When a member was selected,
+the full object parser nevertheless walked the same string table and hashed
+every global again to build `GsymMeta`. W10 extracts 747 members / 96.3 MB, so
+that discarded work was a complete second symbol-name pass over nearly the
+entire Rust link.
+
+The reason the old lead stalled was subtle: `scan_member` deliberately omitted
+weak undefined symbols because they cannot pull an archive member, so its rows
+did not line up with the ELF global-symbol table. The fix is to retain an
+explicit `WeakUndef` no-op row. The summary is then exactly parallel to the
+parser's globals. Resolution now hashes directly into parser-native
+`GsymMeta`, uses that compact slice for its lazy table and drain, and retains
+the same slice in the existing preparsed slot for the full parser. The parser
+accepts it only when the row count exactly matches; otherwise it takes the old
+hashing path. Weak undefineds remain extraction no-ops, including in LTO.
+
+This adds no user option or tuning surface. Ordinary eager objects and small
+archive materialization keep their original parse path. That last separation
+matters: the first implementation routed every object through the new wrapper,
+which preserved the W10 win but perturbed PGO/code placement on W1/W6/W8. The
+final form confines the new API to extracted members.
+
+Matched plain builds, one worker, output byte-identical:
+
+| workload | round 222 | round 223 | delta |
+|---|---:|---:|---:|
+| W1 | 36,518,941 | 36,466,851 | -0.14% |
+| W6 | 377,275,038 | 376,377,024 | -0.24% |
+| W8 | 446,342,688 | 445,255,024 | -0.24% |
+| W10 | 559,710,147 | 549,654,727 | **-1.80%** |
+
+A full-corpus source-matched PGO retrain passes the seven-row same-run gate.
+PGO layout trades a few more retired instructions on the general rows for the
+archive-heavy reduction: W1 +0.11%, W5 +0.41%, W6 +0.76%, W8 +0.60%, W10
+**-0.97%**, musl **-1.40%**, W6 null +0.53%. Native production-default pairs
+resolve the apparent W6/W8 conflict in the useful direction: candidate/control
+paired medians are 0.996 on W6 and 0.990 on W8; W10 is unresolved at 1.007 on
+this host while its deterministic work falls 0.97%.
+
+W10 remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503` and
+executes. The release suite is green, and the archive fuzzer is clean over
+16,124 malformed inputs. The source-matched profile SHA-256 is
+`fcccd2f5b2cb36add7a61258838e83ba69a15b6148e22a606f5ca87ca3d65620`.
+
 ## Update — 2026-08-08 (round 222): `apply_relocations` is not a pile of uncollected 1% wins
 
 Round 124 left this standing as the largest reducible item — 16.9% of the

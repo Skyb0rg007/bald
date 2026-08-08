@@ -1235,7 +1235,7 @@ pub struct ObjectFile {
 impl ObjectFile {
     pub fn parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut Self> {
         // The probe is off, so `parse_impl` never returns None.
-        Ok(Self::parse_impl(name, data, false, None)?.unwrap())
+        Ok(Self::parse_impl(name, data, false, None, None)?.unwrap())
     }
 
     /// Parse, or classify as LTO input. With `probe_lto`, returns `None` as
@@ -1249,6 +1249,7 @@ impl ObjectFile {
         data: &'static [u8],
         probe_lto: bool,
         cache_key: Option<cache::Key>,
+        prehashed_globals: Option<&'static [GsymMeta]>,
     ) -> Result<Option<&'static mut Self>> {
         if data.len() < size_of::<Ehdr>() {
             bail!("{name}: file too small to be an ELF file");
@@ -1511,6 +1512,9 @@ impl ObjectFile {
             let nglobals = symbols.len() - first_global;
             match served {
                 Some((m, _, _)) => m,
+                None if prehashed_globals.is_some_and(|m| m.len() == nglobals) => {
+                    prehashed_globals.unwrap()
+                }
                 None => {
                     let m = arena_slice_zeroed::<GsymMeta>(nglobals);
                     for (i, sym) in symbols[first_global..].iter().enumerate() {
@@ -1919,6 +1923,10 @@ fn c_str_static(strtab: &'static [u8], offset: u32) -> &'static [u8] {
 #[derive(Clone, Copy)]
 pub enum LazySym {
     StrongUndef(&'static [u8]),
+    /// Weak undefineds do not drive extraction, but retaining their row keeps
+    /// the summary exactly parallel to the full global-symbol table. The
+    /// extraction prehash can then be reused verbatim by full parsing.
+    WeakUndef(&'static [u8]),
     /// Non-common definition (weak or strong).
     Def(&'static [u8]),
     /// Real (non-weak, non-common) definition — upgrades commons.
@@ -2089,7 +2097,9 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
             };
             let binding = st_info >> 4;
             if st_shndx == SHN_UNDEF {
-                if binding != STB_WEAK {
+                if binding == STB_WEAK {
+                    syms.push(LazySym::WeakUndef(nm));
+                } else {
                     syms.push(LazySym::StrongUndef(nm));
                 }
             } else if st_shndx == SHN_COMMON {
@@ -2342,7 +2352,7 @@ pub fn parse_object_or_lto(
     if is_bitcode(data) {
         return Ok(None);
     }
-    ObjectFile::parse_impl(name, data, true, cache_key)
+    ObjectFile::parse_impl(name, data, true, cache_key, None)
         .with_context(|| format!("failed to parse {name}"))
 }
 
@@ -2363,6 +2373,28 @@ pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static 
     ObjectFile::parse(name, data).with_context(|| format!("failed to parse {name}"))
 }
 
+fn parse_object_prehashed(
+    name: &'static str,
+    data: &'static [u8],
+    globals: &'static [GsymMeta],
+) -> Result<&'static mut ObjectFile> {
+    // Bitcode reaching here means LTO didn't consume it: no plugin was found,
+    // or the plugin declined it. Report that clearly rather than failing the
+    // ELF parse with a cryptic magic-mismatch error.
+    if is_bitcode(data) {
+        bail!(
+            "{name}: LLVM bitcode (LTO) object, but no linker plugin claimed it. \
+             Pass -plugin <LLVMgold.so|liblto_plugin.so>, or recompile without \
+             -flto / with -ffat-lto-objects"
+        );
+    }
+    // No whole-member copy for 2-aligned archive members: parse borrows the
+    // bulk section content in place and aligns only the small structural
+    // tables (headers/symbols/relocations) via `aligned_slice`.
+    ObjectFile::parse_impl(name, data, false, None, Some(globals))?
+        .with_context(|| format!("failed to parse {name}"))
+}
+
 /// Materialize the live subset chosen by the extraction fixpoint: eager
 /// files pass through, extracted lazy members get their full parse (in
 /// parallel), unextracted members are dropped, and shared objects split off
@@ -2378,22 +2410,47 @@ pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static 
 /// Slots are indexed by file, so the resulting order is exactly what the
 /// sequential pass produced; parsing is a pure function of the member's
 /// bytes, so the contents are identical too.
-pub struct PreParsed(Vec<std::sync::OnceLock<Result<&'static ObjectFile>>>);
+struct PreSlot {
+    object: std::sync::OnceLock<Result<&'static ObjectFile>>,
+    globals: std::sync::OnceLock<&'static [GsymMeta]>,
+}
+
+pub struct PreParsed(Vec<PreSlot>);
 
 impl PreParsed {
     pub fn new(n: usize) -> Self {
-        PreParsed((0..n).map(|_| std::sync::OnceLock::new()).collect())
+        PreParsed(
+            (0..n)
+                .map(|_| PreSlot {
+                    object: std::sync::OnceLock::new(),
+                    globals: std::sync::OnceLock::new(),
+                })
+                .collect(),
+        )
+    }
+    /// Retain the extraction pass's parser-native metadata for a lazy member.
+    /// Rows are exactly parallel to that member's global symbol table.
+    pub fn remember_globals(&self, idx: usize, globals: &'static [GsymMeta]) {
+        let _ = self.0[idx].globals.set(globals);
     }
     /// Parse member `idx` into its slot. Called from the drain's scope.
     pub fn fill(&self, idx: usize, name: &'static str, data: &'static [u8]) {
-        let _ = self.0[idx].set(parse_object(name, data).map(|o| &*o));
+        let parsed = match self.0[idx].globals.get().copied() {
+            Some(globals) => parse_object_prehashed(name, data, globals),
+            // Defensive: extraction records metadata before it can spawn.
+            None => parse_object(name, data),
+        };
+        let _ = self.0[idx].object.set(parsed.map(|o| &*o));
     }
     fn take(&self, idx: usize) -> Option<Result<&'static ObjectFile>> {
-        self.0[idx].get().map(|r| match r {
+        self.0[idx].object.get().map(|r| match r {
             Ok(o) => Ok(*o),
             // anyhow::Error is not Clone; re-raise with the same message.
             Err(e) => Err(anyhow::anyhow!("{e:#}")),
         })
+    }
+    fn globals(&self, idx: usize) -> Option<&'static [GsymMeta]> {
+        self.0[idx].globals.get().copied()
     }
 }
 
@@ -2430,16 +2487,23 @@ pub fn materialize_pre(
         .iter()
         .any(|(_, f)| matches!(f, LoadedFile::Lazy { .. }))
     {
-        par_collect_ok(objs.into_par_iter().map(|(i, f)| match f {
-            LoadedFile::Eager(obj) => Ok(&*obj),
-            // Served from the drain's pipeline when it got there first; the
-            // fallback keeps this correct if the pipeline is off or a slot
-            // was never filled.
-            LoadedFile::Lazy { name, data, .. } => match pre.and_then(|p| p.take(i)) {
-                Some(r) => r,
-                None => parse_object(name, data).map(|o| &*o),
-            },
-            LoadedFile::Dso(_) => unreachable!(),
+        par_collect_ok(objs.into_par_iter().map(|(i, f)| {
+            match f {
+                LoadedFile::Eager(obj) => Ok(&*obj),
+                // Served from the drain's pipeline when it got there first; the
+                // fallback keeps this correct if the pipeline is off or a slot
+                // was never filled.
+                LoadedFile::Lazy { name, data, .. } => match pre.and_then(|p| p.take(i)) {
+                    Some(r) => r,
+                    None => match pre.and_then(|p| p.globals(i)) {
+                        Some(globals) => parse_object_prehashed(name, data, globals),
+                        // Small archive links keep the original materialize path.
+                        None => parse_object(name, data),
+                    }
+                    .map(|o| &*o),
+                },
+                LoadedFile::Dso(_) => unreachable!(),
+            }
         }))?
     } else {
         objs.into_iter()
