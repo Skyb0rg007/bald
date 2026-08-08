@@ -173,6 +173,87 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-08 (round 231): price idle gaps after the one-context change
+
+Round 228's idle experiments predated round 230's one-context topology. That
+was a material change to the scheduler model: the pool now receives one
+outside job for the full link instead of 12-17 separately injected parallel
+phases. This round therefore re-measured where idle work occurs and tested a
+close Rayon fork that can distinguish active parallel work from the serial
+gaps between it. This is a mechanism verdict, not a keep/replace-library
+verdict.
+
+Temporary instrumentation marked indexed iterator roots, direct joins and
+executing scope jobs as active, while deliberately excluding the enclosing
+full-link scope. Five correctness-checked traces per workload gave these
+median shapes:
+
+| load | active intervals | time outside active regions | longest gap | idle yields in gaps |
+|---|---:|---:|---:|---:|
+| musl | 15 | 23.6% | 189 us | 39.4% |
+| W1 | 12 | 8.7% | 161 us | 31.6% |
+| W5 | 12 | 5.9% | 168 us | 27.0% |
+| W6 | 17 | 4.1% | 261 us | 18.6% |
+| W8 | 16 | 3.5% | 301 us | 18.1% |
+| W10 | 51 | 4.3% | 284 us | 18.2% |
+
+The counters perturb absolute timings, so the useful facts are the shape and
+classification: long links spend only 3.5-4.3% of the measured scope between
+active regions, no observed gap exceeded 0.31 ms, but 15-18% of their steal
+sweeps and about 18% of their idle yields occur in those gaps because every
+otherwise-idle worker participates.
+
+The first counterfactual re-ran simple sleep thresholds against a matched
+stock-32 control on the new topology. Lower is better; every link was executed
+and checked:
+
+| idle yields before sleeping | musl | W1 | W5 | W6 | W8 | W10 |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 (31 pairs) | 1.081 | 1.079 | 1.079 | 1.044 | 1.026 | 1.033 |
+| 4 (31 pairs) | 1.011 | 1.029 | 1.053 | 1.003 | 1.016 | 1.007 |
+| 64 (41 pairs) | 1.020 | 0.998 | 0.973 | 0.997 | 1.004 | 0.998 |
+
+The apparent W5 result at 64 did not survive a 101-pair rerun (1.008).
+Immediate parking is still decisively wrong, four yields is never a broad
+improvement, and doubling the response window only moves noise and makes the
+smallest link worse. Stock Rayon's 32 rounds remain the practical balance.
+
+The stronger experiment was a phase-aware fork. A thread-local nesting guard
+around iterator roots, joins and scope jobs maintained a pool-wide count of
+active parallel operations. Idle workers kept the normal 32-round search
+window while that count was nonzero, but advanced to the sleeping protocol
+after either zero or four searches during a serial gap. This preserved
+Rayon's indexed bridge, thief-splitting, LIFO deques, nested helping, latches,
+panic behavior and wake protocol; only the decision of when to begin sleeping
+changed.
+
+| serial-gap searches | musl | W1 | W5 | W6 | W8 | W10 |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 (41 pairs) | 1.024 | 0.996 | 0.990 | 0.999 | 1.000 | 1.006 |
+| 4 (41 pairs) | 1.023 | 1.008 | 0.969 | 0.998 | 1.002 | 1.007 |
+
+Neither variant is a corpus-wide wall win. Fifteen-sample descendant-cgroup
+CPU ratios for the zero-search fork were likewise mixed
+(musl/W1/W5/W6/W8/W10 = 1.12/0.98/0.99/0.99/1.02/0.97), and the deterministic
+one-worker instruction changes on W1/W5/W6/W8 were all within the 0.02% floor.
+The fork is not hiding a clear work-volume reduction.
+
+A W6 syscall trace explains the neutral result. The zero-search fork reduced
+sched_yield calls from 4,577 to 3,993 (12.8%), but futex calls rose from 92
+to 630. The four-search fork made 4,244 yields and 683 futex calls. Parking
+does remove idle polling in the intended gaps; those gaps are simply short
+enough that repeated park/wake transitions replace the saved work and expose
+wake latency to the next parallel region.
+
+**Mechanism-level conclusion:** round 230's enclosing scope was the useful
+topology specialization. It did not make a phase-aware idle fork profitable.
+Carry neither the fork nor its instrumentation. Rayon's current 32-round
+idle response is locally appropriate for Bald's sub-0.31-ms phase gaps; a
+lower-power/server mode could make a different CPU/latency trade, but it would
+not be a faster default linker. The remaining large-link opportunity is to
+overlap or eliminate the barriers themselves, not tune how workers wait
+between them.
+
 ## Update - 2026-08-08 (round 230): retain the useful mechanisms, remove the repeated pool boundary
 
 Round 229 still framed the result too much as "keep or replace Rayon". Library
