@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-227 rounds of updates follow, newest first. This section is the distillation:
+232 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,80 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-08 (round 232): price the remaining phase barriers
+
+Round 231 found that changing how Rayon waits in serial gaps cannot pay because
+the gaps are short. This round followed the stronger direction: remove or
+overlap the barriers themselves. As in rounds 229-231, the decision is about
+mechanisms rather than whether the implementation happens to be upstream
+Rayon, a close fork, or Bald-owned code.
+
+Five correctness-checked traces per workload split the last pre-layout join
+into its two internally parallel arms. Arm A is resolve-mid plus the fused GC
+mark/drain and resolve-finish. Arm B is section classification plus the
+SHF_MERGE scan/dedup that resolution does not consume. The exposed tail is the
+per-run positive difference between the arms, not the sum:
+
+| load | resolve/GC arm | classify/prescan arm | exposed join tail | layout | write |
+|---|---:|---:|---:|---:|---:|
+| W8 | 2.769 ms | 3.067 ms | 0.241 ms | 3.830 ms | 11.283 ms |
+| W10 | 3.798 ms | 5.195 ms | 1.150 ms | 3.694 ms | 12.823 ms |
+
+This is the only credible remaining pre-layout seam. Classification already
+starts beside resolve; the merge prescan starts immediately after
+classification and is invariant under the later GC sweep. Binning cannot pack
+ordinary sections until GC has finalized the discard masks. Layout assignment
+must finish before write because it produces every address, relocation target,
+output offset and the file size. The final output unmap must remain synchronous
+before the caller can execute the new file; round 164 already moved its
+avoidable page-table work into parallel DONTNEED.
+
+**A detached nested Rayon task is not a valid way to cross this join.** The
+first throwaway version used `rayon::spawn`, a mutex result slot and
+`yield_now` while consuming the result. It produced correct outputs in short
+traces, then stalled on W8 sample 29. A closer temporary fork of the exact
+locked Rayon 1.12.0/rayon-core 1.13.0 added a result-bearing spawn handle, a
+movable completion latch, pool wakeups and Rayon's real
+`WorkerThread::wait_until` helping loop. That still timed out on W8
+iteration 39.
+
+Environment-gated lifecycle stamps made the cycle explicit in a second
+reproduction: the prescan job began on worker 4, its nested parallel scan
+helped the pool, and worker 4 then entered the outer continuation's handle
+join before the prescan job could set its result. All 13 process threads were
+then asleep on futexes. In other words, nested helping can steal the dependent
+continuation onto the unfinished producer's own stack. No better mutex, latch
+or ordinary join handle fixes that dependency cycle. A fork would need
+scheduler-aware task suspension/lineage (or a separate worker pool), which is
+a substantially different scheduler mechanism for a measured ceiling of only
+1.15 ms.
+
+Two structured alternatives avoided that topology and were benchmarked
+against the matched non-PGO control. Lower candidate/control paired median is
+better; each row is 61 interleaved pairs and every measured output executed:
+
+| structured candidate | W8 | W10 |
+|---|---:|---:|
+| derive merge inputs directly; classify and prescan as sibling join arms | 1.005 | 0.997 |
+| classify a file and immediately scan its merge sections in the same parallel task | 1.008 | 1.018 |
+
+The sibling-arm version survived 100 timeout-checked links on each workload;
+the fused version survived 20 on each. Both produced byte-identical W8 and W10
+outputs. The first successfully overlapped classification, but its additional
+narrow section walk consumed the saved time. The second eliminated that walk
+by pipelining per file, but disturbed the global fragment-scan balance and
+lost, especially on W10. Neither cleared the plain-build gate, so a PGO
+retrain would only fit noise and was not run.
+
+**Mechanism-level conclusion:** there is no profitable coarse phase barrier
+left to remove with a small Rayon fork or a local scheduling primitive. The
+remaining join tail is real but too small to amortize the bookkeeping needed
+to carry work across it, while the later layout-to-write and return barriers
+are data/correctness dependencies. Carry none of the prototypes. The next
+credible large-link work is to reduce the merge prescan/dedup itself or the
+11-13 ms write body, not to rename the pool library or add a detached-task
+abstraction.
 
 ## Update - 2026-08-08 (round 231): price idle gaps after the one-context change
 
