@@ -1,0 +1,15 @@
+# Copy this manifest beside the external dataset and fill one entry per
+# upstream project. Do not put checked-out sources or compiled artifacts here.
+
+manifest_version = 1
+
+[[corpus]]
+id = "example-project-release"
+upstream = "https://example.invalid/project.git"
+revision = "full-immutable-commit-id"
+license = "SPDX-expression"
+toolchain = "compiler and version"
+build = "exact command or path to a tracked build recipe"
+link_capture = "how direct linker invocations/response files are captured"
+verify = "command that executes, loads, or structurally validates the output"
+source_sha256 = "sha256-of-upstream-release-archive-when-applicable"

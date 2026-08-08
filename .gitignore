@@ -28,3 +28,8 @@ target
 __pycache__/
 /target-cov/
 /target-selfhost/
+
+# Workload-routing experiments. Records and corpora can grow without bound;
+# Git carries only schemas, scripts, and small hand-audited fixtures.
+/.bald-routing/
+/.tmp/

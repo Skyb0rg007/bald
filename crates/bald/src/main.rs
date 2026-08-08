@@ -10,6 +10,7 @@ use bald_pe_write as pe;
 use bald_resolve as resolve;
 mod lto;
 mod pool;
+mod route;
 mod subprocess;
 
 mod bumpalloc;
@@ -304,7 +305,10 @@ fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimat
         // The timer has to be built HERE, not below: the ELF path constructs
         // it after this dispatch has already returned, which made --stats a
         // silent no-op on Mach-O.
-        let mut timer = Timer::new(args.stats || std::env::var_os("BALD_STATS").is_some());
+        let mut timer = Timer::new(
+            args.stats || std::env::var_os("BALD_STATS").is_some(),
+            false,
+        );
         return link_macho(args, &mut timer);
     }
     // Route COFF inputs to the Windows PE backend (Phase 1: freestanding
@@ -318,7 +322,7 @@ fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimat
 
     // BALD_STATS matches --stats, for links whose argv a build system owns
     // (the same escape hatch BALD_LAYOUT_STATS and BALD_GC_STATS provide).
-    let mut timer = Timer::new(args.stats || std::env::var_os("BALD_STATS").is_some());
+    let mut timer = Timer::new(args.stats || std::env::var_os("BALD_STATS").is_some(), true);
 
     // Warm-relink hash cache: load the previous link's parse-derived name
     // hashes (validated per file — see bald_input::cache) so unchanged
@@ -385,6 +389,16 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?
     };
     timer.phase("expand");
+    let mut route_record = if timer.capture {
+        timer.exclude(|| {
+            route::WorkloadRecord::new(args, input_estimate.bytes, rayon::current_num_threads())
+        })
+    } else {
+        None
+    };
+    if let Some(record) = &mut route_record {
+        timer.exclude(|| record.observe_expanded(&raw));
+    }
     if std::env::var_os("BALD_CACHE_STATS").is_some() {
         eprintln!(
             "cache: {} per-file table hits",
@@ -396,6 +410,9 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.
         input::cache::veto_null();
+    }
+    if let Some(record) = &mut route_record {
+        timer.exclude(|| record.observe_post_lto(&raw));
     }
     timer.phase("lto");
     let loaded = input::materialize_raw(raw)?;
@@ -420,10 +437,16 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(loaded.len()));
     let live = resolve::select_live_pipelined(&loaded, &args.undefined, pre.as_ref());
+    if let Some(record) = &mut route_record {
+        timer.exclude(|| record.observe_extraction(&loaded, &live));
+    }
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
     let (files, dsos) = input::materialize_pre(loaded, &live, pre.as_ref())?;
+    if let Some(record) = &mut route_record {
+        timer.exclude(|| record.observe_live(&files, &dsos));
+    }
     if rdbg {
         eprintln!(
             "main.materialize: {:.3} ms",
@@ -819,6 +842,9 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         timer.phase("layout");
         bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
         timer.phase("write");
+        if let Some(record) = &route_record {
+            record.write(&args.output, &timer.samples);
+        }
         return Ok(());
     }
     let mut layout = layout::compute(
@@ -870,6 +896,9 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
     )?;
     report_mem("post-write");
     timer.phase("write");
+    if let Some(record) = &route_record {
+        record.write(&args.output, &timer.samples);
+    }
 
     // Let the plugin delete its temporary object files now the output exists.
     if let Some(p) = &mut lto {
@@ -2213,12 +2242,14 @@ fn expand_response(arg: &'static str) -> Box<dyn Iterator<Item = &'static str>> 
 }
 
 struct Timer {
-    enabled: bool,
+    print: bool,
+    capture: bool,
     start: Instant,
     last: Instant,
     last_cpu: f64,
     last_minflt: i64,
     last_arena: usize,
+    samples: Vec<route::PhaseSample>,
 }
 
 /// Whole-process CPU seconds (user+sys across all threads) so far. Lets
@@ -2235,20 +2266,27 @@ fn process_cpu_secs() -> f64 {
 }
 
 impl Timer {
-    fn new(enabled: bool) -> Self {
+    fn new(enabled: bool, capture_elf_route: bool) -> Self {
         let now = START.get().copied().unwrap_or_else(Instant::now);
+        let capture = capture_elf_route && route::enabled();
         Timer {
-            enabled,
+            print: enabled,
+            capture,
             start: now,
             last: now,
-            last_cpu: if enabled { process_cpu_secs() } else { 0.0 },
+            last_cpu: if enabled || capture {
+                process_cpu_secs()
+            } else {
+                0.0
+            },
             last_minflt: 0,
             last_arena: 0,
+            samples: Vec::new(),
         }
     }
 
     fn phase(&mut self, name: &str) {
-        if self.enabled {
+        if self.print || self.capture {
             let now = Instant::now();
             let cpu = process_cpu_secs();
             let wall = now.duration_since(self.last).as_secs_f64();
@@ -2260,23 +2298,70 @@ impl Timer {
             // Minor-fault delta per phase: kernel page-fault work is real
             // CPU the user/util split doesn't attribute; the counter names
             // which phase's touch pattern causes it.
-            let mf = unsafe {
-                let mut ru: libc::rusage = std::mem::zeroed();
-                libc::getrusage(libc::RUSAGE_SELF, &mut ru);
-                ru.ru_minflt
-            };
+            let mf = minor_faults();
             let arena = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
-            eprintln!(
-                "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {:>6} flt  +{:>5.1}MB (total {:.3} ms)",
-                wall * 1e3,
-                mf - self.last_minflt,
-                (arena - self.last_arena) as f64 / 1e6,
-                now.duration_since(self.start).as_secs_f64() * 1e3,
-            );
+            let total = now.duration_since(self.start);
+            if self.print {
+                eprintln!(
+                    "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {:>6} flt  +{:>5.1}MB (total {:.3} ms)",
+                    wall * 1e3,
+                    mf - self.last_minflt,
+                    (arena - self.last_arena) as f64 / 1e6,
+                    total.as_secs_f64() * 1e3,
+                );
+            }
+            if self.capture {
+                self.samples.push(route::PhaseSample {
+                    name: name.to_owned(),
+                    wall_ns: wall_duration_ns(now.duration_since(self.last)),
+                    cpu_ns: ((cpu - self.last_cpu).max(0.0) * 1e9) as u64,
+                    minor_faults: (mf - self.last_minflt).max(0) as u64,
+                    arena_bytes: arena.saturating_sub(self.last_arena) as u64,
+                    total_wall_ns: wall_duration_ns(total),
+                });
+            }
             self.last = now;
             self.last_cpu = cpu;
             self.last_minflt = mf;
             self.last_arena = arena;
         }
+    }
+
+    /// Run opt-in observation work without charging it to either the current
+    /// phase or cumulative link time. Strategy labels must compare the linker,
+    /// not a serial feature scan that will eventually be fused into parsing.
+    fn exclude<T>(&mut self, observe: impl FnOnce() -> T) -> T {
+        if !self.print && !self.capture {
+            return observe();
+        }
+        let before_wall = Instant::now();
+        let before_cpu = process_cpu_secs();
+        let before_faults = minor_faults();
+        let before_arena = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
+        let result = observe();
+        let cpu_delta = (process_cpu_secs() - before_cpu).max(0.0);
+        let fault_delta = (minor_faults() - before_faults).max(0);
+        let arena_after = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
+        let elapsed = before_wall.elapsed();
+        self.start += elapsed;
+        self.last += elapsed;
+        self.last_cpu += cpu_delta;
+        self.last_minflt += fault_delta;
+        self.last_arena = self
+            .last_arena
+            .saturating_add(arena_after.saturating_sub(before_arena));
+        result
+    }
+}
+
+fn wall_duration_ns(duration: std::time::Duration) -> u64 {
+    duration.as_nanos().min(u64::MAX as u128) as u64
+}
+
+fn minor_faults() -> i64 {
+    unsafe {
+        let mut ru: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_SELF, &mut ru);
+        ru.ru_minflt
     }
 }

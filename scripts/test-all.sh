@@ -23,6 +23,10 @@ FUZZ_SECS=${FUZZ_SECS:-20}
 LOG=$(mktemp)
 trap 'rm -f "$LOG"' EXIT
 
+echo "== Git file-size guard =="
+python3 scripts/check-git-size.py || exit 1
+echo
+
 echo "== test suite =="
 # NO `|| true` here. With `set -o pipefail` the pipeline reports cargo's
 # failure even when grep matched, so `|| true` ran `true` — and PIPESTATUS is
