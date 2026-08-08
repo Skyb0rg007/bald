@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-221 rounds of updates follow, newest first. This section is the distillation:
+222 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,68 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-08 (round 222): `apply_relocations` is not a pile of uncollected 1% wins
+
+Round 124 left this standing as the largest reducible item — 16.9% of the
+link, ~51 Ir across 1.69M relocations, "a series of ~1% wins rather than a
+structural one. Worth doing, but only with an instrument that can see 1%."
+It has sat there since. Profiled it properly (W10: 1,675,532 relocations at
+~72 Ir each, 22% of the link once the 17.8M inlined from `layout-types` and
+the bounds/Option/ptr overhead are counted), and **the framing was wrong.**
+The instrument was never the blocker — Ir always sufficed. The wins are not
+uncollected; they are load-bearing.
+
+The loop already carried four rejected attempts with measurements (software
+prefetch, carrying section bytes in `Job`, a per-symbol resolution cache,
+hoisting the PC32/PLT32 arm). Three more are now closed, and the first is a
+soundness trap that looks like an easy win:
+
+1. **Replacing the `sym_idx >= values.len()` guard with an unchecked index**
+   — 2 Ir on every relocation, 0.62% of W10, and the comment above it says
+   the bound is `obj.symbols.len()` by construction. It is still unsound.
+   `parse_impl` validates symbol indices **only** for relocations whose
+   target has SHF_ALLOC; non-alloc targets — the DWARF flood, 88% of all
+   relocations on a -g C++ link — are deliberately exempt *because*
+   `apply_relocations`, gc's `target_of` and the -r rewriter each check per
+   relocation. Validating them at parse was measured at ~1M instructions and
+   ~65k cache misses and rejected. Removing this guard makes 88% of
+   relocations an unchecked index on untrusted input. The reasoning lives in
+   `bald-input`, three crates from the loop, so it is now repeated at the
+   guard itself.
+
+2. **Folding `R_X86_64_NONE` into the match** to drop its pre-test (also
+   0.62%). The match's fallback bails on unknown types, so NONE needs an
+   explicit arm — but reaching it runs the symbol bounds check and the
+   `DEFERRED_VALUE` test first, so a NONE relocation naming a deferred
+   symbol would start failing links that link today. The early `continue` is
+   what makes NONE cost nothing but its test.
+
+3. **The merge-fragment bucket geometry**, the one lead that needed data
+   rather than reading. `map_offset_prepared`'s forward walk is 1.63% of W10
+   and `build_bucket` 1.81%, and narrowing the window trades one against the
+   other. Swept 4..8 on matched plain builds rather than fitted:
+
+| shift | w5 | w6 | w8 | w10 |
+|---|---:|---:|---:|---:|
+| 4 | 47,724,859 | 377,321,713 | 446,377,776 | 571,213,960 |
+| 5 | 46,769,048 | **377,208,146** | **446,254,161** | 562,001,359 |
+| 6 | 46,292,092 | 377,269,763 | 446,326,200 | **559,688,300** |
+| 7 | **46,159,427** | 377,523,239 | 446,572,134 | 562,809,615 |
+| 8 | 46,324,130 | 378,071,582 | 447,145,371 | 571,913,751 |
+
+The workloads disagree, which is the point: W10 has a true minimum at 6 with
+both neighbours 0.4-0.6% worse, W5 would prefer 7 by 0.29%, and W6/W8
+nominally prefer 5 by 0.016% — flat, because the mold self-link has no
+debug-string flood to make the walk matter. No global value is optimal
+everywhere and 6 is already the right one. Sampling only W5 would have
+"improved" it to 7 and cost W10 0.56% — rounds 120 and 133 in a new place.
+The table now sits at the constant's declaration so it is not re-fitted.
+
+No code changed this round; the loop and the constant are untouched. What
+changed is that the standing "worth doing" is retracted and three more
+avenues are closed with their reasons, one of them next to the code it would
+have broken.
 
 ## Update — 2026-08-08 (round 221): anyhow's success-path cost is real, and PGO already eats it
 
@@ -5940,7 +6002,8 @@ With memcpy and memset both accounted for as real work, the only large
 reducible item left is `apply_relocations` at **16.9%** — and that is ~51
 instructions per relocation over 1.69M relocations with no dominant line, so
 it is a series of ~1% wins needing an instrument that can see 1%. On this box
-that means Ir, not wall clock.
+that means Ir, not wall clock. [Retracted in round 222 — the instrument was
+not the blocker; the remaining checks are load-bearing or already optimal.]
 
 ## Update — 2026-07-26 (round 124): standings after the packing work, and where the remaining Ir sits
 
@@ -5982,6 +6045,11 @@ instructions per relocation across 1.69M relocations with no dominant line:
 the per-relocation checks are 3-6 Ir each, so it is a series of ~1% wins
 rather than a structural one. Worth doing, but only with an instrument that
 can see 1% — Ir can, this box's wall clock cannot.
+
+> **Retracted in round 222.** The instrument was never the blocker, and the
+> wins are not sitting there uncollected. Every per-relocation check in that
+> loop is either load-bearing by a design decision recorded in another crate
+> or already at its measured optimum. See round 222.
 
 The two anonymous entries (40.5M Ir combined, 5.5%) resisted attribution:
 `--separate-callers=3` bottoms out in `bridge_producer_consumer::helper`
