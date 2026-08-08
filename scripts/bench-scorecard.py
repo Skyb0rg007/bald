@@ -139,20 +139,6 @@ def run_checked(argv: list[str], *, cwd: Path = ROOT,
     subprocess.run(argv, cwd=cwd, env=env, check=True)
 
 
-def prepare() -> None:
-    print("== preparing canonical corpus and release artifacts ==", flush=True)
-    env = build_env()
-    run_checked([str(ROOT / "scripts" / "bench-setup.sh")], env=env)
-    run_checked(["rustup", "run", WILD_TOOLCHAIN, "cargo", "build", "--release",
-                 "--locked", "--bin", "wild"], cwd=WILD_REPO, env=env)
-    if not BALD.is_file() or not PGO_STAMP.is_file():
-        raise SystemExit("scorecard: shipping PGO Bald build or stamp is missing")
-    if BALD.stat().st_mtime_ns > PGO_STAMP.stat().st_mtime_ns:
-        raise SystemExit("scorecard: Bald binary is newer than its PGO stamp")
-    if not WILD.is_file():
-        raise SystemExit("scorecard: Wild release binary is missing after build")
-
-
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -160,6 +146,22 @@ def sha256(path: Path) -> str:
             h.update(block)
     return h.hexdigest()
 
+
+def prepare() -> None:
+    print("== preparing canonical corpus and release artifacts ==", flush=True)
+    env = build_env()
+    run_checked([str(ROOT / "scripts" / "bench-setup.sh")], env=env)
+    run_checked(["rustup", "run", WILD_TOOLCHAIN, "cargo", "build", "--release",
+                 "--locked", "--bin", "wild"], cwd=WILD_REPO, env=env)
+    if not BALD.is_file() or not PGO_PROFILE.is_file() or not PGO_STAMP.is_file():
+        raise SystemExit("scorecard: shipping PGO Bald build, profile, or stamp is missing")
+    if PGO_STAMP.read_text().strip() != sha256(PGO_PROFILE):
+        raise SystemExit("scorecard: Bald PGO stamp does not match the profile content; "
+                         "run scripts/build-pgo.sh")
+    if BALD.stat().st_mtime_ns > PGO_STAMP.stat().st_mtime_ns:
+        raise SystemExit("scorecard: Bald binary is newer than its PGO stamp")
+    if not WILD.is_file():
+        raise SystemExit("scorecard: Wild release binary is missing after build")
 
 _FILE_DIGESTS: dict[Path, str] = {}
 

@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-226 rounds of updates follow, newest first. This section is the distillation:
+227 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,61 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-08 (round 227): retrain PGO; beat Wild at max-core Rust release
+
+Round 226's apparent remaining loss was not reproducible. Its nine-pair,
+16-thread Rust-release row ran under host load 8.96 and reported Wild/Bald
+0.834 with an interval that crossed parity. A focused 61-pair rerun of that
+exact Bald binary instead put Bald ahead by 1.070x, again with a wide interval.
+The honest conclusion was noise, not that Wild owned this row.
+
+The audit then found a real artifact bug. Cargo fingerprints
+`-Cprofile-use=<path>`, but not changes to the profile bytes at that path.
+Retraining in place could therefore reuse release objects carrying an old LLVM
+`ProfileSummary`; depending on which objects rebuilt, ThinLTO either consumed
+stale optimization data or failed on conflicting summaries. The PGO build
+stamp was an empty timestamp, so neither the scorecard nor the instruction
+gate could prove that the binary matched the recorded profile hash.
+
+`build-pgo.sh` now stores the profile's SHA-256 in the stamp and cleans the
+release profile exactly when that content hash changes. Repeated builds with
+the same profile remain incremental. The scorecard and performance gate reject
+a missing or mismatched profile/stamp pair. A clean rebuild from the previously
+committed profile confirmed the issue: it produced Bald
+`1bc37b56e10b5c7e3264b114019195f0cc8002a32f6e44f3208e4ce21217047b`,
+not round 226's recorded `e2aa845f...` artifact.
+
+Retraining the fixed current source on the canonical six-workload corpus made
+the profile reproducible and improved deterministic work on every full-link
+instruction row versus that clean committed-profile build:
+
+| workload | instruction delta |
+|---|---:|
+| W1 | -0.89% |
+| W5 | -0.30% |
+| W6 | -1.09% |
+| W8 | -0.63% |
+| W10 Rust debug | **-1.77%** |
+| musl | **-4.10%** |
+| W6 null relink | +0.04% |
+
+The target result is from 61 fresh-output, alternating pairs at 16 threads.
+Rust release is held out: its exact invocation is not in the PGO training
+corpus, so this is evidence of generalization rather than reporting the
+training row.
+
+| linker | median ms | minimum ms | median CPU ms | peak MiB |
+|---|---:|---:|---:|---:|
+| **Bald** | **15.52** | **13.97** | **119.85** | 153.02 |
+| Wild | 18.21 | 16.01 | 156.55 | **132.52** |
+
+Wild/Bald is **1.174x [1.093, 1.266]**: Bald uses about 14.8% less
+wall-clock time and 23.4% less total CPU, while Wild retains the lower
+peak-RSS result. Bald binary:
+`38242a7c228cfff03649f9637c6a1e7b9a0c34bd7899d1f2f3c6967a819a41ef`;
+PGO profile:
+`d8a121bddec196b76d0a8b4d96f0086d33aaca9748b95d9aa04eeabad7357495`.
 
 ## Update - 2026-08-08 (round 226): replace the scoreboard with a falsifiable scorecard
 
