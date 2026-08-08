@@ -12,7 +12,8 @@ disabled, forked descendants are charged through cgroups, and every output is
 executed (or loaded and called for the shared-library row). Results report the
 Wild-median/Bald-median speedup with a paired bootstrap 95% interval, total CPU,
 sampled aggregate peak RSS across all cgroup members, and output size. The JSON
-report retains every raw sample as well as the summaries.
+report retains every raw sample as well as the summaries, including a paired
+bootstrap interval for each population's equal-workload geomean.
 
 The fixed matrix separates the six PGO-trained workloads from held-out C++
 release/function-section, Rust release, shared-library, and 1/25/100-percent

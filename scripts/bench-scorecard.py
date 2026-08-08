@@ -515,6 +515,34 @@ def geometric_mean(values: list[float]) -> float:
     return math.exp(sum(math.log(v) for v in values) / len(values))
 
 
+def aggregate_speedup(rows: list[dict], population: str) -> dict:
+    """Equal-workload geomean with paired resampling within each workload."""
+    selected = [r for r in rows if r["population"] == population]
+    point = geometric_mean([r["speedup_wild_over_bald"] for r in selected])
+    seed = int.from_bytes(hashlib.sha256(f"aggregate:{population}".encode()).digest()[:8],
+                          "little")
+    rng = random.Random(seed)
+    boots = []
+    for _ in range(BOOTSTRAPS):
+        ratios = []
+        for row in selected:
+            bald = row["bald"]["samples"]
+            wild = row["wild"]["samples"]
+            indices = [rng.randrange(len(bald)) for _ in bald]
+            ratios.append(
+                statistics.median(wild[i]["wall_ms"] for i in indices)
+                / statistics.median(bald[i]["wall_ms"] for i in indices)
+            )
+        boots.append(geometric_mean(ratios))
+    boots.sort()
+    return {
+        "population": population,
+        "workloads": [r["workload"] for r in selected],
+        "geomean_wild_over_bald": point,
+        "ci95": [boots[int(0.025 * len(boots))], boots[int(0.975 * len(boots))]],
+    }
+
+
 def prime_edit(linker: str, wl: Workload, current: Path, out: Path,
                args: tuple[str, ...]) -> None:
     current.write_bytes((BENCH / "mid201" / "s30.base.o").read_bytes())
@@ -608,10 +636,13 @@ def main() -> int:
         row = benchmark_cell(runner, wl, DEFAULT_ROUNDS, None, "default")
         standings.append(row)
         print_cell(row)
+    population_summaries = []
     for population in ("trained", "held-out"):
-        vals = [r["speedup_wild_over_bald"] for r in standings
-                if r["population"] == population]
-        print(f"{population:>18} equal-workload geomean Wild/Bald: {geometric_mean(vals):.3f}x")
+        summary = aggregate_speedup(standings, population)
+        population_summaries.append(summary)
+        lo, hi = summary["ci95"]
+        print(f"{population:>18} equal-workload geomean Wild/Bald: "
+              f"{summary['geomean_wild_over_bald']:.3f}x [{lo:.3f},{hi:.3f}]")
 
     by_name = {w.name: w for w in matrix}
     scale_names = ("w8-gc", "w10-rust-dbg", "rust-release", "cxx-release", "archive-100")
@@ -636,6 +667,7 @@ def main() -> int:
     print_cell(edit)
 
     report = {"provenance": provenance, "standings": standings,
+              "population_summaries": population_summaries,
               "scaling": scaling, "edited_relink": edit}
     RESULT_JSON.write_text(json.dumps(report, indent=2) + "\n")
     print(f"\nscorecard JSON: {RESULT_JSON}")
