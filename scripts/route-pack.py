@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 SCHEMA = "bald.workload-shape"
-VERSION = 1
+VERSIONS = {1, 2}
 
 
 def sha256(path: Path) -> str:
@@ -51,12 +51,20 @@ def main() -> int:
             delete=False,
         ) as temporary:
             temporary_name = Path(temporary.name)
+        batch_version = None
         with gzip.open(temporary_name, "wt", encoding="utf-8", compresslevel=9) as packed:
             for path in paths:
                 with path.open(encoding="utf-8") as source:
                     record = json.load(source)
-                if record.get("schema") != SCHEMA or record.get("version") != VERSION:
+                version = record.get("version")
+                if record.get("schema") != SCHEMA or version not in VERSIONS:
                     raise ValueError(f"{path}: unknown schema or version")
+                if batch_version is None:
+                    batch_version = version
+                elif version != batch_version:
+                    raise ValueError(
+                        f"{path}: schema version {version} mixed with {batch_version}"
+                    )
                 json.dump(record, packed, separators=(",", ":"), sort_keys=True)
                 packed.write("\n")
         # A pre-check alone has a race: os.replace would overwrite a file

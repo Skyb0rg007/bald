@@ -130,10 +130,17 @@ fn main() {
     } else {
         Some(input_bytes_estimate(&parsed))
     };
-    if let Some(estimate) = input_estimate {
+    // The two-stage control plane is an ELF-only experiment. Do not suppress
+    // normal global-pool setup for the Mach-O or COFF backends merely because
+    // their process inherited the experiment's environment variables.
+    let route_bootstrap_workers = route::enabled()
+        .then(pool::route_bootstrap_threads)
+        .flatten()
+        .filter(|_| !first_input_is_macho(&parsed) && !first_input_is_coff(&parsed));
+    if let Some(estimate) = input_estimate.filter(|_| route_bootstrap_workers.is_none()) {
         pool::install_sized(parsed.threads, parsed.inputs.len(), estimate.bytes);
     }
-    match link(&parsed, defer_pool, input_estimate) {
+    match link(&parsed, defer_pool, input_estimate, route_bootstrap_workers) {
         Ok(()) => {
             if let Some(fd) = done_fd {
                 // When the output became complete — the moment the caller is
@@ -292,7 +299,12 @@ fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
     }
 }
 
-fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimate>) -> Result<()> {
+fn link(
+    args: &args::Args,
+    defer_pool: bool,
+    input_estimate: Option<InputEstimate>,
+    route_bootstrap_workers: Option<usize>,
+) -> Result<()> {
     // Route Mach-O inputs to the Mach-O backend. We detect the format by
     // peeking the magic of the first concrete input file.
     //
@@ -366,7 +378,7 @@ fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimat
     // The fast path declined, so the link is real: the pool is worth its
     // cost from here on.
     let input_estimate = input_estimate.unwrap_or_else(|| input_bytes_estimate(args));
-    if defer_pool {
+    if defer_pool && route_bootstrap_workers.is_none() {
         pool::install_sized(args.threads, args.inputs.len(), input_estimate.bytes);
     }
 
@@ -375,7 +387,11 @@ fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimat
     // Nested parallel operations can then enqueue directly from a worker
     // instead of injecting a fresh top-level job and blocking the main thread
     // at every phase.
-    rayon::scope(|_| link_full(args, input_estimate, &mut timer))
+    if let Some(bootstrap_workers) = route_bootstrap_workers {
+        link_full_two_stage(args, input_estimate, &mut timer, bootstrap_workers)
+    } else {
+        rayon::scope(|_| link_full(args, input_estimate, &mut timer))
+    }
 }
 
 fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
@@ -389,9 +405,77 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?
     };
     timer.phase("expand");
+    let workers = rayon::current_num_threads();
+    link_expanded(args, input_estimate, timer, raw, workers, workers)
+}
+
+/// Experimental two-stage execution used only with workload recording.
+///
+/// The bootstrap pool is completely dropped before the post-expand pool is
+/// built, so idle workers from one arm cannot contaminate the other. Bootstrap
+/// construction, priming, execution and teardown are charged before the
+/// `expand` boundary. Post-pool construction and priming are charged after it;
+/// the pool itself is leaked after the write, matching Bald's one-shot
+/// global-pool lifecycle and keeping worker teardown off the critical path.
+fn link_full_two_stage(
+    args: &args::Args,
+    input_estimate: InputEstimate,
+    timer: &mut Timer,
+    requested_bootstrap_workers: usize,
+) -> Result<()> {
+    timer.phase("startup");
+    let bootstrap_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(requested_bootstrap_workers)
+        .build()?;
+    // Local ThreadPoolBuilder::build returns before every worker is primed
+    // (build_global waits). A broadcast is the public barrier that makes the
+    // two controls comparable and prevents delayed startup from leaking into
+    // the first measured linker phase.
+    bootstrap_pool.broadcast(|_| ());
+    let bootstrap_workers = bootstrap_pool.current_num_threads();
+    let raw = bootstrap_pool.install(|| {
+        if input_estimate.prefer_known_len {
+            input::expand_inputs_known_lengths(&args.inputs, &args.lib_dirs, args.static_mode)
+        } else {
+            input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)
+        }
+    });
+    drop(bootstrap_pool);
+    let raw = raw?;
+    timer.phase("expand");
+
+    let requested_post_workers = pool::threads(args.threads);
+    let post_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(requested_post_workers)
+        .build()?;
+    post_pool.broadcast(|_| ());
+    let post_workers = post_pool.current_num_threads();
+    timer.phase("route-pool");
+    let result = post_pool.install(|| {
+        link_expanded(
+            args,
+            input_estimate,
+            timer,
+            raw,
+            bootstrap_workers,
+            post_workers,
+        )
+    });
+    std::mem::forget(post_pool);
+    result
+}
+
+fn link_expanded(
+    args: &args::Args,
+    input_estimate: InputEstimate,
+    timer: &mut Timer,
+    raw: Vec<input::RawInput>,
+    bootstrap_workers: usize,
+    workers: usize,
+) -> Result<()> {
     let mut route_record = if timer.capture {
         timer.exclude(|| {
-            route::WorkloadRecord::new(args, input_estimate.bytes, rayon::current_num_threads())
+            route::WorkloadRecord::new(args, input_estimate.bytes, bootstrap_workers, workers)
         })
     } else {
         None

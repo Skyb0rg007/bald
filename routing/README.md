@@ -4,9 +4,12 @@ This directory contains the **small, reviewable control plane** for routing
 experiments. It must not contain cloned corpora, compiler outputs, raw timing
 runs, or packed datasets.
 
+The first completed two-stage pilot and its current no-ship conclusion are in
+[`PILOT-2026-08-08.md`](PILOT-2026-08-08.md).
+
 ## First experiment: worker-pool width
 
-Set `BALD_ROUTE_DIR` to capture one schema-v1 JSON record per successful full
+Set `BALD_ROUTE_DIR` to capture one schema-v2 JSON record per successful full
 ELF link. Recording is off when the variable is absent or empty. Records omit
 input and output paths; `BALD_ROUTE_WORKLOAD_ID`, when supplied by a collector,
 is the only free-form identifier.
@@ -18,12 +21,32 @@ every resulting program:
 python3 scripts/route-sweep.py \
   --record-dir /home/user/reference/bald-routing/records \
   --output-root /dev/shm \
-  --threads 1,2,4,8,12,16 --runs 11 \
+  --threads default,1,2,4,8,12,16 --runs 11 \
   -- /absolute/path/to/bald @/absolute/path/to/link.rsp
 ```
 
 For a compiler or linker binary, add `--verify-arg=--version`; repeat
-`--verify-arg` when execution needs several arguments.
+`--verify-arg` when execution needs several arguments. Multi-call binaries
+that dispatch from their filename can set `--verify-argv0=busybox` (or their
+equivalent) because every sweep output deliberately has a unique name.
+
+Projects normally link through a compiler driver so it can supply the CRT,
+library-search paths, and runtime libraries. Preserve that command and point
+the driver at Bald, then add `--compiler-driver`; the sweep passes its Bald
+controls through `-Wl,` and still takes phase timings from Bald's record rather
+than timing the driver process. For example:
+
+```sh
+python3 scripts/route-sweep.py \
+  --compiler-driver \
+  --record-dir /home/user/reference/bald-routing/records \
+  --threads 1,2,4,8 --runs 11 \
+  -- clang --ld-path=/absolute/path/to/bald main.o libproject.a
+```
+
+The compiler command must perform only the link: do not include source files,
+because compilation would then be repeated outside Bald's measured phases and
+could replace the inputs between arms.
 
 Large mmap outputs need real backing capacity. Choose `--output-root` on a
 filesystem with room for the largest artifact; `/dev/shm` is fast when its
@@ -41,13 +64,37 @@ The initial label is the worker width with the lowest interleaved median. Do
 not treat it as stable unless its margin survives repeat sessions on a quiet,
 identified host.
 
+The optional `default` arm exercises Bald's shipped pool-sizing policy and
+reports the actual worker count it selected. Keep it in comparisons against a
+global default; omit it when collecting only forced-width counterfactuals.
+
 The default objective is time **after `expand`**, because the intended router
-will have the observed archive/object shape only then. Today `--threads`
-still controls both expansion and the later phases, so this is an offline
-counterfactual, not yet the deployable two-stage policy: different expansion
-widths can perturb cache state. Use `--objective total` to study Bald's current
-single-pool policy. A later explicit-pool refactor must rerun the experiment
-with a fixed bootstrap width and independently forced post-expansion width.
+will have the observed archive/object shape only then. A plain sweep still
+uses `--threads` for both expansion and later phases, so its post-expand score
+is an offline counterfactual: different expansion widths can perturb cache
+state. Use `--objective total` to study Bald's current single-pool policy.
+
+For a valid two-stage experiment, fix expansion and sweep independently-built
+post-expand pools:
+
+```sh
+python3 scripts/route-sweep.py \
+  --bootstrap-threads 4 \
+  --record-dir /home/user/reference/bald-routing/records \
+  --threads 1,2,4,8,12,16 --runs 11 \
+  -- /absolute/path/to/bald @/absolute/path/to/link.rsp
+```
+
+The bootstrap pool is dropped before the post pool is built, so its idle
+workers cannot contaminate the measured stage. Bootstrap construction and
+teardown fall before the objective boundary; post-pool construction is after
+it and is therefore priced as routing overhead. Both local pools are explicitly
+primed because Rayon's local builder may return before every worker is ready.
+Schema v2 records both actual widths and an explicit `route-pool` phase.
+`--objective post-pool` is available as a diagnostic for how the later work
+scales once the replacement pool is ready; the default `post-expand` remains
+the real routing objective because it prices the transition. This is still
+forced experimental control, not a production routing policy.
 
 Per-invocation files make concurrent capture atomic but are inefficient for
 long-term storage. Validate and compact a completed batch with:
@@ -60,7 +107,24 @@ python3 scripts/route-pack.py \
 
 The packer refuses to overwrite an existing artifact and prints its byte size
 and SHA-256. Inspect and back up the pack before using the explicit
-`--remove-source` option.
+`--remove-source` option. It accepts historical schema-v1 batches but refuses
+to mix schema versions in one artifact.
+
+Summarize one or more raw or packed workload sessions and price the regret of
+one fixed width across them with:
+
+```sh
+python3 scripts/route-analyze.py \
+  --json /home/user/reference/bald-routing/pilot-analysis.json \
+  /home/user/reference/bald-routing/zlib.jsonl.gz \
+  /home/user/reference/bald-routing/lua.jsonl.gz
+```
+
+Each input is treated as a distinct workload and must contain a stable shape.
+The report uses equal workload weight, not equal invocation weight, so a build
+that emits hundreds of near-identical binaries cannot dominate the score. A
+winning width with a small margin still needs repeat sessions before it is a
+credible label.
 
 ## Data and Git policy
 
