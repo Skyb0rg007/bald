@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-222 rounds of updates follow, newest first. This section is the distillation:
+224 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -154,6 +154,43 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update — 2026-08-08 (round 224): fuse archive name discovery and hashing
+
+Round 223 stopped hashing extracted globals twice, but still left two passes
+over each archive member's string table: `scan_member` found every terminating
+NUL while constructing the lazy summary, then resolution revisited every name
+to build the two hashes. Round 224 builds parser-native `GsymMeta` at the first
+visit, while the string table is hot, and carries it through `MemberUnit` and
+`LoadedFile`. Resolution now only indexes and retains those rows; the full
+parser continues to consume the same metadata when the member is extracted.
+
+This is one fixed algorithm, not another gate or tuning option. It also keeps
+the row alignment established in round 223, so weak undefineds remain explicit
+extraction no-ops and every ELF global has exactly one metadata row.
+
+Matched plain builds, one worker, output byte-identical:
+
+| workload | round 223 | round 224 | delta |
+|---|---:|---:|---:|
+| W1 | 36,480,405 | 36,468,528 | -0.03% |
+| W6 | 376,377,024 | 376,157,794 | -0.06% |
+| W8 | 445,255,024 | 445,124,610 | -0.03% |
+| W10 | 549,654,727 | 548,801,390 | -0.16% |
+| musl | 5,098,578 | 4,979,919 | **-2.33%** |
+
+The exact round-223 and round-224 source-matched PGO binaries pass the
+seven-row same-run gate on every real workload: W1 -0.68%, W5 -0.56%, W6
+**-1.57%**, W8 -1.36%, W10 -0.91%, musl **-1.59%**, and W6 null +0.00%.
+Production-default paired medians are 1.005 on W6, 0.994 on W8, 0.999 on W10,
+and 0.970 on musl; the two small-link signals are below this host's timing
+noise, while the archive-heavy wall-time result agrees with the instruction
+reduction.
+
+W10 remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503` and
+executes. The release suite is green, and the archive fuzzer is clean over
+9,353 malformed inputs. The source-matched profile SHA-256 is
+`7c0cc8788433754b867c8028432e93c401425327f1019b34201fdc6f9acc628a`.
 ## Update — 2026-08-08 (round 223): hash extracted-member globals once, not twice
 
 The archive summary pass already found every global name and the extraction

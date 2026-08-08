@@ -1943,6 +1943,7 @@ pub enum LoadedFile {
         name: &'static str,
         data: &'static [u8],
         syms: Vec<LazySym>,
+        meta: &'static [GsymMeta],
     },
     Dso(bald_dynamic::SharedObject),
 }
@@ -1954,11 +1955,15 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
     Ok(scan_member(name, data)?.0)
 }
 
-/// Archive-member probe: the extraction-fixpoint symbol summary and whether
-/// the member is LTO input (bitcode, or ELF carrying `.gnu.lto_*` sections),
+/// Archive-member probe: returns the extraction-fixpoint symbol summary,
+/// row-aligned parser-native metadata, and whether the member is LTO input
+/// (bitcode, or ELF carrying `.gnu.lto_*` sections),
 /// discovered in one walk over the section headers. An LTO member returns an
 /// empty summary — the plugin, not the fixpoint, decides its fate.
-pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, bool)> {
+pub fn scan_member(
+    name: &str,
+    data: &'static [u8],
+) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool)> {
     let rd_u16 = |off: usize| -> Result<u16> {
         data.get(off..off + 2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
@@ -1976,7 +1981,7 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
     };
 
     if is_bitcode(data) {
-        return Ok((Vec::new(), true));
+        return Ok((Vec::new(), &[], true));
     }
     if data.len() < 64 || data[..4] != ELF_MAGIC {
         bail!("{name}: not an ELF object");
@@ -2046,6 +2051,7 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
     }
 
     let mut syms = Vec::new();
+    let mut meta: &'static [GsymMeta] = &[];
     if let Some(i) = symtab_shndx {
         let sh = shdr(i);
         let sym_off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
@@ -2080,20 +2086,22 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
         // slice bounds checks the byte-at-offset reads incurred. This loop runs
         // over the globals of every archive member, so the saving compounds.
         let symtab = &data[sym_off..sym_off + sym_count * 24];
-        syms.reserve(sym_count.saturating_sub(first_global));
-        for e in symtab.chunks_exact(24).skip(first_global) {
+        let nglobals = sym_count.saturating_sub(first_global);
+        syms.reserve(nglobals);
+        let globals = arena_slice_zeroed::<GsymMeta>(nglobals);
+        for (gi, e) in symtab.chunks_exact(24).skip(first_global).enumerate() {
             let e: &[u8; 24] = e.try_into().unwrap();
-            let st_name = u32::from_le_bytes([e[0], e[1], e[2], e[3]]) as usize;
+            let st_name = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
             let st_info = e[4];
             let st_shndx = u16::from_le_bytes([e[6], e[7]]);
-            let nm = {
-                let rest = strtab.get(st_name..).unwrap_or(b"");
-                // Same scanner the object path uses: `nul_len` reaches libc's
-                // IFUNC-resolved `strlen` once it has proven a terminator is
-                // present, and falls back to the bounded SIMD scan when a
-                // malformed member's string table has none. That avoids
-                // memchr's per-call dispatch, which was 3.2% of the musl link.
-                &rest[..nul_len(rest)]
+            // Find the NUL and build both hashes in the summary's first walk.
+            // Resolution and any later full parse consume these exact bits.
+            let (nm, h, c) = c_str_hash2(strtab, st_name);
+            globals[gi] = GsymMeta {
+                len: nm.len() as u32,
+                _pad: 0,
+                h,
+                c,
             };
             let binding = st_info >> 4;
             if st_shndx == SHN_UNDEF {
@@ -2110,8 +2118,9 @@ pub fn scan_member(name: &str, data: &'static [u8]) -> Result<(Vec<LazySym>, boo
                 syms.push(LazySym::StrongDef(nm));
             }
         }
+        meta = globals;
     }
-    Ok((syms, lto))
+    Ok((syms, meta, lto))
 }
 
 /// An input unit produced by path expansion. Expansion is the pass that has
@@ -2151,6 +2160,7 @@ pub struct MemberUnit {
     pub name: &'static str,
     pub data: &'static [u8],
     pub syms: Vec<LazySym>,
+    pub meta: &'static [GsymMeta],
 }
 
 impl RawInput {
@@ -2310,8 +2320,13 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
                     );
                 }
                 // A declined fat LTO member still links via its machine code.
-                let syms = scan_lazy_symbols(name, data)?;
-                Ok(LoadedFile::Lazy { name, data, syms })
+                let (syms, meta, _) = scan_member(name, data)?;
+                Ok(LoadedFile::Lazy {
+                    name,
+                    data,
+                    syms,
+                    meta,
+                })
             } else {
                 Ok(LoadedFile::Eager(parse_object(name, data)?))
             }
@@ -2323,6 +2338,7 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
             // dead-but-never-dropped Vec header behind, same as arena_box's
             // other one-shot handoffs.
             syms: unsafe { std::ptr::read(&u.syms) },
+            meta: u.meta,
         }),
         RawInput::Dso(dso) => Ok(LoadedFile::Dso(dso)),
     }
@@ -2583,7 +2599,7 @@ fn expand_path(
                     }
                     // One header walk yields both the LTO verdict and the
                     // extraction-fixpoint summary.
-                    let (syms, lto) = scan_member(m.name, m.data)?;
+                    let (syms, meta, lto) = scan_member(m.name, m.data)?;
                     if lto {
                         return Ok(RawInput::Lto(arena_box(LtoUnit {
                             name: m.name,
@@ -2595,6 +2611,7 @@ fn expand_path(
                         name: m.name,
                         data: m.data,
                         syms,
+                        meta,
                     })))
                 })
                 .collect::<Result<_>>()
