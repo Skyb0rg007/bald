@@ -6,7 +6,8 @@ thread-count options: a score is comparable only when the complete matrix ran.
 
 The scorecard rebuilds Bald with the committed PGO profile and Wild from its
 checked-out commit, then prints both commits, binary hashes, the PGO-profile
-hash, toolchain/host identity, and a content fingerprint for every workload.
+hash, toolchain/host identity, exact CPU affinity and start/end host load, and
+a content fingerprint for every workload.
 Every linker is invoked directly with a fresh output, Bald's full-link cache is
 disabled, forked descendants are charged through cgroups, and every output is
 executed (or loaded and called for the shared-library row). Results report the
@@ -19,7 +20,9 @@ The fixed matrix separates the six PGO-trained workloads from held-out C++
 release/function-section, Rust release, shared-library, and 1/25/100-percent
 archive-extraction cases. It also includes matched 1/4/all-CPU Bald/Wild
 scaling and a one-object edited relink. Inputs are warm in the kernel page
-cache; “fresh” means a new output and no Bald incremental-cache reuse.
+cache; “fresh” means a new output and no Bald incremental-cache reuse. Ambient linker, Rayon, loader, and allocator
+tuning variables are removed from both linkers' and verification environments; ambient compiler overrides are also
+removed while constructing the measured artifacts.
 
 ## What this branch changed
 

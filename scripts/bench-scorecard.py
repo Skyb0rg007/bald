@@ -134,15 +134,17 @@ def workload_matrix() -> list[Workload]:
     ]
 
 
-def run_checked(argv: list[str], *, cwd: Path = ROOT) -> None:
-    subprocess.run(argv, cwd=cwd, check=True)
+def run_checked(argv: list[str], *, cwd: Path = ROOT,
+                env: dict[str, str] | None = None) -> None:
+    subprocess.run(argv, cwd=cwd, env=env, check=True)
 
 
 def prepare() -> None:
     print("== preparing canonical corpus and release artifacts ==", flush=True)
-    run_checked([str(ROOT / "scripts" / "bench-setup.sh")])
+    env = build_env()
+    run_checked([str(ROOT / "scripts" / "bench-setup.sh")], env=env)
     run_checked(["rustup", "run", WILD_TOOLCHAIN, "cargo", "build", "--release",
-                 "--locked", "--bin", "wild"], cwd=WILD_REPO)
+                 "--locked", "--bin", "wild"], cwd=WILD_REPO, env=env)
     if not BALD.is_file() or not PGO_STAMP.is_file():
         raise SystemExit("scorecard: shipping PGO Bald build or stamp is missing")
     if BALD.stat().st_mtime_ns > PGO_STAMP.stat().st_mtime_ns:
@@ -223,11 +225,11 @@ def cpu_model() -> str:
     return platform.processor() or "unknown"
 
 
-def available_cpus() -> int:
+def available_cpu_ids() -> list[int]:
     try:
-        return len(os.sched_getaffinity(0))
+        return sorted(os.sched_getaffinity(0))
     except AttributeError:
-        return os.cpu_count() or 1
+        return list(range(os.cpu_count() or 1))
 
 
 def parent_cgroup() -> Path:
@@ -310,11 +312,13 @@ def verify_output(wl: Workload, out: Path) -> bool:
     try:
         if kind == "exit":
             p = subprocess.run([str(out)], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=30)
+                               stderr=subprocess.DEVNULL, timeout=30,
+                               env=linker_env(False))
             return p.returncode == value
         if kind == "version":
             p = subprocess.run([str(out), "--version"], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=30)
+                               stderr=subprocess.DEVNULL, timeout=30,
+                               env=linker_env(False))
             return p.returncode == 0
         if kind == "dso":
             probe = ("import ctypes,sys; lib=ctypes.CDLL(sys.argv[1]); "
@@ -322,11 +326,42 @@ def verify_output(wl: Workload, out: Path) -> bool:
                      "raise SystemExit(0 if f()==int(sys.argv[2]) else 1)")
             p = subprocess.run([sys.executable, "-c", probe, str(out), str(value)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=30)
+                               timeout=30, env=linker_env(False))
             return p.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
     raise AssertionError(kind)
+
+
+def linker_env(incremental: bool) -> dict[str, str]:
+    """Controlled environment shared by both linkers and output verification."""
+    env = dict(os.environ)
+    for key in tuple(env):
+        if (key.startswith(("BALD_", "WILD_", "RAYON_"))
+                or key in {"LD_PRELOAD", "LD_LIBRARY_PATH", "MALLOC_CONF",
+                           "MALLOC_ARENA_MAX", "GLIBC_TUNABLES"}):
+            env.pop(key, None)
+    env.update({
+        "BALD_CACHE": "1" if incremental else "0",
+        "LANG": "C",
+        "LC_ALL": "C",
+        "TZ": "UTC",
+    })
+    return env
+
+
+def build_env() -> dict[str, str]:
+    """Remove ambient compiler choices while preserving tool/cache locations."""
+    env = linker_env(False)
+    exact = {
+        "AR", "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS",
+        "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR",
+        "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTUP_TOOLCHAIN",
+    }
+    for key in tuple(env):
+        if key in exact or key.startswith(("CARGO_BUILD_", "CARGO_PROFILE_")):
+            env.pop(key, None)
+    return env
 
 
 class Runner:
@@ -419,7 +454,7 @@ class Runner:
                 path.unlink(missing_ok=True)
         actual = dataclasses.replace(wl, args=args_override) if args_override is not None else wl
         argv = command(linker, actual, out, threads, incremental=incremental)
-        env = dict(os.environ, BALD_CACHE="1" if incremental else "0")
+        env = linker_env(incremental)
 
         with tempfile.TemporaryFile(mode="w+") as err:
             rc, wall_ms, drained, total, user, system, peak_rss = self.fork_exec(
@@ -549,7 +584,7 @@ def prime_edit(linker: str, wl: Workload, current: Path, out: Path,
     prime_wl = dataclasses.replace(wl, args=args)
     argv = command(linker, prime_wl, out, None, no_fork=True,
                    incremental=(linker == "bald"))
-    env = dict(os.environ)
+    env = linker_env(linker == "bald")
     p = subprocess.run(argv, cwd=wl.cwd, env=env, stdout=subprocess.DEVNULL,
                        stderr=subprocess.PIPE, text=True)
     if p.returncode != 0:
@@ -597,7 +632,8 @@ def main() -> int:
         sys.stdout.reconfigure(line_buffering=True)
     prepare()
     matrix = workload_matrix()
-    cpus = available_cpus()
+    cpu_ids = available_cpu_ids()
+    cpus = len(cpu_ids)
     provenance = {
         "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "host": platform.node(),
@@ -605,6 +641,8 @@ def main() -> int:
         "machine": platform.machine(),
         "cpu": cpu_model(),
         "available_cpus": cpus,
+        "cpu_affinity": cpu_ids,
+        "load_average_start": list(os.getloadavg()),
         "bald_rustc": subprocess.run(["rustc", "--version", "--verbose"], capture_output=True,
                                      text=True, check=True).stdout.strip(),
         "wild_rustc": subprocess.run(["rustup", "run", WILD_TOOLCHAIN, "rustc", "--version", "--verbose"],
@@ -614,12 +652,14 @@ def main() -> int:
         "bald_pgo_sha256": sha256(PGO_PROFILE),
         "wild_git": git_identity(WILD_REPO),
         "wild_sha256": sha256(WILD),
-        "protocol": "fresh output; BALD_CACHE=0; warm input page cache; direct exec; fork included",
+        "protocol": ("fresh output; BALD_CACHE=0; warm input page cache; direct exec; "
+                     "fork included; controlled linker environment"),
         "input_fingerprints": {wl.name: input_fingerprint(wl) for wl in matrix},
     }
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
-                "bald_rustc", "wild_rustc", "bald_git", "bald_sha256", "bald_pgo_sha256",
+                "cpu_affinity", "load_average_start", "bald_rustc", "wild_rustc",
+                "bald_git", "bald_sha256", "bald_pgo_sha256",
                 "wild_git", "wild_sha256"):
         print(f"{key:>18}: {provenance[key]}")
     print(f"{'protocol':>18}: {provenance['protocol']}")
@@ -666,6 +706,8 @@ def main() -> int:
           " CPU ms B/W     peak MiB B/W   out MiB B/W")
     print_cell(edit)
 
+    provenance["load_average_end"] = list(os.getloadavg())
+    print(f"  load_average_end: {provenance['load_average_end']}")
     report = {"provenance": provenance, "standings": standings,
               "population_summaries": population_summaries,
               "scaling": scaling, "edited_relink": edit}
