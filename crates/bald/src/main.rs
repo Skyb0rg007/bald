@@ -366,6 +366,15 @@ fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimat
         pool::install_sized(args.threads, args.inputs.len(), input_estimate.bytes);
     }
 
+    // Keep the full link in one pool execution context. No jobs are spawned
+    // into this outer scope; it is Rayon's public enter-the-pool operation.
+    // Nested parallel operations can then enqueue directly from a worker
+    // instead of injecting a fresh top-level job and blocking the main thread
+    // at every phase.
+    rayon::scope(|_| link_full(args, input_estimate, &mut timer))
+}
+
+fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.

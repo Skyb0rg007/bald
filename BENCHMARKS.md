@@ -173,6 +173,60 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-08 (round 230): retain the useful mechanisms, remove the repeated pool boundary
+
+Round 229 still framed the result too much as "keep or replace Rayon". Library
+identity is not the optimization target: a close fork is completely acceptable
+if Bald needs different semantics. The actionable question is which mechanisms
+to retain and which control-plane costs to specialize.
+
+The instrumented model suggested two specializations. Both were built against
+the exact locked source, including the one that naturally wants a fork.
+
+**A scope-job arena is not useful with Bald's allocator.** A transparent
+`rayon-core` fork replaced each boxed `Scope::spawn` job with heterogeneous
+storage in a scope-owned bump arena, first mutex-protected and then sharded
+lock-free by worker. It preserved the existing deques, stealing, scope latch,
+borrowed lifetimes and panic propagation. The premise was wrong for this
+binary: Rayon's `Box` already goes through Bald's magazine allocator, so a
+small job allocation/free is a thread-local size-class pop/push rather than
+glibc. The lock-free fork was flat-to-worse in 61-pair wall tests (W8 1.004,
+W10 1.007 candidate/control) and changed one-worker Ir by W8 -0.03%, W10
++0.01%. There is no allocation seam worth carrying here.
+
+**One enclosing pool execution context does pay.** The full ELF link, after
+the null/patch fast path has declined and the correctly-sized pool exists, now
+runs as the body of one outer `rayon::scope`. No task is spawned into that
+scope; it is Rayon's public enter-the-pool operation. All nested iterators,
+joins and dynamic scopes then enqueue directly from a worker instead of the
+main thread injecting a fresh top-level job and waiting at every parallel
+phase. Instrumentation changes W6 and W10 from 16 external pool entries to
+one. The useful iterator splitting and steal policy are untouched.
+
+After retraining PGO, final paired wall results were W1 -2.7%, W6 -1.9%, W10
+-1.2%, musl -0.7% and W8 flat (-0.1%). W5's loaded-box 61-pair row disagreed
+with its min/median; a 101-pair rerun resolved at -1.5%. The deterministic
+one-worker instruction gate also passes:
+
+| load | candidate vs previous PGO binary |
+|---|---:|
+| W1 | +0.26% |
+| W5 | -0.10% |
+| W6 | +0.11% |
+| W8 | +0.15% |
+| W10 | +0.59% |
+| musl | -0.62% |
+| W6 null | -0.24% |
+
+The full workspace suite passes (386 tests, one ignored). The result is a
+mechanism-level decision, not a library verdict: retain indexed collection,
+thief-splitting, LIFO deques, nested helping and the responsive idle window;
+specialize Bald's execution topology so those mechanisms live under one
+long-lived link task. Stock Rayon already exposes enough to do that. If the
+outer scope's once-per-link setup ever becomes measurable, the justified fork
+would be tiny — expose `rayon-core`'s private `in_worker` operation directly —
+not replace its iterator or scheduling data plane.
+
 ## Update - 2026-08-08 (round 229): what Rayon actually does for Bald
 
 Round 228 answered the library-replacement question from the outside. This
@@ -249,29 +303,25 @@ because the apparent waste is also the pool's phase-to-phase response window.
 A lower-power/server-oriented mode could make a different trade, but it is not
 a faster linker scheduler.
 
-**Top-level injection is too rare to matter.** The measured 12-17 operations
-per link put a hard bound on this path, and the PGO-retrained
-`use_current_thread` experiment already showed no large-link win. Replacing
-the pool cannot remove Bald's post-fork thread creation either.
+**Top-level injection is low-count but structurally testable.** The measured
+12-17 operations per link put a hard bound on their direct instruction cost,
+and the PGO-retrained `use_current_thread` experiment showed no large-link
+win. Keeping the entire link inside one worker context is a different
+experiment because it also removes every intervening inject/wait transition;
+round 230 tests it. Replacing the pool still cannot remove Bald's post-fork
+thread creation.
 
-**Scoped jobs are the one credible custom-code seam, not yet a demonstrated
-win.** W8 and W10 create hundreds to about a thousand boxed jobs in two
-places: GC's batch-64 asynchronous reachability traversal and archive parse
-prefill. Both deliberately need dynamic scoped spawning; flattening either to
-an indexed iterator would restore the barriers those designs removed. A
-Bald-specific arena/slab-backed task group could preserve those semantics and
-avoid one box per spawn, but it should be attempted only after a profile
-attributes at least 5% to those allocations/scheduling. The existing spawn
-thresholds and batch size were already tuned around measured task cost, and
-W6 creates no scoped jobs at all.
+**Scoped jobs are the remaining mechanism to price, not a library verdict.**
+W8 and W10 create hundreds to about a thousand boxed jobs in two places: GC's
+batch-64 asynchronous reachability traversal and archive parse prefill. Both
+deliberately need dynamic scoped spawning; flattening either to an indexed
+iterator would restore the barriers those designs removed. Round 230 tests the
+natural fork specialization rather than leaving it as speculation.
 
-**Decision: keep Rayon, and optimize call sites or the phase graph.** The
-next defensible experiments are per-root grain bounds where item cost is
-known uniform, or a scoped-job slab limited to the two dynamic traversals after
-allocation attribution. A wholesale iterator/pool replacement would recreate
-indexed collection, nested helping, panic/lifetime semantics, and adaptive
-balancing while discarding the behavior the counterfactual says the large
-links need.
+**Mechanism-level conclusion:** retain the indexed bridge and adaptive
+scheduler until a measured specialization beats them. Call-site grain bounds,
+task storage, pool entry and the phase graph remain independently replaceable;
+none requires treating the upstream crate boundary as sacred.
 
 ## Update - 2026-08-08 (round 228): replacing Rayon is a measured no
 
