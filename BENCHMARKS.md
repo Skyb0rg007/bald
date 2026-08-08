@@ -73,7 +73,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-224 rounds of updates follow, newest first. This section is the distillation:
+225 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -153,6 +153,39 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update — 2026-08-08 (round 225): put archive member names in the link arena
+
+The archive parser formed `archive(member)` with a distinct heap-allocated
+`String` for every member. Those strings are intentionally retained for the
+link, so the general allocator's per-allocation bookkeeping bought no useful
+lifetime management.
+
+`join_member_name` now writes both existing UTF-8 components and the two
+punctuation bytes directly into one exactly-sized bump-arena allocation. There
+is no user option, threshold, or alternate algorithm.
+
+Matched plain builds, one worker, output byte-identical:
+
+| workload | round 224 | round 225 | delta |
+|---|---:|---:|---:|
+| W6 | 376,157,794 | 376,160,108 | +0.00% |
+| W8 | 445,124,610 | 445,119,503 | -0.00% |
+| W10 | 548,801,390 | 548,686,100 | -0.02% |
+| musl | 4,979,919 | 4,901,617 | **-1.57%** |
+
+The exact round-224 and round-225 source-matched PGO binaries pass the
+seven-row gate: W1 -0.20%, W5 -0.05%, W6 -0.11%, W8 +0.00%, W10 +0.49%,
+musl **-1.56%**, and W6 null -0.33%. W10's small PGO-layout increase does not
+survive native measurement: paired medians are 0.994 on W6, 1.002 on W8 and
+0.998 on W10. The ~2 ms musl link is below this host's wall-clock resolution,
+so its stable deterministic instruction reduction is the useful result.
+
+W10 remains byte-identical with SHA-256
+`d25a2e08c0ddfec06e249ef83133937e5fdce9e562a6bb09031cae9e1aa2a503` and
+executes. The full suite is green, and the archive fuzzer is clean over
+5,296 malformed inputs. The source-matched profile SHA-256 is
+`c427b3587d67a7c64ad9f0286b9cce4ca062b4f74439ecdab60073cdd53547a1`.
 
 ## Update — 2026-08-08 (round 224): fuse archive name discovery and hashing
 
