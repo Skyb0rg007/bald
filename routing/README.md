@@ -11,6 +11,9 @@ in [`LARGE-WAVE-2026-08-08.md`](LARGE-WAVE-2026-08-08.md).
 The completed fresh/prewarmed/precreated executor comparison and its decision
 to validate a cheap pre-expansion `{8, 12}` router are in
 [`LIFECYCLE-2026-08-08.md`](LIFECYCLE-2026-08-08.md).
+The rule, unseen repositories, loss, and pass/fail criteria were frozen before
+holdout collection in
+[`HOLDOUT-PLAN-2026-08-08.md`](HOLDOUT-PLAN-2026-08-08.md).
 
 ## First experiment: worker-pool width
 
