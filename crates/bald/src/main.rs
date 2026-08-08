@@ -722,7 +722,14 @@ fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimat
         resolution = resolution_done.expect("fused arm returns a resolution");
         timer.phase("resolve");
         let early = early_done.expect("fused arm returns the mark state");
-        bald_gc::gc_finish(early, &files, &resolution, &mut discarded, &args.entry);
+        bald_gc::gc_finish(
+            early,
+            &files,
+            &resolution,
+            &mut discarded,
+            &args.entry,
+            args.shared,
+        );
     } else {
         resolution = resolve_finish(mid.expect("non-fused arm returns mid"))?;
         timer.phase("resolve");
@@ -733,6 +740,7 @@ fn link(args: &args::Args, defer_pool: bool, input_estimate: Option<InputEstimat
                 &mut discarded,
                 &args.entry,
                 gc_pre.as_ref(),
+                args.shared,
             )?;
         }
     }
