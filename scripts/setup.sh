@@ -76,12 +76,12 @@ fi
 "$REF/mold/build/mold" --version | head -1
 
 # --- build wild (cargo, release) ------------------------------------------
-if [ -x "$REF/wild/target/release/wild" ]; then
-    log "wild already built"
-else
-    log "building wild"
-    ( cd "$REF/wild" && cargo build --release --bin wild )
-fi
+# Wild currently requires a newer compiler than Bald's default toolchain.
+# Pin the installed compiler used by the captured Rust release corpus; never
+# accept an arbitrary stale target/release/wild merely because it exists.
+log "building wild (Rust 1.95, locked)"
+( cd "$REF/wild" && rustup run 1.95-x86_64-unknown-linux-gnu \
+    cargo build --release --locked --bin wild )
 "$REF/wild/target/release/wild" --version | head -1
 
 # --- ld64.lld symlink (Mach-O flavor of LLD) ------------------------------

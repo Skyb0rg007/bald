@@ -8,6 +8,9 @@
 - production defaults (each linker's own fork trick counted)
 - every output is executed and its exit code verified
 - reports min / p25 / median / max
+
+This remains a focused diagnostic harness. Competitive claims use the fixed,
+artifact-checked scripts/bench-scorecard.py matrix.
 """
 import os, subprocess, sys, time, statistics, shutil, itertools
 
@@ -116,7 +119,7 @@ def stats(v):
 
 
 def main():
-    wls = sys.argv[1].split(",") if len(sys.argv) > 1 else ["musl", "w1", "w5", "w6", "w8"]
+    wls = sys.argv[1].split(",") if len(sys.argv) > 1 else ["musl", "w1", "w5", "w6", "w8", "w10", "rg"]
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 15
     linkers = sys.argv[3].split(",") if len(sys.argv) > 3 else ["bald", "wild", "mold"]
 

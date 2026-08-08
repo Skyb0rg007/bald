@@ -40,8 +40,13 @@ CRATE="${1:-/tmp/bench-ripgrep}"
 
 log() { echo "==> $*"; }
 
-cargo build --release --manifest-path "$ROOT/Cargo.toml" >/dev/null 2>&1
+"$ROOT/scripts/build-pgo.sh" >/dev/null 2>&1
+( cd "$REF/wild" && rustup run 1.95-x86_64-unknown-linux-gnu \
+    cargo build --release --locked --bin wild >/dev/null 2>&1 )
 [ -x "$WILD" ] || { echo "wild not built; run scripts/setup.sh" >&2; exit 1; }
+printf '    bald sha256 %s\n' "$(sha256sum "$BALD" | awk '{print $1}')"
+printf '    wild sha256 %s  git %s\n' "$(sha256sum "$WILD" | awk '{print $1}')" \
+    "$(git -C "$REF/wild" rev-parse HEAD)"
 
 # --- Obtain a captured link ("run-with" replay script) --------------------
 if [ -n "${RUNWITH:-}" ]; then

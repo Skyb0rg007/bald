@@ -1,9 +1,24 @@
 # Benchmarks
 
-Run `scripts/bench-vs-all.sh [num_objects] [runs]`. Every linker runs with
-its production defaults (fork tricks included), best-of-N wall time, and
-every output binary is **executed and its exit code verified** — a fast but
-broken link fails the row.
+Run `scripts/bench-scorecard.py`. It has no workload, linker, run-count, or
+thread-count options: a score is comparable only when the complete matrix ran.
+`scripts/bench-vs-all.sh` is a compatibility alias for the same command.
+
+The scorecard rebuilds Bald with the committed PGO profile and Wild from its
+checked-out commit, then prints both commits, binary hashes, the PGO-profile
+hash, toolchain/host identity, and a content fingerprint for every workload.
+Every linker is invoked directly with a fresh output, Bald's full-link cache is
+disabled, forked descendants are charged through cgroups, and every output is
+executed (or loaded and called for the shared-library row). Results report the
+Wild-median/Bald-median speedup with a paired bootstrap 95% interval, total CPU,
+sampled aggregate peak RSS across all cgroup members, and output size. The JSON
+report retains every raw sample as well as the summaries.
+
+The fixed matrix separates the six PGO-trained workloads from held-out C++
+release/function-section, Rust release, shared-library, and 1/25/100-percent
+archive-extraction cases. It also includes matched 1/4/all-CPU Bald/Wild
+scaling and a one-object edited relink. Inputs are warm in the kernel page
+cache; “fresh” means a new output and no Bald incremental-cache reuse.
 
 ## What this branch changed
 

@@ -11,6 +11,9 @@
 #   musl $BENCH/musl      one object + musl libc.a  (archive regime)
 #   W5   $BENCH/cpp-dbg   300 C++ -g TUs, long mangled names
 #   W7   $BENCH/fs        same TUs, -ffunction-sections -fdata-sections
+#   CXXR $BENCH/cpp-rel   same C++ program without debug information (held out)
+#   AR   $BENCH/archive-density 1200-member archive at 1/25/100% extraction
+#   DSO  $BENCH/dso-rel   400 PIC C objects linked as a shared library
 #   W6   $BENCH/mold-link.rsp     mold self-link (real 700-object link)
 #   W8   $BENCH/mold-fs-link.rsp  same + --gc-sections
 #   refs $BENCH/refs/     bald reference outputs for byte-identity checks
@@ -85,6 +88,59 @@ EOF
         ( cd "$BENCH/mid$MID" && ls *.c | xargs -P "$(nproc)" -n 32 cc -c -O1 )
     fi
 done
+
+# A stable edited-object pair for the competitive relink measurement. The
+# canonical scorecard primes bald's incremental cache with s30.base.o, swaps
+# the same pathname to s30.edit.o, and compares that patch against Wild's full
+# relink of the edited input. Keeping the two variants here means compilation
+# is outside the timed window and identical in every round.
+if [ ! -f "$BENCH/mid201/s30.base.o" ] || [ ! -f "$BENCH/mid201/s30.edit.o" ]; then
+    log "MID: building stable base/edit variants for s30"
+    cp "$BENCH/mid201/s30.o" "$BENCH/mid201/s30.base.o"
+    printf 'int step31(int); int step30(int x) { return step31(x + 37); }\n' \
+        > "$BENCH/mid201/s30.edit.c"
+    cc -c -O1 -o "$BENCH/mid201/s30.edit.o" "$BENCH/mid201/s30.edit.c"
+fi
+
+# --- held-out archive extraction-density workloads -----------------------
+# One archive is replayed with three mains that reference a uniformly-spaced
+# 1%, 25%, or 100% of its members. These workloads are deliberately absent
+# from pgo-corpus.sh: they measure whether archive optimisations generalise
+# instead of scoring the profile on its own training data.
+AR_MEMBERS=1200
+AR_COUNT=$(find "$BENCH/archive-density" -maxdepth 1 -name 'member*.o' 2>/dev/null | wc -l)
+if [ "$AR_COUNT" -ne "$AR_MEMBERS" ] || [ ! -f "$BENCH/archive-density/libmembers.a" ] \
+   || [ ! -f "$BENCH/archive-density/main01.o" ] || [ ! -f "$BENCH/archive-density/main25.o" ] \
+   || [ ! -f "$BENCH/archive-density/main100.o" ]; then
+    log "AR: generating $AR_MEMBERS independent archive members"
+    mkdir -p "$BENCH/archive-density"
+    python3 - "$BENCH/archive-density" "$AR_MEMBERS" <<'PYEOF'
+import os, sys
+d, n = sys.argv[1], int(sys.argv[2])
+for i in range(n):
+    with open(os.path.join(d, f"member{i:04d}.c"), "w") as f:
+        f.write(f"int archive_member_{i:04d}(void) {{ return {(i * 17 + 3) & 255}; }}\n")
+for label, count in (("01", n // 100), ("25", n // 4), ("100", n)):
+    selected = [j * n // count for j in range(count)]
+    lines = [f"int archive_member_{i:04d}(void);" for i in selected]
+    lines += ["void _start(void) {", "  int result = 0;"]
+    lines += [f"  result += archive_member_{i:04d}();" for i in selected]
+    lines += [
+        '  __asm__ volatile("mov $60, %%rax; mov %0, %%rdi; syscall" :: "r"((long)(result & 63)) : "rax", "rdi");',
+        "  __builtin_unreachable();",
+        "}",
+    ]
+    with open(os.path.join(d, f"main{label}.c"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    expected = sum((i * 17 + 3) & 255 for i in selected) & 63
+    with open(os.path.join(d, f"main{label}.expected"), "w") as f:
+        f.write(str(expected) + "\n")
+PYEOF
+    ( cd "$BENCH/archive-density" &&
+      printf '%s\n' member*.c | TMPDIR=/tmp xargs -P "$(nproc)" -n 32 cc -c -O2 -fno-asynchronous-unwind-tables &&
+      ar crs libmembers.a member*.o &&
+      cc -c -O2 -fno-asynchronous-unwind-tables main01.c main25.c main100.c )
+fi
 
 # --- musl workload --------------------------------------------------------
 if command -v musl-gcc >/dev/null 2>&1 && [ ! -f "$BENCH/musl/main.o" ]; then
@@ -170,6 +226,44 @@ if [ ! -f "$BENCH/fs/tu299.cpp.o" ]; then
     log "W7: same TUs with -ffunction-sections -fdata-sections"
     gen_cpp "$BENCH/fs"
     ( cd "$BENCH/fs" && ls *.cpp | xargs -P "$(nproc)" -I{} g++ -c -O2 -g -fno-exceptions -fno-stack-protector -ffunction-sections -fdata-sections -o {}.o {} )
+fi
+CXXR_COUNT=$(find "$BENCH/cpp-rel" -maxdepth 1 -name 'tu*.cpp.o' 2>/dev/null | wc -l)
+if [ "$CXXR_COUNT" -ne "$TUS" ] || [ ! -f "$BENCH/cpp-rel/start.cpp.o" ]; then
+    log "CXXR: same C++ program at -O2 without debug information"
+    gen_cpp "$BENCH/cpp-rel"
+    ( cd "$BENCH/cpp-rel" && ls *.cpp | TMPDIR=/tmp xargs -P "$(nproc)" -I{} \
+        g++ -c -O2 -fno-exceptions -fno-stack-protector -o {}.o {} )
+fi
+
+# --- held-out shared-library workload ------------------------------------
+# This is release C/PIC rather than another debug executable. Every global
+# definition is reachable from score(), so the output validates dynamic
+# symbol creation and PIC relocations rather than winning by dropping inputs.
+DSO_OBJECTS=400
+DSO_COUNT=$(find "$BENCH/dso-rel" -maxdepth 1 -name 'unit*.o' 2>/dev/null | wc -l)
+if [ "$DSO_COUNT" -ne "$DSO_OBJECTS" ] || [ ! -f "$BENCH/dso-rel/score.o" ]; then
+    log "DSO: generating $DSO_OBJECTS PIC release objects"
+    mkdir -p "$BENCH/dso-rel"
+    python3 - "$BENCH/dso-rel" "$DSO_OBJECTS" <<'PYEOF'
+import os, sys
+d, n = sys.argv[1], int(sys.argv[2])
+for i in range(n):
+    with open(os.path.join(d, f"unit{i:03d}.c"), "w") as f:
+        f.write(f"unsigned dso_unit_{i:03d}(unsigned x) {{ return x * 33u + {i + 7}u; }}\n")
+lines = [f"unsigned dso_unit_{i:03d}(unsigned);" for i in range(n)]
+lines += ["unsigned score(void) {", "  unsigned x = 11u;"]
+lines += [f"  x = dso_unit_{i:03d}(x);" for i in range(n)]
+lines += ["  return x;", "}"]
+with open(os.path.join(d, "score.c"), "w") as f:
+    f.write("\n".join(lines) + "\n")
+x = 11
+for i in range(n):
+    x = (x * 33 + i + 7) & 0xffffffff
+with open(os.path.join(d, "score.expected"), "w") as f:
+    f.write(str(x) + "\n")
+PYEOF
+    ( cd "$BENCH/dso-rel" && ls *.c | TMPDIR=/tmp xargs -P "$(nproc)" -n 32 \
+        cc -c -O2 -fPIC -fno-asynchronous-unwind-tables )
 fi
 
 # --- W10: ripgrep DEBUG link ----------------------------------------------
@@ -268,8 +362,8 @@ print("\n".join(out))
 fi
 
 # --- byte-identity references with the current bald -----------------------
-log "building bald (release)"
-cargo build --release --manifest-path "$ROOT/Cargo.toml" >/dev/null 2>&1
+log "building bald (shipping PGO release)"
+"$ROOT/scripts/build-pgo.sh" >/dev/null 2>&1
 BALD="$ROOT/target/release/bald"
 mkdir -p "$BENCH/refs"
 # An existing reference is an ORACLE: it records what bald produced before
