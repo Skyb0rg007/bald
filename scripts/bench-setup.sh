@@ -25,7 +25,7 @@
 # them — pass BALD_REFRESH_REFS=1 to re-baseline on purpose.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-REF=/home/user/reference
+REF=${BALD_REFERENCE:-/home/user/reference}
 BENCH="$REF/bench"
 mkdir -p "$BENCH"
 log() { echo "==> $*"; }
@@ -108,6 +108,7 @@ fi
 # from pgo-corpus.sh: they measure whether archive optimisations generalise
 # instead of scoring the profile on its own training data.
 AR_MEMBERS=1200
+mkdir -p "$BENCH/archive-density"
 AR_COUNT=$(find "$BENCH/archive-density" -maxdepth 1 -name 'member*.o' 2>/dev/null | wc -l)
 if [ "$AR_COUNT" -ne "$AR_MEMBERS" ] || [ ! -f "$BENCH/archive-density/libmembers.a" ] \
    || [ ! -f "$BENCH/archive-density/main01.o" ] || [ ! -f "$BENCH/archive-density/main25.o" ] \
@@ -227,6 +228,7 @@ if [ ! -f "$BENCH/fs/tu299.cpp.o" ]; then
     gen_cpp "$BENCH/fs"
     ( cd "$BENCH/fs" && ls *.cpp | xargs -P "$(nproc)" -I{} g++ -c -O2 -g -fno-exceptions -fno-stack-protector -ffunction-sections -fdata-sections -o {}.o {} )
 fi
+mkdir -p "$BENCH/cpp-rel"
 CXXR_COUNT=$(find "$BENCH/cpp-rel" -maxdepth 1 -name 'tu*.cpp.o' 2>/dev/null | wc -l)
 if [ "$CXXR_COUNT" -ne "$TUS" ] || [ ! -f "$BENCH/cpp-rel/start.cpp.o" ]; then
     log "CXXR: same C++ program at -O2 without debug information"
@@ -240,6 +242,7 @@ fi
 # definition is reachable from score(), so the output validates dynamic
 # symbol creation and PIC relocations rather than winning by dropping inputs.
 DSO_OBJECTS=400
+mkdir -p "$BENCH/dso-rel"
 DSO_COUNT=$(find "$BENCH/dso-rel" -maxdepth 1 -name 'unit*.o' 2>/dev/null | wc -l)
 if [ "$DSO_COUNT" -ne "$DSO_OBJECTS" ] || [ ! -f "$BENCH/dso-rel/score.o" ]; then
     log "DSO: generating $DSO_OBJECTS PIC release objects"
@@ -291,8 +294,8 @@ if [ -d "$REF/ripgrep" ] && [ ! -f "$BENCH/rgd/link.rsp" ]; then
 { printf '=== LINK\n'; for a in "\$@"; do printf '%s\n' "\$a"; done; } >> "$CCLOG"
 for a in "\$@"; do
   case "\$a" in
-    /tmp/rustc*/symbols.o) cp -f "\$a" "$BENCH/rgd/symbols.o" ;;
-    /tmp/rustc*/raw-dylibs) rm -rf "$BENCH/rgd/raw-dylibs"; cp -a "\$a" "$BENCH/rgd/raw-dylibs" ;;
+    */rustc*/symbols.o) cp -f "\$a" "$BENCH/rgd/symbols.o" ;;
+    */rustc*/raw-dylibs) rm -rf "$BENCH/rgd/raw-dylibs"; cp -a "\$a" "$BENCH/rgd/raw-dylibs" ;;
     *.rcgu.o) cp -f "\$a" "$BENCH/rgd/obj/" ;;
   esac
 done
@@ -318,7 +321,12 @@ for a in shlex.split(lines[-1])[1:]:          # [1:] drops collect2 itself
     if skip: skip = False; continue
     if a in ("-plugin", "-o"): skip = True; continue
     if a.startswith("-plugin-opt") or a.startswith("-fuse-ld="): continue
-    a = re.sub(r"/tmp/rustc[A-Za-z0-9]+", rgd, a)   # symbols.o, raw-dylibs
+    # rustc used to put these directly under /tmp. Newer releases may put
+    # them under target/<profile>/deps instead; replace the complete temp
+    # prefix in either layout with the rescued self-contained directory.
+    prefix = "-L" if a.startswith("-L/") else ""
+    path = a[len(prefix):]
+    a = prefix + re.sub(r"^.*/rustc[A-Za-z0-9]+", rgd, path)  # symbols.o, raw-dylibs
     if a.endswith(".rcgu.o"):
         a = os.path.join(rgd, "obj", os.path.basename(a))
     out.append(a)

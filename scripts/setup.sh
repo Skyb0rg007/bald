@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-REF=/home/user/reference
+REF=${BALD_REFERENCE:-/home/user/reference}
 mkdir -p "$REF"
 
 # Run apt/install steps as root only if needed.

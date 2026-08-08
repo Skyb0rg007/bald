@@ -4,8 +4,10 @@ This directory contains the **small, reviewable control plane** for routing
 experiments. It must not contain cloned corpora, compiler outputs, raw timing
 runs, or packed datasets.
 
-The first completed two-stage pilot and its current no-ship conclusion are in
-[`PILOT-2026-08-08.md`](PILOT-2026-08-08.md).
+The first completed two-stage pilot and its then-current no-ship conclusion
+are in [`PILOT-2026-08-08.md`](PILOT-2026-08-08.md). The follow-up large-link
+wave establishes useful wider bands and records the next executor experiment
+in [`LARGE-WAVE-2026-08-08.md`](LARGE-WAVE-2026-08-08.md).
 
 ## First experiment: worker-pool width
 
