@@ -14,9 +14,34 @@ to validate a cheap pre-expansion `{8, 12}` router are in
 The rule, unseen repositories, loss, and pass/fail criteria were frozen before
 holdout collection in
 [`HOLDOUT-PLAN-2026-08-08.md`](HOLDOUT-PLAN-2026-08-08.md).
-The completed CMake/bat validation, its passing gate, and the deliberately
-limited opt-in decision are in
+The completed CMake/bat validation and its passing within-router gate are in
 [`HOLDOUT-RESULT-2026-08-08.md`](HOLDOUT-RESULT-2026-08-08.md).
+The later production-baseline gate, conservative default policy, and final
+measurements are in
+[`DEFAULT-ROUTER-2026-08-08.md`](DEFAULT-ROUTER-2026-08-08.md).
+
+## Default automatic policy
+
+Normal ELF links now route automatically; no environment variable or linker
+flag is required. When the host can supply at least twelve workers and neither
+`--threads` nor `RAYON_NUM_THREADS` specifies a width, the pre-expansion
+estimate selects:
+
+```text
+estimated bytes >= 24 MiB and command inputs >= 16  =>  bootstrap 4, post 12
+300 <= command inputs < 500                         =>  bootstrap 4, post 8
+otherwise                                           =>  established single pool
+```
+
+The post pool is precreated and primed, then retained while the four-worker
+bootstrap performs the fast-relink check and input expansion. Explicit thread
+settings preserve their historical single-pool meaning. Mach-O, COFF, small
+hosts, low-fan-in large archives, and other shapes outside the measured bands
+also retain the established path.
+
+`BALD_ROUTE_DIR` remains an opt-in *recording* control. The automatic policy
+uses only the cheap input count and byte estimate that exist before expansion;
+it neither requires nor emits workload records.
 
 ## First experiment: worker-pool width
 

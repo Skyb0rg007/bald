@@ -7,7 +7,9 @@ B=$1
 # one session's hardcoded scratchpad path, which made the script unrunnable
 # anywhere else.)
 S=${BALD_SCRATCH:-$(mktemp -d)}
-BENCH=/home/user/reference/bench
+BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
+MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
+MUSL_ROOT=${BALD_MUSL_ROOT:-/usr/lib/x86_64-linux-musl}
 T=$S/pgotrain
 rm -rf $T && mkdir -p $T
 # W5's response file is generated, not committed with the corpus.
@@ -26,7 +28,7 @@ $B @$S/w5.rsp -o $T/w5
 BALD_CACHE=0 $B @$S/w5.rsp -o $T/w5c
 
 # W6: mold self-link (dynamic, DSOs)
-cd /home/user/reference/mold/build
+cd "$MOLD_BUILD"
 $B @$BENCH/mold-link.rsp -o $T/w6
 $B @$BENCH/mold-link.rsp -o $T/w6
 BALD_CACHE=0 $B @$BENCH/mold-link.rsp -o $T/w6c
@@ -45,8 +47,12 @@ cd $BENCH
 $B @$BENCH/rgd/link.rsp -o $T/w10
 
 # musl static
-$B -o $T/musl /usr/lib/x86_64-linux-musl/crt1.o $BENCH/musl/main.o /usr/lib/x86_64-linux-musl/libc.a
-BALD_CACHE=0 $B -o $T/muslc /usr/lib/x86_64-linux-musl/crt1.o $BENCH/musl/main.o /usr/lib/x86_64-linux-musl/libc.a
+if [ -f "$MUSL_ROOT/crt1.o" ] && [ -f "$MUSL_ROOT/libc.a" ]; then
+    $B -o $T/musl $MUSL_ROOT/crt1.o $BENCH/musl/main.o $MUSL_ROOT/libc.a
+    BALD_CACHE=0 $B -o $T/muslc $MUSL_ROOT/crt1.o $BENCH/musl/main.o $MUSL_ROOT/libc.a
+else
+    echo "pgo-corpus: skipping musl (set BALD_MUSL_ROOT to its crt/lib directory)" >&2
+fi
 
 # Incremental ladder: prime / null / verified-null / patch-grow / patch-shrink
 cd $T

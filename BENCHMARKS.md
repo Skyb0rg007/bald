@@ -173,6 +173,42 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-08 (round 233): default-on measured workload routing
+
+The two-stage routing work is now active without an opt-in flag, behind a
+production-baseline eligibility gate. On an at-least-12-worker host, a normal
+ELF link uses a precreated `4 -> 12` route when its pre-expansion estimate is
+at least 24 MiB with at least 16 command inputs, and `4 -> 8` for the measured
+300-499-input byte-light band. All other shapes retain the existing single
+pool. `--threads` and `RAYON_NUM_THREADS` remain authoritative single-pool
+overrides; Mach-O and COFF are unchanged.
+
+This safety envelope is necessary because the frozen holdout gate compared
+actions *inside* the router, not the router with production. The first broad
+default made bat ~6% slower at eight workers and also exposed regressions in
+byte-light mold shapes. The 300-input lower edge is the first winning training
+point (W5 has 301 command inputs), rather than a threshold tuned to bat's 293.
+
+Final source-matched PGO default-vs-default A/B, 61 alternating samples per
+workload, affinity 0-47, cache disabled, unique outputs, every output executed:
+
+| workload | selected path | old median | new median | paired new/old |
+|---|---|---:|---:|---:|
+| W5 C++ debug | 4 -> 8 | 16.79 ms | 13.09 ms | **0.780** |
+| W10 Rust debug | 4 -> 12 | 56.58 ms | 52.24 ms | **0.922** |
+| CMake holdout | 4 -> 12 | 38.03 ms | 30.33 ms | **0.789** |
+| W1 | single | 14.29 ms | 13.97 ms | 0.965 |
+| W6 mold | single | 44.85 ms | 44.34 ms | 0.992 |
+| W8 mold + GC | single | 41.90 ms | 42.04 ms | 0.983 |
+| bat holdout | single | 67.86 ms | 68.24 ms | 0.988 |
+
+The 9/61/201-input checks were neutral and all 1,220 final timed A/B outputs
+executed.
+The PGO corpus script now accepts host-specific corpus roots and skips the
+optional musl case with a diagnostic when that sysroot is absent. The retained
+profile SHA-256 is
+`55c9cda54931773dcbc547230a93f720285bf135ae084b287eb766969a4b45df`.
+
 ## Update - 2026-08-08 (round 232): price the remaining phase barriers
 
 Round 231 found that changing how Rayon waits in serial gaps cannot pay because

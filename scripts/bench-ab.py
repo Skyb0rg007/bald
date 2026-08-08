@@ -18,8 +18,8 @@ on a busy host only mins and paired ratios mean anything.
 """
 import os, subprocess, sys, time, statistics, glob
 
-BENCH = "/home/user/reference/bench"
-MOLDB = "/home/user/reference/mold/build"
+BENCH = os.environ.get("BALD_BENCH_ROOT", "/home/user/reference/bench")
+MOLDB = os.environ.get("BALD_MOLD_BUILD", "/home/user/reference/mold/build")
 OUTD = "/dev/shm/bab"
 os.makedirs(OUTD, exist_ok=True)
 
@@ -43,6 +43,18 @@ WL = {
                    e)
        for n, e in ((9, 29), (61, 43), (201, 61))},
 }
+
+# Optional held-out applications. Keep their locations out of the repository:
+# the captures are local, large, and intentionally not part of the training
+# corpus, while these environment variables make the same A/B harness useful
+# on any host that has them.
+for name, cwd_var, rsp_var in (
+    ("cmake", "BALD_CMAKE_BUILD", "BALD_CMAKE_RSP"),
+    ("bat", "BALD_BAT_BUILD", "BALD_BAT_RSP"),
+):
+    cwd, rsp = os.environ.get(cwd_var), os.environ.get(rsp_var)
+    if cwd and rsp:
+        WL[name] = (cwd, [f"@{rsp}"], "version")
 
 
 def run(binary, wl, tag, threads=None):

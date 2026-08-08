@@ -130,17 +130,31 @@ fn main() {
     } else {
         Some(input_bytes_estimate(&parsed))
     };
-    // The two-stage control plane is an ELF-only experiment. Do not suppress
-    // normal global-pool setup for the Mach-O or COFF backends merely because
-    // their process inherited the experiment's environment variables.
+    // The forced two-stage control remains an ELF-only measurement facility.
+    // Normal ELF links with no explicit width may independently select the
+    // automatic route. Mach-O and COFF retain their established global pool.
+    let elf_input = !first_input_is_macho(&parsed) && !first_input_is_coff(&parsed);
     let route_bootstrap_workers = route::enabled()
         .then(pool::route_bootstrap_threads)
         .flatten()
-        .filter(|_| !first_input_is_macho(&parsed) && !first_input_is_coff(&parsed));
-    if let Some(estimate) = input_estimate.filter(|_| route_bootstrap_workers.is_none()) {
+        .filter(|_| elf_input);
+    let automatic_route = input_estimate.and_then(|estimate| {
+        (elf_input && route_bootstrap_workers.is_none())
+            .then(|| pool::automatic_route(parsed.threads, parsed.inputs.len(), estimate.bytes))
+            .flatten()
+    });
+    if let Some(estimate) =
+        input_estimate.filter(|_| route_bootstrap_workers.is_none() && automatic_route.is_none())
+    {
         pool::install_sized(parsed.threads, parsed.inputs.len(), estimate.bytes);
     }
-    match link(&parsed, defer_pool, input_estimate, route_bootstrap_workers) {
+    match link(
+        &parsed,
+        defer_pool,
+        input_estimate,
+        route_bootstrap_workers,
+        automatic_route,
+    ) {
         Ok(()) => {
             if let Some(fd) = done_fd {
                 // When the output became complete — the moment the caller is
@@ -299,12 +313,68 @@ fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TwoStagePlan {
+    bootstrap_workers: usize,
+    post_workers: usize,
+    lifecycle: route::PoolLifecycle,
+}
+
+fn two_stage_plan(
+    args: &args::Args,
+    forced_bootstrap_workers: Option<usize>,
+    automatic_route: Option<pool::AutomaticRoute>,
+) -> Result<Option<TwoStagePlan>> {
+    if let Some(bootstrap_workers) = forced_bootstrap_workers {
+        return Ok(Some(TwoStagePlan {
+            bootstrap_workers,
+            post_workers: pool::threads(args.threads),
+            lifecycle: route::pool_lifecycle()?,
+        }));
+    }
+    Ok(automatic_route.map(|plan| TwoStagePlan {
+        bootstrap_workers: plan.bootstrap_workers,
+        post_workers: plan.post_workers,
+        lifecycle: route::PoolLifecycle::Precreated,
+    }))
+}
+
+/// Finish a null/patch verdict, or return `None` when a full link is needed.
+fn complete_fast_relink(
+    verdict: input::cache::FastVerdict,
+    args: &args::Args,
+    timer: &mut Timer,
+) -> Option<Result<()>> {
+    match verdict {
+        input::cache::FastVerdict::Null => {
+            timer.phase("null-link");
+            Some(Ok(()))
+        }
+        input::cache::FastVerdict::Patch(plan) => match output::patch_output(&args.output, &plan) {
+            Ok(()) => {
+                input::cache::commit_patch(&plan);
+                timer.phase("patch-link");
+                Some(Ok(()))
+            }
+            Err(error) => {
+                if args.stats {
+                    eprintln!("bald: patch fell back to full link: {error}");
+                }
+                None
+            }
+        },
+        input::cache::FastVerdict::Full => None,
+    }
+}
+
 fn link(
     args: &args::Args,
     defer_pool: bool,
     input_estimate: Option<InputEstimate>,
     route_bootstrap_workers: Option<usize>,
+    automatic_route: Option<pool::AutomaticRoute>,
 ) -> Result<()> {
+    let automatic_route_deferred = input_estimate.is_none();
     // Route Mach-O inputs to the Mach-O backend. We detect the format by
     // peeking the magic of the first concrete input file.
     //
@@ -350,35 +420,39 @@ fn link(
     if args.map_file.is_some() || args.print_map {
         input::cache::veto_null();
     }
+
+    // A route known before the cache check supplies its own bootstrap pool.
+    // Run the parallel stat sweep inside that pool so `par_iter` cannot lazily
+    // create a second, global pool whose idle workers would contaminate the
+    // routed full link. If the cache hits, both local pools are leaked into
+    // imminent process exit, just like Bald's normal global one-shot pool.
+    if let Some(estimate) = input_estimate
+        && let Some(plan) = two_stage_plan(args, route_bootstrap_workers, automatic_route)?
+    {
+        return link_full_two_stage(args, estimate, &mut timer, plan, true);
+    }
+
     // The fast-relink check: a null link when nothing changed (stat sweep +
     // content re-verification of timestamp churn), or a shape-preserving
     // patch when changed objects drifted only in relocation-free bytes.
     // Both cost milliseconds where the full link costs tens to hundreds;
     // a patch that fails midway falls through to the full link, which
     // rewrites the output from scratch.
-    match input::cache::fast_relink() {
-        input::cache::FastVerdict::Null => {
-            timer.phase("null-link");
-            return Ok(());
-        }
-        input::cache::FastVerdict::Patch(plan) => match output::patch_output(&args.output, &plan) {
-            Ok(()) => {
-                input::cache::commit_patch(&plan);
-                timer.phase("patch-link");
-                return Ok(());
-            }
-            Err(e) => {
-                if args.stats {
-                    eprintln!("bald: patch fell back to full link: {e}");
-                }
-            }
-        },
-        input::cache::FastVerdict::Full => {}
+    if let Some(result) = complete_fast_relink(input::cache::fast_relink(), args, &mut timer) {
+        return result;
     }
     // The fast path declined, so the link is real: the pool is worth its
     // cost from here on.
     let input_estimate = input_estimate.unwrap_or_else(|| input_bytes_estimate(args));
-    if defer_pool && route_bootstrap_workers.is_none() {
+    let automatic_route = if automatic_route_deferred && route_bootstrap_workers.is_none() {
+        pool::automatic_route(args.threads, args.inputs.len(), input_estimate.bytes)
+    } else {
+        automatic_route
+    };
+    if let Some(plan) = two_stage_plan(args, route_bootstrap_workers, automatic_route)? {
+        return link_full_two_stage(args, input_estimate, &mut timer, plan, false);
+    }
+    if defer_pool {
         pool::install_sized(args.threads, args.inputs.len(), input_estimate.bytes);
     }
 
@@ -387,11 +461,7 @@ fn link(
     // Nested parallel operations can then enqueue directly from a worker
     // instead of injecting a fresh top-level job and blocking the main thread
     // at every phase.
-    if let Some(bootstrap_workers) = route_bootstrap_workers {
-        link_full_two_stage(args, input_estimate, &mut timer, bootstrap_workers)
-    } else {
-        rayon::scope(|_| link_full(args, input_estimate, &mut timer))
-    }
+    rayon::scope(|_| link_full(args, input_estimate, &mut timer))
 }
 
 fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
@@ -427,44 +497,57 @@ fn build_primed_route_pool(workers: usize) -> Result<rayon::ThreadPool> {
     Ok(pool)
 }
 
-/// Experimental two-stage execution used only with workload recording.
+/// Two-stage ELF execution for the normal automatic router and forced sweeps.
 ///
 /// The bootstrap pool is completely dropped before post-expand work begins.
-/// The fresh control builds its post pool afterward; precreated retains an
-/// already-ready pool while bootstrap runs, and prewarmed is the matched
-/// build/prime/drop placebo. Every lifecycle prices its construction in total
-/// time. The active post pool is leaked after the write, matching Bald's
-/// one-shot global-pool lifecycle and keeping teardown off the critical path.
+/// Automatic links use a retained precreated post pool. Forced measurement
+/// sweeps may additionally select fresh or prewarmed controls. Every lifecycle
+/// prices its construction in total time. The active post pool is leaked after
+/// the write, matching Bald's one-shot global-pool lifecycle and keeping
+/// teardown off the critical path.
 fn link_full_two_stage(
     args: &args::Args,
     input_estimate: InputEstimate,
     timer: &mut Timer,
-    requested_bootstrap_workers: usize,
+    plan: TwoStagePlan,
+    check_fast_relink: bool,
 ) -> Result<()> {
-    let pool_lifecycle = route::pool_lifecycle()?;
-    let requested_post_workers = pool::threads(args.threads);
     // This is an optimistic reusable-executor control: construction and
     // priming happen before expansion, then the pool is left idle while the
     // fixed bootstrap pool runs. Startup and total time still price the work;
     // post-expand time sees only the ready-pool transition. Expansion's CPU
     // and wall samples reveal whether those idle workers contaminate it.
-    let mut precreated_post_pool = match pool_lifecycle {
-        route::PoolLifecycle::Precreated => Some(build_primed_route_pool(requested_post_workers)?),
+    let mut precreated_post_pool = match plan.lifecycle {
+        route::PoolLifecycle::Precreated => Some(build_primed_route_pool(plan.post_workers)?),
         route::PoolLifecycle::Prewarmed => {
-            drop(build_primed_route_pool(requested_post_workers)?);
+            drop(build_primed_route_pool(plan.post_workers)?);
             None
         }
         route::PoolLifecycle::Fresh => None,
         route::PoolLifecycle::Single => unreachable!("two-stage lifecycle cannot be single"),
     };
     timer.phase("startup");
-    let bootstrap_pool = build_primed_route_pool(requested_bootstrap_workers)?;
+    let bootstrap_pool = build_primed_route_pool(plan.bootstrap_workers)?;
     let bootstrap_workers = bootstrap_pool.current_num_threads();
     // Keep bootstrap construction and Rayon's one-time process initialisation
     // out of the expansion sample. Without this boundary, creating the post
     // pool first appears to speed up expansion merely because it paid that
     // shared initialisation in `startup` instead.
     timer.phase("bootstrap-pool");
+    if check_fast_relink {
+        let verdict = bootstrap_pool.install(input::cache::fast_relink);
+        if let Some(result) = complete_fast_relink(verdict, args, timer) {
+            // These are one-shot process resources. Teardown before the main
+            // process notifies its caller would put an executor implementation
+            // detail back on the null/patch critical path.
+            std::mem::forget(bootstrap_pool);
+            if let Some(post_pool) = precreated_post_pool.take() {
+                std::mem::forget(post_pool);
+            }
+            return result;
+        }
+        timer.phase("fast-relink");
+    }
     let raw = bootstrap_pool.install(|| {
         if input_estimate.prefer_known_len {
             input::expand_inputs_known_lengths(&args.inputs, &args.lib_dirs, args.static_mode)
@@ -482,7 +565,7 @@ fn link_full_two_stage(
 
     let post_pool = match precreated_post_pool.take() {
         Some(pool) => pool,
-        None => build_primed_route_pool(requested_post_workers)?,
+        None => build_primed_route_pool(plan.post_workers)?,
     };
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
@@ -492,7 +575,7 @@ fn link_full_two_stage(
             input_estimate,
             timer,
             raw,
-            pool_lifecycle,
+            plan.lifecycle,
             bootstrap_workers,
             post_workers,
         )
