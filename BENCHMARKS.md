@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-225 rounds of updates follow, newest first. This section is the distillation:
+226 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,72 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-08 (round 226): replace the scoreboard with a falsifiable scorecard
+
+The old `bench-vs-all.sh` was not a competitive benchmark. It reused the same
+Bald output with caching enabled, then reported best-of-N: later Bald samples
+could be null relinks while Wild still performed full links. It also covered
+only a narrow synthetic/static set and accepted selectable object/run counts.
+It has been replaced by `scripts/bench-scorecard.py`; the old name is now a
+no-argument compatibility alias.
+
+There is one fixed protocol:
+
+- six PGO-trained workloads and seven held-out workloads (C++ release and
+  function sections, Rust release, a GC'd DSO, and 1/25/100% extraction from a
+  1,200-member archive);
+- 15 interleaved paired rounds, unique outputs, `BALD_CACHE=0`, direct exec,
+  output execution/call verification, and recursive input fingerprints;
+- matched 1/4/all-CPU sweeps on five representative workloads plus a
+  one-object edited relink;
+- linker/verification/build environments scrub ambient Bald, Wild, Rayon,
+  loader, allocator, compiler, and Cargo profile overrides;
+- exact commits, binary/PGO hashes, toolchains, CPU affinity, start/end load,
+  total descendant CPU, sampled aggregate RSS, output size, and every raw
+  sample in `/tmp/bald-scorecard.json`;
+- Wild-median/Bald-median ratios, paired bootstrap intervals per row, and
+  paired-bootstrap intervals for each equal-workload geomean.
+
+The new DSO row immediately found a real correctness bug: `--shared
+--gc-sections` discarded externally visible definitions because a DSO has no
+entry-point reachability root, then emitted their dynamic symbols as absolute
+zero. Default/protected final definitions are now shared-link GC roots.
+The focused regression, the complete release suite (174 ELF integration tests
+plus the workspace), and 2,966 DSO-fuzzer cases pass. Against the exact
+pre-fix PGO binary, the instruction gate was +0.00% on W6/W8/W10 and at most
++0.17% on any full-link row.
+
+Clean scorecard provenance: Bald `1702e50`,
+`e2aa845fdfd4c79851f78ad1f9fdd3801a852d788e2226e5b613178e5a9439e4`;
+Wild `a94adbeef5f8280ee86e2c9168b705bf46cd1807`,
+`b55040288b35833f49ee39483511319162b34345fbbc7b230ed80973a0736fcd`;
+Intel i9-14900K, CPUs 0-15. Host load was high but recorded (8.96 -> 7.00);
+the interleaved result therefore reports medians and uncertainty, not minima.
+
+| workload | set | Bald median ms | Wild median ms | Wild/Bald [95% CI] |
+|---|---|---:|---:|---:|
+| musl | trained | 3.28 | 5.52 | 1.683 [1.623, 1.819] |
+| W1 | trained | 7.25 | 15.12 | 2.084 [1.883, 2.132] |
+| W5 | trained | 7.00 | 9.57 | 1.366 [1.335, 1.494] |
+| W6 no-GC | trained | 27.95 | 33.63 | 1.203 [1.143, 1.231] |
+| W8 GC | trained | 28.35 | 33.96 | 1.198 [1.165, 1.224] |
+| W10 Rust debug | trained | 31.56 | 39.48 | 1.251 [1.202, 1.286] |
+| W7 function sections | held-out | 7.29 | 9.46 | 1.298 [1.275, 1.445] |
+| C++ release | held-out | 4.76 | 7.38 | 1.549 [1.389, 1.595] |
+| Rust release | held-out | 18.01 | 23.71 | 1.317 [1.259, 1.405] |
+| shared DSO | held-out | 4.61 | 6.57 | 1.425 [1.318, 1.484] |
+| archive 1% | held-out | 3.05 | 4.51 | 1.475 [1.371, 1.677] |
+| archive 25% | held-out | 3.11 | 4.81 | 1.548 [1.435, 1.575] |
+| archive 100% | held-out | 3.98 | 5.37 | 1.349 [1.305, 1.452] |
+
+The trained equal-workload geomean is **1.433x [1.405, 1.463]**; the held-out
+geomean is **1.420x [1.386, 1.457]**. The edited relink is 1.631x. Scaling
+shows the next target clearly: at 16 threads Rust release was 0.834x (interval
+crosses parity) and archive-100 was 1.019x. Bald's advantage is decisive at
+1-4 threads and in the default-policy aggregate, but max-core efficiency is
+not yet a universal win. This is one host; the script explicitly says that a
+broad hardware claim requires the identical command on another CPU family.
 
 ## Update — 2026-08-08 (round 225): put archive member names in the link arena
 
