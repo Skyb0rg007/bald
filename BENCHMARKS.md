@@ -173,6 +173,53 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-08 (round 228): replacing Rayon is a measured no
+
+Rayon is visible everywhere in the source (49 `par_iter` sites, 14
+`into_par_iter`, seven `par_chunks`, six `par_iter_mut`, nested `join`s and
+scoped tasks), so the right question was not whether another pool can run a
+closure. A replacement has to preserve ordered indexed collection, nested
+fork/join, scoped borrowing, panic propagation, and the one-thread "help while
+waiting" guarantee used by the resolve/GC handoff. Crossbeam's deque supplies
+the queue primitive, not those semantics; a generic thread pool supplies less.
+
+This round tested the scheduler hypotheses behind a custom pool while leaving
+the iterator bodies fixed:
+
+- **Prompt blocking is uniformly worse.** A local Rayon-core build shortened
+  the idle window from 32 yields to one. Across 21 interleaved pairs, candidate
+  paired medians were musl 1.061, W1 1.085, W5 1.142, W6 1.045, W8 1.040 and
+  W10 1.055 (candidate/control; lower is better). Four yields remained worse
+  on every row except noisy W10: 1.082/1.063/1.053/1.053/1.037/1.009. The
+  active window is phase-to-phase latency, not merely waste.
+- **Replacing `sched_yield` with PAUSE moves rather than removes the cost.**
+  On W6 it removed 4,928 traced `sched_yield` calls, but the shorter effective
+  idle delay made workers enter the blocking protocol repeatedly: futex calls
+  rose from 195 to 8,546. Batched PAUSE variants were neutral-to-worse in wall
+  time, with W6 minima 4-5% behind in the cleanest windows.
+- **Making the installing thread Rayon worker 0 does not pay.** This removes a
+  spawned worker and the top-level inject/block handoff. A mandatory PGO
+  retrain removed the initial false 5-10% regression, after which the
+  deterministic gate read W1 -0.03%, W5 +0.29%, W6 +0.92%, W8 +0.83%, W10
+  +0.84%, musl -0.14%, and W6 null -1.35%. Wall time had no consistent win.
+  Saving the null-path handoff is not worth adding work to every large link.
+- **FIFO/breadth-first scheduling is structurally wrong here.** W1 regressed
+  29% and W5 14%; W6 overflowed a worker stack. Bald's nested joins require
+  depth-first execution both for locality and to bound live recursion.
+
+The older instruction profile already bounded Rayon's true bridge/core cost
+at about 360k instructions (1.3% on that link); large-looking bridge frames
+contained bald's inlined loop bodies. Nothing in the now-larger workload has
+produced contrary evidence. A bespoke scheduler would therefore introduce the
+largest new unsafe concurrency surface in the linker to chase a sub-percent
+ceiling, while the measured idle-policy alternatives lose 3-14%.
+
+**Decision: retain Rayon.** Reconsider only with a profile that attributes a
+material share (set the bar at 5%) to external scheduling code at a fixed
+thread count, or with a process model that can keep a pool alive across links.
+The current early-fork design necessarily creates every worker after the fork,
+so changing pool libraries cannot erase thread startup.
+
 ## Update - 2026-08-08 (round 227): retrain PGO; beat Wild at max-core Rust release
 
 Round 226's apparent remaining loss was not reproducible. Its nine-pair,
