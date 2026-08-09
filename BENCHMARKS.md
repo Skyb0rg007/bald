@@ -173,6 +173,19 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-09 (round 239): BusyBox holdout is uncollectable
+
+The next untouched repository protocol froze BusyBox 1.37.0 at commit
+`be7d1b7b1701d225379bc1665487ed0871b592a5` with an unmodified `defconfig`.
+Its build fails before linking because `networking/tc.c` expects legacy CBQ
+definitions absent from Ubuntu's installed `linux-libc-dev 6.8.0-101.101`
+headers. No candidate ran and no timings were observed.
+
+The protocol prohibited disabling an applet or patching the source after
+inspection, so this is an uncollectable workload rather than a routing pass or
+fail. Full details are in
+`routing/BUSYBOX-HOLDOUT-RESULT-2026-08-09.md`.
+
 ## Update - 2026-08-09 (round 238): ship bounded archive rescue
 
 The frozen endpoint-sample clause is now implemented in the automatic ELF
