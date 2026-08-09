@@ -156,6 +156,10 @@ Hexyl training links plus repeated generated boundary cells; the sealed batch
 did not contain a changed lower-leaf project. Git remains below its count edge
 and retains the archive-rescue `4 -> 12` route.
 
+An independent extension aimed specifically at closing that lower-leaf
+coverage gap is frozen, before release lookup or source access, in
+[`SINGLE8-EXTENSION-PLAN-2026-08-09.md`](SINGLE8-EXTENSION-PLAN-2026-08-09.md).
+
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
 It runs only after the two original clauses decline, and therefore cannot
