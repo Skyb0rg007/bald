@@ -100,6 +100,10 @@ curl's frozen configure command is unavailable, so the required two changed
 repositories do not exist. The no-verdict result and restored production
 policy are recorded in
 [`BOUNDARY-VALIDATION-RESULT-2026-08-09.md`](BOUNDARY-VALIDATION-RESULT-2026-08-09.md).
+The follow-up systematic C++ grid, larger predeclared real-project population,
+training/validation split, and anti-overfitting rules are frozen before any
+new data collection in
+[`DENSITY-DATA-PLAN-2026-08-09.md`](DENSITY-DATA-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
