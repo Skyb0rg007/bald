@@ -79,6 +79,12 @@ and requires one byte-identical output hash. This is a validation tool: freeze
 the workload and acceptance rule before using its oracle columns to judge a
 policy.
 
+For a new workload whose established pool width is intentionally unknown,
+pass a comma-separated set such as `--single-workers 8,12,24`. The summary
+uses the fastest explicit single-pool median as its baseline while retaining
+every arm separately. A single value remains accepted for reproducing older
+frozen protocols.
+
 ## First experiment: worker-pool width
 
 Set `BALD_ROUTE_DIR` to capture one schema-v3 JSON record per successful full

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Interleaved production-router audit for one Bald link invocation.
 
-The four action classes are the normal automatic policy, an explicit
-single-pool control, and one or more forced precreated two-stage routes. Bald's
-schema-v3 internal total is the objective, so compiler-driver startup is not
-part of the comparison. Every output is executed (unless --verify=exists) and
-must be byte-identical across actions.
+The action classes are the normal automatic policy, one or more explicit
+single-pool controls, and one or more forced precreated two-stage routes.
+Bald's schema-v3 internal total is the objective, so compiler-driver startup
+is not part of the comparison. Every output is executed (unless
+--verify=exists) and must be byte-identical across actions.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--runs", type=positive_int, default=31)
     parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--single-workers", type=positive_int, required=True)
+    parser.add_argument("--single-workers", type=worker_list, required=True)
     parser.add_argument(
         "--route-workers", type=worker_list, default=worker_list("8,12")
     )
@@ -121,8 +121,8 @@ def main() -> int:
 
     actions: list[tuple[str, str, int | None]] = [
         ("automatic", "automatic", None),
-        (f"single-{args.single_workers}", "single", args.single_workers),
     ]
+    actions.extend((f"single-{n}", "single", n) for n in args.single_workers)
     actions.extend((f"route-{n}", "route", n) for n in args.route_workers)
     samples: dict[str, list[int]] = {name: [] for name, _, _ in actions}
     routes: dict[str, set[tuple[str, int, int]]] = {
@@ -232,13 +232,16 @@ def main() -> int:
             raise RuntimeError(f"{name} used inconsistent routes: {sorted(observed)}")
 
     medians = {name: statistics.median(values) for name, values in samples.items()}
-    baseline_name = f"single-{args.single_workers}"
+    baseline_name = min(
+        (f"single-{n}" for n in args.single_workers), key=medians.__getitem__
+    )
     baseline = medians[baseline_name]
     best = min(medians.values())
     result = {
         "runs": args.runs,
         "seed": args.seed,
         "output_sha256": next(iter(output_hashes)),
+        "single_baseline": baseline_name,
         "actions": {
             name: {
                 "route": list(next(iter(routes[name]))),
@@ -256,6 +259,8 @@ def main() -> int:
             destination.write("\n")
 
     print("\n  action       route       median ms   minimum ms   vs single   regret")
+    if len(args.single_workers) > 1:
+        print(f"  best explicit single-pool baseline: {baseline_name}")
     for name, _, _ in actions:
         route = next(iter(routes[name]))
         print(
