@@ -50,6 +50,9 @@ are frozen before source inspection in
 The successful capture does not exercise a changed automatic width, so its
 frozen no-verdict result is recorded in
 [`RSYNC-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](RSYNC-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
+Its untouched replacement, a frozen size-optimized terminal Vim build, is
+specified before source inspection in
+[`VIM-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md`](VIM-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
