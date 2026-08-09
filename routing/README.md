@@ -121,8 +121,6 @@ width, the pre-expansion estimate selects. Worker widths are capped by
 available capacity, and two-stage actions require capacity for twelve workers:
 
 ```text
-192 <= command inputs < 300 and estimated bytes >= 16 MiB
-                                                     =>  single 8
 300 <= command inputs < 500 and estimated bytes >= 24 MiB
                                                      =>  single 12
 estimated bytes >= 24 MiB and command inputs >= 16  =>  bootstrap 4, post 12
@@ -148,16 +146,15 @@ high-count density correction produces the large W1 improvement while
 retaining denser mold links. Hosts with fewer workers use their available
 capacity. Explicit overrides continue to bypass all automatic sizing.
 
-The moderate single-pool leaves avoid constructing and idling a separate
+The moderate single-pool leaf avoids constructing and idling a separate
 four-worker expansion pool when the same link class consistently benefits
-from one executor. The upper leaf is independently validated by LSD,
-Bandwhich, and Watchexec. The lower leaf is supported by the fresh Pastel and
-Hexyl training links plus repeated generated boundary cells; the sealed batch
-did not contain a changed lower-leaf project. Git remains below its count edge
-and retains the archive-rescue `4 -> 12` route.
+from one executor. It is independently validated by LSD, Bandwhich, and
+Watchexec. Git remains below its count edge and retains the archive-rescue
+`4 -> 12` route.
 
-An independent extension aimed specifically at closing that lower-leaf
-coverage gap is frozen, before release lookup or source access, in
+The proposed lower single-eight leaf was tested in an independently frozen
+extension and removed after Fastmod failed its per-project gate. The protocol
+and eligibility freeze are in
 [`SINGLE8-EXTENSION-PLAN-2026-08-09.md`](SINGLE8-EXTENSION-PLAN-2026-08-09.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
