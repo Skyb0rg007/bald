@@ -172,6 +172,9 @@ protocol are frozen in
 The completed batch, one eligible link, no-verdict outcome, restored policy,
 and next-data requirement are recorded in
 [`MODERATE-SINGLE8-RESULT-2026-08-10.md`](MODERATE-SINGLE8-RESULT-2026-08-10.md).
+The unchanged candidate's larger second validation population is frozen before
+any upstream query or source collection in
+[`MODERATE-SINGLE8-SECOND-VALIDATION-PLAN-2026-08-10.md`](MODERATE-SINGLE8-SECOND-VALIDATION-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
