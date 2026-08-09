@@ -23,6 +23,8 @@ The next untouched production-policy validation is frozen before capture in
 [`GIT-HOLDOUT-PLAN-2026-08-09.md`](GIT-HOLDOUT-PLAN-2026-08-09.md).
 Its completed failing result and the newly exposed archive-estimation gap are
 in [`GIT-HOLDOUT-RESULT-2026-08-09.md`](GIT-HOLDOUT-RESULT-2026-08-09.md).
+The follow-up counterfactual rejects naive head/tail sampling in
+[`ESTIMATOR-AUDIT-2026-08-09.md`](ESTIMATOR-AUDIT-2026-08-09.md).
 
 ## Default automatic policy
 

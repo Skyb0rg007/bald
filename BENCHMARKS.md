@@ -173,6 +173,25 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-09 (round 236): naive order-independent estimates are unsafe
+
+The first follow-up to Git tested the obvious local fix without changing the
+linker: replace the first-64-input byte sample with head-32/tail-32, evenly
+spaced 64, or all inputs until the 24 MiB decision. The captured-corpus audit
+reproduced the production Git/CMake/bat estimates exactly.
+
+Head/tail finds Git's late archives and changes 14.7 MB/single to 29.9 MB/12,
+but it also changes bat from 12.8 MB/single to 26.7 MB/12 and W6/W8 from 5.0
+MB/single to an inflated 272.5 MB/12. Even a full scan crosses 24 MiB on all
+three known fallback shapes. W5, W10, and CMake retain their current actions.
+
+The estimator and eligibility rule are coupled: the prefix's underestimation
+currently protects known regressions as well as causing the Git miss. A safe
+candidate needs another cheap feature and a new frozen repository. No runtime
+policy change was accepted. The reusable audit is
+`scripts/route-estimate-audit.py`; full results are in
+`routing/ESTIMATOR-AUDIT-2026-08-09.md`.
+
 ## Update - 2026-08-09 (round 235): Git exposes an archive-estimation routing miss
 
 The exact round-234 production policy was frozen before cloning or inspecting
