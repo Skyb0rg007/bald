@@ -41,6 +41,9 @@ Linux UAPI headers. The no-verdict result is recorded in
 [`BUSYBOX-HOLDOUT-RESULT-2026-08-09.md`](BUSYBOX-HOLDOUT-RESULT-2026-08-09.md).
 Its untouched replacement is frozen before source inspection in
 [`TOYBOX-HOLDOUT-PLAN-2026-08-09.md`](TOYBOX-HOLDOUT-PLAN-2026-08-09.md).
+The completed Toybox result exposes a separate count-based single-pool sizing
+miss and is recorded in
+[`TOYBOX-HOLDOUT-RESULT-2026-08-09.md`](TOYBOX-HOLDOUT-RESULT-2026-08-09.md).
 
 ## Default automatic policy
 

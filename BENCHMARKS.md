@@ -173,6 +173,26 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-09 (round 240): Toybox exposes a single-pool sizing miss
+
+The replacement untouched holdout built Toybox 0.8.11 at commit
+`122bbe602f50b7fe747751370035f6fd55e674d0`. Its final link has 219 command
+inputs but only a 2.1 MB estimate and 1.47 MB of direct object bytes. The
+two-stage table correctly declines it, after which the established count rule
+selects a single 13-worker pool.
+
+Two 31-run/action sessions measured automatic at 11.418/10.887 ms and the
+frozen best single-4 control at 8.823/8.686 ms. Equal-session regression and
+regret are 27.38%; the worst session is 29.42%, decisively failing every frozen
+performance gate. All 496 outputs executed as `toybox true` and retained one
+hash.
+
+This is independent of the late-archive rescue. Toybox is now training
+evidence for the older single-pool count formula; no production rule changes
+from one repository. The next offline audit must distinguish Toybox from W1
+and the synthetic 201-input boundary using only pre-installation features.
+Full results are in `routing/TOYBOX-HOLDOUT-RESULT-2026-08-09.md`.
+
 ## Update - 2026-08-09 (round 239): BusyBox holdout is uncollectable
 
 The next untouched repository protocol froze BusyBox 1.37.0 at commit
