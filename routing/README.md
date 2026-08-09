@@ -67,6 +67,9 @@ regression checks, and strengthened production sweep are recorded in
 The next untouched repository and paired acceptance boundary are frozen before
 source collection in
 [`TMUX-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md`](TMUX-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md).
+The eligible 159-input link changes from nine workers to the four-worker
+oracle and passes both 101-pair sessions; the completed result is in
+[`TMUX-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](TMUX-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
 
 ## Default automatic policy
 
