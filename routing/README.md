@@ -34,6 +34,8 @@ forced-route false positive, is in
 The implemented rule and its complete correctness, PGO, instruction-count,
 production-link, and regression-corpus gates are recorded in
 [`ARCHIVE-RESCUE-IMPLEMENTATION-2026-08-09.md`](ARCHIVE-RESCUE-IMPLEMENTATION-2026-08-09.md).
+The next untouched production-policy check is frozen before source inspection
+in [`BUSYBOX-HOLDOUT-PLAN-2026-08-09.md`](BUSYBOX-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
