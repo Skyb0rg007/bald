@@ -241,6 +241,11 @@ def main() -> int:
                     )
                 verify_output(args, output)
                 output_hashes.add(sha256(output))
+                # Large debug executables can be hundreds of MiB. Keeping one
+                # output per action and round until the end of a long sweep
+                # can exhaust even a generously sized tmpfs, although only
+                # the verified content hash is needed after this point.
+                output.unlink()
 
                 record = load_record(args.record_dir, before, workload_id)
                 route = record.get("route", {})
