@@ -92,6 +92,9 @@ The next threshold study freezes a ten-project batch, training/validation
 split, full-host topology audit, and anti-overfitting constraints before tag
 or source lookup in
 [`BOUNDARY-CALIBRATION-PLAN-2026-08-09.md`](BOUNDARY-CALIBRATION-PLAN-2026-08-09.md).
+Its fitted dense-link candidate, source and binary identities, training gates,
+and still-sealed four-project validation protocol are frozen in
+[`BOUNDARY-CANDIDATE-2026-08-09.md`](BOUNDARY-CANDIDATE-2026-08-09.md).
 
 ## Default automatic policy
 
