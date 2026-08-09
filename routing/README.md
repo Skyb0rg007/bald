@@ -73,6 +73,9 @@ oracle and passes both 101-pair sessions; the completed result is in
 The subsequent 2/4/8/12-CPU affinity matrix, small-host panic regression,
 override audit, and definition of the router's completed scope are in
 [`AFFINITY-MATRIX-2026-08-09.md`](AFFINITY-MATRIX-2026-08-09.md).
+The follow-up matched audit of already-free semantic fields, its no-ship
+decision, and the newly exposed byte-light moderate-fan-in miss are in
+[`SEMANTIC-FIELDS-AUDIT-2026-08-09.md`](SEMANTIC-FIELDS-AUDIT-2026-08-09.md).
 
 ## Default automatic policy
 
