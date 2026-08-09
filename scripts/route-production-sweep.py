@@ -47,6 +47,12 @@ def worker_list(text: str) -> list[int]:
     return result
 
 
+def optional_worker_list(text: str) -> list[int]:
+    if text == "none":
+        return []
+    return worker_list(text)
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -115,7 +121,10 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--route-workers", type=worker_list, default=worker_list("8,12")
+        "--route-workers",
+        type=optional_worker_list,
+        default=worker_list("8,12"),
+        help="comma-separated post-pool widths, or 'none'",
     )
     parser.add_argument("--bootstrap-workers", type=positive_int, default=4)
     parser.add_argument("--verify", choices=("run", "exists"), default="run")
