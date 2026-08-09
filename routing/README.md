@@ -21,6 +21,8 @@ measurements are in
 [`DEFAULT-ROUTER-2026-08-08.md`](DEFAULT-ROUTER-2026-08-08.md).
 The next untouched production-policy validation is frozen before capture in
 [`GIT-HOLDOUT-PLAN-2026-08-09.md`](GIT-HOLDOUT-PLAN-2026-08-09.md).
+Its completed failing result and the newly exposed archive-estimation gap are
+in [`GIT-HOLDOUT-RESULT-2026-08-09.md`](GIT-HOLDOUT-RESULT-2026-08-09.md).
 
 ## Default automatic policy
 

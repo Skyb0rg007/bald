@@ -173,6 +173,35 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-09 (round 235): Git exposes an archive-estimation routing miss
+
+The exact round-234 production policy was frozen before cloning or inspecting
+Git v2.46.0. Its new C holdout has 143 command inputs and a 14.7 MB early byte
+estimate, so the automatic policy retained its established 24-worker single
+pool. Expansion then revealed 1,601 selected archive members and 76.7 MB of
+input: the first-64-input estimator had sampled only the small builtin objects,
+while four large archives sat near the end of the command.
+
+Two sessions used 31 shuffled runs per action, Bald's internal total objective,
+fresh outputs, cache/null/fork disabled, and executable/hash verification:
+
+| session | automatic | single 24 | `4 -> 8` | `4 -> 12` | auto regret |
+|---|---:|---:|---:|---:|---:|
+| 1 | 25.015 ms | 23.996 ms | **22.129 ms** | 22.749 ms | 13.04% |
+| 2 | 23.569 ms | 22.684 ms | 21.221 ms | **20.663 ms** | 14.06% |
+
+All 248 outputs executed as `git --version` and shared one SHA-256. The frozen
+gate fails on 4.07% mean regression versus its control and 13.55% mean / 14.06%
+worst action regret. Automatic and control recorded the same single-pool
+lifecycle, so their small unpaired median separation is noise (paired ratios
+1.029 and 1.000); the reproduced signal is the 8-to-12-worker routed band.
+
+No production threshold changes in this round. Git is now training evidence.
+The next step is an offline head-and-tail/stratified estimator audit over all
+existing corpora, then a separately frozen whole-repository holdout before any
+new default. Full protocol and artifacts are in
+`routing/GIT-HOLDOUT-{PLAN,RESULT}-2026-08-09.md`.
+
 ## Update - 2026-08-09 (round 234): skip the unused bootstrap pool on repeated warm relinks
 
 The default two-stage router initially constructed both local pools before its
