@@ -277,10 +277,8 @@ fn archive_rescue_estimate(
     const MIN_HEAD_MEAN_BYTES: u64 = 32 << 10;
 
     // The rescue sits behind the complete production table. In particular,
-    // the moderate band's new single-pool subset must not become an unmeasured
-    // 4 -> 12 route merely because it no longer matches a two-stage action.
+    // it must not turn the measured moderate 4 -> 8 band into 4 -> 12.
     if pool::automatic_post_workers(inputs, Some(current_bytes)).is_some()
-        || pool::moderate_fan_in(inputs)
         || inputs < 16
         || head_inputs == 0
         || head_bytes < (head_inputs as u64).saturating_mul(MIN_HEAD_MEAN_BYTES)
