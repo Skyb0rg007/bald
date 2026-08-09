@@ -16,8 +16,10 @@ search path.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -41,6 +43,32 @@ def output_path(arguments: list[str]) -> str | None:
 def is_link(arguments: list[str], output: str | None) -> bool:
     compile_only = {"-c", "-E", "-S", "-M", "-MM", "-fsyntax-only"}
     return output is not None and not any(arg in compile_only for arg in arguments)
+
+
+def preserve_inputs(
+    directory: Path, record_id: str, arguments: list[str]
+) -> tuple[list[str], Path]:
+    input_directory = directory / f"{record_id}-inputs"
+    input_directory.mkdir(parents=True, exist_ok=False)
+    rewritten: list[str] = []
+    copied = 0
+    input_suffixes = {".a", ".dylib", ".lo", ".o", ".obj", ".rlib", ".so"}
+    for index, argument in enumerate(arguments):
+        source = Path(argument)
+        if not source.is_absolute():
+            source = Path.cwd() / source
+        if source.is_file() and (
+            source.suffix in input_suffixes or ".so." in source.name
+        ):
+            destination = input_directory / f"{index:04d}-{source.name}"
+            shutil.copy2(source, destination)
+            rewritten.append(str(destination))
+            copied += 1
+        else:
+            rewritten.append(argument)
+    if copied == 0:
+        raise RuntimeError("selected link had no preservable input files")
+    return rewritten, input_directory
 
 
 def write_record(directory: Path, record: dict[str, object]) -> Path:
@@ -85,22 +113,41 @@ def main() -> int:
 
     arguments = sys.argv[1:]
     output = output_path(arguments)
+    recorded_ns = time.time_ns()
+    record_id = f"compiler-{recorded_ns}-{os.getpid()}"
+    preserve_pattern = os.environ.get("BALD_CAPTURE_PRESERVE")
+    recorded_arguments = arguments
+    preserved_directory: Path | None = None
+    if (
+        preserve_pattern
+        and output is not None
+        and is_link(arguments, output)
+        and fnmatch.fnmatch(output, preserve_pattern)
+    ):
+        recorded_arguments, preserved_directory = preserve_inputs(
+            Path(directory_text), record_id, arguments
+        )
     record = {
         "schema": "bald.compiler-capture",
         "version": 1,
-        "recorded_unix_ns": time.time_ns(),
+        "recorded_unix_ns": recorded_ns,
         "pid": os.getpid(),
         "cwd": os.getcwd(),
         "compiler": str(real),
-        "arguments": arguments,
+        "arguments": recorded_arguments,
+        "original_arguments": arguments if preserved_directory is not None else None,
         "output": output,
         "link": is_link(arguments, output),
+        "preserved_input_directory": (
+            str(preserved_directory) if preserved_directory is not None else None
+        ),
     }
     write_record(Path(directory_text), record)
 
     environment = os.environ.copy()
     environment.pop("BALD_CAPTURE_COMPILER", None)
     environment.pop("BALD_CAPTURE_DIR", None)
+    environment.pop("BALD_CAPTURE_PRESERVE", None)
     os.execve(real, [str(real), *arguments], environment)
     raise AssertionError("execve returned")
 
