@@ -88,6 +88,10 @@ are frozen before upstream query or source inspection in
 fd is byte-large, so it cannot test that split; the no-verdict result, retained
 corpus census, and candidate rejection are in
 [`MODERATE-SUB16-HOLDOUT-RESULT-2026-08-09.md`](MODERATE-SUB16-HOLDOUT-RESULT-2026-08-09.md).
+The next threshold study freezes a ten-project batch, training/validation
+split, full-host topology audit, and anti-overfitting constraints before tag
+or source lookup in
+[`BOUNDARY-CALIBRATION-PLAN-2026-08-09.md`](BOUNDARY-CALIBRATION-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
