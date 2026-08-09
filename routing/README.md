@@ -95,7 +95,8 @@ estimate selects:
 
 ```text
 estimated bytes >= 24 MiB and command inputs >= 16  =>  bootstrap 4, post 12
-300 <= command inputs < 500                         =>  bootstrap 4, post 8
+300 <= command inputs < 500 and bytes >= 16 MiB     =>  bootstrap 4, post 8
+300 <= command inputs < 500 and bytes unavailable   =>  bootstrap 4, post 8
 otherwise, dense first 32 and raw head+tail >= 24 MiB
                                                      =>  bootstrap 4, post 12
 otherwise                                           =>  established single pool
@@ -106,6 +107,7 @@ single-pool fallback applies these corrections before its established
 one-worker-per-16-input baseline:
 
 ```text
+300 <= command inputs < 500 and bytes < 16 MiB      =>  4 workers
 estimated bytes >= 8 MiB                            =>  physical-core width
 command inputs < 300 and estimated bytes < 4 MiB   =>  4 workers
 command inputs >= 512 and bytes/input < 4 KiB      =>  cap at 8 workers
@@ -114,16 +116,18 @@ otherwise                                           =>  established width
 
 The sub-300 correction is independently validated by the tmux holdout; the
 high-count density correction produces the large W1 improvement while
-retaining denser mold links. Hosts with fewer workers use their available
+retaining denser mold links. The moderate sub-16-MiB correction is frozen
+pending its untouched fd validation and deliberately leaves the eza
+counterexample on `4 -> 8`. Hosts with fewer workers use their available
 capacity. Explicit overrides continue to bypass all automatic sizing.
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
-It runs only after the two original clauses decline, and therefore cannot
-replace their measured actions. The normal first-64 estimate already prices
-the head; the rescue adds at most 32 tail metadata probes. Explicit thread
-controls, forced experimental routes, and non-ELF links do not pay those
-additional probes.
+It runs only after the byte-large clause and the whole reserved moderate band
+decline, and therefore cannot replace their measured actions. The normal
+first-64 estimate already prices the head; the rescue adds at most 32 tail
+metadata probes. Explicit thread controls, forced experimental routes, and
+non-ELF links do not pay those additional probes.
 
 The post pool is precreated and primed, then retained while the four-worker
 bootstrap performs input expansion. The first fast-relink check after a full
