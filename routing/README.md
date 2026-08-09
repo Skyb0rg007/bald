@@ -53,6 +53,9 @@ frozen no-verdict result is recorded in
 Its untouched replacement, a frozen size-optimized terminal Vim build, is
 specified before source inspection in
 [`VIM-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md`](VIM-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md).
+It also leaves the automatic width unchanged, while exposing a preliminary
+four-worker signal for offline study; the no-verdict result is in
+[`VIM-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](VIM-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
 
 ## Default automatic policy
 
