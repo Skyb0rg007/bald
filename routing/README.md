@@ -70,6 +70,9 @@ source collection in
 The eligible 159-input link changes from nine workers to the four-worker
 oracle and passes both 101-pair sessions; the completed result is in
 [`TMUX-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](TMUX-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
+The subsequent 2/4/8/12-CPU affinity matrix, small-host panic regression,
+override audit, and definition of the router's completed scope are in
+[`AFFINITY-MATRIX-2026-08-09.md`](AFFINITY-MATRIX-2026-08-09.md).
 
 ## Default automatic policy
 
