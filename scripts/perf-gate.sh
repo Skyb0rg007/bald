@@ -45,6 +45,7 @@ BALD=$PWD/target/release/bald
 CONTROL=$1
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
 MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
+W10_RSP=${BALD_W10_RSP:-$BENCH/rgd/link.rsp}
 TOL_BP=150 # basis points: fail only above +1.50%
 
 if ! command -v valgrind >/dev/null; then
@@ -60,7 +61,7 @@ if [ ! -d "$MOLD_BUILD" ]; then
     exit 1
 fi
 for f in "$BENCH/mold-link.rsp" "$BENCH/mold-fs-link.rsp" \
-         "$BENCH/rgd/link.rsp" "$BENCH/musl/main.o" \
+         "$W10_RSP" "$BENCH/musl/main.o" \
          /usr/lib/x86_64-linux-musl/crt1.o \
          /usr/lib/x86_64-linux-musl/libc.a; do
     if [ ! -f "$f" ]; then
@@ -184,7 +185,7 @@ run_pair w1 "$BENCH/w1" "${W1_ARGS[@]}"
 run_pair w5 "$BENCH" "@$T/w5.rsp"
 run_pair w6 "$MOLD_BUILD" "@$BENCH/mold-link.rsp"
 run_pair w8 "$MOLD_BUILD" "@$BENCH/mold-fs-link.rsp"
-run_pair w10 "$BENCH" "@$BENCH/rgd/link.rsp"
+run_pair w10 "$BENCH" "@$W10_RSP"
 run_pair musl "$BENCH" /usr/lib/x86_64-linux-musl/crt1.o \
     "$BENCH/musl/main.o" /usr/lib/x86_64-linux-musl/libc.a
 BASE[w6null]=$(measure_null base "$CONTROL")
