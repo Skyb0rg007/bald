@@ -124,7 +124,7 @@ available capacity, and two-stage actions require capacity for twelve workers:
 300 <= command inputs < 500 and estimated bytes >= 24 MiB
                                                      =>  single 12
 estimated bytes >= 24 MiB and command inputs >= 16  =>  bootstrap 4, post 12
-300 <= command inputs < 500                         =>  bootstrap 4, post 8
+300 <= command inputs < 500                         =>  single 8
 otherwise, dense first 32 and raw head+tail >= 24 MiB
                                                      =>  bootstrap 4, post 12
 otherwise                                           =>  established single pool
@@ -146,11 +146,14 @@ high-count density correction produces the large W1 improvement while
 retaining denser mold links. Hosts with fewer workers use their available
 capacity. Explicit overrides continue to bypass all automatic sizing.
 
-The moderate single-pool leaf avoids constructing and idling a separate
-four-worker expansion pool when the same link class consistently benefits
-from one executor. It is independently validated by LSD, Bandwhich, and
-Watchexec. Git remains below its count edge and retains the archive-rescue
-`4 -> 12` route.
+The byte-large moderate single-pool leaf avoids constructing and idling a
+separate four-worker expansion pool when the same link class consistently
+benefits from one executor. It is independently validated by LSD, Bandwhich,
+and Watchexec. The byte-light band keeps its existing eight-worker post width
+but no longer pays for a separate bootstrap pool; four opened real projects
+and 23 of 24 generated boundary sessions support that lifecycle correction,
+which is awaiting its separately frozen validation. Git remains below the
+count edge and retains the archive-rescue `4 -> 12` route.
 
 The proposed lower single-eight leaf was tested in an independently frozen
 extension and removed after Fastmod failed its per-project gate. The protocol
