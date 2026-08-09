@@ -104,6 +104,10 @@ The follow-up systematic C++ grid, larger predeclared real-project population,
 training/validation split, and anti-overfitting rules are frozen before any
 new data collection in
 [`DENSITY-DATA-PLAN-2026-08-09.md`](DENSITY-DATA-PLAN-2026-08-09.md).
+The fitted two-leaf single-pool candidate, source and binary identities,
+training evidence, retained regressions, and still-sealed validation protocol
+are frozen in
+[`DENSITY-CANDIDATE-2026-08-09.md`](DENSITY-CANDIDATE-2026-08-09.md).
 
 ## Default automatic policy
 
