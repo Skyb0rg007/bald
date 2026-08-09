@@ -76,6 +76,9 @@ override audit, and definition of the router's completed scope are in
 The follow-up matched audit of already-free semantic fields, its no-ship
 decision, and the newly exposed byte-light moderate-fan-in miss are in
 [`SEMANTIC-FIELDS-AUDIT-2026-08-09.md`](SEMANTIC-FIELDS-AUDIT-2026-08-09.md).
+The exact count-only correction and its next untouched Rust debug validation
+are frozen before upstream query or source inspection in
+[`MODERATE-BYTE-LIGHT-HOLDOUT-PLAN-2026-08-09.md`](MODERATE-BYTE-LIGHT-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
