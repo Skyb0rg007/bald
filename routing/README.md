@@ -25,6 +25,9 @@ Its completed failing result and the newly exposed archive-estimation gap are
 in [`GIT-HOLDOUT-RESULT-2026-08-09.md`](GIT-HOLDOUT-RESULT-2026-08-09.md).
 The follow-up counterfactual rejects naive head/tail sampling in
 [`ESTIMATOR-AUDIT-2026-08-09.md`](ESTIMATOR-AUDIT-2026-08-09.md).
+The bounded endpoint-sample candidate and its untouched Nginx validation are
+frozen in
+[`ARCHIVE-RESCUE-HOLDOUT-PLAN-2026-08-09.md`](ARCHIVE-RESCUE-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
