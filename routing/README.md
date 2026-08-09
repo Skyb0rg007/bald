@@ -165,6 +165,9 @@ The next targeted coverage extension for the moderate `4 -> 8` and
 high-count ultra-tiny leaves freezes its generated axes, fresh-project split,
 and evidence discipline before collection in
 [`DECISION-TREE-DATA-PLAN-2026-08-09.md`](DECISION-TREE-DATA-PLAN-2026-08-09.md).
+Its fitted lifecycle-only single-eight candidate and still-sealed validation
+protocol are frozen in
+[`MODERATE-SINGLE8-CANDIDATE-2026-08-10.md`](MODERATE-SINGLE8-CANDIDATE-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
