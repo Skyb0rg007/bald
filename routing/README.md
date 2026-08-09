@@ -58,6 +58,9 @@ four-worker signal for offline study; the no-verdict result is in
 [`VIM-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](VIM-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
 The next untouched candidate boundary is frozen before source inspection in
 [`NEOMUTT-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md`](NEOMUTT-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md).
+The candidate selects NeoMutt's correct four-worker width but fails the frozen
+end-to-end regression gate; the result and next audit direction are in
+[`NEOMUTT-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](NEOMUTT-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
 
 ## Default automatic policy
 
