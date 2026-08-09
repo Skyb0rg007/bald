@@ -382,15 +382,15 @@ mod input_estimate_tests {
     fn archive_rescue_requires_both_head_density_and_endpoint_bytes() {
         let head = 32 * (36 << 10);
         assert_eq!(
-            archive_rescue_estimate(143, 7 << 20, 6 << 20, head, 32, |_| 400 << 10),
+            archive_rescue_estimate(143, 14 << 20, 6 << 20, head, 32, |_| 400 << 10),
             None
         );
         assert_eq!(
-            archive_rescue_estimate(143, 7 << 20, 6 << 20, head, 32, |_| 800 << 10),
+            archive_rescue_estimate(143, 14 << 20, 6 << 20, head, 32, |_| 800 << 10),
             Some(head + 32 * (800 << 10))
         );
         assert_eq!(
-            archive_rescue_estimate(143, 7 << 20, 2 << 20, 32 * (31 << 10), 32, |_| 1 << 20,),
+            archive_rescue_estimate(143, 14 << 20, 2 << 20, 32 * (31 << 10), 32, |_| 1 << 20,),
             None
         );
     }

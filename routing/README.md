@@ -95,6 +95,11 @@ or source lookup in
 Its fitted dense-link candidate, source and binary identities, training gates,
 and still-sealed four-project validation protocol are frozen in
 [`BOUNDARY-CANDIDATE-2026-08-09.md`](BOUNDARY-CANDIDATE-2026-08-09.md).
+All three available sealed links already use the historical wide route and
+curl's frozen configure command is unavailable, so the required two changed
+repositories do not exist. The no-verdict result and restored production
+policy are recorded in
+[`BOUNDARY-VALIDATION-RESULT-2026-08-09.md`](BOUNDARY-VALIDATION-RESULT-2026-08-09.md).
 
 ## Default automatic policy
 
