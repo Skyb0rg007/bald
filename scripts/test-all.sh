@@ -27,6 +27,10 @@ echo "== Git file-size guard =="
 python3 scripts/check-git-size.py || exit 1
 echo
 
+echo "== routing harness checks =="
+python3 scripts/test-route-replay-compiler.py || exit 1
+echo
+
 echo "== test suite =="
 # NO `|| true` here. With `set -o pipefail` the pipeline reports cargo's
 # failure even when grep matched, so `|| true` ran `true` — and PIPESTATUS is

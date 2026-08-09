@@ -2,11 +2,12 @@
 """Replay one compiler capture through a selected linker directory.
 
 This is the companion to ``route-capture-compiler.py``.  It removes the
-capture's original output option, prepends a GCC-compatible ``-B`` linker
-directory, appends caller-supplied arguments, changes to the captured working
-directory, and replaces itself with the recorded compiler.  It is designed to
-be the command passed to ``route-production-sweep.py --compiler-driver``;
-that harness supplies Bald controls and a fresh output on every invocation.
+capture's original output and compiler-driver linker selection, supplies a
+GCC-compatible ``-B`` linker directory, appends caller-supplied arguments,
+changes to the captured working directory, and replaces itself with the
+recorded compiler.  It is designed to be the command passed to
+``route-production-sweep.py --compiler-driver``; that harness supplies Bald
+controls and a fresh output on every invocation.
 """
 
 from __future__ import annotations
@@ -18,7 +19,14 @@ import sys
 from pathlib import Path
 
 
-def without_output(arguments: list[str]) -> list[str]:
+def replay_arguments(arguments: list[str]) -> list[str]:
+    """Remove options that the replay harness must replace.
+
+    Modern rustc passes both a sysroot ``-B.../gcc-ld`` directory and
+    ``-fuse-ld=lld`` to GCC.  Merely prepending the experiment's ``-B`` path
+    leaves those later options authoritative and silently replays through
+    rust-lld instead of the selected linker.
+    """
     result: list[str] = []
     index = 0
     while index < len(arguments):
@@ -27,6 +35,15 @@ def without_output(arguments: list[str]) -> list[str]:
             index += 2
             continue
         if argument.startswith("-o") and len(argument) > 2:
+            index += 1
+            continue
+        if argument in {"-B", "-fuse-ld"} and index + 1 < len(arguments):
+            index += 2
+            continue
+        if argument.startswith("-B") and len(argument) > 2:
+            index += 1
+            continue
+        if argument.startswith("-fuse-ld="):
             index += 1
             continue
         result.append(argument)
@@ -67,7 +84,7 @@ def main() -> int:
     command = [
         str(compiler),
         f"-B{linker_dir}",
-        *without_output(captured_arguments),
+        *replay_arguments(captured_arguments),
         *args.argument,
     ]
     os.chdir(capture["cwd"])
