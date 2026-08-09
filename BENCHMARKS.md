@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-232 rounds of updates follow, newest first. This section is the distillation:
+237 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,29 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-09 (round 237): bounded archive rescue passes its Nginx holdout
+
+The endpoint-sample candidate was frozen before cloning or inspecting Nginx
+1.26.2. Its 129-input final link has a 4.8 MB production estimate and a
+35,836-byte first-32 mean, but the raw distinct first-32 plus last-32 sum is
+only 16.4 MB. The candidate therefore correctly retains the established
+single eight-worker pool. A scaled head/tail estimate would have incorrectly
+routed this link to 12 workers.
+
+Two 31-run/action shuffled sessions measured the candidate/automatic at
+10.835 and 10.344 ms versus 10.754 and 9.942 ms for the same explicit single-8
+lifecycle. Equal-session mean regression and regret are 2.40%, and the worst
+session is 4.05%, passing the frozen 3%/5% regression and 5%/10% regret gates.
+The negative classification matters: forced precreated `4 -> 12` regressed by
+13.61% and 25.15% in the two sessions. All 248 outputs executed as `nginx -v`
+and were byte-identical within Bald.
+
+This validates the candidate's restraint; its positive rescue evidence is
+still Git, now part of the training set. The frozen protocol permits
+implementation followed by the full correctness, PGO, and performance gates.
+No production policy changed in this round. Full results are in
+`routing/ARCHIVE-RESCUE-HOLDOUT-RESULT-2026-08-09.md`.
 
 ## Update - 2026-08-09 (round 236): naive order-independent estimates are unsafe
 

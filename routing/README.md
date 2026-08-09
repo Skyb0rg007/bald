@@ -28,6 +28,9 @@ The follow-up counterfactual rejects naive head/tail sampling in
 The bounded endpoint-sample candidate and its untouched Nginx validation are
 frozen in
 [`ARCHIVE-RESCUE-HOLDOUT-PLAN-2026-08-09.md`](ARCHIVE-RESCUE-HOLDOUT-PLAN-2026-08-09.md).
+Its passing result, including the important Nginx fallback rather than a
+forced-route false positive, is in
+[`ARCHIVE-RESCUE-HOLDOUT-RESULT-2026-08-09.md`](ARCHIVE-RESCUE-HOLDOUT-RESULT-2026-08-09.md).
 
 ## Default automatic policy
 
