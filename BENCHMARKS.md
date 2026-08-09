@@ -173,6 +173,43 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-09 (round 234): skip the unused bootstrap pool on repeated warm relinks
+
+The default two-stage router initially constructed both local pools before its
+fast-relink proof. That preserved full-link executor ordering but wasted the
+four-worker bootstrap pool whenever the proof returned `Null` or `Patch`.
+Simply deferring it for every cache-loaded invocation improved null links while
+regressing real changed-object full links about 2.5% internally, so that design
+was rejected.
+
+The accepted lifecycle uses one backward-compatible advisory bit in cache
+header padding. Full links clear it; successful null and patch links arm it.
+The first warm check after a full link therefore retains the established
+post-first/bootstrap-check order. Repeated warm links run the stat proof in the
+precreated post pool and only construct bootstrap after a `Full` verdict. A
+missing/old cache or failed hint write selects the conservative path, and
+explicit thread settings and forced experiments are unchanged.
+
+Exact-profile interleaved results against round 233:
+
+| workload | samples | paired candidate/control |
+|---|---:|---:|
+| W5 repeated null | 401 | **0.874** |
+| W10 repeated null | 401 | **0.874** |
+| W5 timestamp-churn null | 201 | **0.879** |
+| CMake repeated null | 401 | 1.002 |
+| W5 changed-object full link, wall | 201 | 0.999 |
+| W5 changed-object full link, internal total | 201 | 1.003 |
+
+Every changed-object sample classified as a full link, the two outputs were
+byte-identical on every iteration, and their exit codes matched. Cache-off
+full-link reruns were neutral (201-pair W5 0.982, W8 1.003); the broader 61-pair
+check was W10 0.987, W6 1.000, CMake 0.980, and bat 0.965. The retained profile
+SHA-256 is
+`c3b52fb57e7a923f12c58d2e27b6ef9ffdf9499dd11c495a6bb78b31f6d4ba2e`;
+the measured binary is
+`89b032aae3e6991e4d375c9acc103880148dad2eda6dd30a3e3d94f14a923982`.
+
 ## Update - 2026-08-08 (round 233): default-on measured workload routing
 
 The two-stage routing work is now active without an opt-in flag, behind a

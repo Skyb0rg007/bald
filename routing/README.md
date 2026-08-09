@@ -34,10 +34,14 @@ otherwise                                           =>  established single pool
 ```
 
 The post pool is precreated and primed, then retained while the four-worker
-bootstrap performs the fast-relink check and input expansion. Explicit thread
-settings preserve their historical single-pool meaning. Mach-O, COFF, small
-hosts, low-fan-in large archives, and other shapes outside the measured bands
-also retain the established path.
+bootstrap performs input expansion. The first fast-relink check after a full
+link also runs in that bootstrap pool. A successful null or patch verdict arms
+an advisory cache hint; repeated warm relinks run the check in the retained
+post pool and avoid constructing an otherwise-unused bootstrap pool. Every
+full link clears the hint, so ordinary edit-and-relink work keeps the measured
+full-link lifecycle. Explicit thread settings preserve their historical
+single-pool meaning. Mach-O, COFF, small hosts, low-fan-in large archives, and
+other shapes outside the measured bands also retain the established path.
 
 `BALD_ROUTE_DIR` remains an opt-in *recording* control. The automatic policy
 uses only the cheap input count and byte estimate that exist before expansion;

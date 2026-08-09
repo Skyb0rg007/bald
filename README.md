@@ -166,6 +166,9 @@ link against.
     stat) and stops: **~4-8 ms** where a full relink of the ~700-file
     mold link costs ~90 ms, and ~20× faster than wild on the same
     repeat-link. `BALD_NULL=0` disables.
+    On automatically routed workloads, repeated warm invocations also reuse
+    the retained post-expansion worker pool for this proof and avoid creating
+    an unused bootstrap pool; a full link automatically resets that choice.
   - *Shape-preserving patches.* A changed object with an identical
     section table, symbol table, relocations, and merge/eh-frame
     content — an edit that moves no addresses — is patched into the

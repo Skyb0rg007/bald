@@ -347,16 +347,19 @@ fn complete_fast_relink(
 ) -> Option<Result<()>> {
     match verdict {
         input::cache::FastVerdict::Null => {
+            input::cache::mark_recent_fast_relink();
             timer.phase("null-link");
             Some(Ok(()))
         }
         input::cache::FastVerdict::Patch(plan) => match output::patch_output(&args.output, &plan) {
             Ok(()) => {
                 input::cache::commit_patch(&plan);
+                input::cache::mark_recent_fast_relink();
                 timer.phase("patch-link");
                 Some(Ok(()))
             }
             Err(error) => {
+                input::cache::cancel_fast_relink();
                 if args.stats {
                     eprintln!("bald: patch fell back to full link: {error}");
                 }
@@ -421,15 +424,19 @@ fn link(
         input::cache::veto_null();
     }
 
-    // A route known before the cache check supplies its own bootstrap pool.
-    // Run the parallel stat sweep inside that pool so `par_iter` cannot lazily
-    // create a second, global pool whose idle workers would contaminate the
-    // routed full link. If the cache hits, both local pools are leaked into
-    // imminent process exit, just like Bald's normal global one-shot pool.
+    // After one successful warm relink, a cached automatic route uses its
+    // retained post pool for the parallel stat proof and defers the four-worker
+    // expansion pool until a `Full` verdict. Repeated null/patch links then
+    // avoid an unused pool; every full link clears the hint so ordinary
+    // edit-and-relink work retains its established ordering. Missing caches,
+    // first warm checks, and forced experiments also retain that ordering.
     if let Some(estimate) = input_estimate
         && let Some(plan) = two_stage_plan(args, route_bootstrap_workers, automatic_route)?
     {
-        return link_full_two_stage(args, estimate, &mut timer, plan, true);
+        let defer_bootstrap = automatic_route.is_some()
+            && route_bootstrap_workers.is_none()
+            && input::cache::recent_fast_relink();
+        return link_full_two_stage(args, estimate, &mut timer, plan, true, defer_bootstrap);
     }
 
     // The fast-relink check: a null link when nothing changed (stat sweep +
@@ -450,7 +457,7 @@ fn link(
         automatic_route
     };
     if let Some(plan) = two_stage_plan(args, route_bootstrap_workers, automatic_route)? {
-        return link_full_two_stage(args, input_estimate, &mut timer, plan, false);
+        return link_full_two_stage(args, input_estimate, &mut timer, plan, false, false);
     }
     if defer_pool {
         pool::install_sized(args.threads, args.inputs.len(), input_estimate.bytes);
@@ -511,12 +518,12 @@ fn link_full_two_stage(
     timer: &mut Timer,
     plan: TwoStagePlan,
     check_fast_relink: bool,
+    defer_bootstrap: bool,
 ) -> Result<()> {
-    // This is an optimistic reusable-executor control: construction and
-    // priming happen before expansion, then the pool is left idle while the
-    // fixed bootstrap pool runs. Startup and total time still price the work;
-    // post-expand time sees only the ready-pool transition. Expansion's CPU
-    // and wall samples reveal whether those idle workers contaminate it.
+    // Construction and priming happen before expansion, then the post pool is
+    // left idle while the fixed bootstrap pool expands inputs. An automatic
+    // repeated-warm link can first use this pool for its stat proof and delay
+    // only bootstrap construction until full work is known to be needed.
     let mut precreated_post_pool = match plan.lifecycle {
         route::PoolLifecycle::Precreated => Some(build_primed_route_pool(plan.post_workers)?),
         route::PoolLifecycle::Prewarmed => {
@@ -527,14 +534,26 @@ fn link_full_two_stage(
         route::PoolLifecycle::Single => unreachable!("two-stage lifecycle cannot be single"),
     };
     timer.phase("startup");
+    if defer_bootstrap {
+        let verdict = precreated_post_pool
+            .as_ref()
+            .expect("automatic deferred bootstrap requires a precreated post pool")
+            .install(input::cache::fast_relink);
+        if let Some(result) = complete_fast_relink(verdict, args, timer) {
+            if let Some(post_pool) = precreated_post_pool.take() {
+                std::mem::forget(post_pool);
+            }
+            return result;
+        }
+        timer.phase("fast-relink");
+    }
     let bootstrap_pool = build_primed_route_pool(plan.bootstrap_workers)?;
     let bootstrap_workers = bootstrap_pool.current_num_threads();
-    // Keep bootstrap construction and Rayon's one-time process initialisation
-    // out of the expansion sample. Without this boundary, creating the post
-    // pool first appears to speed up expansion merely because it paid that
-    // shared initialisation in `startup` instead.
+    // Keep bootstrap construction out of the expansion sample. In the
+    // historical post-first order this also prevents Rayon's one-time process
+    // initialisation from masquerading as faster expansion.
     timer.phase("bootstrap-pool");
-    if check_fast_relink {
+    if check_fast_relink && !defer_bootstrap {
         let verdict = bootstrap_pool.install(input::cache::fast_relink);
         if let Some(result) = complete_fast_relink(verdict, args, timer) {
             // These are one-shot process resources. Teardown before the main
