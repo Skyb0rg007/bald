@@ -6,6 +6,12 @@ single-pool controls, and one or more forced precreated two-stage routes.
 Bald's schema-v3 internal total is the objective, so compiler-driver startup
 is not part of the comparison. Every output is executed (unless
 --verify=exists) and must be byte-identical across actions.
+
+When --paired-single is supplied, automatic and that predeclared single-pool
+control run next to each other in balanced order. The median of their per-round
+ratios is then the primary production-policy statistic. Other actions remain
+shuffled oracle probes, but cannot separate or systematically precede the
+primary pair.
 """
 
 from __future__ import annotations
@@ -92,6 +98,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--single-workers", type=worker_list, required=True)
     parser.add_argument(
+        "--paired-single",
+        type=positive_int,
+        help=(
+            "single-pool worker width to pair adjacently with automatic; "
+            "must also appear in --single-workers"
+        ),
+    )
+    parser.add_argument(
         "--route-workers", type=worker_list, default=worker_list("8,12")
     )
     parser.add_argument("--bootstrap-workers", type=positive_int, default=4)
@@ -108,6 +122,11 @@ def parse_args() -> argparse.Namespace:
         args.command.pop(0)
     if not args.command:
         parser.error("a link command is required after --")
+    if (
+        args.paired_single is not None
+        and args.paired_single not in args.single_workers
+    ):
+        parser.error("--paired-single must also appear in --single-workers")
     return args
 
 
@@ -124,6 +143,10 @@ def main() -> int:
     ]
     actions.extend((f"single-{n}", "single", n) for n in args.single_workers)
     actions.extend((f"route-{n}", "route", n) for n in args.route_workers)
+    actions_by_name = {action[0]: action for action in actions}
+    paired_control = (
+        f"single-{args.paired_single}" if args.paired_single is not None else None
+    )
     samples: dict[str, list[int]] = {name: [] for name, _, _ in actions}
     routes: dict[str, set[tuple[str, int, int]]] = {
         name: set() for name, _, _ in actions
@@ -137,8 +160,24 @@ def main() -> int:
     ) as temporary_text:
         temporary = Path(temporary_text)
         for round_index in range(args.runs):
-            order = actions.copy()
-            rng.shuffle(order)
+            if paired_control is None:
+                order = actions.copy()
+                rng.shuffle(order)
+            else:
+                pair = [
+                    actions_by_name["automatic"],
+                    actions_by_name[paired_control],
+                ]
+                if (round_index + args.seed) % 2:
+                    pair.reverse()
+                blocks = [
+                    [action]
+                    for action in actions
+                    if action[0] not in ("automatic", paired_control)
+                ]
+                blocks.append(pair)
+                rng.shuffle(blocks)
+                order = [action for block in blocks for action in block]
             for name, kind, workers in order:
                 output = temporary / f"out-r{round_index}-{name}"
                 workload_id = f"{run_token}-r{round_index}-{name}"
@@ -253,6 +292,20 @@ def main() -> int:
             for name, _, _ in actions
         },
     }
+    if paired_control is not None:
+        pair_ratios = [
+            automatic / control
+            for automatic, control in zip(
+                samples["automatic"], samples[paired_control], strict=True
+            )
+        ]
+        result["automatic_paired_control"] = {
+            "control": paired_control,
+            "pairs": len(pair_ratios),
+            "median_ratio": statistics.median(pair_ratios),
+            "mean_ratio": statistics.mean(pair_ratios),
+            "automatic_wins": sum(ratio < 1.0 for ratio in pair_ratios),
+        }
     if args.summary is not None:
         with args.summary.open("x", encoding="utf-8") as destination:
             json.dump(result, destination, indent=2, sort_keys=True)
@@ -269,6 +322,13 @@ def main() -> int:
             f"{medians[name] / baseline:>9.3f}  {medians[name] / best - 1:>7.3f}"
         )
     print(f"output sha256: {next(iter(output_hashes))}")
+    if paired_control is not None:
+        paired = result["automatic_paired_control"]
+        print(
+            f"automatic/{paired_control} paired median: "
+            f"{paired['median_ratio']:.3f} "
+            f"({paired['automatic_wins']}/{paired['pairs']} automatic wins)"
+        )
     print(f"records: {args.record_dir.resolve()}")
     if args.summary is not None:
         print(f"summary: {args.summary.resolve()}")

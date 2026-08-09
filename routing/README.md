@@ -61,6 +61,9 @@ The next untouched candidate boundary is frozen before source inspection in
 The candidate selects NeoMutt's correct four-worker width but fails the frozen
 end-to-end regression gate; the result and next audit direction are in
 [`NEOMUTT-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](NEOMUTT-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
+The subsequent paired-control diagnosis, restored candidate, exact-profile
+regression checks, and strengthened production sweep are recorded in
+[`SINGLE-POOL-FOLLOWUP-2026-08-09.md`](SINGLE-POOL-FOLLOWUP-2026-08-09.md).
 
 ## Default automatic policy
 
@@ -102,15 +105,21 @@ it neither requires nor emits workload records.
 Audit the production decision against the matching single-pool control and
 forced precreated actions with `scripts/route-production-sweep.py`. It
 interleaves all arms, ranks Bald's internal total time, executes every output,
-and requires one byte-identical output hash. This is a validation tool: freeze
-the workload and acceptance rule before using its oracle columns to judge a
-policy.
+and requires one byte-identical output hash. Supply the predeclared matching
+control with `--paired-single N`: automatic and `single-N` then run adjacently
+in balanced order, and the summary records their median per-round ratio. Use
+that paired ratio as the primary regression statistic; the independently
+shuffled action medians remain useful for finding the oracle width, not for
+pricing a small automatic/control difference on a noisy host. This is a
+validation tool: freeze the workload, paired control, and acceptance rule
+before using its oracle columns to judge a policy.
 
 For a new workload whose established pool width is intentionally unknown,
 pass a comma-separated set such as `--single-workers 8,12,24`. The summary
-uses the fastest explicit single-pool median as its baseline while retaining
-every arm separately. A single value remains accepted for reproducing older
-frozen protocols.
+uses the fastest explicit single-pool median as its exploratory baseline while
+retaining every arm separately. After that oracle has become training evidence,
+freeze its width and pass it to `--paired-single` in the next validation. A
+single value remains accepted for reproducing older frozen protocols.
 
 ## First experiment: worker-pool width
 
