@@ -49,6 +49,13 @@ other shapes outside the measured bands also retain the established path.
 uses only the cheap input count and byte estimate that exist before expansion;
 it neither requires nor emits workload records.
 
+Audit the production decision against the matching single-pool control and
+forced precreated actions with `scripts/route-production-sweep.py`. It
+interleaves all arms, ranks Bald's internal total time, executes every output,
+and requires one byte-identical output hash. This is a validation tool: freeze
+the workload and acceptance rule before using its oracle columns to judge a
+policy.
+
 ## First experiment: worker-pool width
 
 Set `BALD_ROUTE_DIR` to capture one schema-v3 JSON record per successful full
