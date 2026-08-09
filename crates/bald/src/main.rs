@@ -278,7 +278,7 @@ fn archive_rescue_estimate(
 
     // The rescue sits behind the complete production table. In particular,
     // it must not turn the measured moderate 4 -> 8 band into 4 -> 12.
-    if pool::automatic_post_workers(inputs, Some(current_bytes)).is_some()
+    if pool::declines_archive_rescue(inputs, Some(current_bytes))
         || inputs < 16
         || head_inputs == 0
         || head_bytes < (head_inputs as u64).saturating_mul(MIN_HEAD_MEAN_BYTES)
