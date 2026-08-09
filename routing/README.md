@@ -82,6 +82,9 @@ are frozen before upstream query or source inspection in
 The resulting eza link rejects eligibility because its four-worker candidate
 is far from the oracle; the no-verdict result and candidate rejection are in
 [`MODERATE-BYTE-LIGHT-HOLDOUT-RESULT-2026-08-09.md`](MODERATE-BYTE-LIGHT-HOLDOUT-RESULT-2026-08-09.md).
+The resulting conservative 16-MiB split and its new untouched fd validation
+are frozen before upstream query or source inspection in
+[`MODERATE-SUB16-HOLDOUT-PLAN-2026-08-09.md`](MODERATE-SUB16-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
