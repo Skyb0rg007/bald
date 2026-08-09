@@ -64,6 +64,9 @@ end-to-end regression gate; the result and next audit direction are in
 The subsequent paired-control diagnosis, restored candidate, exact-profile
 regression checks, and strengthened production sweep are recorded in
 [`SINGLE-POOL-FOLLOWUP-2026-08-09.md`](SINGLE-POOL-FOLLOWUP-2026-08-09.md).
+The next untouched repository and paired acceptance boundary are frozen before
+source collection in
+[`TMUX-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md`](TMUX-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
