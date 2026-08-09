@@ -86,6 +86,22 @@ otherwise, dense first 32 and raw head+tail >= 24 MiB
 otherwise                                           =>  established single pool
 ```
 
+When the two-stage table and archive rescue both decline, the automatic
+single-pool fallback applies these validated corrections before its established
+one-worker-per-16-input baseline:
+
+```text
+estimated bytes >= 8 MiB                            =>  physical-core width
+command inputs < 300 and estimated bytes < 4 MiB   =>  4 workers
+command inputs >= 512 and bytes/input < 4 KiB      =>  cap at 8 workers
+otherwise                                           =>  established width
+```
+
+The first correction is independently validated by the tmux holdout; the
+second produces the large W1 improvement while retaining denser mold links.
+Hosts with fewer workers use their available capacity. Explicit overrides
+continue to bypass all automatic sizing.
+
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
 It runs only after the two original clauses decline, and therefore cannot

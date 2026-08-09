@@ -119,12 +119,15 @@ link against.
   ~13% fewer instructions on small static links and ~2% on the largest,
   with wall-clock minimums improved on every workload. Resolution, layout, gc, symbol-table and
   build-id work are all rayon-parallel; `--stats` prints per-phase wall
-  times. The pool defaults to one worker per physical core rather than
-  per hardware thread — on a 32-thread host that is worth 16-28% on
-  every workload, because an idle rayon worker spins and yields around
-  every serial stretch (16,211 `sched_yield` calls per link at 32
-  workers against 4,209 at 8). `--threads=N` / `--no-threads` override
-  it, as does `RAYON_NUM_THREADS`. **Warm relinks** — same or mostly-unchanged inputs, the shape
+  times. ELF links select their pool automatically from the cheap
+  pre-expansion workload shape: small byte-light links stay at four workers,
+  thousands of ultra-tiny objects are capped at eight, and validated moderate
+  or archive-heavy shapes use precreated `4 -> 8` or `4 -> 12` pools. Other
+  shapes retain the physical-core default rather than using every hardware
+  thread — on a 32-thread host that is worth 16-28% on every measured
+  workload, because an idle rayon worker spins and yields around serial
+  stretches. No routing flag is required. `--threads=N` / `--no-threads` and
+  `RAYON_NUM_THREADS` remain authoritative overrides. **Warm relinks** — same or mostly-unchanged inputs, the shape
   of every edit-compile-link loop — additionally reuse the previous
   link's parse-derived tables (name hashes, COMDAT signatures, section
   name lengths, gc edge lists) from a validated cache beside the output
