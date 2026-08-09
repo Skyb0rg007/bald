@@ -44,6 +44,9 @@ Its untouched replacement is frozen before source inspection in
 The completed Toybox result exposes a separate count-based single-pool sizing
 miss and is recorded in
 [`TOYBOX-HOLDOUT-RESULT-2026-08-09.md`](TOYBOX-HOLDOUT-RESULT-2026-08-09.md).
+The resulting byte-light fallback candidate and its untouched rsync protocol
+are frozen before source inspection in
+[`RSYNC-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md`](RSYNC-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
