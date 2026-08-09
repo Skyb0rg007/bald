@@ -173,6 +173,30 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-09 (round 238): ship bounded archive rescue
+
+The frozen endpoint-sample clause is now implemented in the automatic ELF
+router. After the existing byte-large and 300-499-input clauses decline, a
+first-32 mean of at least 32 KiB plus an unscaled, distinct first-32/last-32
+sum of at least 24 MiB selects precreated `4 -> 12`. It adds at most 32 tail
+metadata probes, and only when automatic routing is authoritative; explicit
+thread controls, forced routes, and non-ELF links do not pay them.
+
+Two new 31-run/action Git sessions selected `4 -> 12` throughout. Automatic
+measured 21.350/21.056 ms against single-24 at 24.088/22.639 ms: 11.4% and
+7.0% faster. All 248 outputs executed and retained the established hash. A
+fresh 31-run/action Nginx confirmation stayed on single `8 -> 8` (9.140 ms
+automatic, 9.199 ms explicit control) while the forced routes remained slower;
+all 124 outputs executed with the established hash.
+
+The retrained one-worker instruction gate passes, with W10 the largest
+increase at +1.22% against a +1.50% limit. Eleven 61-pair existing-corpus A/Bs
+all executed successfully and ranged from 0.932 to 1.012 paired-median
+candidate/control. The full release, integration, differential, fuzz,
+incremental-soak, self-host, and available corpus checks pass; optional SQLite
+and macOS-only scale corpora skip loudly. Full results are in
+`routing/ARCHIVE-RESCUE-IMPLEMENTATION-2026-08-09.md`.
+
 ## Update - 2026-08-09 (round 237): bounded archive rescue passes its Nginx holdout
 
 The endpoint-sample candidate was frozen before cloning or inspecting Nginx

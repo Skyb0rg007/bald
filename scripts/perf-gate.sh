@@ -43,8 +43,8 @@ fi
 
 BALD=$PWD/target/release/bald
 CONTROL=$1
-BENCH=/home/user/reference/bench
-MOLD_BUILD=/home/user/reference/mold/build
+BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
+MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
 TOL_BP=150 # basis points: fail only above +1.50%
 
 if ! command -v valgrind >/dev/null; then

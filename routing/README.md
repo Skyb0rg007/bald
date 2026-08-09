@@ -31,6 +31,9 @@ frozen in
 Its passing result, including the important Nginx fallback rather than a
 forced-route false positive, is in
 [`ARCHIVE-RESCUE-HOLDOUT-RESULT-2026-08-09.md`](ARCHIVE-RESCUE-HOLDOUT-RESULT-2026-08-09.md).
+The implemented rule and its complete correctness, PGO, instruction-count,
+production-link, and regression-corpus gates are recorded in
+[`ARCHIVE-RESCUE-IMPLEMENTATION-2026-08-09.md`](ARCHIVE-RESCUE-IMPLEMENTATION-2026-08-09.md).
 
 ## Default automatic policy
 
@@ -42,8 +45,18 @@ estimate selects:
 ```text
 estimated bytes >= 24 MiB and command inputs >= 16  =>  bootstrap 4, post 12
 300 <= command inputs < 500                         =>  bootstrap 4, post 8
+otherwise, dense first 32 and raw head+tail >= 24 MiB
+                                                     =>  bootstrap 4, post 12
 otherwise                                           =>  established single pool
 ```
+
+The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
+unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
+It runs only after the two original clauses decline, and therefore cannot
+replace their measured actions. The normal first-64 estimate already prices
+the head; the rescue adds at most 32 tail metadata probes. Explicit thread
+controls, forced experimental routes, and non-ELF links do not pay those
+additional probes.
 
 The post pool is precreated and primed, then retained while the four-worker
 bootstrap performs input expansion. The first fast-relink check after a full

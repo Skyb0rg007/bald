@@ -125,11 +125,6 @@ fn main() {
     // 2.34 ms serial.
     const POOL_BEFORE_CHECK: usize = 48;
     let defer_pool = parsed.inputs.len() < POOL_BEFORE_CHECK;
-    let input_estimate = if defer_pool {
-        None
-    } else {
-        Some(input_bytes_estimate(&parsed))
-    };
     // The forced two-stage control remains an ELF-only measurement facility.
     // Normal ELF links with no explicit width may independently select the
     // automatic route. Mach-O and COFF retain their established global pool.
@@ -138,6 +133,14 @@ fn main() {
         .then(pool::route_bootstrap_threads)
         .flatten()
         .filter(|_| elf_input);
+    let allow_archive_rescue = elf_input
+        && route_bootstrap_workers.is_none()
+        && pool::allows_automatic_route(parsed.threads);
+    let input_estimate = if defer_pool {
+        None
+    } else {
+        Some(input_bytes_estimate(&parsed, allow_archive_rescue))
+    };
     let automatic_route = input_estimate.and_then(|estimate| {
         (elf_input && route_bootstrap_workers.is_none())
             .then(|| pool::automatic_route(parsed.threads, parsed.inputs.len(), estimate.bytes))
@@ -252,7 +255,51 @@ struct InputEstimate {
     prefer_known_len: bool,
 }
 
-fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
+fn input_size_estimate(input: &bald_args::Input) -> u64 {
+    const LIB_NOMINAL: u64 = 2 << 20;
+    match &input.kind {
+        bald_args::InputKind::File(path) => std::fs::metadata(path)
+            .map(|metadata| metadata.len())
+            .unwrap_or(LIB_NOMINAL),
+        bald_args::InputKind::Lib(_) | bald_args::InputKind::Framework(_) => LIB_NOMINAL,
+    }
+}
+
+fn archive_rescue_estimate(
+    inputs: usize,
+    current_bytes: u64,
+    prefix_raw_bytes: u64,
+    head_bytes: u64,
+    head_inputs: usize,
+    mut price_input: impl FnMut(usize) -> u64,
+) -> Option<u64> {
+    const ENDPOINT_INPUTS: usize = 32;
+    const MIN_HEAD_MEAN_BYTES: u64 = 32 << 10;
+
+    // The rescue sits behind the complete production table. In particular,
+    // it must not turn the measured moderate 4 -> 8 band into 4 -> 12.
+    if pool::automatic_post_workers(inputs, Some(current_bytes)).is_some()
+        || inputs < 16
+        || head_inputs == 0
+        || head_bytes < (head_inputs as u64).saturating_mul(MIN_HEAD_MEAN_BYTES)
+    {
+        return None;
+    }
+
+    // At 64 inputs or fewer the first and last 32 cover the whole command;
+    // use the already-priced raw total so overlapping inputs are not counted
+    // twice. Longer commands need at most 32 additional tail metadata probes.
+    let endpoint_bytes = if inputs <= 2 * ENDPOINT_INPUTS {
+        prefix_raw_bytes
+    } else {
+        (inputs - ENDPOINT_INPUTS..inputs).fold(head_bytes, |total, index| {
+            total.saturating_add(price_input(index))
+        })
+    };
+    (endpoint_bytes >= pool::SMT_LINK_BYTES).then_some(endpoint_bytes)
+}
+
+fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputEstimate {
     // Price the link in bytes, stopping as soon as the answer is decided.
     //
     // This used to give up entirely past eight inputs, on the theory that the
@@ -278,16 +325,16 @@ fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
     // roughly a microsecond per stat — against a pool decision worth
     // milliseconds — on inodes `expand_inputs` is about to open anyway.
     const MAX_STATS: usize = 64;
-    const LIB_NOMINAL: u64 = 2 << 20;
+    const ENDPOINT_INPUTS: usize = 32;
     let mut total = 0u64;
+    let mut head_bytes = 0u64;
     let mut priced = 0usize;
     for input in &args.inputs {
-        total += match &input.kind {
-            bald_args::InputKind::File(p) => {
-                std::fs::metadata(p).map(|m| m.len()).unwrap_or(LIB_NOMINAL)
-            }
-            bald_args::InputKind::Lib(_) | bald_args::InputKind::Framework(_) => LIB_NOMINAL,
-        };
+        let bytes = input_size_estimate(input);
+        total = total.saturating_add(bytes);
+        if priced < ENDPOINT_INPUTS {
+            head_bytes = head_bytes.saturating_add(bytes);
+        }
         priced += 1;
         // Decided — the byte-large SMT class cannot be undone by any
         // remaining input, so further metadata probes cannot affect sizing.
@@ -303,13 +350,60 @@ fn input_bytes_estimate(args: &args::Args) -> InputEstimate {
     }
     // Stopped at the cap without deciding: scale the sample to the whole list
     // rather than report a total that is missing most of the inputs.
+    let prefix_raw_bytes = total;
     let prefer_known_len = priced > 0 && total > priced as u64 * bald_input::SMALL_READ_LIMIT;
     if priced > 0 && priced < args.inputs.len() {
         total = total / priced as u64 * args.inputs.len() as u64;
     }
+    if allow_archive_rescue
+        && let Some(endpoint_bytes) = archive_rescue_estimate(
+            args.inputs.len(),
+            total,
+            prefix_raw_bytes,
+            head_bytes,
+            priced.min(ENDPOINT_INPUTS),
+            |index| input_size_estimate(&args.inputs[index]),
+        )
+    {
+        total = endpoint_bytes;
+    }
     InputEstimate {
         bytes: Some(total),
         prefer_known_len,
+    }
+}
+
+#[cfg(test)]
+mod input_estimate_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn archive_rescue_requires_both_head_density_and_endpoint_bytes() {
+        let head = 32 * (36 << 10);
+        assert_eq!(
+            archive_rescue_estimate(143, 14 << 20, 6 << 20, head, 32, |_| 400 << 10),
+            None
+        );
+        assert_eq!(
+            archive_rescue_estimate(143, 14 << 20, 6 << 20, head, 32, |_| 800 << 10),
+            Some(head + 32 * (800 << 10))
+        );
+        assert_eq!(
+            archive_rescue_estimate(143, 14 << 20, 2 << 20, 32 * (31 << 10), 32, |_| 1 << 20,),
+            None
+        );
+    }
+
+    #[test]
+    fn archive_rescue_stays_behind_the_existing_policy() {
+        let probes = Cell::new(0);
+        let result = archive_rescue_estimate(300, 12 << 20, 3 << 20, 32 * (64 << 10), 32, |_| {
+            probes.set(probes.get() + 1);
+            1 << 20
+        });
+        assert_eq!(result, None);
+        assert_eq!(probes.get(), 0);
     }
 }
 
@@ -450,7 +544,12 @@ fn link(
     }
     // The fast path declined, so the link is real: the pool is worth its
     // cost from here on.
-    let input_estimate = input_estimate.unwrap_or_else(|| input_bytes_estimate(args));
+    let input_estimate = input_estimate.unwrap_or_else(|| {
+        input_bytes_estimate(
+            args,
+            route_bootstrap_workers.is_none() && pool::allows_automatic_route(args.threads),
+        )
+    });
     let automatic_route = if automatic_route_deferred && route_bootstrap_workers.is_none() {
         pool::automatic_route(args.threads, args.inputs.len(), input_estimate.bytes)
     } else {
