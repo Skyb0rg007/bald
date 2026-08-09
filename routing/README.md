@@ -39,6 +39,8 @@ in [`BUSYBOX-HOLDOUT-PLAN-2026-08-09.md`](BUSYBOX-HOLDOUT-PLAN-2026-08-09.md),
 but its unmodified default build is incompatible with this host's current
 Linux UAPI headers. The no-verdict result is recorded in
 [`BUSYBOX-HOLDOUT-RESULT-2026-08-09.md`](BUSYBOX-HOLDOUT-RESULT-2026-08-09.md).
+Its untouched replacement is frozen before source inspection in
+[`TOYBOX-HOLDOUT-PLAN-2026-08-09.md`](TOYBOX-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
