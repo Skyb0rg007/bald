@@ -155,7 +155,9 @@ Watchexec. Git remains below its count edge and retains the archive-rescue
 The proposed lower single-eight leaf was tested in an independently frozen
 extension and removed after Fastmod failed its per-project gate. The protocol
 and eligibility freeze are in
-[`SINGLE8-EXTENSION-PLAN-2026-08-09.md`](SINGLE8-EXTENSION-PLAN-2026-08-09.md).
+[`SINGLE8-EXTENSION-PLAN-2026-08-09.md`](SINGLE8-EXTENSION-PLAN-2026-08-09.md),
+and the completed data, clean-build correction, and removal verdict are in
+[`SINGLE8-EXTENSION-RESULT-2026-08-09.md`](SINGLE8-EXTENSION-RESULT-2026-08-09.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
