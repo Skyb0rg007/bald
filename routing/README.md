@@ -89,35 +89,36 @@ estimate selects:
 
 ```text
 estimated bytes >= 24 MiB and command inputs >= 16  =>  bootstrap 4, post 12
-300 <= command inputs < 500                         =>  bootstrap 4, post 8
 otherwise, dense first 32 and raw head+tail >= 24 MiB
                                                      =>  bootstrap 4, post 12
 otherwise                                           =>  established single pool
 ```
 
 When the two-stage table and archive rescue both decline, the automatic
-single-pool fallback applies these validated corrections before its established
+single-pool fallback applies these corrections before its established
 one-worker-per-16-input baseline:
 
 ```text
+300 <= command inputs < 500 and bytes < 24 MiB      =>  4 workers
 estimated bytes >= 8 MiB                            =>  physical-core width
 command inputs < 300 and estimated bytes < 4 MiB   =>  4 workers
 command inputs >= 512 and bytes/input < 4 KiB      =>  cap at 8 workers
 otherwise                                           =>  established width
 ```
 
-The first correction is independently validated by the tmux holdout; the
-second produces the large W1 improvement while retaining denser mold links.
-Hosts with fewer workers use their available capacity. Explicit overrides
-continue to bypass all automatic sizing.
+The sub-300 correction is independently validated by the tmux holdout; the
+high-count density correction produces the large W1 improvement while
+retaining denser mold links. The moderate-band correction is frozen pending
+its untouched eza validation. Hosts with fewer workers use their available
+capacity. Explicit overrides continue to bypass all automatic sizing.
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
-It runs only after the two original clauses decline, and therefore cannot
-replace their measured actions. The normal first-64 estimate already prices
-the head; the rescue adds at most 32 tail metadata probes. Explicit thread
-controls, forced experimental routes, and non-ELF links do not pay those
-additional probes.
+It runs only after the byte-large clause and the reserved moderate band
+decline, and therefore cannot replace their measured actions. The normal
+first-64 estimate already prices the head; the rescue adds at most 32 tail
+metadata probes. Explicit thread controls, forced experimental routes, and
+non-ELF links do not pay those additional probes.
 
 The post pool is precreated and primed, then retained while the four-worker
 bootstrap performs input expansion. The first fast-relink check after a full
@@ -138,12 +139,14 @@ forced precreated actions with `scripts/route-production-sweep.py`. It
 interleaves all arms, ranks Bald's internal total time, executes every output,
 and requires one byte-identical output hash. Supply the predeclared matching
 control with `--paired-single N`: automatic and `single-N` then run adjacently
-in balanced order, and the summary records their median per-round ratio. Use
-that paired ratio as the primary regression statistic; the independently
-shuffled action medians remain useful for finding the oracle width, not for
-pricing a small automatic/control difference on a noisy host. This is a
-validation tool: freeze the workload, paired control, and acceptance rule
-before using its oracle columns to judge a policy.
+in balanced order, and the summary records their median per-round ratio. When
+the historical control is a forced precreated route, use `--paired-route N`
+instead; it pairs automatic with `route-N` under the same protocol. Use that
+paired ratio as the primary regression statistic; the independently shuffled
+action medians remain useful for finding the oracle width, not for pricing a
+small automatic/control difference on a noisy host. This is a validation
+tool: freeze the workload, paired control, and acceptance rule before using
+its oracle columns to judge a policy.
 
 For a new workload whose established pool width is intentionally unknown,
 pass a comma-separated set such as `--single-workers 8,12,24`. The summary

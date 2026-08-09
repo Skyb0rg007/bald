@@ -7,11 +7,11 @@ Bald's schema-v3 internal total is the objective, so compiler-driver startup
 is not part of the comparison. Every output is executed (unless
 --verify=exists) and must be byte-identical across actions.
 
-When --paired-single is supplied, automatic and that predeclared single-pool
-control run next to each other in balanced order. The median of their per-round
-ratios is then the primary production-policy statistic. Other actions remain
-shuffled oracle probes, but cannot separate or systematically precede the
-primary pair.
+When --paired-single or --paired-route is supplied, automatic and that
+predeclared control run next to each other in balanced order. The median of
+their per-round ratios is then the primary production-policy statistic. Other
+actions remain shuffled oracle probes, but cannot separate or systematically
+precede the primary pair.
 """
 
 from __future__ import annotations
@@ -97,12 +97,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--runs", type=positive_int, default=31)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--single-workers", type=worker_list, required=True)
-    parser.add_argument(
+    paired = parser.add_mutually_exclusive_group()
+    paired.add_argument(
         "--paired-single",
         type=positive_int,
         help=(
             "single-pool worker width to pair adjacently with automatic; "
             "must also appear in --single-workers"
+        ),
+    )
+    paired.add_argument(
+        "--paired-route",
+        type=positive_int,
+        help=(
+            "precreated post-pool worker width to pair adjacently with "
+            "automatic; must also appear in --route-workers"
         ),
     )
     parser.add_argument(
@@ -127,6 +136,8 @@ def parse_args() -> argparse.Namespace:
         and args.paired_single not in args.single_workers
     ):
         parser.error("--paired-single must also appear in --single-workers")
+    if args.paired_route is not None and args.paired_route not in args.route_workers:
+        parser.error("--paired-route must also appear in --route-workers")
     return args
 
 
@@ -144,9 +155,12 @@ def main() -> int:
     actions.extend((f"single-{n}", "single", n) for n in args.single_workers)
     actions.extend((f"route-{n}", "route", n) for n in args.route_workers)
     actions_by_name = {action[0]: action for action in actions}
-    paired_control = (
-        f"single-{args.paired_single}" if args.paired_single is not None else None
-    )
+    if args.paired_single is not None:
+        paired_control = f"single-{args.paired_single}"
+    elif args.paired_route is not None:
+        paired_control = f"route-{args.paired_route}"
+    else:
+        paired_control = None
     samples: dict[str, list[int]] = {name: [] for name, _, _ in actions}
     routes: dict[str, set[tuple[str, int, int]]] = {
         name: set() for name, _, _ in actions
