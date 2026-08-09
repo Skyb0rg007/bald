@@ -47,6 +47,9 @@ miss and is recorded in
 The resulting byte-light fallback candidate and its untouched rsync protocol
 are frozen before source inspection in
 [`RSYNC-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md`](RSYNC-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md).
+The successful capture does not exercise a changed automatic width, so its
+frozen no-verdict result is recorded in
+[`RSYNC-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](RSYNC-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
 
 ## Default automatic policy
 
