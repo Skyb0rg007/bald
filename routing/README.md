@@ -56,6 +56,8 @@ specified before source inspection in
 It also leaves the automatic width unchanged, while exposing a preliminary
 four-worker signal for offline study; the no-verdict result is in
 [`VIM-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md`](VIM-SINGLE-POOL-HOLDOUT-RESULT-2026-08-09.md).
+The next untouched candidate boundary is frozen before source inspection in
+[`NEOMUTT-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md`](NEOMUTT-SINGLE-POOL-HOLDOUT-PLAN-2026-08-09.md).
 
 ## Default automatic policy
 
