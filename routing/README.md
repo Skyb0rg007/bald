@@ -124,7 +124,7 @@ available capacity, and two-stage actions require capacity for twelve workers:
 300 <= command inputs < 500 and estimated bytes >= 24 MiB
                                                      =>  single 12
 estimated bytes >= 24 MiB and command inputs >= 16  =>  bootstrap 4, post 12
-300 <= command inputs < 500                         =>  single 8
+300 <= command inputs < 500                         =>  bootstrap 4, post 8
 otherwise, dense first 32 and raw head+tail >= 24 MiB
                                                      =>  bootstrap 4, post 12
 otherwise                                           =>  established single pool
@@ -149,11 +149,12 @@ capacity. Explicit overrides continue to bypass all automatic sizing.
 The byte-large moderate single-pool leaf avoids constructing and idling a
 separate four-worker expansion pool when the same link class consistently
 benefits from one executor. It is independently validated by LSD, Bandwhich,
-and Watchexec. The byte-light band keeps its existing eight-worker post width
-but no longer pays for a separate bootstrap pool; four opened real projects
-and 23 of 24 generated boundary sessions support that lifecycle correction,
-which is awaiting its separately frozen validation. Git remains below the
-count edge and retains the archive-rescue `4 -> 12` route.
+and Watchexec. The byte-light band retains its established `4 -> 8` lifecycle.
+Four opened real projects and 23 of 24 generated boundary sessions favor a
+single eight-worker pool, but a frozen eight-project validation batch produced
+only one changed link, below its required minimum of two. That is useful
+training evidence, not an independent verdict. Git remains below the count
+edge and retains the archive-rescue `4 -> 12` route.
 
 The proposed lower single-eight leaf was tested in an independently frozen
 extension and removed after Fastmod failed its per-project gate. The protocol
@@ -168,6 +169,9 @@ and evidence discipline before collection in
 Its fitted lifecycle-only single-eight candidate and still-sealed validation
 protocol are frozen in
 [`MODERATE-SINGLE8-CANDIDATE-2026-08-10.md`](MODERATE-SINGLE8-CANDIDATE-2026-08-10.md).
+The completed batch, one eligible link, no-verdict outcome, restored policy,
+and next-data requirement are recorded in
+[`MODERATE-SINGLE8-RESULT-2026-08-10.md`](MODERATE-SINGLE8-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
