@@ -158,6 +158,10 @@ and eligibility freeze are in
 [`SINGLE8-EXTENSION-PLAN-2026-08-09.md`](SINGLE8-EXTENSION-PLAN-2026-08-09.md),
 and the completed data, clean-build correction, and removal verdict are in
 [`SINGLE8-EXTENSION-RESULT-2026-08-09.md`](SINGLE8-EXTENSION-RESULT-2026-08-09.md).
+The next targeted coverage extension for the moderate `4 -> 8` and
+high-count ultra-tiny leaves freezes its generated axes, fresh-project split,
+and evidence discipline before collection in
+[`DECISION-TREE-DATA-PLAN-2026-08-09.md`](DECISION-TREE-DATA-PLAN-2026-08-09.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
