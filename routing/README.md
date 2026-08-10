@@ -205,6 +205,10 @@ correctness findings, and installed package are recorded in
 The screen's sccache replay and Jujutsu mixed-alignment merge-constant fix are
 followed through with exact captures and a focused regression in
 [`RUST-MERGE-ALIGNMENT-FOLLOWUP-2026-08-10.md`](RUST-MERGE-ALIGNMENT-FOLLOWUP-2026-08-10.md).
+The next attempt replaces another generic project draw with a prospectively
+ordered cargo-subcommand population and a frozen source-only pre-build proxy
+in
+[`CARGO-SUBCOMMAND-CUMULATIVE-VALIDATION-PLAN-2026-08-10.md`](CARGO-SUBCOMMAND-CUMULATIVE-VALIDATION-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
