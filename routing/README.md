@@ -308,6 +308,15 @@ new-seed sequential gates are frozen before implementation in
 Its exact committed source, Rust/PGO build, and executable hash are frozen
 before execution in
 [`LATE-EXTRACTION-PARSED-RELOCATION-CANDIDATE-2026-08-10.md`](LATE-EXTRACTION-PARSED-RELOCATION-CANDIDATE-2026-08-10.md).
+All correctness checks pass, but its generated gate still rejects the retained
+path: Silicon shape averages 1.0397 times the control, and real timing remains
+unopened. The result isolates unnecessary same-pool exit/re-entry as the next
+implementation boundary in
+[`LATE-EXTRACTION-PARSED-RELOCATION-RESULT-2026-08-10.md`](LATE-EXTRACTION-PARSED-RELOCATION-RESULT-2026-08-10.md).
+The final fixed-overhead correction keeps declined links inside their existing
+intermediate-pool invocation. Its new-seed sequential gates and explicit
+remove-on-failure rule are frozen in
+[`LATE-EXTRACTION-RETAINED-POOL-PLAN-2026-08-10.md`](LATE-EXTRACTION-RETAINED-POOL-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
