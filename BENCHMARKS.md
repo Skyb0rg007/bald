@@ -173,6 +173,41 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-10 (round 245): map large patch-cache commits
+
+Parallel proof construction exposed the next serial tail: committing a
+128-object patch refreshed the cache with 770 individual `pwrite` syscalls.
+Those writes are only small field replacements in a cache which was already
+mapped and validated during the proof.
+
+Patch plans with at least 64 changed files now refresh those fields through
+one writable cache mapping. The output identity remains the commit marker and
+is stored last; a bad offset leaves the old identity in place so the next link
+falls back safely. The mapping is not flushed: later processes observe coherent
+page-cache contents, while a crash can at worst leave stale state which
+disables the fast path. Failure to open or map the cache retains the established
+`pwrite` implementation.
+
+The route is isolated in a non-inlined function. A crossover sweep found the
+mapped setup below the acceptance margin at 32 files, so 1/9/32-file patches
+keep the old code and syscall shape exactly. At 64 and 128 edits, 31-run
+alternating internal-timer A/Bs against round 244's final PGO binary were:
+
+| changed objects | `pwrite` commit | mapped commit | paired speedup |
+|---:|---:|---:|---:|
+| 64 | 3.299 ms | 2.888 ms | **1.131x** |
+| 128 | 4.247 ms | 3.311 ms | **1.299x** |
+
+Independent linker-only measurements put the complete 64-file patch at
+6.0 -> 5.7 ms and the 128-file patch at 7.0 -> 6.2 ms. `strace -f -c` on the
+128-file case confirms the intended mechanism: 770 `pwrite64` calls become one
+remaining advisory-hint write. The existing 64-file regression exercises the
+mapped boundary, byte-compares patch output with a scratch link, verifies a
+mixed patch/repair follow-up reaches null, and requires a rejecting proof to
+fall back correctly. The full workspace suite passes, and the seven-target
+differential soak completed 595 more randomized edit cycles with zero byte
+divergence.
+
 ## Update - 2026-08-10 (round 244): build bounded patch proofs in parallel
 
 Round 243 admitted multi-object patch plans but still opened, hashed and
