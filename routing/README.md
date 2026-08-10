@@ -150,11 +150,13 @@ The byte-large moderate single-pool leaf avoids constructing and idling a
 separate four-worker expansion pool when the same link class consistently
 benefits from one executor. It is independently validated by LSD, Bandwhich,
 and Watchexec. The byte-light band retains its established `4 -> 8` lifecycle.
-Four opened real projects and 23 of 24 generated boundary sessions favor a
-single eight-worker pool, but a frozen eight-project validation batch produced
-only one changed link, below its required minimum of two. That is useful
-training evidence, not an independent verdict. Git remains below the count
-edge and retains the archive-rescue `4 -> 12` route.
+Five opened real projects and 23 of 24 generated boundary sessions favor a
+single eight-worker pool. The fifth real project is the corrected 469-input
+stress-ng capture: its two 101-pair candidate/control ratios are 0.963 and
+0.985, with an equal-session mean of 0.974. A frozen eight-project validation
+batch still produced only one changed link, below its required minimum of two.
+That is useful training evidence, not an independent verdict. Git remains
+below the count edge and retains the archive-rescue `4 -> 12` route.
 
 The proposed lower single-eight leaf was tested in an independently frozen
 extension and removed after Fastmod failed its per-project gate. The protocol
@@ -188,6 +190,9 @@ and retains the production route with no timing verdict in
 The stress-ng correctness failure exposed by that collection is diagnosed and
 fixed, with exact-capture replay and regression evidence, in
 [`STRESS-NG-CORRECTNESS-FOLLOWUP-2026-08-10.md`](STRESS-NG-CORRECTNESS-FOLLOWUP-2026-08-10.md).
+The later GCC LTO descriptor and plugin-ABI fixes, exact Redis/Valkey/iotop-c
+low-limit replays, and corrected stress-ng routing sessions are recorded in
+[`LTO-AND-STRESS-NG-FOLLOWUP-2026-08-10.md`](LTO-AND-STRESS-NG-FOLLOWUP-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
