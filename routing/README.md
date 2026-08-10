@@ -135,12 +135,18 @@ single-pool fallback applies these corrections before its established
 one-worker-per-16-input baseline:
 
 ```text
+command inputs == 2, both direct, estimated bytes < 4 MiB
+                                                     =>  2 workers
 estimated bytes >= 8 MiB                            =>  physical-core width
 command inputs < 300 and estimated bytes < 4 MiB   =>  4 workers
 command inputs >= 512 and bytes/input < 4 KiB      =>  cap at 8 workers
 otherwise                                           =>  established width
 ```
 
+The exact-two correction is independently validated across fresh archive and
+direct-object links, with count, spelling, language, and byte-boundary
+restraints, in
+[`TWO-DIRECT-INACTIVE-NEUTRAL-RESULT-2026-08-10.md`](TWO-DIRECT-INACTIVE-NEUTRAL-RESULT-2026-08-10.md).
 The sub-300 correction is independently validated by the tmux holdout; the
 high-count density correction produces the large W1 improvement while
 retaining denser mold links. Hosts with fewer workers use their available
@@ -345,12 +351,12 @@ single-pool meaning. Mach-O, COFF, small hosts, low-fan-in large archives, and
 other shapes outside the measured bands also retain the established path.
 
 `BALD_ROUTE_DIR` remains an opt-in *recording* control. The automatic policy
-uses only the cheap input count and byte estimate that exist before expansion.
-The rejected post-expansion and post-extraction experiments do not run in
-production. In particular, the byte-light 300--499-input leaf keeps its proven
-precreated 4-to-8 route instead of making a later relocation-based decision.
-Automatic routing performs no extra file probing or parsing, and it neither
-requires nor emits workload records.
+uses only the cheap input count, parsed input kind, and byte estimate that exist
+before expansion. The rejected post-expansion and post-extraction experiments
+do not run in production. In particular, the byte-light 300--499-input leaf
+keeps its proven precreated 4-to-8 route instead of making a later
+relocation-based decision. Automatic routing performs no extra file probing or
+parsing, and it neither requires nor emits workload records.
 
 Audit the production decision against the matching single-pool control and
 forced precreated actions with `scripts/route-production-sweep.py`. It
