@@ -149,12 +149,7 @@ fn main() {
     if let Some(estimate) =
         input_estimate.filter(|_| route_bootstrap_workers.is_none() && automatic_route.is_none())
     {
-        pool::install_sized(
-            parsed.threads,
-            parsed.inputs.len(),
-            estimate.bytes,
-            estimate.all_direct_files,
-        );
+        pool::install_sized(parsed.threads, parsed.inputs.len(), estimate.bytes);
     }
     match link(
         &parsed,
@@ -258,7 +253,6 @@ fn report_mem(tag: &str) {
 struct InputEstimate {
     bytes: Option<u64>,
     prefer_known_len: bool,
-    all_direct_files: bool,
 }
 
 fn input_size_estimate(input: &bald_args::Input) -> u64 {
@@ -332,10 +326,6 @@ fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputE
     // milliseconds — on inodes `expand_inputs` is about to open anyway.
     const MAX_STATS: usize = 64;
     const ENDPOINT_INPUTS: usize = 32;
-    let all_direct_files = args
-        .inputs
-        .iter()
-        .all(|input| matches!(input.kind, bald_args::InputKind::File(_)));
     let mut total = 0u64;
     let mut head_bytes = 0u64;
     let mut priced = 0usize;
@@ -352,7 +342,6 @@ fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputE
             return InputEstimate {
                 bytes: Some(total),
                 prefer_known_len: total > priced as u64 * bald_input::SMALL_READ_LIMIT,
-                all_direct_files,
             };
         }
         if priced == MAX_STATS {
@@ -381,7 +370,6 @@ fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputE
     InputEstimate {
         bytes: Some(total),
         prefer_known_len,
-        all_direct_files,
     }
 }
 
@@ -571,12 +559,7 @@ fn link(
         return link_full_two_stage(args, input_estimate, &mut timer, plan, false, false);
     }
     if defer_pool {
-        pool::install_sized(
-            args.threads,
-            args.inputs.len(),
-            input_estimate.bytes,
-            input_estimate.all_direct_files,
-        );
+        pool::install_sized(args.threads, args.inputs.len(), input_estimate.bytes);
     }
 
     // Keep the full link in one pool execution context. No jobs are spawned
