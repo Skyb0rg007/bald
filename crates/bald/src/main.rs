@@ -412,6 +412,7 @@ struct TwoStagePlan {
     bootstrap_workers: usize,
     post_workers: usize,
     lifecycle: route::PoolLifecycle,
+    late_post: Option<pool::LatePostRoute>,
 }
 
 fn two_stage_plan(
@@ -424,12 +425,14 @@ fn two_stage_plan(
             bootstrap_workers,
             post_workers: pool::threads(args.threads),
             lifecycle: route::pool_lifecycle()?,
+            late_post: None,
         }));
     }
     Ok(automatic_route.map(|plan| TwoStagePlan {
         bootstrap_workers: plan.bootstrap_workers,
         post_workers: plan.post_workers,
         lifecycle: route::PoolLifecycle::Precreated,
+        late_post: plan.late_post,
     }))
 }
 
@@ -588,6 +591,7 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         timer,
         raw,
         route::PoolLifecycle::Single,
+        None,
         workers,
         workers,
     )
@@ -681,10 +685,33 @@ fn link_full_two_stage(
     drop(bootstrap_pool);
     timer.phase("expand");
 
-    let post_pool = match precreated_post_pool.take() {
-        Some(pool) => pool,
-        None => build_primed_route_pool(plan.post_workers)?,
-    };
+    let (post_pool, pool_lifecycle, speculative_workers) =
+        if let Some(late) = plan.late_post.filter(|late| late.applies(raw.len())) {
+            // The established eight-worker pool must exist until expansion
+            // reveals which side of the frozen boundary this link occupies. On
+            // the large side, price its teardown and the fresh wider pool in the
+            // route transition, and record both facts rather than labelling the
+            // selected pool as if the speculation never happened.
+            let speculative_pool = precreated_post_pool
+                .take()
+                .expect("late automatic route requires a precreated speculative pool");
+            let speculative_workers = speculative_pool.current_num_threads();
+            drop(speculative_pool);
+            (
+                build_primed_route_pool(late.workers)?,
+                route::PoolLifecycle::Fresh,
+                Some(speculative_workers),
+            )
+        } else {
+            (
+                match precreated_post_pool.take() {
+                    Some(pool) => pool,
+                    None => build_primed_route_pool(plan.post_workers)?,
+                },
+                plan.lifecycle,
+                None,
+            )
+        };
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
     let result = post_pool.install(|| {
@@ -693,7 +720,8 @@ fn link_full_two_stage(
             input_estimate,
             timer,
             raw,
-            plan.lifecycle,
+            pool_lifecycle,
+            speculative_workers,
             bootstrap_workers,
             post_workers,
         )
@@ -708,6 +736,7 @@ fn link_expanded(
     timer: &mut Timer,
     raw: Vec<input::RawInput>,
     pool_lifecycle: route::PoolLifecycle,
+    speculative_workers: Option<usize>,
     bootstrap_workers: usize,
     workers: usize,
 ) -> Result<()> {
@@ -717,6 +746,7 @@ fn link_expanded(
                 args,
                 input_estimate.bytes,
                 pool_lifecycle,
+                speculative_workers,
                 bootstrap_workers,
                 workers,
             )

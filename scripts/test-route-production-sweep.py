@@ -39,9 +39,11 @@ elif rayon is not None:
     bootstrap_workers = int(rayon)
     workers = int(rayon)
 else:
-    lifecycle = "precreated"
+    adaptive = os.environ.get("FAKE_AUTOMATIC_FRESH") == "1"
+    lifecycle = "fresh" if adaptive else "precreated"
     bootstrap_workers = 4
-    workers = 8
+    workers = 16 if adaptive else 8
+speculative_workers = 8 if lifecycle == "fresh" and bootstrap is None else None
 
 record = {
     "workload_id": os.environ["BALD_ROUTE_WORKLOAD_ID"],
@@ -49,6 +51,7 @@ record = {
         "pool_lifecycle": lifecycle,
         "bootstrap_workers": bootstrap_workers,
         "workers": workers,
+        "speculative_workers": speculative_workers,
     },
     "phases": [{"name": "write", "total_wall_ns": 100 + workers}],
 }
@@ -106,7 +109,55 @@ def main() -> None:
         assert result["actions"]["fresh-12"]["route"] == ["fresh", 4, 12]
         assert result["actions"]["single-8"]["route"] == ["single", 8, 8]
         assert result["actions"]["automatic"]["route"] == ["precreated", 4, 8]
+        assert result["actions"]["automatic"]["speculative_workers"] is None
         assert len(list(records.glob("route-*.json"))) == 3
+
+        adaptive_records = root / "adaptive-records"
+        adaptive_summary = root / "adaptive-summary.json"
+        environment = os.environ.copy()
+        environment["FAKE_AUTOMATIC_FRESH"] = "1"
+        adaptive = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--record-dir",
+                str(adaptive_records),
+                "--summary",
+                str(adaptive_summary),
+                "--runs",
+                "1",
+                "--seed",
+                "8",
+                "--single-workers",
+                "16",
+                "--paired-single",
+                "16",
+                "--route-workers",
+                "none",
+                "--verify",
+                "exists",
+                "--",
+                str(linker),
+            ],
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if adaptive.returncode != 0:
+            raise RuntimeError(
+                f"adaptive production sweep failed:\n"
+                f"{adaptive.stdout}{adaptive.stderr}"
+            )
+        adaptive_result = json.loads(adaptive_summary.read_text(encoding="utf-8"))
+        assert adaptive_result["actions"]["automatic"]["route"] == [
+            "fresh",
+            4,
+            16,
+        ]
+        assert adaptive_result["actions"]["automatic"]["speculative_workers"] == 8
+        assert len(list(adaptive_records.glob("route-*.json"))) == 2
     print("route-production-sweep: OK")
 
 

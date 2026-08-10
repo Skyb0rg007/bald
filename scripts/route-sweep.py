@@ -113,7 +113,7 @@ def parse_args() -> argparse.Namespace:
         type=positive_int,
         help=(
             "fix expansion to this local-pool width and sweep independent "
-            "post-expand pools (requires schema v3 Bald)"
+            "post-expand pools (requires schema v3 or newer Bald)"
         ),
     )
     parser.add_argument(

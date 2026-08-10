@@ -4,8 +4,8 @@
 The action classes are the normal automatic policy, one or more explicit
 single-pool controls, and one or more forced two-stage routes using one
 selected post-pool lifecycle.
-Bald's schema-v3 internal total is the objective, so compiler-driver startup
-is not part of the comparison. Every output is executed (unless
+Bald's workload-record internal total is the objective, so compiler-driver
+startup is not part of the comparison. Every output is executed (unless
 --verify=exists) and must be byte-identical across actions.
 
 When --paired-single or --paired-route is supplied, automatic and that
@@ -194,6 +194,9 @@ def main() -> int:
     routes: dict[str, set[tuple[str, int, int]]] = {
         name: set() for name, _, _ in actions
     }
+    speculative_workers: dict[str, set[int | None]] = {
+        name: set() for name, _, _ in actions
+    }
     output_hashes: set[str] = set()
     rng = random.Random(args.seed)
     run_token = f"production-{time.time_ns()}-{os.getpid()}"
@@ -281,21 +284,43 @@ def main() -> int:
                 lifecycle = str(route.get("pool_lifecycle", ""))
                 actual_bootstrap = int(route.get("bootstrap_workers", 0))
                 actual_workers = int(route.get("workers", 0))
+                actual_speculative = route.get("speculative_workers")
+                if actual_speculative is not None and (
+                    not isinstance(actual_speculative, int)
+                    or actual_speculative <= 0
+                ):
+                    raise RuntimeError(
+                        f"{name} recorded invalid speculative workers: {route}"
+                    )
                 if kind == "single" and (
                     lifecycle != "single"
                     or actual_bootstrap != workers
                     or actual_workers != workers
+                    or actual_speculative is not None
                 ):
                     raise RuntimeError(f"{name} recorded an unexpected route: {route}")
                 if kind == "route" and (
                     lifecycle != args.route_lifecycle
                     or actual_bootstrap != args.bootstrap_workers
                     or actual_workers != workers
+                    or actual_speculative is not None
                 ):
                     raise RuntimeError(f"{name} recorded an unexpected route: {route}")
-                if kind == "automatic" and lifecycle not in ("single", "precreated"):
+                if kind == "automatic" and lifecycle not in (
+                    "single",
+                    "fresh",
+                    "precreated",
+                ):
                     raise RuntimeError(f"automatic recorded an unexpected route: {route}")
+                if kind == "automatic" and (
+                    (lifecycle == "fresh") != (actual_speculative is not None)
+                ):
+                    raise RuntimeError(
+                        "automatic fresh routes must report a speculative pool, "
+                        f"and other automatic routes must not: {route}"
+                    )
                 routes[name].add((lifecycle, actual_bootstrap, actual_workers))
+                speculative_workers[name].add(actual_speculative)
 
                 phases = record.get("phases", [])
                 if not phases or phases[-1].get("name") != "write":
@@ -317,6 +342,11 @@ def main() -> int:
     for name, observed in routes.items():
         if len(observed) != 1:
             raise RuntimeError(f"{name} used inconsistent routes: {sorted(observed)}")
+    for name, observed in speculative_workers.items():
+        if len(observed) != 1:
+            raise RuntimeError(
+                f"{name} used inconsistent speculative widths: {list(observed)}"
+            )
 
     medians = {name: statistics.median(values) for name, values in samples.items()}
     baseline_name = min(
@@ -332,6 +362,7 @@ def main() -> int:
         "actions": {
             name: {
                 "route": list(next(iter(routes[name]))),
+                "speculative_workers": next(iter(speculative_workers[name])),
                 "median_total_wall_ns": medians[name],
                 "minimum_total_wall_ns": min(samples[name]),
                 "ratio_to_single": medians[name] / baseline,

@@ -290,7 +290,7 @@ single value remains accepted for reproducing older frozen protocols.
 
 ## First experiment: worker-pool width
 
-Set `BALD_ROUTE_DIR` to capture one schema-v3 JSON record per successful full
+Set `BALD_ROUTE_DIR` to capture one schema-v4 JSON record per successful full
 ELF link. Recording is off when the variable is absent or empty. Records omit
 input and output paths; `BALD_ROUTE_WORKLOAD_ID`, when supplied by a collector,
 is the only free-form identifier.
@@ -372,7 +372,8 @@ Bootstrap construction and teardown fall before the objective boundary;
 fresh post-pool construction is after it and is therefore priced as routing
 overhead. Both local pools are explicitly primed because Rayon's local builder
 may return before every worker is ready.
-Schema v3 records both actual widths, the pool lifecycle, and an explicit
+Schema v4 records both actual widths, the pool lifecycle, any discarded
+speculative pool width, and an explicit
 `route-pool` phase.
 `--objective post-pool` is available as a diagnostic for how the later work
 scales once the replacement pool is ready; the default `post-expand` remains
@@ -387,7 +388,8 @@ Its construction moves into startup rather than disappearing: use the
 total` to price its full lifecycle. The forced width is known before expansion
 in this control, so it is a bound on a reusable executor rather than a
 deployable post-expansion routing policy. The precise contract is in
-[`schema-v3.md`](schema-v3.md).
+[`schema-v4.md`](schema-v4.md). Historical schema-v3 records retain their
+original contract in [`schema-v3.md`](schema-v3.md).
 
 Use `--pool-lifecycle prewarmed` as the interference placebo: it performs the
 same early selected-width construction and priming but drops that pool before

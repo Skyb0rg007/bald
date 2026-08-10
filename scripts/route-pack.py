@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3}
+VERSIONS = {1, 2, 3, 4}
 
 
 def sha256(path: Path) -> str:
