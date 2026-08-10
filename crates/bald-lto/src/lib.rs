@@ -43,9 +43,9 @@ const LDPT_GET_SYMBOLS_V2: c_int = 28;
 // Symbol kinds (ld_plugin_symbol.def).
 pub const LDPK_DEF: u8 = 0;
 pub const LDPK_WEAKDEF: u8 = 1;
-pub const LDPK_COMMON: u8 = 2;
-pub const LDPK_UNDEF: u8 = 3;
-pub const LDPK_WEAKUNDEF: u8 = 4;
+pub const LDPK_UNDEF: u8 = 2;
+pub const LDPK_WEAKUNDEF: u8 = 3;
+pub const LDPK_COMMON: u8 = 4;
 
 // Resolutions (ld_plugin_symbol.resolution).
 pub const LDPR_UNDEF: c_int = 1;
@@ -294,6 +294,9 @@ unsafe extern "C" fn cb_get_input_file(
     ) else {
         return LDPS_ERR;
     };
+    if fd < 0 {
+        return LDPS_ERR;
+    }
     unsafe {
         libc::lseek(fd, 0, libc::SEEK_SET);
         (*file).name = name.as_ptr();
@@ -366,9 +369,9 @@ static HOOKS: Mutex<Hooks> = Mutex::new(Hooks {
 #[cfg(target_os = "linux")]
 fn anon_fd() -> Result<OwnedFd> {
     let cname = CString::new("bald-lto-input")?;
-    let raw = unsafe { libc::memfd_create(cname.as_ptr(), 0) };
+    let raw = unsafe { libc::memfd_create(cname.as_ptr(), libc::MFD_CLOEXEC) };
     if raw < 0 {
-        bail!("memfd_create failed");
+        return Err(std::io::Error::last_os_error().into());
     }
     Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) })
 }
@@ -378,20 +381,39 @@ fn anon_fd() -> Result<OwnedFd> {
     let mut tmpl: Vec<u8> = b"/tmp/bald-lto-input.XXXXXX\0".to_vec();
     let raw = unsafe { libc::mkstemp(tmpl.as_mut_ptr() as *mut c_char) };
     if raw < 0 {
-        bail!("mkstemp failed");
+        return Err(std::io::Error::last_os_error().into());
     }
+    let fd: OwnedFd = unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) };
     // Unlink immediately: the open fd keeps the bytes alive, and nothing is
     // left behind to clean up on any exit path.
     unsafe { libc::unlink(tmpl.as_ptr() as *const c_char) };
-    Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) })
+    let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+    if flags < 0
+        || unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(fd)
+}
+
+/// How long the plugin needs each claimed input's staging descriptor.
+///
+/// GCC's plugin records a real pathname during `claim_file` and later has
+/// `lto-wrapper` reopen it. LLVMgold instead asks for the descriptor again
+/// through `get_input_file` while doing in-process code generation.
+#[derive(Clone, Copy)]
+pub enum InputFdPolicy {
+    ReleaseAfterClaim,
+    RetainThroughFinish,
 }
 
 pub struct LtoPlugin {
     _dl: *mut c_void,
     /// CStrings the transfer vector points into; kept alive for the plugin.
     _strings: Vec<CString>,
-    /// memfds backing claimed files (fds stay open for the plugin's use).
+    /// Staging descriptors retained for plugins that reread claimed inputs.
     _fds: Vec<OwnedFd>,
+    input_fd_policy: InputFdPolicy,
 }
 
 impl LtoPlugin {
@@ -401,6 +423,7 @@ impl LtoPlugin {
         options: &[String],
         output_name: &str,
         output_type: c_int,
+        input_fd_policy: InputFdPolicy,
     ) -> Result<LtoPlugin> {
         {
             let mut guard = STATE
@@ -529,6 +552,7 @@ impl LtoPlugin {
             _dl: dl,
             _strings: strings,
             _fds: Vec::new(),
+            input_fd_policy,
         })
     }
 
@@ -595,13 +619,24 @@ impl LtoPlugin {
         if rc != LDPS_OK {
             bail!("{name}: LTO plugin claim_file failed ({rc})");
         }
-        self._fds.push(fd); // plugin may re-read it during compilation
         let mut guard = STATE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let state = guard.as_mut().unwrap();
         state.claiming = None;
-        Ok((claimed != 0 && state.claimed_current).then_some(idx))
+        let is_claimed = claimed != 0 && state.claimed_current;
+        let retain =
+            is_claimed && matches!(self.input_fd_policy, InputFdPolicy::RetainThroughFinish);
+        if !retain {
+            // Prevent a later get_input_file callback from returning a stale
+            // descriptor number after `fd` is dropped below.
+            state.input_fds[idx] = -1;
+        }
+        drop(guard);
+        if retain {
+            self._fds.push(fd);
+        }
+        Ok(is_claimed.then_some(idx))
     }
 
     pub fn symbols(&self, handle: usize) -> Vec<PluginSym> {
@@ -768,4 +803,35 @@ pub fn synthetic_object(syms: &[PluginSym]) -> Vec<u8> {
     out[str_off..str_off + strtab.len()].copy_from_slice(&strtab);
     out[shstr_off..shstr_off + shstrtab.len()].copy_from_slice(shstrtab);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staging_descriptor_is_close_on_exec() {
+        let fd = anon_fd().expect("create LTO staging descriptor");
+        let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+        assert!(
+            flags >= 0,
+            "F_GETFD failed: {}",
+            std::io::Error::last_os_error()
+        );
+        assert_ne!(flags & libc::FD_CLOEXEC, 0);
+    }
+
+    #[test]
+    fn plugin_symbol_kind_values_match_the_gnu_abi() {
+        assert_eq!(
+            [
+                LDPK_DEF,
+                LDPK_WEAKDEF,
+                LDPK_UNDEF,
+                LDPK_WEAKUNDEF,
+                LDPK_COMMON,
+            ],
+            [0, 1, 2, 3, 4]
+        );
+    }
 }
