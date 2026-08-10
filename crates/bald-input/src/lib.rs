@@ -1196,11 +1196,6 @@ pub struct ObjectFile {
     /// the parser installs the per-section relocation slices, so GC can size
     /// its edge builder without walking every section a second time.
     pub alloc_rela_count: usize,
-    /// Total SHT_RELA entry count. Accumulated from the section size already
-    /// read while installing each relocation slice, so late routing and
-    /// recording can reduce one scalar per live object instead of walking
-    /// every section header again.
-    pub rela_count: u64,
     /// COMDAT groups decoded at parse. COMDAT dedup consumes this instead of
     /// re-reading scattered group sections and re-hashing long mangled
     /// signatures on resolve's critical path; validation (signature index
@@ -1429,7 +1424,6 @@ impl ObjectFile {
         // ~1M instructions and ~65k cache misses per link.
         let relas: &'static mut [&'static [Rela]] = arena_slice(shnum, &[] as &[Rela]);
         let mut alloc_rela_count = 0usize;
-        let mut rela_count = 0u64;
         let nsyms = symbols.len() as u32;
         if any_rela {
             for shdr in sections {
@@ -1437,7 +1431,6 @@ impl ObjectFile {
                     continue;
                 }
                 let count = (shdr.sh_size / size_of::<Rela>() as u64) as usize;
-                rela_count = rela_count.saturating_add(count as u64);
                 let secrelas: &'static [Rela] =
                     aligned_slice::<Rela>(data, shdr.sh_offset, count, "relocations")
                         .with_context(|| format!("{name}: bad relocation section"))?;
@@ -1671,7 +1664,6 @@ impl ObjectFile {
             first_global,
             relas,
             alloc_rela_count,
-            rela_count,
             comdat_groups,
             comdat_order,
             comdat_offsets,

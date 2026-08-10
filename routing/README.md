@@ -345,12 +345,12 @@ single-pool meaning. Mach-O, COFF, small hosts, low-fan-in large archives, and
 other shapes outside the measured bands also retain the established path.
 
 `BALD_ROUTE_DIR` remains an opt-in *recording* control. The automatic policy
-first uses the cheap input count and byte estimate that exist before expansion.
-For its byte-light moderate-input leaf only, it then uses the already parsed
-live relocation count after archive extraction to choose whether the remaining
-resolve/layout/write work stays on the intermediate pool or moves to a wider
-one. It performs no extra file probing or parsing, and it neither requires nor
-emits workload records.
+uses only the cheap input count and byte estimate that exist before expansion.
+The rejected post-expansion and post-extraction experiments do not run in
+production. In particular, the byte-light 300--499-input leaf keeps its proven
+precreated 4-to-8 route instead of making a later relocation-based decision.
+Automatic routing performs no extra file probing or parsing, and it neither
+requires nor emits workload records.
 
 Audit the production decision against the matching single-pool control and
 forced precreated actions with `scripts/route-production-sweep.py`. It
@@ -457,10 +457,11 @@ Bootstrap construction and teardown fall before the objective boundary;
 fresh post-pool construction is after it and is therefore priced as routing
 overhead. Both local pools are explicitly primed because Rayon's local builder
 may return before every worker is ready.
-Schema v5 records both actual widths, the pool lifecycle, any useful
+Schema v5 can record both actual widths, the pool lifecycle, a useful
 intermediate pool and its refinement boundary, and an explicit `route-pool`
-phase. Forced controls have no intermediate stage and record both new fields
-as null.
+phase. The current production router and forced controls have no intermediate
+stage and record both new fields as null; non-null values remain valid for the
+preserved late-route experiment records.
 `--objective post-pool` is available as a diagnostic for how the later work
 scales once the replacement pool is ready; the default `post-expand` remains
 the real routing objective because it prices the transition. This is still
