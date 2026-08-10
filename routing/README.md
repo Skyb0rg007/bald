@@ -278,6 +278,10 @@ expanded-bytes-per-unit guard. Its exact implementation, generated-restraint,
 scan-overhead, and real-route-preservation gates are frozen before code changes
 in
 [`LATE-EXPANSION-DENSITY-GUARD-PLAN-2026-08-10.md`](LATE-EXPANSION-DENSITY-GUARD-PLAN-2026-08-10.md).
+Before that implementation, a separately frozen high-density/no-extraction
+cell must show that byte density at least amortizes the fresh-pool action when
+it cannot predict selected work. Its stop rule is in
+[`LATE-EXPANSION-DENSITY-ADVERSARY-PLAN-2026-08-10.md`](LATE-EXPANSION-DENSITY-ADVERSARY-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
