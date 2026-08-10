@@ -20,6 +20,7 @@ import fnmatch
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -45,6 +46,49 @@ def is_link(arguments: list[str], output: str | None) -> bool:
     return output is not None and not any(arg in compile_only for arg in arguments)
 
 
+def copy_link_input(source: Path, destination: Path) -> None:
+    """Copy one link input, materializing thin archives on the way.
+
+    A thin archive contains paths to object files rather than the object bytes.
+    Copying only that archive makes the captured replay depend on the build tree
+    and, once moved, resolves relative member paths beside the copied archive.
+    Repack its members into a regular archive so the capture is self-contained.
+    """
+    if source.suffix != ".a":
+        shutil.copy2(source, destination)
+        return
+    with source.open("rb") as archive:
+        header = archive.read(8)
+    if header != b"!<thin>\n":
+        shutil.copy2(source, destination)
+        return
+
+    archiver = shutil.which("ar")
+    if archiver is None:
+        raise RuntimeError(f"cannot preserve thin archive without ar: {source}")
+    listed = subprocess.run(
+        [archiver, "t", str(source)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    members = [Path(line) for line in listed.stdout.splitlines() if line]
+    if not members:
+        raise RuntimeError(f"selected thin archive has no members: {source}")
+    resolved = [member if member.is_absolute() else source.parent / member for member in members]
+    missing = [member for member in resolved if not member.is_file()]
+    if missing:
+        raise RuntimeError(
+            f"thin archive member does not exist: {missing[0]} (from {source})"
+        )
+    subprocess.run(
+        [archiver, "crsP", str(destination), *(str(member) for member in resolved)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
 def preserve_inputs(
     directory: Path, record_id: str, arguments: list[str]
 ) -> tuple[list[str], Path]:
@@ -61,7 +105,7 @@ def preserve_inputs(
             source.suffix in input_suffixes or ".so." in source.name
         ):
             destination = input_directory / f"{index:04d}-{source.name}"
-            shutil.copy2(source, destination)
+            copy_link_input(source, destination)
             rewritten.append(str(destination))
             copied += 1
         else:

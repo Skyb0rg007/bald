@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Focused checks for self-contained compiler-capture inputs."""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+SCRIPT = Path(__file__).with_name("route-capture-compiler.py")
+SPEC = importlib.util.spec_from_file_location("route_capture_compiler", SCRIPT)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError(f"cannot load {SCRIPT}")
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+def main() -> None:
+    compiler = shutil.which("cc")
+    archiver = shutil.which("ar")
+    if compiler is None or archiver is None:
+        raise RuntimeError("route-capture-compiler test requires cc and ar")
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        source = root / "value.c"
+        source.write_text("int captured_value(void) { return 7; }\n", encoding="utf-8")
+        member = root / "value.o"
+        subprocess.run([compiler, "-c", str(source), "-o", str(member)], check=True)
+
+        thin = root / "libvalue.a"
+        subprocess.run(
+            [archiver, "crsT", thin.name, member.name], cwd=root, check=True
+        )
+        rewritten, input_directory = MODULE.preserve_inputs(
+            root / "capture", "thin", [str(thin)]
+        )
+        preserved = Path(rewritten[0])
+        assert preserved.read_bytes()[:8] == b"!<arch>\n"
+
+        # A preserved thin archive must not retain references to its source
+        # tree.  Removing both originals still leaves a usable regular archive.
+        thin.unlink()
+        member.unlink()
+        main_source = root / "main.c"
+        main_source.write_text(
+            "int captured_value(void);\n"
+            "int main(void) { return captured_value() == 7 ? 0 : 1; }\n",
+            encoding="utf-8",
+        )
+        executable = root / "check"
+        subprocess.run(
+            [compiler, str(main_source), str(preserved), "-o", str(executable)],
+            check=True,
+        )
+        subprocess.run([str(executable)], check=True)
+        assert preserved.parent == input_directory
+
+    print("route-capture-compiler: OK")
+
+
+if __name__ == "__main__":
+    main()
