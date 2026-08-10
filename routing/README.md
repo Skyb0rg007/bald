@@ -193,6 +193,10 @@ fixed, with exact-capture replay and regression evidence, in
 The later GCC LTO descriptor and plugin-ABI fixes, exact Redis/Valkey/iotop-c
 low-limit replays, and corrected stress-ng routing sessions are recorded in
 [`LTO-AND-STRESS-NG-FOLLOWUP-2026-08-10.md`](LTO-AND-STRESS-NG-FOLLOWUP-2026-08-10.md).
+The next policy-changing attempt targets a prospectively cumulative population
+of medium-dependency Rust CLI links and freezes its stop rule, paired sessions,
+acceptance limits, and final gates before upstream revision lookup in
+[`MODERATE-SINGLE8-TARGETED-VALIDATION-PLAN-2026-08-10.md`](MODERATE-SINGLE8-TARGETED-VALIDATION-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
