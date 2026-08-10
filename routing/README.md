@@ -263,6 +263,11 @@ restraint links but finds no second complete target-leaf match. No timing is
 opened, the cargo-public-api anchor remains sealed, and the null result is
 recorded in
 [`LATE-EXPANSION-SEALED-VALIDATION-RESULT-2026-08-10.md`](LATE-EXPANSION-SEALED-VALIDATION-RESULT-2026-08-10.md).
+The follow-up generated calibration is explicitly separated from that missing
+real-project verdict. Its fixed archive-member complexity, exact 1,023/1,024
+boundary cases, five real-shape skeletons, adversarial no-extraction cell, and
+paired interpretation rules are frozen in
+[`LATE-EXPANSION-GENERATED-CALIBRATION-PLAN-2026-08-10.md`](LATE-EXPANSION-GENERATED-CALIBRATION-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
