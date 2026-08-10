@@ -292,6 +292,9 @@ The next candidate moves the decision after extraction and uses at least
 4/8/16 lifecycle, schema-v5 audit fields, generated restraint gate, and real
 route-preservation gate are frozen before implementation in
 [`LATE-EXTRACTION-RELOCATION-ROUTE-PLAN-2026-08-10.md`](LATE-EXTRACTION-RELOCATION-ROUTE-PLAN-2026-08-10.md).
+The exact committed source, Rust/PGO build, and executable hash are fixed
+before candidate preflight or timing in
+[`LATE-EXTRACTION-RELOCATION-CANDIDATE-2026-08-10.md`](LATE-EXTRACTION-RELOCATION-CANDIDATE-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
