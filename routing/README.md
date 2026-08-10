@@ -300,6 +300,11 @@ generated matrix rejects the exact implementation on its frozen overhead gate;
 the conjunctively futile real timing gate remains unopened. The ratios,
 checksums, and next probe-free accumulation question are recorded in
 [`LATE-EXTRACTION-RELOCATION-ROUTE-RESULT-2026-08-10.md`](LATE-EXTRACTION-RELOCATION-ROUTE-RESULT-2026-08-10.md).
+The replacement keeps the same semantic decision but accumulates total
+relocations in the parser loop that already computes every relocation-section
+length, reducing the late lookup to one stored scalar per selected object. Its
+new-seed sequential gates are frozen before implementation in
+[`LATE-EXTRACTION-PARSED-RELOCATION-PLAN-2026-08-10.md`](LATE-EXTRACTION-PARSED-RELOCATION-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
