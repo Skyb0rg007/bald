@@ -305,6 +305,9 @@ relocations in the parser loop that already computes every relocation-section
 length, reducing the late lookup to one stored scalar per selected object. Its
 new-seed sequential gates are frozen before implementation in
 [`LATE-EXTRACTION-PARSED-RELOCATION-PLAN-2026-08-10.md`](LATE-EXTRACTION-PARSED-RELOCATION-PLAN-2026-08-10.md).
+Its exact committed source, Rust/PGO build, and executable hash are frozen
+before execution in
+[`LATE-EXTRACTION-PARSED-RELOCATION-CANDIDATE-2026-08-10.md`](LATE-EXTRACTION-PARSED-RELOCATION-CANDIDATE-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
