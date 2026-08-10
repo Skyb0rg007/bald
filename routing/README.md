@@ -240,6 +240,10 @@ The resulting post-expansion unit-count hypothesis, exact opened-project
 matrix, fixed fresh-pool action, and safeguards are frozen before new timing
 in
 [`LATE-EXPANSION-ROUTE-TRAINING-PLAN-2026-08-10.md`](LATE-EXPANSION-ROUTE-TRAINING-PLAN-2026-08-10.md).
+That fresh-pool matrix passes, but preserving the existing below-threshold
+route requires pricing one unused speculative pool; the conservative
+prewarmed-placebo check is frozen in
+[`LATE-EXPANSION-ADAPTIVE-OVERHEAD-PLAN-2026-08-10.md`](LATE-EXPANSION-ADAPTIVE-OVERHEAD-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
