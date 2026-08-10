@@ -217,6 +217,13 @@ The next protocol fixes that timing-unopened cargo-public-api link as one
 anchor and prospectively searches a different Rust library-test profile for
 the missing independent match in
 [`RUST-LIB-TEST-ANCHOR-PLAN-2026-08-10.md`](RUST-LIB-TEST-ANCHOR-PLAN-2026-08-10.md).
+That source-only screen performs no builds because 17 repositories lack root
+lockfiles and the remaining three exceed its CLI-derived source cap; the
+no-verdict census is in
+[`RUST-LIB-TEST-ANCHOR-RESULT-2026-08-10.md`](RUST-LIB-TEST-ANCHOR-RESULT-2026-08-10.md).
+The same three fixed lockfile repositories are carried into a no-proxy,
+package-specific continuation before any Cargo command or link-shape lookup in
+[`RUST-LIB-TEST-FOCUSED-PLAN-2026-08-10.md`](RUST-LIB-TEST-FOCUSED-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
