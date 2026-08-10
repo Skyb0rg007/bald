@@ -295,6 +295,11 @@ route-preservation gate are frozen before implementation in
 The exact committed source, Rust/PGO build, and executable hash are fixed
 before candidate preflight or timing in
 [`LATE-EXTRACTION-RELOCATION-CANDIDATE-2026-08-10.md`](LATE-EXTRACTION-RELOCATION-CANDIDATE-2026-08-10.md).
+All generated and real correctness preflights pass, but the complete 1,134-link
+generated matrix rejects the exact implementation on its frozen overhead gate;
+the conjunctively futile real timing gate remains unopened. The ratios,
+checksums, and next probe-free accumulation question are recorded in
+[`LATE-EXTRACTION-RELOCATION-ROUTE-RESULT-2026-08-10.md`](LATE-EXTRACTION-RELOCATION-ROUTE-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
