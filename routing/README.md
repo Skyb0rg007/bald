@@ -287,6 +287,11 @@ than the old route in its two paired sessions. Density is rejected before
 implementation; the result points to selected/live fields at a later boundary
 in
 [`LATE-EXPANSION-DENSITY-ADVERSARY-RESULT-2026-08-10.md`](LATE-EXPANSION-DENSITY-ADVERSARY-RESULT-2026-08-10.md).
+The next candidate moves the decision after extraction and uses at least
+`2^20` parsed live relocations as the remaining-work signal. Its three-stage
+4/8/16 lifecycle, schema-v5 audit fields, generated restraint gate, and real
+route-preservation gate are frozen before implementation in
+[`LATE-EXTRACTION-RELOCATION-ROUTE-PLAN-2026-08-10.md`](LATE-EXTRACTION-RELOCATION-ROUTE-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
