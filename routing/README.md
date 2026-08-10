@@ -213,6 +213,10 @@ The completed rank-40 screen builds only three proxy survivors and finds one
 eligible cargo-public-api link, below the frozen minimum; its no-timing result
 and full proxy census are in
 [`CARGO-SUBCOMMAND-CUMULATIVE-VALIDATION-RESULT-2026-08-10.md`](CARGO-SUBCOMMAND-CUMULATIVE-VALIDATION-RESULT-2026-08-10.md).
+The next protocol fixes that timing-unopened cargo-public-api link as one
+anchor and prospectively searches a different Rust library-test profile for
+the missing independent match in
+[`RUST-LIB-TEST-ANCHOR-PLAN-2026-08-10.md`](RUST-LIB-TEST-ANCHOR-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
