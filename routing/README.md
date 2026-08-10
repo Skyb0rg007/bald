@@ -181,6 +181,10 @@ replay-harness correction, and no-verdict outcome are recorded in
 The next attempt prospectively freezes an ordered C/C++ population and stops
 only after accumulating two timing-unopened matches in
 [`MODERATE-SINGLE8-CUMULATIVE-VALIDATION-PLAN-2026-08-10.md`](MODERATE-SINGLE8-CUMULATIVE-VALIDATION-PLAN-2026-08-10.md).
+The completed 41-project collection finds no correctness-clean target link,
+records the C/C++ final-link fan-in distribution, fixes thin-archive capture,
+and retains the production route with no timing verdict in
+[`MODERATE-SINGLE8-CUMULATIVE-VALIDATION-RESULT-2026-08-10.md`](MODERATE-SINGLE8-CUMULATIVE-VALIDATION-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
