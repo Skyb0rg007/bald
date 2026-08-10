@@ -224,6 +224,13 @@ no-verdict census is in
 The same three fixed lockfile repositories are carried into a no-proxy,
 package-specific continuation before any Cargo command or link-shape lookup in
 [`RUST-LIB-TEST-FOCUSED-PLAN-2026-08-10.md`](RUST-LIB-TEST-FOCUSED-PLAN-2026-08-10.md).
+That continuation produces three correct restraint links but no match, as
+recorded in
+[`RUST-LIB-TEST-FOCUSED-RESULT-2026-08-10.md`](RUST-LIB-TEST-FOCUSED-RESULT-2026-08-10.md).
+Rather than add another generated case, two independent real matches whose
+timings remained unopened in separate frozen batches are fixed for one
+prospective cross-batch performance test in
+[`CROSS-BATCH-SINGLE8-VALIDATION-PLAN-2026-08-10.md`](CROSS-BATCH-SINGLE8-VALIDATION-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
