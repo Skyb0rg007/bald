@@ -837,12 +837,7 @@ fn saturating_sum(values: impl Iterator<Item = u64>) -> u64 {
 }
 
 fn live_relocation_count(files: &[input::FileRef]) -> u64 {
-    saturating_sum(files.iter().flat_map(|file| {
-        file.sections
-            .iter()
-            .filter(|section| section.sh_type == bald_elf::SHT_RELA)
-            .map(|section| section.sh_size / std::mem::size_of::<bald_elf::Rela>() as u64)
-    }))
+    saturating_sum(files.iter().map(|file| file.rela_count))
 }
 
 fn prepare_link_expanded(
