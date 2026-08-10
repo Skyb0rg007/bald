@@ -282,6 +282,11 @@ Before that implementation, a separately frozen high-density/no-extraction
 cell must show that byte density at least amortizes the fresh-pool action when
 it cannot predict selected work. Its stop rule is in
 [`LATE-EXPANSION-DENSITY-ADVERSARY-PLAN-2026-08-10.md`](LATE-EXPANSION-DENSITY-ADVERSARY-PLAN-2026-08-10.md).
+That adversary is correctness-clean but fresh 16 is 9.2% and 12.2% slower
+than the old route in its two paired sessions. Density is rejected before
+implementation; the result points to selected/live fields at a later boundary
+in
+[`LATE-EXPANSION-DENSITY-ADVERSARY-RESULT-2026-08-10.md`](LATE-EXPANSION-DENSITY-ADVERSARY-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
