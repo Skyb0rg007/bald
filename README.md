@@ -180,7 +180,9 @@ link against.
     every relocation window, and a content-hash build-id is recomputed.
     One object changed in the mold link relinks in **~10 ms**, and the
     result is provably (and test-enforced) bit-identical to a scratch
-    full link. Anything that could move an address — size drift, symbol
+    full link. Bounded multi-object rebuilds use one combined patch plan too;
+    larger batches fall back early once a full link is cheaper. Anything that
+    could move an address — size drift, symbol
     or relocation changes, merge-string edits — falls back to the full
     link. This path covers both x86-64 and AArch64 ELF objects; the cached
     architecture is part of the proof, so changing targets can never reuse

@@ -173,6 +173,42 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-10 (round 243): bounded multi-object edits stay on the patch route
+
+The fast relinker still carried its original stage-2 limit of eight changed
+objects, even though multi-file plans have since been exercised by the
+randomized incremental soak. A ninth independently patchable object therefore
+discarded a valid combined plan and ran the whole link.
+
+A controlled 512-object link located the real crossover. Every edit changed a
+same-size immediate outside relocation windows; each timed sample was primed
+with the base objects, then the object swaps happened outside the timed
+command. These are 15-run Hyperfine means from the exact final PGO binary,
+with `BALD_PATCH=0` as the full-link control:
+
+| changed objects | patch | forced full | speedup |
+|---:|---:|---:|---:|
+| 9 | 5.1 ms | 11.4 ms | **2.26x** |
+| 64 | 7.2 ms | 10.9 ms | **1.51x** |
+| 128 | 8.6 ms | 11.3 ms | **1.30x** |
+
+A temporary wider bound put 256 edits at 12.0 ms against 11.2 ms full and
+512 at 18.2 ms against 11.7 ms full. Production therefore admits at most 128
+patch files. It also preserves the old early fallback after eight proven
+edits whenever the stat sweep already found more than 128 candidates. That
+matters because otherwise the linker would inspect 128 files only to throw
+the work away; a 129-edit candidate/main guard was level within noise
+(11.1 +/- 1.0 ms vs 10.5 +/- 1.2 ms, 21 runs). Timestamp-only repairs do not
+count toward the early exit, so large content-identical rebuilds retain the
+null route.
+
+A focused regression crosses the old nine-file boundary, executes the patched
+output, and byte-compares it with a scratch full link. A separate 128-file
+preflight likewise produced a patch verdict and scratch-identical output. The
+full workspace suite passes (183 ELF integration tests plus the architecture
+and crate suites), and the seven-target differential incremental soak completed
+595 randomized edit cycles with zero byte divergence.
+
 ## Update - 2026-08-10 (round 242): AArch64 edits enter the fast-relink patch route
 
 The post-router audit ranked extending the fast-relink patch path above more
