@@ -185,6 +185,9 @@ The completed 41-project collection finds no correctness-clean target link,
 records the C/C++ final-link fan-in distribution, fixes thin-archive capture,
 and retains the production route with no timing verdict in
 [`MODERATE-SINGLE8-CUMULATIVE-VALIDATION-RESULT-2026-08-10.md`](MODERATE-SINGLE8-CUMULATIVE-VALIDATION-RESULT-2026-08-10.md).
+The stress-ng correctness failure exposed by that collection is diagnosed and
+fixed, with exact-capture replay and regression evidence, in
+[`STRESS-NG-CORRECTNESS-FOLLOWUP-2026-08-10.md`](STRESS-NG-CORRECTNESS-FOLLOWUP-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
