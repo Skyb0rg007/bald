@@ -273,6 +273,11 @@ unit count as a sufficient profitable signal: every generated high-expansion
 cell regresses. Its fixed results and the newly exposed, probe-free expanded
 byte-density gap are recorded in
 [`LATE-EXPANSION-GENERATED-CALIBRATION-RESULT-2026-08-10.md`](LATE-EXPANSION-GENERATED-CALIBRATION-RESULT-2026-08-10.md).
+The corrective hypothesis keeps the unit floor but adds a probe-free 128 KiB
+expanded-bytes-per-unit guard. Its exact implementation, generated-restraint,
+scan-overhead, and real-route-preservation gates are frozen before code changes
+in
+[`LATE-EXPANSION-DENSITY-GUARD-PLAN-2026-08-10.md`](LATE-EXPANSION-DENSITY-GUARD-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
