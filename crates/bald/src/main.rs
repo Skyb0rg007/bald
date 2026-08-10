@@ -815,6 +815,11 @@ fn finish_link_expanded(
         resolve_debug: rdbg,
         resolve_started: rt,
     } = prepared;
+    // Temporary measurement selector for the frozen GC-strategy experiment.
+    // It is deliberately not a user-facing argument or production policy:
+    // the experiment removes this switch after reaching a verdict.
+    let experiment_gc_direct =
+        args.gc_sections && std::env::var_os("BALD_EXPERIMENT_GC_DIRECT").is_some_and(|v| v == "1");
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
     // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
@@ -859,7 +864,7 @@ fn finish_link_expanded(
             )
         },
         || -> Option<anyhow::Result<bald_gc::GcPre>> {
-            if !args.gc_sections || args.relocatable {
+            if !args.gc_sections || args.relocatable || experiment_gc_direct {
                 return None;
             }
             let t = std::time::Instant::now();
@@ -985,6 +990,7 @@ fn finish_link_expanded(
     // handoff before the precompute has run.
     let fused_gc = args.gc_sections
         && !args.relocatable
+        && !experiment_gc_direct
         && args.defsyms.is_empty()
         && args.defsym_aliases.is_empty();
     let resolve_finish = |mid: resolve::ResolveMid| {
