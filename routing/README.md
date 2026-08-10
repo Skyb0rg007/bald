@@ -231,6 +231,11 @@ Rather than add another generated case, two independent real matches whose
 timings remained unopened in separate frozen batches are fixed for one
 prospective cross-batch performance test in
 [`CROSS-BATCH-SINGLE8-VALIDATION-PLAN-2026-08-10.md`](CROSS-BATCH-SINGLE8-VALIDATION-PLAN-2026-08-10.md).
+The first fixed cargo-audit session rejects single 8 on the predeclared oracle
+regret gate despite parity with production; the conjunctively futile remaining
+sessions stay unopened, and the expanded archive volume exposed as the next
+cheap late-routing signal is documented in
+[`CROSS-BATCH-SINGLE8-VALIDATION-RESULT-2026-08-10.md`](CROSS-BATCH-SINGLE8-VALIDATION-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
