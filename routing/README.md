@@ -331,6 +331,12 @@ but three short-link sessions and the boundary-empty mean fail the frozen
 generated gate. Real timing remains unopened, and the explicit stop rule
 requires removing the late route. The final ratios and verdict are in
 [`LATE-EXTRACTION-RETAINED-POOL-RESULT-2026-08-10.md`](LATE-EXTRACTION-RETAINED-POOL-RESULT-2026-08-10.md).
+The subsequent complete-build prevalence census finds no observed use of the
+tiny adjacent cells and opens only the existing moderate byte-light branch.
+Two selected Cargo links repeat 4.9--9.4% production regret, but the opened
+evidence cannot change policy; the prevalence, oracle sweeps, and bounded
+remaining validation question are in
+[`ROUTE-PREVALENCE-CENSUS-RESULT-2026-08-10.md`](ROUTE-PREVALENCE-CENSUS-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
