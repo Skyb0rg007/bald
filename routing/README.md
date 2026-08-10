@@ -258,6 +258,11 @@ old-source output hash. The timing-unopened cargo-public-api anchor, a
 prospectively ordered new-project collection, and final two-project timing
 gates are frozen in
 [`LATE-EXPANSION-SEALED-VALIDATION-PLAN-2026-08-10.md`](LATE-EXPANSION-SEALED-VALIDATION-PLAN-2026-08-10.md).
+That ordered population builds and correctly replays five high-expansion
+restraint links but finds no second complete target-leaf match. No timing is
+opened, the cargo-public-api anchor remains sealed, and the null result is
+recorded in
+[`LATE-EXPANSION-SEALED-VALIDATION-RESULT-2026-08-10.md`](LATE-EXPANSION-SEALED-VALIDATION-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
