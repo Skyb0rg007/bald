@@ -252,6 +252,9 @@ Its first session exposes incomplete archived-evaluator build provenance, so
 that session is discarded and a same-build, fresh-reference correction is
 frozen before replacement timing in
 [`LATE-EXPANSION-SOURCE-GATE-CORRECTION-2026-08-10.md`](LATE-EXPANSION-SOURCE-GATE-CORRECTION-2026-08-10.md).
+That corrected same-build gate passes on all five opened projects: the exact
+candidate averages 0.9185 times the old route and preserves every fresh
+old-source output hash. Sealed validation remains intentionally unopened.
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
