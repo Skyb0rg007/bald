@@ -254,7 +254,10 @@ frozen before replacement timing in
 [`LATE-EXPANSION-SOURCE-GATE-CORRECTION-2026-08-10.md`](LATE-EXPANSION-SOURCE-GATE-CORRECTION-2026-08-10.md).
 That corrected same-build gate passes on all five opened projects: the exact
 candidate averages 0.9185 times the old route and preserves every fresh
-old-source output hash. Sealed validation remains intentionally unopened.
+old-source output hash. The timing-unopened cargo-public-api anchor, a
+prospectively ordered new-project collection, and final two-project timing
+gates are frozen in
+[`LATE-EXPANSION-SEALED-VALIDATION-PLAN-2026-08-10.md`](LATE-EXPANSION-SEALED-VALIDATION-PLAN-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
