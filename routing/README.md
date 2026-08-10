@@ -268,6 +268,11 @@ real-project verdict. Its fixed archive-member complexity, exact 1,023/1,024
 boundary cases, five real-shape skeletons, adversarial no-extraction cell, and
 paired interpretation rules are frozen in
 [`LATE-EXPANSION-GENERATED-CALIBRATION-PLAN-2026-08-10.md`](LATE-EXPANSION-GENERATED-CALIBRATION-PLAN-2026-08-10.md).
+The complete 1,008-link calibration preserves correctness but rejects expanded
+unit count as a sufficient profitable signal: every generated high-expansion
+cell regresses. Its fixed results and the newly exposed, probe-free expanded
+byte-density gap are recorded in
+[`LATE-EXPANSION-GENERATED-CALIBRATION-RESULT-2026-08-10.md`](LATE-EXPANSION-GENERATED-CALIBRATION-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
