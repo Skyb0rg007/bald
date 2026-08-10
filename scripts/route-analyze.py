@@ -19,7 +19,7 @@ from typing import Iterator
 
 
 SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3, 4}
+VERSIONS = {1, 2, 3, 4, 5}
 VARIABLE_GROUPS = {"pid", "recorded_unix_ns", "workload_id", "route", "phases"}
 
 
@@ -82,7 +82,7 @@ def validate(record: dict, source: Path) -> None:
     route = record.get("route", {})
     if not isinstance(route.get("workers"), int) or route["workers"] <= 0:
         raise ValueError(f"{source}: missing positive route.workers")
-    if version >= 4:
+    if version == 4:
         if "speculative_workers" not in route:
             raise ValueError(f"{source}: schema v4 route lacks speculative_workers")
         speculative = route["speculative_workers"]
@@ -91,6 +91,25 @@ def validate(record: dict, source: Path) -> None:
         ):
             raise ValueError(
                 f"{source}: route.speculative_workers must be null or positive"
+            )
+    if version >= 5:
+        if "speculative_workers" in route:
+            raise ValueError(f"{source}: schema v5 route retains speculative_workers")
+        if "intermediate_workers" not in route or "refinement_phase" not in route:
+            raise ValueError(f"{source}: schema v5 route lacks refinement fields")
+        intermediate = route["intermediate_workers"]
+        phase = route["refinement_phase"]
+        if intermediate is not None and (
+            not isinstance(intermediate, int) or intermediate <= 0
+        ):
+            raise ValueError(
+                f"{source}: route.intermediate_workers must be null or positive"
+            )
+        if phase not in (None, "extraction"):
+            raise ValueError(f"{source}: invalid route.refinement_phase {phase!r}")
+        if (intermediate is None) != (phase is None):
+            raise ValueError(
+                f"{source}: intermediate workers and refinement phase must agree"
             )
 
 
@@ -156,6 +175,8 @@ def analyze_one(path: Path, objective: str) -> dict:
     bootstrap_by_width: dict[int, set[int]] = {}
     lifecycle_by_width: dict[int, set[str]] = {}
     speculative_by_width: dict[int, set[int | None]] = {}
+    intermediate_by_width: dict[int, set[int | None]] = {}
+    refinement_by_width: dict[int, set[str | None]] = {}
     shape = None
     count = 0
     for record in records(path):
@@ -243,6 +264,12 @@ def analyze_one(path: Path, objective: str) -> dict:
         speculative_by_width.setdefault(width, set()).add(
             record["route"].get("speculative_workers")
         )
+        intermediate_by_width.setdefault(width, set()).add(
+            record["route"].get("intermediate_workers")
+        )
+        refinement_by_width.setdefault(width, set()).add(
+            record["route"].get("refinement_phase")
+        )
         count += 1
     if shape is None:
         raise ValueError(f"{path}: no records")
@@ -321,9 +348,23 @@ def analyze_one(path: Path, objective: str) -> dict:
                 f"{path}: route {width} used speculative widths "
                 f"{list(speculative_values)}"
             )
+    for width, intermediate_values in intermediate_by_width.items():
+        if len(intermediate_values) != 1:
+            raise ValueError(
+                f"{path}: route {width} used intermediate widths "
+                f"{list(intermediate_values)}"
+            )
+    for width, refinement_values in refinement_by_width.items():
+        if len(refinement_values) != 1:
+            raise ValueError(
+                f"{path}: route {width} used refinement phases "
+                f"{list(refinement_values)}"
+            )
     all_bootstrap = set().union(*bootstrap_by_width.values()) if bootstrap_by_width else set()
     all_lifecycles = set().union(*lifecycle_by_width.values())
     all_speculative = set().union(*speculative_by_width.values())
+    all_intermediate = set().union(*intermediate_by_width.values())
+    all_refinement = set().union(*refinement_by_width.values())
     best_width = min(widths, key=lambda width: (widths[width]["median_ns"], width))
     best = widths[best_width]["median_ns"]
     for row in widths.values():
@@ -342,6 +383,12 @@ def analyze_one(path: Path, objective: str) -> dict:
         else None,
         "speculative_workers": next(iter(all_speculative))
         if len(all_speculative) == 1
+        else None,
+        "intermediate_workers": next(iter(all_intermediate))
+        if len(all_intermediate) == 1
+        else None,
+        "refinement_phase": next(iter(all_refinement))
+        if len(all_refinement) == 1
         else None,
         "records": count,
         "best_width": best_width,

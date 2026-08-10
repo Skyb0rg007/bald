@@ -197,6 +197,13 @@ def main() -> int:
     speculative_workers: dict[str, set[int | None]] = {
         name: set() for name, _, _ in actions
     }
+    intermediate_workers: dict[str, set[int | None]] = {
+        name: set() for name, _, _ in actions
+    }
+    refinement_phases: dict[str, set[str | None]] = {
+        name: set() for name, _, _ in actions
+    }
+    schema_versions: dict[str, set[int]] = {name: set() for name, _, _ in actions}
     output_hashes: set[str] = set()
     rng = random.Random(args.seed)
     run_token = f"production-{time.time_ns()}-{os.getpid()}"
@@ -281,10 +288,21 @@ def main() -> int:
 
                 record = load_record(args.record_dir, before, workload_id)
                 route = record.get("route", {})
+                schema_version = int(record.get("version", 0))
+                if (
+                    record.get("schema") != "bald.workload-shape"
+                    or schema_version not in range(1, 6)
+                ):
+                    raise RuntimeError(
+                        f"{name} recorded an unsupported schema: "
+                        f"{record.get('schema')!r} version {schema_version}"
+                    )
                 lifecycle = str(route.get("pool_lifecycle", ""))
                 actual_bootstrap = int(route.get("bootstrap_workers", 0))
                 actual_workers = int(route.get("workers", 0))
                 actual_speculative = route.get("speculative_workers")
+                actual_intermediate = route.get("intermediate_workers")
+                actual_refinement = route.get("refinement_phase")
                 if actual_speculative is not None and (
                     not isinstance(actual_speculative, int)
                     or actual_speculative <= 0
@@ -292,11 +310,33 @@ def main() -> int:
                     raise RuntimeError(
                         f"{name} recorded invalid speculative workers: {route}"
                     )
+                if actual_intermediate is not None and (
+                    not isinstance(actual_intermediate, int)
+                    or actual_intermediate <= 0
+                ):
+                    raise RuntimeError(
+                        f"{name} recorded invalid intermediate workers: {route}"
+                    )
+                if actual_refinement not in (None, "extraction"):
+                    raise RuntimeError(
+                        f"{name} recorded invalid refinement phase: {route}"
+                    )
+                if schema_version == 4 and "speculative_workers" not in route:
+                    raise RuntimeError(f"{name} schema v4 lacks speculation: {route}")
+                if schema_version >= 5 and (
+                    "speculative_workers" in route
+                    or "intermediate_workers" not in route
+                    or "refinement_phase" not in route
+                    or (actual_intermediate is None) != (actual_refinement is None)
+                ):
+                    raise RuntimeError(f"{name} schema v5 route is invalid: {route}")
                 if kind == "single" and (
                     lifecycle != "single"
                     or actual_bootstrap != workers
                     or actual_workers != workers
                     or actual_speculative is not None
+                    or actual_intermediate is not None
+                    or actual_refinement is not None
                 ):
                     raise RuntimeError(f"{name} recorded an unexpected route: {route}")
                 if kind == "route" and (
@@ -304,6 +344,8 @@ def main() -> int:
                     or actual_bootstrap != args.bootstrap_workers
                     or actual_workers != workers
                     or actual_speculative is not None
+                    or actual_intermediate is not None
+                    or actual_refinement is not None
                 ):
                     raise RuntimeError(f"{name} recorded an unexpected route: {route}")
                 if kind == "automatic" and lifecycle not in (
@@ -312,15 +354,32 @@ def main() -> int:
                     "precreated",
                 ):
                     raise RuntimeError(f"automatic recorded an unexpected route: {route}")
-                if kind == "automatic" and (
+                if kind == "automatic" and schema_version == 4 and (
                     (lifecycle == "fresh") != (actual_speculative is not None)
                 ):
                     raise RuntimeError(
                         "automatic fresh routes must report a speculative pool, "
                         f"and other automatic routes must not: {route}"
                     )
+                if kind == "automatic" and schema_version >= 5 and (
+                    actual_speculative is not None
+                    or (
+                        lifecycle == "fresh"
+                        and (
+                            actual_intermediate is None
+                            or actual_refinement != "extraction"
+                        )
+                    )
+                ):
+                    raise RuntimeError(
+                        "automatic v5 fresh routes require an extraction "
+                        f"intermediate and no speculative pool: {route}"
+                    )
                 routes[name].add((lifecycle, actual_bootstrap, actual_workers))
                 speculative_workers[name].add(actual_speculative)
+                intermediate_workers[name].add(actual_intermediate)
+                refinement_phases[name].add(actual_refinement)
+                schema_versions[name].add(schema_version)
 
                 phases = record.get("phases", [])
                 if not phases or phases[-1].get("name") != "write":
@@ -347,6 +406,21 @@ def main() -> int:
             raise RuntimeError(
                 f"{name} used inconsistent speculative widths: {list(observed)}"
             )
+    for name, observed in intermediate_workers.items():
+        if len(observed) != 1:
+            raise RuntimeError(
+                f"{name} used inconsistent intermediate widths: {list(observed)}"
+            )
+    for name, observed in refinement_phases.items():
+        if len(observed) != 1:
+            raise RuntimeError(
+                f"{name} used inconsistent refinement phases: {list(observed)}"
+            )
+    for name, observed in schema_versions.items():
+        if len(observed) != 1:
+            raise RuntimeError(
+                f"{name} used inconsistent schema versions: {sorted(observed)}"
+            )
 
     medians = {name: statistics.median(values) for name, values in samples.items()}
     baseline_name = min(
@@ -362,7 +436,10 @@ def main() -> int:
         "actions": {
             name: {
                 "route": list(next(iter(routes[name]))),
+                "schema_version": next(iter(schema_versions[name])),
                 "speculative_workers": next(iter(speculative_workers[name])),
+                "intermediate_workers": next(iter(intermediate_workers[name])),
+                "refinement_phase": next(iter(refinement_phases[name])),
                 "median_total_wall_ns": medians[name],
                 "minimum_total_wall_ns": min(samples[name]),
                 "ratio_to_single": medians[name] / baseline,

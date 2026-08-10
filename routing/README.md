@@ -312,8 +312,12 @@ single-pool meaning. Mach-O, COFF, small hosts, low-fan-in large archives, and
 other shapes outside the measured bands also retain the established path.
 
 `BALD_ROUTE_DIR` remains an opt-in *recording* control. The automatic policy
-uses only the cheap input count and byte estimate that exist before expansion;
-it neither requires nor emits workload records.
+first uses the cheap input count and byte estimate that exist before expansion.
+For its byte-light moderate-input leaf only, it then uses the already parsed
+live relocation count after archive extraction to choose whether the remaining
+resolve/layout/write work stays on the intermediate pool or moves to a wider
+one. It performs no extra file probing or parsing, and it neither requires nor
+emits workload records.
 
 Audit the production decision against the matching single-pool control and
 forced precreated actions with `scripts/route-production-sweep.py`. It
@@ -338,7 +342,7 @@ single value remains accepted for reproducing older frozen protocols.
 
 ## First experiment: worker-pool width
 
-Set `BALD_ROUTE_DIR` to capture one schema-v4 JSON record per successful full
+Set `BALD_ROUTE_DIR` to capture one schema-v5 JSON record per successful full
 ELF link. Recording is off when the variable is absent or empty. Records omit
 input and output paths; `BALD_ROUTE_WORKLOAD_ID`, when supplied by a collector,
 is the only free-form identifier.
@@ -420,9 +424,10 @@ Bootstrap construction and teardown fall before the objective boundary;
 fresh post-pool construction is after it and is therefore priced as routing
 overhead. Both local pools are explicitly primed because Rayon's local builder
 may return before every worker is ready.
-Schema v4 records both actual widths, the pool lifecycle, any discarded
-speculative pool width, and an explicit
-`route-pool` phase.
+Schema v5 records both actual widths, the pool lifecycle, any useful
+intermediate pool and its refinement boundary, and an explicit `route-pool`
+phase. Forced controls have no intermediate stage and record both new fields
+as null.
 `--objective post-pool` is available as a diagnostic for how the later work
 scales once the replacement pool is ready; the default `post-expand` remains
 the real routing objective because it prices the transition. This is still
@@ -435,9 +440,10 @@ Its construction moves into startup rather than disappearing: use the
 `expand-work` CPU/wall samples to test idle-worker interference and `--objective
 total` to price its full lifecycle. The forced width is known before expansion
 in this control, so it is a bound on a reusable executor rather than a
-deployable post-expansion routing policy. The precise contract is in
-[`schema-v4.md`](schema-v4.md). Historical schema-v3 records retain their
-original contract in [`schema-v3.md`](schema-v3.md).
+deployable post-expansion routing policy. The current precise contract is in
+[`schema-v5.md`](schema-v5.md). Historical records retain their original
+contracts in [`schema-v4.md`](schema-v4.md) and
+[`schema-v3.md`](schema-v3.md).
 
 Use `--pool-lifecycle prewarmed` as the interference placebo: it performs the
 same early selected-width construction and priming but drops that pool before

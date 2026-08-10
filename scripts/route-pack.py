@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3, 4}
+VERSIONS = {1, 2, 3, 4, 5}
 
 
 def sha256(path: Path) -> str:
@@ -23,6 +23,36 @@ def sha256(path: Path) -> str:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def validate_route(record: dict, path: Path) -> None:
+    version = record["version"]
+    route = record.get("route", {})
+    if not isinstance(route.get("workers"), int) or route["workers"] <= 0:
+        raise ValueError(f"{path}: missing positive route.workers")
+    if version == 4:
+        if "speculative_workers" not in route:
+            raise ValueError(f"{path}: schema v4 lacks speculative_workers")
+        speculative = route["speculative_workers"]
+        if speculative is not None and (
+            not isinstance(speculative, int) or speculative <= 0
+        ):
+            raise ValueError(f"{path}: invalid speculative_workers")
+    if version >= 5:
+        if "speculative_workers" in route:
+            raise ValueError(f"{path}: schema v5 retains speculative_workers")
+        if "intermediate_workers" not in route or "refinement_phase" not in route:
+            raise ValueError(f"{path}: schema v5 lacks refinement fields")
+        intermediate = route["intermediate_workers"]
+        phase = route["refinement_phase"]
+        if intermediate is not None and (
+            not isinstance(intermediate, int) or intermediate <= 0
+        ):
+            raise ValueError(f"{path}: invalid intermediate_workers")
+        if phase not in (None, "extraction"):
+            raise ValueError(f"{path}: invalid refinement_phase")
+        if (intermediate is None) != (phase is None):
+            raise ValueError(f"{path}: inconsistent refinement fields")
 
 
 def main() -> int:
@@ -59,6 +89,7 @@ def main() -> int:
                 version = record.get("version")
                 if record.get("schema") != SCHEMA or version not in VERSIONS:
                     raise ValueError(f"{path}: unknown schema or version")
+                validate_route(record, path)
                 if batch_version is None:
                     batch_version = version
                 elif version != batch_version:

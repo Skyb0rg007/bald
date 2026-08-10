@@ -405,6 +405,12 @@ mod input_estimate_tests {
         assert_eq!(result, None);
         assert_eq!(probes.get(), 0);
     }
+
+    #[test]
+    fn live_work_summation_saturates() {
+        assert_eq!(saturating_sum([0, 7, 11].into_iter()), 18);
+        assert_eq!(saturating_sum([u64::MAX, 1].into_iter()), u64::MAX);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -585,16 +591,18 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
     };
     timer.phase("expand");
     let workers = rayon::current_num_threads();
-    link_expanded(
+    let prepared = prepare_link_expanded(
         args,
         input_estimate,
         timer,
         raw,
         route::PoolLifecycle::Single,
         None,
+        None,
         workers,
         workers,
-    )
+    )?;
+    finish_link_expanded(args, timer, prepared)
 }
 
 fn build_primed_route_pool(workers: usize) -> Result<rayon::ThreadPool> {
@@ -607,14 +615,16 @@ fn build_primed_route_pool(workers: usize) -> Result<rayon::ThreadPool> {
     Ok(pool)
 }
 
-/// Two-stage ELF execution for the normal automatic router and forced sweeps.
+/// Routed ELF execution for the normal automatic router and forced sweeps.
 ///
 /// The bootstrap pool is completely dropped before post-expand work begins.
 /// Automatic links use a retained precreated post pool. Forced measurement
-/// sweeps may additionally select fresh or prewarmed controls. Every lifecycle
-/// prices its construction in total time. The active post pool is leaked after
-/// the write, matching Bald's one-shot global-pool lifecycle and keeping
-/// teardown off the critical path.
+/// sweeps may additionally select fresh or prewarmed controls. An automatic
+/// late candidate uses its precreated post pool through extraction, then may
+/// replace it with a fresh final pool once parsed live work is known. Every
+/// lifecycle prices its construction in total time. The active final pool is
+/// leaked after the write, matching Bald's one-shot global-pool lifecycle and
+/// keeping teardown off the critical path.
 fn link_full_two_stage(
     args: &args::Args,
     input_estimate: InputEstimate,
@@ -685,68 +695,175 @@ fn link_full_two_stage(
     drop(bootstrap_pool);
     timer.phase("expand");
 
-    let (post_pool, pool_lifecycle, speculative_workers) =
-        if let Some(late) = plan.late_post.filter(|late| late.applies(raw.len())) {
-            // The established eight-worker pool must exist until expansion
-            // reveals which side of the frozen boundary this link occupies. On
-            // the large side, price its teardown and the fresh wider pool in the
-            // route transition, and record both facts rather than labelling the
-            // selected pool as if the speculation never happened.
-            let speculative_pool = precreated_post_pool
-                .take()
-                .expect("late automatic route requires a precreated speculative pool");
-            let speculative_workers = speculative_pool.current_num_threads();
-            drop(speculative_pool);
-            (
-                build_primed_route_pool(late.workers)?,
-                route::PoolLifecycle::Fresh,
-                Some(speculative_workers),
-            )
-        } else {
-            (
-                match precreated_post_pool.take() {
-                    Some(pool) => pool,
-                    None => build_primed_route_pool(plan.post_workers)?,
-                },
-                plan.lifecycle,
-                None,
-            )
+    if let Some(late) = plan.late_post {
+        let intermediate_pool = precreated_post_pool
+            .take()
+            .expect("late automatic route requires a precreated intermediate pool");
+        let intermediate_workers = intermediate_pool.current_num_threads();
+        let prepared = intermediate_pool.install(|| -> Result<Option<PreparedLink<()>>> {
+            let prepared = prepare_link_expanded(
+                args,
+                input_estimate,
+                timer,
+                raw,
+                route::PoolLifecycle::Precreated,
+                Some(intermediate_workers),
+                Some("extraction"),
+                bootstrap_workers,
+                intermediate_workers,
+            )?;
+            // The native plugin handle is intentionally !Send. Keep it on the
+            // intermediate worker that owns it and conservatively finish this
+            // uncommon path at eight workers rather than lying to Rust about
+            // the plugin ABI's thread-safety.
+            if prepared.lto.is_some() {
+                timer.phase("route-pool");
+                finish_link_expanded(args, timer, prepared)?;
+                return Ok(None);
+            }
+            Ok(Some(prepared.without_lto()))
+        })?;
+        let Some(mut prepared) = prepared else {
+            std::mem::forget(intermediate_pool);
+            return Ok(());
         };
+        if late.applies(prepared.live_relocations) {
+            drop(intermediate_pool);
+            let final_pool = build_primed_route_pool(late.workers)?;
+            let final_workers = final_pool.current_num_threads();
+            if let Some(record) = &mut prepared.route_record {
+                record.set_route(
+                    route::PoolLifecycle::Fresh,
+                    Some(intermediate_workers),
+                    Some("extraction"),
+                    final_workers,
+                );
+            }
+            timer.phase("route-pool");
+            let result = final_pool.install(|| finish_link_expanded(args, timer, prepared));
+            std::mem::forget(final_pool);
+            return result;
+        }
+        if let Some(record) = &mut prepared.route_record {
+            record.set_route(
+                route::PoolLifecycle::Precreated,
+                Some(intermediate_workers),
+                Some("extraction"),
+                intermediate_workers,
+            );
+        }
+        timer.phase("route-pool");
+        let result = intermediate_pool.install(|| finish_link_expanded(args, timer, prepared));
+        std::mem::forget(intermediate_pool);
+        return result;
+    }
+
+    let post_pool = match precreated_post_pool.take() {
+        Some(pool) => pool,
+        None => build_primed_route_pool(plan.post_workers)?,
+    };
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
     let result = post_pool.install(|| {
-        link_expanded(
+        let prepared = prepare_link_expanded(
             args,
             input_estimate,
             timer,
             raw,
-            pool_lifecycle,
-            speculative_workers,
+            plan.lifecycle,
+            None,
+            None,
             bootstrap_workers,
             post_workers,
-        )
+        )?;
+        finish_link_expanded(args, timer, prepared)
     });
     std::mem::forget(post_pool);
     result
 }
 
-fn link_expanded(
+struct PreparedLink<L = Option<bald_lto::LtoPlugin>> {
+    files: Vec<input::FileRef>,
+    dsos: Vec<bald_dynamic::SharedObject>,
+    lto: L,
+    route_record: Option<route::WorkloadRecord>,
+    live_relocations: u64,
+    resolve_debug: bool,
+    resolve_started: std::time::Instant,
+}
+
+impl PreparedLink<Option<bald_lto::LtoPlugin>> {
+    fn without_lto(self) -> PreparedLink<()> {
+        let PreparedLink {
+            files,
+            dsos,
+            lto,
+            route_record,
+            live_relocations,
+            resolve_debug,
+            resolve_started,
+        } = self;
+        debug_assert!(lto.is_none());
+        PreparedLink {
+            files,
+            dsos,
+            lto: (),
+            route_record,
+            live_relocations,
+            resolve_debug,
+            resolve_started,
+        }
+    }
+}
+
+trait LtoCleanup {
+    fn cleanup(&mut self);
+}
+
+impl LtoCleanup for Option<bald_lto::LtoPlugin> {
+    fn cleanup(&mut self) {
+        if let Some(plugin) = self {
+            plugin.cleanup();
+        }
+    }
+}
+
+impl LtoCleanup for () {
+    fn cleanup(&mut self) {}
+}
+
+fn saturating_sum(values: impl Iterator<Item = u64>) -> u64 {
+    values.fold(0, u64::saturating_add)
+}
+
+fn live_relocation_count(files: &[input::FileRef]) -> u64 {
+    saturating_sum(files.iter().flat_map(|file| {
+        file.sections
+            .iter()
+            .filter(|section| section.sh_type == bald_elf::SHT_RELA)
+            .map(|section| section.sh_size / std::mem::size_of::<bald_elf::Rela>() as u64)
+    }))
+}
+
+fn prepare_link_expanded(
     args: &args::Args,
     input_estimate: InputEstimate,
     timer: &mut Timer,
     raw: Vec<input::RawInput>,
     pool_lifecycle: route::PoolLifecycle,
-    speculative_workers: Option<usize>,
+    intermediate_workers: Option<usize>,
+    refinement_phase: Option<&'static str>,
     bootstrap_workers: usize,
     workers: usize,
-) -> Result<()> {
+) -> Result<PreparedLink> {
     let mut route_record = if timer.capture {
         timer.exclude(|| {
             route::WorkloadRecord::new(
                 args,
                 input_estimate.bytes,
                 pool_lifecycle,
-                speculative_workers,
+                intermediate_workers,
+                refinement_phase,
                 bootstrap_workers,
                 workers,
             )
@@ -763,7 +880,7 @@ fn link_expanded(
             bald_input::cache::LOOKUP_HIT.load(std::sync::atomic::Ordering::Relaxed)
         );
     }
-    let (raw, mut lto) = lto::run(raw, args)?;
+    let (raw, lto) = lto::run(raw, args)?;
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.
@@ -811,6 +928,32 @@ fn link_expanded(
             rt.elapsed().as_secs_f64() * 1e3
         );
     }
+    let live_relocations = live_relocation_count(&files);
+    Ok(PreparedLink {
+        files,
+        dsos,
+        lto,
+        route_record,
+        live_relocations,
+        resolve_debug: rdbg,
+        resolve_started: rt,
+    })
+}
+
+fn finish_link_expanded<L: LtoCleanup>(
+    args: &args::Args,
+    timer: &mut Timer,
+    prepared: PreparedLink<L>,
+) -> Result<()> {
+    let PreparedLink {
+        files,
+        dsos,
+        mut lto,
+        route_record,
+        live_relocations: _,
+        resolve_debug: rdbg,
+        resolve_started: rt,
+    } = prepared;
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
     // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
@@ -1259,9 +1402,7 @@ fn link_expanded(
     }
 
     // Let the plugin delete its temporary object files now the output exists.
-    if let Some(p) = &mut lto {
-        p.cleanup();
-    }
+    lto.cleanup();
 
     // The link is done: everything below only needs to reach the caller (or
     // the fork parent's notify). Dropping the per-link structures walks
