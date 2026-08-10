@@ -173,6 +173,44 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-10 (round 244): build bounded patch proofs in parallel
+
+Round 243 admitted multi-object patch plans but still opened, hashed and
+fingerprinted every changed object serially. The 128-edit diagnostic made the
+miss visible: the complete fast relink used only 1.12 effective CPUs while a
+ready worker pool sat beside it.
+
+Bounded candidate sets now build their per-object proofs through an indexed
+parallel collect. Collection order remains command-line order, and `Option`'s
+parallel collector short-circuits the batch if any proof rejects. The route is
+deliberately narrow: at least 32 candidates, at most the measured 128-file
+patch ceiling, and at least 64 total input files. That last gate means the
+preceding stat sweep already entered Rayon; a small patch link never creates a
+pool just for this work. `BALD_PATCH=0` and the over-ceiling early fallback
+retain the serial path.
+
+On round 243's 512-object immediate-edit fixture, 31-run alternating A/B
+medians from the final PGO binary and its serial parent were:
+
+| changed objects | serial proof | parallel proof | paired speedup |
+|---:|---:|---:|---:|
+| 64 | 10.095 ms | 9.284 ms | **1.087x** |
+| 128 | 12.053 ms | 10.502 ms | **1.145x** |
+
+An initial boundary sweep left 16 edits inside the noise floor, so production
+starts at 32 rather than fitting the threshold to a tiny apparent win. At 128
+edits, eleven internal-timer samples put median `patch-link` at
+5.640 -> 4.295 ms while effective CPU parallelism rose 1.13 -> 1.79.
+
+The focused regression now drives 64 simultaneous edits through the parallel
+route, executes the result, and compares it byte-for-byte with a scratch full
+link. A second cycle mixes one real edit with 63 content-identical timestamp
+repairs, checks the combined patch against another scratch link, then requires
+the following invocation to take the null route. A third cycle makes one proof
+reject and requires a scratch-identical full fallback. The full workspace suite
+passes, and the seven-target differential incremental soak completed another
+595 randomized edit cycles with zero byte divergence.
+
 ## Update - 2026-08-10 (round 243): bounded multi-object edits stay on the patch route
 
 The fast relinker still carried its original stage-2 limit of eight changed
