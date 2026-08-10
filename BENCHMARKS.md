@@ -173,6 +173,56 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-10 (round 242): AArch64 edits enter the fast-relink patch route
+
+The post-router audit ranked extending the fast-relink patch path above more
+worker-threshold work: its upside is a skipped link, not a fractional phase
+gain. The clearest conservative gap was AArch64. Its objects had been excluded
+wholesale because relocation transplant and `.eh_frame` allowlists used
+x86-64 relocation numbers.
+
+The patch fingerprint now records an architecture tag in each per-object cache
+blob and requires an exact match before judging a changed object. Same-size
+window restoration is admitted for AArch64: it copies new input bytes, then
+restores the previous link's relocation windows verbatim, so it does not need
+to understand the relocation encoding. Resize transplants now carry
+architecture-independent `Abs(width)` / `Pc(width)` semantics instead of raw
+target relocation numbers. AArch64 admits only its six raw integer forms
+(`ABS16/32/64`, `PREL16/32/64`), and `.eh_frame` field widths are selected by
+architecture. Moved instruction, GOT, and TLS relocations still reject to a
+full link. RISC-V remains excluded because relaxation can delete bytes and
+violates the fixed-slot proof.
+
+Three focused integration cases pin the boundary, each byte-compared with a
+cache-disabled scratch link: a default-flags C leaf resize patches (including
+symtab and FDE repair); a same-size edit outside an unchanged `BL` window
+patches; moving a `CALL26` instruction relocation takes the full route. The
+existing eight-test x86 incremental set remains green after the transplant
+refactor.
+
+The randomized differential soak gained a cross-Clang AArch64 static target.
+Four seeds produced **480 AArch64 edit cycles: 124 patch, 356 conservative
+full, zero byte divergence**. Including the existing x86 targets, that is
+2,380 edit cycles in this round, all scratch-identical. The release workspace
+suite is green (182 ELF integration tests); the full gate's 50 generated ELF
+programs matched GNU ld and all eight 20-second fuzzers were clean. PE and
+Mach-O differential tiers, musl self-host, and the external mold/sqlite corpora
+were loud-skipped because this host lacks their toolchains/corpora; the in-repo
+executable ICF corpus ran successfully. No package install was needed: Clang's
+integrated AArch64 target is enough to assemble and byte-compare outputs, so
+the absent cross-GCC and QEMU are not blockers.
+
+Hyperfine, 50 runs on a 16 MiB AArch64 output with one same-size object edit:
+
+| route | mean | range |
+|---|---:|---:|
+| AArch64 patch | 1.8 ms +/- 0.2 | 1.6-2.7 ms |
+| forced full (`BALD_NULL=0 BALD_PATCH=0`) | 33.3 ms +/- 3.4 | 27.6-39.9 ms |
+
+The new route is **18.50x +/- 2.89 faster** on that controlled shape. This is
+not a claim about AArch64 project prevalence; it establishes that when the
+proof admits an edit, routing around the full pipeline has material value.
+
 ## Update - 2026-08-10 (round 241): direct GC is slower, after exposing an unwind correctness bug
 
 The routing audit found one plausible non-worker choice: small GC links could

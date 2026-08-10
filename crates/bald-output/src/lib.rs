@@ -1380,16 +1380,28 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                     // exactly (old_off - new_off) — same section base on
                     // both sides — and absolute values copy verbatim. The
                     // shifted value is range-rechecked; failure aborts the
-                    // patch and the caller runs the full link.
-                    const R_PC32: u32 = 2;
-                    const R_PLT32: u32 = 4;
-                    const R_PC64: u32 = 24;
-                    const R_64: u32 = 1;
+                    // patch and the caller runs the full link. The planner
+                    // has already reduced target relocation numbers to raw
+                    // integer semantics; instruction relocations never get
+                    // here.
+                    use bald_input::cache::PatchReloc;
                     let mut writes: Vec<(usize, u64, u32)> = Vec::with_capacity(transplants.len());
-                    for &(old_off, new_off, rtype) in transplants {
+                    for &(old_off, new_off, kind) in transplants {
                         let delta = old_off as i64 - new_off as i64;
-                        let v: u64 = match rtype {
-                            R_PC32 | R_PLT32 => {
+                        let (v, width): (u64, u32) = match kind {
+                            PatchReloc::Pc(2) => {
+                                let old = i16::from_le_bytes(
+                                    map[off + old_off as usize..off + old_off as usize + 2]
+                                        .try_into()
+                                        .unwrap(),
+                                ) as i64;
+                                let adj = old + delta;
+                                if adj < i16::MIN as i64 || adj > i16::MAX as i64 {
+                                    anyhow::bail!("transplanted PC16 out of range");
+                                }
+                                (adj as u16 as u64, 2)
+                            }
+                            PatchReloc::Pc(4) => {
                                 let old = i32::from_le_bytes(
                                     map[off + old_off as usize..off + old_off as usize + 4]
                                         .try_into()
@@ -1399,34 +1411,28 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                                 if adj < i32::MIN as i64 || adj > i32::MAX as i64 {
                                     anyhow::bail!("transplanted PC32 out of range");
                                 }
-                                adj as u32 as u64
+                                (adj as u32 as u64, 4)
                             }
-                            R_PC64 => {
+                            PatchReloc::Pc(8) => {
                                 let old = i64::from_le_bytes(
                                     map[off + old_off as usize..off + old_off as usize + 8]
                                         .try_into()
                                         .unwrap(),
                                 );
-                                old.wrapping_add(delta) as u64
+                                (old.wrapping_add(delta) as u64, 8)
                             }
-                            R_64 => u64::from_le_bytes(
-                                map[off + old_off as usize..off + old_off as usize + 8]
-                                    .try_into()
-                                    .unwrap(),
-                            ),
-                            _ => {
-                                // 32/32S: absolute, copy verbatim.
-                                u32::from_le_bytes(
-                                    map[off + old_off as usize..off + old_off as usize + 4]
-                                        .try_into()
-                                        .unwrap(),
-                                ) as u64
+                            PatchReloc::Abs(width @ (2 | 4 | 8)) => {
+                                let width = width as usize;
+                                let mut bytes = [0u8; 8];
+                                let start = off + old_off as usize;
+                                bytes[..width].copy_from_slice(
+                                    map.get(start..start + width).ok_or_else(|| {
+                                        anyhow::anyhow!("absolute transplant out of bounds")
+                                    })?,
+                                );
+                                (u64::from_le_bytes(bytes), width as u32)
                             }
-                        };
-                        let width = if matches!(rtype, R_64 | R_PC64) {
-                            8u32
-                        } else {
-                            4
+                            _ => anyhow::bail!("invalid relocation transplant width"),
                         };
                         writes.push((off + new_off as usize, v, width));
                     }

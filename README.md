@@ -182,7 +182,9 @@ link against.
     result is provably (and test-enforced) bit-identical to a scratch
     full link. Anything that could move an address — size drift, symbol
     or relocation changes, merge-string edits — falls back to the full
-    link. `BALD_PATCH=0` disables.
+    link. This path covers both x86-64 and AArch64 ELF objects; the cached
+    architecture is part of the proof, so changing targets can never reuse
+    a patch plan. `BALD_PATCH=0` disables.
   - *`--incremental`*: lays out .text-class sections in quantized
     growth slots (a 1-1.5-2 ladder giving ~22-33% headroom at every
     size) — and **size-drifting edits patch in place**: a function
@@ -198,9 +200,11 @@ link against.
     frame correctly, and an exported symbol's size is repaired in
     `.dynsym` and `.symtab` both (shared libraries and
     `--export-dynamic` executables patch too). Slot overflow, new
-    relocations, GOT/TLS forms, and structural eh_frame drift fall
-    back to the full link. Costs ~48% file size in holes; zero wall
-    time.
+    relocations, GOT/TLS forms, structural eh_frame drift, and moved
+    AArch64 instruction relocations fall back to the full link. AArch64
+    resize transplants are deliberately limited to raw ABS/PREL integer
+    fields; instruction encodings stay on the conservative route. Costs
+    ~48% file size in holes; zero wall time.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,

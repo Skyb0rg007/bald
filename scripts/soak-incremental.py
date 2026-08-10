@@ -107,6 +107,44 @@ class StaticExe(Target):
         self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
                                     "scratch.bin", "h.o", "f0.o", "f1.o", "f2.o", "main.o"])
 
+
+class Aarch64StaticExe(StaticExe):
+    """Cross-linked AArch64 executable: leaf edits exercise resize, symtab,
+    and eh_frame repair; the non-leaf function deliberately supplies full
+    fallbacks when an instruction relocation moves. Execution needs qemu,
+    but byte identity against a scratch link does not."""
+    MAIN = ('.globl _start\n_start:\n bl f0\n mov w19, w0\n bl f1\n eor w19, w19, w0\n'
+            ' bl f2\n eor w0, w19, w0\n mov w8, #93\n svc #0\n')
+
+    def cc(self, fname, src, flags):
+        with open(os.path.join(self.dir, fname), "w") as f:
+            f.write(src)
+        r = run(["clang", "-target", "aarch64-linux-gnu", "-c"] + flags +
+                [fname, "-o", os.path.splitext(fname)[0] + ".o"], self.dir)
+        assert r.returncode == 0, r.stderr
+
+    def prep(self):
+        self.nops = [6, 6, 6]
+        self.cc("h.c", "int helper(int x) { return x + 1; }\n", self.FLAGS)
+        for i in range(3):
+            self.regen(i)
+        self.cc("main.s", self.MAIN, [])
+        self.link_args = [BALD, "--no-fork", "--incremental", "--stats",
+                          "-o", "out", "h.o", "f0.o", "f1.o", "f2.o", "main.o"]
+        r = run(self.link_args, self.dir)
+        assert r.returncode == 0, r.stderr
+
+    def cycle(self):
+        picks = random.sample(range(3), 2 if random.random() < 0.34 else 1)
+        for i in picks:
+            self.nops[i] = max(2, self.nops[i] + random.randrange(-2, 3))
+            self.regen(i)
+        r = run(self.link_args, self.dir)
+        assert r.returncode == 0, r.stderr
+        self.tally[verdict(r.stderr)] += 1
+        self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
+                                    "scratch.bin", "h.o", "f0.o", "f1.o", "f2.o", "main.o"])
+
 class SharedLib(Target):
     """bald-direct -shared: exported symbols, dynsym st_size repair path."""
     FLAGS = ["-O1", "-ffunction-sections", "-fPIC"]
@@ -301,12 +339,33 @@ def elf_x86_64_host():
     return True
 
 
+def aarch64_clang():
+    """Clang's integrated cross assembler is enough: the soak never runs the
+    artifact, and bald plus the scratch bald invocation are the two paths
+    being compared."""
+    d = tempfile.mkdtemp(prefix="bald-soak-aarch64-probe-")
+    with open(os.path.join(d, "p.c"), "w") as f:
+        f.write("int probe(void){ return 0; }\n")
+    r = subprocess.run(["clang", "-target", "aarch64-linux-gnu", "-c",
+                        "p.c", "-o", "p.o"], cwd=d, capture_output=True)
+    if r.returncode != 0:
+        print("skipping aarch64 incremental soak: clang cross-target unavailable")
+        return False
+    hdr = open(os.path.join(d, "p.o"), "rb").read(20)
+    if hdr[:4] != b"\x7fELF" or int.from_bytes(hdr[18:20], "little") != 183:
+        print("skipping aarch64 incremental soak: clang did not emit AArch64 ELF")
+        return False
+    return True
+
+
 if not elf_x86_64_host():
     sys.exit(0)
 
 targets = [StaticExe("staticexe", 150), SharedLib("sharedlib", 100),
            GcStaticExe("gcstatic", 80), ArchiveExe("archive", 60),
            DriverPie("driverpie", 60), CppThrow("cppthrow", 25)]
+if aarch64_clang():
+    targets.append(Aarch64StaticExe("aarch64-static", 120))
 for t in targets:
     t.prep()
     for c in range(t.cycles):
