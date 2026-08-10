@@ -20,10 +20,6 @@ pub struct DsoSym {
     /// None if the symbol is unversioned. References must bind to this exact
     /// version at runtime.
     pub version: Option<&'static [u8]>,
-    /// Whether this definition came from a hidden (non-default, compat) version
-    /// entry. Kept only to arbitrate between duplicate exports of a name during
-    /// parse; not meaningful to downstream consumers.
-    hidden: bool,
 }
 
 pub struct SharedObject {
@@ -154,22 +150,22 @@ impl SharedObject {
                             size: sym.st_size,
                             value: sym.st_value,
                             version,
-                            hidden,
                         };
-                        // Selection priority: a non-hidden (default) version
-                        // always beats a hidden (compat) one; among equal
-                        // hidden-ness, strong beats weak. The chosen def's own
-                        // `hidden` flag records which case it came from, so one
-                        // map suffices.
-                        let better = match defs.get(nm) {
-                            None => true,
-                            Some(cur) => {
-                                (cur.hidden && !hidden)
-                                    || (cur.hidden == hidden && cur.weak && !entry.weak)
+                        // A hidden versym is a non-default compatibility
+                        // definition (`name@VERSION`). It may satisfy an
+                        // explicit versioned reference below, but it cannot
+                        // satisfy an ordinary reference to `name`; the runtime
+                        // loader deliberately excludes it from base-name
+                        // lookup. Index only unversioned/default definitions
+                        // under the base name, preferring strong over weak.
+                        if !hidden {
+                            let better = match defs.get(nm) {
+                                None => true,
+                                Some(cur) => cur.weak && !entry.weak,
+                            };
+                            if better {
+                                defs.insert(nm, entry);
                             }
-                        };
-                        if better {
-                            defs.insert(nm, entry);
                         }
                         // Defer the explicit versioned name (`base@version`),
                         // which lets a client request a specific version via

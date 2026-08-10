@@ -764,7 +764,7 @@ fn link_expanded(
         })
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(loaded.len()));
-    let live = resolve::select_live_pipelined(&loaded, &args.undefined, pre.as_ref());
+    let live = resolve::select_live_pipelined(&loaded, &args.undefined, &args.wrap, pre.as_ref());
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_extraction(&loaded, &live));
     }
