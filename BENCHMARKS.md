@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-237 rounds of updates follow, newest first. This section is the distillation:
+241 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,35 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-10 (round 241): direct GC is slower, after exposing an unwind correctness bug
+
+The routing audit found one plausible non-worker choice: small GC links could
+skip the compact relocation-graph precompute and use `gc_sections`' retained
+raw-relocation traversal. A temporary selector compared both implementations
+inside one exact PGO executable at a fixed eight workers.
+
+Correctness preflight caught the direct path dropping Rust's entire
+`.gcc_except_table`: it accepted only PROGBITS `.eh_frame`, while Clang/rustc
+emit `SHT_X86_64_UNWIND`. Direct GC armed 1 FDE with no conditional targets
+instead of 29,545 FDEs with 5,029 targets. The type assumption is removed and
+an `@unwind`/conditional-target integration fixture now passes; all six
+workloads subsequently linked, executed, and were byte-identical between
+strategies.
+
+The frozen cold gate then rejected direct GC in its first 31-pair session.
+Direct/control was 1.012 on the 1,020-relocation generated floor, 1.011 on
+Toybox, 1.025 on generated C++, **1.095** on a 32,752-relocation generated
+link, 0.983 but with a slower combined resolve+GC window on ripgrep, and
+**1.108** on mold. Moving GC out of the fused resolve arm exposed more raw
+scan/FDE time than it removed on every workload. The irreversible 3%
+restraint failed, so session 2 and warm-cache timing did not run and no cutoff
+was fitted.
+
+The selector is removed, the unwind correctness fix remains, and production
+keeps compact precomputed/fused GC universally. Full protocol, candidate
+identity, phase medians, and artifact hashes are in
+`routing/GC-STRATEGY-EXPERIMENT-{PLAN,RESULT}-2026-08-10.md`.
 
 ## Update - 2026-08-09 (round 240): Toybox exposes a single-pool sizing miss
 
