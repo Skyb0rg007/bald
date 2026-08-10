@@ -209,6 +209,10 @@ The next attempt replaces another generic project draw with a prospectively
 ordered cargo-subcommand population and a frozen source-only pre-build proxy
 in
 [`CARGO-SUBCOMMAND-CUMULATIVE-VALIDATION-PLAN-2026-08-10.md`](CARGO-SUBCOMMAND-CUMULATIVE-VALIDATION-PLAN-2026-08-10.md).
+The completed rank-40 screen builds only three proxy survivors and finds one
+eligible cargo-public-api link, below the frozen minimum; its no-timing result
+and full proxy census are in
+[`CARGO-SUBCOMMAND-CUMULATIVE-VALIDATION-RESULT-2026-08-10.md`](CARGO-SUBCOMMAND-CUMULATIVE-VALIDATION-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
