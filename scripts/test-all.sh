@@ -31,6 +31,7 @@ echo "== routing harness checks =="
 python3 scripts/test-route-capture-compiler.py || exit 1
 python3 scripts/test-route-replay-compiler.py || exit 1
 python3 scripts/test-route-production-sweep.py || exit 1
+python3 scripts/test-route-prevalence.py || exit 1
 echo
 
 echo "== test suite =="
