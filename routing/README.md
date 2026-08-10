@@ -337,6 +337,12 @@ Two selected Cargo links repeat 4.9--9.4% production regret, but the opened
 evidence cannot change policy; the prevalence, oracle sweeps, and bounded
 remaining validation question are in
 [`ROUTE-PREVALENCE-CENSUS-RESULT-2026-08-10.md`](ROUTE-PREVALENCE-CENSUS-RESULT-2026-08-10.md).
+The terminal prospective Cargo validation then screens 60 new repositories
+and builds all nine frozen source-proxy survivors, but finds zero links in the
+target leaf. No timing is opened and production remains unchanged. Under its
+precommitted stop rule this closes ELF worker-routing research; the complete
+census and rationale are in
+[`MODERATE-CARGO-FINAL-VALIDATION-RESULT-2026-08-10.md`](MODERATE-CARGO-FINAL-VALIDATION-RESULT-2026-08-10.md).
 
 The fallback rescue requires a first-32 mean of at least 32 KiB and a raw,
 unscaled sum of the distinct first 32 and last 32 inputs of at least 24 MiB.
