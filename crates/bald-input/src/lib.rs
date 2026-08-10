@@ -2583,34 +2583,37 @@ fn expand_path(
             // Per-member work (summary scan, or full parse under
             // --whole-archive) fans out: a single big archive would otherwise
             // hold one worker while the rest idle.
-            let members = archive::parse_archive(path, data, thin)?;
-            let payload_bytes = members.iter().fold(0usize, |total, member| {
-                total.saturating_add(member.data.len())
-            });
-            if archive::uses_two_lanes(thin, members.len(), payload_bytes) {
-                let mut left = members;
-                let right = left.split_off(left.len().div_ceil(2));
-                let (left, right) = rayon::join(
-                    || {
-                        left.into_iter()
-                            .map(|member| expand_archive_member(member, whole_archive))
-                            .collect::<Result<Vec<_>>>()
-                    },
-                    || {
-                        right
-                            .into_iter()
-                            .map(|member| expand_archive_member(member, whole_archive))
-                            .collect::<Result<Vec<_>>>()
-                    },
-                );
-                let mut out = left?;
-                out.extend(right?);
-                return Ok(RawGroup::Many(out));
-            }
-            members
+            archive::parse_archive(path, data, thin)?
                 .into_par_iter()
                 .with_min_len(32)
-                .map(|member| expand_archive_member(member, whole_archive))
+                .map(|m| {
+                    if whole_archive {
+                        return Ok(match parse_object_or_lto(m.name, m.data, None)? {
+                            Some(obj) => RawInput::Object(obj),
+                            None => RawInput::Lto(arena_box(LtoUnit {
+                                name: m.name,
+                                data: m.data,
+                                lazy: false,
+                            })),
+                        });
+                    }
+                    // One header walk yields both the LTO verdict and the
+                    // extraction-fixpoint summary.
+                    let (syms, meta, lto) = scan_member(m.name, m.data)?;
+                    if lto {
+                        return Ok(RawInput::Lto(arena_box(LtoUnit {
+                            name: m.name,
+                            data: m.data,
+                            lazy: true,
+                        })));
+                    }
+                    Ok(RawInput::Member(arena_box(MemberUnit {
+                        name: m.name,
+                        data: m.data,
+                        syms,
+                        meta,
+                    })))
+                })
                 .collect::<Result<_>>()
                 .map(RawGroup::Many)
         }
@@ -2681,35 +2684,6 @@ fn expand_path(
             Ok(RawGroup::Many(out))
         }
     }
-}
-
-fn expand_archive_member(member: archive::Member, whole_archive: bool) -> Result<RawInput> {
-    if whole_archive {
-        return Ok(match parse_object_or_lto(member.name, member.data, None)? {
-            Some(obj) => RawInput::Object(obj),
-            None => RawInput::Lto(arena_box(LtoUnit {
-                name: member.name,
-                data: member.data,
-                lazy: false,
-            })),
-        });
-    }
-    // One header walk yields both the LTO verdict and the extraction-fixpoint
-    // summary.
-    let (syms, meta, lto) = scan_member(member.name, member.data)?;
-    if lto {
-        return Ok(RawInput::Lto(arena_box(LtoUnit {
-            name: member.name,
-            data: member.data,
-            lazy: true,
-        })));
-    }
-    Ok(RawInput::Member(arena_box(MemberUnit {
-        name: member.name,
-        data: member.data,
-        syms,
-        meta,
-    })))
 }
 
 /// Parse the GROUP/INPUT subset of GNU ld scripts, returning the referenced
