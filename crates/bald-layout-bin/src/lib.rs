@@ -511,6 +511,7 @@ fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result
         name: &'static [u8],
         strings: u64,
         entsize: u64,
+        align: u64,
         data: &'static [u8],
     }
     struct WholeEntry {
@@ -570,6 +571,7 @@ fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result
                     name: output_name(obj.section_name(shdr)),
                     strings: shdr.sh_flags & SHF_STRINGS,
                     entsize: shdr.sh_entsize,
+                    align: shdr.sh_addralign.max(1),
                     data,
                 })
             },
@@ -585,6 +587,12 @@ fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result
                     old.h == key.h
                         && old.strings == key.strings
                         && old.entsize == key.entsize
+                        // A whole-section alias bypasses fragment dedup, so
+                        // its representative must carry the same alignment.
+                        // Otherwise a loose first cst16 can under-align a
+                        // stricter identical section before the fragment
+                        // compatibility check gets a chance to split it.
+                        && old.align == key.align
                         && (std::ptr::eq(old.name, key.name) || old.name == key.name)
                         && old.data == key.data
                 },
@@ -1167,6 +1175,16 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                         h,
                         |e| {
                             e.len == len
+                                // Equal bytes are interchangeable only when
+                                // the existing placement satisfies this
+                                // input section's alignment. LLVM can emit
+                                // `.rodata.cst16` with sh_addralign 1 in one
+                                // object and 16 in another. Reusing the loose
+                                // copy at (say) offset 8 makes an aligned SIMD
+                                // load fault. The shard base is aligned to the
+                                // output section's maximum alignment below,
+                                // so testing the shard-local offset is exact.
+                                && (e.out as u64).is_multiple_of(align)
                                 // SAFETY: the pointer addresses `data`, whose
                                 // input mapping lives for the whole link.
                                 && unsafe {
