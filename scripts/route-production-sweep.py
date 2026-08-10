@@ -2,7 +2,8 @@
 """Interleaved production-router audit for one Bald link invocation.
 
 The action classes are the normal automatic policy, one or more explicit
-single-pool controls, and one or more forced precreated two-stage routes.
+single-pool controls, and one or more forced two-stage routes using one
+selected post-pool lifecycle.
 Bald's schema-v3 internal total is the objective, so compiler-driver startup
 is not part of the comparison. Every output is executed (unless
 --verify=exists) and must be byte-identical across actions.
@@ -51,6 +52,13 @@ def optional_worker_list(text: str) -> list[int]:
     if text == "none":
         return []
     return worker_list(text)
+
+
+def route_action_name(lifecycle: str, workers: int) -> str:
+    """Keep historical names stable while labelling non-production routes."""
+    if lifecycle == "precreated":
+        return f"route-{workers}"
+    return f"{lifecycle}-{workers}"
 
 
 def sha256(path: Path) -> str:
@@ -116,8 +124,8 @@ def parse_args() -> argparse.Namespace:
         "--paired-route",
         type=positive_int,
         help=(
-            "precreated post-pool worker width to pair adjacently with "
-            "automatic; must also appear in --route-workers"
+            "forced post-pool worker width to pair adjacently with automatic; "
+            "uses --route-lifecycle and must also appear in --route-workers"
         ),
     )
     parser.add_argument(
@@ -125,6 +133,15 @@ def parse_args() -> argparse.Namespace:
         type=optional_worker_list,
         default=worker_list("8,12"),
         help="comma-separated post-pool widths, or 'none'",
+    )
+    parser.add_argument(
+        "--route-lifecycle",
+        choices=("fresh", "prewarmed", "precreated"),
+        default="precreated",
+        help=(
+            "post-pool lifecycle for every forced two-stage route "
+            "(default: precreated)"
+        ),
     )
     parser.add_argument("--bootstrap-workers", type=positive_int, default=4)
     parser.add_argument("--verify", choices=("run", "exists"), default="run")
@@ -162,12 +179,15 @@ def main() -> int:
         ("automatic", "automatic", None),
     ]
     actions.extend((f"single-{n}", "single", n) for n in args.single_workers)
-    actions.extend((f"route-{n}", "route", n) for n in args.route_workers)
+    actions.extend(
+        (route_action_name(args.route_lifecycle, n), "route", n)
+        for n in args.route_workers
+    )
     actions_by_name = {action[0]: action for action in actions}
     if args.paired_single is not None:
         paired_control = f"single-{args.paired_single}"
     elif args.paired_route is not None:
-        paired_control = f"route-{args.paired_route}"
+        paired_control = route_action_name(args.route_lifecycle, args.paired_route)
     else:
         paired_control = None
     samples: dict[str, list[int]] = {name: [] for name, _, _ in actions}
@@ -226,7 +246,7 @@ def main() -> int:
                     environment["BALD_ROUTE_BOOTSTRAP_THREADS"] = str(
                         args.bootstrap_workers
                     )
-                    environment["BALD_ROUTE_POOL_LIFECYCLE"] = "precreated"
+                    environment["BALD_ROUTE_POOL_LIFECYCLE"] = args.route_lifecycle
                     bald_controls.append(f"--threads={workers}")
                 if args.compiler_driver:
                     controls = [f"-Wl,{control}" for control in bald_controls]
@@ -268,7 +288,7 @@ def main() -> int:
                 ):
                     raise RuntimeError(f"{name} recorded an unexpected route: {route}")
                 if kind == "route" and (
-                    lifecycle != "precreated"
+                    lifecycle != args.route_lifecycle
                     or actual_bootstrap != args.bootstrap_workers
                     or actual_workers != workers
                 ):
