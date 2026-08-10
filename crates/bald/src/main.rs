@@ -715,8 +715,19 @@ fn link_full_two_stage(
             // The native plugin handle is intentionally !Send. Keep it on the
             // intermediate worker that owns it and conservatively finish this
             // uncommon path at eight workers rather than lying to Rust about
-            // the plugin ABI's thread-safety.
-            if prepared.lto.is_some() {
+            // the plugin ABI's thread-safety. A declined route also finishes
+            // here: leaving and immediately re-entering the same pool adds a
+            // pure scheduling boundary to the restraint path.
+            if prepared.lto.is_some() || !late.applies(prepared.live_relocations) {
+                let mut prepared = prepared;
+                if let Some(record) = &mut prepared.route_record {
+                    record.set_route(
+                        route::PoolLifecycle::Precreated,
+                        Some(intermediate_workers),
+                        Some("extraction"),
+                        intermediate_workers,
+                    );
+                }
                 timer.phase("route-pool");
                 finish_link_expanded(args, timer, prepared)?;
                 return Ok(None);
@@ -727,34 +738,20 @@ fn link_full_two_stage(
             std::mem::forget(intermediate_pool);
             return Ok(());
         };
-        if late.applies(prepared.live_relocations) {
-            drop(intermediate_pool);
-            let final_pool = build_primed_route_pool(late.workers)?;
-            let final_workers = final_pool.current_num_threads();
-            if let Some(record) = &mut prepared.route_record {
-                record.set_route(
-                    route::PoolLifecycle::Fresh,
-                    Some(intermediate_workers),
-                    Some("extraction"),
-                    final_workers,
-                );
-            }
-            timer.phase("route-pool");
-            let result = final_pool.install(|| finish_link_expanded(args, timer, prepared));
-            std::mem::forget(final_pool);
-            return result;
-        }
+        drop(intermediate_pool);
+        let final_pool = build_primed_route_pool(late.workers)?;
+        let final_workers = final_pool.current_num_threads();
         if let Some(record) = &mut prepared.route_record {
             record.set_route(
-                route::PoolLifecycle::Precreated,
+                route::PoolLifecycle::Fresh,
                 Some(intermediate_workers),
                 Some("extraction"),
-                intermediate_workers,
+                final_workers,
             );
         }
         timer.phase("route-pool");
-        let result = intermediate_pool.install(|| finish_link_expanded(args, timer, prepared));
-        std::mem::forget(intermediate_pool);
+        let result = final_pool.install(|| finish_link_expanded(args, timer, prepared));
+        std::mem::forget(final_pool);
         return result;
     }
 
