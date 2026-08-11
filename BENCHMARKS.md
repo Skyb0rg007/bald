@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-256 rounds of updates follow, newest first. This section is the distillation:
+257 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,79 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 257): retire proven bounds and tiny fragment radices
+
+Round 256 left two unusually uniform streams behind: merge-fragment lookup in
+debug relocation output, and GC's packed edge/mark tables. This round follows
+their construction invariants instead of changing their algorithms or their
+scheduling.
+
+The relocation applier already rejects a bad symbol index before indexing its
+parallel `values` and `merge_sym` arrays; those dominated loads no longer emit
+their own checks. Its relocation cursor, the allocated-relocation scanner, and
+the fragment radix walks likewise use the loop or builder bounds that already
+prove their indices. `FragMap::map_offset_prepared` is now explicitly unsafe,
+so its public contract states that the supplied radix must have come from the
+same map rather than hiding that precondition inside a safe API.
+
+Merge symbol value calculation also avoids building a radix when the answer
+is immediate. Offset-zero section symbols resolve from the first fragment,
+and merge maps with at most 16 fragments use a short reverse walk. A measured
+cutoff sweep kept 16: widening it to 32 added instructions, while binary
+search was substantially worse. Removing saturating slice construction from
+both radix lookup and construction supplied the larger merge-side reduction.
+
+GC had the same pattern at a wider scale. Its edge arena, section-offset
+table, referenced-symbol bitmap, rank table and live bitmap are all sized from
+the exact file/symbol/section collections that create their indices. The hot
+consumers now use those construction proofs rather than repeating bounds
+checks. Cached GC tables are still file input, so their pinned nodes, direct
+edges and offset ordering are validated before any invariant-backed path can
+consume them. The per-section 32-slot edge filter now uses section stamps:
+this avoids clearing every slot for sections carrying only a few relocations.
+
+On matched plain builds, one-worker W10 falls from 543,517,119 to 527,734,894
+instructions (**-2.90%**), with output SHA-256 unchanged at
+`79dc365e4222569465bec7fe36d6102dc5367ba9fd10552eeaad99aa28bc6b7a`.
+After source-matched PGO training, the complete same-run gate against round
+256 is:
+
+| workload | round 256 | round 257 | delta |
+|---|---:|---:|---:|
+| W1 | 35,698,185 | 35,579,068 | -0.33% |
+| W5 | 45,081,373 | 43,363,383 | **-3.81%** |
+| W6 | 368,602,970 | 359,749,147 | **-2.40%** |
+| W8 | 432,856,541 | 418,981,392 | **-3.20%** |
+| W10 | 507,351,431 | 505,689,022 | -0.32% |
+| musl | 4,477,865 | 4,465,290 | -0.28% |
+| W6 null | 1,698,375 | 1,702,965 | +0.27% |
+
+Cold wall time remains below the host's resolution. Two 201-pair W10 runs
+reversed the binary orientation and put candidate/control at 0.994 and
+approximately 0.996. Raw medians were 41.57 -> 41.47 ms in the first run and
+41.70 ms candidate versus 41.60 ms control in the reverse run. The consistent
+paired direction supports the exact gate, but a sub-percent wall result is
+still not claimed as resolved on this host.
+
+The stopping point was measured as well. A generalized zero-offset mapper,
+single-bucket singleton, binary-search tiny-map path, merge-symbol unchecked
+load, and parser-validated relocation specialization were neutral or
+regressed; the last two GC micro-probes saved only 0.0007% and 0.0003% and
+were removed. Earlier short-fragment dedup, whole-section dedup and range-fill
+builder alternatives remain negative. The remaining top costs are required
+relocation dispatch, byte copying/hashing and fragment comparison rather than
+another redundant table walk.
+
+The final PGO binary is
+`74202eb748164edd9b6b0cde49ec2fe1e279a84bd5a531be2de5a26082864e6b`
+against profile hash
+`86f056d7d57589ea4d5779e7cb58392bfae6d7b0dd65268bfdb9a13d8ed009cc`.
+Fresh and null-reused W10 outputs are byte-identical and execute. The full
+suite is green: 183 ELF integration tests, 50/50 ELF differential cases, all
+eight available fuzzers clean, all 595 incremental-soak cycles byte-identical,
+and the executable corpus passed. PE/Mach-O differential runs, musl self-host,
+and SQLite remain loud environment skips.
 
 ## Update - 2026-08-11 (round 256): split local and global address loops
 

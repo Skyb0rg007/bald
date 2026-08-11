@@ -887,7 +887,8 @@ pub fn scan_file(
         let sec = obj.section_bytes(shndx)?;
         let mut i = 0;
         while i < relas.len() {
-            let rela = &relas[i];
+            // SAFETY: the loop condition proves `i < relas.len()`.
+            let rela = unsafe { relas.get_unchecked(i) };
             let rt = rela.rtype();
             let cls = if rt < 256 { rclass[rt as usize] } else { 0 };
             if cls & RC_KNOWN == 0 {

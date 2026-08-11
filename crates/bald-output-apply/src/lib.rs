@@ -201,7 +201,12 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
     //    anywhere by more than 0.29%. The table is at `FRAG_BUCKET_SHIFT`.
     //    Closed — the constant is already right.
     while i < relas.len() {
-        let rela = &relas[i];
+        let rela = if MERGE_FIRST {
+            // SAFETY: the loop condition proves `i < relas.len()`.
+            unsafe { relas.get_unchecked(i) }
+        } else {
+            &relas[i]
+        };
         i += 1;
         let off = rela.r_offset as usize;
         let rtype = rela.rtype();
@@ -224,11 +229,13 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
         // links retain the value-first loop; the large-fragment loop avoids a
         // value load and its deferred-value check on the merge-majority path.
         let (value, is_merge) = if MERGE_FIRST {
-            let is_merge = merge_sym[sym_idx];
+            // SAFETY: the shared symbol-index guard above bounds both tables.
+            let is_merge = unsafe { *merge_sym.get_unchecked(sym_idx) };
             let value = if is_merge {
                 0
             } else {
-                let value = values[sym_idx];
+                // SAFETY: the shared symbol-index guard above bounds both tables.
+                let value = unsafe { *values.get_unchecked(sym_idx) };
                 if value == DEFERRED_VALUE {
                     bail!(
                         "{}: undefined symbol {} (reference survived TLS relaxation)",
@@ -240,7 +247,8 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
             };
             (value, is_merge)
         } else {
-            let value = values[sym_idx];
+            // SAFETY: the shared symbol-index guard above bounds both tables.
+            let value = unsafe { *values.get_unchecked(sym_idx) };
             if value == DEFERRED_VALUE {
                 bail!(
                     "{}: undefined symbol {} (reference survived TLS relaxation)",
@@ -248,7 +256,8 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                     String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx]))
                 );
             }
-            (value, merge_sym[sym_idx])
+            // SAFETY: the shared symbol-index guard above bounds both tables.
+            (value, unsafe { *merge_sym.get_unchecked(sym_idx) })
         };
         let mut a = rela.r_addend;
         let mut s = value as i64;
@@ -303,11 +312,11 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                     // SAFETY: a nonzero key is published only after its value.
                     mapped = unsafe { *merge_cache_values[ci].assume_init_ref() };
                 } else {
-                    mapped = fm
-                        .map_offset_prepared(
-                            last_merge_bucket.expect("merge section prepares its offset map"),
-                            in_off,
-                        )
+                    // SAFETY: the first merge reference installs the bucket
+                    // when it installs `last_merge`; subsequent same-section
+                    // references retain both together.
+                    let bucket = unsafe { last_merge_bucket.unwrap_unchecked() };
+                    mapped = unsafe { fm.map_offset_prepared(bucket, in_off) }
                         .map_err(|e| anyhow::anyhow!("{}: {e}", obj.name))?;
                     merge_cache_values[ci].write(mapped);
                     keys[ci] = cache_key;

@@ -1348,6 +1348,32 @@ fn section_sym_value(
     };
     if p.out_sec == MERGE_SEC {
         let fm = &merge[p.offset as usize];
+        // Every non-empty mergeable input starts with a fragment at offset
+        // zero. Section symbols name that offset, so answer the overwhelmingly
+        // common zero value directly and keep the fragment radix lazy until a
+        // caller actually needs an arbitrary offset.
+        if sym.st_value == 0
+            && let Some(f) = fm.fragments().first()
+            && f.in_off == 0
+            && f.len != 0
+        {
+            return Ok(outsecs[fm.outsec as usize].addr + f.out_off as u64);
+        }
+        // A named symbol can point inside a tiny merge section. A direct walk
+        // is cheaper than allocating a radix solely to choose between one or
+        // a handful of fragments.
+        if fm.fragments().len() <= 16
+            && let Some(f) = fm
+                .fragments()
+                .iter()
+                .rev()
+                .find(|f| f.in_off as u64 <= sym.st_value)
+        {
+            let delta = sym.st_value - f.in_off as u64;
+            if delta < f.len as u64 {
+                return Ok(outsecs[fm.outsec as usize].addr + f.out_off as u64 + delta);
+            }
+        }
         return fm.map_addr(outsecs, sym.st_value);
     }
     if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {

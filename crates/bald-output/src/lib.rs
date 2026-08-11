@@ -616,7 +616,7 @@ pub fn write(
                 // overrun the now smaller section.
                 layout.outsecs[fm.outsec as usize].flags & SHF_COMPRESSED == 0
                     && fm.owns_fragments()
-                    && fm.frags.iter().any(|f| f.owned)
+                    && fm.fragments().iter().any(|f| f.owned)
             })
             .collect();
         let write_merge = |((file_idx, shndx), fm): &(&(u32, u32), &FragMap),
@@ -642,10 +642,12 @@ pub fn write(
             // unique fragments. Split those tables so an otherwise-idle worker
             // can steal their tail; most inputs stay one cheap outer-pool task.
             const MERGE_CHUNK_FRAGS: usize = 512;
-            if split && fm.frags.len() > MERGE_CHUNK_FRAGS * 2 {
-                fm.frags.par_chunks(MERGE_CHUNK_FRAGS).for_each(write_frags);
+            if split && fm.fragments().len() > MERGE_CHUNK_FRAGS * 2 {
+                fm.fragments()
+                    .par_chunks(MERGE_CHUNK_FRAGS)
+                    .for_each(write_frags);
             } else {
-                write_frags(fm.frags);
+                write_frags(fm.fragments());
             }
             Ok(())
         };
@@ -654,7 +656,10 @@ pub fn write(
         // write — measurably slower parallel. Debug links have hundreds of
         // thousands of fragments and want every core.
         const MERGE_PAR_MIN_FRAGS: usize = 2048;
-        let frags: usize = merge_inputs.iter().map(|(_, fm)| fm.frags.len()).sum();
+        let frags: usize = merge_inputs
+            .iter()
+            .map(|(_, fm)| fm.fragments().len())
+            .sum();
         if dbg {
             eprintln!(
                 "  merge_inputs: {} entries (of {}), {} frags",
@@ -1940,7 +1945,7 @@ pub fn compress_debug_sections(
                     ok = false;
                     break;
                 };
-                for f in fm.frags {
+                for f in fm.fragments() {
                     if !f.owned {
                         continue;
                     }

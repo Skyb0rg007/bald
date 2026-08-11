@@ -604,7 +604,7 @@ pub struct FragMap {
     pub outsec: u32,
     /// Fragments in input order, arena-backed (one table per mergeable
     /// input section, alive for the rest of the link).
-    pub frags: &'static [MergeFrag],
+    frags: &'static [MergeFrag],
     /// False when this input is an exact whole-section duplicate sharing the
     /// first occurrence's fragment table. Offset mapping is identical, but
     /// only the representative may emit bytes.
@@ -626,6 +626,7 @@ pub struct FragMap {
 
 impl FragMap {
     pub fn new(outsec: u32, frags: &'static [MergeFrag]) -> Self {
+        assert!(!frags.is_empty(), "fragment maps require a fragment");
         FragMap {
             outsec,
             frags,
@@ -635,6 +636,7 @@ impl FragMap {
     }
 
     pub fn alias(outsec: u32, frags: &'static [MergeFrag]) -> Self {
+        assert!(!frags.is_empty(), "fragment maps require a fragment");
         FragMap {
             outsec,
             frags,
@@ -646,6 +648,11 @@ impl FragMap {
     #[inline]
     pub fn owns_fragments(&self) -> bool {
         self.whole_owner
+    }
+
+    #[inline]
+    pub fn fragments(&self) -> &'static [MergeFrag] {
+        self.frags
     }
 
     /// Map an input-section offset to its absolute output address.
@@ -662,7 +669,8 @@ impl FragMap {
     #[inline]
     pub fn map_offset(&self, in_off: u64) -> Result<u64> {
         let bucket = self.prepare_offset_map();
-        self.map_offset_prepared(bucket, in_off)
+        // SAFETY: the bucket was prepared by this map.
+        unsafe { self.map_offset_prepared(bucket, in_off) }
     }
 
     /// Prepare the immutable radix used by repeated offset lookups. A caller
@@ -677,8 +685,13 @@ impl FragMap {
     }
 
     /// Map with the radix returned by this map's `prepare_offset_map`.
+    ///
+    /// # Safety
+    ///
+    /// `bucket` must be the non-empty radix returned by
+    /// `self.prepare_offset_map()`.
     #[inline]
-    pub fn map_offset_prepared(&self, bucket: &[u32], in_off: u64) -> Result<u64> {
+    pub unsafe fn map_offset_prepared(&self, bucket: &[u32], in_off: u64) -> Result<u64> {
         // The index is built once per merge section and read millions of
         // times. Both the build and the error path are outlined so this is
         // small enough to inline into the relocation applier — with the
@@ -687,28 +700,32 @@ impl FragMap {
         // Clamp offsets past the last bucket onto it: the forward walk
         // still lands on the last fragment at or below the target.
         let b = ((in_off >> FRAG_BUCKET_SHIFT) as usize).min(bucket.len().wrapping_sub(1));
-        let Some(&start) = bucket.get(b) else {
-            return Err(no_frag(in_off));
-        };
+        // Every FragMap comes from a validated non-empty SHF_MERGE section;
+        // its prepared radix therefore has at least one bucket, and every
+        // bucket entry is a fragment index written by `build_bucket`.
+        debug_assert!(!bucket.is_empty() && !self.frags.is_empty());
+        // SAFETY: `b` is clamped to the non-empty bucket slice.
+        let start = unsafe { *bucket.get_unchecked(b) };
         // Walked as a slice iterator, not an index: the indexed form reloads
         // the slice length and redoes the bounds check every step, which cost
         // more than the comparison it guards. The average walk is 3 steps and
         // this is the hottest line in the link.
         let start = start as usize;
         let mut i = start;
-        // The bound is written this way deliberately: it is the only form of
-        // the three tried that leaves the loop without a panic landing pad,
-        // and it measured 10-14M Ir better on a debug Rust link than either
-        // `frags[start + 1..]` or `frags.get(start + 1..).unwrap_or(&[])`.
-        for f in &self.frags[start.saturating_add(1).min(self.frags.len())..] {
+        // Safe suffix forms leave a panic landing pad in this very hot loop.
+        // Use the same range once the radix invariant proves its start.
+        // SAFETY: `start` came from the radix and therefore indexes `frags`,
+        // so the suffix beginning one past it is in bounds (possibly empty).
+        let rest = unsafe { self.frags.get_unchecked(start + 1..) };
+        for f in rest {
             if (f.in_off as u64) > in_off {
                 break;
             }
             i += 1;
         }
-        let Some(&f) = self.frags.get(i) else {
-            return Err(no_frag(in_off));
-        };
+        // SAFETY: the radix supplied an in-range starting index and the loop
+        // advances `i` only while visiting another element of `self.frags`.
+        let f = unsafe { *self.frags.get_unchecked(i) };
         // A target BEFORE the first fragment wraps the subtraction and
         // fails the length test, same as the old i == 0 rejection.
         let delta = in_off.wrapping_sub(f.in_off as u64);
@@ -737,7 +754,10 @@ impl FragMap {
             let mut fi = 0usize;
             for (bi, slot) in slots.iter_mut().enumerate() {
                 let lim = (bi as u64) << FRAG_BUCKET_SHIFT;
-                for f in &self.frags[fi.saturating_add(1).min(self.frags.len())..] {
+                // SAFETY: `fi` starts at the first fragment and advances only
+                // while visiting the slice, so one-past it is at most len.
+                let rest = unsafe { self.frags.get_unchecked(fi + 1..) };
+                for f in rest {
                     if (f.in_off as u64) > lim {
                         break;
                     }
