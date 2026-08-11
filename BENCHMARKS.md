@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-247 rounds of updates follow, newest first. This section is the distillation:
+248 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,51 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 248): keep archive state in the lazy-name table
+
+Archive extraction maintained two hash tables over the same namespace. The
+lazy-name table chose the first archive member defining each name, while a
+second `DefState` table tracked whether the live link had no, common, or real
+definition. Every extraction-queue pop probed both. The W10 Rust link makes
+this serial drain prominent: it pulls 751 members / 96.7 MB and grows the
+definition table from a few hundred eager matches to roughly 21,000 entries.
+
+The state byte now occupies the existing tail padding in each 24-byte
+lazy-name entry. Eager and extracted definitions max-merge that byte in place,
+and a queue pop obtains state plus both candidate-member indices from one
+probe. This is the exact required namespace: eager definitions are already
+filtered through the lazy table, and every definition discovered mid-drain
+came from a lazy member whose symbols built it. The separate allocation,
+rehash ladder, and first probe are gone. A Bloom precheck on the combined
+drain lookup was also tested; W10 wall time was inconclusive and deterministic
+simulation worsened by 0.022% instructions and about 0.20% D1 misses, so the
+hit-heavy drain probes the table directly.
+
+Against round 247's snapshotted PGO binary, 101 alternating W10 cold links
+with fresh outputs and `BALD_CACHE=0` measured:
+
+| workload | control min / p10 / median | combined-table min / p10 / median | paired ratio |
+|---|---:|---:|---:|
+| W10 debug Rust | 40.92 / 43.26 / 47.56 ms | **40.31 / 42.83 / 46.57 ms** | **0.974** |
+
+An independent 61-pair run reproduced the direction at 0.985. One-worker
+callgrind, whose two control runs repeated within 0.002%, measured 572.13M ->
+570.27M instructions (-0.324%), 166.65M -> 164.92M data reads (-1.039%), and
+76.17M -> 74.85M data writes (-1.726%); last-level misses were neutral
+(-0.036%). A representative extraction trace put the serial drain at 4.04 ->
+2.50 ms and the complete extraction phase at 5.38 -> 4.36 ms.
+
+Non-target cold routes remained inside this host's established wall-clock
+floor: paired candidate/control was 0.998 W6, 0.991 W8, 0.994 W1, 1.032 W5,
+and 1.017 W7. Same-run one-worker deterministic gates were neutral on
+W1/W6/W8; W5's +0.021% instruction delta sat at its measured 0.020% floor,
+with cache misses and faults neutral. W10 outputs were byte-identical in wall
+and callgrind runs. `test-all.sh --full` passed the complete release suite,
+50/50 ELF differential links, all eight fuzzers (including 5,113 clean archive
+cases), the 595-cycle incremental soak, and the native execution corpus. The
+PE/Mach-O, musl self-host, and SQLite stages reported their intended loud
+skips because their toolchains or reference inputs are absent on this host.
 
 ## Update - 2026-08-11 (round 247): bound the automatic pool on large SMT hosts
 
