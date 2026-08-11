@@ -102,6 +102,74 @@ fn rehash_dedup_entry(e: &DedupEntry) -> u64 {
     h.finish()
 }
 
+/// Deduplicate one content-shard slice. Alignment one is overwhelmingly
+/// common (`.debug_str` / `.debug_line_str`), so select that variant once per
+/// section rather than testing every hash-table candidate and every new
+/// fragment. The strict variant retains the mixed-alignment rule for constant
+/// pools which share a canonical output section.
+#[inline(never)]
+fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
+    own: &[FragScan],
+    data: &[u8],
+    table: &mut HashTable<DedupEntry>,
+    ptr: *mut MergeFrag,
+    n: usize,
+    align: u64,
+    local: &mut u64,
+) {
+    let align = if CHECK_ALIGN {
+        debug_assert!(align > 1);
+        align
+    } else {
+        debug_assert_eq!(align, 1);
+        1
+    };
+    for &FragScan { h, fi, in_off, len } in own {
+        debug_assert!(in_off as usize + len as usize <= data.len());
+        // Fresh scans construct each range while walking `data`; cached scans
+        // validate it once at decode.
+        let frag =
+            unsafe { std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize) };
+        let (out, owned) = match table.entry(
+            h,
+            |e| {
+                e.len == len
+                    // Equal bytes are interchangeable only when the existing
+                    // placement satisfies this input section's alignment.
+                    // The shard base is aligned to the output section's
+                    // maximum alignment, so the shard-local test is exact.
+                    && (!CHECK_ALIGN || (e.out as u64) & (align - 1) == 0)
+                    // SAFETY: the pointer addresses `data`, whose input
+                    // mapping lives for the whole link.
+                    && unsafe { std::slice::from_raw_parts(e.frag, e.len as usize) == frag }
+            },
+            rehash_dedup_entry,
+        ) {
+            hashbrown::hash_table::Entry::Occupied(o) => (o.get().out as u64, false),
+            hashbrown::hash_table::Entry::Vacant(vac) => {
+                let o = align_up(*local, align);
+                *local = o + len as u64;
+                vac.insert(DedupEntry {
+                    frag: frag.as_ptr(),
+                    len,
+                    out: o as u32,
+                });
+                (o, true)
+            }
+        };
+        debug_assert!((fi as usize) < n);
+        // SAFETY: `fi < n`, and this shard is the only writer of this slot.
+        unsafe {
+            ptr.add(fi as usize).write(MergeFrag {
+                in_off,
+                out_off: out as u32,
+                len,
+                owned,
+            });
+        }
+    }
+}
+
 /// One merge section's scan result: fragments counting-sorted by shard
 /// (stable), plus the shard boundary offsets.
 type ScanSec = (&'static [FragScan], &'static [u32; NSH + 1]);
@@ -1170,58 +1238,11 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                     .section_bytes(shndx as usize)
                     .expect("validated in phase 1");
                 let table = &mut tables[ni as usize];
-                for &FragScan { h, fi, in_off, len } in own {
-                    debug_assert!(in_off as usize + len as usize <= data.len());
-                    // Fresh scans construct each range while walking `data`;
-                    // cached scans validate it once at decode above.
-                    let frag = unsafe {
-                        std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize)
-                    };
-                    let (out, owned) = match table.entry(
-                        h,
-                        |e| {
-                            e.len == len
-                                // Equal bytes are interchangeable only when
-                                // the existing placement satisfies this
-                                // input section's alignment. LLVM can emit
-                                // `.rodata.cst16` with sh_addralign 1 in one
-                                // object and 16 in another. Reusing the loose
-                                // copy at (say) offset 8 makes an aligned SIMD
-                                // load fault. The shard base is aligned to the
-                                // output section's maximum alignment below,
-                                // so testing the shard-local offset is exact.
-                                && (e.out as u64) & (align - 1) == 0
-                                // SAFETY: the pointer addresses `data`, whose
-                                // input mapping lives for the whole link.
-                                && unsafe {
-                                    std::slice::from_raw_parts(e.frag, e.len as usize) == frag
-                                }
-                        },
-                        rehash_dedup_entry,
-                    ) {
-                        hashbrown::hash_table::Entry::Occupied(o) => (o.get().out as u64, false),
-                        hashbrown::hash_table::Entry::Vacant(vac) => {
-                            let o = align_up(local[ni as usize], align);
-                            local[ni as usize] = o + len as u64;
-                            vac.insert(DedupEntry {
-                                frag: frag.as_ptr(),
-                                len,
-                                out: o as u32,
-                            });
-                            (o, true)
-                        }
-                    };
-                    debug_assert!((fi as usize) < n);
-                    // SAFETY: `fi < n`, and this shard is the only writer
-                    // of this slot (see FragTables).
-                    unsafe {
-                        ptr.add(fi as usize).write(MergeFrag {
-                            in_off,
-                            out_off: out as u32,
-                            len,
-                            owned,
-                        });
-                    }
+                let local = &mut local[ni as usize];
+                if align == 1 {
+                    dedup_fragment_slice::<false>(own, data, table, ptr, n, align, local);
+                } else {
+                    dedup_fragment_slice::<true>(own, data, table, ptr, n, align, local);
                 }
             }
             local

@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-249 rounds of updates follow, newest first. This section is the distillation:
+250 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,45 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 250): specialize alignment-one merge fragments
+
+After round 249 removed division, the remaining alignment mask still retired
+three instructions for nearly every exact-match candidate. A temporary census
+showed why a fast path is safe and useful: 2,955 of W10's 3,296 merge sections
+and 414,425 of its 418,879 representative fragments (99.0%) have alignment
+one. They are overwhelmingly `.debug_str` and `.debug_line_str`.
+
+The per-shard slice loop now has two compile-time variants, selected once per
+non-empty section. The alignment-one variant eliminates both the candidate
+mask and new-fragment alignment rounding; the uncommon strict variant retains
+the exact mixed-alignment rule for constant pools. Keeping the variants in an
+outlined helper also avoids inflating the already-large Rayon worker closure.
+
+Against the exact round 249 PGO binary, two independent 101-pair W10 cold runs
+with fresh outputs and `BALD_CACHE=0` measured:
+
+| run | round 249 min / p10 / median | specialized min / p10 / median | paired ratio |
+|---|---:|---:|---:|
+| 1 | 39.26 / 42.46 / 46.12 ms | **38.48 / 41.30 / 44.83 ms** | **0.967** |
+| 2 | 39.14 / 41.53 / 45.17 ms | **38.19 / 40.58 / 44.04 ms** | **0.973** |
+
+The 31-sample phase median put merge dedup at 6.24 -> 5.28 ms (-15.4%).
+One-worker callgrind measured 568.01M -> 566.48M instructions (-0.269%),
+165.22M -> 162.24M data reads (-1.80%), 74.85M -> 74.28M data writes
+(-0.76%), and 4.04M -> 3.87M conditional branch mispredictions (-4.10%).
+Cache misses remained neutral.
+
+The deterministic instruction gate was favorable on every held-out row:
+W1 -0.159%, W5 -0.037%, W6 -0.133%, and W8 -0.110%. W8's longer 101-pair
+wall retest also improved to 0.989 paired. W6 measured 1.013 paired despite
+doing less machine work, below this host's established actionable wall floor.
+W1/W5/W6/W8/W10 outputs were byte-identical to round 249, W10 executed, and
+all eight merge-focused integration tests passed. `test-all.sh --full` also
+passed the complete release suite, 50/50 ELF differential links, all eight
+fuzzers, the 595-cycle byte-identity incremental soak, and the native
+execution corpus. The unavailable PE/Mach-O toolchains, musl self-host inputs,
+and SQLite inputs produced the intended loud skips.
 
 ## Update - 2026-08-11 (round 249): remove division from merge dedup
 
