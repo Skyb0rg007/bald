@@ -1081,59 +1081,46 @@ fn assign_addresses(
                         &mut []
                     };
                     let mut nlocal = 0usize;
-                    for (i, sym) in obj.symbols.iter().enumerate() {
+                    // The ELF symbol table is already partitioned at
+                    // first_global. Keep locals and globals in separate hot
+                    // loops so neither pays repeated boundary tests or carries
+                    // the other class's value/symtab branches.
+                    for (i, sym) in obj.symbols[..local_cap].iter().enumerate() {
                         let ty = sym.sym_type();
-                        // Globals only copy their already-resolved value in
-                        // this pass. Their placement matters here solely for
-                        // the rare STT_SECTION merge flag; local symbols also
-                        // reuse it below for value and symtab construction.
-                        let placed = if i < obj.first_global || ty == STT_SECTION {
-                            obj.sym_real_shndx(i)
-                                .and_then(|x| placements[file_idx].get(x as usize).map(|p| (x, p)))
-                        } else {
-                            None
-                        };
+                        let undef = sym.is_undef();
+                        let placed = obj
+                            .sym_real_shndx(i)
+                            .and_then(|x| placements[file_idx].get(x as usize).map(|p| (x, p)));
                         mflags[i].write(
                             ty == STT_SECTION
                                 && placed.is_some_and(|(_, p)| p.out_sec == MERGE_SEC),
                         );
-                        if i >= obj.first_global {
-                            let gidx = resolution.file_globals[file_idx][i - obj.first_global];
-                            vals[i] = resolution.globals[gidx as usize].value;
-                        } else if !sym.is_undef() {
-                            // Locals in dropped or eh-frame sections keep value 0;
-                            // relocations against them only occur from sections we also
-                            // dropped. Checking this cheaply here matters: with
-                            // --gc-sections most local symbols land in dropped sections,
-                            // and letting section_sym_value take its error path for each
-                            // would build tens of thousands of throwaway format! strings.
-                            let dropped = placed.is_some_and(|(_, p)| {
-                                p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC
-                            });
-                            if !dropped {
-                                vals[i] = section_sym_value(
-                                    obj,
-                                    file_idx as u32,
-                                    i,
-                                    placed,
-                                    &outsecs,
-                                    &merge,
-                                    deletions,
-                                )
-                                .unwrap_or(0);
-                                if ty == STT_GNU_IFUNC
-                                    && let Some(&slot) =
-                                        iplt.slots.get(&GotTarget::Local(file_idx as u32, i as u32))
-                                {
-                                    vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
-                                }
+                        // Locals in dropped or eh-frame sections keep value 0;
+                        // relocations against them only occur from sections we also
+                        // dropped. The same predicate excludes them from .symtab,
+                        // so compute it once before either consumer.
+                        let dropped = placed.is_some_and(|(_, p)| {
+                            p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC
+                        });
+                        if !undef && !dropped {
+                            vals[i] = section_sym_value(
+                                obj,
+                                file_idx as u32,
+                                i,
+                                placed,
+                                &outsecs,
+                                &merge,
+                                deletions,
+                            )
+                            .unwrap_or(0);
+                            if ty == STT_GNU_IFUNC
+                                && let Some(&slot) =
+                                    iplt.slots.get(&GotTarget::Local(file_idx as u32, i as u32))
+                            {
+                                vals[i] = iplt_addr + slot as u64 * IPLT_ENTRY_SIZE;
                             }
                         }
-                        if !emit_symtab
-                            || i >= obj.first_global
-                            || ty == STT_SECTION
-                            || sym.is_undef()
-                        {
+                        if !emit_symtab || ty == STT_SECTION || undef || dropped {
                             continue;
                         }
                         let name_tail = obj.sym_name_tail(sym);
@@ -1148,9 +1135,6 @@ fn assign_addresses(
                             let Some((_, p)) = placed else {
                                 continue;
                             };
-                            if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
-                                continue;
-                            }
                             if p.out_sec == MERGE_SEC {
                                 let fm = &merge[p.offset as usize];
                                 sec_shndx[fm.outsec as usize]
@@ -1177,6 +1161,25 @@ fn assign_addresses(
                             idxs[nlocal] = i as u32;
                         }
                         nlocal += 1;
+                    }
+                    for (gi, sym) in obj.symbols[local_cap..].iter().enumerate() {
+                        let i = local_cap + gi;
+                        let ty = sym.sym_type();
+                        // Ordinary globals only copy their resolved value.
+                        // STT_SECTION globals additionally need the merge flag
+                        // consumed by the relocation applier.
+                        let placed = if ty == STT_SECTION {
+                            obj.sym_real_shndx(i)
+                                .and_then(|x| placements[file_idx].get(x as usize).map(|p| (x, p)))
+                        } else {
+                            None
+                        };
+                        mflags[i].write(
+                            ty == STT_SECTION
+                                && placed.is_some_and(|(_, p)| p.out_sec == MERGE_SEC),
+                        );
+                        let gidx = resolution.file_globals[file_idx][gi];
+                        vals[i] = resolution.globals[gidx as usize].value;
                     }
                     // SAFETY: each slot below nlocal was initialized exactly
                     // once; the MaybeUninit suffix is never exposed.

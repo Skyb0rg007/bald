@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-255 rounds of updates follow, newest first. This section is the distillation:
+256 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,68 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 256): split local and global address loops
+
+A fresh 50-link, cache-disabled W10 profile put the two address-assignment
+loops at 4.21% of aggregate cycles even after round 255's placement reuse.
+DWARF stacks also attributed `FragMap::build_bucket`'s 1.67% to local-symbol
+value calculation, not to the later relocation-output phase. This made the
+remaining symbol-loop structure worth measuring directly.
+
+ELF already partitions every symbol table at `first_global`, but the per-file
+pass walked the combined slice. Each symbol repeatedly tested which side of
+that fixed boundary it occupied, and the loop carried both local value/symtab
+logic and global-resolution logic. It now walks the two stable ranges
+separately. The global range only copies resolved values, performing a
+placement lookup solely for the rare `STT_SECTION` merge flag. The local range
+retains value and symtab construction without any boundary tests. It also
+computes the dropped/`.eh_frame` placement predicate once and shares it between
+value assignment and symtab filtering, avoiding both a second test and name
+work for symbols that cannot be emitted.
+
+Before retraining, the exact one-worker gate was already broad: W1 -0.43%, W5
+-0.61%, W6 -1.00%, W8 -0.84%, W10 -0.37%, and musl -0.10%. The source-matched
+PGO gate strengthened the result:
+
+| workload | round 255 | split symbol ranges | delta |
+|---|---:|---:|---:|
+| W1 | 35,963,980 | 35,700,177 | **-0.73%** |
+| W5 | 45,478,820 | 45,090,121 | **-0.85%** |
+| W6 | 373,839,165 | 368,612,215 | **-1.39%** |
+| W8 | 438,335,821 | 432,838,437 | **-1.25%** |
+| W10 | 511,193,977 | 507,349,223 | **-0.75%** |
+| musl | 4,481,837 | 4,478,095 | -0.08% |
+| W6 null | 1,702,296 | 1,698,893 | -0.19% |
+
+Wall results remain beneath the host's noise floor. Current-binary 101-pair
+candidate/round-255 checks were 1.007 on W1, 0.986 on W5, 1.008 on W6, 0.993
+on W8, and 0.972 on musl. Two 201-pair cold W10 sessions reversed binary
+orientation and bracketed candidate/control at 0.994 and 1.006. Raw medians
+moved 42.53 -> 41.88 ms in the first session; the reverse session was 42.76 ms
+candidate and 42.72 ms control. As in round 255, the reproducible exact-work
+reduction is the acceptance signal rather than a sub-noise wall claim.
+
+The merge profile closed three plausible alternatives. Instrumentation found
+301,215 hash-table candidate probes: 297,763 were genuine equal fragments, so
+prefix rejection cannot remove the 4.82% `memcmp` cost. Storing exact fragments
+of at most one word inline avoided 104,101 confirmations but made plain W10
+0.58% worse because every fragment paid packing and selection overhead.
+Enabling whole-section dedup over all 19.9 MB found 1,659 aliases but removed
+only about 3,000 fragment confirmations while scan time rose 1.81 -> 3.37 ms.
+A single-pass range-fill replacement for `FragMap::build_bucket` was also
+slightly negative (+0.04% instructions). All three probes were removed.
+
+The final PGO binary is
+`8b6bff6ed6dbaf84d7bc67b0ad11a7046d887a3d1b3b8a334c908aeffb31544e`
+against profile hash
+`c0cc7aa2449a53181ae22de39356629836c5f72e356dbe1d6f82a5481976da05`.
+Fresh and full-cache-reused W10 outputs are byte-identical to round 255
+(`79dc365e...`) and execute. The full suite is green: 183 ELF integration
+tests, 50/50 ELF differential cases, every available fuzzer clean, 595
+incremental-soak cycles byte-identical, and the executable corpus passed.
+PE/Mach-O differential runs, musl self-host, and the SQLite corpus remain loud
+environment skips.
 
 ## Update - 2026-08-11 (round 255): reuse resolved section placements
 
