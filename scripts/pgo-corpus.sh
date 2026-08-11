@@ -9,6 +9,7 @@ B=$1
 S=${BALD_SCRATCH:-$(mktemp -d)}
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
 MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
+W10_RSP=${BALD_W10_RSP:-$BENCH/rgd/link.rsp}
 MUSL_ROOT=${BALD_MUSL_ROOT:-/usr/lib/x86_64-linux-musl}
 T=$S/pgotrain
 rm -rf $T && mkdir -p $T
@@ -44,7 +45,7 @@ BALD_CACHE=0 $B @$BENCH/mold-fs-link.rsp -o $T/w8c
 # W10 passes over-weighted Rust enough to regress W6/W8 by 1-4%, while this
 # weight retained the W10 code-placement win without that trade.
 cd $BENCH
-$B @$BENCH/rgd/link.rsp -o $T/w10
+$B @"$W10_RSP" -o $T/w10
 
 # musl static
 if [ -f "$MUSL_ROOT/crt1.o" ] && [ -f "$MUSL_ROOT/libc.a" ]; then

@@ -20,13 +20,14 @@ import os, subprocess, sys, time, statistics, glob
 
 BENCH = os.environ.get("BALD_BENCH_ROOT", "/home/user/reference/bench")
 MOLDB = os.environ.get("BALD_MOLD_BUILD", "/home/user/reference/mold/build")
+W10_RSP = os.environ.get("BALD_W10_RSP", f"{BENCH}/rgd/link.rsp")
 OUTD = "/dev/shm/bab"
 os.makedirs(OUTD, exist_ok=True)
 
 WL = {
     "w6": (MOLDB, [f"@{BENCH}/mold-link.rsp"], "version"),
     "w8": (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], "version"),
-    "w10": (BENCH, [f"@{BENCH}/rgd/link.rsp"], "version"),
+    "w10": (BENCH, [f"@{W10_RSP}"], "version"),
     "w1": (f"{BENCH}/w1", sorted(glob.glob(f"{BENCH}/w1/s*.o")) + [f"{BENCH}/w1/main.o"], 17),
     "w5": (f"{BENCH}/cpp-dbg", [f"{BENCH}/cpp-dbg/start.cpp.o"] +
            sorted(glob.glob(f"{BENCH}/cpp-dbg/tu*.cpp.o")), 26),

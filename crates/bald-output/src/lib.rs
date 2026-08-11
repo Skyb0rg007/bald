@@ -440,7 +440,7 @@ pub fn write(
             // it now overlaps the independent dynamic/eh and metadata arms,
             // and stages 2/3 plus the temporary flat job vector disappear.
             let record = bald_input::cache::enabled();
-            files.par_iter().enumerate().for_each(|(file_idx, obj)| {
+            let run_file = |file_idx: usize, obj: FileRef| {
                 let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
                 for (shndx, shdr) in obj.sections.iter().enumerate() {
                     let p = &layout.placements[file_idx][shndx];
@@ -476,7 +476,57 @@ pub fn write(
                 if record && !file_jobs.is_empty() {
                     bald_input::cache::record_jobs(obj.name, file_jobs);
                 }
-            });
+            };
+            // The indexed walk preserves useful output-page locality, but a
+            // single very large archive member near its end can become an
+            // indivisible relocation tail. Start the largest input beside
+            // the two ordered halves so it cannot sit behind them. Input byte
+            // length is already available and was the best cheap predictor of
+            // that tail; small links and sub-2 MiB maxima keep the plain walk.
+            let heavy = (files.len() >= 64)
+                .then(|| {
+                    files
+                        .iter()
+                        .enumerate()
+                        .max_by_key(|(_, obj)| obj.data.len())
+                        .unwrap()
+                })
+                .filter(|(_, obj)| obj.data.len() >= 2 << 20);
+            if let Some((heavy_idx, &heavy_obj)) = heavy {
+                if dbg {
+                    eprintln!(
+                        "write.heavy: index={heavy_idx} bytes={} {}",
+                        heavy_obj.data.len(),
+                        heavy_obj.name
+                    );
+                }
+                let (before, from_heavy) = files.split_at(heavy_idx);
+                let after = &from_heavy[1..];
+                rayon::join(
+                    || run_file(heavy_idx, heavy_obj),
+                    || {
+                        rayon::join(
+                            || {
+                                before
+                                    .par_iter()
+                                    .enumerate()
+                                    .for_each(|(i, &obj)| run_file(i, obj));
+                            },
+                            || {
+                                after
+                                    .par_iter()
+                                    .enumerate()
+                                    .for_each(|(i, &obj)| run_file(heavy_idx + 1 + i, obj));
+                            },
+                        );
+                    },
+                );
+            } else {
+                files
+                    .par_iter()
+                    .enumerate()
+                    .for_each(|(i, &obj)| run_file(i, obj));
+            }
         }
         if dbg {
             eprintln!(

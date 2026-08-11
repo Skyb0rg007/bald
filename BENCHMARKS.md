@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-253 rounds of updates follow, newest first. This section is the distillation:
+254 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,79 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 254): start the cold output tail before it becomes a tail
+
+Round 253 removed enough archive-selection work that the next cold W10 profile
+shifted decisively into output. In a 50-link aggregate cycle profile,
+`apply_relocations` was the largest symbol at 13.32% self; `select_live`, the
+previous round's target, had fallen from 3.06% to 1.86%. The relocation loop's
+algorithms were already exhausted in round 222, so this pass measured how that
+work reached the pool instead of reopening its match arms.
+
+The fresh-output path deliberately avoids a flat copy-job vector. Its Rayon
+unit is one object file, which normally gives a cheap, locality-friendly dense
+section walk. W10 has one pathological unit: the 10.77 MB `libstd` archive
+member produces 1,301 copy jobs, 1.80 MB of kept output, and 99,593
+relocations. Opt-in timelines showed it starting 11.7-14.7 ms into a 20-23 ms
+copy phase, then running indivisibly for 6.5-8.0 ms and often determining the
+end of the phase.
+
+Fresh links with at least 64 inputs now find their largest input by mapped byte
+length. When it is at least 2 MiB, that one object starts in a join arm beside
+the ordered file ranges before and after it. The rest of the traversal retains
+its existing order and page locality; small links and large links without an
+oversized input take the old loop exactly. On W10 this selects the measured
+`libstd` member at index 998. The `BALD_WRITE_STATS` diagnostic reports that
+choice, and `bench-ab.py` now accepts `BALD_W10_RSP`, matching the existing
+gate override so a captured link survives Rust toolchain-path rotation.
+
+The control-flow change was retrained on the fixed corpus; the training harness
+now honors the same W10 response-file override. The resulting profile also
+improves code placement outside the new join: 101-pair default-width checks
+put W1, W5, W6, and W8 at 0.983, 0.988, 0.985, and 0.979
+candidate/round-253. The exact instruction table below independently confirms
+that this is broad deterministic-work improvement rather than wall noise.
+
+Two 201-pair PGO W10 sessions used fresh tmpfs outputs, disabled the full-link
+cache, executed every output, and reversed binary orientation. Candidate /
+round-253 paired medians were **0.965** and **0.963**. Raw medians moved
+44.68 -> 42.83 ms in the first session; in the reverse session candidate and
+control were 42.82 and 44.82 ms. Thread-width checks also remained positive:
+paired candidate/control was 0.970 at one worker, 0.978 at four, 0.944 at
+eight, and 0.957 at sixteen (101 pairs each).
+
+The source-matched one-worker gate confirms that no algorithmic work was
+hidden in the wall result:
+
+| workload | round 253 | early heavy output job | delta |
+|---|---:|---:|---:|
+| W1 | 39,792,299 | 36,165,241 | **-9.11%** |
+| W5 | 48,453,371 | 45,903,639 | **-5.26%** |
+| W6 | 418,865,758 | 378,014,927 | **-9.75%** |
+| W8 | 486,375,503 | 441,891,992 | **-9.14%** |
+| W10 | 569,809,860 | 518,912,661 | **-8.93%** |
+| musl | 4,718,336 | 4,480,633 | **-5.03%** |
+| W6 null | 1,712,244 | 1,702,751 | -0.55% |
+
+Three broader schedulers were built and removed. Splitting every large
+object's section array into 256-section nested tasks improved an occasional
+minimum but was neutral at the paired median (1.007 candidate/control).
+Reversing the complete indexed walk started `libstd` early but destroyed
+output-page locality: `write.content.copy` rose from 20-23 ms to 26-35 ms.
+Prioritising the two largest inputs did not reproduce against the retained
+single-input policy: direct 301-pair orientations reported 0.994 and 1.015,
+so the extra scope/vector machinery has no demonstrated benefit.
+
+The final PGO binary is
+`9fae481e1c848df4ab875aa4c12b3e504ea33f79baaf2596d12928c26e1a2ffe`
+against profile hash
+`a25313a6cf1683dc53d49ead5483b304547ff1a278ec205e35a933f742360248`.
+W10 is byte-identical to round 253 (`79dc365e...`) and executes. The full suite
+is green: 183 ELF integration tests, 50/50 ELF differential cases, every
+available fuzzer clean, 595 incremental-soak cycles byte-identical, and the
+executable corpus passed. PE/Mach-O differential runs, musl self-host, and the
+SQLite corpus remain loud environment skips.
 
 ## Update - 2026-08-11 (round 253): one-wave archive indexing and a compact FIFO
 
