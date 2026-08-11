@@ -678,6 +678,12 @@ fn is_mergeable(shdr: &Shdr, data: &[u8], has_relocs: bool) -> bool {
     if entsize == 0 || data.is_empty() {
         return false;
     }
+    // The fragment layout below uses power-of-two alignment arithmetic.
+    // Malformed sections fall back to the ordinary path, which reports the
+    // existing alignment error instead of entering the merge fast path.
+    if !shdr.sh_addralign.max(1).is_power_of_two() {
+        return false;
+    }
     if f & SHF_STRINGS != 0 {
         entsize == 1 && data.last() == Some(&0)
     } else {
@@ -1184,7 +1190,7 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
                                 // load fault. The shard base is aligned to the
                                 // output section's maximum alignment below,
                                 // so testing the shard-local offset is exact.
-                                && (e.out as u64).is_multiple_of(align)
+                                && (e.out as u64) & (align - 1) == 0
                                 // SAFETY: the pointer addresses `data`, whose
                                 // input mapping lives for the whole link.
                                 && unsafe {

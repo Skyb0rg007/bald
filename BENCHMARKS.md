@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-248 rounds of updates follow, newest first. This section is the distillation:
+249 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,51 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 249): remove division from merge dedup
+
+Round 248's fresh W10 profile showed that symbol resolution was no longer the
+critical arm of the resolve window. Its symbol-resolution/GC arm completed in
+about 6.4 ms, while the parallel SHF_MERGE prescan took about 9.6 ms; fragment
+dedup alone accounted for 6.8 ms in a representative trace. Callgrind then
+found an integer division in the exact-match predicate. It ran for nearly
+600,000 hash-table candidates despite every valid ELF section alignment being
+a power of two.
+
+The predicate now tests the shard-local output offset with `out & (align - 1)`.
+That is exactly equivalent for power-of-two alignments and removes the
+variable-latency `div` from the production disassembly. Merge admission now
+checks the invariant explicitly; a malformed merge section falls back to the
+ordinary placement path, which reports the existing non-power-of-two alignment
+error instead of reaching the fragment fast path.
+
+Against the exact round 248 PGO binary, two independent 101-pair W10 cold runs
+with fresh outputs and `BALD_CACHE=0` measured:
+
+| run | round 248 min / p10 / median | alignment-mask min / p10 / median | paired ratio |
+|---|---:|---:|---:|
+| 1 | 40.34 / 42.53 / 47.23 ms | **37.98 / 41.42 / 45.88 ms** | **0.971** |
+| 2 | 38.65 / 41.85 / 46.75 ms | 39.21 / 42.05 / **45.65 ms** | **0.980** |
+
+The 31-sample phase median put merge dedup at 7.32 -> 6.35 ms (-13.2%).
+One-worker callgrind measured 570.27M -> 568.01M instructions (-0.396%) and
+108.60M -> 107.89M conditional branches (-0.654%); D1 and last-level misses
+were neutral. The relatively larger wall win is consistent with removing a
+long-latency division rather than merely one ordinary instruction.
+
+Non-target cold routes remained inside the host's established floor: paired
+candidate/control was 0.985 W6, 0.978 W1, 1.010 W5, and 0.991 W7. W8's noisy
+31-pair result was retested at 101 pairs and settled at 1.007 with identical
+raw medians. All eight merge-focused integration tests passed, and W10's
+output was byte-identical to round 248 and executed successfully.
+`test-all.sh --full` also passed the complete release suite, 50/50 ELF
+differential links, all eight fuzzers, the 595-cycle byte-identity incremental
+soak, and the native execution corpus. The unavailable PE/Mach-O toolchains,
+musl self-host inputs, and SQLite inputs produced the intended loud skips.
+
+Caching each representative section's byte slice once was also tested on top;
+its extra parallel unzip/allocation cost outweighed the saved lookups (+0.2%
+paired, +0.6% raw median), so it was reverted.
 
 ## Update - 2026-08-11 (round 248): keep archive state in the lazy-name table
 
