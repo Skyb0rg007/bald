@@ -40,6 +40,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,7 +53,8 @@ MOLD_BUILD = REF / "mold" / "build"
 WILD_REPO = REF / "wild"
 BALD = ROOT / "target" / "release" / "bald"
 WILD = WILD_REPO / "target" / "release" / "wild"
-WILD_TOOLCHAIN = "1.95-x86_64-unknown-linux-gnu"
+with (WILD_REPO / "Cargo.toml").open("rb") as f:
+    WILD_TOOLCHAIN = tomllib.load(f)["workspace"]["package"]["rust-version"]
 PGO_STAMP = ROOT / "target" / "release" / "bald.pgo-stamp"
 PGO_PROFILE = ROOT / "pgo" / "bald.profdata"
 OUTD = Path("/dev/shm/bald-scorecard")

@@ -8,6 +8,11 @@
 # (many-object, archive, C++ -g, mold self-link with and without
 # --gc-sections), cold and warm.
 set -e
+if [ "$#" -eq 0 ]; then
+    echo "usage: scripts/pgo-train.sh <linker-invocation> [...]" >&2
+    echo "example: scripts/pgo-train.sh 'scripts/pgo-corpus.sh \"$PWD/target-pgo/release/bald\"'" >&2
+    exit 2
+fi
 cd "$(dirname "$0")/.."
 PGO_TMPROOT=${BALD_PGO_TMPDIR:-}
 if [ -z "$PGO_TMPROOT" ]; then

@@ -127,7 +127,10 @@ link against.
   thread — on a 32-thread host that is worth 16-28% on every measured
   workload, because an idle rayon worker spins and yields around serial
   stretches. No routing flag is required. `--threads=N` / `--no-threads` and
-  `RAYON_NUM_THREADS` remain authoritative overrides. **Warm relinks** — same or mostly-unchanged inputs, the shape
+  `RAYON_NUM_THREADS` remain authoritative for the post-expansion pool. On
+  very wide explicit links with at least 512 inputs, input opening and parsing
+  use a fresh pool capped at 24 workers (eight for ultra-tiny inputs) before
+  the requested width is restored for resolution, layout, and output. **Warm relinks** — same or mostly-unchanged inputs, the shape
   of every edit-compile-link loop — additionally reuse the previous
   link's parse-derived tables (name hashes, COMDAT signatures, section
   name lengths, gc edge lists) from a validated cache beside the output

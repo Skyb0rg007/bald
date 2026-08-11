@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-257 rounds of updates follow, newest first. This section is the distillation:
+259 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,65 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-12 (round 259): specialize very-wide cold links
+
+The remaining matched-96 losses had three distinct causes, all outside the
+linker's core algorithms. Dense archives made each lightly used parser worker
+pay for a 2 MiB aligned arena mapping; 96-worker Rayon pools repeatedly parked
+between Bald's short dependent phases; and W8 opened and faulted hundreds of
+inputs more slowly at 96 workers even though its later phases still benefited
+from that width.
+
+This round addresses those shapes without changing the normal pool path:
+
+- byte-light links with at most 64 direct inputs and more than 32 expansion
+  workers take their first 256 KiB arena block from one shared 64 MiB anonymous
+  reservation, then promote to the ordinary 2 MiB THP arena if they fill it;
+- non-thin archives averaging at most 2 KiB per member use coarser name and
+  member task grains only above 32 workers;
+- Bald vendors Rayon-core 1.13.0 and preserves its upstream 32-round wait loop
+  through 32 workers, while a duplicated wide-only loop waits 256 rounds before
+  parking; and
+- explicit widths above 32 on links with at least 512 inputs use a fresh
+  bounded expansion pool, then build the requested post-expansion pool. The
+  requested width remains authoritative for resolution, layout, and output.
+
+The structural A/Bs separate those effects. Against the source-matched round
+258 build, the combined wide changes measured 0.569 on archive-100 and 0.805
+on W10 at 96 workers. The scheduler alone, in otherwise identical non-PGO
+builds, measured 0.872 on W8-96 (95% CI 0.856-0.889). Stock versus vendored
+Rayon remained neutral at one and four workers; independently, stock-Rayon old
+versus new linker source measured 1.003 (CI 0.990-1.016) and 1.001 (CI
+0.988-1.014) on archive-100. A 12/16/20/24/28/32 expansion-width sweep found a
+shallow 12-24 plateau; the focused 20-versus-24 gate was 1.002 (CI
+0.996-1.008), so the established 24-worker ceiling remains.
+
+The final paired scorecard used 15 rounds per cell on the 48-core/96-thread
+EPYC host. Bald won all 13 default-policy workloads: the equal-workload
+Wild/Bald geomean was **2.872x** (CI 2.797-2.933) on the trained set and
+**3.965x** (CI 3.885-4.094) on the held-out set. The matched scaling rows also
+contain no remaining loss:
+
+| workload | 1 thread | 4 threads | 96 threads |
+|---|---:|---:|---:|
+| W8 GC | 1.567x | 1.395x | 1.369x |
+| W10 Rust debug | 1.717x | 1.589x | 1.282x |
+| Rust release | 1.664x | 1.550x | 1.145x |
+| C++ release | 1.699x | 1.683x | 1.165x |
+| archive-100 | 1.380x | 1.578x | 1.804x |
+
+Every entry is Wild median / Bald median and every 95% interval is wholly
+above 1.0. The smallest lead is Rust release at 96 threads, 1.145x with CI
+1.041-1.281; archive-100 at 96 threads is 1.804x with CI 1.620-1.960.
+
+The PGO profile remains the standard six-workload corpus. Adding archive links
+at 1/4/96 workers was neutral on archive and W8, so it was rejected. The
+training driver now refuses an empty command list: an instrumented build with
+no linker corpus can otherwise emit build-script profiles and look like a
+successful training run. The scorecard also derives Wild's toolchain from its
+declared workspace `rust-version` instead of carrying a stale hard-coded
+version.
 
 ## Update - 2026-08-11 (round 258): scan merge fragments beside archive parsing
 

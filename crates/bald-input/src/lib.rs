@@ -107,6 +107,7 @@ impl AlignArena {
     /// block takes a single fault instead (when THP is available; otherwise
     /// it degrades to ordinary pages with no correctness impact).
     const BLOCK: usize = 2 * 1024 * 1024;
+    const WIDE_POOL: usize = 32;
 
     const fn new() -> Self {
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();
@@ -141,7 +142,25 @@ impl AlignArena {
     #[cold]
     fn alloc_slow(&self, len: usize) -> &'static mut [u8] {
         let need = len.div_ceil(8) * 8;
-        let block = Self::map_block(need.max(Self::BLOCK));
+        // A very wide pool can give dozens of workers only a handful of tiny
+        // objects each. Paying the 2 MiB arena's aligned over-map, two trims,
+        // and huge-page advice on every such worker creates a burst of VM
+        // lock contention that costs more than their parser work. Give those
+        // workers one compact block from a shared reservation; a worker that
+        // fills it promotes to the regular THP-sized block on its next slow
+        // allocation. Narrow pools keep the established one-block path, where
+        // every worker has enough sustained work to amortize it.
+        let first = std::ptr::eq(self.cur.get(), std::ptr::dangling_mut::<u64>().cast::<u8>());
+        let compact = COMPACT_WIDE_ARENA.load(std::sync::atomic::Ordering::Relaxed);
+        let compact_first = first
+            && compact
+            && need <= COMPACT_ARENA_BLOCK
+            && rayon::current_num_threads() > Self::WIDE_POOL;
+        let block = if compact_first {
+            compact_arena_block().unwrap_or_else(|| Self::map_block(Self::BLOCK))
+        } else {
+            Self::map_block(need.max(Self::BLOCK))
+        };
         let start = block.as_mut_ptr();
         // SAFETY: fresh block of at least `need` bytes.
         unsafe {
@@ -262,6 +281,63 @@ impl AlignArena {
 
 /// Total bytes ever handed out by all arenas (diagnostic; see BALD_MEM).
 pub static ARENA_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static COMPACT_WIDE_ARENA: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+const COMPACT_ARENA_BLOCK: usize = 256 * 1024;
+const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
+static COMPACT_ARENA_BASE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+static COMPACT_ARENA_TOP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Use a compact first per-thread arena when a very wide, byte-light
+/// link is likely to hand each worker only a few tiny objects.
+pub fn configure_compact_wide_arena(enabled: bool) {
+    COMPACT_WIDE_ARENA.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Carve one zero-filled first block from a single process-wide reservation.
+/// The link is one-shot and blocks are disjoint, so they need neither headers
+/// nor reclamation. This turns one mmap per lightly used worker into one mmap
+/// for the whole wide pool.
+fn compact_arena_block() -> Option<&'static mut [u8]> {
+    let base = *COMPACT_ARENA_BASE.get_or_init(|| unsafe {
+        let raw = libc::mmap(
+            std::ptr::null_mut(),
+            COMPACT_ARENA_REGION,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        );
+        if raw == libc::MAP_FAILED {
+            0
+        } else {
+            raw as usize
+        }
+    });
+    if base == 0 {
+        return None;
+    }
+    let offset = COMPACT_ARENA_TOP
+        .fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |offset| {
+                offset
+                    .checked_add(COMPACT_ARENA_BLOCK)
+                    .filter(|&next| next <= COMPACT_ARENA_REGION)
+            },
+        )
+        .ok()?;
+    // SAFETY: fetch_add hands each caller one disjoint block inside a leaked
+    // anonymous mapping. Fresh anonymous pages satisfy the arena's zero-fill
+    // invariant and the 256 KiB stride preserves its 8-byte alignment.
+    unsafe {
+        Some(std::slice::from_raw_parts_mut(
+            (base + offset) as *mut u8,
+            COMPACT_ARENA_BLOCK,
+        ))
+    }
+}
 
 thread_local! {
     static ALIGN_ARENA: AlignArena = const { AlignArena::new() };
@@ -2617,9 +2693,19 @@ fn expand_path(
             // Per-member work (summary scan, or full parse under
             // --whole-archive) fans out: a single big archive would otherwise
             // hold one worker while the rest idle.
-            archive::parse_archive(path, data, thin)?
+            let members = archive::parse_archive(path, data, thin)?;
+            let min_len = if !thin
+                && !members.is_empty()
+                && rayon::current_num_threads() > 32
+                && data.len() / members.len() <= archive::TINY_MEMBER_BYTES
+            {
+                256
+            } else {
+                32
+            };
+            members
                 .into_par_iter()
-                .with_min_len(32)
+                .with_min_len(min_len)
                 .map(|m| {
                     if whole_archive {
                         return Ok(match parse_object_or_lto(m.name, m.data, None)? {

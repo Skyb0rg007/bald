@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["fuzz"]
+exclude = ["fuzz", "third-party/rayon-core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,3 +25,9 @@ lto = "thin"
 codegen-units = 1
 # Keep symbols for profiling the linker itself.
 debug = "line-tables-only"
+
+# Keep Rayon's established narrow-pool behavior, but give explicitly wide
+# linker pools a longer ready window between Bald's short parallel phases.
+# See third-party/rayon-core/BALD-PATCH.md.
+[patch.crates-io]
+rayon-core = { path = "third-party/rayon-core" }

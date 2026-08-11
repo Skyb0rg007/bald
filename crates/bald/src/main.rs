@@ -143,7 +143,17 @@ fn main() {
     };
     let automatic_route = input_estimate.and_then(|estimate| {
         (elf_input && route_bootstrap_workers.is_none())
-            .then(|| pool::automatic_route(parsed.threads, parsed.inputs.len(), estimate.bytes))
+            .then(|| {
+                pool::automatic_route(parsed.threads, parsed.inputs.len(), estimate.bytes).or_else(
+                    || {
+                        pool::explicit_wide_route(
+                            parsed.threads,
+                            parsed.inputs.len(),
+                            estimate.bytes,
+                        )
+                    },
+                )
+            })
             .flatten()
     });
     if let Some(estimate) =
@@ -440,7 +450,11 @@ fn two_stage_plan(
     Ok(automatic_route.map(|plan| TwoStagePlan {
         bootstrap_workers: plan.bootstrap_workers,
         post_workers: plan.post_workers,
-        lifecycle: route::PoolLifecycle::Precreated,
+        lifecycle: if pool::allows_automatic_route(args.threads) {
+            route::PoolLifecycle::Precreated
+        } else {
+            route::PoolLifecycle::Fresh
+        },
     }))
 }
 
@@ -483,6 +497,14 @@ fn link(
     automatic_route: Option<pool::AutomaticRoute>,
 ) -> Result<()> {
     let automatic_route_deferred = input_estimate.is_none();
+    if let Some(estimate) = input_estimate {
+        let expansion_workers = route_bootstrap_workers
+            .or_else(|| automatic_route.map(|route| route.bootstrap_workers))
+            // Without a route the non-deferred pool was installed before
+            // entering `link`, so this is a read rather than lazy creation.
+            .unwrap_or_else(rayon::current_num_threads);
+        configure_compact_wide_arena(args, estimate, expansion_workers);
+    }
     // Route Mach-O inputs to the Mach-O backend. We detect the format by
     // peeking the magic of the first concrete input file.
     //
@@ -540,6 +562,7 @@ fn link(
     {
         let defer_bootstrap = automatic_route.is_some()
             && route_bootstrap_workers.is_none()
+            && pool::allows_automatic_route(args.threads)
             && input::cache::recent_fast_relink();
         return link_full_two_stage(args, estimate, &mut timer, plan, true, defer_bootstrap);
     }
@@ -567,6 +590,7 @@ fn link(
         automatic_route
     };
     if let Some(plan) = two_stage_plan(args, route_bootstrap_workers, automatic_route)? {
+        configure_compact_wide_arena(args, input_estimate, plan.bootstrap_workers);
         return link_full_two_stage(args, input_estimate, &mut timer, plan, false, false);
     }
     if defer_pool {
@@ -577,6 +601,9 @@ fn link(
             input_estimate.two_direct_files,
         );
     }
+    if automatic_route_deferred {
+        configure_compact_wide_arena(args, input_estimate, rayon::current_num_threads());
+    }
 
     // Keep the full link in one pool execution context. No jobs are spawned
     // into this outer scope; it is Rayon's public enter-the-pool operation.
@@ -584,6 +611,21 @@ fn link(
     // instead of injecting a fresh top-level job and blocking the main thread
     // at every phase.
     rayon::scope(|_| link_full(args, input_estimate, &mut timer))
+}
+
+#[inline]
+fn configure_compact_wide_arena(
+    args: &args::Args,
+    estimate: InputEstimate,
+    expansion_workers: usize,
+) {
+    input::configure_compact_wide_arena(
+        expansion_workers > 32
+            && args.inputs.len() <= 64
+            && estimate
+                .bytes
+                .is_some_and(|bytes| bytes < pool::SMALL_LINK_BYTES),
+    );
 }
 
 fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
