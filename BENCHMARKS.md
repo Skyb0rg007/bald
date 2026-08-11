@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-252 rounds of updates follow, newest first. This section is the distillation:
+253 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,59 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 253): one-wave archive indexing and a compact FIFO
+
+Archive selection still carried two costs fitted before the production pool
+settled at twelve workers. Large lazy-name tables used all sixteen resolution
+shards. Every shard rescans the archive metadata and retains only its own
+route, so sixteen tasks finish as a 12+4 tail wave and perform twice the scans
+needed for one full wave. The large-archive path now uses eight shards; small
+archives remain on the existing single-shard path below 16,384 definitions.
+
+The order-sensitive extraction drain also stored
+`(&[u8], route, confirmation, upgrade)` in both its seed vectors and a
+`VecDeque`. Once enqueued, it never reads the name bytes—only their length—and
+the queue is append-only FIFO. Entries now carry `(route, confirmation,
+length, upgrade)`, shrinking 40 bytes to 24, and a contiguous `Vec` plus read
+cursor removes ring-buffer bookkeeping without changing a single pop or
+member-selection order.
+
+Two 201-pair W10 cold-link sessions used fresh outputs, disabled the full-link
+cache, executed every result, and reversed binary orientation. Candidate /
+round-252 paired medians were **0.978** and **0.989**. Raw medians moved
+49.28 -> 48.13 ms and, in the reverse session, 50.86 -> 50.35 ms. Sixty
+interleaved internal traces confirm the mechanism: `lazy_maps` fell
+0.653 -> 0.625 ms, the parse-overlapped drain fell 1.762 -> 1.472 ms, and
+map + seed + drain fell 2.732 -> 2.462 ms (**-9.9%**).
+
+The exact one-worker comparison removes 7.68M W10 instructions (**-1.33%**).
+The complete same-run gate remains below its +1.50% ceiling:
+
+| workload | round 252 | compact eight-shard extraction | delta |
+|---|---:|---:|---:|
+| W1 | 39,297,864 | 39,794,911 | +1.26% |
+| W5 | 48,456,862 | 48,454,927 | +0.00% |
+| W6 | 418,725,135 | 418,880,327 | +0.03% |
+| W8 | 486,286,047 | 486,392,904 | +0.02% |
+| W10 | 577,499,825 | 569,799,793 | **-1.33%** |
+| musl | 4,721,871 | 4,718,729 | -0.06% |
+| W6 null | 1,713,886 | 1,712,134 | -0.10% |
+
+Cold held-outs remained safe: W5 1.002, W6 0.969, W8 0.976, and a longer
+reversed W1 audit 1.002 candidate/control (its raw median favored the
+candidate). Musl's 6 ms link measured 1.013 while its exact instruction count
+improved 0.06%, below this host's clock resolution.
+
+Three superficially stronger alternatives were measured and removed. Routing
+the definitions once into buckets cut 13.21M instructions, but its serial
+scatter made `lazy_maps` 0.661 -> 0.839 ms; parallel ordered buckets reduced
+that to 0.736 ms, still slower than rescanning. Four shards cut another 3.45M
+instructions and slightly improved the internal timer, yet lost **2.9%** cold
+wall against eight because only four workers could build tables. Finally,
+partitioning the Bloom filter to eliminate atomic writes raised W10 by 1.55M
+instructions and made map + seed 0.490 -> 0.508 ms. This round deliberately
+ships the cold-latency point rather than the minimum-CPU point.
 
 ## Update - 2026-08-11 (round 252): smooth the large merge-dedup task tail
 
