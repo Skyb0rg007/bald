@@ -1306,7 +1306,12 @@ impl ObjectFile {
             // may claim the file), stop immediately — the bits are the
             // plugin's problem, not ours.
             let nm = name_at(shstrtab, shdr.sh_name);
-            if nm.starts_with(b".gnu.lto_") {
+            // Extracted archive members arrive with parser-native global
+            // metadata from `scan_member`. That same header walk already
+            // proved the member has no `.gnu.lto_*` section (members that do
+            // are routed to the plugin instead), so do not repeat the prefix
+            // probe over every section during their full materialization.
+            if prehashed_globals.is_none() && nm.starts_with(b".gnu.lto_") {
                 if probe_lto {
                     return Ok(None);
                 }

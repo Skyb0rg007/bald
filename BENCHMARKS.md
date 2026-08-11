@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-254 rounds of updates follow, newest first. This section is the distillation:
+255 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,70 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 255): reuse resolved section placements
+
+The next W10 aggregate profile put address assignment behind the dominant
+relocation and merge work. Timelines ruled out another scheduling change: all
+per-file address assignment completed in roughly 1.4 ms, and the oversized
+`libstd` member itself took only 0.2-0.4 ms. The useful target was instead
+duplicate work inside the symbol loops.
+
+Global and local symbol processing already resolved a symbol's effective input
+section and fetched its placement to test garbage collection or build the
+output symbol table. `section_sym_value` then decoded the section index and
+indexed the placement table again. Address assignment now carries the matched
+`(section index, placement)` pair through value calculation and symbol-table
+emission. The per-file pass also avoids any placement lookup for ordinary
+global symbols: those only copy their value from the global-resolution table;
+locals and the rare `STT_SECTION` global still perform the lookup they need.
+
+Archive-member materialization had a smaller version of the same problem.
+`scan_member` has already walked every section header and diverts members with
+`.gnu.lto_*` sections to the plugin, but the full parser repeated the prefix
+test for every section. Parser-native globals now prove that this second scan
+is unnecessary. A plain one-worker W10 comparison removed 0.85% of retired
+instructions before retraining.
+
+The source-matched PGO gate confirms broad deterministic-work improvement:
+
+| workload | round 254 | placement reuse | delta |
+|---|---:|---:|---:|
+| W1 | 36,167,963 | 35,961,943 | **-0.56%** |
+| W5 | 45,902,907 | 45,476,065 | **-0.92%** |
+| W6 | 378,014,800 | 373,849,076 | **-1.10%** |
+| W8 | 441,870,125 | 438,303,007 | **-0.80%** |
+| W10 | 518,925,278 | 511,192,374 | **-1.49%** |
+| musl | 4,480,262 | 4,484,749 | +0.10% |
+| W6 null | 1,703,170 | 1,698,676 | -0.26% |
+
+The wall-clock effect is near the host's resolution, as expected for a 1.49%
+instruction change. In 101-pair current-binary checks, candidate/round-254 was
+1.002 on W1, 0.985 on W5, 0.990 on W6, 0.992 on W8, and 0.973 on musl. Two
+201-pair cold W10 sessions reversed binary orientation: the paired ratios in
+candidate/control terms were 0.994 and 1.011, an explicitly inconclusive
+bracket; raw medians nevertheless moved 43.32 -> 43.14 ms and 44.15 ->
+44.01 ms. The exact gate, rather than that sub-noise wall result, is the
+acceptance signal for this round.
+
+Several tempting scheduling or metadata changes were built and removed. GC
+edge storage already comes from virgin no-fill arena pages, GC precompute is a
+short arm rather than a tail, and the large archive member accounts for only
+0.3-0.5 ms there. Carrying compression metadata out of the archive scan merely
+moved the same section-name work earlier. An additional output-overlap variant
+was exactly neutral after PGO retraining. These measurements are why the kept
+change is less work, not different scheduling.
+
+The final PGO binary is
+`9f7a2f6ea5d3ec3fb5010515d58e6c7f61cadd0abebb97231911a534b103101c`
+against profile hash
+`7a4782a5d28aa148cfd6010f479f881b5f052818d6b2515cd2e6501b7e5a1120`.
+Fresh and full-cache-reused W10 outputs are byte-identical to round 254
+(`79dc365e...`) and execute. The full suite is green: 183 ELF integration
+tests, 50/50 ELF differential cases, every available fuzzer clean, 595
+incremental-soak cycles byte-identical, and the executable corpus passed.
+PE/Mach-O differential runs, musl self-host, and the SQLite corpus remain loud
+environment skips.
 
 ## Update - 2026-08-11 (round 254): start the cold output tail before it becomes a tail
 

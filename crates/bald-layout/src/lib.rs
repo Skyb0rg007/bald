@@ -785,11 +785,12 @@ fn assign_addresses(
             Definition::Section(r) => {
                 let obj = &files[r.file as usize];
                 let sym = &obj.symbols[r.sym as usize];
+                let placed = obj
+                    .sym_real_shndx(r.sym as usize)
+                    .and_then(|x| placements[r.file as usize].get(x as usize).map(|p| (x, p)));
                 // Globals whose defining section was garbage-collected are
                 // unreferenced by construction; give them address 0.
-                if let Some(shndx) = obj.sym_real_shndx(r.sym as usize)
-                    && placements[r.file as usize][shndx as usize].out_sec == DROPPED
-                {
+                if placed.is_some_and(|(_, p)| p.out_sec == DROPPED) {
                     g.value = 0;
                     return Ok(None);
                 }
@@ -797,7 +798,7 @@ fn assign_addresses(
                     obj,
                     r.file,
                     r.sym as usize,
-                    &placements[r.file as usize],
+                    placed,
                     &outsecs,
                     &merge,
                     deletions,
@@ -819,11 +820,10 @@ fn assign_addresses(
                 if !emit_symtab {
                     None
                 } else {
-                    let eff = obj.sym_shndx(r.sym as usize);
                     let shndx = if sym.is_abs() {
                         SHN_ABS
                     } else {
-                        let p = &placements[r.file as usize][eff as usize];
+                        let (_, p) = placed.expect("resolved section definition has a section");
                         if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
                             return Ok(None);
                         }
@@ -1083,14 +1083,19 @@ fn assign_addresses(
                     let mut nlocal = 0usize;
                     for (i, sym) in obj.symbols.iter().enumerate() {
                         let ty = sym.sym_type();
-                        let real = obj.sym_real_shndx(i);
+                        // Globals only copy their already-resolved value in
+                        // this pass. Their placement matters here solely for
+                        // the rare STT_SECTION merge flag; local symbols also
+                        // reuse it below for value and symtab construction.
+                        let placed = if i < obj.first_global || ty == STT_SECTION {
+                            obj.sym_real_shndx(i)
+                                .and_then(|x| placements[file_idx].get(x as usize).map(|p| (x, p)))
+                        } else {
+                            None
+                        };
                         mflags[i].write(
                             ty == STT_SECTION
-                                && real.is_some_and(|x| {
-                                    placements[file_idx]
-                                        .get(x as usize)
-                                        .is_some_and(|p| p.out_sec == MERGE_SEC)
-                                }),
+                                && placed.is_some_and(|(_, p)| p.out_sec == MERGE_SEC),
                         );
                         if i >= obj.first_global {
                             let gidx = resolution.file_globals[file_idx][i - obj.first_global];
@@ -1102,17 +1107,15 @@ fn assign_addresses(
                             // --gc-sections most local symbols land in dropped sections,
                             // and letting section_sym_value take its error path for each
                             // would build tens of thousands of throwaway format! strings.
-                            let dropped = real.is_some_and(|x| {
-                                placements[file_idx].get(x as usize).is_some_and(|p| {
-                                    p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC
-                                })
+                            let dropped = placed.is_some_and(|(_, p)| {
+                                p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC
                             });
                             if !dropped {
                                 vals[i] = section_sym_value(
                                     obj,
                                     file_idx as u32,
                                     i,
-                                    &placements[file_idx],
+                                    placed,
                                     &outsecs,
                                     &merge,
                                     deletions,
@@ -1139,11 +1142,10 @@ fn assign_addresses(
                         {
                             continue;
                         }
-                        let eff = obj.sym_shndx(i);
                         let shndx = if sym.is_abs() {
                             SHN_ABS
                         } else {
-                            let Some(p) = placements[file_idx].get(eff as usize) else {
+                            let Some((_, p)) = placed else {
                                 continue;
                             };
                             if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
@@ -1232,11 +1234,14 @@ fn assign_addresses(
                 GotTarget::Local(f, s) => (f, s),
             };
             let obj = &files[file as usize];
+            let placed = obj
+                .sym_real_shndx(sym_idx as usize)
+                .and_then(|x| placements[file as usize].get(x as usize).map(|p| (x, p)));
             section_sym_value(
                 obj,
                 file,
                 sym_idx as usize,
-                &placements[file as usize],
+                placed,
                 &outsecs,
                 &merge,
                 deletions,
@@ -1312,11 +1317,15 @@ fn assign_addresses(
 }
 
 #[allow(clippy::too_many_arguments)]
+// Callers already need the effective section and its placement for dropped,
+// merge, or symtab handling. Passing that matched pair through keeps this hot
+// helper from decoding the section index and indexing the placement table a
+// second time for every defined symbol.
 fn section_sym_value(
     obj: &ObjectFile,
     file_idx: u32,
     sym_idx: usize,
-    placements: &[Placement],
+    placed: Option<(u32, &Placement)>,
     outsecs: &[OutputSection],
     merge: &[FragMap],
     deletions: &Deletions,
@@ -1325,8 +1334,8 @@ fn section_sym_value(
     if sym.is_abs() {
         return Ok(sym.st_value);
     }
-    let shndx = match obj.sym_real_shndx(sym_idx) {
-        Some(x) if (x as usize) < placements.len() => x as usize,
+    let (shndx, p) = match placed {
+        Some((x, p)) => (x as usize, p),
         _ => {
             // Copied to a local: `sym` is a packed ELF record, so the field
             // cannot be borrowed (which formatting would do).
@@ -1334,7 +1343,6 @@ fn section_sym_value(
             bail!("unsupported section index {shndx}")
         }
     };
-    let p = &placements[shndx];
     if p.out_sec == MERGE_SEC {
         let fm = &merge[p.offset as usize];
         return fm.map_addr(outsecs, sym.st_value);
