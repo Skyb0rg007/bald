@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-241 rounds of updates follow, newest first. This section is the distillation:
+247 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,54 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 247): bound the automatic pool on large SMT hosts
+
+Cold W6/W8 links on this 48-core/96-thread host were paying for a worker pool
+far beyond the workload's scaling plateau. A 31-run cold sweep, with every
+fresh output executed, put the broad optimum at 16-24 workers; adding workers
+through 40-56 increased both wall time and machine work. This independently
+reproduces round 99's 16-24-worker plateau on a 16-core/32-thread host.
+
+| workload | automatic median | 16 workers | 24 workers | 48 workers |
+|---|---:|---:|---:|---:|
+| W6 | 49.70 ms | 41.46 ms | **40.61 ms** | 49.37 ms |
+| W8 | 48.16 ms | 40.13 ms | **38.23 ms** | 47.88 ms |
+
+The automatically sized large-link pool is therefore capped at 24 workers
+when CPU topology reports SMT siblings. Explicit `--threads` and
+`RAYON_NUM_THREADS` settings remain authoritative, non-SMT machines remain
+uncapped, and the existing small/mid-size and hybrid-CPU routes are unchanged.
+The cap is applied only after the established SMT bonus, so it cannot raise a
+pool or turn a narrow route into a wide one.
+
+Against round 246's snapshotted PGO binary, 101 alternating cold links with
+unique outputs and `BALD_CACHE=0` measured:
+
+| workload | control min / p10 / median | capped min / p10 / median | paired ratio |
+|---|---:|---:|---:|
+| W6 | 41.67 / 45.21 / 49.23 ms | **36.06 / 38.05 / 40.99 ms** | **0.834** |
+| W8 | 40.28 / 42.53 / 45.60 ms | **32.93 / 36.64 / 38.99 ms** | **0.854** |
+
+The result is not merely fewer contending threads at equal CPU cost. Cgrouped
+9-round measurements cut total CPU per link from 1206 to 597 ms on W6 and
+1204 to 598 ms on W8 at one concurrent link, while makespan fell 58.34 ->
+48.55 ms and 55.32 -> 47.44 ms respectively. At two simultaneous links,
+CPU/link fell 1146 -> 629 ms (W6) and 1140 -> 616 ms (W8), with makespan also
+improving.
+
+Routes below the ceiling remained inside their established wall-clock noise:
+the paired candidate/control ratios were 0.993 W1, 0.998 W5, 1.016 W7, 1.000
+mid9, 0.985 mid61, 1.019 mid201, and 1.003 W10. A 61-run explicit 48-worker
+A/B was likewise neutral (1.007 W6, 1.002 W8), proving the user override still
+bypasses the automatic cap. Same-run one-worker deterministic gates were below
+their empirical floors for instructions, last-level and D1 misses, branches,
+and faults on W1/W5/W6/W8. Final W6, W8, and W10 outputs are byte-identical to
+round 246 and execute successfully. All enabled `test-all.sh --full` stages
+passed: 50/50 ELF differential links, eight clean fuzzers, the 595-cycle
+incremental soak, and the native execution corpus. PE/Mach-O, musl self-host,
+and SQLite stages reported their intended loud skips because their toolchains
+or reference inputs are absent on this host.
 
 ## Update - 2026-08-11 (round 246): carry stable input stats out of the proof
 
