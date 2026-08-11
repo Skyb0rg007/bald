@@ -173,6 +173,38 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-11 (round 246): carry stable input stats out of the proof
+
+Round 245 removed the large patch commit's tiny writes, but the mapped commit
+still re-statted every patched path serially to obtain its new mtime. At 128
+edits that left 128 metadata calls after the parallel work had joined. It also
+left a race: a path replacement after proof construction could make the cache
+record metadata for bytes the linker never read.
+
+The existing parallel stat sweep now retains `(size, mtime, inode, device)`
+only for changed candidates. For batches of at least 64, each worker reads
+exactly that many bytes from one open descriptor, rejects an extra byte, then
+requires the descriptor's post-read identity to equal the sweep observation.
+The proven mtime rides in the patch/repair record and is committed directly.
+Smaller candidate batches retain their established read and commit paths.
+
+On the 512-object immediate-edit fixture, 31-run alternating internal-timer
+A/Bs against round 245's final PGO binary were:
+
+| changed objects | serial re-stat | carried stat | paired speedup |
+|---:|---:|---:|---:|
+| 64 | 2.927 ms | 2.636 ms | **1.102x** |
+| 128 | 3.264 ms | 2.879 ms | **1.132x** |
+
+The 1/9/32-file boundaries were neutral within the established noise gate, as
+was the unchanged 512-object null link. Independent whole-process measurements
+put 64 edits at 5.6 -> 5.4 ms and 128 at 6.1 -> 5.7 ms. On the 128-file trace,
+`statx` falls 849 -> 721 with no new seeks; the remaining `pwrite64` is still
+only the advisory hint. A unit regression pins the new race check by replacing
+a same-length candidate between the retained observation and descriptor read.
+The full workspace suite passes, and the seven-target differential soak
+completed 595 more randomized edit cycles with zero byte divergence.
+
 ## Update - 2026-08-10 (round 245): map large patch-cache commits
 
 Parallel proof construction exposed the next serial tail: committing a
