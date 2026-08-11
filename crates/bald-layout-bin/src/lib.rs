@@ -43,7 +43,10 @@ pub struct Bin {
 /// entropy inside each shard.
 const SMALL_MERGE_SHARDS: usize = 8;
 const SMALL_MERGE_OFFSETS: usize = SMALL_MERGE_SHARDS + 1;
-const LARGE_MERGE_SHARDS: usize = 16;
+// Large debug links run this phase with twelve workers. Sixteen shards leave
+// an imbalanced 12+4 wave; 32 make the last wave half-sized while retaining
+// power-of-two hash partitioning. Smaller links avoid the extra scan setup.
+const LARGE_MERGE_SHARDS: usize = 32;
 const LARGE_MERGE_OFFSETS: usize = LARGE_MERGE_SHARDS + 1;
 const LARGE_MERGE_SHARDS_MIN_BYTES: u64 = 8 << 20;
 const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;

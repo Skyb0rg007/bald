@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-251 rounds of updates follow, newest first. This section is the distillation:
+252 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,51 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 252): smooth the large merge-dedup task tail
+
+Round 251 made fragment dedup faster with sixteen content shards, but W10's
+production pool has twelve workers. Sixteen uniform tasks therefore finish as
+an imbalanced 12+4 wave: four workers take a second full shard while eight go
+idle. The large-volume specialization now uses 32 shards. Its final wave is
+half-sized, giving the optimal 3/2-task distribution for twelve workers;
+smaller links retain the exact eight-shard path and avoid the extra counting
+sort and per-shard table setup. Sixty-four shards cannot improve that task
+distribution and would add setup work, so the sweep stops at 32.
+
+Two 101-pair W10 cold-link sessions used fresh outputs, disabled the full-link
+cache, executed every result, and reversed the first binary between sessions.
+Candidate/control paired medians were **0.986** and **0.991**. Raw medians
+moved 57.24 -> 56.19 ms and, in the reverse session, 56.91 -> 55.68 ms. A
+21-pair instrumented run confirms the mechanism: merge scan rose 1.816 ->
+1.910 ms, dedup fell 3.772 -> 3.382 ms, and their combined median fell
+5.765 -> 5.194 ms (**-9.9%**).
+
+The one-worker gate records the deliberate scheduling trade rather than
+hiding it: W10 executes 0.78% more instructions, while every non-target full
+link is effectively unchanged and all rows remain below the +1.50% limit.
+
+| workload | round 251 | 32 large shards | delta |
+|---|---:|---:|---:|
+| W1 | 39,302,184 | 39,295,274 | -0.02% |
+| W5 | 48,451,375 | 48,453,787 | +0.00% |
+| W6 | 418,730,979 | 418,694,737 | -0.01% |
+| W8 | 486,289,953 | 486,294,606 | +0.00% |
+| W10 | 573,007,916 | 577,516,546 | +0.78% |
+| musl | 4,715,640 | 4,717,601 | +0.04% |
+| W6 null | 1,703,337 | 1,710,511 | +0.42% |
+
+Held-out cold links stayed inside the host's established noise floor: W1
+1.007, W5 1.004, W6 0.993, and the 101-pair W8 audit 1.009. The full release
+suite is green: 50/50 ELF differential links, all eight fuzzers, the 595-cycle
+byte-identity soak, and the available executable/ICF corpus. Platform-only and
+unavailable-corpus skips remain loud.
+
+A wider SIMD scan was also measured and removed. Runtime-dispatched AVX2 cut
+about 1.47M instructions from `scan_merge_string_hash` itself, but raised the
+whole W10 link by 0.075% through dispatch/code-layout cost. Reversed 101-pair
+wall runs disagreed (0.997 in one orientation and roughly 1.015 in the other),
+so wider lanes do not clear the acceptance bar.
 
 ## Update - 2026-08-11 (round 251): specialize merge shard width by byte volume
 
