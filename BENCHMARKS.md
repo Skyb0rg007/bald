@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-250 rounds of updates follow, newest first. This section is the distillation:
+251 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,60 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-11 (round 251): specialize merge shard width by byte volume
+
+Round 250 made the merge/classify arm the W10 limiter: a fresh trace put its
+7.6 ms against roughly 6.7 ms for resolution/GC. Sixteen fragment shards had
+historically shortened Rust dedup but regressed C/C++ links, while the old
+runtime-adaptive implementation erased its own win with dynamic offset tables
+and per-section allocation. The critical-path change made that rejected lever
+worth revisiting, but only with its fixed overhead removed.
+
+The scanner, cache decoder, dedup, and rebase are now monomorphized at both
+8 and 16 shards. One branch per link selects 16 only at 8 MiB or more of
+merge-section bytes (W10 has 19.9 MiB); smaller corpora retain the exact
+eight-shard arrays and loops. The finished layouts prove both paths: W10 is
+byte-identical to the fixed-16 experiment, while W6 is byte-identical to round
+250's fixed-eight output, and both execute. Because one binary may see a link
+cross the threshold after its inputs change, merge-scan cache blobs now record
+their offset-table width; a mismatch rejects the cached scan, with a unit test
+pinning the tag.
+
+Two 101-pair, production-default W10 runs with binary roles reversed measured
+candidate/control paired ratios of **0.949** and **0.992**. Raw medians moved
+44.28 -> 42.47 ms (-4.1%) and, in the reverse run, 43.53 -> 42.04 ms (-3.4%).
+The exact post-suite PGO artifact independently repeated **0.959** paired.
+Seven interleaved instrumented pairs put the merge-scan median at 2.168 ->
+2.183 ms (neutral), fragment dedup at **5.786 -> 4.792 ms (-17.2%)**, and the
+whole merge/classify arm at **8.824 -> 7.752 ms (-12.1%)**.
+
+The full one-worker deterministic gate shows that the small path avoided the
+old tradeoff:
+
+| workload | round 250 | adaptive shards | delta |
+|---|---:|---:|---:|
+| W1 | 39,267,677 | 39,296,405 | +0.07% |
+| W5 | 48,186,597 | 48,452,821 | +0.55% |
+| W6 | 418,498,187 | 418,706,874 | +0.04% |
+| W8 | 486,038,777 | 486,299,585 | +0.05% |
+| W10 | 566,507,016 | 573,006,103 | +1.14% |
+| musl | 4,714,570 | 4,715,074 | +0.01% |
+| W6 null | 1,703,176 | 1,704,645 | +0.08% |
+
+The extra W10 serial work is the deliberate second counting-sort/shard setup
+that exposes more parallelism; native wall time is the judge for that change.
+Held-out 101-pair runs were neutral-to-better (W5 0.985, W6 0.995, W8 0.988
+paired). The fixed-16 form, by contrast, still raised W1/W5 instructions
+2.34%/2.06% and was rejected rather than shipped globally.
+
+One other candidate was measured and removed: replacing hashbrown `entry`
+with `find` plus `insert_unique` cut W10 by 1.03M instructions (-0.18%), but
+two reversed 101-pair runs both made cold wall time about 1.2-1.3% worse. The
+29% unique fragments paid a second cold probe, outweighing cheaper duplicate
+hits. The full release suite is green: 50/50 ELF differential links, all eight
+fuzzers, the 595-cycle byte-identity soak, and the available executable corpus;
+platform-only and unavailable-corpus skips remain loud.
 
 ## Update - 2026-08-11 (round 250): specialize alignment-one merge fragments
 

@@ -41,12 +41,16 @@ pub struct Bin {
 /// low bits select hashbrown's initial bucket and its SIMD tag uses the top
 /// seven. Keeping the shard selector independent preserves both sources of
 /// entropy inside each shard.
-const NSH: usize = 8;
+const SMALL_MERGE_SHARDS: usize = 8;
+const SMALL_MERGE_OFFSETS: usize = SMALL_MERGE_SHARDS + 1;
+const LARGE_MERGE_SHARDS: usize = 16;
+const LARGE_MERGE_OFFSETS: usize = LARGE_MERGE_SHARDS + 1;
+const LARGE_MERGE_SHARDS_MIN_BYTES: u64 = 8 << 20;
 const PARALLEL_BIN_SECTION_CUTOFF: usize = 8192;
 
 #[inline]
-fn shard_of(h: u64) -> usize {
-    (h >> 32) as usize & (NSH - 1)
+fn shard_of<const SHARDS: usize>(h: u64) -> usize {
+    (h >> 32) as usize & (SHARDS - 1)
 }
 
 /// One scanned fragment: its hash, original index within the section
@@ -172,27 +176,36 @@ fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
 
 /// One merge section's scan result: fragments counting-sorted by shard
 /// (stable), plus the shard boundary offsets.
-type ScanSec = (&'static [FragScan], &'static [u32; NSH + 1]);
+type ScanSec<const OFFSETS: usize> = (&'static [FragScan], &'static [u32; OFFSETS]);
 
-struct ScannedSections {
-    sections: Vec<(ScanSec, bool)>,
+struct ScannedSections<const OFFSETS: usize> {
+    sections: Vec<(ScanSec<OFFSETS>, bool)>,
     /// First byte-identical section with the same output name and fragment
     /// grammar. A representative points to itself.
     representatives: Vec<u32>,
 }
 
-struct DedupScans {
-    sections: Vec<ScanSec>,
+struct DedupScans<const OFFSETS: usize> {
+    sections: Vec<ScanSec<OFFSETS>>,
     representatives: Vec<u32>,
 }
 
-/// Stable counting sort of one section's fragments into NSH shard groups.
+enum ScannedSectionsAny {
+    Small(ScannedSections<SMALL_MERGE_OFFSETS>),
+    Large(ScannedSections<LARGE_MERGE_OFFSETS>),
+}
+
+/// Stable counting sort of one section's fragments into content-shard groups.
 ///
 /// The scan-order staging table retains only each fragment's hash and length.
 /// Its offset is the running length and its slice index is `FragScan::fi`.
-fn bucket_by_shard(v: &[FragStage], counts: [u32; NSH]) -> ScanSec {
-    let mut offsets = [0u32; NSH + 1];
-    for sh in 0..NSH {
+fn bucket_by_shard<const SHARDS: usize, const OFFSETS: usize>(
+    v: &[FragStage],
+    counts: [u32; SHARDS],
+) -> ScanSec<OFFSETS> {
+    debug_assert_eq!(OFFSETS, SHARDS + 1);
+    let mut offsets = [0u32; OFFSETS];
+    for sh in 0..SHARDS {
         offsets[sh + 1] = offsets[sh] + counts[sh];
     }
     // The scatter below writes in shard order, so letting it make the first
@@ -206,7 +219,7 @@ fn bucket_by_shard(v: &[FragStage], counts: [u32; NSH]) -> ScanSec {
     let mut cursor = offsets;
     let mut in_off = 0u32;
     for (fi, &FragStage { h, len }) in v.iter().enumerate() {
-        let sh = shard_of(h);
+        let sh = shard_of::<SHARDS>(h);
         let pos = cursor[sh] as usize;
         debug_assert!(pos < sorted.len());
         // SAFETY: `counts` was accumulated from exactly the entries in `v`.
@@ -243,7 +256,10 @@ fn bucket_by_shard(v: &[FragStage], counts: [u32; NSH]) -> ScanSec {
 /// Serve one merge section's scan from the warm-relink cache: walk the
 /// file's blob for a record with this section index, and check the shard
 /// count still matches. The tables are Pod slices into the cache mmap.
-fn cached_merge_scan(obj: &ObjectFile, shndx: u32) -> Option<ScanSec> {
+fn cached_merge_scan<const OFFSETS: usize>(
+    obj: &ObjectFile,
+    shndx: u32,
+) -> Option<ScanSec<OFFSETS>> {
     let blob = bald_input::cache::mergescan(obj.name)?;
     let section_len = obj.section_bytes(shndx as usize).ok()?.len() as u64;
     if blob.len() < 8 {
@@ -253,8 +269,15 @@ fn cached_merge_scan(obj: &ObjectFile, shndx: u32) -> Option<ScanSec> {
         Some(u32::from_le_bytes(blob.get(o..o + 4)?.try_into().ok()?) as usize)
     };
     let nsecs = u32::from_le_bytes(blob[0..4].try_into().ok()?) as usize;
+    // One bald binary can select either monomorphized shard width based on
+    // the whole link's merge-byte volume. A cache recorded before an input
+    // change may therefore carry the other width; reject it instead of
+    // interpreting its first fragment bytes as additional offsets.
+    if rd(4)? != OFFSETS * size_of::<u32>() {
+        return None;
+    }
     let mut off = 8usize;
-    let owidth = (NSH + 1) * 4;
+    let owidth = OFFSETS * size_of::<u32>();
     for _ in 0..nsecs {
         let sx = rd(off)?;
         let nfrags = rd(off + 4)?;
@@ -269,7 +292,7 @@ fn cached_merge_scan(obj: &ObjectFile, shndx: u32) -> Option<ScanSec> {
         }
         if sx == shndx as usize {
             let offsets: &'static [u32] = bytemuck::cast_slice(&blob[obytes.0..obytes.1]);
-            let offsets: &'static [u32; NSH + 1] = offsets.try_into().ok()?;
+            let offsets: &'static [u32; OFFSETS] = offsets.try_into().ok()?;
             let frags: &'static [FragScan] = bytemuck::cast_slice(&blob[fbytes.0..fbytes.1]);
             // Internal consistency: shard offsets partition the fragment
             // table, every byte range lies within its input section, and `fi`
@@ -487,12 +510,15 @@ fn scan_merge_string_hash(data: &[u8]) -> (usize, u64) {
 }
 
 #[inline]
-fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Result<(ScanSec, bool)> {
+fn scan_merge_section<const SHARDS: usize, const OFFSETS: usize>(
+    files: &[FileRef],
+    (file_idx, shndx): (u32, u32),
+) -> Result<(ScanSec<OFFSETS>, bool)> {
     let obj = &files[file_idx as usize];
     // Warm path: the fragment boundaries, hashes (FxHasher — unkeyed,
     // deterministic), and shard sort are pure functions of the section
     // bytes, all pinned by the file's validated cache entry.
-    if let Some(sec) = cached_merge_scan(obj, shndx) {
+    if let Some(sec) = cached_merge_scan::<OFFSETS>(obj, shndx) {
         return Ok((sec, true));
     }
     let shdr = &obj.sections[shndx as usize];
@@ -520,7 +546,7 @@ fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Resul
         // debug strings; the bump allocator extends the rare underestimate
         // in place.
         let mut v = Vec::with_capacity((data.len() / 32).max(4));
-        let mut counts = [0u32; NSH];
+        let mut counts = [0u32; SHARDS];
         let mut start = 0usize;
         if data.len() < 128 {
             for (pos, &b) in data.iter().enumerate() {
@@ -530,7 +556,7 @@ fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Resul
                         h,
                         len: (pos + 1 - start) as u32,
                     });
-                    counts[shard_of(h)] += 1;
+                    counts[shard_of::<SHARDS>(h)] += 1;
                     start = pos + 1;
                 }
             }
@@ -538,17 +564,17 @@ fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Resul
             while start < data.len() {
                 let (len, h) = scan_merge_string_hash(&data[start..]);
                 v.push(FragStage { h, len: len as u32 });
-                counts[shard_of(h)] += 1;
+                counts[shard_of::<SHARDS>(h)] += 1;
                 start += len;
             }
         }
-        let sec = bucket_by_shard(&v, counts);
+        let sec = bucket_by_shard::<SHARDS, OFFSETS>(&v, counts);
         Ok((sec, false))
     } else {
         let entsize = (shdr.sh_entsize as usize).max(1);
         let count = data.len() / entsize;
         let v = bald_input::arena_slice_zeroed::<FragStage>(count);
-        let mut counts = [0u32; NSH];
+        let mut counts = [0u32; SHARDS];
         for (i, slot) in v.iter_mut().enumerate() {
             let pos = i * entsize;
             let h = hash(&data[pos..pos + entsize]);
@@ -556,9 +582,9 @@ fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Resul
                 h,
                 len: entsize as u32,
             };
-            counts[shard_of(h)] += 1;
+            counts[shard_of::<SHARDS>(h)] += 1;
         }
-        let sec = bucket_by_shard(v, counts);
+        let sec = bucket_by_shard::<SHARDS, OFFSETS>(v, counts);
         Ok((sec, false))
     }
 }
@@ -573,7 +599,10 @@ fn scan_merge_section(files: &[FileRef], (file_idx, shndx): (u32, u32)) -> Resul
 /// full by the default configuration. The scan now returns whether each
 /// section came from the cache, and the caller records the whole batch
 /// under one pair of locks.
-fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result<ScannedSections> {
+fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
+    files: &[FileRef],
+    merge_inputs: &[(u32, u32)],
+) -> Result<ScannedSections<OFFSETS>> {
     struct WholeKey {
         h: u64,
         name: &'static [u8],
@@ -618,7 +647,7 @@ fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result
         let sections = bald_input::par_collect_ok(
             merge_inputs
                 .par_iter()
-                .map(|&input| scan_merge_section(files, input)),
+                .map(|&input| scan_merge_section::<SHARDS, OFFSETS>(files, input)),
         )?;
         return Ok(ScannedSections {
             sections,
@@ -691,12 +720,12 @@ fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result
         );
     }
 
-    let unique_scans: Vec<(ScanSec, bool)> = bald_input::par_collect_ok(
+    let unique_scans: Vec<(ScanSec<OFFSETS>, bool)> = bald_input::par_collect_ok(
         unique
             .par_iter()
-            .map(|&si| scan_merge_section(files, merge_inputs[si as usize])),
+            .map(|&si| scan_merge_section::<SHARDS, OFFSETS>(files, merge_inputs[si as usize])),
     )?;
-    let mut rep_scans: Vec<Option<(ScanSec, bool)>> = vec![None; merge_inputs.len()];
+    let mut rep_scans: Vec<Option<(ScanSec<OFFSETS>, bool)>> = vec![None; merge_inputs.len()];
     for (&si, scan) in unique.iter().zip(unique_scans) {
         rep_scans[si as usize] = Some(scan);
     }
@@ -706,7 +735,7 @@ fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result
         .map(|(si, &rep)| {
             if si != rep as usize {
                 let (file_idx, shndx) = merge_inputs[si];
-                if let Some(sec) = cached_merge_scan(files[file_idx as usize], shndx) {
+                if let Some(sec) = cached_merge_scan::<OFFSETS>(files[file_idx as usize], shndx) {
                     return (sec, true);
                 }
             }
@@ -717,6 +746,28 @@ fn scan_merge_sections(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> Result
         sections,
         representatives,
     })
+}
+
+#[inline]
+fn use_large_merge_shards(files: &[FileRef], merge_inputs: &[(u32, u32)]) -> bool {
+    merge_inputs
+        .iter()
+        .map(|&(fi, shndx)| files[fi as usize].sections[shndx as usize].sh_size)
+        .sum::<u64>()
+        >= LARGE_MERGE_SHARDS_MIN_BYTES
+}
+
+fn scan_merge_sections_dispatch(
+    files: &[FileRef],
+    merge_inputs: &[(u32, u32)],
+) -> Result<ScannedSectionsAny> {
+    if use_large_merge_shards(files, merge_inputs) {
+        scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(files, merge_inputs)
+            .map(ScannedSectionsAny::Large)
+    } else {
+        scan_merge_sections::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(files, merge_inputs)
+            .map(ScannedSectionsAny::Small)
+    }
 }
 
 /// Is this a section whose contents we deduplicate at fragment granularity?
@@ -1020,14 +1071,10 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
     // was unmarked, so on a gc link (every Rust link) the phase was invisible.
     let dbg = std::env::var_os("BALD_BIN_STATS").is_some();
     let t = std::time::Instant::now();
-    let scanned = record_and_strip(
-        files,
-        &merge_inputs,
-        scan_merge_sections(files, &merge_inputs)?,
-    );
+    let scanned = scan_merge_sections_dispatch(files, &merge_inputs)?;
     let st = t.elapsed();
     let t2 = std::time::Instant::now();
-    let dedup = dedup_frags(files, &merge_inputs, scanned);
+    let dedup = record_and_dedup(files, &merge_inputs, scanned);
     if dbg {
         let bytes: u64 = merge_inputs
             .iter()
@@ -1051,11 +1098,11 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
 /// drop the per-section cache-hit flags. Every caller of
 /// `scan_merge_sections` funnels through here, so the recording is always
 /// the batched (single lock pair) form.
-fn record_and_strip(
+fn record_and_strip<const OFFSETS: usize>(
     files: &[FileRef],
     merge_inputs: &[(u32, u32)],
-    scanned: ScannedSections,
-) -> DedupScans {
+    scanned: ScannedSections<OFFSETS>,
+) -> DedupScans<OFFSETS> {
     bald_input::cache::record_mergescan_batch(
         merge_inputs.iter().zip(scanned.sections.iter()).map(
             |(&(file_idx, shndx), &(sec, hit))| {
@@ -1078,6 +1125,31 @@ fn record_and_strip(
     }
 }
 
+fn record_and_dedup(
+    files: &[FileRef],
+    merge_inputs: &[(u32, u32)],
+    scanned: ScannedSectionsAny,
+) -> PreDedup {
+    match scanned {
+        ScannedSectionsAny::Small(scanned) => {
+            let scans = record_and_strip(files, merge_inputs, scanned);
+            PreDedup::Small(dedup_frags::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
+                files,
+                merge_inputs,
+                scans,
+            ))
+        }
+        ScannedSectionsAny::Large(scanned) => {
+            let scans = record_and_strip(files, merge_inputs, scanned);
+            PreDedup::Large(dedup_frags::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
+                files,
+                merge_inputs,
+                scans,
+            ))
+        }
+    }
+}
+
 /// Everything about SHF_MERGE dedup that depends only on section CONTENT:
 /// the fragment scan results, and the sharded first-occurrence dedup with
 /// offsets local to (canonical output name, shard). Resolution-independent
@@ -1087,8 +1159,8 @@ fn record_and_strip(
 /// by canonical output NAME is exactly the old by-output-section keying:
 /// `get_sec` interns purely by name, so name and outsec partition the
 /// fragments identically — offsets come out bit-identical.
-pub struct PreDedup {
-    scanned: Vec<ScanSec>,
+struct PreDedupN<const OFFSETS: usize> {
+    scanned: Vec<ScanSec<OFFSETS>>,
     /// Canonical output names in first-occurrence (command-line) order —
     /// the same order the tail's get_sec calls intern them.
     names: Vec<&'static [u8]>,
@@ -1107,6 +1179,11 @@ pub struct PreDedup {
     many_merge_frags: bool,
 }
 
+enum PreDedup {
+    Small(PreDedupN<SMALL_MERGE_OFFSETS>),
+    Large(PreDedupN<LARGE_MERGE_OFFSETS>),
+}
+
 /// Phase 2 of SHF_MERGE dedup, minus anything that needs the outsec table:
 /// group merge inputs by canonical output name, then dedup fragments
 /// sharded by hash — each shard walks its pre-bucketed slice of every
@@ -1115,7 +1192,12 @@ pub struct PreDedup {
 /// functions of the input alone, not of scheduling. (A serial dedup here
 /// measured ~8M instructions on a 300-object -g C++ link — .debug_str
 /// duplicates the same mangled names in every object.)
-fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans) -> PreDedup {
+fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
+    files: &[FileRef],
+    merge_inputs: &[(u32, u32)],
+    scans: DedupScans<OFFSETS>,
+) -> PreDedupN<OFFSETS> {
+    debug_assert_eq!(OFFSETS, SHARDS + 1);
     let DedupScans {
         sections: scanned,
         representatives,
@@ -1209,9 +1291,9 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
     let many_merge_frags = representative_frags >= 65_536;
     let initial_table_capacity: Vec<usize> = representative_frags_by_name
         .iter()
-        .map(|&n| n.saturating_mul(3) / (10 * NSH))
+        .map(|&n| n.saturating_mul(3) / (10 * SHARDS))
         .collect();
-    let shard_sizes: Vec<Vec<u64>> = (0..NSH)
+    let shard_sizes: Vec<Vec<u64>> = (0..SHARDS)
         .into_par_iter()
         .map(|sh| {
             // Deduplication is independent per canonical output name. Keeping
@@ -1264,7 +1346,7 @@ fn dedup_frags(files: &[FileRef], merge_inputs: &[(u32, u32)], scans: DedupScans
             })
         })
         .collect();
-    PreDedup {
+    PreDedupN {
         scanned,
         names,
         name_meta,
@@ -2080,18 +2162,16 @@ pub fn bin_core(
                 },
                 || {
                     let t = std::time::Instant::now();
-                    let r = scan_merge_sections(files, &merge_inputs);
+                    let r = scan_merge_sections_dispatch(files, &merge_inputs);
                     (r, t.elapsed())
                 },
             );
             let (r, st) = r;
-            // Batched cache recording belongs to the scan, not the dedup.
-            let r = r.map(|v| record_and_strip(files, &merge_inputs, v));
             let dt = std::time::Instant::now();
             // Dedup here too: bin_core runs inside resolve's window on
             // non-gc links, so the whole content half of the merge phase
             // stays off layout's critical path.
-            prescanned = Some(dedup_frags(files, &merge_inputs, r?));
+            prescanned = Some(record_and_dedup(files, &merge_inputs, r?));
             if dbg {
                 eprintln!(
                     "bin.fold_serial: {:.3} ms  bin.merge_scan: {:.3} ms  bin.dedup_frags: {:.3} ms",
@@ -2401,6 +2481,106 @@ pub fn bin_finish(
 
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
 /// common allocation, property-note merging and the build-id reservation.
+fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
+    pd: PreDedupN<OFFSETS>,
+    outsecs: &mut OutSecs,
+    placements: &mut Vec<&'static mut [Placement]>,
+    merge_inputs: &[(u32, u32)],
+    merge: &mut Vec<FragMap>,
+    fmark: &mut impl FnMut(&str),
+) -> bool {
+    debug_assert_eq!(OFFSETS, SHARDS + 1);
+    let PreDedupN {
+        scanned,
+        names,
+        name_meta,
+        name_align,
+        sec_ni,
+        representatives,
+        mut frag_tables,
+        shard_sizes,
+        many_merge_frags,
+    } = pd;
+
+    // Intern the canonical output names in first-occurrence (command-line)
+    // order — the same get_sec sequence the old per-input loop made.
+    let mut osec_of: Vec<u32> = Vec::with_capacity(names.len());
+    for (ni, &nm) in names.iter().enumerate() {
+        let (fl, ty) = name_meta[ni];
+        let idx = outsecs.get_sec(nm, fl, ty);
+        outsecs[idx as usize].align = outsecs[idx as usize].align.max(name_align[ni]);
+        osec_of.push(idx);
+    }
+    let sec_out: Vec<u32> = sec_ni.iter().map(|&ni| osec_of[ni as usize]).collect();
+    let noutsec = outsecs.len();
+    fmark("merge_2a");
+
+    // Lay the shard regions end to end within each output section. Keeping
+    // this array monomorphized is important: the previous adaptive design's
+    // per-section allocation erased the large-link parallel win.
+    let mut ni_of_osec: Vec<u32> = vec![u32::MAX; noutsec];
+    for (ni, &os) in osec_of.iter().enumerate() {
+        ni_of_osec[os as usize] = ni as u32;
+    }
+    let mut shard_base = vec![[0u64; SHARDS]; noutsec];
+    for osec_i in 0..noutsec {
+        let ni = ni_of_osec[osec_i];
+        if ni == u32::MAX {
+            continue;
+        }
+        for (sh, sizes) in shard_sizes.iter().enumerate() {
+            if sizes[ni as usize] > 0 {
+                let osec = &mut outsecs[osec_i];
+                let base = align_up(osec.size, osec.align);
+                shard_base[osec_i][sh] = base;
+                osec.size = base + sizes[ni as usize];
+            }
+        }
+    }
+
+    // Rebase each fragment's shard-local offset, then record the per-section
+    // maps. Fresh and cached scans both prove `fi` is a permutation.
+    frag_tables
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(si, frags)| {
+            let Some(frags) = frags.as_mut() else {
+                return;
+            };
+            let osec = sec_out[si] as usize;
+            let (scan, offsets) = scanned[si];
+            for sh in 0..SHARDS {
+                let base = shard_base[osec][sh] as u32;
+                for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                    let fi = e.fi as usize;
+                    debug_assert!(fi < frags.len());
+                    // SAFETY: scan construction/cache validation proves the
+                    // index is in range and each index occurs exactly once.
+                    unsafe {
+                        frags.get_unchecked_mut(fi).out_off += base;
+                    }
+                }
+            }
+        });
+    let frag_tables: Vec<Option<&'static [MergeFrag]>> = frag_tables
+        .into_iter()
+        .map(|frags| frags.map(|frags| &*frags))
+        .collect();
+    for (si, &rep) in representatives.iter().enumerate() {
+        let (file_idx, shndx) = merge_inputs[si];
+        placements[file_idx as usize][shndx as usize].offset = merge.len() as u64;
+        let frags = frag_tables[rep as usize].expect("representative fragment table");
+        merge.push(if rep as usize == si {
+            FragMap::new(sec_out[si], frags)
+        } else {
+            debug_assert_eq!(sec_out[si], sec_out[rep as usize]);
+            FragMap::alias(sec_out[si], frags)
+        });
+    }
+    fmark("merge_2cd");
+    many_merge_frags
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_bin(
     files: &[FileRef],
@@ -2506,118 +2686,29 @@ fn finish_bin(
         let pd: PreDedup = match prescanned {
             Some(pd) => pd,
             None => {
-                let scanned = record_and_strip(
-                    files,
-                    &merge_inputs,
-                    scan_merge_sections(files, &merge_inputs)?,
-                );
-                dedup_frags(files, &merge_inputs, scanned)
+                let scanned = scan_merge_sections_dispatch(files, &merge_inputs)?;
+                record_and_dedup(files, &merge_inputs, scanned)
             }
         };
-        let PreDedup {
-            scanned,
-            names,
-            name_meta,
-            name_align,
-            sec_ni,
-            representatives,
-            mut frag_tables,
-            shard_sizes,
-            many_merge_frags: has_many_merge_frags,
-        } = pd;
-        many_merge_frags = has_many_merge_frags;
         fmark("merge_scan+dedup");
-
-        // Phase 2a (serial, cheap): intern the canonical output names in
-        // first-occurrence (command-line) order — the same get_sec call
-        // sequence the old per-input loop made, so output-section numbering
-        // is unchanged. Merge sections bin by OUTPUT name like every other
-        // section: with -fdata-sections, string constants arrive as
-        // thousands of per-symbol `.rodata._Z...str1.1` sections, and
-        // interning the input name verbatim gave each its own output section
-        // — a mold self-link produced 6,017 output sections to GNU ld's 43.
-        let mut osec_of: Vec<u32> = Vec::with_capacity(names.len());
-        for (ni, &nm) in names.iter().enumerate() {
-            let (fl, ty) = name_meta[ni];
-            let idx = outsecs.get_sec(nm, fl, ty);
-            outsecs[idx as usize].align = outsecs[idx as usize].align.max(name_align[ni]);
-            osec_of.push(idx);
-        }
-        let sec_out: Vec<u32> = sec_ni.iter().map(|&ni| osec_of[ni as usize]).collect();
-        let noutsec = outsecs.len();
-        fmark("merge_2a");
-
-        // Phase 2c (serial): lay the shard regions end to end within each
-        // output section, after any non-merge content. Each region base is
-        // aligned to the outsec's final (max) alignment, which every
-        // fragment's own alignment divides, so the shard-local `align_up`s
-        // remain exact at their final addresses. Iterated in outsec index
-        // order exactly as before (each merge outsec has exactly one name
-        // group — get_sec interns by name).
-        let mut ni_of_osec: Vec<u32> = vec![u32::MAX; noutsec];
-        for (ni, &os) in osec_of.iter().enumerate() {
-            ni_of_osec[os as usize] = ni as u32;
-        }
-        let mut shard_base = vec![[0u64; NSH]; noutsec];
-        for osec_i in 0..noutsec {
-            let ni = ni_of_osec[osec_i];
-            if ni == u32::MAX {
-                continue;
-            }
-            for (sh, sizes) in shard_sizes.iter().enumerate() {
-                if sizes[ni as usize] > 0 {
-                    let osec = &mut outsecs[osec_i];
-                    let base = align_up(osec.size, osec.align);
-                    shard_base[osec_i][sh] = base;
-                    osec.size = base + sizes[ni as usize];
-                }
-            }
-        }
-
-        // Phase 2d (parallel fixup + serial map build): rebase each
-        // fragment's shard-local offset, then record the per-section maps.
-        frag_tables
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(si, frags)| {
-                let Some(frags) = frags.as_mut() else {
-                    return;
-                };
-                let osec = sec_out[si] as usize;
-                let (scan, offsets) = scanned[si];
-                for sh in 0..NSH {
-                    let base = shard_base[osec][sh] as u32;
-                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                        let fi = e.fi as usize;
-                        debug_assert!(fi < frags.len());
-                        // SAFETY: fresh scans assign `fi` from
-                        // `enumerate()` over exactly this table's length;
-                        // cached scans validate the same invariant above.
-                        unsafe {
-                            frags.get_unchecked_mut(fi).out_off += base;
-                        }
-                    }
-                }
-            });
-        let frag_tables: Vec<Option<&'static [MergeFrag]>> = frag_tables
-            .into_iter()
-            .map(|frags| frags.map(|frags| &*frags))
-            .collect();
-        for (si, &rep) in representatives.iter().enumerate() {
-            let (file_idx, shndx) = merge_inputs[si];
-            // MERGE_SEC placements do not otherwise use `offset`; carrying
-            // the dense map index there replaces every later (file, section)
-            // hash probe with two indexed loads and costs no extra table.
-            placements[file_idx as usize][shndx as usize].offset = merge.len() as u64;
-            let frags = frag_tables[rep as usize].expect("representative fragment table");
-            merge.push(if rep as usize == si {
-                FragMap::new(sec_out[si], frags)
-            } else {
-                debug_assert_eq!(sec_out[si], sec_out[rep as usize]);
-                FragMap::alias(sec_out[si], frags)
-            });
-        }
-        fmark("merge_2cd");
+        many_merge_frags = match pd {
+            PreDedup::Small(pd) => finish_merge_dedup::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
+                pd,
+                &mut outsecs,
+                &mut placements,
+                &merge_inputs,
+                &mut merge,
+                &mut fmark,
+            ),
+            PreDedup::Large(pd) => finish_merge_dedup::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
+                pd,
+                &mut outsecs,
+                &mut placements,
+                &merge_inputs,
+                &mut merge,
+                &mut fmark,
+            ),
+        };
     }
 
     // --- Allocate common symbols in .bss.
