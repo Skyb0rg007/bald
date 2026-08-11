@@ -173,6 +173,65 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-11 (round 258): scan merge fragments beside archive parsing
+
+Cold W10 still had a short serial-looking merge scan after archive extraction,
+even though extracting the Rust rlibs had already fanned their full object
+parses across the worker pool. This round attaches a pure per-section analysis
+to those existing parse jobs: as each live archive member is parsed, its
+SHF_MERGE fragment boundaries, hashes, and stable shard order are prepared
+while the object bytes are hot. The later layout pass reuses those scans and
+retains the order-sensitive global dedup in command-line order, so output
+semantics and deterministic fragment ownership do not move.
+
+The pipeline is deliberately sparse in effect. It starts only for the existing
+large-archive parse path, records results by the stable loaded-file index, and
+self-disables when parsing produced no reusable scans. Speculative errors are
+discarded and replayed by the ordinary active-section path, which prevents a
+malformed section in a discarded COMDAT from becoming an observable early
+failure. Relocatable links retain their old path. Independently, the global
+dedup resolves each merge section's immutable byte slice once instead of once
+per content shard.
+
+Two broader structural variants did not survive measurement. Sorting merge
+fragments into streaming content groups raised the W10 prescan dedup phase from
+about 3.3 ms to 8.9 ms; the existing sharded hash table is substantially
+better. Preparing GC's per-object graph beside the same parse jobs merely
+moved the join to the next dependency and raised one-worker W10 instructions
+by 0.17%. Both variants were removed.
+
+After source-matched PGO training, two 201-pair cold W10 runs reversed binary
+orientation and put candidate/control at **0.991** and **0.990**. The first
+run's raw medians were 41.48 -> 41.29 ms; the reverse run measured 42.19 ms
+candidate versus 42.65 ms control. The exact one-worker gate independently
+shows 1.03% less W10 work:
+
+| workload | round 257 | pipelined merge scan | delta |
+|---|---:|---:|---:|
+| W1 | 35,575,376 | 35,671,452 | +0.27% |
+| W5 | 43,357,554 | 43,633,173 | +0.63% |
+| W6 | 359,735,104 | 362,339,108 | +0.72% |
+| W8 | 418,974,248 | 421,187,651 | +0.52% |
+| W10 | 505,696,449 | 500,446,298 | **-1.03%** |
+| musl | 4,461,078 | 4,464,481 | +0.07% |
+| W6 null | 1,698,037 | 1,698,207 | +0.01% |
+
+The small non-target instruction shifts remain below the 1.5% gate and did
+not reproduce as wall regressions. Reversed 101-pair W5/W6/W8 checks changed
+direction with binary orientation; W1 was 0.998 candidate/control. This is a
+targeted cold Rust-link scheduling win, not a general claim for those rows.
+
+The final W10 output remains byte-identical at
+`79dc365e4222569465bec7fe36d6102dc5367ba9fd10552eeaad99aa28bc6b7a`
+and executes. The final PGO binary is
+`0d762cce4869541e92f062d9f7bc0a0f049e712c186919dceba51144d23e1776`
+against profile hash
+`03c806a0dbb2952813df3d8b2b7bec7f3facff5bc835df5c642e967087ed5bbd`.
+The full suite is green: 183 ELF integration tests, 50/50 ELF differential
+cases, every available fuzzer clean, and all 595 incremental-soak cycles
+byte-identical. PE/Mach-O differential runs, musl self-host, and the SQLite
+corpus remain loud environment skips.
+
 ## Update - 2026-08-11 (round 257): retire proven bounds and tiny fragment radices
 
 Round 256 left two unusually uniform streams behind: merge-fragment lookup in

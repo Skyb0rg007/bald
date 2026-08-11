@@ -2455,13 +2455,22 @@ impl PreParsed {
         let _ = self.0[idx].globals.set(globals);
     }
     /// Parse member `idx` into its slot. Called from the drain's scope.
-    pub fn fill(&self, idx: usize, name: &'static str, data: &'static [u8]) {
+    pub fn fill(
+        &self,
+        idx: usize,
+        name: &'static str,
+        data: &'static [u8],
+    ) -> Option<&'static ObjectFile> {
         let parsed = match self.0[idx].globals.get().copied() {
             Some(globals) => parse_object_prehashed(name, data, globals),
             // Defensive: extraction records metadata before it can spawn.
             None => parse_object(name, data),
         };
         let _ = self.0[idx].object.set(parsed.map(|o| &*o));
+        match self.0[idx].object.get()? {
+            Ok(obj) => Some(*obj),
+            Err(_) => None,
+        }
     }
     fn take(&self, idx: usize) -> Option<Result<&'static ObjectFile>> {
         self.0[idx].object.get().map(|r| match r {
@@ -2487,6 +2496,19 @@ pub fn materialize_pre(
     live: &[bool],
     pre: Option<&PreParsed>,
 ) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>)> {
+    let (objects, dsos, _) = materialize_pre_indexed(loaded, live, pre)?;
+    Ok((objects, dsos))
+}
+
+/// `materialize_pre` plus the original loaded-file index of every returned
+/// object. The extraction pipeline uses those stable indices to attach
+/// per-member analyses prepared beside parsing without a pointer map or a
+/// second name lookup.
+pub fn materialize_pre_indexed(
+    loaded: Vec<LoadedFile>,
+    live: &[bool],
+    pre: Option<&PreParsed>,
+) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>, Vec<usize>)> {
     let mut dsos = Vec::new();
     // `LoadedFile` is ~100 bytes; letting this grow by doubling re-copies
     // the whole table log(n) times.
@@ -2504,12 +2526,12 @@ pub fn materialize_pre(
     // common object-only link) skips the parallel pass and its barrier.
     // The dense table holds borrows of the arena-resident objects — nothing
     // is moved or copied out of the arena.
-    let objects: Vec<FileRef> = if objs
+    let indexed: Vec<(usize, FileRef)> = if objs
         .iter()
         .any(|(_, f)| matches!(f, LoadedFile::Lazy { .. }))
     {
         par_collect_ok(objs.into_par_iter().map(|(i, f)| {
-            match f {
+            let obj = match f {
                 LoadedFile::Eager(obj) => Ok(&*obj),
                 // Served from the drain's pipeline when it got there first; the
                 // fallback keeps this correct if the pipeline is off or a slot
@@ -2524,17 +2546,24 @@ pub fn materialize_pre(
                     .map(|o| &*o),
                 },
                 LoadedFile::Dso(_) => unreachable!(),
-            }
+            }?;
+            Ok((i, obj))
         }))?
     } else {
         objs.into_iter()
-            .map(|(_, f)| match f {
-                LoadedFile::Eager(obj) => &*obj,
+            .map(|(i, f)| match f {
+                LoadedFile::Eager(obj) => (i, &*obj),
                 _ => unreachable!(),
             })
             .collect()
     };
-    Ok((objects, dsos))
+    let mut objects = Vec::with_capacity(indexed.len());
+    let mut indices = Vec::with_capacity(indexed.len());
+    for (idx, obj) in indexed {
+        indices.push(idx);
+        objects.push(obj);
+    }
+    Ok((objects, dsos, indices))
 }
 
 /// Leak an owned path as a `'static` display/name string. Only for the few

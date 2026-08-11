@@ -722,7 +722,9 @@ fn link_full_two_stage(
 
 struct PreparedLink {
     files: Vec<input::FileRef>,
+    file_indices: Vec<usize>,
     dsos: Vec<bald_dynamic::SharedObject>,
+    merge_pipeline: Option<bald_layout_bin::MergePipeline>,
     lto: Option<bald_lto::LtoPlugin>,
     route_record: Option<route::WorkloadRecord>,
     resolve_debug: bool,
@@ -791,14 +793,28 @@ fn prepare_link_expanded(
         })
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(loaded.len()));
-    let live = resolve::select_live_pipelined(&loaded, &args.undefined, &args.wrap, pre.as_ref());
+    let merge_pipeline = (pre.is_some() && !args.relocatable).then(|| {
+        bald_layout_bin::MergePipeline::new(loaded.len(), args.strip_debug || args.strip_all)
+    });
+    let live = if let Some(mp) = merge_pipeline.as_ref() {
+        let analyze = |idx: usize, obj: &'static input::ObjectFile| mp.fill(idx, obj);
+        resolve::select_live_pipelined(
+            &loaded,
+            &args.undefined,
+            &args.wrap,
+            pre.as_ref(),
+            Some(&analyze),
+        )
+    } else {
+        resolve::select_live_pipelined(&loaded, &args.undefined, &args.wrap, pre.as_ref(), None)
+    };
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_extraction(&loaded, &live));
     }
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
-    let (files, dsos) = input::materialize_pre(loaded, &live, pre.as_ref())?;
+    let (files, dsos, file_indices) = input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
@@ -810,7 +826,9 @@ fn prepare_link_expanded(
     }
     Ok(PreparedLink {
         files,
+        file_indices,
         dsos,
+        merge_pipeline,
         lto,
         route_record,
         resolve_debug: rdbg,
@@ -825,7 +843,9 @@ fn finish_link_expanded(
 ) -> Result<()> {
     let PreparedLink {
         files,
+        file_indices,
         dsos,
+        merge_pipeline,
         mut lto,
         route_record,
         resolve_debug: rdbg,
@@ -1096,7 +1116,17 @@ fn finish_link_expanded(
                 // The merge-fragment scan+dedup is gc-invariant AND
                 // resolution-independent, so it also fits this arm's
                 // window; the staged gc keeps its own window for the mark.
-                let ps = bald_layout_bin::prescan_merge(&files, &pre)?;
+                let ps = match merge_pipeline.as_ref() {
+                    Some(pipeline) if pipeline.has_scans() => {
+                        bald_layout_bin::prescan_merge_pipelined(
+                            &files,
+                            &pre,
+                            &file_indices,
+                            pipeline,
+                        )?
+                    }
+                    _ => bald_layout_bin::prescan_merge(&files, &pre)?,
+                };
                 if rdbg {
                     eprintln!(
                         "main.arm2_total: {:.3} ms",
