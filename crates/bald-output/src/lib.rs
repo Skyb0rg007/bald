@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use memmap2::MmapMut;
 use rayon::prelude::*;
 use std::fs::OpenOptions;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 #[cfg(target_os = "linux")]
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
@@ -54,6 +54,7 @@ pub fn write(
     // matching sections carry SHF_COMPRESSED in `layout` (sized to the blob),
     // and `build_jobs` skips them, so nothing else writes those bytes.
     debug_blobs: &[(u32, Vec<u8>)],
+    prepared_output: Option<LayoutPrepopulate>,
 ) -> Result<()> {
     let dbg = std::env::var_os("BALD_WRITE_STATS").is_some();
     let mut t0 = std::time::Instant::now();
@@ -93,95 +94,103 @@ pub fn write(
     // needs them before mmap writers); a fresh inode defers the scan into
     // copy+relocate below.
     // Only set_len/mmap need the symbol sizes, so they wait below.
-    let ((n_locals, local_meta, gchunk, global_meta), (file_res, jobs, job_gaps, upfront)) =
-        rayon::join(
-            || {
-                let t = std::time::Instant::now();
-                let n_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
-                let local_meta: Vec<usize> = local_chunks
-                    .par_iter()
-                    .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
-                    .collect();
-                let gchunk = (global_syms.len() / 16).max(1024);
-                let global_meta: Vec<usize> = global_syms
-                    .par_chunks(gchunk)
-                    .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
-                    .collect();
-                if dbg {
-                    eprintln!(
-                        "write.symtab_sizes: {:.3} ms",
-                        t.elapsed().as_secs_f64() * 1e3
-                    );
+    let (
+        (n_locals, local_meta, gchunk, global_meta),
+        (file_res, prepared_map, jobs, job_gaps, upfront),
+    ) = rayon::join(
+        || {
+            let t = std::time::Instant::now();
+            let n_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
+            let local_meta: Vec<usize> = local_chunks
+                .par_iter()
+                .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
+                .collect();
+            let gchunk = (global_syms.len() / 16).max(1024);
+            let global_meta: Vec<usize> = global_syms
+                .par_chunks(gchunk)
+                .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
+                .collect();
+            if dbg {
+                eprintln!(
+                    "write.symtab_sizes: {:.3} ms",
+                    t.elapsed().as_secs_f64() * 1e3
+                );
+            }
+            (n_locals, local_meta, gchunk, global_meta)
+        },
+        move || {
+            let t = std::time::Instant::now();
+            let (file_res, prepared_map) = match prepared_output {
+                Some(prepared) => match prepared.finish() {
+                    Ok((file, map)) => (Ok((file, false)), Some(map)),
+                    Err(error) => (Err(error), None),
+                },
+                None => (open_output(path), None),
+            };
+            if dbg {
+                eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+            let reused_hint = matches!(&file_res, Ok((_, true)));
+            // A reused inode needs ordered jobs now to restore every gap in
+            // its old contents. A fresh inode is already zeroed: defer its
+            // dense section walk to copy+relocate, where it can overlap the
+            // dynamic/eh writers instead of gating mmap and every writer.
+            let (mut jobs, spans) = if reused_hint {
+                build_jobs(files, layout, true)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let mut job_gaps: Vec<(u32, u32)> = Vec::with_capacity(jobs.len());
+            for &(i, start, len) in &spans {
+                let b = &mut jobs[start as usize..(start + len) as usize];
+                if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
+                    b.sort_unstable_by_key(|j| j.out_off);
                 }
-                (n_locals, local_meta, gchunk, global_meta)
-            },
-            || {
-                let t = std::time::Instant::now();
-                let file_res = open_output(path);
-                if dbg {
-                    eprintln!("write.open: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
-                }
-                let reused_hint = matches!(&file_res, Ok((_, true)));
-                // A reused inode needs ordered jobs now to restore every gap in
-                // its old contents. A fresh inode is already zeroed: defer its
-                // dense section walk to copy+relocate, where it can overlap the
-                // dynamic/eh writers instead of gating mmap and every writer.
-                let (mut jobs, spans) = if reused_hint {
-                    build_jobs(files, layout, true)
-                } else {
-                    (Vec::new(), Vec::new())
-                };
-                let mut job_gaps: Vec<(u32, u32)> = Vec::with_capacity(jobs.len());
-                for &(i, start, len) in &spans {
-                    let b = &mut jobs[start as usize..(start + len) as usize];
-                    if b.windows(2).any(|w| w[0].out_off > w[1].out_off) {
-                        b.sort_unstable_by_key(|j| j.out_off);
-                    }
-                    if reused_hint {
-                        // Reused inode: every byte of the previous output must be
-                        // either overwritten or re-zeroed. Padding INSIDE a
-                        // job-bearing output section is assigned to its copy jobs
-                        // (each zeroes its leading gap; the section's last job
-                        // takes the tail up to the section end) — zeroed inline,
-                        // cache-hot, instead of a whole-content sweep that
-                        // rewrote 30MB to refresh 2. Everything outside
-                        // job-bearing sections (synthetic sections, merge-only
-                        // sections, inter-section padding) is zeroed up front —
-                        // it must be zero BEFORE the concurrent dynamic/eh
-                        // writers run.
-                        let osec = &layout.outsecs[i as usize];
-                        let mut prev_end = osec.offset;
-                        for j in b.iter() {
-                            job_gaps.push(((j.out_off - prev_end) as u32, 0));
-                            prev_end = j.out_off + j.size;
-                        }
-                        if let Some(last) = job_gaps.last_mut() {
-                            last.1 = (osec.offset + osec.size - prev_end) as u32;
-                        }
-                    }
-                }
-                // Up-front zero list: the content region minus job-bearing
-                // output-section spans, coalesced (a few dozen ranges).
-                let mut upfront: Vec<(u64, u64)> = Vec::new();
                 if reused_hint {
-                    let mut cursor = 0u64;
-                    for &(i, _, _) in &spans {
-                        let osec = &layout.outsecs[i as usize];
-                        if osec.offset > cursor {
-                            upfront.push((cursor, osec.offset));
-                        }
-                        cursor = cursor.max(osec.offset + osec.size);
+                    // Reused inode: every byte of the previous output must be
+                    // either overwritten or re-zeroed. Padding INSIDE a
+                    // job-bearing output section is assigned to its copy jobs
+                    // (each zeroes its leading gap; the section's last job
+                    // takes the tail up to the section end) — zeroed inline,
+                    // cache-hot, instead of a whole-content sweep that
+                    // rewrote 30MB to refresh 2. Everything outside
+                    // job-bearing sections (synthetic sections, merge-only
+                    // sections, inter-section padding) is zeroed up front —
+                    // it must be zero BEFORE the concurrent dynamic/eh
+                    // writers run.
+                    let osec = &layout.outsecs[i as usize];
+                    let mut prev_end = osec.offset;
+                    for j in b.iter() {
+                        job_gaps.push(((j.out_off - prev_end) as u32, 0));
+                        prev_end = j.out_off + j.size;
                     }
-                    if layout.file_data_end > cursor {
-                        upfront.push((cursor, layout.file_data_end));
+                    if let Some(last) = job_gaps.last_mut() {
+                        last.1 = (osec.offset + osec.size - prev_end) as u32;
                     }
                 }
-                if dbg {
-                    eprintln!("write.open+jobs: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+            // Up-front zero list: the content region minus job-bearing
+            // output-section spans, coalesced (a few dozen ranges).
+            let mut upfront: Vec<(u64, u64)> = Vec::new();
+            if reused_hint {
+                let mut cursor = 0u64;
+                for &(i, _, _) in &spans {
+                    let osec = &layout.outsecs[i as usize];
+                    if osec.offset > cursor {
+                        upfront.push((cursor, osec.offset));
+                    }
+                    cursor = cursor.max(osec.offset + osec.size);
                 }
-                (file_res, jobs, job_gaps, upfront)
-            },
-        );
+                if layout.file_data_end > cursor {
+                    upfront.push((cursor, layout.file_data_end));
+                }
+            }
+            if dbg {
+                eprintln!("write.open+jobs: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+            (file_res, prepared_map, jobs, job_gaps, upfront)
+        },
+    );
     let (file, reused) = file_res?;
     mark("symtab-sizes+open+jobs");
     // Sizes are known from the layout-gathered symbols; the tables themselves
@@ -257,8 +266,16 @@ pub fn write(
             );
         }
     }
-    let mut map = unsafe { MmapMut::map_mut(&file) }
-        .with_context(|| format!("cannot mmap output file {}", path.display()))?;
+    let mut map = match prepared_map {
+        Some(map) if map.len() >= total_size as usize => map,
+        Some(map) => {
+            drop(map);
+            unsafe { MmapMut::map_mut(&file) }
+                .with_context(|| format!("cannot mmap output file {}", path.display()))?
+        }
+        None => unsafe { MmapMut::map_mut(&file) }
+            .with_context(|| format!("cannot mmap output file {}", path.display()))?,
+    };
     mark("mmap");
     // Write faults on a shared file mapping get no fault-around: one trap
     // per 4 KB page, ~12k of them on a 50 MB output, paid inside the parallel
@@ -289,7 +306,7 @@ pub fn write(
         None
     } else {
         let base = map.as_mut_ptr() as usize;
-        let len = map.len();
+        let len = total_size as usize;
         let content_len = symtab_off as usize;
         let stop = pop_stop.clone();
         Some(std::thread::spawn(move || {
@@ -344,7 +361,7 @@ pub fn write(
             std::ptr::write_bytes((base + a as usize) as *mut u8, 0, (b - a) as usize);
         });
     }
-    let out: &mut [u8] = &mut map;
+    let out: &mut [u8] = &mut map[..total_size as usize];
     mark("open+mmap");
 
     // Everything at or past `symtab_off` (symtab, strtab, shstrtab, section
@@ -1855,6 +1872,139 @@ pub fn take_deferred_unlinks() -> Vec<std::path::PathBuf> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
     )
+}
+
+/// Reserve and fault an estimated fresh output while the link computes its
+/// exact layout. The same mapping is handed to `write`, so every page reached
+/// here removes a serialized shared-mapping write fault from the output path.
+pub struct LayoutPrepopulate {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<(std::fs::File, MmapMut)>>,
+    cleanup_path: Option<std::path::PathBuf>,
+    dev: u64,
+    ino: u64,
+}
+
+impl LayoutPrepopulate {
+    /// Returns `None` when the output already exists or the filesystem cannot
+    /// reserve the estimate. Those cases retain the ordinary late-open path.
+    pub fn start(path: &Path, len: usize, workers: usize) -> Result<Option<Self>> {
+        let file = match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(_) => return Ok(None),
+        };
+        let metadata = file.metadata()?;
+        let dev = metadata.dev();
+        let ino = metadata.ino();
+        let cleanup = || remove_if_same_file(path, dev, ino);
+        if file.set_len(len as u64).is_err() {
+            cleanup();
+            return Ok(None);
+        }
+        // Direct stores can turn a sparse optimistic mapping into SIGBUS on a
+        // full filesystem. Only start once the entire estimate is reserved.
+        #[cfg(target_os = "linux")]
+        if unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, len as libc::off_t) } != 0 {
+            cleanup();
+            return Ok(None);
+        }
+        let mut map = match unsafe { MmapMut::map_mut(&file) } {
+            Ok(map) => map,
+            Err(_) => {
+                cleanup();
+                return Ok(None);
+            }
+        };
+        let workers = std::env::var("BALD_LAYOUT_PREPOPULATE_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(workers)
+            .clamp(1, 16);
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let handle = std::thread::spawn(move || {
+            const CHUNK: usize = 2 << 20;
+            let base = map.as_mut_ptr() as usize;
+            let len = map.len();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    let next = &next;
+                    let stop = &thread_stop;
+                    scope.spawn(move || {
+                        loop {
+                            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                                break;
+                            }
+                            let off = next.fetch_add(CHUNK, std::sync::atomic::Ordering::Relaxed);
+                            if off >= len {
+                                break;
+                            }
+                            let end = (off + CHUNK).min(len);
+                            let mut page = off;
+                            while page < end {
+                                // A newly extended file reads as zero. Storing
+                                // that same byte installs its writable PTE.
+                                unsafe {
+                                    std::ptr::write_volatile((base + page) as *mut u8, 0);
+                                }
+                                page += page_size;
+                            }
+                        }
+                    });
+                }
+            });
+            (file, map)
+        });
+        Ok(Some(Self {
+            stop,
+            handle: Some(handle),
+            cleanup_path: Some(path.to_owned()),
+            dev,
+            ino,
+        }))
+    }
+
+    pub fn finish(mut self) -> Result<(std::fs::File, MmapMut)> {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let result = handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("output prepopulate thread panicked"));
+            if result.is_ok() {
+                self.cleanup_path = None;
+            }
+            return result;
+        }
+        bail!("output prepopulate thread was already joined")
+    }
+}
+
+impl Drop for LayoutPrepopulate {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            drop(handle.join());
+        }
+        if let Some(path) = self.cleanup_path.take() {
+            remove_if_same_file(&path, self.dev, self.ino);
+        }
+    }
+}
+
+fn remove_if_same_file(path: &Path, dev: u64, ino: u64) {
+    if std::fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.dev() == dev && metadata.ino() == ino)
+    {
+        drop(std::fs::remove_file(path));
+    }
 }
 
 /// Rename any existing output aside (an O_TRUNC open would stall while the

@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-264 rounds of updates follow, newest first. This section is the distillation:
+265 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,67 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-12 (round 265): hide giant-output faults behind the link
+
+Mise's 806 MB fresh output exposed a structural cost that the older 20-90 MB
+corpus did not: a shared writable mapping gets no useful fault-around, so the
+parallel output workers repeatedly entered the kernel to allocate a page and
+install a writable PTE. `MADV_POPULATE_WRITE` after layout helped, but still
+raced the writers. Starting it before input expansion and retaining the same
+file and mapping through `write` moved that work under expand, extraction,
+resolution, GC, and layout. Eight sequential populate workers put Bald 17.3%
+ahead of source-matched PGO Wild, but did not reach the round's 20% target.
+
+The remaining kernel primitive mattered. Eight workers directly store the
+existing zero byte once per host page in 2 MiB sequentially assigned ranges.
+On the fresh, fully reserved inode this does not change the file contents, but
+it installs exactly the writable PTEs later writers need. It beat
+`MADV_POPULATE_WRITE` by 9.2% in a 15-pair run and by 12.0% with the arms
+reversed over 31 pairs. Striped ranges lost 13%, 8 MiB advisory batches lost
+4.5%, and 1 MiB batches and 16 workers were neutral; locality and contiguous
+extent allocation, rather than more concurrency, are the constraint.
+
+The production path is deliberately narrow and failure-safe:
+
+- Linux only, non-relocatable links only;
+- at least 900 command-line inputs and 96 MiB in the first 64 inputs (the
+  captured Mise link has 1,100 inputs and about 110 MiB in that prefix; every
+  other captured application misses at least one threshold);
+- an existing output keeps the established reuse path;
+- a fresh output uses `create_new`, reserves the full 1 GiB estimate with
+  `fallocate`, and falls back to the ordinary late open if create, reserve, or
+  mmap fails;
+- error unwinding removes the early output only if the path still names the
+  exact device/inode this link created;
+- the same file and mapping are handed into the writer, truncated to the exact
+  805,978,528-byte layout, and never remapped when the estimate is sufficient.
+
+The final source-matched PGO comparison used 41 alternating fresh-output pairs
+with cache reuse disabled and every output checked:
+
+| linker | median | paired Bald/Wild ratio |
+|---|---:|---:|
+| Wild PGO | 767.507 ms | |
+| Bald PGO | **521.258 ms** | **0.68459** |
+
+Thus Bald is **32.1% faster than Wild** on the directly comparable Mise cold
+link, beyond the requested 20% margin. Against round 264 Bald itself, the new
+pipeline's 31-pair ratio was 0.72998 before retraining. Refreshing the stale
+W10 capture for the current Rust toolchain and retraining the unchanged common
+corpus removed all PGO control-flow mismatch warnings and improved the new
+Mise path another 2.1% (paired ratio 0.97898). The committed profile SHA-256 is
+`1763828d5dda5d6ed6e21e67b5bf1a878156dc9f443883177e555d2eeaaf1ad4`.
+
+The refreshed profile stayed neutral or improved across 31-pair checks of the
+established corpus: W1 0.984, W5 1.000, W6 0.997, W8 0.971, W10 0.996, and
+musl 1.003. The same-run one-worker gate against round 264 also passed all
+seven rows (`-0.84%` to `+0.18%` instructions). Held-out captured applications
+that do not cross the automatic gate were neutral or faster: Rainfrog 0.994
+and Spotify 0.976 after retraining; the earlier source A/B also put McFly at
+1.008 and ncspot at 0.979. The workspace suite, output-reuse check,
+byte-identity oracle, failed-link cleanup check, and available corpus check all
+pass.
 
 ## Update - 2026-08-12 (round 264): relax legacy Rust GOT references
 

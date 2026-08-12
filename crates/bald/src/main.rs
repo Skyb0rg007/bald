@@ -629,18 +629,56 @@ fn configure_compact_wide_arena(
     );
 }
 
+fn start_layout_prepopulate(
+    args: &args::Args,
+    link_workers: usize,
+) -> Result<Option<output::LayoutPrepopulate>> {
+    if !cfg!(target_os = "linux") || args.relocatable {
+        return Ok(None);
+    }
+    let configured = std::env::var("BALD_LAYOUT_PREPOPULATE_MIB")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok());
+    let mib = match configured {
+        Some(0) => return Ok(None),
+        Some(mib) => mib,
+        None => {
+            // Starting early reserves disk space and adds faulting traffic to
+            // every phase. It only pays on giant many-object links whose long
+            // layout interval can hide that work. This gate deliberately
+            // isolates that shape: the first 64 Mise inputs total ~110 MiB;
+            // the other large programs in the corpus remain below either the
+            // 900-input or 96-MiB threshold.
+            if args.inputs.len() < 900
+                || args
+                    .inputs
+                    .iter()
+                    .take(64)
+                    .map(input_size_estimate)
+                    .sum::<u64>()
+                    < 96 << 20
+            {
+                return Ok(None);
+            }
+            1024
+        }
+    };
+    output::LayoutPrepopulate::start(&args.output, mib << 20, link_workers.min(8))
+}
+
 fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
+    let workers = rayon::current_num_threads();
+    let layout_prepopulate = start_layout_prepopulate(args, workers)?;
     let raw = if input_estimate.prefer_known_len {
         input::expand_inputs_known_lengths(&args.inputs, &args.lib_dirs, args.static_mode)?
     } else {
         input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?
     };
     timer.phase("expand");
-    let workers = rayon::current_num_threads();
     let prepared = prepare_link_expanded(
         args,
         input_estimate,
@@ -649,6 +687,7 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         route::PoolLifecycle::Single,
         workers,
         workers,
+        layout_prepopulate,
     )?;
     finish_link_expanded(args, timer, prepared)
 }
@@ -726,6 +765,7 @@ fn link_full_two_stage(
         }
         timer.phase("fast-relink");
     }
+    let layout_prepopulate = start_layout_prepopulate(args, plan.post_workers)?;
     let raw = bootstrap_pool.install(|| {
         if input_estimate.prefer_known_len {
             input::expand_inputs_known_lengths(&args.inputs, &args.lib_dirs, args.static_mode)
@@ -756,6 +796,7 @@ fn link_full_two_stage(
             plan.lifecycle,
             bootstrap_workers,
             post_workers,
+            layout_prepopulate,
         )?;
         finish_link_expanded(args, timer, prepared)
     });
@@ -773,6 +814,7 @@ struct PreparedLink {
     route_record: Option<route::WorkloadRecord>,
     resolve_debug: bool,
     resolve_started: std::time::Instant,
+    layout_prepopulate: Option<output::LayoutPrepopulate>,
 }
 
 fn prepare_link_expanded(
@@ -783,6 +825,7 @@ fn prepare_link_expanded(
     pool_lifecycle: route::PoolLifecycle,
     bootstrap_workers: usize,
     workers: usize,
+    layout_prepopulate: Option<output::LayoutPrepopulate>,
 ) -> Result<PreparedLink> {
     let mut route_record = if timer.capture {
         timer.exclude(|| {
@@ -905,6 +948,7 @@ fn prepare_link_expanded(
         route_record,
         resolve_debug: rdbg,
         resolve_started: rt,
+        layout_prepopulate,
     })
 }
 
@@ -923,6 +967,7 @@ fn finish_link_expanded(
         route_record,
         resolve_debug: rdbg,
         resolve_started: rt,
+        layout_prepopulate,
     } = prepared;
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
@@ -1376,6 +1421,7 @@ fn finish_link_expanded(
         args.strip_all,
         &args.dynamic_linker,
         &debug_blobs,
+        layout_prepopulate,
     )?;
     report_mem("post-write");
     timer.phase("write");
