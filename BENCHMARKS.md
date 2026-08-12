@@ -4,10 +4,10 @@ Run `scripts/bench-scorecard.py`. It has no workload, linker, run-count, or
 thread-count options: a score is comparable only when the complete matrix ran.
 `scripts/bench-vs-all.sh` is a compatibility alias for the same command.
 
-The scorecard rebuilds Bald with the committed PGO profile and Wild from its
-checked-out commit, then prints both commits, binary hashes, the PGO-profile
-hash, toolchain/host identity, exact CPU affinity and start/end host load, and
-a content fingerprint for every workload.
+The scorecard rebuilds Bald with the committed PGO profile and trains Wild on
+the same common full-link corpus, then prints both commits, binary and PGO
+profile hashes, toolchain/host identity, exact CPU affinity and start/end host
+load, and a content fingerprint for every workload.
 Every linker is invoked directly with a fresh output, Bald's full-link cache is
 disabled, forked descendants are charged through cgroups, and every output is
 executed (or loaded and called for the shared-library row). Results report the
@@ -205,7 +205,7 @@ Three independent giant-output costs were also removed:
 
 Against the round-262 source-matched PGO binary, 31 alternating fresh-output
 Mise pairs measured 802.35 -> 721.19 ms, with a candidate/control paired ratio
-of 0.900 (**10.0% lower wall time**). The final Wild comparison used 61
+of 0.900 (**10.0% lower wall time**). The initial Wild comparison used 61
 alternating cold pairs, fresh outputs, `BALD_CACHE=0`, and the same captured
 compiler invocation in both arms:
 
@@ -214,14 +214,37 @@ compiler invocation in both arms:
 | Wild | 756.33 | |
 | Bald | **742.80** | **0.976** |
 
-Thus Bald is 2.39% faster than Wild on this Mise capture (Wild/Bald 1.024x),
-with zero failed runs. The standalone medians are reported for orientation;
-the interleaved paired ratio is the comparison statistic.
+That table compares PGO Bald to an ordinary release Wild build. It remains
+useful as a shipping-build measurement, but it is not an equal-optimisation
+comparison. Training Wild on the same six common full-link workloads improved
+its Mise paired time by 1.18%. Repeated 101-pair, reversed-arm comparisons of
+the two PGO builds put Bald/Wild between 1.000 and 1.020 as the session and
+fresh Wild profile changed: **Mise is near parity, with a slight but noisy Wild
+edge**. The earlier claim that Bald wins Mise therefore does not survive the
+fair PGO comparison.
 
 The compact FDE representation also improved held-out Rust links versus the
 otherwise-identical vector-FDE build over 21 pairs: Xplr 0.991x, Yazi 0.951x,
 Trunk 0.959x, and Sniffnet 0.978x candidate/control. Mise and Xplr outputs are
 byte-identical to the round-262 control and execute successfully.
+
+The PGO-vs-PGO enlarged-corpus standings use 61 alternating pairs per row. A
+Bald/Wild ratio below one is a Bald win:
+
+| captured executable | Wild PGO median ms | Bald PGO median ms | paired Bald/Wild |
+|---|---:|---:|---:|
+| Xplr | 272.57 | **192.94** | **0.707** |
+| Yazi | 289.82 | **262.62** | **0.906** |
+| Trunk | 537.29 | **470.74** | **0.878** |
+| Sniffnet | 619.82 | **508.69** | **0.816** |
+| Mise | **about 725-738** | about 737-740 | 1.000-1.020 |
+
+Wild PGO also improved all six common training rows by roughly 2-5% versus
+release Wild. Even so, PGO Bald won every one of the 12 available canonical
+trained/held-out scorecard rows. `scripts/bench-scorecard.py` now builds Wild
+with same-corpus PGO and records its profile hash, so future competitive runs
+cannot silently return to the asymmetric comparison. Wild has no incremental
+link mode, so its profile deliberately omits Bald's tiny incremental ladder.
 
 Rejected experiments include compacting the global-symbol metadata (0.44%
 slower) and staging every lazy archive symbol into sharded buckets (2.54%

@@ -52,7 +52,12 @@ BENCH = REF / "bench"
 MOLD_BUILD = REF / "mold" / "build"
 WILD_REPO = REF / "wild"
 BALD = ROOT / "target" / "release" / "bald"
-WILD = WILD_REPO / "target" / "release" / "wild"
+WILD_PGO_ROOT = Path(os.environ.get(
+    "BALD_WILD_PGO_ROOT", str(WILD_REPO / "target-bald-pgo")))
+WILD = WILD_PGO_ROOT / "use" / "release" / "wild"
+WILD_PGO_PROFILE = WILD_PGO_ROOT / "wild.profdata"
+WILD_PGO_STAMP = WILD_PGO_ROOT / "use.profile-sha256"
+W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 with (WILD_REPO / "Cargo.toml").open("rb") as f:
     WILD_TOOLCHAIN = tomllib.load(f)["workspace"]["package"]["rust-version"]
 PGO_STAMP = ROOT / "target" / "release" / "bald.pgo-stamp"
@@ -117,7 +122,7 @@ def workload_matrix() -> list[Workload]:
         Workload("w8-gc", "trained", MOLD_BUILD,
                  (f"@{BENCH / 'mold-fs-link.rsp'}",), ("version", None)),
         Workload("w10-rust-dbg", "trained", BENCH,
-                 (f"@{BENCH / 'rgd' / 'link.rsp'}",), ("version", None)),
+                 (f"@{W10_RSP}",), ("version", None)),
         Workload("w7-fsections", "held-out", BENCH / "fs", w7, ("exit", 26), True),
         Workload("cxx-release", "held-out", BENCH / "cpp-rel", cxxr, ("exit", 26), True),
         Workload("rust-release", "held-out", BENCH,
@@ -150,11 +155,18 @@ def sha256(path: Path) -> str:
 
 
 def prepare() -> None:
-    print("== preparing canonical corpus and release artifacts ==", flush=True)
+    print("== preparing canonical corpus and PGO artifacts ==", flush=True)
     env = build_env()
     run_checked([str(ROOT / "scripts" / "bench-setup.sh")], env=env)
-    run_checked(["rustup", "run", WILD_TOOLCHAIN, "cargo", "build", "--release",
-                 "--locked", "--bin", "wild"], cwd=WILD_REPO, env=env)
+    wild_env = dict(env)
+    wild_env.update({
+        "BALD_WILD_REPO": str(WILD_REPO),
+        "BALD_WILD_PGO_ROOT": str(WILD_PGO_ROOT),
+        "BALD_BENCH_ROOT": str(BENCH),
+        "BALD_MOLD_BUILD": str(MOLD_BUILD),
+        "BALD_W10_RSP": str(W10_RSP),
+    })
+    run_checked([str(ROOT / "scripts" / "build-wild-pgo.sh")], env=wild_env)
     if not BALD.is_file() or not PGO_PROFILE.is_file() or not PGO_STAMP.is_file():
         raise SystemExit("scorecard: shipping PGO Bald build, profile, or stamp is missing")
     if PGO_STAMP.read_text().strip() != sha256(PGO_PROFILE):
@@ -162,8 +174,12 @@ def prepare() -> None:
                          "run scripts/build-pgo.sh")
     if BALD.stat().st_mtime_ns > PGO_STAMP.stat().st_mtime_ns:
         raise SystemExit("scorecard: Bald binary is newer than its PGO stamp")
-    if not WILD.is_file():
-        raise SystemExit("scorecard: Wild release binary is missing after build")
+    if not WILD.is_file() or not WILD_PGO_PROFILE.is_file() or not WILD_PGO_STAMP.is_file():
+        raise SystemExit("scorecard: Wild PGO binary, profile, or stamp is missing after build")
+    if WILD_PGO_STAMP.read_text().strip() != sha256(WILD_PGO_PROFILE):
+        raise SystemExit("scorecard: Wild PGO stamp does not match the profile content")
+    if WILD.stat().st_mtime_ns > WILD_PGO_STAMP.stat().st_mtime_ns:
+        raise SystemExit("scorecard: Wild binary is newer than its PGO stamp")
 
 _FILE_DIGESTS: dict[Path, str] = {}
 
@@ -656,15 +672,16 @@ def main() -> int:
         "bald_pgo_sha256": sha256(PGO_PROFILE),
         "wild_git": git_identity(WILD_REPO),
         "wild_sha256": sha256(WILD),
-        "protocol": ("fresh output; BALD_CACHE=0; warm input page cache; direct exec; "
-                     "fork included; controlled linker environment"),
+        "wild_pgo_sha256": sha256(WILD_PGO_PROFILE),
+        "protocol": ("same-corpus PGO builds; fresh output; BALD_CACHE=0; warm input "
+                     "page cache; direct exec; fork included; controlled linker environment"),
         "input_fingerprints": {wl.name: input_fingerprint(wl) for wl in matrix},
     }
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
                 "cpu_affinity", "load_average_start", "bald_rustc", "wild_rustc",
                 "bald_git", "bald_sha256", "bald_pgo_sha256",
-                "wild_git", "wild_sha256"):
+                "wild_git", "wild_sha256", "wild_pgo_sha256"):
         print(f"{key:>18}: {provenance[key]}")
     print(f"{'protocol':>18}: {provenance['protocol']}")
     print(" input fingerprints:")
