@@ -25,6 +25,7 @@ pub struct Bin {
     /// input's otherwise-unused MERGE_SEC placement offset stores its index.
     pub merge: Vec<FragMap>,
     pub merge_inputs: Vec<(u32, u32)>,
+    pub merge_writes: Vec<MergeWriteGroup>,
     pub many_merge_frags: bool,
     /// (global idx, offset in .bss) per common symbol.
     pub common_offsets: Vec<(u32, u64)>,
@@ -124,6 +125,7 @@ fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
     n: usize,
     align: u64,
     local: &mut u64,
+    mut writes: Option<&mut Vec<MergeWrite>>,
 ) {
     let align = if CHECK_ALIGN {
         debug_assert!(align > 1);
@@ -162,6 +164,9 @@ fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
                     len,
                     out: o as u32,
                 });
+                if let Some(writes) = writes.as_mut() {
+                    writes.push(MergeWrite::new(frag.as_ptr(), o as u32, len));
+                }
                 (o, true)
             }
         };
@@ -1345,9 +1350,16 @@ struct PreDedupN<const OFFSETS: usize> {
     /// Only whole-section representatives own a fragment table. Exact
     /// duplicates share that table after it has been rebased.
     frag_tables: Vec<Option<&'static mut [MergeFrag]>>,
-    /// Deduped bytes per shard, per name index.
-    shard_sizes: Vec<Vec<u64>>,
+    shards: Vec<ShardDedup>,
     many_merge_frags: bool,
+}
+
+struct ShardDedup {
+    /// Deduped bytes per canonical output name.
+    sizes: Vec<u64>,
+    /// Unique fragments in monotonically increasing shard-local output
+    /// order, split by canonical output name. Kept only for large links.
+    writes: Option<Vec<Vec<MergeWrite>>>,
 }
 
 enum PreDedup {
@@ -1496,7 +1508,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
                 .expect("validated in phase 1")
         })
         .collect();
-    let shard_sizes: Vec<Vec<u64>> = (0..SHARDS)
+    let shards: Vec<ShardDedup> = (0..SHARDS)
         .into_par_iter()
         .map(|sh| {
             // Deduplication is independent per canonical output name. Keeping
@@ -1507,6 +1519,12 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
                 .map(|&n| HashTable::with_capacity(n))
                 .collect();
             let mut local = vec![0u64; nnames];
+            let mut writes = many_merge_frags.then(|| {
+                initial_table_capacity
+                    .iter()
+                    .map(|&n| Vec::with_capacity(n))
+                    .collect::<Vec<_>>()
+            });
             for (si, &(scan, offsets)) in scanned.iter().enumerate() {
                 if representatives[si] as usize != si {
                     continue;
@@ -1521,13 +1539,17 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
                 let data = merge_data[si];
                 let table = &mut tables[ni as usize];
                 let local = &mut local[ni as usize];
+                let output = writes.as_mut().map(|w| &mut w[ni as usize]);
                 if align == 1 {
-                    dedup_fragment_slice::<false>(own, data, table, ptr, n, align, local);
+                    dedup_fragment_slice::<false>(own, data, table, ptr, n, align, local, output);
                 } else {
-                    dedup_fragment_slice::<true>(own, data, table, ptr, n, align, local);
+                    dedup_fragment_slice::<true>(own, data, table, ptr, n, align, local, output);
                 }
             }
-            local
+            ShardDedup {
+                sizes: local,
+                writes,
+            }
         })
         .collect();
     let frag_tables: Vec<Option<&'static mut [MergeFrag]>> = frag_tables
@@ -1554,7 +1576,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
         sec_ni,
         representatives,
         frag_tables,
-        shard_sizes,
+        shards,
         many_merge_frags,
     }
 }
@@ -2688,7 +2710,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
     merge_inputs: &[(u32, u32)],
     merge: &mut Vec<FragMap>,
     fmark: &mut impl FnMut(&str),
-) -> bool {
+) -> (bool, Vec<MergeWriteGroup>) {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let PreDedupN {
         scanned,
@@ -2698,7 +2720,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         sec_ni,
         representatives,
         mut frag_tables,
-        shard_sizes,
+        shards,
         many_merge_frags,
     } = pd;
 
@@ -2728,13 +2750,35 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         if ni == u32::MAX {
             continue;
         }
-        for (sh, sizes) in shard_sizes.iter().enumerate() {
-            if sizes[ni as usize] > 0 {
+        for (sh, shard) in shards.iter().enumerate() {
+            if shard.sizes[ni as usize] > 0 {
                 let osec = &mut outsecs[osec_i];
                 let base = align_up(osec.size, osec.align);
                 shard_base[osec_i][sh] = base;
-                osec.size = base + sizes[ni as usize];
+                osec.size = base + shard.sizes[ni as usize];
             }
+        }
+    }
+
+    // The dedup workers appended owners exactly as they assigned offsets.
+    // Preserve those per-(shard, output-section) streams for the writer: it
+    // can then copy consecutive output ranges instead of walking every input
+    // fragment again and faulting output pages in hash-scattered order.
+    let mut merge_writes = Vec::new();
+    for (sh, shard) in shards.into_iter().enumerate() {
+        let Some(by_name) = shard.writes else {
+            continue;
+        };
+        for (ni, mut writes) in by_name.into_iter().enumerate() {
+            if writes.is_empty() {
+                continue;
+            }
+            let outsec = osec_of[ni];
+            let base = shard_base[outsec as usize][sh] as u32;
+            for write in &mut writes {
+                write.out_off += base;
+            }
+            merge_writes.push(MergeWriteGroup { outsec, writes });
         }
     }
 
@@ -2778,7 +2822,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         });
     }
     fmark("merge_2cd");
-    many_merge_frags
+    (many_merge_frags, merge_writes)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2879,6 +2923,7 @@ fn finish_bin(
     // output offsets are deterministic.
     let mut merge: Vec<FragMap> = Vec::with_capacity(merge_inputs.len());
     let many_merge_frags;
+    let merge_writes;
     {
         // Phase 1+2b: the scan and the content-keyed dedup, normally already
         // done off the critical path (during resolve on non-gc links, during
@@ -2891,7 +2936,7 @@ fn finish_bin(
             }
         };
         fmark("merge_scan+dedup");
-        many_merge_frags = match pd {
+        (many_merge_frags, merge_writes) = match pd {
             PreDedup::Small(pd) => finish_merge_dedup::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
                 pd,
                 &mut outsecs,
@@ -2998,6 +3043,7 @@ fn finish_bin(
         placements,
         merge,
         merge_inputs,
+        merge_writes,
         many_merge_frags,
         common_offsets,
         gnu_properties,

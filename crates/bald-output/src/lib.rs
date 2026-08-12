@@ -11,6 +11,8 @@ use memmap2::MmapMut;
 use rayon::prelude::*;
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(target_os = "linux")]
+use std::os::unix::io::AsRawFd;
 use std::path::Path;
 
 use bald_elf::*;
@@ -233,6 +235,28 @@ pub fn write(
 
     file.set_len(total_size)?;
     mark("set_len");
+    #[cfg(target_os = "linux")]
+    if !reused
+        && total_size >= 128 << 20
+        && !std::env::var_os("BALD_FALLOCATE").is_some_and(|v| v == "0")
+    {
+        let t = std::time::Instant::now();
+        // Hundreds-of-MiB debug executables otherwise make every parallel
+        // mmap writer allocate extents through the page-fault path. On ext4
+        // those faults serialize on delayed-allocation locks (Mise spent over
+        // half its sampled cycles spinning there). Reserving the extent once
+        // costs about 1 ms and cuts 15-30 ms from 146-778 MB cold outputs.
+        // The older 50 MB corpus was 10% slower with fallocate, hence the
+        // conservative size gate. A reused inode already has its extents.
+        // Advisory: unsupported filesystems simply keep the old fault path.
+        let result = unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, total_size as libc::off_t) };
+        if dbg {
+            eprintln!(
+                "write.fallocate: {:.3} ms rc={result}",
+                t.elapsed().as_secs_f64() * 1e3
+            );
+        }
+    }
     let mut map = unsafe { MmapMut::map_mut(&file) }
         .with_context(|| format!("cannot mmap output file {}", path.display()))?;
     mark("mmap");
@@ -605,77 +629,112 @@ pub fn write(
         // Entries with nothing to write are dropped while collecting, so the fan
         // out is over sections that actually copy bytes — a 2000-object link has
         // thousands of `.comment` inputs and one owner among them.
-        let merge_inputs: Vec<(&(u32, u32), &FragMap)> = layout
-            .merge_inputs
-            .iter()
-            .zip(layout.merge.iter())
-            .filter(|(_, fm)| {
-                // A compressed .debug_str/.debug_line_str section's bytes come
-                // from its prebuilt blob (below), not the merge fragments — skip
-                // it so the uncompressed strings don't overwrite the blob and
-                // overrun the now smaller section.
-                layout.outsecs[fm.outsec as usize].flags & SHF_COMPRESSED == 0
-                    && fm.owns_fragments()
-                    && fm.fragments().iter().any(|f| f.owned)
-            })
-            .collect();
-        let write_merge = |((file_idx, shndx), fm): &(&(u32, u32), &FragMap),
-                           split: bool|
-         -> Result<()> {
-            let osec = &layout.outsecs[fm.outsec as usize];
-            let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
-            let write_frags = |frags: &[bald_layout_types::MergeFrag]| {
-                for f in frags {
-                    if !f.owned {
-                        continue;
-                    }
-                    let dst = (osec.offset + f.out_off as u64) as usize;
-                    // SAFETY: fragment ranges are disjoint (one owner each) and
-                    // lie inside the output section, as in the section copy above.
-                    let dst = unsafe {
-                        std::slice::from_raw_parts_mut((out_base + dst) as *mut u8, f.len as usize)
-                    };
-                    copy_bytes(dst, &data[f.in_off as usize..(f.in_off + f.len) as usize]);
+        if !layout.merge_writes.is_empty() {
+            // Large links retain the deduplicator's owner-only streams. Each
+            // group is one output section's contiguous content-shard range,
+            // so its writes are ordered and disjoint from every other group.
+            // This avoids rediscovering owners in millions of fragment-map
+            // records and replaces hash-scattered output faults with streams.
+            layout.merge_writes.par_iter().for_each(|group| {
+                let osec = &layout.outsecs[group.outsec as usize];
+                if osec.flags & SHF_COMPRESSED != 0 {
+                    return;
                 }
-            };
-            // A few Rust debug-string inputs contain a material fraction of all
-            // unique fragments. Split those tables so an otherwise-idle worker
-            // can steal their tail; most inputs stay one cheap outer-pool task.
-            const MERGE_CHUNK_FRAGS: usize = 512;
-            if split && fm.fragments().len() > MERGE_CHUNK_FRAGS * 2 {
-                fm.fragments()
-                    .par_chunks(MERGE_CHUNK_FRAGS)
-                    .for_each(write_frags);
-            } else {
-                write_frags(fm.fragments());
+                let base = osec.offset as usize;
+                for write in &group.writes {
+                    let dst = base + write.out_off as usize;
+                    // SAFETY: dedup assigns each owner a distinct range inside
+                    // its output section; groups partition those owners.
+                    let dst = unsafe {
+                        std::slice::from_raw_parts_mut(
+                            (out_base + dst) as *mut u8,
+                            write.len as usize,
+                        )
+                    };
+                    copy_bytes(dst, write.bytes());
+                }
+            });
+            if dbg {
+                let writes: usize = layout.merge_writes.iter().map(|g| g.writes.len()).sum();
+                eprintln!(
+                    "  merge_streams: {} groups, {} unique runs",
+                    layout.merge_writes.len(),
+                    writes
+                );
             }
-            Ok(())
-        };
-        // Handing this to the pool costs a wake-up whether or not there is work
-        // to do, and a 2000-object C link has exactly one owned `.comment` to
-        // write — measurably slower parallel. Debug links have hundreds of
-        // thousands of fragments and want every core.
-        const MERGE_PAR_MIN_FRAGS: usize = 2048;
-        let frags: usize = merge_inputs
-            .iter()
-            .map(|(_, fm)| fm.fragments().len())
-            .sum();
-        if dbg {
-            eprintln!(
-                "  merge_inputs: {} entries (of {}), {} frags",
-                merge_inputs.len(),
-                layout.merge.len(),
-                frags
-            );
-        }
-        if frags < MERGE_PAR_MIN_FRAGS {
-            merge_inputs
-                .iter()
-                .try_for_each(|input| write_merge(input, false))?;
         } else {
-            merge_inputs
-                .par_iter()
-                .try_for_each(|input| write_merge(input, true))?;
+            let merge_inputs: Vec<(&(u32, u32), &FragMap)> = layout
+                .merge_inputs
+                .iter()
+                .zip(layout.merge.iter())
+                .filter(|(_, fm)| {
+                    // A compressed .debug_str/.debug_line_str section's bytes
+                    // come from its prebuilt blob (below), not the merge
+                    // fragments — skip it so uncompressed strings cannot
+                    // overwrite the blob.
+                    layout.outsecs[fm.outsec as usize].flags & SHF_COMPRESSED == 0
+                        && fm.owns_fragments()
+                        && fm.fragments().iter().any(|f| f.owned)
+                })
+                .collect();
+            let write_merge =
+                |((file_idx, shndx), fm): &(&(u32, u32), &FragMap), split: bool| -> Result<()> {
+                    let osec = &layout.outsecs[fm.outsec as usize];
+                    let data = files[*file_idx as usize].section_bytes(*shndx as usize)?;
+                    let write_frags = |frags: &[bald_layout_types::MergeFrag]| {
+                        for f in frags {
+                            if !f.owned {
+                                continue;
+                            }
+                            let dst = (osec.offset + f.out_off as u64) as usize;
+                            // SAFETY: fragment ranges are disjoint (one owner each)
+                            // and lie inside the output section.
+                            let dst = unsafe {
+                                std::slice::from_raw_parts_mut(
+                                    (out_base + dst) as *mut u8,
+                                    f.len as usize,
+                                )
+                            };
+                            copy_bytes(dst, &data[f.in_off as usize..(f.in_off + f.len) as usize]);
+                        }
+                    };
+                    // A few Rust debug-string inputs contain a material fraction
+                    // of all unique fragments. Split those tables so an idle
+                    // worker can steal their tail.
+                    const MERGE_CHUNK_FRAGS: usize = 512;
+                    if split && fm.fragments().len() > MERGE_CHUNK_FRAGS * 2 {
+                        fm.fragments()
+                            .par_chunks(MERGE_CHUNK_FRAGS)
+                            .for_each(write_frags);
+                    } else {
+                        write_frags(fm.fragments());
+                    }
+                    Ok(())
+                };
+            // Small links do not retain a write plan; parallel fan-out only
+            // pays once the fragment population is substantial.
+            const MERGE_PAR_MIN_FRAGS: usize = 2048;
+            let frags: usize = merge_inputs
+                .iter()
+                .map(|(_, fm)| fm.fragments().len())
+                .sum();
+            if dbg {
+                eprintln!(
+                    "  merge_inputs: {} entries (of {}), {} frags",
+                    merge_inputs.len(),
+                    layout.merge.len(),
+                    frags
+                );
+            }
+            if frags < MERGE_PAR_MIN_FRAGS {
+                merge_inputs
+                    .iter()
+                    .try_for_each(|input| write_merge(input, false))?;
+            } else {
+                merge_inputs
+                    .par_iter()
+                    .try_for_each(|input| write_merge(input, true))?;
+            }
         }
 
         if dbg {
@@ -839,7 +898,6 @@ pub fn write(
         && matches!(&layout.build_id, Some(bald_args::BuildId::Hash(_)))
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
-
     // Metadata half, into `tail` (offsets shifted down by `symtab_off`).
     let tail_side = || {
         let tt0 = std::time::Instant::now();

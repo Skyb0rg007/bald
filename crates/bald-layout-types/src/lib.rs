@@ -531,6 +531,11 @@ pub struct Layout {
     pub merge: Vec<FragMap>,
     /// Input keys parallel to `merge`, for whole-map iteration in the writer.
     pub merge_inputs: Vec<(u32, u32)>,
+    /// For large SHF_MERGE populations, unique fragments in the exact order
+    /// the content shards assigned their output offsets. Each group streams
+    /// one contiguous shard of one output section; small links leave this
+    /// empty and use the fragment maps directly.
+    pub merge_writes: Vec<MergeWriteGroup>,
     #[allow(dead_code)] // consumers arrive with dynamic-linking support
     pub iplt: IpltTable,
     #[allow(dead_code)]
@@ -624,6 +629,37 @@ pub struct MergeFrag {
     pub out_off: u32,
     pub len: u32,
     pub owned: bool,
+}
+
+/// One already-deduplicated SHF_MERGE copy. The source mapping is leaked for
+/// the life of the link, and distinct records own disjoint output ranges.
+#[derive(Clone, Copy)]
+pub struct MergeWrite {
+    src: *const u8,
+    pub out_off: u32,
+    pub len: u32,
+}
+
+// Input mappings are immutable and live for the whole process. The writer
+// only reads `src`, while dedup guarantees disjoint destination ranges.
+unsafe impl Send for MergeWrite {}
+unsafe impl Sync for MergeWrite {}
+
+impl MergeWrite {
+    pub fn new(src: *const u8, out_off: u32, len: u32) -> Self {
+        Self { src, out_off, len }
+    }
+
+    #[inline]
+    pub fn bytes(&self) -> &'static [u8] {
+        // SAFETY: constructed from a range inside a leaked input mapping.
+        unsafe { std::slice::from_raw_parts(self.src, self.len as usize) }
+    }
+}
+
+pub struct MergeWriteGroup {
+    pub outsec: u32,
+    pub writes: Vec<MergeWrite>,
 }
 
 /// Bucket granularity for `FragMap`'s lookup accelerator (64-byte windows).

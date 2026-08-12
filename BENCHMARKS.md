@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-262 rounds of updates follow, newest first. This section is the distillation:
+263 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,66 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-12 (round 263): overlap GC preparation with extraction
+
+Mise's cold link was dominated by work that was individually parallel but
+scheduled in consecutive phases. On wide GC links, per-file GC analysis now
+runs as each archive member is parsed, while the extraction fixpoint still has
+idle workers. Eager objects use the same pipeline beside archive selection.
+The post-extraction precompute then moves those per-file results into final live
+file order instead of rescanning relocations. An eight-worker gate preserves
+the existing one-worker and narrow-link path.
+
+The pipeline exposed a second cost in its handoff and unwind processing. FDE
+metadata is now stored per file, so pipeline assembly moves vectors rather than
+copying and rebasing a flat stream. Large per-file FDE lists split into
+4096-entry Rayon groups. Armed FDEs use a compact descriptor plus one flat LSDA
+array per group instead of giving every LSDA-bearing FDE its own `Vec`; Mise has
+892,822 FDEs and the old representation made 210,998 tiny allocations. GC
+precompute/assembly fell from about 58 ms to about 3 ms, and FDE arming from
+about 30 ms to 6-8 ms.
+
+Three independent giant-output costs were also removed:
+
+- Fresh Linux outputs of at least 128 MiB reserve their extent before mmap
+  writers fault pages, avoiding ext4 delayed-allocation lock contention.
+- Large SHF_MERGE dedup records its unique fragments in final output order;
+  output streams roughly 100 groups instead of revisiting about 2.95 million
+  hash-scattered fragment records.
+- Non-whole Rust rlibs skip the conventional metadata-only `lib.rmeta` member.
+  Mise contains 795 such members with 568 MB of payload. `BALD_SCAN_RMETA=1`
+  retains the diagnostic old path.
+
+Against the round-262 source-matched PGO binary, 31 alternating fresh-output
+Mise pairs measured 802.35 -> 721.19 ms, with a candidate/control paired ratio
+of 0.900 (**10.0% lower wall time**). The final Wild comparison used 61
+alternating cold pairs, fresh outputs, `BALD_CACHE=0`, and the same captured
+compiler invocation in both arms:
+
+| linker | median ms | paired Bald/Wild ratio |
+|---|---:|---:|
+| Wild | 756.33 | |
+| Bald | **742.80** | **0.976** |
+
+Thus Bald is 2.39% faster than Wild on this Mise capture (Wild/Bald 1.024x),
+with zero failed runs. The standalone medians are reported for orientation;
+the interleaved paired ratio is the comparison statistic.
+
+The compact FDE representation also improved held-out Rust links versus the
+otherwise-identical vector-FDE build over 21 pairs: Xplr 0.991x, Yazi 0.951x,
+Trunk 0.959x, and Sniffnet 0.978x candidate/control. Mise and Xplr outputs are
+byte-identical to the round-262 control and execute successfully.
+
+Rejected experiments include compacting the global-symbol metadata (0.44%
+slower) and staging every lazy archive symbol into sharded buckets (2.54%
+slower); both are fully reverted. The full workspace suite passes. The final
+same-run one-worker instruction gate ranges from -0.27% to +0.44% across
+W1/W5/W6/W8/W10/musl/W6-null, inside the +1.5% limit. The source-matched PGO
+profile SHA-256 is
+`96edee9d7c2544387b3f806568c0bfc460a8177d1c0b9051fa4e8a80e3ec38a4`; the
+shipping Bald binary SHA-256 is
+`dfc6cfd0f29877ec9365d901dd381d6e90317a1cc193a4f1c31575911ffc485a`.
 
 ## Update - 2026-08-12 (round 262): build huge export tables in parallel
 

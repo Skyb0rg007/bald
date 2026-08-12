@@ -2019,7 +2019,7 @@ pub enum LazySym {
 /// cheap symbol summary until the reachability fixpoint extracts it, or a
 /// shared object contributing runtime-bound definitions.
 pub enum LoadedFile {
-    Eager(&'static mut ObjectFile),
+    Eager(&'static ObjectFile),
     Lazy {
         name: &'static str,
         data: &'static [u8],
@@ -2703,6 +2703,8 @@ fn expand_path(
             } else {
                 32
             };
+            let scan_rmeta = std::env::var_os("BALD_SCAN_RMETA").is_some_and(|v| v == "1");
+            let rust_rlib = path.ends_with(".rlib");
             members
                 .into_par_iter()
                 .with_min_len(min_len)
@@ -2716,6 +2718,20 @@ fn expand_path(
                                 lazy: false,
                             })),
                         });
+                    }
+                    // rustc puts one metadata-only ELF member named
+                    // `lib.rmeta` in every rlib. It has no global symbols and
+                    // SHF_EXCLUDE keeps its payload out of the link, so it can
+                    // never trigger archive extraction. Mise has 795 of these
+                    // (568 MB of payload in total); represent them by the same
+                    // empty lazy summary without walking their ELF headers.
+                    if rust_rlib && !scan_rmeta && m.name.ends_with("(lib.rmeta)") {
+                        return Ok(RawInput::Member(arena_box(MemberUnit {
+                            name: m.name,
+                            data: m.data,
+                            syms: Vec::new(),
+                            meta: &[],
+                        })));
                     }
                     // One header walk yields both the LTO verdict and the
                     // extraction-fixpoint summary.

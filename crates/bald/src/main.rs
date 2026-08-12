@@ -18,6 +18,7 @@ mod bumpalloc;
 static GLOBAL: bumpalloc::Bump = bumpalloc::Bump;
 
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 use std::time::Instant;
 
 /// Wall clock at process entry. `--stats` reports everything before the
@@ -767,6 +768,7 @@ struct PreparedLink {
     file_indices: Vec<usize>,
     dsos: Vec<bald_dynamic::SharedObject>,
     merge_pipeline: Option<bald_layout_bin::MergePipeline>,
+    gc_pipeline: Option<bald_gc::GcPipeline>,
     lto: Option<bald_lto::LtoPlugin>,
     route_record: Option<route::WorkloadRecord>,
     resolve_debug: bool,
@@ -838,17 +840,44 @@ fn prepare_link_expanded(
     let merge_pipeline = (pre.is_some() && !args.relocatable).then(|| {
         bald_layout_bin::MergePipeline::new(loaded.len(), args.strip_debug || args.strip_all)
     });
-    let live = if let Some(mp) = merge_pipeline.as_ref() {
-        let analyze = |idx: usize, obj: &'static input::ObjectFile| mp.fill(idx, obj);
+    let gc_pipeline = (pre.is_some()
+        && args.gc_sections
+        && !args.relocatable
+        && rayon::current_num_threads() >= 8
+        && !std::env::var_os("BALD_GC_PIPELINE").is_some_and(|v| v == "0"))
+    .then(|| bald_gc::GcPipeline::new(loaded.len()));
+    let analyze = |idx: usize, obj: &'static input::ObjectFile| {
+        if let Some(mp) = merge_pipeline.as_ref() {
+            mp.fill(idx, obj);
+        }
+        if let Some(gp) = gc_pipeline.as_ref() {
+            gp.fill(idx, obj);
+        }
+    };
+    let select = || {
         resolve::select_live_pipelined(
             &loaded,
             &args.undefined,
             &args.wrap,
             pre.as_ref(),
-            Some(&analyze),
+            (merge_pipeline.is_some() || gc_pipeline.is_some())
+                .then_some(&analyze as &(dyn Fn(usize, &'static input::ObjectFile) + Sync)),
         )
+    };
+    // Eager objects are already parsed. Their edge scan can share the same
+    // extraction window; the archive fixpoint's symbol-table work and serial
+    // drain otherwise leave most of this pool idle.
+    let live = if let Some(gp) = gc_pipeline.as_ref() {
+        rayon::join(select, || {
+            loaded.par_iter().enumerate().for_each(|(idx, f)| {
+                if let input::LoadedFile::Eager(obj) = f {
+                    gp.fill(idx, obj);
+                }
+            })
+        })
+        .0
     } else {
-        resolve::select_live_pipelined(&loaded, &args.undefined, &args.wrap, pre.as_ref(), None)
+        select()
     };
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_extraction(&loaded, &live));
@@ -871,6 +900,7 @@ fn prepare_link_expanded(
         file_indices,
         dsos,
         merge_pipeline,
+        gc_pipeline,
         lto,
         route_record,
         resolve_debug: rdbg,
@@ -888,6 +918,7 @@ fn finish_link_expanded(
         file_indices,
         dsos,
         merge_pipeline,
+        gc_pipeline,
         mut lto,
         route_record,
         resolve_debug: rdbg,
@@ -898,14 +929,13 @@ fn finish_link_expanded(
     // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
     // reported as duplicate-symbol errors).
     // COMDAT dedup (serial, walks group signatures), resolution's phase 1
-    // (parallel per-file name hashing), and the gc-sections precompute are
-    // mutually independent — phase 1 never reads the discard masks (only
-    // phase 2 does), and the precompute's edge structure reads parsed
-    // relocations, not comdat verdicts. Running all three under one join
-    // keeps the serial group walk from idling the pool AND finishes the
-    // precompute before the resolve/classify join even starts, so the
-    // staged gc's target build never waits on it and the classify arm no
-    // longer carries it in front of its own work.
+    // (parallel per-file name hashing), and the remaining gc-sections
+    // precompute are mutually independent — phase 1 never reads the discard
+    // masks (only phase 2 does), and the precompute's edge structure reads
+    // parsed relocations, not comdat verdicts. Wide archive links prepared
+    // most per-file pieces during extraction; this join assembles those pieces
+    // while the other work runs. Smaller links compute the original batch here.
+    // Either way, staged gc's target build never waits on the classify arm.
     // Utilisation of the prologue window (materialize + this join). An
     // overlap only pays where cores are idle — the one number that separated
     // increment 1 (extract at x2.2 cpus, paid) from rounds 102 and 106
@@ -941,7 +971,10 @@ fn finish_link_expanded(
                 return None;
             }
             let t = std::time::Instant::now();
-            let r = bald_gc::precompute(&files);
+            let r = match gc_pipeline {
+                Some(pipeline) => bald_gc::precompute_pipelined(&files, &file_indices, pipeline),
+                None => bald_gc::precompute(&files),
+            };
             if rdbg {
                 eprintln!(
                     "main.gc_precompute: {:.3} ms",
