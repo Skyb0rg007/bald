@@ -244,8 +244,16 @@ pub fn write(
 
     file.set_len(total_size)?;
     mark("set_len");
+    // An early-prepopulated mapping was fallocated at its estimated length
+    // before any faulting began. Truncating that file to its exact (smaller)
+    // layout preserves every extent below the new EOF, so repeating fallocate
+    // here would only reacquire the filesystem's allocation locks.
+    let prepared_covers_output = prepared_map
+        .as_ref()
+        .is_some_and(|map| map.len() >= total_size as usize);
     #[cfg(target_os = "linux")]
     if !reused
+        && !prepared_covers_output
         && total_size >= 128 << 20
         && !std::env::var_os("BALD_FALLOCATE").is_some_and(|v| v == "0")
     {
@@ -267,7 +275,7 @@ pub fn write(
         }
     }
     let mut map = match prepared_map {
-        Some(map) if map.len() >= total_size as usize => map,
+        Some(map) if prepared_covers_output => map,
         Some(map) => {
             drop(map);
             unsafe { MmapMut::map_mut(&file) }

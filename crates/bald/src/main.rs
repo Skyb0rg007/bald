@@ -427,6 +427,14 @@ mod input_estimate_tests {
         assert_eq!(result, None);
         assert_eq!(probes.get(), 0);
     }
+
+    #[test]
+    fn giant_output_reservation_tracks_total_input_volume() {
+        assert_eq!(layout_prepopulate_mib(1 << 30), 512);
+        assert_eq!(layout_prepopulate_mib(2300 << 20), 1024);
+        assert_eq!(layout_prepopulate_mib(4600 << 20), 1792);
+        assert_eq!(layout_prepopulate_mib(23 << 30), 2048);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -644,26 +652,55 @@ fn start_layout_prepopulate(
         Some(mib) => mib,
         None => {
             // Starting early reserves disk space and adds faulting traffic to
-            // every phase. It only pays on giant many-object links whose long
-            // layout interval can hide that work. This gate deliberately
-            // isolates that shape: the first 64 Mise inputs total ~110 MiB;
-            // the other large programs in the corpus remain below either the
-            // 900-input or 96-MiB threshold.
-            if args.inputs.len() < 900
-                || args
-                    .inputs
-                    .iter()
-                    .take(64)
-                    .map(input_size_estimate)
-                    .sum::<u64>()
-                    < 96 << 20
-            {
+            // every phase. It only pays when a long many-object layout can
+            // hide the faults of a hundreds-of-MiB output. The cheap prefix
+            // gate selects exactly the five giant Rust outputs in the
+            // 1,235-link routing corpus. Only those five links pay to price
+            // the rest of their direct inputs. Their outputs are 27-34% of
+            // that volume, which predicts 512 MiB for Spotify/ncspot/Termusic,
+            // 1 GiB for Mise, and 1.75 GiB for archive-heavy Rainfrog.
+            const PREFIX_INPUTS: usize = 64;
+            if args.inputs.len() < 550 {
                 return Ok(None);
             }
-            1024
+            let prefix_bytes = args
+                .inputs
+                .iter()
+                .take(PREFIX_INPUTS)
+                .map(input_size_estimate)
+                .sum::<u64>();
+            if prefix_bytes < 24 << 20 {
+                return Ok(None);
+            }
+            let total_input_bytes = args
+                .inputs
+                .iter()
+                .skip(PREFIX_INPUTS)
+                .fold(prefix_bytes, |bytes, input| {
+                    bytes.saturating_add(input_size_estimate(input))
+                });
+            layout_prepopulate_mib(total_input_bytes)
         }
     };
     output::LayoutPrepopulate::start(&args.output, mib << 20, link_workers.min(8))
+}
+
+/// Giant Rust outputs measured 27-34% of their direct input volume. Use 3/8
+/// plus a little headroom, then round coarsely so sampling noise does not leave
+/// the serialized tail unfaulted. Bounds limit transient disk and VM work.
+fn layout_prepopulate_mib(total_input_bytes: u64) -> usize {
+    const BUCKET_MIB: u64 = 256;
+    const MIN_MIB: u64 = 512;
+    const MAX_MIB: u64 = 2048;
+    let predicted_mib = total_input_bytes
+        .saturating_div(4)
+        .saturating_add(total_input_bytes.saturating_div(8))
+        .saturating_add(32 << 20)
+        .div_ceil(1 << 20);
+    predicted_mib
+        .div_ceil(BUCKET_MIB)
+        .saturating_mul(BUCKET_MIB)
+        .clamp(MIN_MIB, MAX_MIB) as usize
 }
 
 fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {

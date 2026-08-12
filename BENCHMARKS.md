@@ -173,6 +173,62 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-12 (round 266): route output paging by input pressure
+
+Round 265 deliberately enabled early output faulting only for Mise. The larger
+captured corpus showed that this left the same serialized fresh-mmap cost in
+four other giant Rust links. Of 1,235 successful routing records, 18 links emit
+at least 128 MiB, but the old 900-input/96-MiB-prefix gate selected only Mise.
+The broader cheap gate (at least 550 inputs and 24 MiB among the first 64)
+selects exactly Rainfrog, Mise, Spotify Player, ncspot, and Termusic in that
+corpus.
+
+The route now also chooses how much output to prepare. Only the five gated
+links price their remaining direct inputs. Their outputs are 27-34% of that
+volume, so three-eighths plus 32 MiB of headroom, rounded to 256 MiB buckets,
+selects 512 MiB for Spotify/ncspot/Termusic, 1 GiB for Mise, and 1.75 GiB for
+archive-heavy Rainfrog. Estimates are clamped to 512 MiB-2 GiB. The whole-list
+estimate avoids both a workload-name table and a fitted positional sample;
+against fixed optimal extents its paired ratios are 1.006 on Mise and 0.996 on
+Rainfrog, inside 0.6% in opposite directions.
+
+The paging and scheduling variants say extent coverage, not more workers, is
+the useful decision. Covering Rainfrog's full output improved its route by
+5-7% over a 1 GiB estimate; 16 direct-fault workers were neutral against eight
+(reversed paired ratio 0.997). Disabling the later `MADV_POPULATE_WRITE`
+fallback was neutral on Rainfrog and about 1% slower on Spotify, so it remains
+as insurance for underestimated tails. The early prepared extent is already
+fully fallocated; exact-size output no longer repeats that filesystem
+allocation. `strace` verifies one reservation followed only by the final
+truncate when the estimate covers the output.
+
+The final source-matched PGO comparisons use alternating fresh-output pairs,
+`BALD_CACHE=0`, and check every result. A Bald/Wild ratio below one is a Bald
+win:
+
+| captured executable | Wild PGO median ms | Bald PGO median ms | paired Bald/Wild | Bald lead |
+|---|---:|---:|---:|---:|
+| Spotify Player | 431.939 | **271.478** | **0.61142** | **38.9%** |
+| ncspot | 428.880 | **266.619** | **0.61551** | **38.4%** |
+| Rainfrog | 1,141.918 | **814.873** | **0.69819** | **30.2%** |
+| Mise | 759.099 | **545.085** | **0.71930** | **28.1%** |
+
+Spotify and ncspot use 21 pairs, Rainfrog 15, and Mise 31; all 88 links
+succeeded. The nearest excluded shapes remain neutral: Cargo Seek at 499
+inputs measured 0.999 automatic/disabled with the arms reversed, and Helix's
+371 MiB output at 442 inputs measured 1.002.
+
+The same-run one-worker gate against round 265 passes all seven rows: W1
+-0.51%, W5 +0.25%, W6 -0.08%, W8 -0.68%, W10 -0.26%, musl -0.49%, and W6
+null -0.39%. The release workspace suite passes. Mise and Rainfrog outputs are
+byte-identical to round 265; an existing Spotify output relinks identically;
+post-route undefined-symbol failure removes the exact early-created inode; the
+transitive mold and scaled C++ ICF corpus checks pass. The regenerated
+source-matched PGO profile SHA-256 is
+`a132ee70159005aca5d5b8995a2141eda3fc5ed46dcd2155ff35d700c76cfcfe`;
+the shipping binary SHA-256 is
+`ce2cbb4b28cb422e7b25aea1541a6fb7e922723d31605fe7f0eeff6984d5c8ad`.
+
 ## Update - 2026-08-12 (round 265): hide giant-output faults behind the link
 
 Mise's 806 MB fresh output exposed a structural cost that the older 20-90 MB
