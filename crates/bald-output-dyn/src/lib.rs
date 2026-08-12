@@ -485,12 +485,11 @@ pub fn write_dynamic(
                     {
                         let rela = &obj.relas_for(shndx)?[ri as usize];
                         let at = osec.addr + pl.offset + rela.r_offset;
-                        if bald_reloc::base_relative_target(
-                            files,
+                        if bald_reloc::base_relative_target_cached(
                             fi as u32,
                             obj,
                             resolution,
-                            Some(d),
+                            &layout.global_flags,
                             rela.sym(),
                         ) {
                             // A section-symbol reference into a SHF_MERGE section
@@ -538,7 +537,7 @@ pub fn write_dynamic(
                         if d.glob_dat.contains(&gidx) {
                             continue;
                         }
-                        if bald_reloc::base_relative_global(files, resolution, Some(d), gidx) {
+                        if layout.global_flags[gidx as usize] & bald_reloc::GF_BASE_REL != 0 {
                             emit_relative(
                                 &mut off,
                                 slot_at,
@@ -595,12 +594,11 @@ pub fn write_dynamic(
                         ) else {
                             continue;
                         };
-                        if bald_reloc::base_relative_target(
-                            files,
+                        if bald_reloc::base_relative_target_cached(
                             fi as u32,
                             obj,
                             resolution,
-                            Some(d),
+                            &layout.global_flags,
                             rela.sym(),
                         ) {
                             continue;

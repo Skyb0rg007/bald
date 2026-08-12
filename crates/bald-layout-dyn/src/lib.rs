@@ -11,9 +11,7 @@ use bald_elf::*;
 use bald_input::FileRef;
 use bald_layout_types::*;
 pub use bald_reloc::relr_addresses;
-use bald_reloc::{
-    ScanResult, base_relative_global, base_relative_target, interposable_gidx, scan_file,
-};
+use bald_reloc::{ScanResult, base_relative_target_cached, interposable_gidx, scan_file};
 use bald_resolve::{Definition, Resolution};
 
 /// O(1) name tag for the auto-export Bloom prescreen: length plus the
@@ -65,6 +63,7 @@ pub struct DynShape {
     /// scanned sections — the write-phase dynamic-relocation emitters walk
     /// this instead of re-streaming every relocation.
     pub abs64_sites: Vec<Vec<(u32, u32)>>,
+    pub global_flags: Vec<u8>,
     pub dyn_info: Option<DynInfo>,
     pub iplt_sec: Option<u32>,
     pub igot_sec: Option<u32>,
@@ -87,6 +86,7 @@ pub struct ScanPre {
     export_node: FxHashMap<u32, usize>,
     explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
     preemptible: FxHashSet<u32>,
+    global_flags: Vec<u8>,
     per_file_got: Vec<ScanResult>,
 }
 
@@ -470,6 +470,7 @@ pub fn scan_pre(
         export_node,
         explicit_ver,
         preemptible,
+        global_flags: gflags,
         per_file_got,
     })
 }
@@ -550,6 +551,7 @@ pub fn build_dynamic_shape(
         export_node,
         explicit_ver,
         preemptible,
+        mut global_flags,
         per_file_got,
     } = pre;
     smark("exports+preempt+scan");
@@ -1020,6 +1022,37 @@ pub fn build_dynamic_shape(
         Some(d)
     };
 
+    // Finalize the dense base-relative bit now that canonical PLT/COPY and
+    // preemption decisions are known. The scan built every non-dynamic
+    // definition's answer already; only DSO definitions with executable-local
+    // canonical addresses need setting, while preemptible exports must clear.
+    if let Some(d) = &dyn_info
+        && !d.shared
+    {
+        for &gidx in d.plt_map.keys() {
+            if matches!(
+                resolution.globals[gidx as usize].def,
+                Definition::Dynamic { .. }
+            ) {
+                global_flags[gidx as usize] |= bald_reloc::GF_BASE_REL;
+            }
+        }
+        for &(gidx, _) in &d.copies {
+            global_flags[gidx as usize] |= bald_reloc::GF_BASE_REL;
+        }
+    }
+    for &gidx in &preemptible {
+        global_flags[gidx as usize] &= !bald_reloc::GF_BASE_REL;
+    }
+    #[cfg(debug_assertions)]
+    for gidx in 0..resolution.globals.len() as u32 {
+        debug_assert_eq!(
+            global_flags[gidx as usize] & bald_reloc::GF_BASE_REL != 0,
+            bald_reloc::base_relative_global(files, resolution, dyn_info.as_ref(), gidx),
+            "cached base-relative classification differs for global {gidx}"
+        );
+    }
+
     // --- Count, in one pass over the absolute-64 data relocations, the two
     // kinds of dynamic reloc they can turn into:
     //   * an image-slide RELATIVE reloc when the target is base-relative
@@ -1050,12 +1083,11 @@ pub fn build_dynamic_shape(
                     // list instead of every relocation in the file.
                     for &(shndx, ri) in &abs64_ref[fi] {
                         let rela = &obj.relas_for(shndx as usize)?[ri as usize];
-                        let base_rel = base_relative_target(
-                            files,
+                        let base_rel = base_relative_target_cached(
                             fi as u32,
                             obj,
                             resolution,
-                            dyn_ref,
+                            &global_flags,
                             rela.sym(),
                         );
                         if pic && base_rel {
@@ -1095,8 +1127,7 @@ pub fn build_dynamic_shape(
                     let is_glob = dyn_info
                         .as_ref()
                         .is_some_and(|d| d.glob_dat.contains(&gidx));
-                    if !is_glob && base_relative_global(files, resolution, dyn_info.as_ref(), gidx)
-                    {
+                    if !is_glob && global_flags[gidx as usize] & bald_reloc::GF_BASE_REL != 0 {
                         relative_count += 1;
                     }
                 }
@@ -1379,6 +1410,7 @@ pub fn build_dynamic_shape(
         got,
         iplt,
         abs64_sites,
+        global_flags,
         dyn_info,
         iplt_sec,
         igot_sec,

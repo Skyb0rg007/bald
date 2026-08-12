@@ -576,6 +576,29 @@ pub fn base_relative_target(
     }
 }
 
+/// `base_relative_target` using the final dense global flags produced after
+/// dynamic layout settled canonical PLT/COPY and preemption decisions.
+#[inline]
+pub fn base_relative_target_cached(
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    global_flags: &[u8],
+    sym_idx: u32,
+) -> bool {
+    let i = sym_idx as usize;
+    if i >= obj.symbols.len() {
+        return false;
+    }
+    if i >= obj.first_global {
+        let gidx = resolution.file_globals[file_idx as usize][i - obj.first_global];
+        global_flags[gidx as usize] & GF_BASE_REL != 0
+    } else {
+        let sym = &obj.symbols[i];
+        !sym.is_undef() && !sym.is_abs()
+    }
+}
+
 /// May a GOTPCREL reference to this symbol be relaxed to `lea`/direct? Only
 /// when the target has a concrete link-time address. Undefined-weak symbols
 /// (value 0, guarded by `test;je` in the caller) must keep the GOT slot: a
@@ -1269,7 +1292,13 @@ pub fn relr_addresses(
                 let pl = &layout.placements[fi][shndx];
                 let osec = &layout.outsecs[pl.out_sec as usize];
                 let rela = &obj.relas_for(shndx)?[ri as usize];
-                if base_relative_target(files, fi as u32, obj, resolution, Some(d), rela.sym()) {
+                if base_relative_target_cached(
+                    fi as u32,
+                    obj,
+                    resolution,
+                    &layout.global_flags,
+                    rela.sym(),
+                ) {
                     addrs.push(osec.addr + pl.offset + rela.r_offset);
                 }
             }
@@ -1284,7 +1313,7 @@ pub fn relr_addresses(
         match target {
             GotTarget::Global(gidx) => {
                 if !d.glob_dat.contains(&gidx)
-                    && base_relative_global(files, resolution, Some(d), gidx)
+                    && layout.global_flags[gidx as usize] & GF_BASE_REL != 0
                 {
                     addrs.push(slot_at);
                 }

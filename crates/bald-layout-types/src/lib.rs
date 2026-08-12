@@ -494,6 +494,10 @@ pub struct Layout {
     /// scanned (placed, allocated) sections; the dynamic-relocation
     /// emitters walk this instead of every relocation in the link.
     pub abs64_sites: Vec<Vec<(u32, u32)>>,
+    /// Final per-global relocation classification flags. In particular,
+    /// `GF_BASE_REL` incorporates the import/copy/PLT and preemption decisions,
+    /// so dynamic counting and emission need one dense load per target.
+    pub global_flags: Vec<u8>,
     pub iplt_sec: Option<u32>,
     pub igot_sec: Option<u32>,
     pub rela_iplt_sec: Option<u32>,

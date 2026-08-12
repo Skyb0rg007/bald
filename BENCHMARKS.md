@@ -173,6 +173,64 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-12 (round 260): cache final base-relative classifications
+
+The expanded executable corpus exposed a different cold-link remainder from
+round 259's wide-worker scheduling: Rust debug executables repeatedly asked
+whether the same resolved globals move with the image base. That answer is
+needed while sizing dynamic relocations, emitting `.rela.dyn`, and building
+`.relr.dyn`. Each query used to chase `file_globals -> globals -> definition`
+and, for imports, probe the final PLT/COPY maps. On Mise this predicate alone
+accounted for 3.35% of sampled CPU.
+
+The relocation scan already builds one dense flag byte per global. Dynamic
+layout now retains that table and finalizes its `GF_BASE_REL` bit after PLT,
+COPY, and preemption decisions are known. Every later global query is one
+indexed byte load; local symbols keep their direct symbol-table test. A
+debug-build invariant compares every cached bit with the old authoritative
+predicate, so changes to dynamic binding semantics cannot silently make the
+cache stale.
+
+Paired cold compiler-driver replays used fresh tmpfs outputs, `BALD_CACHE=0`,
+the production automatic route, and source-matched PGO builds on both arms:
+
+| captured executable | round 259 ms | round 260 ms | speedup (95% CI) |
+|---|---:|---:|---:|
+| Mise | 814.52 | 765.00 | **1.064x** (1.035-1.094) |
+| Yazi | 294.99 | 278.61 | **1.057x** (1.009-1.112) |
+| Sniffnet | 430.98 | 420.10 | 1.025x (0.999-1.052) |
+| Trunk | 392.37 | 379.04 | **1.035x** (1.010-1.061) |
+| Xplr | 257.96 | 243.91 | 1.059x (0.998-1.120) |
+| iotop | 1350.87 | 1354.73 | 0.997x (0.988-1.009) |
+
+The shipping same-run one-worker instruction gate confirms that the wall wins
+come from less work and shows no displaced regression:
+
+| workload | instruction change |
+|---|---:|
+| W1 | +0.00% |
+| W5 | -0.22% |
+| W6 | **-1.26%** |
+| W8 | **-1.50%** |
+| W10 | -0.52% |
+| musl | +0.16% |
+| W6 null | -0.27% |
+
+Several plausible alternatives were rejected before this representation. A
+per-relocation pair of classified site vectors was end-to-end neutral because
+its allocation and memory traffic repaid the saved output work. A dedicated
+absolute-64 apply fast path regressed Mise 2.6% by perturbing the already
+profile-trained relocation loop. Overlapping ordinary and merge output streams
+was neutral, while sorting all large members by size regressed Mise 4% and
+Sniffnet 9% by destroying output-page locality. Cardinality-estimated merge
+hash reservations reduced rehashing but were also wall-neutral.
+
+All six measured outputs are byte-identical to round 259 and execute. The full
+workspace suite is green (183 ELF integration tests plus AArch64, RISC-V, PE,
+Mach-O, unit and doc tests), as are the available transitive-link and ICF
+corpus checks. The source-matched profile SHA-256 is
+`9cfcd93c215c272257b95266ae6cfd227a1e5a8035553a4f4e2c532bd5fe9d46`.
+
 ## Update - 2026-08-12 (round 259): specialize very-wide cold links
 
 The remaining matched-96 losses had three distinct causes, all outside the
