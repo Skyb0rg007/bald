@@ -213,10 +213,10 @@ win:
 | Rainfrog | 1,141.918 | **814.873** | **0.69819** | **30.2%** |
 | Mise | 759.099 | **545.085** | **0.71930** | **28.1%** |
 
-Spotify and ncspot use 21 pairs, Rainfrog 15, and Mise 31; all 88 links
-succeeded. The nearest excluded shapes remain neutral: Cargo Seek at 499
-inputs measured 0.999 automatic/disabled with the arms reversed, and Helix's
-371 MiB output at 442 inputs measured 1.002.
+Spotify and ncspot use 21 pairs, Rainfrog 15, and Mise 31; all 88 pairs (176
+measured links) succeeded. The nearest excluded shapes remain neutral: Cargo
+Seek at 499 inputs measured 0.999 automatic/disabled with the arms reversed,
+and Helix's 371 MiB output at 442 inputs measured 1.002.
 
 The same-run one-worker gate against round 265 passes all seven rows: W1
 -0.51%, W5 +0.25%, W6 -0.08%, W8 -0.68%, W10 -0.26%, musl -0.49%, and W6
