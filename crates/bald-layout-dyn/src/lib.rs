@@ -152,14 +152,19 @@ pub fn scan_prepare(
     // Their versym comes from this version, not the version-script node.
     let mut explicit_ver: FxHashMap<u32, (Vec<u8>, bool)> = FxHashMap::default();
     if shared || export_dynamic {
-        for (gidx, g) in resolution.globals.iter().enumerate() {
+        // Export-dynamic Rust executables can have hundreds of thousands of
+        // resolved globals. Classification is independent per global and the
+        // indexed parallel collect preserves resolution order, which is also
+        // dynsym order. Keep ordinary export tables serial to avoid paying a
+        // pool dispatch for a sub-millisecond scan.
+        let classify = |(gidx, g): (usize, &bald_resolve::Global)| {
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
                     // --exclude-libs: definitions pulled from the named
                     // archives are treated as hidden for export purposes.
                     if excluded_from_exports(&obj.name, exclude_libs) {
-                        continue;
+                        return None;
                     }
                     // STV_DEFAULT (0) and STV_PROTECTED (3) are both exported;
                     // protected additionally binds non-interposably (below).
@@ -173,27 +178,50 @@ pub fn scan_prepare(
                 _ => false,
             };
             if !exported_vis {
-                continue;
+                return None;
             }
             // A `.symver` name (foo@VER / foo@@VER) exports under its base name;
             // version scripts match the base too. The explicit version, if any,
             // overrides the node-derived versym below.
             let (base, symver) = split_symver(g.name);
-            if let Some(vs) = version_script {
+            let node = if let Some(vs) = version_script {
                 // classify → Some(node) exports (with that node's version);
                 // None means a `local:` pattern hid the symbol.
-                if let Some(node) = vs.classify(base) {
-                    export_node.insert(gidx as u32, node);
-                    exports.push(gidx as u32);
-                    if let Some((ver, default)) = symver {
-                        explicit_ver.insert(gidx as u32, (ver.to_vec(), default));
-                    }
-                }
+                Some(vs.classify(base)?)
             } else {
-                exports.push(gidx as u32);
-                if let Some((ver, default)) = symver {
-                    explicit_ver.insert(gidx as u32, (ver.to_vec(), default));
-                }
+                None
+            };
+            Some((
+                gidx as u32,
+                node,
+                symver.map(|(ver, default)| (ver.to_vec(), default)),
+            ))
+        };
+        let classified: Vec<_> = if resolution.globals.len() >= 4_096 {
+            resolution
+                .globals
+                .par_iter()
+                .enumerate()
+                .filter_map(classify)
+                .collect()
+        } else {
+            resolution
+                .globals
+                .iter()
+                .enumerate()
+                .filter_map(classify)
+                .collect()
+        };
+        exports.reserve(classified.len());
+        export_node.reserve(classified.len().min(64));
+        explicit_ver.reserve(classified.len().min(64));
+        for (gidx, node, symver) in classified {
+            exports.push(gidx);
+            if let Some(node) = node {
+                export_node.insert(gidx, node);
+            }
+            if let Some(symver) = symver {
+                explicit_ver.insert(gidx, symver);
             }
         }
     }
@@ -610,6 +638,7 @@ pub fn build_dynamic_shape(
             }
         }
     }
+    smark("scan-fold");
 
     // --- Classify imports: functions get canonical PLT entries; data with
     // direct references gets COPY relocations; GOT-only references get
@@ -633,9 +662,9 @@ pub fn build_dynamic_shape(
             abs_imports: Vec::new(),
             dynsyms: Vec::new(),
             dynsym_hashes: Vec::new(),
-            dynsym_map: FxHashMap::default(),
+            dynsym_map: DynsymMap::default(),
             dynstr: vec![0],
-            name_off: FxHashMap::default(),
+            dynsym_name_offs: Vec::new(),
             needed_off: Vec::new(),
             copy_aliases: Vec::new(),
             interp_sec: None,
@@ -728,6 +757,7 @@ pub fn build_dynamic_shape(
                 }
             }
         }
+        smark("import-classify");
         // --version-script: assign a version index to each node. Named nodes
         // get indices 2.. (index 1 is the base "filename" version, defined only
         // when at least one named version exists); anonymous nodes map to
@@ -840,21 +870,79 @@ pub fn build_dynamic_shape(
         // of thousands of symbols, making the two serial name scans the
         // write-phase tail; cache only that qualitatively different shape.
         let cache_dynsym_hashes = d.copies.len() + d.exports.len() >= 4_096;
-        for gidx in dynsym_order {
-            let idx = d.dynsyms.len() as u32 + 1;
-            d.dynsym_map.insert(gidx, idx);
-            d.dynsyms.push(gidx);
-            let off = d.dynstr.len() as u32;
-            d.name_off.insert(gidx, off);
-            // .dynsym carries the base name; any .symver version lives in the
-            // parallel .gnu.version (versym) entry, not the string.
-            let base = split_symver(resolution.globals[gidx as usize].name).0;
-            if cache_dynsym_hashes {
-                d.dynsym_hashes.push(dynamic_symbol_hashes(base));
-            }
-            d.dynstr.extend_from_slice(base);
-            d.dynstr.push(0);
+        let dynsym_count = dynsym_order.len();
+        if cache_dynsym_hashes {
+            d.dynsym_map.make_dense(resolution.globals.len());
+        } else {
+            d.dynsyms.reserve(dynsym_count);
+            d.dynsym_name_offs.reserve(dynsym_count);
+            d.dynsym_map.reserve(dynsym_count);
         }
+        if cache_dynsym_hashes {
+            // At this scale the names occupy many MiB. Determine their exact
+            // offsets in dynsym order, resize once, then copy and hash the
+            // disjoint strings in parallel. The serial fold below only fills
+            // the index table; it no longer scans or copies name bytes.
+            let names: Vec<&[u8]> = dynsym_order
+                .par_iter()
+                .map(|&gidx| split_symver(resolution.globals[gidx as usize].name).0)
+                .collect();
+            let mut name_offsets = Vec::with_capacity(names.len());
+            let mut next = d.dynstr.len();
+            for name in &names {
+                name_offsets.push(next as u32);
+                next += name.len() + 1;
+            }
+            // Leave room for DT_NEEDED/version strings appended below. An
+            // exact-capacity resize made the first small append reallocate
+            // and copy the entire multi-MiB dynstr.
+            d.dynstr.reserve(next - d.dynstr.len() + (64 << 10));
+            d.dynstr.resize(next, 0);
+            struct DynstrOut(*mut u8);
+            unsafe impl Sync for DynstrOut {}
+            impl DynstrOut {
+                unsafe fn write(&self, off: usize, name: &[u8]) {
+                    // SAFETY: guaranteed by the caller.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(name.as_ptr(), self.0.add(off), name.len());
+                        *self.0.add(off + name.len()) = 0;
+                    }
+                }
+            }
+            let dynstr = DynstrOut(d.dynstr.as_mut_ptr());
+            d.dynsym_hashes = names
+                .par_iter()
+                .zip(name_offsets.par_iter())
+                .map(|(&name, &off)| {
+                    // SAFETY: the prefix sum assigns every name its own
+                    // in-bounds range, including one trailing NUL byte.
+                    unsafe {
+                        dynstr.write(off as usize, name);
+                    }
+                    dynamic_symbol_hashes(name)
+                })
+                .collect();
+            let first_idx = d.dynsyms.len() as u32 + 1;
+            for (i, &gidx) in dynsym_order.iter().enumerate() {
+                d.dynsym_map.insert(gidx, first_idx + i as u32);
+            }
+            d.dynsyms = dynsym_order;
+            d.dynsym_name_offs = name_offsets;
+        } else {
+            for gidx in dynsym_order {
+                let idx = d.dynsyms.len() as u32 + 1;
+                d.dynsym_map.insert(gidx, idx);
+                d.dynsyms.push(gidx);
+                let off = d.dynstr.len() as u32;
+                d.dynsym_name_offs.push(off);
+                // .dynsym carries the base name; any .symver version lives in
+                // the parallel .gnu.version (versym) entry, not the string.
+                let base = split_symver(resolution.globals[gidx as usize].name).0;
+                d.dynstr.extend_from_slice(base);
+                d.dynstr.push(0);
+            }
+        }
+        smark("dynsym-names");
         // DT_NEEDED: every explicitly-listed DSO, plus any --as-needed DSO
         // that the link actually bound a symbol to. import_order holds exactly
         // the globals that resolved to a DSO definition.
@@ -914,6 +1002,7 @@ pub fn build_dynamic_shape(
                 }
             }
         }
+        smark("copy-aliases");
 
         // Symbol versioning: assign an index to each (DSO, version) an import
         // binds to, grouped into per-DSO Verneed entries, and build the
@@ -1009,6 +1098,7 @@ pub fn build_dynamic_shape(
                 }
             }
         }
+        smark("versions");
 
         // Reserve .bss space for COPY-relocated objects (offsets for now;
         // converted to addresses once .bss has one). Copies of aliased DSO
@@ -1041,6 +1131,7 @@ pub fn build_dynamic_shape(
                 by_src.insert((dso, src_val), d.copies[i].1);
             }
         }
+        smark("copies");
         // Defined exports (copies + aliases for an executable, or the export
         // set for a shared library) occupy the dynsym tail; the preceding
         // entries (null + undefined imports) are not hashed.
@@ -1094,7 +1185,7 @@ pub fn build_dynamic_shape(
     // two full passes over every relocation, each recomputing
     // base_relative_target. Predicates match the apply pass exactly so counting
     // and emission agree — a mismatch would corrupt .rela.dyn.
-    smark("merge+classify");
+    smark("base-relative");
     let mut relative_count: u64 = 0;
     let mut symbolic_count: u64 = 0;
     if pic || dyn_info.is_some() {

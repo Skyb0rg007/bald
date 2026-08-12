@@ -343,10 +343,13 @@ pub struct DynInfo {
     /// including copy aliases. Large export tables build it while appending
     /// dynstr; ordinary dynamic links leave it empty.
     pub dynsym_hashes: Vec<(u32, u32)>,
-    pub dynsym_map: FxHashMap<u32, u32>,
+    /// Dynsym index by global index. Ordinary links retain the sparse map;
+    /// huge export tables use a dense vector to avoid building a second
+    /// six-figure hash table.
+    pub dynsym_map: DynsymMap,
     pub dynstr: Vec<u8>,
-    /// gidx -> offset of its name in dynstr.
-    pub name_off: FxHashMap<u32, u32>,
+    /// Dynstr offset per entry in `dynsyms`, in the same order.
+    pub dynsym_name_offs: Vec<u32>,
     /// dynstr offsets of DT_NEEDED sonames.
     pub needed_off: Vec<u32>,
     /// Extra dynsym entries for DSO-side aliases of copy-relocated symbols
@@ -394,6 +397,48 @@ pub struct DynInfo {
     pub gnu_version_d_sec: Option<u32>,
     /// Number of Dyn entries in .dynamic (including DT_NULL).
     pub dyn_count: u64,
+}
+
+pub enum DynsymMap {
+    Sparse(FxHashMap<u32, u32>),
+    Dense(Vec<u32>),
+}
+
+impl Default for DynsymMap {
+    fn default() -> Self {
+        Self::Sparse(FxHashMap::default())
+    }
+}
+
+impl DynsymMap {
+    pub fn reserve(&mut self, additional: usize) {
+        if let Self::Sparse(map) = self {
+            map.reserve(additional);
+        }
+    }
+
+    pub fn make_dense(&mut self, globals: usize) {
+        *self = Self::Dense(vec![0; globals]);
+    }
+
+    pub fn insert(&mut self, gidx: u32, dynidx: u32) {
+        match self {
+            Self::Sparse(map) => {
+                map.insert(gidx, dynidx);
+            }
+            Self::Dense(map) => map[gidx as usize] = dynidx,
+        }
+    }
+
+    #[inline]
+    pub fn index(&self, gidx: u32) -> u32 {
+        let value = match self {
+            Self::Sparse(map) => map[&gidx],
+            Self::Dense(map) => map[gidx as usize],
+        };
+        debug_assert_ne!(value, 0, "global is missing from dynsym");
+        value
+    }
 }
 
 /// One .gnu.version_d (Verdef) record we define for our own exports.

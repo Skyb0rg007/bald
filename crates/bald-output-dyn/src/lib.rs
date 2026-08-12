@@ -61,7 +61,8 @@ pub fn write_dynamic(
     } else {
         Vec::new()
     };
-    for &gidx in &d.dynsyms {
+    debug_assert_eq!(d.dynsyms.len(), d.dynsym_name_offs.len());
+    for (&gidx, &name_off) in d.dynsyms.iter().zip(&d.dynsym_name_offs) {
         let g = &resolution.globals[gidx as usize];
         // Exports (defined symbols we publish for a shared library or to
         // satisfy versioned refs) get DEFINED entries pointing at their
@@ -141,7 +142,7 @@ pub fn write_dynamic(
             }
         }
         dynsyms.push(Sym {
-            st_name: d.name_off[&gidx],
+            st_name: name_off,
             st_info,
             st_other,
             st_shndx: shndx,
@@ -296,7 +297,8 @@ pub fn write_dynamic(
                 );
                 let r = Rela {
                     r_offset: slot_addr,
-                    r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
+                    r_info: ((d.dynsym_map.index(gidx) as u64) << 32)
+                        | layout.arch.r_jump_slot() as u64,
                     r_addend: 0,
                 };
                 let off = (rp.offset + i as u64 * 24) as usize;
@@ -319,7 +321,7 @@ pub fn write_dynamic(
             })?;
             let r = Rela {
                 r_offset: layout.got_addr + slot,
-                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_glob_dat() as u64,
+                r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_glob_dat() as u64,
                 r_addend: 0,
             };
             out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -328,7 +330,7 @@ pub fn write_dynamic(
         for &(gidx, addr) in &d.copies {
             let r = Rela {
                 r_offset: addr,
-                r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_copy() as u64,
+                r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_copy() as u64,
                 r_addend: 0,
             };
             out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -349,7 +351,7 @@ pub fn write_dynamic(
                     resolution.globals[g as usize].def,
                     bald_resolve::Definition::Dynamic { .. }
                 ) || d.preemptible.contains(&g);
-                bound.then(|| d.dynsym_map[&g])
+                bound.then(|| d.dynsym_map.index(g))
             };
             let target_value = |t: GotTarget| -> u64 {
                 match t {
@@ -621,7 +623,8 @@ pub fn write_dynamic(
             for &(at, gidx, addend) in &abs64_symbolic {
                 let r = Rela {
                     r_offset: at,
-                    r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_abs64() as u64,
+                    r_info: ((d.dynsym_map.index(gidx) as u64) << 32)
+                        | layout.arch.r_abs64() as u64,
                     r_addend: addend,
                 };
                 out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
@@ -982,7 +985,7 @@ fn write_plt_aarch64(
         write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
             r_addend: 0,
         };
         let off = (rp.offset + i as u64 * 24) as usize;
@@ -1038,7 +1041,7 @@ fn write_plt_riscv64(
         );
         let r = Rela {
             r_offset: slot_addr,
-            r_info: ((d.dynsym_map[&gidx] as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
             r_addend: 0,
         };
         let off = (rp.offset + i as u64 * 24) as usize;

@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-261 rounds of updates follow, newest first. This section is the distillation:
+262 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,75 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-12 (round 262): build huge export tables in parallel
+
+Round 261 removed Xplr's second dynamic-name hash walk, but its approximately
+158k `-rdynamic` exports still made three large serial structures before output.
+The export-visibility scan is now parallel once the resolved-global table has
+at least 4096 entries, with indexed collection preserving deterministic dynsym
+order. Huge dynamic tables then compute exact string offsets, fill `.dynstr`,
+and calculate both ELF hashes in parallel. Their global-to-dynsym lookup is a
+dense vector instead of a second six-figure hash table. Ordinary dynamic links
+retain the sparse map and serial string path, avoiding dispatch and dense-table
+costs at small sizes.
+
+Mise exposed a different SHF_MERGE shape: 71% of its representative fragments
+are distinct and their names average more than 110 bytes, while the previously
+tuned debug corpora are only 20-30% distinct with shorter fragments. Large
+merge sets whose representative bytes average at least 96 bytes now reserve
+75% of their final dictionaries; the established 30% policy remains in place
+for duplicate-heavy sets. This prevents a costly grow-and-rehash pass without
+returning to the old worst-case reservation for every fragment.
+
+An 11-pair fresh-output replay against the round 261 PGO binary measured Xplr
+at 272.62 -> 213.00 ms, with a paired candidate/control ratio of 0.788
+(**1.270x speedup**). Mise was unresolved: its arm medians were 883.85 ->
+876.59 ms, but its paired candidate/control ratio was 1.012. The reservation
+removes measured hash-table work but is below this host's end-to-end noise.
+
+The final nine-pair cold standings use fresh outputs, `BALD_CACHE=0`, the
+production automatic route, and the same compiler-driver capture in each arm.
+A Wild/Bald ratio above one is a Bald win:
+
+| captured executable | Bald median ms | Wild median ms | Wild/Bald paired ratio |
+|---|---:|---:|---:|
+| Xplr | 209.43 | 275.86 | **1.322x** |
+| Sniffnet | 552.22 | 616.88 | **1.119x** |
+| Trunk | 546.93 | 593.55 | **1.103x** |
+| Yazi | 305.28 | 308.22 | **1.034x** |
+| Mise | 910.07 | 742.66 | 0.815x |
+
+Thus Bald now wins four of these five enlarged-corpus links. Mise is the one
+remaining loss: it takes about 22.5% more wall time than Wild in this run.
+Fresh `perf stat` and phase traces explain why. Bald retires only about 14.3B
+instructions to Wild's 37.2B, but averages approximately 11 CPUs to Wild's 51;
+their output phases are already at parity, leaving expansion, resolution/GC,
+and layout as the gap. Raising Bald's worker ceiling from 16 through 64 was
+flat or slower. Splitting eager objects, lazy archive objects, or individual
+archive members into separate GC pipelines also moved or increased the cost:
+the existing combined precompute already overlaps the two large sets, while
+the member pipeline damaged allocation and traversal locality. All of those
+structural experiments were reverted.
+
+The final same-run one-worker instruction gate against round 261 remained well
+inside its +1.5% regression limit:
+
+| workload | instruction change |
+|---|---:|
+| W1 | -0.06% |
+| W5 | +0.09% |
+| W6 | -0.03% |
+| W8 | -0.33% |
+| W10 | +0.06% |
+| musl | -0.08% |
+| W6 null | -0.13% |
+
+Xplr and Mise outputs are byte-identical to round 261 and both execute. The
+full workspace suite is green. The source-matched PGO profile SHA-256 is
+`713897fca416a9fc83a4e69c0392c4a9284306c6668a227b68a262466eac0b92`; the
+shipping Bald binary SHA-256 is
+`a3de4c0248a040abec47ea13a0496cfca7d7c40e6c719c5bbb6c1266102d91be`.
 
 ## Update - 2026-08-12 (round 261): remove the dense-fan-in bootstrap and cache export hashes
 

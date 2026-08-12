@@ -1453,16 +1453,35 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
         }
     }
     let representative_frags: usize = representative_frags_by_name.iter().sum();
-    // Debug-heavy links are about 29% distinct fragments (W10: 121k/417k).
-    // Reserve 30% per output name once so hashbrown selects the same final
-    // bucket count it would reach by repeated growth, without re-reading
-    // fragment bytes to reconstruct omitted hashes. The old worst-case
-    // pre-size reserved for every fragment and committed 4x the eventual
-    // table footprint; this estimate tracks the observed distinct set.
+    // Debug-heavy links are usually about 20-30% distinct fragments. A second
+    // shape also exists: long Rust names can be mostly unique (Mise: 71%),
+    // and starting those tables at 30% forces hashbrown to re-read the name
+    // bytes while growing. Average fragment length separates the shapes in
+    // the expanded corpus (unique-heavy > 110 B; duplicate-heavy < 80 B), so
+    // reserve 75% only beyond a conservative 96-byte boundary. Both forms
+    // select close to the bucket count they would eventually grow to, without
+    // the old worst-case reservation for every fragment.
     let many_merge_frags = representative_frags >= 65_536;
+    let unique_heavy = representative_frags >= 65_536 && {
+        let representative_bytes: u64 = merge_inputs
+            .iter()
+            .enumerate()
+            .filter(|&(si, _)| representatives[si] as usize == si)
+            .map(|(_, &(file_idx, shndx))| {
+                files[file_idx as usize].sections[shndx as usize].sh_size
+            })
+            .sum();
+        representative_bytes >= representative_frags as u64 * 96
+    };
     let initial_table_capacity: Vec<usize> = representative_frags_by_name
         .iter()
-        .map(|&n| n.saturating_mul(3) / (10 * SHARDS))
+        .map(|&n| {
+            if unique_heavy {
+                n.saturating_mul(3) / (4 * SHARDS)
+            } else {
+                n.saturating_mul(3) / (10 * SHARDS)
+            }
+        })
         .collect();
     // Every content shard walks the same merge-input list. Resolve each
     // section's immutable byte view once here instead of making as many as
