@@ -39,24 +39,34 @@ pub enum GotUse {
     Slot,
 }
 
-pub fn classify_gotpcrel(rtype: u32, sec: &[u8], r_offset: u64, addend: i64) -> GotUse {
+pub fn classify_gotpcrel(
+    rtype: u32,
+    sec: &[u8],
+    r_offset: u64,
+    addend: i64,
+    executable: bool,
+) -> GotUse {
     // Relaxation requires the standard -4 addend (value points at the end of
     // the 4-byte field, i.e. the next instruction).
     if addend != -4 {
         return GotUse::Slot;
     }
     let off = r_offset as usize;
-    if off < 3 || off + 4 > sec.len() {
+    if off < 2 || off + 4 > sec.len() {
         return GotUse::Slot;
     }
     match rtype {
         R_X86_64_REX_GOTPCRELX => {
             // REX.W prefix + 8b /r (mov r64, m64) with RIP-relative modrm.
-            let rex = sec[off - 3];
-            let opcode = sec[off - 2];
-            let modrm = sec[off - 1];
-            if (0x48..=0x4f).contains(&rex) && opcode == 0x8b && modrm & 0xc7 == 0x05 {
-                GotUse::RelaxMovToLea
+            if off >= 3 {
+                let rex = sec[off - 3];
+                let opcode = sec[off - 2];
+                let modrm = sec[off - 1];
+                if (0x48..=0x4f).contains(&rex) && opcode == 0x8b && modrm & 0xc7 == 0x05 {
+                    GotUse::RelaxMovToLea
+                } else {
+                    GotUse::Slot
+                }
             } else {
                 GotUse::Slot
             }
@@ -65,6 +75,28 @@ pub fn classify_gotpcrel(rtype: u32, sec: &[u8], r_offset: u64, addend: i64) -> 
             // ff /2 (call m64) with RIP-relative modrm.
             if sec[off - 2] == 0xff && sec[off - 1] == 0x15 {
                 GotUse::RelaxCallToDirect
+            } else {
+                GotUse::Slot
+            }
+        }
+        // Rust's current x86-64 codegen uses legacy GOTPCREL for -fno-plt
+        // indirect calls and address loads, even when the final target binds
+        // locally. The relocation's opcode is not an assembler promise as it
+        // is for GOTPCRELX, so inspect the complete instruction form before
+        // applying the same length-preserving rewrites. The caller separately
+        // proves the symbol is non-preemptible and has a concrete address.
+        R_X86_64_GOTPCREL if executable => {
+            if sec[off - 2] == 0xff && sec[off - 1] == 0x15 {
+                GotUse::RelaxCallToDirect
+            } else if off >= 3 {
+                let rex = sec[off - 3];
+                let opcode = sec[off - 2];
+                let modrm = sec[off - 1];
+                if (0x48..=0x4f).contains(&rex) && opcode == 0x8b && modrm & 0xc7 == 0x05 {
+                    GotUse::RelaxMovToLea
+                } else {
+                    GotUse::Slot
+                }
             } else {
                 GotUse::Slot
             }
@@ -1121,7 +1153,13 @@ pub fn scan_file(
                         None => si < obj.first_global && !obj.symbols[si].is_undef(),
                     };
                     if !relaxable
-                        || classify_gotpcrel(rt, sec, rela.r_offset, rela.r_addend) == GotUse::Slot
+                        || classify_gotpcrel(
+                            rt,
+                            sec,
+                            rela.r_offset,
+                            rela.r_addend,
+                            obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0,
+                        ) == GotUse::Slot
                     {
                         keys.push(GotEntry::Addr(target_of(gidx, file_idx, sym_idx)));
                     }

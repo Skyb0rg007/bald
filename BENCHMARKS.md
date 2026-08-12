@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-263 rounds of updates follow, newest first. This section is the distillation:
+264 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,62 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-12 (round 264): relax legacy Rust GOT references
+
+Mise's remaining output cost came from LLVM-generated x86-64 Rust objects that
+use plain `R_X86_64_GOTPCREL`, rather than the newer GOTPCRELX relocation, for
+local indirect calls and address loads. Bald consequently allocated and filled
+a GOT slot and dynamic relocation even after resolution had proved that the
+definition was concrete and non-preemptible.
+
+Plain GOTPCREL can also describe arbitrary data, so this is not treated as an
+unconditional assembler promise. The scan and apply passes now perform the
+same conservative classification: the relocation must be in an executable
+input section, carry the standard `-4` addend, match the complete RIP-relative
+`call *` or REX.W `mov` instruction form, and target a concrete
+non-preemptible definition. Imports, preemptible symbols, undefined weak
+symbols, other opcodes, and non-executable sections retain real GOT slots.
+Integration tests cover the relaxed call/load, undefined-weak fallback, and a
+data relocation deliberately preceded by call-like bytes.
+
+On Mise this removes roughly 306k address GOT entries. Relative dynamic
+relocations fall from 567,757 to 261,471, and the output shrinks from
+815,780,256 to 805,978,528 bytes. A same-run one-worker instruction gate
+against round 263 records the intended large Rust effect without a displaced
+regression:
+
+| workload | instruction change |
+|---|---:|
+| W1 | +0.38% |
+| W5 | +1.08% |
+| W6 | +0.88% |
+| W8 | +0.14% |
+| W10 | **-3.78%** |
+| musl | +0.36% |
+| W6 null | +0.22% |
+
+Alternating fresh-output pairs with the final retrained binary against round
+263's source-matched PGO build improved every captured Rust executable: Xplr
+0.965, Yazi 0.915, Trunk 0.937, Sniffnet 0.979, and Mise 0.978
+candidate/control. The first four use 12 pairs and Mise uses 16; all links
+succeeded. The matching PGO-vs-PGO Bald/Wild ratios were 0.696, 0.841, 0.860,
+0.820, and 0.928. Because Mise was previously inside order-dependent noise, two
+additional 31-pair runs reversed the arms: Bald was 3.6% faster with Wild
+first and 5.2% faster with Bald first. Mise therefore moves from near parity
+to a reproducible Bald win on this host.
+
+The remaining giant-output experiments did not survive A/B measurement.
+Per-shard merge staging regressed about 1%; overlapping the ordinary and merge
+writers was neutral to slower; synchronous `MADV_POPULATE_WRITE` regressed
+about 56%; output-order job sorting was direction-sensitive; compacting
+`LazySym` regressed about 1%; and discarding output chunks as build-ID hashing
+finished regressed about 1.5%. All are reverted. The full release workspace
+suite and routing checks pass, and the deterministic instruction gate is
+green. The source-matched PGO profile SHA-256 is
+`7575700ac24197fbf538b606942d954091334198c57c3c187f5e6ea8fd180061`; the
+shipping Bald binary SHA-256 is
+`deedbe04a2fcb288cbd7e9f0cbac12b7b001de3605d9acc6209dc90aa4edbda2`.
 
 ## Update - 2026-08-12 (round 263): overlap GC preparation with extraction
 

@@ -84,7 +84,9 @@ Every design decision below is aimed at one of those buckets.
 - Relocations: `64`, `32`, `32S`, `16`, `8`, `PC64`, `PC32`, `PC16`, `PC8`,
   `PLT32` (static → direct call), `GOTPC32`, and the `GOTPCREL` family with
   psABI relaxation (`mov` → `lea` for `REX_GOTPCRELX`, `call *` → direct
-  `call` for `GOTPCRELX`) with real GOT slots as fallback
+  `call` for `GOTPCRELX`), plus exact-form relaxation of legacy `GOTPCREL`
+  code references to concrete non-preemptible definitions, with real GOT
+  slots as fallback
 - Weak/strong/common symbol semantics, weak-undef → 0
 - Linker-defined symbols: `__ehdr_start`, `__bss_start`, `_edata`, `_end`,
   `_GLOBAL_OFFSET_TABLE_`, `__init_array_start/end`, …

@@ -768,7 +768,13 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                     layout.dynamic.as_ref().map(|d| &d.preemptible),
                     rela.sym(),
                 ) {
-                    classify_gotpcrel(rtype, src, rela.r_offset, a)
+                    classify_gotpcrel(
+                        rtype,
+                        src,
+                        rela.r_offset,
+                        a,
+                        obj.sections[job.shndx as usize].sh_flags & SHF_EXECINSTR != 0,
+                    )
                 } else {
                     GotUse::Slot
                 };
