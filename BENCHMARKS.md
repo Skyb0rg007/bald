@@ -173,6 +173,57 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-12 (round 267): overlap giant-output copy and merge writing
+
+Round 266 removed the page-fault contention that had made overlapping output
+writers neutral or slower. The post-route traces then exposed a 38-62 ms
+deduplicated-SHF_MERGE writer serialized after ordinary copy on Spotify,
+ncspot, and Mise; Rainfrog's ordinary copy remained much longer, but still
+left merge writing on its critical path.
+
+Fresh links whose early prepared mapping covers an output of at least 256 MiB
+now run ordinary copy/relocation and retained merge-stream writing together.
+The writers are disjoint: fresh ordinary jobs exclude `MERGE_SEC`, while every
+retained stream targets a merge output section. Reused outputs deliberately
+keep the old ordering because their inline gap clearing may cover ranges that
+merge fragments later fill. The largest retained streams are also divided
+into stealable 4,096-write pieces; 2,048 was neutral against that choice and
+8,192 regressed Mise by 3.3%.
+
+Against round 266, alternating fresh-output pairs measured Spotify 0.96383
+(-3.6%), ncspot 0.97711 (-2.3%), and Mise 0.99095 (-0.9%). A same-binary
+Rainfrog on/off run isolated the new scheduling from PGO layout and measured
+0.98071 (-1.9%, 21 pairs). All outputs succeeded. The source-matched PGO
+comparison still clears the 20% target on every giant application:
+
+| captured executable | Wild PGO median ms | Bald PGO median ms | paired Bald/Wild | Bald lead |
+|---|---:|---:|---:|---:|
+| Spotify Player | 432.109 | **262.617** | **0.60314** | **39.7%** |
+| ncspot | 427.820 | **258.801** | **0.57882** | **42.1%** |
+| Mise | 752.083 | **522.570** | **0.69892** | **30.1%** |
+| Rainfrog | 1,163.598 | **811.723** | **0.70069** | **29.9%** |
+
+Those comparisons use 15 pairs per application and validate all 120 outputs.
+The canonical PGO corpus, not the held-out applications, trained both linkers.
+After retraining Bald for the changed write control flow, the same-run
+one-worker gate against round 266 is green: W1 -0.19%, W5 +0.66%, W6 +0.16%,
+W8 +0.28%, W10 +0.46%, musl +0.48%, and W6 null +0.05%.
+
+Three measured dead ends define the next wall. Reducing final
+`MADV_DONTNEED` concurrency from 16 workers to eight was neutral and four was
+2.5% slower on Mise. Splitting Rainfrog's 71 MiB DuckDB member by section made
+that member 14 ms faster but the full write 19 ms slower from bandwidth
+contention (wall +0.9%). Only 2-5% of the 0.9-2.1 million retained merge runs
+are adjacent in both source and output, so coalescing cannot remove enough
+copies. A Rainfrog profile attributes only 5.5% of user cycles to raw memcpy;
+relocation application and merge scan/dedup/comparison dominate instead.
+
+The release workspace suite and execute-what-you-link corpus check pass. The
+regenerated PGO profile SHA-256 is
+`62c2901afdfb0a2060843e9b2ebc39f4d0b9c6658fb4527416619e0673917a07`;
+the shipping binary SHA-256 is
+`0c800c5e8256690d3e1db897fbca941889d89a4ef1af6072ec040468ccc06c91`.
+
 ## Update - 2026-08-12 (round 266): route output paging by input pressure
 
 Round 265 deliberately enabled early output faulting only for Mise. The larger

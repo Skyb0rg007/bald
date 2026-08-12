@@ -478,6 +478,49 @@ pub fn write(
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
             }
         };
+        // Giant links have enough independent copy and merge work to hide one
+        // behind the other. Below this point the extra competing rayon tree is
+        // neutral or slightly slower; the large application corpus starts at
+        // roughly 350 MiB, while the traditional linker suite is below 100.
+        let overlap_merge = !reused
+            && prepared_covers_output
+            && out.len() >= 256 << 20
+            && !layout.merge_writes.is_empty();
+        let split_merge_chunk = overlap_merge.then_some(4096usize);
+        let write_retained_merge = || {
+            // Each retained group targets a SHF_MERGE output section. Fresh
+            // copy jobs explicitly exclude MERGE_SEC, so this may run beside
+            // their writer without sharing an output byte. Reused outputs do
+            // not take this path: their inline gap clearing can cover ranges
+            // that merge fragments subsequently fill.
+            layout.merge_writes.par_iter().for_each(|group| {
+                let osec = &layout.outsecs[group.outsec as usize];
+                if osec.flags & SHF_COMPRESSED != 0 {
+                    return;
+                }
+                let base = osec.offset as usize;
+                let write_chunk = |writes: &[bald_layout_types::MergeWrite]| {
+                    for write in writes {
+                        let dst = base + write.out_off as usize;
+                        // SAFETY: dedup assigns each owner a distinct range
+                        // inside its output section; groups partition owners,
+                        // and chunks partition a group's ordered write stream.
+                        let dst = unsafe {
+                            std::slice::from_raw_parts_mut(
+                                (out_base + dst) as *mut u8,
+                                write.len as usize,
+                            )
+                        };
+                        copy_bytes(dst, write.bytes());
+                    }
+                };
+                if let Some(chunk) = split_merge_chunk.filter(|&n| group.writes.len() > n * 2) {
+                    group.writes.par_chunks(chunk).for_each(write_chunk);
+                } else {
+                    write_chunk(&group.writes);
+                }
+            });
+        };
         if reused {
             jobs.par_iter()
                 .enumerate()
@@ -488,93 +531,100 @@ pub fn write(
             // this is the same filter/build work as build_jobs stage 1, but
             // it now overlaps the independent dynamic/eh and metadata arms,
             // and stages 2/3 plus the temporary flat job vector disappear.
-            let record = bald_input::cache::enabled();
-            let run_file = |file_idx: usize, obj: FileRef| {
-                let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
-                for (shndx, shdr) in obj.sections.iter().enumerate() {
-                    let p = &layout.placements[file_idx][shndx];
-                    if p.out_sec == DROPPED
-                        || p.out_sec == EH_FRAME_SEC
-                        || p.out_sec == MERGE_SEC
-                        || shdr.sh_type == SHT_NOBITS
-                        || shdr.sh_size == 0
-                        || (!layout.icf_folded.is_empty()
-                            && layout.icf_folded.contains(&(file_idx as u32, shndx as u32)))
-                    {
-                        continue;
+            let run_fresh_jobs = || {
+                let record = bald_input::cache::enabled();
+                let run_file = |file_idx: usize, obj: FileRef| {
+                    let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
+                    for (shndx, shdr) in obj.sections.iter().enumerate() {
+                        let p = &layout.placements[file_idx][shndx];
+                        if p.out_sec == DROPPED
+                            || p.out_sec == EH_FRAME_SEC
+                            || p.out_sec == MERGE_SEC
+                            || shdr.sh_type == SHT_NOBITS
+                            || shdr.sh_size == 0
+                            || (!layout.icf_folded.is_empty()
+                                && layout.icf_folded.contains(&(file_idx as u32, shndx as u32)))
+                        {
+                            continue;
+                        }
+                        let osec = &layout.outsecs[p.out_sec as usize];
+                        if osec.is_nobits() || osec.flags & SHF_COMPRESSED != 0 {
+                            continue;
+                        }
+                        let out_off = osec.offset + p.offset;
+                        let size = obj.section_geometry(shndx).0
+                            - layout.deletions.total(file_idx as u32, shndx as u32);
+                        let job = Job {
+                            file: file_idx as u32,
+                            shndx: shndx as u32,
+                            out_off,
+                            size,
+                            addr: osec.addr + p.offset,
+                        };
+                        if record {
+                            file_jobs.push((shndx as u32, out_off, size));
+                        }
+                        run_job(&job, None);
                     }
-                    let osec = &layout.outsecs[p.out_sec as usize];
-                    if osec.is_nobits() || osec.flags & SHF_COMPRESSED != 0 {
-                        continue;
+                    if record && !file_jobs.is_empty() {
+                        bald_input::cache::record_jobs(obj.name, file_jobs);
                     }
-                    let out_off = osec.offset + p.offset;
-                    let size = obj.section_geometry(shndx).0
-                        - layout.deletions.total(file_idx as u32, shndx as u32);
-                    let job = Job {
-                        file: file_idx as u32,
-                        shndx: shndx as u32,
-                        out_off,
-                        size,
-                        addr: osec.addr + p.offset,
-                    };
-                    if record {
-                        file_jobs.push((shndx as u32, out_off, size));
+                };
+                // The indexed walk preserves useful output-page locality, but a
+                // single very large archive member near its end can become an
+                // indivisible relocation tail. Start the largest input beside
+                // the two ordered halves so it cannot sit behind them. Input byte
+                // length is already available and was the best cheap predictor of
+                // that tail; small links and sub-2 MiB maxima keep the plain walk.
+                let heavy = (files.len() >= 64)
+                    .then(|| {
+                        files
+                            .iter()
+                            .enumerate()
+                            .max_by_key(|(_, obj)| obj.data.len())
+                            .unwrap()
+                    })
+                    .filter(|(_, obj)| obj.data.len() >= 2 << 20);
+                if let Some((heavy_idx, &heavy_obj)) = heavy {
+                    if dbg {
+                        eprintln!(
+                            "write.heavy: index={heavy_idx} bytes={} {}",
+                            heavy_obj.data.len(),
+                            heavy_obj.name
+                        );
                     }
-                    run_job(&job, None);
-                }
-                if record && !file_jobs.is_empty() {
-                    bald_input::cache::record_jobs(obj.name, file_jobs);
+                    let (before, from_heavy) = files.split_at(heavy_idx);
+                    let after = &from_heavy[1..];
+                    rayon::join(
+                        || run_file(heavy_idx, heavy_obj),
+                        || {
+                            rayon::join(
+                                || {
+                                    before
+                                        .par_iter()
+                                        .enumerate()
+                                        .for_each(|(i, &obj)| run_file(i, obj));
+                                },
+                                || {
+                                    after
+                                        .par_iter()
+                                        .enumerate()
+                                        .for_each(|(i, &obj)| run_file(heavy_idx + 1 + i, obj));
+                                },
+                            );
+                        },
+                    );
+                } else {
+                    files
+                        .par_iter()
+                        .enumerate()
+                        .for_each(|(i, &obj)| run_file(i, obj));
                 }
             };
-            // The indexed walk preserves useful output-page locality, but a
-            // single very large archive member near its end can become an
-            // indivisible relocation tail. Start the largest input beside
-            // the two ordered halves so it cannot sit behind them. Input byte
-            // length is already available and was the best cheap predictor of
-            // that tail; small links and sub-2 MiB maxima keep the plain walk.
-            let heavy = (files.len() >= 64)
-                .then(|| {
-                    files
-                        .iter()
-                        .enumerate()
-                        .max_by_key(|(_, obj)| obj.data.len())
-                        .unwrap()
-                })
-                .filter(|(_, obj)| obj.data.len() >= 2 << 20);
-            if let Some((heavy_idx, &heavy_obj)) = heavy {
-                if dbg {
-                    eprintln!(
-                        "write.heavy: index={heavy_idx} bytes={} {}",
-                        heavy_obj.data.len(),
-                        heavy_obj.name
-                    );
-                }
-                let (before, from_heavy) = files.split_at(heavy_idx);
-                let after = &from_heavy[1..];
-                rayon::join(
-                    || run_file(heavy_idx, heavy_obj),
-                    || {
-                        rayon::join(
-                            || {
-                                before
-                                    .par_iter()
-                                    .enumerate()
-                                    .for_each(|(i, &obj)| run_file(i, obj));
-                            },
-                            || {
-                                after
-                                    .par_iter()
-                                    .enumerate()
-                                    .for_each(|(i, &obj)| run_file(heavy_idx + 1 + i, obj));
-                            },
-                        );
-                    },
-                );
+            if overlap_merge {
+                rayon::join(run_fresh_jobs, write_retained_merge);
             } else {
-                files
-                    .par_iter()
-                    .enumerate()
-                    .for_each(|(i, &obj)| run_file(i, obj));
+                run_fresh_jobs();
             }
         }
         if dbg {
@@ -660,25 +710,9 @@ pub fn write(
             // so its writes are ordered and disjoint from every other group.
             // This avoids rediscovering owners in millions of fragment-map
             // records and replaces hash-scattered output faults with streams.
-            layout.merge_writes.par_iter().for_each(|group| {
-                let osec = &layout.outsecs[group.outsec as usize];
-                if osec.flags & SHF_COMPRESSED != 0 {
-                    return;
-                }
-                let base = osec.offset as usize;
-                for write in &group.writes {
-                    let dst = base + write.out_off as usize;
-                    // SAFETY: dedup assigns each owner a distinct range inside
-                    // its output section; groups partition those owners.
-                    let dst = unsafe {
-                        std::slice::from_raw_parts_mut(
-                            (out_base + dst) as *mut u8,
-                            write.len as usize,
-                        )
-                    };
-                    copy_bytes(dst, write.bytes());
-                }
-            });
+            if !overlap_merge {
+                write_retained_merge();
+            }
             if dbg {
                 let writes: usize = layout.merge_writes.iter().map(|g| g.writes.len()).sum();
                 eprintln!(
