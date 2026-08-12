@@ -435,6 +435,39 @@ mod input_estimate_tests {
         assert_eq!(layout_prepopulate_mib(4600 << 20), 1792);
         assert_eq!(layout_prepopulate_mib(23 << 30), 2048);
     }
+
+    #[test]
+    fn output_prepopulation_requires_a_substantial_runtime_tail() {
+        let probes = Cell::new(0);
+        assert_eq!(
+            layout_prepopulate_input_bytes(199, |_| {
+                probes.set(probes.get() + 1);
+                1 << 20
+            }),
+            None
+        );
+        assert_eq!(probes.get(), 0);
+
+        probes.set(0);
+        assert_eq!(
+            layout_prepopulate_input_bytes(300, |index| {
+                probes.set(probes.get() + 1);
+                if index == 299 { (128 << 20) - 1 } else { 0 }
+            }),
+            None
+        );
+        assert_eq!(probes.get(), 96);
+
+        probes.set(0);
+        assert_eq!(
+            layout_prepopulate_input_bytes(300, |index| {
+                probes.set(probes.get() + 1);
+                if index == 299 { 128 << 20 } else { 1 << 20 }
+            }),
+            Some(427 << 20)
+        );
+        assert_eq!(probes.get(), 300);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -652,37 +685,45 @@ fn start_layout_prepopulate(
         Some(mib) => mib,
         None => {
             // Starting early reserves disk space and adds faulting traffic to
-            // every phase. It only pays when a long many-object layout can
-            // hide the faults of a hundreds-of-MiB output. The cheap prefix
-            // gate selects exactly the five giant Rust outputs in the
-            // 1,235-link routing corpus. Only those five links pay to price
-            // the rest of their direct inputs. Their outputs are 27-34% of
-            // that volume, which predicts 512 MiB for Spotify/ncspot/Termusic,
-            // 1 GiB for Mise, and 1.75 GiB for archive-heavy Rainfrog.
-            const PREFIX_INPUTS: usize = 64;
-            if args.inputs.len() < 550 {
+            // every phase. It pays when a long many-object layout can hide
+            // the faults of a substantial output. Rust compiler-driver links
+            // put their runtime and standard-library archives at the command
+            // tail, so the final 96 inputs distinguish the applications with
+            // enough output work far better than the old first-64 sample.
+            // Only a positive endpoint gate pays to price the middle.
+            let Some(total_input_bytes) =
+                layout_prepopulate_input_bytes(args.inputs.len(), |index| {
+                    input_size_estimate(&args.inputs[index])
+                })
+            else {
                 return Ok(None);
-            }
-            let prefix_bytes = args
-                .inputs
-                .iter()
-                .take(PREFIX_INPUTS)
-                .map(input_size_estimate)
-                .sum::<u64>();
-            if prefix_bytes < 24 << 20 {
-                return Ok(None);
-            }
-            let total_input_bytes = args
-                .inputs
-                .iter()
-                .skip(PREFIX_INPUTS)
-                .fold(prefix_bytes, |bytes, input| {
-                    bytes.saturating_add(input_size_estimate(input))
-                });
+            };
             layout_prepopulate_mib(total_input_bytes)
         }
     };
     output::LayoutPrepopulate::start(&args.output, mib << 20, link_workers.min(8))
+}
+
+fn layout_prepopulate_input_bytes(
+    inputs: usize,
+    mut price_input: impl FnMut(usize) -> u64,
+) -> Option<u64> {
+    const MIN_INPUTS: usize = 200;
+    const ENDPOINT_INPUTS: usize = 96;
+    const MIN_TAIL_BYTES: u64 = 128 << 20;
+    if inputs < MIN_INPUTS {
+        return None;
+    }
+    let tail_start = inputs - ENDPOINT_INPUTS;
+    let tail_bytes = (tail_start..inputs).fold(0u64, |bytes, index| {
+        bytes.saturating_add(price_input(index))
+    });
+    if tail_bytes < MIN_TAIL_BYTES {
+        return None;
+    }
+    Some((0..tail_start).fold(tail_bytes, |bytes, index| {
+        bytes.saturating_add(price_input(index))
+    }))
 }
 
 /// Giant Rust outputs measured 27-34% of their direct input volume. Use 3/8

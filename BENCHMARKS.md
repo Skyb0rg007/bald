@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-268 rounds of updates follow, newest first. This section is the distillation:
+269 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,96 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-12 (round 269): repair the corpus and route output paging by runtime tail
+
+Round 268's two unavailable applications were a capture bug, not a reason to
+shrink the scorecard. `BALD_CAPTURE_PRESERVE` accepted only one glob, so the
+multi-binary Pueue and Termusic builds preserved their client links but left
+the server links pointing at rustc's deleted temporary `symbols.o`. The
+compiler wrapper now accepts path-separator-delimited globs and matches either
+the full output path or its basename. New self-contained captures of `pueued`
+and `termusic_server` both replay with zero missing inputs. Discovery groups
+Cargo's changing 16-hex metadata suffixes into one logical executable and
+prefers a self-contained capture. An unavailable probe now makes the driver
+fail instead of silently reducing the reported population. The repaired corpus
+is **22/22 replayable applications** across 20 projects.
+
+The expanded corpus also exposed an input-dependent paging mistake. Early
+output faulting was gated by at least 550 inputs and the first 64 inputs'
+volume. Medium Rust applications put their large runtime and standard-library
+archives at the command tail, so that gate missed links where faulting could
+overlap layout work. The replacement first requires 200 inputs and at least
+128 MiB in the last 96. Only a positive tail gate prices the remaining inputs
+and feeds the existing output-extent predictor. Against the old automatic
+route (forced early paging off), nine alternating pairs improved every newly
+routed application:
+
+| captured application | new route / old route | route speedup |
+|---|---:|---:|
+| cargo-geiger | 0.76965 | **23.0%** |
+| Helix | 0.80949 | **19.1%** |
+| Pueue daemon | 0.82109 | **17.9%** |
+| csvlens | 0.82762 | **17.2%** |
+| wasm-pack | 0.83356 | **16.6%** |
+| Pueue client | 0.84326 | **15.7%** |
+| taskwarrior-tui | 0.84392 | **15.6%** |
+| Jujutsu | 0.86566 | **13.4%** |
+| wiki-tui | 0.89229 | **10.8%** |
+| sccache | 0.89522 | **10.5%** |
+| cargo-insta | 0.93149 | **6.9%** |
+
+The equal-program route geomean is 0.84738, a **15.3%** improvement, with
+11/11 wins. Small-output links such as pay-respects and cargo-deb fail the tail
+gate; forcing paging on them was neutral or slower. This is routing rather
+than a change to link semantics.
+
+The final repaired-corpus comparison uses nine alternating cold pairs per
+application, fresh outputs, `BALD_CACHE=0`, PGO builds of both linkers, ELF
+validation, and the retained canonical Bald PGO profile. Bald wins every row:
+
+| captured application | Bald/Wild | Bald lead |
+|---|---:|---:|
+| McFly | 0.65977 | **34.0%** |
+| csvlens | 0.77596 | **22.4%** |
+| Rainfrog | 0.88415 | **11.6%** |
+| sccache | 0.77910 | **22.1%** |
+| Mise | 0.87784 | **12.2%** |
+| Jujutsu | 0.76697 | **23.3%** |
+| Pueue client | 0.62747 | **37.3%** |
+| Pueue daemon | 0.65528 | **34.5%** |
+| pay-respects | 0.61592 | **38.4%** |
+| Navi | 0.68379 | **31.6%** |
+| wiki-tui | 0.67017 | **33.0%** |
+| taskwarrior-tui | 0.60826 | **39.2%** |
+| Spotify Player | 0.76993 | **23.0%** |
+| ncspot | 0.76489 | **23.5%** |
+| Termusic server | 0.75526 | **24.5%** |
+| Termusic client | 0.71704 | **28.3%** |
+| cargo-geiger | 0.82833 | **17.2%** |
+| cargo-insta | 0.66271 | **33.7%** |
+| cargo-deb | 0.86003 | **14.0%** |
+| cargo-zigbuild | 0.69994 | **30.0%** |
+| wasm-pack | 0.64393 | **35.6%** |
+| Helix | 0.75802 | **24.2%** |
+
+The equal-program geomean is 0.72562 (**27.4% faster**) and the median is
+0.73615 (**26.4% faster**), with Bald ahead on **22/22** applications. The
+sustained sweep remains writeback-sensitive; the paired ordering is the claim,
+not cross-round absolute latency.
+
+Regenerating PGO during validation exposed a second stale-corpus failure: W10's
+response file survived a Rust update while its hashed sysroot archives did not.
+`bench-setup.sh` now validates every absolute W10 input and automatically
+recaptures a stale response file. The repaired retrain completed, but a direct
+seven-pair, 22-application profile A/B was neutral (new/retained geomean
+1.00154) and redistributed performance substantially, so the established
+profile remains the shipping choice.
+
+The exact pre-change-binary one-worker instruction gate is green: W1 +0.03%,
+W5 +0.01%, W6 +0.00%, W8 +0.00%, W10 +0.13%, musl +0.01%, and W6 null
+-0.01%, all well inside the +1.5% limit. The release workspace suite and the
+available execute-what-you-link corpus checks pass.
 
 ## Update - 2026-08-12 (round 268): widen the captured-application scorecard
 
