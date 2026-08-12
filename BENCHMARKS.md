@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-265 rounds of updates follow, newest first. This section is the distillation:
+268 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,61 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-12 (round 268): widen the captured-application scorecard
+
+The four giant applications in rounds 266-267 were useful for developing the
+output-writing route, but they were not a representative claim about the
+application corpus. A new `scripts/bench-captured-apps.py` driver discovers
+the substantial final executable links in a compiler-capture population and
+runs the whole replayable set. It probes both linkers, randomizes application
+order per round, alternates arm order within each pair, uses a fresh output
+with `BALD_CACHE=0`, validates every result as ELF, and records all raw samples
+as JSON. `--project` provides an exact, repeatable subset for confirmation
+runs without changing any other method.
+
+Discovery found 22 candidate executable links across 20 captured projects.
+Both linkers rejected `pueued` and `termusic_server` because their captures
+refer to rustc temporary `symbols.o` files that no longer exist; excluding
+those incomplete captures leaves 20 replayable application links. The broad
+run used nine alternating pairs per application. Its four closest or visibly
+noisy rows were then rerun alone with 25 or 31 pairs. The wide-sweep column is
+left intact rather than silently replacing its outlier; a Bald/Wild ratio
+below one means Bald wins:
+
+| captured application | wide Bald/Wild | wide Bald lead | isolated confirmation |
+|---|---:|---:|---:|
+| McFly | 0.70098 | **29.9%** | — |
+| csvlens | 0.93215 | **6.8%** | 0.81606 (25 pairs) |
+| Rainfrog | 0.88216 | **11.8%** | — |
+| sccache | 0.90331 | **9.7%** | — |
+| Mise | 0.91416 | **8.6%** | — |
+| Jujutsu | 0.91872 | **8.1%** | 0.75862 (25 pairs) |
+| Pueue | 0.73283 | **26.7%** | — |
+| pay-respects | 0.62532 | **37.5%** | — |
+| Navi | 0.67520 | **32.5%** | — |
+| wiki-tui | 0.75462 | **24.5%** | — |
+| taskwarrior-tui | 0.69590 | **30.4%** | — |
+| Spotify Player | 0.76793 | **23.2%** | — |
+| ncspot | 0.76099 | **23.9%** | — |
+| Termusic | 0.70650 | **29.4%** | — |
+| cargo-geiger | 1.01137 | -1.1% | **0.90626 (31 pairs)** |
+| cargo-insta | 0.66918 | **33.1%** | — |
+| cargo-deb | 0.81904 | **18.1%** | — |
+| cargo-zigbuild | 0.70662 | **29.3%** | — |
+| wasm-pack | 0.74306 | **25.7%** | — |
+| Helix | 0.95586 | **4.4%** | 0.84567 (31 pairs) |
+
+The single broad sweep puts Bald ahead on 19/20 applications, with an
+equal-program geomean ratio of 0.78630 (**21.4% faster**) and median ratio of
+0.75780 (**24.2% faster**). Cargo-geiger was the one apparent loss; its
+isolated 31-pair confirmation instead puts Bald ahead by **9.4%**, so every
+one of the 20 complete applications has a confirmed Bald win.
+
+The sustained wide sweep generated enough large output to create filesystem
+writeback pressure, so it is a coverage audit, not a source of absolute
+latencies comparable to the quiet isolated runs in round 267. The movement in
+the four isolated confirmations quantifies that noise instead of hiding it.
 
 ## Update - 2026-08-12 (round 267): overlap giant-output copy and merge writing
 

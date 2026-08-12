@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Paired A/B over final application links in a compiler-capture corpus.
+
+The capture population is intentionally external to the repository: complete
+Rust application links preserve gigabytes of inputs. This driver discovers
+the substantial final executables, probes both linkers, rotates workload and
+arm order between rounds, validates every fresh output as ELF, and retains all
+raw samples in JSON.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import random
+import statistics
+import subprocess
+import sys
+import time
+from typing import Any
+
+
+CAPTURE_SCHEMA = "bald.compiler-capture"
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--capture-root", type=Path, required=True)
+    parser.add_argument("--linker-a", type=Path, required=True,
+                        help="directory containing linker A as ld")
+    parser.add_argument("--linker-b", type=Path, required=True,
+                        help="directory containing linker B as ld")
+    parser.add_argument("--name-a", default="A")
+    parser.add_argument("--name-b", default="B")
+    parser.add_argument(
+        "--project",
+        action="append",
+        default=[],
+        metavar="PROJECT",
+        help="benchmark only this exact project directory name (repeatable)",
+    )
+    parser.add_argument("--runs", type=int, default=9)
+    parser.add_argument("--output-root", type=Path,
+                        default=Path("/tmp/bald-captured-apps"))
+    parser.add_argument("--json", type=Path, required=True)
+    parser.add_argument("--seed", type=int, default=267)
+    parser.add_argument("--timeout", type=int, default=180)
+    result = parser.parse_args()
+    if result.runs < 1:
+        parser.error("--runs must be positive")
+    return result
+
+
+def load_capture(path: Path) -> dict[str, Any]:
+    with path.open(encoding="utf-8") as source:
+        value = json.load(source)
+    if not isinstance(value, dict) or value.get("schema") != CAPTURE_SCHEMA:
+        raise ValueError("unexpected capture schema")
+    return value
+
+
+def discover(root: Path) -> list[dict[str, Any]]:
+    """Choose application outputs, excluding build scripts and proc macros.
+
+    A package can have multiple real binaries. Keep any whose link command is
+    at least 70% as large as the package maximum; the floor rejects small
+    generators. Captures of repeated builds are grouped by output basename and
+    the latest largest command wins.
+    """
+    workloads: list[dict[str, Any]] = []
+    projects = root / "projects"
+    if not projects.is_dir():
+        raise ValueError(f"capture population has no projects directory: {root}")
+    for project in sorted(path for path in projects.iterdir() if path.is_dir()):
+        groups: dict[str, list[tuple[int, int, Path, dict[str, Any]]]] = {}
+        for path in (project / "capture").glob("compiler-*.json"):
+            try:
+                capture = load_capture(path)
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+            if not capture.get("link"):
+                continue
+            binary = Path(str(capture.get("output", ""))).name
+            if binary.endswith(".so") or binary.startswith("build_script_build-"):
+                continue
+            arguments = capture.get("arguments")
+            if not isinstance(arguments, list):
+                continue
+            groups.setdefault(binary, []).append(
+                (len(arguments), int(capture.get("recorded_unix_ns", 0)), path, capture)
+            )
+        if not groups:
+            continue
+        candidates = [max(group) for group in groups.values()]
+        largest = max(candidate[0] for candidate in candidates)
+        for argument_count, _, path, capture in sorted(candidates, reverse=True):
+            if argument_count < max(120, largest * 7 // 10):
+                continue
+            files = [Path(token) for token in capture["arguments"]
+                     if isinstance(token, str) and Path(token).is_file()]
+            workloads.append({
+                "project": project.name,
+                "binary": Path(capture["output"]).name,
+                "capture_path": str(path),
+                "capture": capture,
+                "argument_count": argument_count,
+                "direct_file_count": len(files),
+                "direct_input_bytes": sum(item.stat().st_size for item in files),
+                "a_ms": [],
+                "b_ms": [],
+                "a_output_bytes": [],
+                "b_output_bytes": [],
+                "errors": [],
+            })
+    return workloads
+
+
+def clean_output(path: Path) -> None:
+    for candidate in (path, Path(f"{path}.bald-cache")):
+        try:
+            candidate.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def run_one(
+    *,
+    replay: Path,
+    driver: Path,
+    capture: Path,
+    output: Path,
+    timeout: int,
+) -> tuple[float, bool, int, str]:
+    clean_output(output)
+    environment = os.environ.copy()
+    for name in list(environment):
+        if name.startswith("BALD_") or name in {
+            "RAYON_NUM_THREADS", "LD_PRELOAD", "MALLOC_CONF", "MALLOC_ARENA_MAX"
+        }:
+            environment.pop(name, None)
+    environment["BALD_CACHE"] = "0"
+    command = [
+        sys.executable,
+        str(replay),
+        "--capture",
+        str(capture),
+        "--linker-dir",
+        str(driver),
+        "--",
+        "-o",
+        str(output),
+    ]
+    started = time.perf_counter_ns()
+    try:
+        completed = subprocess.run(
+            command,
+            env=environment,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        return (time.perf_counter_ns() - started) / 1e6, False, 0, str(error)
+    elapsed_ms = (time.perf_counter_ns() - started) / 1e6
+    size = output.stat().st_size if output.is_file() else 0
+    valid = completed.returncode == 0 and size > 0
+    if valid:
+        with output.open("rb") as source:
+            valid = source.read(4) == b"\x7fELF"
+    diagnostic = completed.stderr[-4096:] if not valid else ""
+    clean_output(output)
+    return elapsed_ms, valid, size, diagnostic
+
+
+def sha256(path: Path) -> str | None:
+    try:
+        path = path.resolve(strict=True)
+    except OSError:
+        return None
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def serializable(workload: dict[str, Any]) -> dict[str, Any]:
+    result = {key: value for key, value in workload.items() if key != "capture"}
+    a_ms = result["a_ms"]
+    b_ms = result["b_ms"]
+    if a_ms and len(a_ms) == len(b_ms) and not result["errors"]:
+        result.update({
+            "a_median_ms": statistics.median(a_ms),
+            "b_median_ms": statistics.median(b_ms),
+            "paired_b_over_a": statistics.median(
+                b / a for a, b in zip(a_ms, b_ms)
+            ),
+        })
+    return result
+
+
+def write_report(path: Path, report: dict[str, Any]) -> None:
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def main() -> int:
+    args = parse_args()
+    replay = Path(__file__).with_name("route-replay-compiler.py")
+    for driver in (args.linker_a, args.linker_b):
+        if not (driver / "ld").exists():
+            raise SystemExit(f"linker directory has no ld: {driver}")
+    args.output_root.mkdir(parents=True, exist_ok=True)
+    workloads = discover(args.capture_root)
+    if args.project:
+        requested = set(args.project)
+        available = {workload["project"] for workload in workloads}
+        missing = sorted(requested - available)
+        if missing:
+            raise SystemExit(f"unknown or empty captured project: {', '.join(missing)}")
+        workloads = [
+            workload for workload in workloads if workload["project"] in requested
+        ]
+    print(f"discovered {len(workloads)} candidate application links", flush=True)
+
+    active: list[int] = []
+    for index, workload in enumerate(workloads):
+        output = args.output_root / f"{index:03d}.output"
+        capture = Path(workload["capture_path"])
+        a = run_one(replay=replay, driver=args.linker_a, capture=capture,
+                    output=output, timeout=args.timeout)
+        b = run_one(replay=replay, driver=args.linker_b, capture=capture,
+                    output=output, timeout=args.timeout)
+        if a[1] and b[1]:
+            active.append(index)
+            state = "ready"
+        else:
+            workload["errors"].append({"stage": "probe", "a": a[3], "b": b[3]})
+            state = "unavailable"
+        print(f"  {workload['project']:24s} {workload['binary']:40s} {state}", flush=True)
+
+    for round_index in range(args.runs):
+        order = active.copy()
+        random.Random(args.seed + round_index).shuffle(order)
+        print(f"round {round_index + 1}/{args.runs}", flush=True)
+        for index in order:
+            workload = workloads[index]
+            capture = Path(workload["capture_path"])
+            output = args.output_root / f"{index:03d}.output"
+            arms = (("a", args.linker_a), ("b", args.linker_b))
+            if (round_index + index) & 1:
+                arms = arms[::-1]
+            pair: dict[str, tuple[float, bool, int, str]] = {}
+            for tag, driver in arms:
+                pair[tag] = run_one(
+                    replay=replay,
+                    driver=driver,
+                    capture=capture,
+                    output=output,
+                    timeout=args.timeout,
+                )
+            for tag in ("a", "b"):
+                elapsed, valid, size, diagnostic = pair[tag]
+                workload[f"{tag}_ms"].append(elapsed)
+                workload[f"{tag}_output_bytes"].append(size)
+                if not valid:
+                    workload["errors"].append({
+                        "stage": "sample",
+                        "round": round_index,
+                        "arm": tag,
+                        "diagnostic": diagnostic,
+                    })
+
+    rows = [serializable(workload) for workload in workloads]
+    successful = [row for row in rows if "paired_b_over_a" in row]
+    ratios = [row["paired_b_over_a"] for row in successful]
+    report = {
+        "schema": "bald.captured-app-benchmark",
+        "version": 1,
+        "capture_root": str(args.capture_root.resolve()),
+        "linker_a": {"name": args.name_a, "directory": str(args.linker_a.resolve()),
+                     "sha256": sha256(args.linker_a / "ld")},
+        "linker_b": {"name": args.name_b, "directory": str(args.linker_b.resolve()),
+                     "sha256": sha256(args.linker_b / "ld")},
+        "runs": args.runs,
+        "seed": args.seed,
+        "results": rows,
+        "summary": {
+            "candidates": len(rows),
+            "successful": len(successful),
+            "unavailable": len(rows) - len(active),
+            "b_wins": sum(ratio < 1 for ratio in ratios),
+            "b_over_a_geomean": math.prod(ratios) ** (1 / len(ratios)) if ratios else None,
+            "b_over_a_median": statistics.median(ratios) if ratios else None,
+        },
+    }
+    write_report(args.json, report)
+    print("\npaired standings (B/A below one means B wins)")
+    for row in sorted(successful, key=lambda item: item["paired_b_over_a"]):
+        print(f"  {row['project']:24s} {row['binary']:38s} "
+              f"{row['paired_b_over_a']:.5f}")
+    print(f"summary: {report['summary']}")
+    print(f"wrote {args.json}")
+    return 0 if len(successful) == len(active) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
