@@ -8,6 +8,11 @@ JSON record before replacing itself with the real compiler.  Successful build
 completion is therefore the status check; the records intentionally contain
 no source contents or environment values.
 
+Set ``BALD_CAPTURE_PRESERVE`` to one or more shell globs separated by the
+platform path separator (``:`` on Unix).  Globs match either the complete
+output path or its basename, so a multi-binary Rust package can preserve, for
+example, ``pueue-*:*pueued-*`` without depending on its target directory.
+
 The recorded compiler argv can be replayed by
 ``route-production-sweep.py --compiler-driver`` after removing its original
 ``-o`` output pair and placing Bald at the front of the compiler's linker
@@ -44,6 +49,16 @@ def output_path(arguments: list[str]) -> str | None:
 def is_link(arguments: list[str], output: str | None) -> bool:
     compile_only = {"-c", "-E", "-S", "-M", "-MM", "-fsyntax-only"}
     return output is not None and not any(arg in compile_only for arg in arguments)
+
+
+def should_preserve(output: str, patterns: str) -> bool:
+    """Match any path-separator-delimited glob against a path or basename."""
+    basename = Path(output).name
+    return any(
+        fnmatch.fnmatch(output, pattern) or fnmatch.fnmatch(basename, pattern)
+        for pattern in patterns.split(os.pathsep)
+        if pattern
+    )
 
 
 def copy_link_input(source: Path, destination: Path) -> None:
@@ -166,7 +181,7 @@ def main() -> int:
         preserve_pattern
         and output is not None
         and is_link(arguments, output)
-        and fnmatch.fnmatch(output, preserve_pattern)
+        and should_preserve(output, preserve_pattern)
     ):
         recorded_arguments, preserved_directory = preserve_inputs(
             Path(directory_text), record_id, arguments

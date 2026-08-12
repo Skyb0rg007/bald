@@ -17,6 +17,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -25,6 +26,7 @@ from typing import Any
 
 
 CAPTURE_SCHEMA = "bald.compiler-capture"
+RUST_ARTIFACT_HASH = re.compile(r"-[0-9a-f]{16}$")
 
 
 def parse_args() -> argparse.Namespace:
@@ -42,6 +44,13 @@ def parse_args() -> argparse.Namespace:
         default=[],
         metavar="PROJECT",
         help="benchmark only this exact project directory name (repeatable)",
+    )
+    parser.add_argument(
+        "--binary",
+        action="append",
+        default=[],
+        metavar="BINARY",
+        help="benchmark only this logical binary name (repeatable)",
     )
     parser.add_argument("--runs", type=int, default=9)
     parser.add_argument("--output-root", type=Path,
@@ -63,13 +72,19 @@ def load_capture(path: Path) -> dict[str, Any]:
     return value
 
 
+def logical_binary_name(output: str) -> str:
+    """Remove Cargo's content hash so repeated captures form one workload."""
+    return RUST_ARTIFACT_HASH.sub("", Path(output).name)
+
+
 def discover(root: Path) -> list[dict[str, Any]]:
     """Choose application outputs, excluding build scripts and proc macros.
 
     A package can have multiple real binaries. Keep any whose link command is
     at least 70% as large as the package maximum; the floor rejects small
-    generators. Captures of repeated builds are grouped by output basename and
-    the latest largest command wins.
+    generators. Cargo metadata hashes are removed when grouping repeated
+    builds; a self-contained capture wins over an ephemeral one, then the
+    newest command wins.
     """
     workloads: list[dict[str, Any]] = []
     projects = root / "projects"
@@ -90,12 +105,22 @@ def discover(root: Path) -> list[dict[str, Any]]:
             arguments = capture.get("arguments")
             if not isinstance(arguments, list):
                 continue
-            groups.setdefault(binary, []).append(
+            groups.setdefault(logical_binary_name(binary), []).append(
                 (len(arguments), int(capture.get("recorded_unix_ns", 0)), path, capture)
             )
         if not groups:
             continue
-        candidates = [max(group) for group in groups.values()]
+        candidates = [
+            max(
+                group,
+                key=lambda row: (
+                    row[3].get("preserved_input_directory") is not None,
+                    row[1],
+                    row[0],
+                ),
+            )
+            for group in groups.values()
+        ]
         largest = max(candidate[0] for candidate in candidates)
         for argument_count, _, path, capture in sorted(candidates, reverse=True):
             if argument_count < max(120, largest * 7 // 10):
@@ -230,6 +255,19 @@ def main() -> int:
         workloads = [
             workload for workload in workloads if workload["project"] in requested
         ]
+    if args.binary:
+        requested = set(args.binary)
+        available = {
+            logical_binary_name(workload["binary"]) for workload in workloads
+        }
+        missing = sorted(requested - available)
+        if missing:
+            raise SystemExit(f"unknown captured binary: {', '.join(missing)}")
+        workloads = [
+            workload
+            for workload in workloads
+            if logical_binary_name(workload["binary"]) in requested
+        ]
     print(f"discovered {len(workloads)} candidate application links", flush=True)
 
     active: list[int] = []
@@ -310,7 +348,10 @@ def main() -> int:
               f"{row['paired_b_over_a']:.5f}")
     print(f"summary: {report['summary']}")
     print(f"wrote {args.json}")
-    return 0 if len(successful) == len(active) else 1
+    # A missing probe is a broken corpus, not a smaller benchmark. Keep its
+    # diagnostic in JSON, but also fail the command so automation cannot
+    # silently publish standings that omitted an intended application.
+    return 0 if len(successful) == len(workloads) else 1
 
 
 if __name__ == "__main__":

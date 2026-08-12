@@ -284,7 +284,21 @@ fi
 #   2. a response file execs the linker directly. A `run-with` capture is a
 #      bash script whose own overhead (4.53 ms) is a fixed additive term on
 #      every sample, which pulls every ratio toward 1 (round 114).
-if [ -d "$REF/ripgrep" ] && [ ! -f "$BENCH/rgd/link.rsp" ]; then
+# Rust toolchain updates replace the hashed sysroot archives. Treat a response
+# file with any missing absolute input as stale and recapture it; merely testing
+# for link.rsp let PGO training fail much later with a dead libstd path.
+W10_RSP_CURRENT=0
+if [ -f "$BENCH/rgd/link.rsp" ] && python3 - "$BENCH/rgd/link.rsp" <<'PYEOF'
+import os, sys
+arguments = open(sys.argv[1]).read().splitlines()
+missing = [arg for arg in arguments if arg.startswith("/")
+           and "." in os.path.basename(arg) and not os.path.exists(arg)]
+raise SystemExit(bool(missing))
+PYEOF
+then
+    W10_RSP_CURRENT=1
+fi
+if [ -d "$REF/ripgrep" ] && [ "$W10_RSP_CURRENT" -eq 0 ]; then
     log "W10: capturing the ripgrep debug link"
     mkdir -p "$BENCH/rgd/obj"
     CCLOG="$BENCH/rgd/cc-argv.log"; : > "$CCLOG"

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import tempfile
@@ -23,6 +24,16 @@ def main() -> None:
     archiver = shutil.which("ar")
     if compiler is None or archiver is None:
         raise RuntimeError("route-capture-compiler test requires cc and ar")
+
+    patterns = os.pathsep.join(("pueue-*", "pueued-*"))
+    assert MODULE.should_preserve("/tmp/target/debug/deps/pueue-1234", patterns)
+    assert MODULE.should_preserve("/tmp/target/debug/deps/pueued-5678", patterns)
+    assert not MODULE.should_preserve(
+        "/tmp/target/debug/deps/build_script_build-1234", patterns
+    )
+    assert MODULE.should_preserve(
+        "/tmp/special/target/debug/deps/anything", "/tmp/special/*"
+    )
 
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
