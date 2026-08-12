@@ -55,6 +55,21 @@ fn split_symver(name: &[u8]) -> (&[u8], Option<(&[u8], bool)>) {
     }
 }
 
+/// Compute both loader-visible name hashes in one pass while `name` is hot.
+#[inline]
+fn dynamic_symbol_hashes(name: &[u8]) -> (u32, u32) {
+    let mut elf: u32 = 0;
+    let mut gnu: u32 = 5381;
+    for &b in name {
+        elf = (elf << 4).wrapping_add(b as u32);
+        let high = elf & 0xf000_0000;
+        elf ^= high >> 24;
+        elf &= !high;
+        gnu = gnu.wrapping_mul(33).wrapping_add(b as u32);
+    }
+    (elf, gnu)
+}
+
 /// Everything phase 2 decides.
 pub struct DynShape {
     pub got: GotTable,
@@ -617,6 +632,7 @@ pub fn build_dynamic_shape(
             exports: Vec::new(),
             abs_imports: Vec::new(),
             dynsyms: Vec::new(),
+            dynsym_hashes: Vec::new(),
             dynsym_map: FxHashMap::default(),
             dynstr: vec![0],
             name_off: FxHashMap::default(),
@@ -818,6 +834,12 @@ pub fn build_dynamic_shape(
             .chain(d.copies.iter().map(|(g, _)| *g))
             .chain(d.exports.iter().copied())
             .collect();
+        // At ordinary dynsym sizes the writer's hash walk overlaps the much
+        // larger content copy and retaining another vector is counter-
+        // productive. Export-dynamic Rust executables can publish hundreds
+        // of thousands of symbols, making the two serial name scans the
+        // write-phase tail; cache only that qualitatively different shape.
+        let cache_dynsym_hashes = d.copies.len() + d.exports.len() >= 4_096;
         for gidx in dynsym_order {
             let idx = d.dynsyms.len() as u32 + 1;
             d.dynsym_map.insert(gidx, idx);
@@ -827,6 +849,9 @@ pub fn build_dynamic_shape(
             // .dynsym carries the base name; any .symver version lives in the
             // parallel .gnu.version (versym) entry, not the string.
             let base = split_symver(resolution.globals[gidx as usize].name).0;
+            if cache_dynsym_hashes {
+                d.dynsym_hashes.push(dynamic_symbol_hashes(base));
+            }
             d.dynstr.extend_from_slice(base);
             d.dynstr.push(0);
         }
@@ -880,6 +905,9 @@ pub fn build_dynamic_shape(
             for (name, ds) in &src.defs {
                 if ds.value == orig.value && *name != g.name && ds.sym_type == STT_OBJECT {
                     let off = d.dynstr.len() as u32;
+                    if cache_dynsym_hashes {
+                        d.dynsym_hashes.push(dynamic_symbol_hashes(name));
+                    }
                     d.dynstr.extend_from_slice(name);
                     d.dynstr.push(0);
                     d.copy_aliases.push((off, ci as u32, ds.sym_type, ds.size));
@@ -1438,4 +1466,23 @@ fn excluded_from_exports(file_name: &str, exclude_libs: &[String]) -> bool {
     exclude_libs
         .iter()
         .any(|e| e == "ALL" || base == e || base == format!("lib{e}.a") || base == format!("{e}.a"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combined_dynamic_hashes_match_independent_hashes() {
+        for name in [
+            b"".as_slice(),
+            b"main".as_slice(),
+            b"_ZN4core3ptr42drop_in_place$LT$alloc..string..String$GT$".as_slice(),
+        ] {
+            assert_eq!(
+                dynamic_symbol_hashes(name),
+                (elf_hash(name), gnu_hash(name))
+            );
+        }
+    }
 }

@@ -339,6 +339,10 @@ pub struct DynInfo {
     pub abs_imports: Vec<u32>,
     /// gidx per dynsym entry (dynsym index = position + 1).
     pub dynsyms: Vec<u32>,
+    /// Optional (SysV ELF hash, GNU hash) cache per non-null dynsym entry,
+    /// including copy aliases. Large export tables build it while appending
+    /// dynstr; ordinary dynamic links leave it empty.
+    pub dynsym_hashes: Vec<(u32, u32)>,
     pub dynsym_map: FxHashMap<u32, u32>,
     pub dynstr: Vec<u8>,
     /// gidx -> offset of its name in dynstr.

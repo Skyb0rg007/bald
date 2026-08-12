@@ -187,8 +187,14 @@ pub fn write_dynamic(
         let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
         &rest[..end]
     };
+    debug_assert!(d.dynsym_hashes.is_empty() || d.dynsym_hashes.len() + 1 == dynsyms.len());
     for (i, sym) in dynsyms.iter().enumerate().skip(1) {
-        let b = buckets + (elf_hash(dynstr_name(sym.st_name)) % nbucket) as usize * 4;
+        let elf_h = if d.dynsym_hashes.is_empty() {
+            elf_hash(dynstr_name(sym.st_name))
+        } else {
+            d.dynsym_hashes[i - 1].0
+        };
+        let b = buckets + (elf_h % nbucket) as usize * 4;
         let head = u32::from_le_bytes(out[b..b + 4].try_into().unwrap());
         write32(out, chains + i * 4, head);
         write32(out, b, i as u32);
@@ -212,8 +218,12 @@ pub fn write_dynamic(
         let chain_off = bucket_off + 4;
         let mut bloom: u64 = 0;
         for k in 0..nexp {
-            let sym = &dynsyms[(symoffset + k) as usize];
-            let h = gnu_hash(dynstr_name(sym.st_name));
+            let h = if d.dynsym_hashes.is_empty() {
+                let sym = &dynsyms[(symoffset + k) as usize];
+                gnu_hash(dynstr_name(sym.st_name))
+            } else {
+                d.dynsym_hashes[(symoffset + k - 1) as usize].1
+            };
             bloom |= 1u64 << (h % 64);
             bloom |= 1u64 << ((h >> BLOOM_SHIFT) % 64);
             // chain[k]: hash with low bit as the end-of-chain marker.

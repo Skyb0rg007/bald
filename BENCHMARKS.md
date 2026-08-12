@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-259 rounds of updates follow, newest first. This section is the distillation:
+261 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,71 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-12 (round 261): remove the dense-fan-in bootstrap and cache export hashes
+
+The enlarged Rust-program corpus exposed two independent cold-link costs. Links
+that already name at least 512 substantial inputs were still starting expansion
+on four workers, then discarding that pool and creating a twelve-worker pool.
+Those commands have already revealed enough parallel work to choose the final
+width: they now use one sixteen-worker pool from expansion through output. The
+rule is gated by both input count and bytes, so byte-light response files and
+ordinary links retain the existing routing policy.
+
+Xplr exposed a separate algorithmic issue under `-rdynamic`: its roughly 158k
+exported symbols were recovered from `.dynstr` and hashed twice during output,
+once for each of the SysV and GNU hash tables. Dynamic layout now computes both
+hashes in one pass while each name is already hot during string-table
+construction. The cache is enabled only for at least 4096 dynamic copies plus
+exports; smaller dynamic links retain the old direct writer path.
+
+Paired cold compiler-driver replays used fresh tmpfs outputs, `BALD_CACHE=0`,
+the production automatic route, and source-matched PGO builds on both arms:
+
+| captured executable | round 260 ms | round 261 ms | speedup (95% CI) |
+|---|---:|---:|---:|
+| Mise | 921.07 | 748.59 | **1.241x** (1.181-1.305) |
+| Yazi | 336.85 | 309.57 | **1.071x** (1.015-1.130) |
+| Sniffnet | 523.62 | 455.55 | **1.177x** (1.119-1.238) |
+| Trunk | 457.83 | 423.89 | **1.092x** (1.032-1.155) |
+| Xplr | 256.74 | 250.41 | **1.057x** (1.012-1.104) |
+
+Xplr has only 184 command inputs, so its gain is independent of the scheduling
+rule. In its final profile, dynamic output writing fell from 7.26% to 0.69% of
+user-space samples. The remaining work is spread across dynamic shape, applying
+relocations, merge deduplication, parsing, and kernel page faults rather than a
+single dominant serial block.
+
+The same final Bald build still trails Wild on these unusually large debug
+links, but the gaps narrowed materially. Wild-median/Bald-median was 0.677 on
+Mise, 0.777 on Yazi, 0.896 on Sniffnet, 0.864 on Trunk, 0.853 on Xplr, and
+0.949 on iotop. The iotop row is not actionable linker time: about 1289 ms of
+its 1300 ms route is inside GCC's LTO plugin, while Bald's post-LTO parse and
+write work is about 2.4 ms.
+
+The final same-run one-worker instruction gate stayed within its +1.5% bound:
+
+| workload | instruction change |
+|---|---:|
+| W1 | -0.07% |
+| W5 | +0.14% |
+| W6 | +0.29% |
+| W8 | +0.65% |
+| W10 | +0.58% |
+| musl | -0.31% |
+| W6 null | -0.49% |
+
+Disabling the output-population thread regressed Mise and Xplr by 6-7%.
+Changing the population direction initially looked promising in short samples,
+but a 21-pair run was neutral on Mise and unresolved on Sniffnet, so neither
+experiment was retained.
+
+The dense-fan-in and huge-export outputs are byte-identical to the round 260
+control. The full workspace suite is green, as are the available transitive-link
+and ICF corpus checks. The source-matched PGO profile SHA-256 is
+`57ef26a85d5aed92b50ae2e91e3cc47e43b3208a1f606de325e4fb27d2aa2f04`; the
+shipping Bald binary SHA-256 is
+`4861216a3ee4e61f43074408834499b7e67903faf0b03e18ebd7c96872766ce2`.
 
 ## Update - 2026-08-12 (round 260): cache final base-relative classifications
 
