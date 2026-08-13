@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-277 rounds of updates follow, newest first. This section is the distillation:
+278 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,74 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 278): make cargo-udeps' output route proportional and release captured callers
+
+The expanded corpus made cargo-udeps the only Bald loss against PGO Wild.
+Its 395 direct inputs price at 652,960,098 bytes, but the first 64 contain
+only 973,568 bytes: almost all useful input arrives through later Rust
+archives. The generic output-prepopulation route therefore reserved and
+faulted its 512-MiB minimum for an 80,984,392-byte (77.2-MiB) output. Those
+faults completed before layout, leaving `ftruncate` to synchronously discard
+435 MiB in the write phase; that shrink alone measured 55-64 ms.
+
+A shape route now recognises moderate 300-499-input commands whose first 64
+direct inputs total at most 1 MiB. It reserves one eighth of direct input
+volume plus two aligned MiB, clamped to 80-128 MiB. Cargo-udeps selects 80
+MiB, enough to hide all output faults with 2.8 MiB of headroom rather than
+manufacturing hundreds of MiB of dirty tail. This is an input-derived rule,
+not a project-name exception; no other prepopulation-eligible application in
+the 54-link population has this sparse a front sample. A 101-pair foreground
+comparison against the prior exact PGO build is 0.80360, a **19.6% core-link
+improvement**.
+
+The investigation also exposed a separate caller-visible scheduling bug.
+Bald and Wild both fork and notify a parent when the output is complete, but
+only Wild closed the teardown child's inherited stdout/stderr after notifying.
+When Cargo or a benchmark captured diagnostics, it waited for EOF on Bald's
+still-open pipes and thereby charged the supposedly hidden teardown. Bald now
+flushes both streams before notification, then closes both descriptors in the
+child. Default and `--no-fork` links produce byte-identical executables and
+identical `-M` output; failing links still retain their complete diagnostic and
+nonzero exit status. The isolated 151-pair captured-output A/B is 0.84706,
+**15.3% faster**.
+
+Together, the source-matched PGO build is 0.67675 against the pre-round Bald
+default over 151 cargo-udeps pairs, a **32.3% improvement**. Against PGO Wild
+with both linkers at their shipped default fork policy, cargo-udeps is 0.86569
+over 151 pairs: Bald now wins its former worst case by **13.4%**. The corrected
+nine-pair scorecard over all 54 captured executable links has zero unavailable
+or invalid rows, Bald wins 54/54, and its equal-workload Bald/Wild geomean is
+0.57422 (**42.6% faster**). Cargo-udeps remains the closest row.
+
+This also corrects an earlier comparison error: the temporary Bald corpus
+driver forced `--no-fork`, while the PGO Wild path was a direct symlink and
+therefore retained Wild's default `--fork`. Matching both at `--no-fork`
+makes Bald 12.8% faster on cargo-udeps, but default/default is the production
+number reported above. Future application comparisons must match fork policy;
+the repository's canonical scorecard already does so.
+
+The rejected cargo-udeps candidates were useful boundaries: forcing one
+post-expand worker pool lost 6-13%; four lazy-definition shards reversed from
+-1.3% to +2.1% in confirmation; six prepopulation workers lost 1.4%;
+`MADV_POPULATE_WRITE` prepopulation lost 3.8%; skipping output
+`MADV_DONTNEED`, alternative streaming chunks and write-pool widths were
+neutral or slower. Zellij's incomplete external build/capture was removed and
+`cargo clean` recovered 1.7 GiB; the source checkout remains available.
+
+`route-production-sweep.py` now accepts both `extraction` and `expanded` as
+valid schema-5 refinement phases, matching current route records. The complete
+release workspace suite and `scripts/test-all.sh` pass. Final PGO profile
+SHA-256 is
+`5d693485ca444c292ce66f50c27e323783584d0924c1380c7e0c4bb67da8c1ee`;
+the exact PGO binary is
+`3146025502514d57a1f0d4ae70e338fa6fabf8c1d3b9ed98e322ce4987763c6a`.
+Raw reports are
+`/tmp/bald-cargo-udeps-current-vs-prior-nofork-101.json`,
+`/tmp/bald-cargo-udeps-close-pipes-ab-151.json`,
+`/tmp/bald-cargo-udeps-current-vs-prior-default-151.json`,
+`/tmp/bald-cargo-udeps-retrained-default-vs-wild-151.json`, and
+`/tmp/bald-default-vs-wild-pgo-full-corpus-9.json`.
 
 ## Update - 2026-08-13 (round 277): expand the captured-application corpus
 

@@ -438,6 +438,27 @@ mod input_estimate_tests {
     }
 
     #[test]
+    fn front_sparse_moderate_links_use_a_bounded_reservation() {
+        assert_eq!(
+            layout_prepopulate_mib_for_shape(395, 652_960_098, 973_568),
+            80
+        );
+        assert_eq!(
+            layout_prepopulate_mib_for_shape(395, 652_960_098, 2 << 20),
+            512
+        );
+        assert_eq!(
+            layout_prepopulate_mib_for_shape(500, 652_960_098, 973_568),
+            512
+        );
+        assert_eq!(
+            layout_prepopulate_mib_for_shape(395, 800 << 20, 973_568),
+            102
+        );
+        assert_eq!(layout_prepopulate_mib_for_shape(395, 2 << 30, 973_568), 128);
+    }
+
+    #[test]
     fn output_prepopulation_requires_a_substantial_runtime_tail() {
         let probes = Cell::new(0);
         assert_eq!(
@@ -724,14 +745,19 @@ fn start_layout_prepopulate(
             // tail, so the final 96 inputs distinguish the applications with
             // enough output work far better than the old first-64 sample.
             // Only a positive endpoint gate pays to price the middle.
+            let mut head_input_bytes = 0u64;
             let Some(total_input_bytes) =
                 layout_prepopulate_input_bytes(args.inputs.len(), |index| {
-                    input_size_estimate(&args.inputs[index])
+                    let bytes = input_size_estimate(&args.inputs[index]);
+                    if index < 64 {
+                        head_input_bytes = head_input_bytes.saturating_add(bytes);
+                    }
+                    bytes
                 })
             else {
                 return Ok(None);
             };
-            layout_prepopulate_mib(total_input_bytes)
+            layout_prepopulate_mib_for_shape(args.inputs.len(), total_input_bytes, head_input_bytes)
         }
     };
     // At this point the predicted mapping is large enough that output-order
@@ -808,6 +834,32 @@ fn layout_prepopulate_mib(total_input_bytes: u64) -> usize {
         1024
     } else {
         bucketed as usize
+    }
+}
+
+fn layout_prepopulate_mib_for_shape(
+    inputs: usize,
+    total_input_bytes: u64,
+    head_input_bytes: u64,
+) -> usize {
+    // A moderate Rust command whose direct objects are almost absent from
+    // the front sample can still trip the runtime-tail gate through large
+    // archives. On cargo-udeps the generic 512-MiB minimum finished faulting
+    // before layout, then synchronously discarded 435 MiB while shrinking to
+    // the real 77.2-MiB output (55-64 ms in ftruncate). This sparse-front
+    // class measures near one eighth of direct input volume; two aligned MiB
+    // of headroom covers its output without manufacturing that truncation
+    // tail. Keep giant commands on the generic volume model: the same sparse
+    // front can precede a genuinely huge body.
+    const FRONT_SPARSE_MAX_BYTES: u64 = 1 << 20;
+    if (300..500).contains(&inputs) && head_input_bytes <= FRONT_SPARSE_MAX_BYTES {
+        total_input_bytes
+            .div_ceil(8 << 20)
+            .saturating_add(2)
+            .next_multiple_of(2)
+            .clamp(80, 128) as usize
+    } else {
+        layout_prepopulate_mib(total_input_bytes)
     }
 }
 
