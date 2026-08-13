@@ -210,7 +210,7 @@ with both linkers at their shipped default fork policy, cargo-udeps is 0.86569
 over 151 pairs: Bald now wins its former worst case by **13.4%**. The corrected
 nine-pair scorecard over all 54 captured executable links has zero unavailable
 or invalid rows, Bald wins 54/54, and its equal-workload Bald/Wild geomean is
-0.57422 (**42.6% faster**). Cargo-udeps remains the closest row.
+0.57664 (**42.3% faster**). Cargo-udeps remains the closest row.
 
 This also corrects an earlier comparison error: the temporary Bald corpus
 driver forced `--no-fork`, while the PGO Wild path was a direct symlink and
@@ -239,7 +239,7 @@ Raw reports are
 `/tmp/bald-cargo-udeps-close-pipes-ab-151.json`,
 `/tmp/bald-cargo-udeps-current-vs-prior-default-151.json`,
 `/tmp/bald-cargo-udeps-retrained-default-vs-wild-151.json`, and
-`/tmp/bald-default-vs-wild-pgo-full-corpus-9.json`.
+`/tmp/bald-final-pgo-default-vs-wild-full-corpus-9.json`.
 
 ## Update - 2026-08-13 (round 277): expand the captured-application corpus
 
