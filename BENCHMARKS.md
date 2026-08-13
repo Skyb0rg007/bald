@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-274 rounds of updates follow, newest first. This section is the distillation:
+275 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,83 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-13 (round 275): bound oversized explicit pools by link shape
+
+The remaining weak Wild comparisons were not missing parallelism. They were
+paying for far too much of it. At an explicitly requested 96 workers, the
+301-input C++ release link spent 20.6 ms expanding inputs, versus 1.8 ms at
+four workers, while the complete link only needed about 6 ms after expansion
+at a sensible width. The Rust release link showed the complementary problem:
+with expansion fixed at eight workers, its complete post-expand sweep measured
+23.14 ms at 12 workers and 38.79 ms at 96. Starting or scheduling 96 workers
+was more expensive than the useful work in both cases.
+
+Explicit ELF widths above 64 now take a shape-routed path for commands with at
+least 64 inputs. Below 512 inputs the requested width is capped at 12 for the
+link's later phases; expansion uses eight workers below 300 inputs, four for
+byte-light 300-511-input commands, and 12 for byte-large commands in that
+band. At 512 inputs and above, later phases retain the requested width while
+expansion stays bounded by the established 8/24-worker density route. Widths
+of 64 or less are untouched: a W10 control at 48 workers regressed when this
+policy was forced, so the measured oversubscription boundary is not
+interpolated downward.
+
+The lower band is admitted by command fan-in rather than the direct-byte
+estimate. That estimate substantially underprices archives: cargo-deb,
+pay-respects and wasm-pack present only 2-9 MiB before expansion but become
+94-308 MiB of archive members. All three preferred the 8 -> 12 route by
+17-28% in the independent captured corpus. When bootstrap and post widths are
+both 12, the executor is now retained rather than dropped and rebuilt. A
+direct 31-pair comparison of that lifecycle change improves W10 by 4.89%
+(candidate/baseline 0.9511, 95% interval 0.9171-0.9768); Rust release is flat
+at 0.9986 and the distinct C++ 4 -> 12 route is unchanged within noise.
+
+The exact final PGO binary against the same PGO Wild binary at 96 workers is:
+
+| workload | Bald | PGO Wild | Wild/Bald speedup |
+|---|---:|---:|---:|
+| W8 GC | 53.84 ms | 78.55 ms | **1.459x** |
+| W10 Rust debug | 44.69 ms | 95.87 ms | **2.145x** |
+| Rust release | 28.71 ms | 57.95 ms | **2.018x** |
+| C++ release | 13.00 ms | 42.73 ms | **3.287x** |
+| archive 100% | 18.20 ms | 30.31 ms | **1.666x** |
+
+The equal-workload geomean is **2.031x**. Thus even the weakest deliberately
+oversubscribed point beats PGO Wild by 31.4%; the original 20% target is clear
+on every representative scaling workload.
+
+The complete default-policy scorecard also wins all 13 cold-link rows. Its
+smallest win is W6 at **2.068x**; W10 is 39.44 versus 92.84 ms (**2.354x**),
+the trained equal-workload geomean is **3.058x**, and the held-out geomean is
+**3.842x**. Those are fresh outputs with Bald's cache disabled and both
+linkers' descendants charged through cgroups.
+
+The independent application corpus is complete: all 22 logical executable
+captures probe and replay successfully, including both Pueue and both
+Termusic binaries. Against the pre-routing PGO binary, the pre-lifecycle exact
+build improved 21/22 seven-pair rows with a **0.81670 candidate/baseline
+geomean (18.33% faster)** and 0.80309 median; the lone Termusic tail became a
+1.47% win over 31 pairs. The final retained-pool source/profile pair is flat
+against that build across the same 22 applications (1.00287 geomean, 1.00070
+median), while retaining the isolated W10 win. At normal automatic widths the
+new explicit-width route is inactive; the 22-app audit is correspondingly
+flat (1.00290 geomean, 1.00134 median), and extending the six largest tails
+puts their geomean at 0.99553.
+
+PGO training now invokes Bald with `--no-fork`. Otherwise its asynchronous
+profile/cache child can outlive one corpus pass, recreate a directory being
+cleaned for the next pass, and race the final raw-profile merge. Three
+source-matched foreground passes were merged at one part against four parts
+of the proven round-274 profile; broader 22-app A/B rejected both 8:1 and
+16:1 alternatives. The one-worker deterministic gate passes all seven rows:
+W1 -1.43%, W5 +0.05%, W6 +0.26%, W8 +0.48%, W10 -0.03%, musl -0.06%, and
+W6 null -1.08%, all below the +1.50% limit.
+
+Final profile SHA-256 is
+`415b5c5ea8a86d1857c3d32791353ad98d90ea53b5f79ba023110dc7a90cc5bd`;
+the exact PGO binary is
+`66dae26f0cd01e66f7f364fbf9d39ab53892bc79f7df3c786d81c2a53eb5fcbc`.
 
 ## Update - 2026-08-13 (round 274): keep speculative output paging off moderate Rust links
 

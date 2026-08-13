@@ -882,12 +882,14 @@ fn build_primed_route_pool(workers: usize) -> Result<rayon::ThreadPool> {
 
 /// Two-stage ELF execution for the normal automatic router and forced sweeps.
 ///
-/// The bootstrap pool is completely dropped before post-expand work begins.
-/// Automatic links use a retained precreated post pool. Forced measurement
-/// sweeps may additionally select fresh or prewarmed controls. Every lifecycle
-/// prices its construction in total time. The active post pool is leaked after
-/// the write, matching Bald's one-shot global-pool lifecycle and keeping
-/// teardown off the critical path.
+/// The bootstrap pool is dropped before post-expand work begins when the
+/// route changes width. A route whose bootstrap and post widths match retains
+/// that pool instead of rebuilding an identical executor. Automatic links use
+/// a retained precreated post pool. Forced measurement sweeps may additionally
+/// select fresh or prewarmed controls. Every lifecycle prices its construction
+/// in total time. The active post pool is leaked after the write, matching
+/// Bald's one-shot global-pool lifecycle and keeping teardown off the critical
+/// path.
 fn link_full_two_stage(
     args: &args::Args,
     input_estimate: InputEstimate,
@@ -960,7 +962,15 @@ fn link_full_two_stage(
     // still after bootstrap teardown, while this sample can diagnose whether
     // idle precreated post workers interfere with the actual input work.
     timer.phase("expand-work");
-    drop(bootstrap_pool);
+    let retain_bootstrap = plan.bootstrap_workers == plan.post_workers
+        && precreated_post_pool.is_none()
+        && plan.late_post.is_none();
+    let retained_bootstrap_pool = if retain_bootstrap {
+        Some(bootstrap_pool)
+    } else {
+        drop(bootstrap_pool);
+        None
+    };
     timer.phase("expand");
 
     let raw = expanded.units;
@@ -980,15 +990,17 @@ fn link_full_two_stage(
             Some("expanded"),
         )
     } else {
-        (
-            match precreated_post_pool.take() {
-                Some(pool) => pool,
-                None => build_primed_route_pool(plan.post_workers)?,
-            },
-            plan.lifecycle,
-            None,
-            None,
-        )
+        let (post_pool, pool_lifecycle) = match retained_bootstrap_pool {
+            Some(pool) => (pool, route::PoolLifecycle::Single),
+            None => (
+                match precreated_post_pool.take() {
+                    Some(pool) => pool,
+                    None => build_primed_route_pool(plan.post_workers)?,
+                },
+                plan.lifecycle,
+            ),
+        };
+        (post_pool, pool_lifecycle, None, None)
     };
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");

@@ -3,6 +3,15 @@
 # plus the incremental ladder. $1 = instrumented bald (absolute path).
 set -e
 B=$1
+# A normal Bald invocation releases its caller before the teardown child has
+# flushed its raw LLVM profile and cache. Training immediately reuses and then
+# cleans the same output directory, so those children can race the next pass
+# and the final profdata merge. Keep the linker in the foreground here: this
+# profiles the same core link and makes every warm-cache and profraw boundary
+# deterministic.
+run_bald() {
+    "$B" --no-fork "$@"
+}
 # Scratch space: $BALD_SCRATCH if set, else a fresh temp dir. (This used to be
 # one session's hardcoded scratchpad path, which made the script unrunnable
 # anywhere else.)
@@ -18,26 +27,26 @@ rm -rf $T && mkdir -p $T
 
 # W1: many small objects
 cd $BENCH/w1
-$B -o $T/w1 s*.o main.o                 # cold (no cache yet)
-$B -o $T/w1 s*.o main.o                 # warm (null-link path)
-BALD_CACHE=0 $B -o $T/w1c s*.o main.o   # cache-off full link
+run_bald -o $T/w1 s*.o main.o                 # cold (no cache yet)
+run_bald -o $T/w1 s*.o main.o                 # warm (null-link path)
+BALD_CACHE=0 run_bald -o $T/w1c s*.o main.o   # cache-off full link
 
 # W5: C++ -g archive-ish load
 cd $BENCH
-$B @$S/w5.rsp -o $T/w5
-$B @$S/w5.rsp -o $T/w5
-BALD_CACHE=0 $B @$S/w5.rsp -o $T/w5c
+run_bald @$S/w5.rsp -o $T/w5
+run_bald @$S/w5.rsp -o $T/w5
+BALD_CACHE=0 run_bald @$S/w5.rsp -o $T/w5c
 
 # W6: mold self-link (dynamic, DSOs)
 cd "$MOLD_BUILD"
-$B @$BENCH/mold-link.rsp -o $T/w6
-$B @$BENCH/mold-link.rsp -o $T/w6
-BALD_CACHE=0 $B @$BENCH/mold-link.rsp -o $T/w6c
+run_bald @$BENCH/mold-link.rsp -o $T/w6
+run_bald @$BENCH/mold-link.rsp -o $T/w6
+BALD_CACHE=0 run_bald @$BENCH/mold-link.rsp -o $T/w6c
 
 # W8: mold with -ffunction-sections + --gc-sections
-$B @$BENCH/mold-fs-link.rsp -o $T/w8
-$B @$BENCH/mold-fs-link.rsp -o $T/w8
-BALD_CACHE=0 $B @$BENCH/mold-fs-link.rsp -o $T/w8c
+run_bald @$BENCH/mold-fs-link.rsp -o $T/w8
+run_bald @$BENCH/mold-fs-link.rsp -o $T/w8
+BALD_CACHE=0 run_bald @$BENCH/mold-fs-link.rsp -o $T/w8c
 
 # W10: a real Rust debug link. Most input arrives as rlib archive members,
 # so extraction, gc and SHF_MERGE have a materially different hot-path mix
@@ -45,12 +54,12 @@ BALD_CACHE=0 $B @$BENCH/mold-fs-link.rsp -o $T/w8c
 # W10 passes over-weighted Rust enough to regress W6/W8 by 1-4%, while this
 # weight retained the W10 code-placement win without that trade.
 cd $BENCH
-$B @"$W10_RSP" -o $T/w10
+run_bald @"$W10_RSP" -o $T/w10
 
 # musl static
 if [ -f "$MUSL_ROOT/crt1.o" ] && [ -f "$MUSL_ROOT/libc.a" ]; then
-    $B -o $T/musl $MUSL_ROOT/crt1.o $BENCH/musl/main.o $MUSL_ROOT/libc.a
-    BALD_CACHE=0 $B -o $T/muslc $MUSL_ROOT/crt1.o $BENCH/musl/main.o $MUSL_ROOT/libc.a
+    run_bald -o $T/musl $MUSL_ROOT/crt1.o $BENCH/musl/main.o $MUSL_ROOT/libc.a
+    BALD_CACHE=0 run_bald -o $T/muslc $MUSL_ROOT/crt1.o $BENCH/musl/main.o $MUSL_ROOT/libc.a
 else
     echo "pgo-corpus: skipping musl (set BALD_MUSL_ROOT to its crt/lib directory)" >&2
 fi
@@ -67,13 +76,13 @@ void _start(void) { exit(value(37)); }
 C
 CFLAGS="-ffreestanding -fno-pic -fno-asynchronous-unwind-tables -O1 -ffunction-sections"
 cc -c $CFLAGS f.c -o f.o; cc -c $CFLAGS main.c -o main.o
-$B --incremental -o inc f.o main.o        # prime
-$B --incremental -o inc f.o main.o        # null
+run_bald --incremental -o inc f.o main.o        # prime
+run_bald --incremental -o inc f.o main.o        # null
 touch f.o
-$B --incremental -o inc f.o main.o        # content-verified null
+run_bald --incremental -o inc f.o main.o        # content-verified null
 printf 'int value(int x) { volatile int a = x; a += 9; return a + x - 4; }\n' > f.c
 cc -c $CFLAGS f.c -o f.o
-$B --incremental -o inc f.o main.o        # patch-grow
+run_bald --incremental -o inc f.o main.o        # patch-grow
 printf 'int value(int x) { return x + 5; }\n' > f.c
 cc -c $CFLAGS f.c -o f.o
-$B --incremental -o inc f.o main.o        # patch-shrink
+run_bald --incremental -o inc f.o main.o        # patch-shrink
