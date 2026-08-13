@@ -99,10 +99,11 @@ pub fn write(
         && prepared_output.is_some()
         && streaming_write_shape(layout.file_data_end, retained_merge_bytes);
     let giant_write = streaming_write && layout.file_data_end >= GIANT_WRITE_MIN_BYTES;
-    // The larger range on 256 MiB-1 GiB outputs amortizes scheduling; giant
-    // outputs need twice the fan-out to keep the page-cache fault path fed.
+    // Moderate outputs need enough pieces to expose skew between output
+    // sections. Giant links already produce hundreds of pieces at 8 MiB;
+    // making them smaller only adds scheduling and page-cache contention.
     let ordered_chunk_bytes =
-        streaming_write.then_some(if giant_write { 2 << 20 } else { 4 << 20 });
+        streaming_write.then_some(if giant_write { 8 << 20 } else { 4 << 20 });
     if dbg {
         eprintln!(
             "write.route: streaming={streaming_write} giant={giant_write} file_data={} prepared={}",
