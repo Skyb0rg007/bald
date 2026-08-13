@@ -348,6 +348,16 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
             s = merged as i64;
             a = 0;
         }
+        // The other common absolute debug relocation is 64-bit. It has no
+        // range check, so the merge-heavy loop can finish it before computing
+        // an unused place address and entering the generic relocation match.
+        if MERGE_FIRST && rtype == R_X86_64_64 {
+            if off + 8 > dst.len() {
+                return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
+            }
+            write64_at_off(dst, off, (s + a) as u64);
+            continue;
+        }
         let p = (job.addr + off as u64) as i64;
 
         // aarch64 relocations use their own instruction-field encodings and

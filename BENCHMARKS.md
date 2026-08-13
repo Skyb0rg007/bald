@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-271 rounds of updates follow, newest first. This section is the distillation:
+272 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,71 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-13 (round 272): finish absolute-64 debug relocations before generic dispatch
+
+The next structural experiment tried to remove random symbol/FragMap reads
+from output writing by pretranslating merge relocations into a compact patch
+stream. A census showed why the narrow all-merge version could not matter:
+Rainfrog has 24,106,162 eligible merge-32 relocations, but only 2,598 of them
+are in sections containing nothing else. The useful population is mixed into
+`.debug_info`. A bitmap plus four-byte translated values covered those mixed
+sections byte-identically, but a 31-pair same-binary run (the other arm set
+only `BALD_MERGE32_PLANS=0`) made the plan **0.57% slower**. It still reads the
+Rela stream during output and performs every fragment translation earlier, so
+the extra scan, allocation, write and read outweigh the locality change. The
+entire plan and its instrumentation were removed.
+
+That census exposed work which really could be deleted. The dominant
+`.debug_info` relocation populations are:
+
+| application | merge `R_X86_64_32` | ordinary `R_X86_64_32` | merge `R_X86_64_64` | ordinary `R_X86_64_64` |
+|---|---:|---:|---:|---:|
+| Rainfrog | 24,102,297 | 15,130,076 | 98,555 | 7,622,767 |
+| sccache | 6,494,292 | 217,850 | 0 | 591,964 |
+| Mise | 4,051,265 | 158,710 | 0 | 2,060,042 |
+| cargo-deb | 259,830 | 24,083 | 0 | 145,265 |
+
+The merge-heavy x86 loop already terminates merge `R_X86_64_32` immediately.
+It now also terminates **every `R_X86_64_64`** after symbol/fragment
+resolution: the result needs no range check and no place address, so computing
+`P`, running the widened width dispatch and entering the generic relocation
+match were unused work. Extending the shortcut to ordinary 32-bit relocations
+was measured separately and rejected: it raised plain W10 instructions by
+1.28M relative to the 64-only form. The retained 64-bit form is byte-identical
+and reduces matched plain one-worker W10 from 516,189,977 to 510,316,524
+instructions (**-1.14%**).
+
+Changing the relocation function invalidates its LLVM counter hash. The final
+profile therefore replaces only that one record with source-matched training;
+every unchanged record remains from round 271. The exact one-worker PGO gate
+against the retained binary is:
+
+| workload | round 271 | round 272 | delta |
+|---|---:|---:|---:|
+| W1 | 35,844,472 | 35,858,103 | +0.03% |
+| W5 | 43,710,837 | 43,704,210 | -0.01% |
+| W6 | 357,305,549 | 356,951,968 | -0.09% |
+| W8 | 415,517,406 | 415,166,463 | -0.08% |
+| W10 | 522,805,570 | 505,301,908 | **-3.34%** |
+| musl | 4,514,216 | 4,515,799 | +0.03% |
+| W6 null | 1,697,993 | 1,698,782 | +0.04% |
+
+Thirty-one cold pairs on the four profiling applications put
+candidate/baseline at cargo-deb 1.0064, sccache 1.0029, Rainfrog 0.9987 and
+Mise **0.9847** (equal-program geomean 0.9981). The two sub-percent losses are
+below the host's wall floor; importantly, the closest Wild row improves:
+Mise's Bald/Wild ratio moves from 0.79349 to approximately **0.7813**, a 21.9%
+lead. A seven-pair 22-application audit is neutral overall (candidate/baseline
+geomean 1.0003, median 0.9982; 12 wins / 10 losses), so there is no corpus-wide
+shift hiding behind the targeted result.
+
+The release test set passes: 14 binary unit tests, 20 AArch64 tests, 186 ELF
+integration tests, 106 Mach-O tests, 12 PE tests, 10 RISC-V tests and the
+output-apply invariant test. Final profile SHA-256 is
+`3de97b7a7d44bdd3b6c072dfc5fbd85476ac92058fa4bef06cef2a8f5c66bef8`;
+the exact PGO binary is
+`095e300ab44c7596172c4d5b957b4012e3bf658a4ac1d5bb7c7deb2e4bbe8599`.
 
 ## Update - 2026-08-13 (round 271): confirm the 20% floor; reject larger merge lookup state
 
