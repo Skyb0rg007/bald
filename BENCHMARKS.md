@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-275 rounds of updates follow, newest first. This section is the distillation:
+276 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,66 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-13 (round 276): the post-routing cold-link wall
+
+The round-275 routing policy already wins every canonical cold-link row and
+every deliberately oversubscribed representative row by more than 20% over
+PGO Wild. A final profile-driven search tested the most plausible ways to
+move the floor again. None survived cold wall-time validation, so this round
+deliberately retains round 275's source and PGO profile byte for byte.
+
+The late-pool lifecycle is locally optimal. Five direct paired experiments
+over the affected captured applications all lost against the established
+4-worker expansion, pre-created 8-worker pool, and conditional fresh
+16-worker refinement:
+
+| alternative | candidate/control geomean | result |
+|---|---:|---|
+| create the post-expand pool only after expansion | 1.03250 | 3.25% slower |
+| pre-create the possible 16-worker destination | 1.02755 | 2.76% slower |
+| omit the destination pool's broadcast prime | 1.00133 | neutral/slower |
+| leak the unused 8-worker pool instead of joining it | 1.01247 | 1.25% slower |
+| leak the 4-worker bootstrap pool instead of joining it | 1.01018 | 1.02% slower |
+
+The cost is interference, not pool construction: keeping extra idle workers
+alive makes useful work slower, while omitting the broadcast is neutral. A
+per-section relocation route was also rejected. Applying merge-first only to
+non-allocated sections was flat across nine moderate applications (1.00015
+geomean) and only 0.22% faster across three large applications; narrowing it
+to `.debug_info` raised plain W10 instructions by 0.67%. The existing
+whole-link `many_merge_frags` specialization remains better.
+
+Three algorithmic/layout candidates then passed byte-identity checks but
+failed the target metric:
+
+- Restricting legacy `.gnu.lto_` and `.zdebug_` name probes to non-allocated
+  `SHT_PROGBITS` sections cut plain one-worker instructions by 0.98-2.13% on
+  W1/W5/W6/W8. It nevertheless made the complete 22-application cold corpus
+  0.65-0.72% slower under the old profile, a fresh source-matched profile,
+  and a 4:1 old/fresh blend. The fresh profile reduced the deterministic gate
+  by 1.0-2.1%, confirming that the wall loss was layout/front-end behaviour,
+  not hidden extra work.
+- An AVX2 section clone fused each pair of 16-byte NUL probes into one
+  32-byte probe. Plain W10 fell 508.97M -> 502.24M instructions, but the route
+  disturbed smaller fallback code and an 8:1 established/surgical profile
+  blend still raised W1/W5/W10 by 0.49/0.86/0.23%. Fifteen cold pairs over
+  Rainfrog, sccache, Mise, cargo-deb and Helix lost by 0.56% geomean; Mise was
+  0.99% slower.
+- Splitting the shard-sorted fragment record from 20 packed bytes into a
+  naturally aligned 16-byte hot record plus a four-byte input-offset side
+  table preserved output bytes but raised W10 instructions by 0.11%. The same
+  five-application, fifteen-pair cold check lost by 1.10% geomean, including
+  Mise +1.99% and cargo-deb +3.89%. The extra indirection costs more than the
+  smaller sequential/scattered footprint saves.
+
+The full 22-application parser comparisons completed with zero unavailable or
+invalid captures; the earlier missing-temporary-input corpus problem remains
+fixed. The rejected profile hashes and raw JSON reports are session artifacts,
+not production inputs. The retained profile remains
+`415b5c5ea8a86d1857c3d32791353ad98d90ea53b5f79ba023110dc7a90cc5bd` and
+the exact PGO binary remains
+`66dae26f0cd01e66f7f364fbf9d39ab53892bc79f7df3c786d81c2a53eb5fcbc`.
 
 ## Update - 2026-08-13 (round 275): bound oversized explicit pools by link shape
 
