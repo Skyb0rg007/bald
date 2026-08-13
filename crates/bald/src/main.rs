@@ -463,6 +463,34 @@ mod input_estimate_tests {
         assert_eq!(
             layout_prepopulate_input_bytes(300, |index| {
                 probes.set(probes.get() + 1);
+                match index {
+                    0 => (64 << 20) - 1,
+                    299 => 128 << 20,
+                    _ => 0,
+                }
+            }),
+            None
+        );
+        assert_eq!(probes.get(), 300);
+
+        probes.set(0);
+        assert_eq!(
+            layout_prepopulate_input_bytes(300, |index| {
+                probes.set(probes.get() + 1);
+                match index {
+                    0 => 64 << 20,
+                    299 => 128 << 20,
+                    _ => 0,
+                }
+            }),
+            Some(192 << 20)
+        );
+        assert_eq!(probes.get(), 300);
+
+        probes.set(0);
+        assert_eq!(
+            layout_prepopulate_input_bytes(300, |index| {
+                probes.set(probes.get() + 1);
                 if index == 299 { 128 << 20 } else { 1 << 20 }
             }),
             Some(427 << 20)
@@ -734,6 +762,12 @@ fn layout_prepopulate_input_bytes(
     const MIN_INPUTS: usize = 200;
     const ENDPOINT_INPUTS: usize = 96;
     const MIN_TAIL_BYTES: u64 = 128 << 20;
+    // The smallest measured winner (cargo-insta) prices at 219 MiB after its
+    // captured output is excluded. Below this point the 512-MiB minimum
+    // reservation can exceed the entire input by several times: the canonical
+    // Rust-debug link has only 160 MiB and produces 49 MiB, so speculative
+    // faulting dominates its otherwise 40-ms link.
+    const MIN_TOTAL_BYTES: u64 = 192 << 20;
     if inputs < MIN_INPUTS {
         return None;
     }
@@ -744,9 +778,10 @@ fn layout_prepopulate_input_bytes(
     if tail_bytes < MIN_TAIL_BYTES {
         return None;
     }
-    Some((0..tail_start).fold(tail_bytes, |bytes, index| {
+    let total_bytes = (0..tail_start).fold(tail_bytes, |bytes, index| {
         bytes.saturating_add(price_input(index))
-    }))
+    });
+    (total_bytes >= MIN_TOTAL_BYTES).then_some(total_bytes)
 }
 
 /// Giant Rust outputs measured 27-34% of their direct input volume. Use 3/8

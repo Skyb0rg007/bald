@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-273 rounds of updates follow, newest first. This section is the distillation:
+274 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,74 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-13 (round 274): keep speculative output paging off moderate Rust links
+
+The canonical Rust-debug link was the only default-policy scorecard loss: the
+round-273 PGO binary took 300.25 ms while PGO Wild took 100.09 ms. Matching
+both linkers at 1, 4 and 96 workers did not remove the loss. Phase statistics
+instead found only 1.44 busy cores during a 183-ms expansion and roughly 585
+MiB peak RSS for a 49-MiB output. The early layout prepopulation route was
+faulting its minimum 512-MiB reservation during archive expansion. Its
+runtime-tail gate was valid for giant compiler-driver links, but did not bound
+total input volume: this command had 321 inputs, a qualifying 136-MiB tail,
+and only 160 MiB of direct input.
+
+Prepopulation now also requires at least 192 MiB of priced total input. This
+is deliberately below the smallest measured beneficiary: after excluding the
+old captured output that the corpus inventory had mistaken for an input,
+cargo-insta prices at 219 MiB. Route traces confirm cargo-insta remains
+`prepared=true`, while W10 becomes `prepared=false`. Unit tests pin both sides
+of the 192-MiB boundary and preserve the cheap tail-first rejection order.
+
+A 31-pair, same-session comparison against the exact round-273 PGO binary
+shows the isolated effect:
+
+| W10 cold link | median | candidate / comparison |
+|---|---:|---:|
+| round 273 | 271.64 ms | - |
+| round 274 | **38.84 ms** | **0.144** |
+| PGO Wild | 95.84 ms | round 274 / Wild **0.414** |
+
+Thus the routing correction makes W10 about **85.6% faster than round 273**
+and **59.0% faster than PGO Wild** in the direct paired run. It does not
+reduce deterministic linker work: the one-worker callgrind gate changes W10
+by -0.03%. The win is avoiding 512 MiB of input-independent speculative page
+faults on a moderate output.
+
+The source-matched PGO boundary audit, 41 pairs each, was neutral-to-better:
+cargo-insta 0.98352, pay-respects 0.98969, cargo-deb 0.99436 and
+cargo-zigbuild 1.00759 (candidate/baseline; geomean 0.99375). A nine-pair
+sweep over every usable captured application completed all 22 links with no
+exclusions or invalid outputs: 17/22 improved, geomean 0.98845, median
+0.98591, and the range was 0.94562-1.02301. This also catches a subtle corpus
+accounting trap: a capture's original output can still exist, but it is not a
+replay input and must not be included when reasoning about the linker's route.
+
+The complete canonical scorecard was then rerun with both linkers trained on
+the same corpus. Every default-policy cold link beats Wild by far more than
+20%; the smallest win is W6 at 1.992x. W10 is 40.95 versus 95.44 ms
+(**2.331x**), the trained equal-workload geomean is **2.934x**, and the
+held-out geomean is **3.796x**. The deliberately oversubscribed 96-thread C++
+scaling point remains only a 1.076x win (CI includes parity); it is not the
+automatic policy. All other matched scaling rows win by 1.304-1.706x.
+
+The scorecard tooling was repaired along the way. Wild's current capture
+scripts emit `exec "${L[@]}"` rather than the older
+`exec $LINKER_WRAPPER "$L"`; `bench_rwargs.py` accepts and tests both forms.
+The scorecard now validates every held-out capture before spending a minute
+building PGO Wild, so a missing or malformed capture fails early and
+explicitly rather than producing an incomplete comparison.
+
+The same-run instruction gate passes all seven rows (largest increase: W1
++1.31%, below the +1.50% limit). `test-all.sh --full` passes the complete
+release suite, 50/50 ELF differential sweep, all eight fuzzers, incremental
+soak, self-host byte identity and executable corpus checks; unavailable
+platform-only PE/Mach-O and SQLite stages remain loudly reported. Final
+profile SHA-256 is
+`31c1e25b3c3c67ab4eba7671f1702c926b58c52236f8ff588401d9ce0567b5e4`;
+the exact PGO binary is
+`d943688935e34d029dac25da84b725c18e9d2ae3cd5188771c5efbfc4887688e`.
 
 ## Update - 2026-08-13 (round 273): refine hidden archive fan-out after expansion
 

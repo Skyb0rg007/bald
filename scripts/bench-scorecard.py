@@ -158,6 +158,20 @@ def prepare() -> None:
     print("== preparing canonical corpus and PGO artifacts ==", flush=True)
     env = build_env()
     run_checked([str(ROOT / "scripts" / "bench-setup.sh")], env=env)
+    for workload in workload_matrix():
+        if workload.run_with is None:
+            continue
+        if not workload.run_with.is_file():
+            raise SystemExit(
+                f"scorecard: missing held-out capture {workload.run_with}; "
+                "capture it with scripts/bench-real.sh before building Wild PGO"
+            )
+        try:
+            rwargs.load(str(workload.run_with))
+        except (OSError, ValueError) as error:
+            raise SystemExit(
+                f"scorecard: unusable held-out capture {workload.run_with}: {error}"
+            ) from error
     wild_env = dict(env)
     wild_env.update({
         "BALD_WILD_REPO": str(WILD_REPO),

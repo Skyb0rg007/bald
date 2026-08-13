@@ -27,7 +27,8 @@ echo "== Git file-size guard =="
 python3 scripts/check-git-size.py || exit 1
 echo
 
-echo "== routing harness checks =="
+echo "== benchmark and routing harness checks =="
+python3 scripts/test-bench-rwargs.py || exit 1
 python3 scripts/test-route-capture-compiler.py || exit 1
 python3 scripts/test-route-replay-compiler.py || exit 1
 python3 scripts/test-route-production-sweep.py || exit 1
