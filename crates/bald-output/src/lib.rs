@@ -32,10 +32,42 @@ use bald_resolve::Resolution;
 /// do, the crew is not started there rather than spun on a no-op.
 const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
 
-/// Fresh, preallocated outputs above this size use the streaming write route:
-/// output-ordered copy ranges whose build-id hash and PTE cleanup are fused.
-pub const STREAM_WRITE_MIN_BYTES: u64 = 256 << 20;
+/// Fresh, preallocated outputs above this size use the streaming write route
+/// regardless of their retained merge shape.
+const STREAM_WRITE_MIN_BYTES: u64 = 256 << 20;
+const MID_STREAM_WRITE_MIN_BYTES: u64 = 128 << 20;
+const MID_STREAM_MERGE_MIN_BYTES: u64 = 60 << 20;
+const MERGE_OVERLAP_MIN_BYTES: u64 = 40 << 20;
 pub const GIANT_WRITE_MIN_BYTES: u64 = 1 << 30;
+
+#[inline]
+fn retained_merge_output_bytes(layout: &Layout) -> u64 {
+    layout.merge_writes.iter().fold(0u64, |bytes, group| {
+        let Some((first, last)) = group.writes.first().zip(group.writes.last()) else {
+            return bytes;
+        };
+        let span = last
+            .out_off
+            .saturating_add(last.len)
+            .saturating_sub(first.out_off) as u64;
+        bytes.saturating_add(span)
+    })
+}
+
+#[inline]
+fn streaming_write_shape(file_data_bytes: u64, merge_bytes: u64) -> bool {
+    file_data_bytes >= STREAM_WRITE_MIN_BYTES
+        || (file_data_bytes >= MID_STREAM_WRITE_MIN_BYTES
+            && merge_bytes >= MID_STREAM_MERGE_MIN_BYTES)
+}
+
+/// Whether the finished layout has enough output-ordered copy and merge work
+/// to repay a dedicated streaming write pool.
+pub fn streaming_write_route(layout: &Layout, prepared_output: bool) -> bool {
+    cfg!(target_os = "linux")
+        && prepared_output
+        && streaming_write_shape(layout.file_data_end, retained_merge_output_bytes(layout))
+}
 
 /// Fault a range in for writing, ahead of the writers that will touch it.
 /// Advisory: on failure the writers simply fault as they go.
@@ -62,9 +94,10 @@ pub fn write(
     prepared_output: Option<LayoutPrepopulate>,
 ) -> Result<()> {
     let dbg = std::env::var_os("BALD_WRITE_STATS").is_some();
+    let retained_merge_bytes = retained_merge_output_bytes(layout);
     let streaming_write = cfg!(target_os = "linux")
         && prepared_output.is_some()
-        && layout.file_data_end >= STREAM_WRITE_MIN_BYTES;
+        && streaming_write_shape(layout.file_data_end, retained_merge_bytes);
     let giant_write = streaming_write && layout.file_data_end >= GIANT_WRITE_MIN_BYTES;
     // The larger range on 256 MiB-1 GiB outputs amortizes scheduling; giant
     // outputs need twice the fan-out to keep the page-cache fault path fed.
@@ -540,27 +573,25 @@ pub fn write(
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
             }
         };
-        // Giant links have enough independent copy and merge work to hide one
-        // behind the other. Below this point the extra competing rayon tree is
-        // neutral or slightly slower; the large application corpus starts at
-        // roughly 350 MiB, while the traditional linker suite is below 100.
-        let overlap_merge = !reused
-            && prepared_covers_output
-            && out.len() >= 256 << 20
-            && !layout.merge_writes.is_empty();
+        let retained_merge_writes = layout
+            .merge_writes
+            .iter()
+            .map(|group| group.writes.len())
+            .sum::<usize>();
+        // Prepared outputs with a substantial retained merge stream have
+        // enough independent copy and merge work to hide one behind the
+        // other. Route on the work itself rather than total output size: the
+        // latter mixed merge-light 110 MiB links with merge-heavy peers while
+        // saying nothing about the competing task tree.
+        let overlap_merge =
+            !reused && prepared_covers_output && retained_merge_bytes >= MERGE_OVERLAP_MIN_BYTES;
         // A second profitable shape sits below the size gate: compact Rust
         // executables with a six-figure retained merge stream. Their 5-10 ms
         // merge tail is large beside the copy, yet their <=64 MiB mappings do
         // not create the page-cache contention that made unconditional small
         // overlap lose on older workloads.
-        let small_fragment_overlap = !reused
-            && out.len() <= 64 << 20
-            && layout
-                .merge_writes
-                .iter()
-                .map(|group| group.writes.len())
-                .sum::<usize>()
-                >= 100_000;
+        let small_fragment_overlap =
+            !reused && out.len() <= 64 << 20 && retained_merge_writes >= 100_000;
         let overlap_merge = overlap_merge || small_fragment_overlap;
         let split_merge_chunk = overlap_merge.then_some(4096usize);
         let write_retained_merge = || {
@@ -2770,6 +2801,14 @@ fn align_up(v: u64, align: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_write_shape_routes_by_size_and_merge_work() {
+        assert!(streaming_write_shape(256 << 20, 0));
+        assert!(streaming_write_shape(128 << 20, 60 << 20));
+        assert!(!streaming_write_shape((128 << 20) - 1, 60 << 20));
+        assert!(!streaming_write_shape(128 << 20, (60 << 20) - 1));
+    }
 
     #[test]
     fn digest_chunk_aes_matches_scalar() {

@@ -1551,9 +1551,7 @@ fn finish_link_expanded(
 
     // Phase 4: parallel copy + relocate into the output mmap.
     report_mem("pre-write");
-    let streaming_write = cfg!(target_os = "linux")
-        && layout_prepopulate.is_some()
-        && layout.file_data_end >= output::STREAM_WRITE_MIN_BYTES;
+    let streaming_write = output::streaming_write_route(&layout, layout_prepopulate.is_some());
     let write_workers =
         streaming_write.then_some(if layout.file_data_end >= output::GIANT_WRITE_MIN_BYTES {
             32
