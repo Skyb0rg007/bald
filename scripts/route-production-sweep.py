@@ -317,7 +317,7 @@ def main() -> int:
                     raise RuntimeError(
                         f"{name} recorded invalid intermediate workers: {route}"
                     )
-                if actual_refinement not in (None, "extraction"):
+                if actual_refinement not in (None, "extraction", "expanded"):
                     raise RuntimeError(
                         f"{name} recorded invalid refinement phase: {route}"
                     )
@@ -367,7 +367,7 @@ def main() -> int:
                         lifecycle == "fresh"
                         and (
                             actual_intermediate is None
-                            or actual_refinement != "extraction"
+                            or actual_refinement not in ("extraction", "expanded")
                         )
                     )
                 ):

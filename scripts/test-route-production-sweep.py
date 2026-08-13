@@ -60,7 +60,7 @@ record = {
 }
 if schema5:
     record["route"]["intermediate_workers"] = 8 if adaptive else None
-    record["route"]["refinement_phase"] = "extraction" if adaptive else None
+    record["route"]["refinement_phase"] = "expanded" if adaptive else None
 else:
     record["route"]["speculative_workers"] = speculative_workers
 record_dir = Path(os.environ["BALD_ROUTE_DIR"])
@@ -206,7 +206,7 @@ def main() -> None:
         assert v5_automatic["schema_version"] == 5
         assert v5_automatic["speculative_workers"] is None
         assert v5_automatic["intermediate_workers"] == 8
-        assert v5_automatic["refinement_phase"] == "extraction"
+        assert v5_automatic["refinement_phase"] == "expanded"
         assert len(list(v5_records.glob("route-*.json"))) == 2
     print("route-production-sweep: OK")
 
