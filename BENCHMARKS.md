@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-270 rounds of updates follow, newest first. This section is the distillation:
+271 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,60 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-13 (round 271): confirm the 20% floor; reject larger merge lookup state
+
+The 22-application sweep in round 269 was intentionally long enough to create
+filesystem writeback pressure. It established coverage, but its four nominally
+closest rows were not reliable estimates of isolated cold-link latency. The
+unchanged round-270 PGO binary was therefore compared directly with the same
+PGO Wild build in separate 31-pair runs, with alternating arm order, fresh
+outputs, `BALD_CACHE=0`, and ELF validation on every sample:
+
+| captured application | Bald/Wild | Bald lead |
+|---|---:|---:|
+| Rainfrog | 0.74388 | **25.6%** |
+| Mise | 0.79349 | **20.7%** |
+| cargo-geiger | 0.71045 | **29.0%** |
+| cargo-deb | 0.68606 | **31.4%** |
+
+Those were every row below a 20% Bald lead in the complete sweep; its other 18
+applications already cleared the target. The corpus-wide conclusion is thus
+22/22 wins, with every apparent sub-20% row clearing 20% when isolated. This
+does not replace the full sweep: the sweep supplies population coverage and
+the confirmations quantify its writeback-sensitive tail.
+
+The follow-up also tested whether Rainfrog's merge-heavy write path still had
+a structural shortcut. None survived end-to-end measurement:
+
+- A compact loop for uniform `R_X86_64_32` merge relocation jobs removed
+  5.61% of one-worker W10 instructions. With the broad source-matched profile,
+  however, 31 cold pairs regressed Rainfrog 1.75% and sccache 0.73%. An
+  application-heavy profile reversed those two and cargo-deb, but regressed
+  Mise 1.56%; a 4:1 broad/application profile blend regressed three of four.
+- A 64-byte fragment-start bitmap replaced the average three-entry dependent
+  `FragMap` walk with one popcount. It removed 3.88% of W10 instructions, but
+  its larger random-read footprint regressed all four cold targets: cargo-deb
+  0.28%, Rainfrog 1.09%, Mise 2.22%, and sccache 2.62%.
+- Post-scan exact whole-section aliasing found 5,041 Rainfrog and 7,853 Mise
+  aliases, but they represented only 0.3 MB in either program versus 948 MB
+  and 340 MB of merge input. The thousands of hits were tiny metadata
+  sections, not a useful fraction of the debug-string work.
+- A two-way per-job merge-offset memo, a lock-free cross-job memo, and a
+  paired fragment scan all changed sign or regressed on source-matched
+  repetition. The 32-entry direct memo and compact 64-byte radix remain the
+  cache-capacity minimum.
+
+The apparent contradiction between fewer instructions and slower links is a
+hardware result, not measurement ambiguity. A Rainfrog counter run retired
+18.7 billion instructions at only 0.33 IPC with 166 million cache misses; the
+write phase is dominated by parallel copy, relocation lookup and output-page
+traffic. Enlarging its lookup state makes that latency problem worse. All
+experimental source and profile changes were reverted. The retained binary is
+still SHA-256
+`6518d589f97c9faf4346fde24a18c7f60261be8eb6b187fb06ed4fe51397dc2a`
+with profile
+`4471ca804781a3800e714ab00a7bdd4d19e1e361f6feaaf30a17dbd9b26b2058`.
 
 ## Update - 2026-08-13 (round 270): route giant merge equality to an equal-first SIMD loop
 
