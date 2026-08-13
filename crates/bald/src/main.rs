@@ -432,6 +432,7 @@ mod input_estimate_tests {
     fn giant_output_reservation_tracks_total_input_volume() {
         assert_eq!(layout_prepopulate_mib(1 << 30), 512);
         assert_eq!(layout_prepopulate_mib(2300 << 20), 1024);
+        assert_eq!(layout_prepopulate_mib(3 << 30), 1024);
         assert_eq!(layout_prepopulate_mib(4600 << 20), 1792);
         assert_eq!(layout_prepopulate_mib(23 << 30), 2048);
     }
@@ -674,6 +675,7 @@ fn start_layout_prepopulate(
     args: &args::Args,
     link_workers: usize,
 ) -> Result<Option<output::LayoutPrepopulate>> {
+    input::configure_random_mmap_input(false);
     if !cfg!(target_os = "linux") || args.relocatable {
         return Ok(None);
     }
@@ -701,7 +703,25 @@ fn start_layout_prepopulate(
             layout_prepopulate_mib(total_input_bytes)
         }
     };
-    output::LayoutPrepopulate::start(&args.output, mib << 20, link_workers.min(8))
+    // At this point the predicted mapping is large enough that output-order
+    // copying no longer resembles archive-order input access. Disable input
+    // readahead, and spend otherwise-idle layout cores prefaulting more of the
+    // output. Smaller links retain the established paging and width choices.
+    let streaming_write = mib >= 512;
+    let prepopulate_workers = if mib == 1024 {
+        // Mid-sized compiler-driver outputs have enough independent faulting
+        // work to keep 20 threads busy. Giant outputs retain 16: spending
+        // more cores there competes with layout while buying no earlier
+        // completion of the much longer reservation.
+        20
+    } else if streaming_write {
+        16
+    } else {
+        link_workers.min(8)
+    };
+    let prepared = output::LayoutPrepopulate::start(&args.output, mib << 20, prepopulate_workers)?;
+    input::configure_random_mmap_input(streaming_write && prepared.is_some());
+    Ok(prepared)
 }
 
 fn layout_prepopulate_input_bytes(
@@ -738,10 +758,19 @@ fn layout_prepopulate_mib(total_input_bytes: u64) -> usize {
         .saturating_add(total_input_bytes.saturating_div(8))
         .saturating_add(32 << 20)
         .div_ceil(1 << 20);
-    predicted_mib
+    let bucketed = predicted_mib
         .div_ceil(BUCKET_MIB)
         .saturating_mul(BUCKET_MIB)
-        .clamp(MIN_MIB, MAX_MIB) as usize
+        .clamp(MIN_MIB, MAX_MIB);
+    // The 1.25-GiB estimate is a consistent overprediction for the middle
+    // compiler-driver class: layout finishes at roughly 0.75-0.85 GiB, so
+    // the last quarter only creates faulting and truncation work. Keep the
+    // next lower bucket; truly giant links land at 1.5 GiB or above.
+    if bucketed == 1280 {
+        1024
+    } else {
+        bucketed as usize
+    }
 }
 
 fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer) -> Result<()> {
@@ -757,17 +786,48 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?
     };
     timer.phase("expand");
-    let prepared = prepare_link_expanded(
-        args,
-        input_estimate,
-        timer,
-        raw,
-        route::PoolLifecycle::Single,
+    let expanded_bytes = raw.iter().fold(0u64, |bytes, unit| {
+        bytes.saturating_add(unit.object_bytes().map_or(0, |(_, data)| data.len() as u64))
+    });
+    if let Some(post_workers) = pool::expanded_refinement_workers(
+        args.threads,
         workers,
-        workers,
-        layout_prepopulate,
-    )?;
-    finish_link_expanded(args, timer, prepared)
+        args.inputs.len(),
+        raw.len(),
+        expanded_bytes,
+    ) {
+        let pool = build_primed_route_pool(post_workers)?;
+        let result = pool.install(|| {
+            let mut prepared = prepare_link_expanded(
+                args,
+                input_estimate,
+                timer,
+                raw,
+                route::PoolLifecycle::Fresh,
+                workers,
+                post_workers,
+                layout_prepopulate,
+            )?;
+            if let Some(record) = &mut prepared.route_record {
+                timer.exclude(|| record.observe_pool_refinement("expanded"));
+            }
+            finish_link_expanded(args, timer, prepared)
+        });
+        std::mem::forget(pool);
+        result
+    } else {
+        let prepared = prepare_link_expanded(
+            args,
+            input_estimate,
+            timer,
+            raw,
+            route::PoolLifecycle::Single,
+            workers,
+            workers,
+            layout_prepopulate,
+        )?;
+        finish_link_expanded(args, timer, prepared)
+    }
 }
 
 fn build_primed_route_pool(workers: usize) -> Result<rayon::ThreadPool> {
@@ -1491,16 +1551,34 @@ fn finish_link_expanded(
 
     // Phase 4: parallel copy + relocate into the output mmap.
     report_mem("pre-write");
-    output::write(
-        &args.output,
-        &files,
-        &resolution,
-        &layout,
-        args.strip_all,
-        &args.dynamic_linker,
-        &debug_blobs,
-        layout_prepopulate,
-    )?;
+    let streaming_write = cfg!(target_os = "linux")
+        && layout_prepopulate.is_some()
+        && layout.file_data_end >= output::STREAM_WRITE_MIN_BYTES;
+    let write_workers =
+        streaming_write.then_some(if layout.file_data_end >= output::GIANT_WRITE_MIN_BYTES {
+            32
+        } else {
+            16
+        });
+    let write = || {
+        output::write(
+            &args.output,
+            &files,
+            &resolution,
+            &layout,
+            args.strip_all,
+            &args.dynamic_linker,
+            &debug_blobs,
+            layout_prepopulate,
+        )
+    };
+    if let Some(workers) = write_workers {
+        let pool = build_primed_route_pool(workers)?;
+        pool.install(write)?;
+        std::mem::forget(pool);
+    } else {
+        write()?;
+    }
     report_mem("post-write");
     timer.phase("write");
     if let Some(record) = &route_record {

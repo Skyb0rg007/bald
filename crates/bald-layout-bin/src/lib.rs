@@ -134,6 +134,11 @@ fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
         debug_assert_eq!(align, 1);
         1
     };
+    // A name's write stream spans many input sections. Only combine records
+    // produced by this call: those sources are proven to belong to the same
+    // validated `data` mapping, whereas two unrelated mappings may happen to
+    // be adjacent in the virtual address space.
+    let first_write = writes.as_ref().map_or(0, |writes| writes.len());
     for &FragScan { h, fi, in_off, len } in own {
         debug_assert!(in_off as usize + len as usize <= data.len());
         // Fresh scans construct each range while walking `data`; cached scans
@@ -165,7 +170,16 @@ fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
                     out: o as u32,
                 });
                 if let Some(writes) = writes.as_mut() {
-                    writes.push(MergeWrite::new(frag.as_ptr(), o as u32, len));
+                    let write = MergeWrite::new(frag.as_ptr(), o as u32, len);
+                    let coalesced = writes.len() > first_write
+                        && writes.last_mut().is_some_and(|last| {
+                            // SAFETY: every record since `first_write` points
+                            // into this invocation's `data` slice.
+                            unsafe { last.try_coalesce(write) }
+                        });
+                    if !coalesced {
+                        writes.push(write);
+                    }
                 }
                 (o, true)
             }

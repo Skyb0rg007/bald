@@ -32,6 +32,11 @@ use bald_resolve::Resolution;
 /// do, the crew is not started there rather than spun on a no-op.
 const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
 
+/// Fresh, preallocated outputs above this size use the streaming write route:
+/// output-ordered copy ranges whose build-id hash and PTE cleanup are fused.
+pub const STREAM_WRITE_MIN_BYTES: u64 = 256 << 20;
+pub const GIANT_WRITE_MIN_BYTES: u64 = 1 << 30;
+
 /// Fault a range in for writing, ahead of the writers that will touch it.
 /// Advisory: on failure the writers simply fault as they go.
 #[inline]
@@ -57,6 +62,21 @@ pub fn write(
     prepared_output: Option<LayoutPrepopulate>,
 ) -> Result<()> {
     let dbg = std::env::var_os("BALD_WRITE_STATS").is_some();
+    let streaming_write = cfg!(target_os = "linux")
+        && prepared_output.is_some()
+        && layout.file_data_end >= STREAM_WRITE_MIN_BYTES;
+    let giant_write = streaming_write && layout.file_data_end >= GIANT_WRITE_MIN_BYTES;
+    // The larger range on 256 MiB-1 GiB outputs amortizes scheduling; giant
+    // outputs need twice the fan-out to keep the page-cache fault path fed.
+    let ordered_chunk_bytes =
+        streaming_write.then_some(if giant_write { 2 << 20 } else { 4 << 20 });
+    if dbg {
+        eprintln!(
+            "write.route: streaming={streaming_write} giant={giant_write} file_data={} prepared={}",
+            layout.file_data_end,
+            prepared_output.is_some()
+        );
+    }
     let mut t0 = std::time::Instant::now();
     let mut mark = |what: &str| {
         if dbg {
@@ -96,7 +116,7 @@ pub fn write(
     // Only set_len/mmap need the symbol sizes, so they wait below.
     let (
         (n_locals, local_meta, gchunk, global_meta),
-        (file_res, prepared_map, jobs, job_gaps, upfront),
+        (file_res, prepared_map, jobs, spans, job_gaps, upfront),
     ) = rayon::join(
         || {
             let t = std::time::Instant::now();
@@ -135,8 +155,8 @@ pub fn write(
             // its old contents. A fresh inode is already zeroed: defer its
             // dense section walk to copy+relocate, where it can overlap the
             // dynamic/eh writers instead of gating mmap and every writer.
-            let (mut jobs, spans) = if reused_hint {
-                build_jobs(files, layout, true)
+            let (mut jobs, spans) = if reused_hint || ordered_chunk_bytes.is_some() {
+                build_jobs(files, layout, true, streaming_write && !giant_write)
             } else {
                 (Vec::new(), Vec::new())
             };
@@ -188,7 +208,7 @@ pub fn write(
             if dbg {
                 eprintln!("write.open+jobs: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }
-            (file_res, prepared_map, jobs, job_gaps, upfront)
+            (file_res, prepared_map, jobs, spans, job_gaps, upfront)
         },
     );
     let (file, reused) = file_res?;
@@ -284,6 +304,26 @@ pub fn write(
         None => unsafe { MmapMut::map_mut(&file) }
             .with_context(|| format!("cannot mmap output file {}", path.display()))?,
     };
+    #[cfg(target_os = "linux")]
+    if streaming_write {
+        unsafe {
+            libc::madvise(
+                map.as_mut_ptr().cast::<libc::c_void>(),
+                map.len(),
+                libc::MADV_HUGEPAGE,
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if streaming_write {
+        unsafe {
+            libc::madvise(
+                map.as_mut_ptr().cast::<libc::c_void>(),
+                map.len(),
+                libc::MADV_RANDOM,
+            );
+        }
+    }
     mark("mmap");
     // Write faults on a shared file mapping get no fault-around: one trap
     // per 4 KB page, ~12k of them on a 50 MB output, paid inside the parallel
@@ -308,8 +348,9 @@ pub fn write(
     // over pages already faulted, and no arrangement of populate threads
     // recovers that 1.9 ms.
     let pop_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let pop_enabled =
-        POPULATE_AVAILABLE && !std::env::var_os("BALD_POPULATE").is_some_and(|v| v == "0");
+    let pop_enabled = POPULATE_AVAILABLE
+        && !streaming_write
+        && !std::env::var_os("BALD_POPULATE").is_some_and(|v| v == "0");
     let pop_handle = if !pop_enabled {
         None
     } else {
@@ -379,6 +420,24 @@ pub fn write(
     // serial tail measured ~1-2 ms of one-core work while three cores idled.
     let (content, tail) = out.split_at_mut(symtab_off as usize);
 
+    // Wide hash builds can digest every globally aligned chunk wholly inside
+    // the metadata tail once that arm has finished. The one chunk straddling
+    // `symtab_off` stays for the final pass, after both writers have joined.
+    let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
+    let hash_id = boundary_chunk > 1
+        && layout.build_id_sec.is_some()
+        && matches!(&layout.build_id, Some(bald_args::BuildId::Hash(_)))
+        && rayon::current_num_threads() >= 8;
+    let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
+    let early_digest_discard = hash_id && streaming_write;
+    let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = early_digest_discard
+        .then(|| {
+            (0..boundary_chunk)
+                .map(|_| std::sync::Mutex::new(None))
+                .collect()
+        })
+        .unwrap_or_default();
+
     // --- Parallel copy + relocate. An infallible `for_each` with an
     // error slot instead of `try_for_each`: the fallible fold threads a
     // `Result` through rayon's per-item plumbing, and errors here mean
@@ -417,10 +476,13 @@ pub fn write(
         // zero, so padding gaps need no explicit fill.)
         let mut consumed = 0u64;
         for job in &jobs {
-            if job.out_off < consumed || job.out_off + job.size > out.len() as u64 {
+            let Some(end) = job.out_off.checked_add(job.size) else {
+                bail!("internal error: overlapping output ranges");
+            };
+            if job.out_off < consumed || end > out.len() as u64 {
                 bail!("internal error: overlapping output ranges");
             }
-            consumed = job.out_off + job.size;
+            consumed = end;
         }
         let out_base = out.as_mut_ptr() as usize;
         let job_gaps = &job_gaps;
@@ -486,6 +548,20 @@ pub fn write(
             && prepared_covers_output
             && out.len() >= 256 << 20
             && !layout.merge_writes.is_empty();
+        // A second profitable shape sits below the size gate: compact Rust
+        // executables with a six-figure retained merge stream. Their 5-10 ms
+        // merge tail is large beside the copy, yet their <=64 MiB mappings do
+        // not create the page-cache contention that made unconditional small
+        // overlap lose on older workloads.
+        let small_fragment_overlap = !reused
+            && out.len() <= 64 << 20
+            && layout
+                .merge_writes
+                .iter()
+                .map(|group| group.writes.len())
+                .sum::<usize>()
+                >= 100_000;
+        let overlap_merge = overlap_merge || small_fragment_overlap;
         let split_merge_chunk = overlap_merge.then_some(4096usize);
         let write_retained_merge = || {
             // Each retained group targets a SHF_MERGE output section. Fresh
@@ -519,12 +595,154 @@ pub fn write(
                 } else {
                     write_chunk(&group.writes);
                 }
+                if early_digest_discard {
+                    // A retained group owns one contiguous shard range of a
+                    // merge output section. Once all of its fragment writes
+                    // have joined, every full digest chunk strictly inside
+                    // that range is final (the rare alignment gaps remain the
+                    // fresh mapping's required zero bytes). Hash and release
+                    // those pages here while they are hot; otherwise the final
+                    // digest pass faults the large debug-string tail back in.
+                    let first = &group.writes[0];
+                    let last = group.writes.last().unwrap();
+                    let first_byte = base + first.out_off as usize;
+                    let end_byte = base + last.out_off as usize + last.len as usize;
+                    let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
+                    let end_chunk = (end_byte / DIGEST_CHUNK).min(boundary_chunk);
+                    if end_chunk > first_chunk {
+                        let byte_start = first_chunk * DIGEST_CHUNK;
+                        let bytes = unsafe {
+                            std::slice::from_raw_parts(
+                                (out_base + byte_start) as *const u8,
+                                (end_chunk - first_chunk) * DIGEST_CHUNK,
+                            )
+                        };
+                        for (k, chunk) in bytes.chunks(DIGEST_CHUNK).enumerate() {
+                            *early_partials[first_chunk + k]
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                                Some(digest_chunk_partial(first_chunk + k, chunk));
+                        }
+                        #[cfg(target_os = "linux")]
+                        unsafe {
+                            libc::madvise(
+                                (out_base + byte_start) as *mut libc::c_void,
+                                bytes.len(),
+                                libc::MADV_DONTNEED,
+                            );
+                        }
+                    }
+                }
             });
         };
         if reused {
             jobs.par_iter()
                 .enumerate()
                 .for_each(|(ji, job)| run_job(job, job_gaps.get(ji).copied()));
+        } else if let Some(chunk_bytes) = ordered_chunk_bytes {
+            let mut pieces = Vec::<(usize, usize, usize)>::new();
+            let mut span_piece_counts = Vec::with_capacity(spans.len());
+            for (span_idx, &(_, start, len)) in spans.iter().enumerate() {
+                let end = start as usize + len as usize;
+                let mut first = start as usize;
+                let mut count = 0usize;
+                while first < end {
+                    let base = jobs[first].out_off;
+                    let mut next = first + 1;
+                    while next < end && jobs[next].out_off + jobs[next].size - base <= chunk_bytes {
+                        next += 1;
+                    }
+                    pieces.push((span_idx, first, next));
+                    count += 1;
+                    first = next;
+                }
+                span_piece_counts.push(count);
+            }
+            let span_pieces_left: Vec<std::sync::atomic::AtomicUsize> = span_piece_counts
+                .into_iter()
+                .map(std::sync::atomic::AtomicUsize::new)
+                .collect();
+            let finish_section_digest = early_digest_discard;
+            let run_ordered = || {
+                pieces.par_iter().for_each(|&(span_idx, start, end)| {
+                    for job in &jobs[start..end] {
+                        run_job(job, None);
+                    }
+                    if early_digest_discard {
+                        let first_byte = jobs[start].out_off as usize;
+                        let end_byte = (jobs[end - 1].out_off + jobs[end - 1].size) as usize;
+                        let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
+                        let end_chunk = (end_byte / DIGEST_CHUNK).min(boundary_chunk);
+                        if end_chunk > first_chunk {
+                            let byte_start = first_chunk * DIGEST_CHUNK;
+                            let bytes = unsafe {
+                                std::slice::from_raw_parts(
+                                    (out_base + byte_start) as *const u8,
+                                    (end_chunk - first_chunk) * DIGEST_CHUNK,
+                                )
+                            };
+                            for (k, chunk) in bytes.chunks(DIGEST_CHUNK).enumerate() {
+                                *early_partials[first_chunk + k]
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                                    Some(digest_chunk_partial(first_chunk + k, chunk));
+                            }
+                            #[cfg(target_os = "linux")]
+                            unsafe {
+                                libc::madvise(
+                                    (out_base + byte_start) as *mut libc::c_void,
+                                    bytes.len(),
+                                    libc::MADV_DONTNEED,
+                                );
+                            }
+                        }
+                        if finish_section_digest
+                            && layout.outsecs[spans[span_idx].0 as usize].flags & SHF_ALLOC == 0
+                            && span_pieces_left[span_idx]
+                                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
+                                == 1
+                        {
+                            // All jobs targeting this output section are now
+                            // complete. Fill only digest chunks that crossed a
+                            // scheduling-piece boundary; chunks wholly inside
+                            // a piece were handled above by its worker.
+                            let (outsec, _, _) = spans[span_idx];
+                            let osec = &layout.outsecs[outsec as usize];
+                            let first_chunk = (osec.offset as usize).div_ceil(DIGEST_CHUNK).max(1);
+                            let end_chunk = ((osec.offset + osec.size) as usize / DIGEST_CHUNK)
+                                .min(boundary_chunk);
+                            for chunk in first_chunk..end_chunk {
+                                let mut partial = early_partials[chunk]
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                if partial.is_none() {
+                                    let byte_start = chunk * DIGEST_CHUNK;
+                                    let bytes = unsafe {
+                                        std::slice::from_raw_parts(
+                                            (out_base + byte_start) as *const u8,
+                                            DIGEST_CHUNK,
+                                        )
+                                    };
+                                    *partial = Some(digest_chunk_partial(chunk, bytes));
+                                    #[cfg(target_os = "linux")]
+                                    unsafe {
+                                        libc::madvise(
+                                            (out_base + byte_start) as *mut libc::c_void,
+                                            DIGEST_CHUNK,
+                                            libc::MADV_DONTNEED,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            };
+            if overlap_merge {
+                rayon::join(run_ordered, write_retained_merge);
+            } else {
+                run_ordered();
+            }
         } else {
             // Fresh mappings need no globally ordered job list. Walk each
             // file's section/placement arrays densely and copy immediately:
@@ -712,14 +930,6 @@ pub fn write(
             // records and replaces hash-scattered output faults with streams.
             if !overlap_merge {
                 write_retained_merge();
-            }
-            if dbg {
-                let writes: usize = layout.merge_writes.iter().map(|g| g.writes.len()).sum();
-                eprintln!(
-                    "  merge_streams: {} groups, {} unique runs",
-                    layout.merge_writes.len(),
-                    writes
-                );
             }
         } else {
             let merge_inputs: Vec<(&(u32, u32), &FragMap)> = layout
@@ -948,15 +1158,6 @@ pub fn write(
         Ok(())
     };
 
-    // Wide hash builds can digest every globally aligned chunk wholly inside
-    // the metadata tail once that arm has finished.  The one chunk straddling
-    // `symtab_off` stays for the final pass, after both writers have joined.
-    let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
-    let hash_id = boundary_chunk > 1
-        && layout.build_id_sec.is_some()
-        && matches!(&layout.build_id, Some(bald_args::BuildId::Hash(_)))
-        && rayon::current_num_threads() >= 8;
-    let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
     // Metadata half, into `tail` (offsets shifted down by `symtab_off`).
     let tail_side = || {
         let tt0 = std::time::Instant::now();
@@ -1158,7 +1359,27 @@ pub fn write(
         hash_id.then(|| {
             let t = std::time::Instant::now();
             let tail_start = (tail_chunk * DIGEST_CHUNK - tail_off).min(tail.len());
-            let r = digest_partials_from(&tail[tail_start..], tail_chunk);
+            let r: Vec<DigestPartial> = tail[tail_start..]
+                .par_chunks(DIGEST_CHUNK)
+                .enumerate()
+                .map(|(k, chunk)| {
+                    let partial = digest_chunk_partial(tail_chunk + k, chunk);
+                    #[cfg(target_os = "linux")]
+                    if streaming_write && !giant_write {
+                        let discard = chunk.len() & !4095;
+                        if discard != 0 {
+                            unsafe {
+                                libc::madvise(
+                                    chunk.as_ptr() as *mut libc::c_void,
+                                    discard,
+                                    libc::MADV_DONTNEED,
+                                );
+                            }
+                        }
+                    }
+                    partial
+                })
+                .collect();
             if dbg {
                 eprintln!(
                     "write.digest_tail: {:.3} ms",
@@ -1188,7 +1409,38 @@ pub fn write(
                 let t = std::time::Instant::now();
                 // SAFETY: read-only view of [0, symtab_off); the tail arm
                 // writes only at or past symtab_off.
-                let r = digest_partials(&content[..symtab_off as usize], 0, boundary_chunk);
+                let r = if early_digest_discard {
+                    (0..boundary_chunk)
+                        .into_par_iter()
+                        .map(|chunk| {
+                            let partial = early_partials[chunk]
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .take();
+                            partial.unwrap_or_else(|| {
+                                let start = chunk * DIGEST_CHUNK;
+                                let bytes = &content[start..start + DIGEST_CHUNK];
+                                let partial = digest_chunk_partial(chunk, bytes);
+                                // Pieces whose digest was produced by their
+                                // writer already discarded their PTEs. Do the
+                                // same here for only the uncovered chunks,
+                                // spread across the digest workers, instead of
+                                // serially revisiting the entire content map.
+                                #[cfg(target_os = "linux")]
+                                unsafe {
+                                    libc::madvise(
+                                        bytes.as_ptr() as *mut libc::c_void,
+                                        bytes.len(),
+                                        libc::MADV_DONTNEED,
+                                    );
+                                }
+                                partial
+                            })
+                        })
+                        .collect()
+                } else {
+                    digest_partials(&content[..symtab_off as usize], 0, boundary_chunk)
+                };
                 if dbg {
                     eprintln!(
                         "write.digest_pre: {:.3} ms",
@@ -1284,7 +1536,7 @@ pub fn write(
     // before the caller is notified, while having far fewer PTEs left to tear
     // down serially.
     #[cfg(target_os = "linux")]
-    if out.len() >= 8 << 20 && rayon::current_num_threads() >= 8 {
+    if out.len() >= 8 << 20 && rayon::current_num_threads() >= 8 && !streaming_write {
         // Linux also runs on 16K/64K-page targets; MADV_DONTNEED rejects an
         // address that is not aligned to the host page size.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
@@ -1885,7 +2137,8 @@ fn copy_bytes(dst: &mut [u8], src: &[u8]) {
         if i < n {
             if n >= 8 {
                 // Overlapping tail word covers the remainder.
-                (d.add(n - 8).cast::<u64>())
+                d.add(n - 8)
+                    .cast::<u64>()
                     .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
             } else {
                 while i < n {
@@ -1967,7 +2220,7 @@ impl LayoutPrepopulate {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(workers)
-            .clamp(1, 16);
+            .clamp(1, 32);
         let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize;
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread_stop = stop.clone();
@@ -1992,6 +2245,12 @@ impl LayoutPrepopulate {
                             let end = (off + CHUNK).min(len);
                             let mut page = off;
                             while page < end {
+                                if page != off
+                                    && (page - off).is_multiple_of(64 << 10)
+                                    && stop.load(std::sync::atomic::Ordering::Relaxed)
+                                {
+                                    break;
+                                }
                                 // A newly extended file reads as zero. Storing
                                 // that same byte installs its writable PTE.
                                 unsafe {
@@ -2140,7 +2399,7 @@ pub fn compress_debug_sections(
     } else {
         ELFCOMPRESS_ZLIB
     };
-    let (all_jobs, spans) = build_jobs(files, layout, false);
+    let (all_jobs, spans) = build_jobs(files, layout, false, false);
     // Index the spans by output section so each candidate can find its jobs.
     let mut span_of: Vec<(u32, u32)> = vec![(0, 0); layout.outsecs.len()];
     for &(sec, start, len) in &spans {
@@ -2291,19 +2550,27 @@ fn build_jobs(
     files: &[FileRef],
     layout: &Layout,
     record: bool,
+    in_place_cursors: bool,
 ) -> (Vec<Job>, Vec<(u32, u32, u32)>) {
     let nsec = layout.outsecs.len();
     let record = record && bald_input::cache::enabled();
+    #[derive(Clone, Copy)]
+    struct StagedJob {
+        shndx: u32,
+        out_off: u32,
+        size: u32,
+        outsec: u32,
+    }
 
     // Stage 1: per-file job lists (section order) + per-output-section counts.
-    let per_file: Vec<(&'static [(u32, Job)], &'static [u32])> = files
+    let per_file: Vec<(&'static [StagedJob], &'static [u32])> = files
         .par_iter()
         .enumerate()
         .map(|(file_idx, obj)| {
             // Most input sections do not become copy jobs. Leave the backing
             // table uninitialized and write the compact prefix once instead
-            // of filling a 40-byte slot per section before overwriting it.
-            let out = bald_input::arena_slice_uninit::<(u32, Job)>(obj.sections.len());
+            // of filling a slot per section before overwriting it.
+            let out = bald_input::arena_slice_uninit::<StagedJob>(obj.sections.len());
             let counts = bald_input::arena_slice_zeroed::<u32>(nsec);
             let mut n = 0usize;
             let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
@@ -2335,16 +2602,18 @@ fn build_jobs(
                 // riscv relaxation shrinks the copied span (0 elsewhere).
                 let size = obj.section_geometry(shndx).0
                     - layout.deletions.total(file_idx as u32, shndx as u32);
-                out[n].write((
-                    p.out_sec,
-                    Job {
-                        file: file_idx as u32,
-                        shndx: shndx as u32,
-                        out_off,
-                        size,
-                        addr: osec.addr + p.offset,
-                    },
-                ));
+                out[n].write(StagedJob {
+                    shndx: shndx as u32,
+                    // The routed outputs are below 4 GiB. Preserve the
+                    // general ELF case with a recompute sentinel instead of
+                    // widening every one of a million ordinary records.
+                    out_off: u32::try_from(out_off).unwrap_or(u32::MAX),
+                    // Preserve support for enormous ELF sections without
+                    // making every ordinary staged job carry eight-byte size.
+                    // The sentinel is recomputed once during scatter.
+                    size: u32::try_from(size).unwrap_or(u32::MAX),
+                    outsec: p.out_sec,
+                });
                 counts[p.out_sec as usize] += 1;
                 n += 1;
                 if record {
@@ -2356,11 +2625,10 @@ fn build_jobs(
             }
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.
-            let out = unsafe { std::slice::from_raw_parts(out.as_ptr().cast::<(u32, Job)>(), n) };
+            let out = unsafe { std::slice::from_raw_parts(out.as_ptr().cast::<StagedJob>(), n) };
             (out, &counts[..] as &'static [u32])
         })
         .collect();
-
     // Stage 2: totals per output section, group order, and each file's start
     // slot within each group.
     let mut totals = vec![0u32; nsec];
@@ -2394,7 +2662,6 @@ fn build_jobs(
             base[s] += c;
         }
     }
-
     // Stage 3: scatter into the flat list. Each file writes a disjoint set of
     // slots (the prefix sums make that so), and every slot in 0..total_jobs is
     // written exactly once, so the vector is fully initialized on return.
@@ -2411,17 +2678,86 @@ fn build_jobs(
         }
     }
     let view = JobsView(jobs.as_mut_ptr());
-    per_file.par_iter().enumerate().for_each(|(f, (list, _))| {
-        let mut cur: Vec<u32> = starts[f * nsec..(f + 1) * nsec].to_vec();
-        let ptr = view.ptr();
-        for &(sec, job) in list.iter() {
-            let slot = cur[sec as usize];
-            cur[sec as usize] += 1;
-            // SAFETY: `slot` is this file's next reserved slot for `sec`,
-            // inside the section's span and inside the allocation.
-            unsafe { ptr.add(slot as usize).write(job) };
+    struct StartsView(*mut u32);
+    // SAFETY: each scatter worker mutates only its own `nsec`-element row.
+    unsafe impl Sync for StartsView {}
+    impl StartsView {
+        fn ptr(&self) -> *mut u32 {
+            self.0
         }
-    });
+    }
+    if in_place_cursors {
+        let starts_view = StartsView(starts.as_mut_ptr());
+        per_file.par_iter().enumerate().for_each(|(f, (list, _))| {
+            // Reuse the prefix table as this file's mutable cursors. Copying
+            // each row into a temporary Vec caused one allocation per object
+            // just as the many-object write path was trying to start.
+            let cur =
+                unsafe { std::slice::from_raw_parts_mut(starts_view.ptr().add(f * nsec), nsec) };
+            let ptr = view.ptr();
+            for &staged in list.iter() {
+                let sec = staged.outsec;
+                let slot = cur[sec as usize];
+                cur[sec as usize] += 1;
+                let osec = &layout.outsecs[sec as usize];
+                let out_off = if staged.out_off == u32::MAX {
+                    let placement = &layout.placements[f][staged.shndx as usize];
+                    osec.offset + placement.offset
+                } else {
+                    staged.out_off as u64
+                };
+                let size = if staged.size == u32::MAX {
+                    files[f].section_geometry(staged.shndx as usize).0
+                        - layout.deletions.total(f as u32, staged.shndx)
+                } else {
+                    staged.size as u64
+                };
+                let job = Job {
+                    file: f as u32,
+                    shndx: staged.shndx,
+                    out_off,
+                    size,
+                    addr: osec.addr + out_off - osec.offset,
+                };
+                // SAFETY: `slot` is this file's next reserved slot for `sec`,
+                // inside the section's span and inside the allocation.
+                unsafe { ptr.add(slot as usize).write(job) };
+            }
+        });
+    } else {
+        per_file.par_iter().enumerate().for_each(|(f, (list, _))| {
+            let mut cur: Vec<u32> = starts[f * nsec..(f + 1) * nsec].to_vec();
+            let ptr = view.ptr();
+            for &staged in list.iter() {
+                let sec = staged.outsec;
+                let slot = cur[sec as usize];
+                cur[sec as usize] += 1;
+                let osec = &layout.outsecs[sec as usize];
+                let out_off = if staged.out_off == u32::MAX {
+                    let placement = &layout.placements[f][staged.shndx as usize];
+                    osec.offset + placement.offset
+                } else {
+                    staged.out_off as u64
+                };
+                let size = if staged.size == u32::MAX {
+                    files[f].section_geometry(staged.shndx as usize).0
+                        - layout.deletions.total(f as u32, staged.shndx)
+                } else {
+                    staged.size as u64
+                };
+                let job = Job {
+                    file: f as u32,
+                    shndx: staged.shndx,
+                    out_off,
+                    size,
+                    addr: osec.addr + out_off - osec.offset,
+                };
+                // SAFETY: `slot` is this file's next reserved slot for `sec`,
+                // inside the section's span and inside the allocation.
+                unsafe { ptr.add(slot as usize).write(job) };
+            }
+        });
+    }
     // SAFETY: every slot below total_jobs was written exactly once above.
     unsafe { jobs.set_len(total_jobs) };
     (jobs, spans)

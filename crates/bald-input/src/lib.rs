@@ -283,6 +283,7 @@ impl AlignArena {
 pub static ARENA_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static COMPACT_WIDE_ARENA: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+static RANDOM_MMAP_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const COMPACT_ARENA_BLOCK: usize = 256 * 1024;
 const COMPACT_ARENA_REGION: usize = 64 * 1024 * 1024;
 static COMPACT_ARENA_BASE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -292,6 +293,14 @@ static COMPACT_ARENA_TOP: std::sync::atomic::AtomicUsize = std::sync::atomic::At
 /// link is likely to hand each worker only a few tiny objects.
 pub fn configure_compact_wide_arena(enabled: bool) {
     COMPACT_WIDE_ARENA.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Suppress speculative file readahead for giant sparse-access links. Their
+/// selected archive members are copied in output order, not archive order;
+/// normal sequential readahead therefore creates pages that no nearby worker
+/// consumes and contends with output page-cache insertion.
+pub fn configure_random_mmap_input(enabled: bool) {
+    RANDOM_MMAP_INPUT.store(enabled, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Carve one zero-filled first block from a single process-wide reservation.
@@ -649,6 +658,16 @@ fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'st
         None => unsafe { Mmap::map(&file) },
     }
     .with_context(|| format!("cannot mmap {}", path.display()))?;
+    #[cfg(target_os = "linux")]
+    if RANDOM_MMAP_INPUT.load(std::sync::atomic::Ordering::Relaxed) {
+        unsafe {
+            libc::madvise(
+                mmap.as_ptr() as *mut libc::c_void,
+                mmap.len(),
+                libc::MADV_RANDOM,
+            );
+        }
+    }
     // Explicit WILLNEED/POPULATE advice was measured slower: each per-file
     // call takes mmap_lock while the other workers are mapping and faulting.
     // Demand paging plus the kernel's normal readahead wins here.

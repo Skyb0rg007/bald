@@ -655,6 +655,32 @@ impl MergeWrite {
         // SAFETY: constructed from a range inside a leaked input mapping.
         unsafe { std::slice::from_raw_parts(self.src, self.len as usize) }
     }
+
+    /// Extend this copy across an immediately adjacent source and output run.
+    /// SHF_MERGE bytes carry no relocations, so the combined memcpy is exactly
+    /// equivalent to the two fragment copies it replaces.
+    ///
+    /// # Safety
+    ///
+    /// Both source ranges must belong to the same input mapping. Address
+    /// adjacency alone cannot establish that allocation provenance.
+    #[inline]
+    pub unsafe fn try_coalesce(&mut self, next: Self) -> bool {
+        let Some(out_end) = self.out_off.checked_add(self.len) else {
+            return false;
+        };
+        let Some(combined) = self.len.checked_add(next.len) else {
+            return false;
+        };
+        let Some(src_end) = (self.src as usize).checked_add(self.len as usize) else {
+            return false;
+        };
+        if out_end != next.out_off || src_end != next.src as usize {
+            return false;
+        }
+        self.len = combined;
+        true
+    }
 }
 
 pub struct MergeWriteGroup {
