@@ -111,6 +111,58 @@ fn rehash_dedup_entry(e: &DedupEntry) -> u64 {
     h.finish()
 }
 
+/// Equality for the long merge strings that dominate duplicate-heavy debug
+/// links. Almost every hash-table candidate is genuinely equal, so compare
+/// two full 16-byte lanes per iteration and avoid libc memcmp's call/dispatch
+/// and three-way ordering work. The caller retains slice equality for short
+/// fragments, where setup costs more than the loop.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) -> bool {
+    debug_assert!(len >= 32);
+    #[inline(always)]
+    unsafe fn equal_32(a: *const u8, b: *const u8) -> bool {
+        use core::arch::x86_64::{
+            __m128i, _mm_cmpeq_epi8, _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128,
+            _mm_setzero_si128, _mm_xor_si128,
+        };
+        // SAFETY: the caller supplies two readable 32-byte ranges.
+        unsafe {
+            let d0 = _mm_xor_si128(
+                _mm_loadu_si128(a.cast::<__m128i>()),
+                _mm_loadu_si128(b.cast::<__m128i>()),
+            );
+            let d1 = _mm_xor_si128(
+                _mm_loadu_si128(a.add(16).cast::<__m128i>()),
+                _mm_loadu_si128(b.add(16).cast::<__m128i>()),
+            );
+            _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_or_si128(d0, d1), _mm_setzero_si128())) == 0xffff
+        }
+    }
+
+    let mut pos = 0usize;
+    while pos + 32 <= len {
+        // SAFETY: the loop condition proves both 32-byte ranges are in bounds.
+        if !unsafe { equal_32(a.add(pos), b.add(pos)) } {
+            return false;
+        }
+        pos += 32;
+    }
+    if pos != len {
+        // Compare an overlapping final block rather than dispatching a short
+        // tail. `len >= 32` proves this start is in bounds.
+        return unsafe { equal_32(a.add(len - 32), b.add(len - 32)) };
+    }
+    true
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) -> bool {
+    // SAFETY: the caller supplies two readable `len`-byte ranges.
+    unsafe { std::slice::from_raw_parts(a, len) == std::slice::from_raw_parts(b, len) }
+}
+
 /// Deduplicate one content-shard slice. Alignment one is overwhelmingly
 /// common (`.debug_str` / `.debug_line_str`), so select that variant once per
 /// section rather than testing every hash-table candidate and every new
@@ -157,6 +209,88 @@ fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
                     // SAFETY: the pointer addresses `data`, whose input
                     // mapping lives for the whole link.
                     && unsafe { std::slice::from_raw_parts(e.frag, e.len as usize) == frag }
+            },
+            rehash_dedup_entry,
+        ) {
+            hashbrown::hash_table::Entry::Occupied(o) => (o.get().out as u64, false),
+            hashbrown::hash_table::Entry::Vacant(vac) => {
+                let o = align_up(*local, align);
+                *local = o + len as u64;
+                vac.insert(DedupEntry {
+                    frag: frag.as_ptr(),
+                    len,
+                    out: o as u32,
+                });
+                if let Some(writes) = writes.as_mut() {
+                    let write = MergeWrite::new(frag.as_ptr(), o as u32, len);
+                    let coalesced = writes.len() > first_write
+                        && writes.last_mut().is_some_and(|last| {
+                            // SAFETY: every record since `first_write` points
+                            // into this invocation's `data` slice.
+                            unsafe { last.try_coalesce(write) }
+                        });
+                    if !coalesced {
+                        writes.push(write);
+                    }
+                }
+                (o, true)
+            }
+        };
+        debug_assert!((fi as usize) < n);
+        // SAFETY: `fi < n`, and this shard is the only writer of this slot.
+        unsafe {
+            ptr.add(fi as usize).write(MergeFrag {
+                in_off,
+                out_off: out as u32,
+                len,
+                owned,
+            });
+        }
+    }
+}
+
+/// Giant duplicate-heavy string populations use the same dedup semantics as
+/// `dedup_fragment_slice`, but a different equality loop. Keep this as a
+/// separate hot-loop clone: adding a per-candidate route to the established
+/// loop costs smaller links, and also discards that loop's retained PGO data.
+#[inline(never)]
+fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
+    own: &[FragScan],
+    data: &[u8],
+    table: &mut HashTable<DedupEntry>,
+    ptr: *mut MergeFrag,
+    n: usize,
+    align: u64,
+    local: &mut u64,
+    mut writes: Option<&mut Vec<MergeWrite>>,
+) {
+    let align = if CHECK_ALIGN {
+        debug_assert!(align > 1);
+        align
+    } else {
+        debug_assert_eq!(align, 1);
+        1
+    };
+    let first_write = writes.as_ref().map_or(0, |writes| writes.len());
+    for &FragScan { h, fi, in_off, len } in own {
+        debug_assert!(in_off as usize + len as usize <= data.len());
+        // SAFETY: fresh scans construct the range and cached scans validate it.
+        let frag =
+            unsafe { std::slice::from_raw_parts(data.as_ptr().add(in_off as usize), len as usize) };
+        let (out, owned) = match table.entry(
+            h,
+            |e| {
+                e.len == len
+                    && (!CHECK_ALIGN || (e.out as u64) & (align - 1) == 0)
+                    && if len >= 32 {
+                        // SAFETY: both fragment ranges were validated and the
+                        // equal-length checks above prove both spans.
+                        unsafe { long_merge_fragment_equal(e.frag, frag.as_ptr(), len as usize) }
+                    } else {
+                        // SAFETY: the pointer addresses an input mapping that
+                        // lives for the whole link.
+                        unsafe { std::slice::from_raw_parts(e.frag, e.len as usize) == frag }
+                    }
             },
             rehash_dedup_entry,
         ) {
@@ -1479,6 +1613,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
         }
     }
     let representative_frags: usize = representative_frags_by_name.iter().sum();
+    const LONG_COMPARE_MIN_FRAGS: usize = 8 << 20;
     // Debug-heavy links are usually about 20-30% distinct fragments. A second
     // shape also exists: long Rust names can be mostly unique (Mise: 71%),
     // and starting those tables at 30% forces hashbrown to re-read the name
@@ -1499,6 +1634,14 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
             .sum();
         representative_bytes >= representative_frags as u64 * 96
     };
+    // At this scale, duplicate-heavy equality confirmations dominate the
+    // dedup pass and are long enough for the two-lane comparator to amortize
+    // its setup. Keep the established libc equality loop for the much more
+    // common smaller or mostly-unique shapes.
+    #[cfg(target_arch = "x86_64")]
+    let long_compare = representative_frags >= LONG_COMPARE_MIN_FRAGS && !unique_heavy;
+    #[cfg(not(target_arch = "x86_64"))]
+    let long_compare = false;
     let initial_table_capacity: Vec<usize> = representative_frags_by_name
         .iter()
         .map(|&n| {
@@ -1554,7 +1697,15 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
                 let table = &mut tables[ni as usize];
                 let local = &mut local[ni as usize];
                 let output = writes.as_mut().map(|w| &mut w[ni as usize]);
-                if align == 1 {
+                if long_compare && align == 1 {
+                    dedup_fragment_slice_long::<false>(
+                        own, data, table, ptr, n, align, local, output,
+                    );
+                } else if long_compare {
+                    dedup_fragment_slice_long::<true>(
+                        own, data, table, ptr, n, align, local, output,
+                    );
+                } else if align == 1 {
                     dedup_fragment_slice::<false>(own, data, table, ptr, n, align, local, output);
                 } else {
                     dedup_fragment_slice::<true>(own, data, table, ptr, n, align, local, output);
@@ -3117,6 +3268,24 @@ fn is_or_property(pr_type: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_merge_equality_covers_full_range() {
+        for len in 32..=512 {
+            let original: Vec<u8> = (0..len).map(|i| (i * 37 + len * 11) as u8).collect();
+            let mut other = original.clone();
+            // SAFETY: both allocations contain exactly `len` readable bytes.
+            assert!(unsafe { long_merge_fragment_equal(original.as_ptr(), other.as_ptr(), len) });
+            for pos in [0, len / 2, len - 1] {
+                other[pos] ^= 1;
+                // SAFETY: both allocations contain exactly `len` readable bytes.
+                assert!(!unsafe {
+                    long_merge_fragment_equal(original.as_ptr(), other.as_ptr(), len)
+                });
+                other[pos] ^= 1;
+            }
+        }
+    }
 
     #[test]
     fn fused_merge_string_scan_matches_fxhasher() {

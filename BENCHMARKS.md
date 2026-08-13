@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-269 rounds of updates follow, newest first. This section is the distillation:
+270 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,53 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-13 (round 270): route giant merge equality to an equal-first SIMD loop
+
+Hardware-cycle profiles of the closest captured applications split the
+remaining time differently. Mise spreads its cost across parse, resolve, GC,
+layout and write, while Rainfrog spends most of write in merge relocations and
+most of merge layout in string hashing/deduplication. In Rainfrog's dedup
+table, instrumentation counted **8,663,550 byte comparisons; 8,663,220
+(99.996%) were genuinely equal**, covering 780 MB at an average 90.1 bytes.
+The general slice-equality path dispatches to libc `memcmp`, whose unequal and
+three-way-ordering machinery is unnecessary for that overwhelmingly-equal
+shape.
+
+The new route activates only for an x86-64, duplicate-heavy population with at
+least 8 Mi fragments. It retains the existing PGO-trained dedup loop everywhere
+else. The giant clone compares two unaligned SSE2 lanes per iteration, ORs the
+differences, and tests them together; short fragments still use slice equality.
+The route is based on the already-computed fragment population and unique-heavy
+classification, not an application name. Rainfrog has 10,080,512 representative
+fragments; the next three profiling targets have 2.97M, 2.18M and 0.19M.
+
+Nine paired phase-stat runs put Rainfrog's prescan dedup median at **84.71 ->
+69.17 ms (-18.3%)**. The end-to-end effect is smaller because this overlaps
+other work: 31 isolated cold pairs gave candidate/baseline **0.99513**, and a
+final exact-build 17-pair confirmation gave **0.98980**. A seven-pair
+22-application sweep gave **0.99808 geomean / 0.99682 median** with all 22
+captures replayable. The full sweep is chiefly a regression audit—the route
+selects only Rainfrog—and agrees with the named subphase rather than turning
+ambient row noise into claims.
+
+The one-worker deterministic gate on trained/small workloads is also clean:
+W1 +0.097% instructions, W5 +0.080%, W6 -0.017%, W8 -0.019%, W10 +0.020%,
+and musl +0.026% (inside its measured +0.067% floor). Rainfrog output is
+byte-identical between the exact baseline and final candidate.
+
+Several related experiments were rejected:
+
+- A 64-entry relocation merge-offset memo recovered 2.2-5.7% more lookups than
+  32 entries, but its small end-to-end wins changed sign on repetition; 256
+  entries had a 1.0041 four-target geomean. The effect is below the wall floor.
+- A 32-byte fragment radix window made Rainfrog 1.5% slower. Packing
+  `MergeFrag` from 16 to 12 bytes was neutral (four-target geomean 0.99998),
+  and a separate compact input-offset scan lost 1.1-3.6% on all four targets.
+- AVX2 equality was 1.46% slower on Rainfrog despite halving vector width
+  iterations; extending SSE equality below 32 bytes was 0.45% slower. Both
+  were reverted. The narrow route keeps only the measured SSE2 long-string
+  case.
 
 ## Update - 2026-08-12 (round 269): repair the corpus and route output paging by runtime tail
 
