@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-272 rounds of updates follow, newest first. This section is the distillation:
+273 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,89 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-13 (round 273): refine hidden archive fan-out after expansion
+
+The moderate Rust route was still based only on command-line files and their
+sampled size. That can price a command at 11-23 MiB before opening it even
+though its rlibs expand into 1100-1800 object-like units and 124-394 MiB. A
+blanket wider pool is not the answer: 11-pair 16-worker/automatic sweeps over
+35 complete captured applications ranged from an 8.7% loss to a 17.5% win
+and were flat overall (automatic/16 geomean 1.0031). The pooled corpus is fully
+usable; all 35 final application captures linked, with no missing temporary
+`symbols.o` exclusions.
+
+Automatic 4 -> 8 moderate byte-light links now retain a cheap late refinement.
+After archive expansion, Bald replaces the speculative eight-worker pool with
+a fresh 16-worker pool only when there are at least 1024 expanded units and
+either:
+
+- at least 336 command inputs and 64 MiB expanded object-like bytes, or
+- at least 256 MiB expanded object-like bytes regardless of command count.
+
+The second arm catches byte-dense archive expansion without widening Gping's
+smaller 186-MiB shape. Hosts with fewer than 16 available workers and every
+other established route are unchanged. Workload records expose the discarded
+eight-worker pool as `intermediate_workers` and record the `expanded`
+refinement phase.
+
+The input-volume observation has no second `RawInput` pass. Ordinary archive
+bytes are accumulated in the required serial header-chain walk, stored once
+on the per-command expansion group, and reduced once per command input while
+the groups are flattened. This matters: an initial serial flat-vector scan
+made the deliberately restrained Gping row 2.9% slower; the source-matched
+final form is flat there and removes the instruction overhead on small gates.
+
+Two separate 41-pair cold A/B populations compare the final source-matched PGO
+binary with round 272. Ratios below one mean the new binary wins:
+
+| captured application | refined? | candidate/baseline | improvement |
+|---|---:|---:|---:|
+| RustScan | yes | 0.90351 | **9.65%** |
+| Silicon | yes | 0.93205 | **6.80%** |
+| Git-cliff | yes | 0.93257 | **6.74%** |
+| Dust | yes | 0.93701 | **6.30%** |
+| Macchina | yes | 0.95380 | **4.62%** |
+| cargo-public-api | yes | 0.95893 | **4.11%** |
+| cargo-audit | yes | 0.97196 | **2.80%** |
+| Diskonaut | yes | 0.96648 | **3.35%** |
+| Starship | yes | 0.99321 | 0.68% |
+| XSV | no | 0.98680 | 1.32% |
+| Gping | no | 1.00234 | -0.23% |
+| Hyperfine | no | 1.00208 | -0.21% |
+| Zoxide | no | 1.00879 | -0.88% |
+| stress-ng | no | 1.01787 | -1.79% |
+
+The five newly discovered refined shapes have a 0.94368 geomean (**5.63%**
+faster); the four older refined shapes have a 0.95709 geomean (**4.29%**
+faster). The small non-refined wall deltas change sign across repeated 41/61
+pair runs and are not present in deterministic work counts. Across all 14
+rows, including those controls, the geomean is 0.96853 (**3.15%** faster).
+
+Rejected alternatives were: global 20-worker routing (large wins and losses),
+an expanded-unit-count-only rule (false positives on XSV/stress-ng), a
+post-extraction relocation-count route (about 1% slower because the decision
+arrives after modern extraction already overlaps downstream preparation), and
+several debug-relocation lookup/radix variants whose plain-build promise did
+not survive PGO.
+
+The final one-worker same-run instruction gate is:
+
+| workload | round 272 | round 273 | delta |
+|---|---:|---:|---:|
+| W1 | 35,858,629 | 35,846,825 | -0.03% |
+| W5 | 43,707,390 | 43,669,817 | -0.08% |
+| W6 | 356,952,013 | 358,494,719 | +0.43% |
+| W8 | 415,194,780 | 415,074,762 | -0.02% |
+| W10 | 505,311,324 | 494,991,364 | **-2.04%** |
+| musl | 4,514,823 | 4,483,584 | -0.69% |
+| W6 null | 1,697,613 | 1,698,497 | +0.05% |
+
+The complete release workspace test suite passes in a separate target tree.
+Final profile SHA-256 is
+`4f808f7b53d4d309885a1d0df3a19dc520d1d7635c8edc9c29f04c0aa354ab43`;
+the exact PGO binary is
+`49cc194ca6ab877d39cde682446b8a64fd123d8b18f4ba6d2218434ceb654a0f`.
 
 ## Update - 2026-08-13 (round 272): finish absolute-64 debug relocations before generic dispatch
 

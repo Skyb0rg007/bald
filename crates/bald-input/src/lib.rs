@@ -2244,6 +2244,14 @@ pub enum RawInput {
     Dso(bald_dynamic::SharedObject),
 }
 
+/// Expanded inputs plus the object-like byte volume observed while flattening
+/// archive groups. Routing can consume this without walking the flat vector a
+/// second time.
+pub struct ExpandedInputs {
+    pub units: Vec<RawInput>,
+    pub object_bytes: u64,
+}
+
 /// Payload of `RawInput::Lto`, arena-boxed so the enum stays two words —
 /// these units travel through per-path collects and a flatten, and a fat
 /// variant makes every move copy the largest variant's size.
@@ -2283,7 +2291,16 @@ pub fn expand_inputs(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput>> {
-    expand_inputs_mode(inputs, lib_dirs, static_mode, false)
+    expand_inputs_mode(inputs, lib_dirs, static_mode, false, false).map(|expanded| expanded.units)
+}
+
+/// Expand inputs and retain their object-like byte volume for routing.
+pub fn expand_inputs_with_stats(
+    inputs: &[Input],
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+) -> Result<ExpandedInputs> {
+    expand_inputs_mode(inputs, lib_dirs, static_mode, false, true)
 }
 
 /// Expansion variant for links whose sampled inputs are predominantly
@@ -2295,7 +2312,16 @@ pub fn expand_inputs_known_lengths(
     lib_dirs: &[PathBuf],
     static_mode: bool,
 ) -> Result<Vec<RawInput>> {
-    expand_inputs_mode(inputs, lib_dirs, static_mode, true)
+    expand_inputs_mode(inputs, lib_dirs, static_mode, true, false).map(|expanded| expanded.units)
+}
+
+/// Known-length expansion variant that also retains routing statistics.
+pub fn expand_inputs_known_lengths_with_stats(
+    inputs: &[Input],
+    lib_dirs: &[PathBuf],
+    static_mode: bool,
+) -> Result<ExpandedInputs> {
+    expand_inputs_mode(inputs, lib_dirs, static_mode, true, true)
 }
 
 fn expand_inputs_mode(
@@ -2303,7 +2329,8 @@ fn expand_inputs_mode(
     lib_dirs: &[PathBuf],
     static_mode: bool,
     prefer_known_len: bool,
-) -> Result<Vec<RawInput>> {
+    collect_stats: bool,
+) -> Result<ExpandedInputs> {
     let paths: Vec<(&'static str, bool, bool)> = inputs
         .iter()
         .map(|input| {
@@ -2352,33 +2379,49 @@ fn expand_inputs_mode(
         .iter()
         .map(|g| g.as_ref().map_or(0, RawGroup::len))
         .sum();
+    let object_bytes = if collect_stats {
+        groups.iter().fold(0u64, |bytes, group| {
+            bytes.saturating_add(group.as_ref().map_or(0, RawGroup::object_bytes))
+        })
+    } else {
+        0
+    };
     let mut out = Vec::with_capacity(cap);
     for g in groups {
         g?.push_into(&mut out);
     }
-    Ok(out)
+    Ok(ExpandedInputs {
+        units: out,
+        object_bytes,
+    })
 }
 
 /// Result of expanding one path: almost always a single unit (an object), so
 /// the common case carries it inline instead of heap-allocating a Vec per
 /// input file. Archives and linker scripts return the general form.
 enum RawGroup {
-    One(RawInput),
-    Many(Vec<RawInput>),
+    One(RawInput, u64),
+    Many(Vec<RawInput>, u64),
 }
 
 impl RawGroup {
     fn len(&self) -> usize {
         match self {
-            RawGroup::One(_) => 1,
-            RawGroup::Many(v) => v.len(),
+            RawGroup::One(_, _) => 1,
+            RawGroup::Many(v, _) => v.len(),
         }
     }
 
     fn push_into(self, out: &mut Vec<RawInput>) {
         match self {
-            RawGroup::One(r) => out.push(r),
-            RawGroup::Many(v) => out.extend(v),
+            RawGroup::One(r, _) => out.push(r),
+            RawGroup::Many(v, _) => out.extend(v),
+        }
+    }
+
+    fn object_bytes(&self) -> u64 {
+        match self {
+            RawGroup::One(_, bytes) | RawGroup::Many(_, bytes) => *bytes,
         }
     }
 }
@@ -2700,19 +2743,25 @@ fn expand_path(
             data,
             cache::enabled().then_some(cache::Key { path, mtime_ns }),
         )? {
-            Some(obj) => Ok(RawGroup::One(RawInput::Object(obj))),
-            None => Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit {
-                name: path,
-                data,
-                lazy: false,
-            })))),
+            Some(obj) => Ok(RawGroup::One(RawInput::Object(obj), data.len() as u64)),
+            None => Ok(RawGroup::One(
+                RawInput::Lto(arena_box(LtoUnit {
+                    name: path,
+                    data,
+                    lazy: false,
+                })),
+                data.len() as u64,
+            )),
         },
         Kind::Archive | Kind::ThinArchive => {
             let thin = detect_kind(data) == Kind::ThinArchive;
             // Per-member work (summary scan, or full parse under
             // --whole-archive) fans out: a single big archive would otherwise
             // hold one worker while the rest idle.
-            let members = archive::parse_archive(path, data, thin)?;
+            let archive::ExpandedArchive {
+                members,
+                member_bytes,
+            } = archive::parse_archive_with_stats(path, data, thin)?;
             let min_len = if !thin
                 && !members.is_empty()
                 && rayon::current_num_threads() > 32
@@ -2770,29 +2819,33 @@ fn expand_path(
                     })))
                 })
                 .collect::<Result<_>>()
-                .map(RawGroup::Many)
+                .map(|units| RawGroup::Many(units, member_bytes))
         }
         Kind::SharedObject => {
             if static_mode {
                 bail!("{path}: cannot link a shared object with -static");
             }
-            Ok(RawGroup::One(RawInput::Dso(
-                bald_dynamic::SharedObject::parse(
+            Ok(RawGroup::One(
+                RawInput::Dso(bald_dynamic::SharedObject::parse(
                     path.to_string(),
                     Path::new(path),
                     data,
                     as_needed,
-                )?,
-            )))
+                )?),
+                0,
+            ))
         }
         // Slim LLVM/GCC bitcode: defer, don't reject. It must reach `lto::run`
         // so the linker plugin can claim it and hand back machine code. Only if
         // no plugin claims it does `parse_object` reject it (in materialize).
-        Kind::Bitcode => Ok(RawGroup::One(RawInput::Lto(arena_box(LtoUnit {
-            name: path,
-            data,
-            lazy: false,
-        })))),
+        Kind::Bitcode => Ok(RawGroup::One(
+            RawInput::Lto(arena_box(LtoUnit {
+                name: path,
+                data,
+                lazy: false,
+            })),
+            data.len() as u64,
+        )),
         Kind::Unknown => {
             // glibc ships tiny ld scripts as .a stubs, e.g.
             // libm.a = "GROUP(libm-2.39.a libmvec.a)". Support the
@@ -2802,6 +2855,7 @@ fn expand_path(
             };
             let parent = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
             let mut out = Vec::new();
+            let mut object_bytes = 0u64;
             for entry in entries {
                 let p = if let Some(lib) = entry.strip_prefix("-l") {
                     find_library(lib, lib_dirs, static_mode)?
@@ -2825,7 +2879,7 @@ fn expand_path(
                         }
                     }
                 };
-                expand_path(
+                let group = expand_path(
                     leak_path(p),
                     lib_dirs,
                     static_mode,
@@ -2833,10 +2887,11 @@ fn expand_path(
                     whole_archive,
                     prefer_known_len,
                     depth + 1,
-                )?
-                .push_into(&mut out);
+                )?;
+                object_bytes = object_bytes.saturating_add(group.object_bytes());
+                group.push_into(&mut out);
             }
-            Ok(RawGroup::Many(out))
+            Ok(RawGroup::Many(out, object_bytes))
         }
     }
 }

@@ -476,6 +476,7 @@ struct TwoStagePlan {
     bootstrap_workers: usize,
     post_workers: usize,
     lifecycle: route::PoolLifecycle,
+    late_post: Option<pool::LatePostRoute>,
 }
 
 fn two_stage_plan(
@@ -488,6 +489,7 @@ fn two_stage_plan(
             bootstrap_workers,
             post_workers: pool::threads(args.threads),
             lifecycle: route::pool_lifecycle()?,
+            late_post: None,
         }));
     }
     Ok(automatic_route.map(|plan| TwoStagePlan {
@@ -498,6 +500,7 @@ fn two_stage_plan(
         } else {
             route::PoolLifecycle::Fresh
         },
+        late_post: plan.late_post,
     }))
 }
 
@@ -780,21 +783,23 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
     timer.phase("startup");
     let workers = rayon::current_num_threads();
     let layout_prepopulate = start_layout_prepopulate(args, workers)?;
-    let raw = if input_estimate.prefer_known_len {
-        input::expand_inputs_known_lengths(&args.inputs, &args.lib_dirs, args.static_mode)?
+    let expanded = if input_estimate.prefer_known_len {
+        input::expand_inputs_known_lengths_with_stats(
+            &args.inputs,
+            &args.lib_dirs,
+            args.static_mode,
+        )?
     } else {
-        input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)?
+        input::expand_inputs_with_stats(&args.inputs, &args.lib_dirs, args.static_mode)?
     };
     timer.phase("expand");
-    let expanded_bytes = raw.iter().fold(0u64, |bytes, unit| {
-        bytes.saturating_add(unit.object_bytes().map_or(0, |(_, data)| data.len() as u64))
-    });
+    let raw = expanded.units;
     if let Some(post_workers) = pool::expanded_refinement_workers(
         args.threads,
         workers,
         args.inputs.len(),
         raw.len(),
-        expanded_bytes,
+        expanded.object_bytes,
     ) {
         let pool = build_primed_route_pool(post_workers)?;
         let result = pool.install(|| {
@@ -809,7 +814,7 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
                 layout_prepopulate,
             )?;
             if let Some(record) = &mut prepared.route_record {
-                timer.exclude(|| record.observe_pool_refinement("expanded"));
+                timer.exclude(|| record.observe_pool_refinement("expanded", Some(workers)));
             }
             finish_link_expanded(args, timer, prepared)
         });
@@ -904,11 +909,15 @@ fn link_full_two_stage(
         timer.phase("fast-relink");
     }
     let layout_prepopulate = start_layout_prepopulate(args, plan.post_workers)?;
-    let raw = bootstrap_pool.install(|| {
+    let expanded = bootstrap_pool.install(|| {
         if input_estimate.prefer_known_len {
-            input::expand_inputs_known_lengths(&args.inputs, &args.lib_dirs, args.static_mode)
+            input::expand_inputs_known_lengths_with_stats(
+                &args.inputs,
+                &args.lib_dirs,
+                args.static_mode,
+            )
         } else {
-            input::expand_inputs(&args.inputs, &args.lib_dirs, args.static_mode)
+            input::expand_inputs_with_stats(&args.inputs, &args.lib_dirs, args.static_mode)
         }
     })?;
     // Measure the fixed-width expansion itself before dropping its executor.
@@ -919,23 +928,51 @@ fn link_full_two_stage(
     drop(bootstrap_pool);
     timer.phase("expand");
 
-    let post_pool = match precreated_post_pool.take() {
-        Some(pool) => pool,
-        None => build_primed_route_pool(plan.post_workers)?,
+    let raw = expanded.units;
+    let (post_pool, pool_lifecycle, intermediate_workers, refinement_phase) = if let Some(late) =
+        plan.late_post
+            .filter(|late| late.applies(args.inputs.len(), raw.len(), expanded.object_bytes))
+    {
+        let speculative_pool = precreated_post_pool
+            .take()
+            .expect("late automatic route requires a precreated post pool");
+        let speculative_workers = speculative_pool.current_num_threads();
+        drop(speculative_pool);
+        (
+            build_primed_route_pool(late.workers)?,
+            route::PoolLifecycle::Fresh,
+            Some(speculative_workers),
+            Some("expanded"),
+        )
+    } else {
+        (
+            match precreated_post_pool.take() {
+                Some(pool) => pool,
+                None => build_primed_route_pool(plan.post_workers)?,
+            },
+            plan.lifecycle,
+            None,
+            None,
+        )
     };
     let post_workers = post_pool.current_num_threads();
     timer.phase("route-pool");
     let result = post_pool.install(|| {
-        let prepared = prepare_link_expanded(
+        let mut prepared = prepare_link_expanded(
             args,
             input_estimate,
             timer,
             raw,
-            plan.lifecycle,
+            pool_lifecycle,
             bootstrap_workers,
             post_workers,
             layout_prepopulate,
         )?;
+        if let Some(record) = &mut prepared.route_record
+            && let Some(phase) = refinement_phase
+        {
+            timer.exclude(|| record.observe_pool_refinement(phase, intermediate_workers));
+        }
         finish_link_expanded(args, timer, prepared)
     });
     std::mem::forget(post_pool);
