@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Focused tests for captured-application corpus discovery."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import tempfile
+from pathlib import Path
+
+
+def load_benchmark_module():
+    path = Path(__file__).with_name("bench-captured-apps.py")
+    spec = importlib.util.spec_from_file_location("bench_captured_apps", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+BENCHMARK = load_benchmark_module()
+
+
+def add_capture(
+    root: Path,
+    *,
+    project: str,
+    binary: str,
+    recorded_unix_ns: int,
+    preserved: bool,
+) -> Path:
+    capture_dir = root / "projects" / project / "capture"
+    capture_dir.mkdir(parents=True, exist_ok=True)
+    input_path = capture_dir / "input.o"
+    input_path.write_bytes(b"object")
+    capture_path = capture_dir / f"compiler-{binary}-{recorded_unix_ns}.json"
+    capture_path.write_text(
+        json.dumps(
+            {
+                "schema": "bald.compiler-capture",
+                "version": 1,
+                "recorded_unix_ns": recorded_unix_ns,
+                "compiler": "/usr/bin/cc",
+                "cwd": str(capture_dir),
+                "arguments": [str(input_path)] * 120,
+                "output": str(capture_dir / binary),
+                "link": True,
+                "preserved_input_directory": (
+                    str(capture_dir / "preserved") if preserved else None
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    return capture_path
+
+
+def main() -> None:
+    assert BENCHMARK.logical_project_name("008-pueue") == "pueue"
+    assert BENCHMARK.logical_project_name("pueue") == "pueue"
+    assert BENCHMARK.logical_binary_name("pueued-0123456789abcdef") == "pueued"
+
+    with tempfile.TemporaryDirectory() as temporary_text:
+        temporary = Path(temporary_text)
+        first = temporary / "first"
+        second = temporary / "second"
+        first_capture = add_capture(
+            first,
+            project="001-example",
+            binary="example-0123456789abcdef",
+            recorded_unix_ns=20,
+            preserved=False,
+        )
+        second_capture = add_capture(
+            second,
+            project="example",
+            binary="example-fedcba9876543210",
+            recorded_unix_ns=10,
+            preserved=True,
+        )
+        add_capture(
+            first,
+            project="002-other",
+            binary="helper",
+            recorded_unix_ns=30,
+            preserved=True,
+        )
+
+        workloads = BENCHMARK.discover_many([first, second])
+        assert [(row["project_id"], BENCHMARK.logical_binary_name(row["binary"]))
+                for row in workloads] == [("example", "example"), ("other", "helper")]
+        example = workloads[0]
+        assert Path(example["capture_path"]) == second_capture
+        assert Path(example["capture_path"]) != first_capture
+        assert example["capture_root"] == str(second.resolve())
+
+        # Root order is the stable final tie-breaker when the records are equal.
+        third = temporary / "third"
+        add_capture(
+            third,
+            project="example",
+            binary="example-aaaaaaaaaaaaaaaa",
+            recorded_unix_ns=10,
+            preserved=True,
+        )
+        workloads = BENCHMARK.discover_many([second, third])
+        assert Path(workloads[0]["capture_path"]) == second_capture
+
+    print("bench-captured-apps: OK")
+
+
+if __name__ == "__main__":
+    main()

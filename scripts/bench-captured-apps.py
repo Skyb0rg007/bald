@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paired A/B over final application links in a compiler-capture corpus.
+"""Paired A/B over final application links in compiler-capture corpora.
 
 The capture population is intentionally external to the repository: complete
 Rust application links preserve gigabytes of inputs. This driver discovers
@@ -27,11 +27,18 @@ from typing import Any
 
 CAPTURE_SCHEMA = "bald.compiler-capture"
 RUST_ARTIFACT_HASH = re.compile(r"-[0-9a-f]{16}$")
+NUMBERED_PROJECT = re.compile(r"^[0-9]+-")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--capture-root", type=Path, required=True)
+    parser.add_argument(
+        "--capture-root",
+        type=Path,
+        action="append",
+        required=True,
+        help="capture population root (repeat to combine populations)",
+    )
     parser.add_argument("--linker-a", type=Path, required=True,
                         help="directory containing linker A as ld")
     parser.add_argument("--linker-b", type=Path, required=True,
@@ -43,7 +50,10 @@ def parse_args() -> argparse.Namespace:
         action="append",
         default=[],
         metavar="PROJECT",
-        help="benchmark only this exact project directory name (repeatable)",
+        help=(
+            "benchmark only this project name, with an optional numeric "
+            "directory prefix ignored (repeatable)"
+        ),
     )
     parser.add_argument(
         "--binary",
@@ -75,6 +85,11 @@ def load_capture(path: Path) -> dict[str, Any]:
 def logical_binary_name(output: str) -> str:
     """Remove Cargo's content hash so repeated captures form one workload."""
     return RUST_ARTIFACT_HASH.sub("", Path(output).name)
+
+
+def logical_project_name(project: str) -> str:
+    """Remove an optional population-order prefix from a project directory."""
+    return NUMBERED_PROJECT.sub("", project)
 
 
 def discover(root: Path) -> list[dict[str, Any]]:
@@ -129,7 +144,9 @@ def discover(root: Path) -> list[dict[str, Any]]:
                      if isinstance(token, str) and Path(token).is_file()]
             workloads.append({
                 "project": project.name,
+                "project_id": logical_project_name(project.name),
                 "binary": Path(capture["output"]).name,
+                "capture_root": str(root.resolve()),
                 "capture_path": str(path),
                 "capture": capture,
                 "argument_count": argument_count,
@@ -142,6 +159,40 @@ def discover(root: Path) -> list[dict[str, Any]]:
                 "errors": [],
             })
     return workloads
+
+
+def discover_many(roots: list[Path]) -> list[dict[str, Any]]:
+    """Combine populations, retaining the best copy of duplicate workloads.
+
+    Corpus generations often number project directories differently. Treat a
+    de-numbered project plus logical binary name as one workload. A preserved,
+    self-contained capture wins; otherwise prefer the newest record, then the
+    larger link command. Root order is the final deterministic tie-breaker.
+    """
+    selected: dict[
+        tuple[str, str],
+        tuple[tuple[bool, int, int, int], dict[str, Any]],
+    ] = {}
+    for root_index, root in enumerate(roots):
+        for workload in discover(root):
+            capture = workload["capture"]
+            key = (
+                workload["project_id"],
+                logical_binary_name(workload["binary"]),
+            )
+            rank = (
+                capture.get("preserved_input_directory") is not None,
+                int(capture.get("recorded_unix_ns", 0)),
+                workload["argument_count"],
+                -root_index,
+            )
+            current = selected.get(key)
+            if current is None or rank > current[0]:
+                selected[key] = (rank, workload)
+    return [
+        selected[key][1]
+        for key in sorted(selected)
+    ]
 
 
 def clean_output(path: Path) -> None:
@@ -245,15 +296,21 @@ def main() -> int:
         if not (driver / "ld").exists():
             raise SystemExit(f"linker directory has no ld: {driver}")
     args.output_root.mkdir(parents=True, exist_ok=True)
-    workloads = discover(args.capture_root)
+    workloads = discover_many(args.capture_root)
     if args.project:
         requested = set(args.project)
-        available = {workload["project"] for workload in workloads}
+        available = {
+            name
+            for workload in workloads
+            for name in (workload["project"], workload["project_id"])
+        }
         missing = sorted(requested - available)
         if missing:
             raise SystemExit(f"unknown or empty captured project: {', '.join(missing)}")
         workloads = [
-            workload for workload in workloads if workload["project"] in requested
+            workload
+            for workload in workloads
+            if workload["project"] in requested or workload["project_id"] in requested
         ]
     if args.binary:
         requested = set(args.binary)
@@ -268,7 +325,11 @@ def main() -> int:
             for workload in workloads
             if logical_binary_name(workload["binary"]) in requested
         ]
-    print(f"discovered {len(workloads)} candidate application links", flush=True)
+    print(
+        f"discovered {len(workloads)} candidate application links "
+        f"from {len(args.capture_root)} capture root(s)",
+        flush=True,
+    )
 
     active: list[int] = []
     for index, workload in enumerate(workloads):
@@ -323,8 +384,14 @@ def main() -> int:
     ratios = [row["paired_b_over_a"] for row in successful]
     report = {
         "schema": "bald.captured-app-benchmark",
-        "version": 1,
-        "capture_root": str(args.capture_root.resolve()),
+        "version": 2,
+        # Retain the singular field for consumers of version 1 reports.
+        "capture_root": (
+            str(args.capture_root[0].resolve())
+            if len(args.capture_root) == 1
+            else None
+        ),
+        "capture_roots": [str(root.resolve()) for root in args.capture_root],
         "linker_a": {"name": args.name_a, "directory": str(args.linker_a.resolve()),
                      "sha256": sha256(args.linker_a / "ld")},
         "linker_b": {"name": args.name_b, "directory": str(args.linker_b.resolve()),

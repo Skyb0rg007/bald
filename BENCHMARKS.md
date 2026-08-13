@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-276 rounds of updates follow, newest first. This section is the distillation:
+277 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,68 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-13 (round 277): expand the captured-application corpus
+
+The captured-application scorecard is no longer limited to one population
+root. `scripts/bench-captured-apps.py` now accepts repeated `--capture-root`
+arguments, assigns a stable project ID by removing the population-order prefix,
+and deterministically de-duplicates repeated project/binary pairs. A preserved,
+self-contained capture wins over an ephemeral record, followed by the newest
+record and then the larger command. Reports retain each workload's source root
+and capture path as provenance. A focused regression test covers stable naming,
+cross-root selection, and the root-order tie-break; it is part of
+`scripts/test-all.sh`.
+
+Combining the three existing populations yielded 46 executable links. Two
+secondary ripgrep-all outputs, `rga-fzf` and `rga-preproc`, initially failed
+because the earlier job preserved only the primary `rga` link; both records
+still named rustc temporary `symbols.o` files. Rebuilding that package with all
+three substantial executables selected for preservation repaired the captures.
+This is now a hard corpus failure rather than a silent exclusion: all 46 links
+must probe successfully with both linkers.
+
+Rust 1.97.1 also unlocked eight projects or executable links that the Rust 1.94
+capture pass had not preserved. They were captured at these revisions:
+
+| added application | revision | arguments | direct input bytes | wide Bald/Wild |
+|---|---|---:|---:|---:|
+| Kondo | `1d351ca80b3d` | 198 | 102,750,140 | 0.69276 |
+| cargo-dist | `25b2af882b16` | 543 | 870,585,004 | 0.69585 |
+| cargo-udeps | `f9d686686ae8` | 437 | 652,960,098 | 1.21039 |
+| cargo-auditable | `a7bce5d96622` | 221 | 87,706,536 | 0.69338 |
+| cargo-modules | `35ef777e2492` | 314 | 2,046,459,158 | 0.81722 |
+| Gitoxide (`gix`) | `dbd162d38833` | 281 | 1,214,724,976 | 0.72376 |
+| Ruff | `18bb80d07b71` | 362 | 1,787,220,268 | 0.73812 |
+| UV | `62538397e59a` | 554 | 3,732,261,556 | 0.71203 |
+
+Zellij was not counted: its native binary embeds twelve separately built WASI
+plugins, and a plain native Cargo build correctly failed when those artifacts
+were absent. The corpus does not substitute placeholders for that production
+build prerequisite.
+
+The resulting population contains **54 executable links from 50 projects**, up
+from 22 links from 20 projects in the original application scorecard. A
+nine-pair randomized sweep completed with **54/54 successful**, zero unavailable
+captures, and Bald ahead on 53/54. Its equal-workload Bald/Wild geomean is
+0.70435 (**29.6% faster**) and median is 0.69307 (**30.7% faster**). The sweep
+used the retained Bald PGO binary
+`66dae26f0cd01e66f7f364fbf9d39ab53892bc79f7df3c786d81c2a53eb5fcbc`
+and the fair PGO Wild binary
+`6d89c6088416fd42e1ba8cac727e6abf47cd8741b19c9b031d0313e639a35127`.
+
+The wide run's apparent closest win, Mise at 0.96714, became 0.86561 in a
+31-pair isolated confirmation. Repaired `rga-fzf` likewise confirmed at
+0.63955. The new cargo-udeps row is different: its wide 1.21039 loss reproduced
+at **1.29911** over 31 isolated pairs (Wild 215.63 ms, Bald 281.87 ms). The
+wider corpus therefore found a real input-dependent performance gap instead of
+merely increasing the confidence of the existing scorecard.
+
+Raw reports are
+`/tmp/bald-expanded-54-vs-pgo-wild-20260813.json` and
+`/tmp/bald-expanded-closest-confirm-vs-pgo-wild-20260813.json`; the new
+self-contained population occupies 7.5 GiB at
+`/tmp/bald-routing-expanded-current-2026-08-13`.
 
 ## Update - 2026-08-13 (round 276): the post-routing cold-link wall
 
