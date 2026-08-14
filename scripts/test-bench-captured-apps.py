@@ -29,6 +29,7 @@ def add_capture(
     binary: str,
     recorded_unix_ns: int,
     preserved: bool,
+    argument_count: int = 120,
 ) -> Path:
     capture_dir = root / "projects" / project / "capture"
     capture_dir.mkdir(parents=True, exist_ok=True)
@@ -43,7 +44,7 @@ def add_capture(
                 "recorded_unix_ns": recorded_unix_ns,
                 "compiler": "/usr/bin/cc",
                 "cwd": str(capture_dir),
-                "arguments": [str(input_path)] * 120,
+                "arguments": [str(input_path)] * argument_count,
                 "output": str(capture_dir / binary),
                 "link": True,
                 "preserved_input_directory": (
@@ -85,6 +86,14 @@ def main() -> None:
             binary="helper",
             recorded_unix_ns=30,
             preserved=True,
+            argument_count=12,
+        )
+        add_capture(
+            first,
+            project="002-other",
+            binary="ephemeral-sibling",
+            recorded_unix_ns=40,
+            preserved=False,
         )
 
         workloads = BENCHMARK.discover_many([first, second])
@@ -94,6 +103,9 @@ def main() -> None:
         assert Path(example["capture_path"]) == second_capture
         assert Path(example["capture_path"]) != first_capture
         assert example["capture_root"] == str(second.resolve())
+        assert not any(
+            row["binary"] == "ephemeral-sibling" for row in workloads
+        )
 
         # Root order is the stable final tie-breaker when the records are equal.
         third = temporary / "third"

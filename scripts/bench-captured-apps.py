@@ -97,9 +97,11 @@ def discover(root: Path) -> list[dict[str, Any]]:
 
     A package can have multiple real binaries. Keep any whose link command is
     at least 70% as large as the package maximum; the floor rejects small
-    generators. Cargo metadata hashes are removed when grouping repeated
-    builds; a self-contained capture wins over an ephemeral one, then the
-    newest command wins.
+    generators only in unsealed populations. Preserved captures are an
+    explicit final-output manifest and do not need a Rust-sized argument
+    count. Cargo metadata hashes are removed when grouping repeated builds; a
+    self-contained capture wins over an ephemeral one, then the newest command
+    wins.
     """
     workloads: list[dict[str, Any]] = []
     projects = root / "projects"
@@ -136,9 +138,24 @@ def discover(root: Path) -> list[dict[str, Any]]:
             )
             for group in groups.values()
         ]
+        # A sealed population can retain metadata for sibling executables even
+        # though it copied inputs for only the intended application link. Once
+        # a project has any preserved capture, treat that set as its explicit
+        # manifest instead of rediscovering ephemeral siblings that merely
+        # happen to remain reachable on this host.
+        if any(
+            candidate[3].get("preserved_input_directory") is not None
+            for candidate in candidates
+        ):
+            candidates = [
+                candidate
+                for candidate in candidates
+                if candidate[3].get("preserved_input_directory") is not None
+            ]
         largest = max(candidate[0] for candidate in candidates)
         for argument_count, _, path, capture in sorted(candidates, reverse=True):
-            if argument_count < max(120, largest * 7 // 10):
+            preserved = capture.get("preserved_input_directory") is not None
+            if not preserved and argument_count < max(120, largest * 7 // 10):
                 continue
             files = [Path(token) for token in capture["arguments"]
                      if isinstance(token, str) and Path(token).is_file()]
