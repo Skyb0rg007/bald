@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-286 rounds of updates follow, newest first. This section is the distillation:
+287 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,57 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 287): cap saturated GCC LTO backend concurrency
+
+Doxygen's 12.9-second link is not a Bald linker bottleneck. `BALD_STATS`
+attributes 12,905 ms to the GCC plugin/LTO backend and only about 35 ms to
+Bald's parse, resolve, layout, and write phases combined. The preceding route
+already gives this 168-unit, 145-MB IR set GCC's 128 balanced partitions;
+raising the partition cap to 160-256 had not helped.
+
+The missing decision was LTRANS concurrency. On this 48-core/96-thread host,
+GCC `-flto=auto` lets 96 memory-heavy compiler processes compete at once. A
+two-run sweep holding the 128-partition shape constant measured 12.993 seconds
+at auto/96 workers, 13.088 at explicit 96, 12.988 at 80, 12.242 at 64,
+12.175 at 48, and 12.081 at 32. A narrower sweep found a broad 32-48-worker
+plateau: 16 workers took 16.716 seconds, 24 took 13.286, 28 took 12.387, and
+32-48 ranged from 12.125 to 12.249. Partition counts from 80 through 160 were
+effectively tied once concurrency was controlled. GCC's alternative
+partitioners were decisively worse: `1to1` took 24.836 seconds and `max`
+32.214, versus 12.147 for `balanced`. Pinning 48 jobs to CPUs 0-47 also lost
+0.9%, so placement remains the Linux scheduler's decision.
+
+Bald now caps the backend at 48 workers only when an automatic executable LTO
+link has at least 128 claimed IR units, 128 MiB of claimed IR, and more than
+48 available CPUs. It preserves the balanced partitioner and the existing
+grain route. Explicit worker/partition choices, shared and relocatable links,
+and every smaller auto-LTO shape are untouched. The thresholds are input
+properties, not a Doxygen name check.
+
+Seven production old/new pairs put Doxygen at 12,174.57 versus 12,952.37 ms,
+a paired ratio of 0.93716 (**6.28% faster**), with byte-identical 30,008,320
+byte Bald outputs. After source-matched PGO regeneration, five final pairs
+against current PGO Wild put Bald at 12,163.97 versus 13,054.60 ms, ratio
+0.93241: Bald is now **6.76% faster**, replacing round 286's 0.68% paired
+loss. The Wild output is 30,041,047 bytes; both outputs run and report the
+expected Doxygen revision.
+
+The complete five-program GCC auto-LTO old/new audit succeeded. Only Doxygen
+crosses the new route gate. A same-source nine-pair old/new-profile isolation
+put ccache at 1.00236 and tmux at 0.97125, while 101-pair W10 runs in reversed
+binary orientations bracketed the profile effect between 0.997 and 1.015.
+The retained profile therefore restores coverage for the changed LTO
+orchestration without a demonstrated neighboring regression. Final profile
+SHA-256 is
+`4ea282e33b1105e8977b18901692ed0cd0a1aefde2d9107cbf89318fb9a1c0ec`;
+the final measured Bald is
+`97de7bea01f7baba310874cd241dd2ba358bd5df2960b7fd624763afa9cfe105`.
+The complete suite is green, including 187 ELF integration tests.
+Raw reports are `/tmp/doxygen-lto-workers-broad-20260814.json`,
+`/tmp/doxygen-lto-workers-narrow-20260814.json`,
+`/tmp/doxygen-bald-auto-vs-capped48-valid-7-20260814.json`, and
+`/tmp/doxygen-pgo-wild-vs-bald-finalprofile-5-20260814.json`.
 
 ## Update - 2026-08-14 (round 286): broaden GCC auto-LTO coverage and route by IR shape
 
