@@ -187,6 +187,76 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-14 (round 292): route LTRANS isolation by partition working set
+
+Round 291's size gate was not sufficient. A fresh GCC 13 `-flto=auto` build
+of CMake 4.4.2 produced a self-contained 184,812,608-byte final link with 128
+LTRANS partitions, but the unconditional isolation policy regressed its exact
+seven-pair direct-linker median from 11,617.120 to 11,827.844 ms
+(`new/old=1.01932`). CMake therefore supplied the balanced large-link control
+that was missing when only Doxygen crossed the original production gate.
+
+Per-partition timings explained the disagreement and expanded the shape audit
+beyond those two programs:
+
+| application | first cost-ranked LTRANS | slowest other | median LTRANS | first / slowest other |
+|---|---:|---:|---:|---:|
+| Doxygen | 5.50 s | 2.81 s | 1.13 s | 1.957 |
+| CMake | 2.79 s | 2.50 s | 1.17 s | 1.116 |
+| GDB 17.2 | 2.57 s | 2.47 s | 1.45 s | 1.040 |
+| Redis | 1.24 s | 1.19 s | 0.67 s | 1.042 |
+| Valkey | 1.21 s | 0.76 s | 0.46 s | 1.592 |
+| tmux | 0.50 s | 0.62 s | 0.30 s | 0.806 |
+
+GDB is a scheduler diagnostic rather than a scorecard row because Bald does
+not yet implement its `--dynamic-list` option; that flag was removed equally
+from the diagnostic links. Redis remains excluded from Bald/Wild standings
+because Wild emits the wrong export-dynamic result, but is valid as an
+internal LTRANS-shape control.
+
+The useful distinction is cache working set, not just tail skew or input size.
+Doxygen's costliest partition has only 44 LTO sections but co-locates its
+scanner body (508,169 bytes) with private generated tables of 731,734 and
+620,991 bytes. CMake's largest non-metadata LTO payload section is only 32,844
+bytes; the corresponding maxima are 16,458 for GDB, 8,331 for Redis, 44,387
+for Valkey, and 20,813 for tmux.
+
+A controlled GDB-plus-Flex pair separated this from a project-specific rule.
+Both variants have 1,000 scanner actions, the same large application
+background, and a 12-MiB generated table. When the table was independently
+partitionable, the leading compiler still took 3.22 seconds versus 1.80 for
+the slowest other partition, but unconditional isolation regressed the
+seven-run median by 1.49%. Giving the table private linkage and a runtime
+scanner reference co-located its 12,585,694-byte section with the
+779,909-byte scanner body; the leading compiler then took 3.90 versus 1.59
+seconds and isolation won.
+
+The MAKE trampoline now mmaps GCC's first cost-ranked LTRANS input and touches
+only its ELF header, section headers, and section-name table. It reserves an
+LLC only when that partition has at least two non-metadata `.gnu.lto_`
+payload sections of 384 KiB or more. Truncated, extended-indexed, non-ELF, or
+otherwise unfamiliar files fail closed to GCC's ordinary schedule. This gate
+admits Doxygen and the co-located control while declining CMake, GDB, Redis,
+Valkey, tmux, and the split-table control.
+
+The final PGO binary retained the real win and removed the regression in one
+interleaved seven-pair exact-linker run:
+
+| application | pre-policy median | shape-gated median | new / old |
+|---|---:|---:|---:|
+| Doxygen | 11,547.836 ms | 11,202.503 ms | **0.97162** |
+| CMake | 11,610.306 ms | 11,605.078 ms | **0.99955** |
+
+Five-pair controlled confirmation measured the co-located case at 9,075.139
+to 8,829.273 ms (`0.97291`) and the split case at 8,333.335 to 8,354.366 ms
+(`1.00252`, neutral). Every old/new output was byte-identical. Doxygen retained
+SHA-256 `4804f0cd0b22278314f521df8c2b3e623fc231008c7a2781391a879cd83ffdd6`;
+CMake retained `dddb194f06d0112b5229f30fd07686743d57d128d5bc407d16faceb817f19255`.
+Raw reports are `/tmp/bald-real-policy-shape-gate-ab-20260814.json` and
+`/tmp/bald-controlled-policy-shape-gate-ab-20260814.json`. The default
+validation gate passed all benchmark/routing harness checks and the complete
+Rust suite; its visible census recorded 96 platform/toolchain skips.
+
 ## Update - 2026-08-14 (round 291): isolate GCC's critical LTRANS cache complex
 
 Doxygen's remaining time is in GCC rather than Bald's ELF work. Temporary
