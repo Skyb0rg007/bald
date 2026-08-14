@@ -28,6 +28,12 @@ from typing import Any
 CAPTURE_SCHEMA = "bald.compiler-capture"
 RUST_ARTIFACT_HASH = re.compile(r"-[0-9a-f]{16}$")
 NUMBERED_PROJECT = re.compile(r"^[0-9]+-")
+SOURCE_SUFFIXES = {
+    ".c", ".cc", ".cp", ".cpp", ".cxx", ".c++",
+    ".m", ".mm", ".s", ".sx",
+    ".f", ".for", ".ftn", ".f90", ".f95", ".f03", ".f08",
+    ".go", ".rs", ".i", ".ii",
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -92,6 +98,29 @@ def logical_project_name(project: str) -> str:
     return NUMBERED_PROJECT.sub("", project)
 
 
+def capture_path(capture: dict[str, Any], token: str) -> Path:
+    path = Path(token)
+    if not path.is_absolute():
+        path = Path(str(capture.get("cwd", ""))) / path
+    return path
+
+
+def compiles_source(capture: dict[str, Any]) -> bool:
+    """Reject compiler commands that compile and link in one invocation.
+
+    Their wall time is dominated by a compiler frontend common to both arms,
+    so they are not linker benchmarks. A self-contained link-only capture must
+    name the resulting object instead.
+    """
+    return any(
+        isinstance(token, str)
+        and not token.startswith("-")
+        and capture_path(capture, token).is_file()
+        and capture_path(capture, token).suffix.lower() in SOURCE_SUFFIXES
+        for token in capture.get("arguments", [])
+    )
+
+
 def discover(root: Path) -> list[dict[str, Any]]:
     """Choose application outputs, excluding build scripts and proc macros.
 
@@ -121,6 +150,8 @@ def discover(root: Path) -> list[dict[str, Any]]:
                 continue
             arguments = capture.get("arguments")
             if not isinstance(arguments, list):
+                continue
+            if compiles_source(capture):
                 continue
             groups.setdefault(logical_binary_name(binary), []).append(
                 (len(arguments), int(capture.get("recorded_unix_ns", 0)), path, capture)
@@ -157,13 +188,13 @@ def discover(root: Path) -> list[dict[str, Any]]:
             preserved = capture.get("preserved_input_directory") is not None
             if not preserved and argument_count < max(120, largest * 7 // 10):
                 continue
-            captured_output = Path(capture["output"])
+            captured_output = capture_path(capture, str(capture["output"]))
             files = [
-                Path(token)
+                capture_path(capture, token)
                 for token in capture["arguments"]
                 if isinstance(token, str)
-                and Path(token) != captured_output
-                and Path(token).is_file()
+                and capture_path(capture, token) != captured_output
+                and capture_path(capture, token).is_file()
             ]
             workloads.append({
                 "project": project.name,

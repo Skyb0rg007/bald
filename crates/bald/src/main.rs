@@ -145,15 +145,18 @@ fn main() {
     let automatic_route = input_estimate.and_then(|estimate| {
         (elf_input && route_bootstrap_workers.is_none())
             .then(|| {
-                pool::automatic_route(parsed.threads, parsed.inputs.len(), estimate.bytes).or_else(
-                    || {
+                (!estimate.small_dynamic_link)
+                    .then(|| {
+                        pool::automatic_route(parsed.threads, parsed.inputs.len(), estimate.bytes)
+                    })
+                    .flatten()
+                    .or_else(|| {
                         pool::explicit_wide_route(
                             parsed.threads,
                             parsed.inputs.len(),
                             estimate.bytes,
                         )
-                    },
-                )
+                    })
             })
             .flatten()
     });
@@ -165,6 +168,7 @@ fn main() {
             parsed.inputs.len(),
             estimate.bytes,
             estimate.two_direct_files,
+            estimate.small_dynamic_link,
         );
     }
     match link(
@@ -270,6 +274,24 @@ struct InputEstimate {
     bytes: Option<u64>,
     prefer_known_len: bool,
     two_direct_files: bool,
+    small_dynamic_link: bool,
+}
+
+const SMALL_DYNAMIC_MAX_INPUTS: usize = 96;
+const SMALL_DYNAMIC_MIN_DIRECT_FILES: usize = 8;
+const SMALL_DYNAMIC_MIN_LIBRARIES: usize = 4;
+const SMALL_DYNAMIC_MAX_DIRECT_BYTES: u64 = 4 << 20;
+
+fn is_small_dynamic_link(
+    inputs: usize,
+    direct_files: usize,
+    dynamic_libraries: usize,
+    direct_file_bytes: u64,
+) -> bool {
+    inputs <= SMALL_DYNAMIC_MAX_INPUTS
+        && direct_files >= SMALL_DYNAMIC_MIN_DIRECT_FILES
+        && dynamic_libraries >= SMALL_DYNAMIC_MIN_LIBRARIES
+        && direct_file_bytes < SMALL_DYNAMIC_MAX_DIRECT_BYTES
 }
 
 fn input_size_estimate(input: &bald_args::Input) -> u64 {
@@ -346,11 +368,44 @@ fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputE
     let two_direct_files = args.inputs.len() == 2
         && matches!(args.inputs[0].kind, bald_args::InputKind::File(_))
         && matches!(args.inputs[1].kind, bald_args::InputKind::File(_));
+    // A compiler-driver link can name a handful of tiny objects followed by
+    // many dynamic libraries. The generic estimate deliberately prices each
+    // unresolved `-l` at 2 MiB, but that is a conservative search-cost proxy,
+    // not parallel object work. On such links it can manufacture a byte-large
+    // estimate and select the host's entire physical-core pool. Keep enough
+    // syntactic context to recognize this class after the real file bytes are
+    // known. Static/whole-archive work is excluded by counting only ordinary
+    // dynamic-library references.
+    let direct_files = args
+        .inputs
+        .iter()
+        .filter(|input| matches!(input.kind, bald_args::InputKind::File(_)))
+        .count();
+    let dynamic_libraries = args
+        .inputs
+        .iter()
+        .filter(|input| {
+            matches!(
+                input.kind,
+                bald_args::InputKind::Lib(_) | bald_args::InputKind::Framework(_)
+            ) && !input.link_static
+                && !input.whole_archive
+        })
+        .count();
+    let mut small_dynamic_link =
+        is_small_dynamic_link(args.inputs.len(), direct_files, dynamic_libraries, 0);
+    let mut direct_file_bytes = 0u64;
     let mut total = 0u64;
     let mut head_bytes = 0u64;
     let mut priced = 0usize;
     for input in &args.inputs {
         let bytes = input_size_estimate(input);
+        if matches!(input.kind, bald_args::InputKind::File(_)) {
+            direct_file_bytes = direct_file_bytes.saturating_add(bytes);
+            if direct_file_bytes >= SMALL_DYNAMIC_MAX_DIRECT_BYTES {
+                small_dynamic_link = false;
+            }
+        }
         total = total.saturating_add(bytes);
         if priced < ENDPOINT_INPUTS {
             head_bytes = head_bytes.saturating_add(bytes);
@@ -358,14 +413,15 @@ fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputE
         priced += 1;
         // Decided — the byte-large SMT class cannot be undone by any
         // remaining input, so further metadata probes cannot affect sizing.
-        if total >= pool::SMT_LINK_BYTES {
+        if total >= pool::SMT_LINK_BYTES && !small_dynamic_link {
             return InputEstimate {
                 bytes: Some(total),
                 prefer_known_len: total > priced as u64 * bald_input::SMALL_READ_LIMIT,
                 two_direct_files,
+                small_dynamic_link: false,
             };
         }
-        if priced == MAX_STATS {
+        if priced == MAX_STATS && !small_dynamic_link {
             break;
         }
     }
@@ -392,6 +448,7 @@ fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputE
         bytes: Some(total),
         prefer_known_len,
         two_direct_files,
+        small_dynamic_link: small_dynamic_link && priced == args.inputs.len(),
     }
 }
 
@@ -399,6 +456,20 @@ fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> InputE
 mod input_estimate_tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn small_dynamic_links_require_a_complete_tiny_object_set() {
+        assert!(is_small_dynamic_link(23, 14, 9, 565_312));
+        assert!(!is_small_dynamic_link(97, 14, 9, 565_312));
+        assert!(!is_small_dynamic_link(23, 7, 9, 565_312));
+        assert!(!is_small_dynamic_link(23, 14, 3, 565_312));
+        assert!(!is_small_dynamic_link(
+            23,
+            14,
+            9,
+            SMALL_DYNAMIC_MAX_DIRECT_BYTES
+        ));
+    }
 
     #[test]
     fn archive_rescue_requires_both_head_density_and_endpoint_bytes() {
@@ -697,7 +768,10 @@ fn link(
             route_bootstrap_workers.is_none() && pool::allows_automatic_route(args.threads),
         )
     });
-    let automatic_route = if automatic_route_deferred && route_bootstrap_workers.is_none() {
+    let automatic_route = if automatic_route_deferred
+        && route_bootstrap_workers.is_none()
+        && !input_estimate.small_dynamic_link
+    {
         pool::automatic_route(args.threads, args.inputs.len(), input_estimate.bytes)
     } else {
         automatic_route
@@ -712,6 +786,7 @@ fn link(
             args.inputs.len(),
             input_estimate.bytes,
             input_estimate.two_direct_files,
+            input_estimate.small_dynamic_link,
         );
     }
     if automatic_route_deferred {

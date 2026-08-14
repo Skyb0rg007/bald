@@ -30,6 +30,7 @@ def add_capture(
     recorded_unix_ns: int,
     preserved: bool,
     argument_count: int = 120,
+    compile_source: bool = False,
 ) -> Path:
     capture_dir = root / "projects" / project / "capture"
     capture_dir.mkdir(parents=True, exist_ok=True)
@@ -37,6 +38,11 @@ def add_capture(
     input_path.write_bytes(b"object")
     output_path = capture_dir / binary
     output_path.write_bytes(b"existing captured output")
+    arguments = [str(input_path)] * argument_count
+    if compile_source:
+        source_path = capture_dir / "main.cpp"
+        source_path.write_text("int main() { return 0; }\n", encoding="utf-8")
+        arguments.append(source_path.name)
     capture_path = capture_dir / f"compiler-{binary}-{recorded_unix_ns}.json"
     capture_path.write_text(
         json.dumps(
@@ -46,7 +52,7 @@ def add_capture(
                 "recorded_unix_ns": recorded_unix_ns,
                 "compiler": "/usr/bin/cc",
                 "cwd": str(capture_dir),
-                "arguments": [str(input_path)] * argument_count + ["-o", str(output_path)],
+                "arguments": arguments + ["-o", str(output_path)],
                 "output": str(output_path),
                 "link": True,
                 "preserved_input_directory": (
@@ -97,6 +103,14 @@ def main() -> None:
             recorded_unix_ns=40,
             preserved=False,
         )
+        add_capture(
+            first,
+            project="003-compile-link",
+            binary="compile-link",
+            recorded_unix_ns=50,
+            preserved=True,
+            compile_source=True,
+        )
 
         workloads = BENCHMARK.discover_many([first, second])
         assert [(row["project_id"], BENCHMARK.logical_binary_name(row["binary"]))
@@ -110,6 +124,7 @@ def main() -> None:
         assert not any(
             row["binary"] == "ephemeral-sibling" for row in workloads
         )
+        assert not any(row["binary"] == "compile-link" for row in workloads)
 
         # Root order is the stable final tie-breaker when the records are equal.
         third = temporary / "third"
