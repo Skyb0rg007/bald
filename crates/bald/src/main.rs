@@ -8,6 +8,7 @@ use bald_macho_link as macho_layout;
 use bald_output as output;
 use bald_pe_write as pe;
 use bald_resolve as resolve;
+mod archive_extract;
 mod lto;
 mod pool;
 mod route;
@@ -2344,25 +2345,83 @@ fn macho_target_cputype(args: &args::Args, paths: &[(std::path::PathBuf, bool, b
 }
 
 fn first_input_is_coff(args: &args::Args) -> bool {
+    let mut first_archive: Option<std::path::PathBuf> = None;
     for input in &args.inputs {
         if let args::InputKind::File(path) = &input.kind {
             if let Ok(mut f) = std::fs::File::open(std::path::Path::new(path)) {
                 use std::io::Read;
                 let mut magic = [0u8; 20];
-                if f.read_exact(&mut magic).is_ok() {
-                    return coff::is_coff(&magic);
+                if let Ok(n) = f.read(&mut magic) {
+                    let magic = &magic[..n];
+                    if coff::is_coff(magic) {
+                        return true;
+                    }
+                    if coff::is_archive(magic) {
+                        first_archive.get_or_insert_with(|| path.into());
+                        continue;
+                    }
                 }
             }
             return false;
         }
     }
+
+    // Like Mach-O detection above, an archive alone does not identify its
+    // object format. If every concrete input was an archive, inspect its real
+    // members. Import records are intrinsically COFF; regular members still
+    // have to carry a COFF header because the ar envelope is cross-format.
+    if let Some(path) = first_archive
+        && let Ok(data) = std::fs::read(path)
+        && let Ok(archive) = coff::Archive::parse(&data)
+    {
+        return archive.members.iter().any(|(_, member)| match member {
+            coff::Member::Coff(data) => coff::is_coff(data),
+            coff::Member::Import(_) => true,
+            coff::Member::Meta => false,
+        });
+    }
     false
+}
+
+/// Translate a COFF object's symbol table into the format-neutral state used
+/// by lazy archive extraction. A common symbol is a definition for this
+/// purpose: it satisfies an unresolved reference unless a real definition is
+/// already present, and must not spuriously pull an archive member.
+fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8>> {
+    let mut symbols = archive_extract::Symbols::default();
+    for s in &o.symbols {
+        if s.storage_class != coff::IMAGE_SYM_CLASS_EXTERNAL {
+            continue;
+        }
+        if s.section_number > 0 || s.common_size().is_some() {
+            symbols.defined.push(o.symbol_name(s).to_vec());
+        } else if s.section_number == coff::IMAGE_SYM_UNDEFINED {
+            symbols.undefined.push(o.symbol_name(s).to_vec());
+        }
+    }
+    symbols
 }
 
 /// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
 /// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
 /// driver's default `_start` is remapped to the usual PE CRT entry.
 fn link_pe(args: &args::Args) -> Result<()> {
+    // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
+    // have no entry point; an executable defaults to the CRT entry. Compute
+    // this before archive extraction because an entry living in a library is
+    // itself a reachability root even when no relocation names it.
+    let dll = args.shared;
+    let default_entry = if dll {
+        "_DllMainCRTStartup"
+    } else {
+        "mainCRTStartup"
+    };
+    let entry = if args.entry == "_start" {
+        default_entry.to_string()
+    } else {
+        args.entry.clone()
+    };
+
     // Resolve inputs to concrete file paths: plain object/library files, and
     // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
@@ -2425,66 +2484,40 @@ fn link_pe(args: &args::Args) -> Result<()> {
         }
     }
 
-    // Parse the eager objects and seed defined/undefined symbol sets.
+    // Parse the eager objects and seed the shared archive reachability engine.
     let mut objects: Vec<coff::CoffObject> = object_slots
         .iter()
         .map(|&i| coff::CoffObject::parse(paths[i].display().to_string(), &datas[i]))
         .collect::<Result<_>>()?;
-    let mut defined: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
-    let mut queue: Vec<Vec<u8>> = Vec::new();
-    let scan = |o: &coff::CoffObject,
-                defined: &mut rustc_hash::FxHashSet<Vec<u8>>,
-                queue: &mut Vec<Vec<u8>>| {
-        for s in &o.symbols {
-            if s.storage_class == coff::IMAGE_SYM_CLASS_EXTERNAL {
-                if s.section_number > 0 {
-                    defined.insert(o.symbol_name(s).to_vec());
-                } else if s.section_number == coff::IMAGE_SYM_UNDEFINED && s.common_size().is_none()
-                {
-                    queue.push(o.symbol_name(s).to_vec());
-                }
-            }
-        }
-    };
+    let mut eager = archive_extract::Symbols::default();
     for o in &objects {
-        scan(o, &mut defined, &mut queue);
+        let symbols = coff_archive_symbols(o);
+        eager.defined.extend(symbols.defined);
+        eager.undefined.extend(symbols.undefined);
     }
+    // The entry is a root even if no object references it (test frameworks
+    // routinely ship main in a static library).
+    eager.undefined.push(entry.as_bytes().to_vec());
 
-    // Reachability fixpoint: pull the archive member that first defines each
-    // still-undefined symbol; a pulled member adds its own defs and undefs.
-    let mut pulled: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
-    while let Some(sym) = queue.pop() {
-        if defined.contains(&sym) {
-            continue;
-        }
-        if let Some(&loc) = ar_index.get(&sym) {
-            if !pulled.insert(loc) {
-                continue;
-            }
-            if let Some(&bytes) = ar_member.get(&loc) {
+    let defined = eager.defined.into_iter().collect();
+    archive_extract::extract(
+        defined,
+        eager.undefined,
+        &ar_index,
+        |loc, _reason| match ar_member.get(&loc) {
+            Some(&bytes) => {
                 let o =
                     coff::CoffObject::parse(format!("{}(member)", paths[loc.0].display()), bytes)?;
-                scan(&o, &mut defined, &mut queue);
+                let symbols = coff_archive_symbols(&o);
                 objects.push(o);
+                Ok(symbols)
             }
             // A short-import member needs no object; its __imp_/thunk symbols
             // are served from `imports`.
-        }
-    }
+            None => Ok(archive_extract::Symbols::default()),
+        },
+    )?;
 
-    // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
-    // have no entry point; an executable defaults to the CRT entry.
-    let dll = args.shared;
-    let default_entry = if dll {
-        "_DllMainCRTStartup"
-    } else {
-        "mainCRTStartup"
-    };
-    let entry = if args.entry == "_start" {
-        default_entry.to_string()
-    } else {
-        args.entry.clone()
-    };
     let dll_name = args
         .output
         .file_name()
@@ -2527,6 +2560,21 @@ fn link_pe(args: &args::Args) -> Result<()> {
 /// A member is only consulted for symbols still undefined after the real
 /// objects, so an archive that happens to also define something a dylib
 /// exports does not get dragged in by that alone.
+fn macho_archive_symbols(o: &macho_input::MachoObject) -> archive_extract::Symbols<Vec<u8>> {
+    let mut symbols = archive_extract::Symbols::default();
+    for s in &o.symbols {
+        if s.is_stab() || !s.is_ext() {
+            continue;
+        }
+        if s.is_defined_sect() || s.is_common() {
+            symbols.defined.push(o.sym_name(s).to_vec());
+        } else if s.is_undef() {
+            symbols.undefined.push(o.sym_name(s).to_vec());
+        }
+    }
+    symbols
+}
+
 fn extract_archive_members(
     objects: &mut Vec<macho_input::MachoObject>,
     members: Vec<macho_input::MachoObject>,
@@ -2543,17 +2591,10 @@ fn extract_archive_members(
     // found" while the definition sits unexamined in an archive on the
     // command line.
     entry_roots: &[String],
-) {
+) -> Result<()> {
     if members.is_empty() {
-        return;
+        return Ok(());
     }
-    let undefined = |o: &macho_input::MachoObject| -> Vec<Vec<u8>> {
-        o.symbols
-            .iter()
-            .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef() && !s.is_common())
-            .map(|s| o.sym_name(s).to_vec())
-            .collect()
-    };
     // symbol -> index of the first member defining it. A common symbol counts:
     // it satisfies a reference just as a section definition does.
     let mut defines: rustc_hash::FxHashMap<Vec<u8>, usize> = Default::default();
@@ -2566,48 +2607,33 @@ fn extract_archive_members(
         }
     }
 
-    let mut wanted: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
-    let mut queue: Vec<Vec<u8>> = Vec::new();
+    let mut eager = archive_extract::Symbols::default();
     for name in entry_roots {
-        let n = name.as_bytes().to_vec();
-        if wanted.insert(n.clone()) {
-            queue.push(n);
-        }
+        eager.undefined.push(name.as_bytes().to_vec());
     }
     for o in objects.iter() {
-        for n in undefined(o) {
-            if wanted.insert(n.clone()) {
-                queue.push(n);
-            }
-        }
+        let symbols = macho_archive_symbols(o);
+        eager.defined.extend(symbols.defined);
+        eager.undefined.extend(symbols.undefined);
     }
-    let mut pulled = vec![false; members.len()];
-    while let Some(name) = queue.pop() {
-        let Some(&i) = defines.get(&name) else {
-            continue;
-        };
-        if pulled[i] {
-            continue;
-        }
-        pulled[i] = true;
+
+    let defined = eager.defined.into_iter().collect();
+    let pulled = archive_extract::extract(defined, eager.undefined, &defines, |i, reason| {
         if why_load {
             println!(
                 "'{}' caused load of {}",
-                String::from_utf8_lossy(&name),
+                String::from_utf8_lossy(reason),
                 members[i].name
             );
         }
-        for n in undefined(&members[i]) {
-            if wanted.insert(n.clone()) {
-                queue.push(n);
-            }
-        }
-    }
+        Ok(macho_archive_symbols(&members[i]))
+    })?;
     for (i, m) in members.into_iter().enumerate() {
-        if pulled[i] {
+        if pulled.contains(&i) {
             objects.push(m);
         }
     }
+    Ok(())
 }
 
 fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
@@ -3007,7 +3033,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             "main".to_string(),
         ]
     };
-    extract_archive_members(&mut objects, archive_members, args.why_load, &entry_roots);
+    extract_archive_members(&mut objects, archive_members, args.why_load, &entry_roots)?;
     timer.phase("extract");
 
     // -t: name each input as it is read. Printed after archive extraction so
