@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-278 rounds of updates follow, newest first. This section is the distillation:
+279 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,65 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 279): expand to 126 links and remove redundant LTO plugin probes
+
+The application corpus now combines twelve captured populations and grows
+from 54 to 126 executable links. Discovery now treats preserved captures as a
+project's explicit manifest: once any sibling is preserved, stale ephemeral
+siblings whose temporary inputs happen to remain on this host are not silently
+rediscovered. Preserved final outputs also bypass the old 120-argument Rust
+floor, which had incorrectly filtered small C/C++ links. A focused harness
+test covers both cases. Valkey was rebuilt at the captured revision without
+LTO and Irssi was rebuilt with its thin-archive members preserved; both now
+replay with both linkers. The resulting scorecard has 126/126 successful links
+and zero unavailable or excluded captures.
+
+The two new difficult programs were GCC-LTO links. Expansion had already
+classified every compiler-IR unit, but the LTO path nevertheless offered every
+ordinary object and archive member to GCC's plugin. GCC serially inspected and
+declined each one. Bald now offers only `RawInput::Lto` units while retaining
+the regular units' symbol summaries for plugin resolution. Iotop's claim
+subphase fell from 50-100 ms to 2-4 ms and its post-codegen input read from
+20-40 ms to about 2 ms; Redis's claim subphase fell from 118-135 ms to
+65-84 ms. The plugin also opens an exact existing backing file instead of
+copying every claimed object into a memfd, and undefined IR references supplied
+by a DSO are now reported as `LDPR_RESOLVED_DYN`.
+
+Against the exact pre-round PGO binary, a 15-pair direct A/B is 0.91672 on
+iotop (**8.3% faster**) and 0.97760 on Redis (**2.2% faster**). In the complete
+Wild comparison, iotop moves from 1.07570 to 0.98822 (**8.1% incremental** and
+now a 1.2% Bald win), while Redis moves from 1.08701 to 1.03742 (**4.6%
+incremental**). The 126-link equal-workload geomean moves from 0.62998 to
+0.62872, so Bald is **37.1% faster than PGO Wild overall**; the modest aggregate
+movement is expected because only the two LTO-heavy rows pay most of this
+cost. A quieter 21-pair frontier run has Bald/Wild ratios of 0.91387 on iperf3,
+0.98231 on iotop, 0.99431 on nethogs, and 1.03621 on Redis. Redis is therefore
+the sole repeatable raw loss in that isolated set.
+
+Redis is not equal semantic work, however. Its command contains `-rdynamic`:
+Bald and GNU ld both export 6,141 dynamic definitions, while Wild exports only
+446, omitting thousands of definitions that the option requires. Wild's raw
+lead is therefore measured and retained, but it is not a correctness-equivalent
+result. Matching GNU ld's `LDPR_PREVAILING_DEF_IRONLY_EXP` plugin resolution
+kept the correct ABI and was 1.386% slower over 21 pairs than Bald's existing
+conservative resolution, so it was rejected. LTO worker-count sweeps were
+neutral, and a canonical source-matched PGO retrain was 0.16% slower on iotop
+and 0.32% slower on Redis, so the retained profile remains authoritative.
+
+The investigation also fixed an LTO lifetime bug exposed by `-g -save-temps`:
+GCC can emit a `.debug.temp.o` beside an extracted archive member, so Bald now
+keeps the extraction directory alive until every generated object is mapped.
+The archive-LTO integration test exercises that exact path. Unit, LTO,
+integration and complete `scripts/test-all.sh` suites pass. Final PGO profile
+SHA-256 is
+`5d693485ca444c292ce66f50c27e323783584d0924c1380c7e0c4bb67da8c1ee`;
+the exact PGO binary is
+`8fff72a5ccdf8a923cc4363d0703ecd65c498897fdd17484fb20ba6803ae47fc`.
+Raw reports are `/tmp/bald-expanded-126-final-20260814.json`,
+`/tmp/bald-expanded-126-lto-final.json`,
+`/tmp/bald-expanded-frontier-isolated-final.json`, and
+`/tmp/bald-redis-final-vs-wild.json`.
 
 ## Update - 2026-08-14 (round 278): make cargo-udeps' output route proportional and release captured callers
 
