@@ -17,6 +17,7 @@ log() { echo "==> $*"; }
 # --- apt packages ---------------------------------------------------------
 # Everything the test suite and benchmarks need beyond the base image:
 #   hyperfine        benchmark driver (scripts/bench*.sh)
+#   lld              lld-link reference for PE differential tests
 #   mingw-w64        Windows CRT + headers/import libs, so the PE backend can
 #                    link a real CRT program (tests/pe.rs end-to-end test)
 #   wine64 / wine    runs the linked PE executables under the same test
@@ -26,7 +27,7 @@ log() { echo "==> $*"; }
 # targeting aarch64-pc-windows, so no aarch64 mingw cross-gcc is needed.
 #   valgrind         callgrind instruction/cache profiles — the perf work's
 #                    deterministic judge on noisy containers
-APT_PKGS=(hyperfine mingw-w64 musl-tools valgrind)
+APT_PKGS=(hyperfine lld mingw-w64 musl-tools valgrind)
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
 
