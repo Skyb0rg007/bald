@@ -187,6 +187,49 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-14 (round 291): isolate GCC's critical LTRANS cache complex
+
+Doxygen's remaining time is in GCC rather than Bald's ELF work. Temporary
+phase instrumentation split the pre-compilation path into 141.5 ms claiming
+168 IR units, 13.0 ms choosing prevailing definitions, and 7.5 ms generating
+63,872 resolutions. GCC's generated makefile already starts its costliest
+partition first, but that partition contains the unsplittable generated
+`scannerYYlex` function and shares a 32 MiB L3 with five other compiler
+processes on this 48-core/8-CCD EPYC.
+
+For the existing very-heavy automatic GCC LTO route (more than 48 available
+CPUs, at least 128 claimed units and 128 MiB), Bald now reads the process's
+allowed CPU set and Linux's L3 sharing topology. It runs once as GCC's `MAKE`
+trampoline, atomically annotates GCC's temporary makefile, and execs real
+make: the first/costliest LTRANS recipe is pinned to one physical CPU while
+every other recipe excludes that CPU's complete L3 complex. GCC retains 48
+workers and its existing cost order. The route declines when the user supplied
+`MAKE`, the host lacks multiple usable LLC groups, the tools are unavailable,
+the output is shared/relocatable, or the user selected explicit LTO policy.
+An unfamiliar or unwritable makefile falls back to GCC's normal schedule.
+
+The cache boundary is the useful distinction: excluding one or three physical
+cores was neutral (11.476 and 11.522 seconds); excluding all six cores sharing
+the LLC measured 11.17-11.24 seconds. Reducing GCC to 42 jobs was slightly
+worse at 11.283 seconds. A first implementation that ran the full Bald binary
+as a trampoline for every compiler process erased the gain with about 300 ms
+of aggregate startup and was replaced by the single make trampoline.
+
+The exact final PGO binary produced five Doxygen samples of **11.239, 11.207,
+11.233, 11.216, and 11.271 seconds**, median **11.233 seconds**. The adjacent
+old-PGO control median was 11.538 seconds, so this round removes about 305 ms
+or 2.64% in that session; against round 290's corrected five-run median of
+11.507 seconds it removes 274 ms or 2.38%. Every output had the established
+SHA-256 `4804f0cd0b22278314f521df8c2b3e623fc231008c7a2781391a879cd83ffdd6`.
+Against the corrected PGO Wild median of 12.873 seconds, final Bald is
+`Bald/Wild=0.87258`: **12.74% lower latency**, or `Wild/Bald=1.146x`.
+
+Doxygen is the only current captured workload crossing both production gates;
+tmux has 156 units but only 65 MiB, while btop and ccache are about 22 MiB.
+Thus the other 125 comparable captured rows retain their prior routes. The
+default validation gate passed (all benchmark/routing harness checks and the
+full Rust suite); its visible census recorded 96 platform/toolchain skips.
+
 ## Update - 2026-08-14 (round 290): audit benchmark accounting end to end
 
 Round 289's statement that the canonical scorecard was already correct was

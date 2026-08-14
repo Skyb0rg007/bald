@@ -28,6 +28,7 @@ use std::time::Instant;
 static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
 fn main() {
+    lto::maybe_run_gcc_make_wrapper();
     let _ = START.set(Instant::now());
     // glibc serves every allocation past 128KB with a fresh mmap and
     // munmaps it on free — each table the link builds is faulted in page by
