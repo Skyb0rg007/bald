@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-282 rounds of updates follow, newest first. This section is the distillation:
+283 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,24 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 283): exclude semantically invalid Redis/Wild comparisons
+
+Redis is no longer included in Bald-versus-Wild application-corpus standings.
+Its captured link requests `-rdynamic`; Bald and GNU ld export 6,141 dynamic
+definitions, while Wild exports only 446. The raw timings therefore compare
+different work and must not affect wins, medians, or geomeans.
+
+`scripts/bench-captured-apps.py` now recognizes the exact combination of a
+Redis workload, an export-dynamic option, and a Wild arm. It excludes that row
+before probing, prints the reason, and records it in the JSON `exclusions`
+array and summary count. Redis remains in Bald-versus-Bald regressions, and
+`--include-incomparable` retains an explicit diagnostic escape hatch.
+
+Reaggregating the final round-282 report without its Redis row leaves 125
+comparable links and 125 Bald wins. Bald/Wild is 0.59607 geomean (**40.39%
+faster**) and 0.56552 median. This is a correction to the reported comparison,
+not a linker performance change.
 
 ## Update - 2026-08-14 (round 282): keep tiny dynamic links off the full-machine pool
 

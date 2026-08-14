@@ -74,6 +74,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=267)
     parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument(
+        "--include-incomparable",
+        action="store_true",
+        help=(
+            "include workloads with known cross-linker semantic differences; "
+            "use only for diagnostics, not aggregate standings"
+        ),
+    )
     result = parser.parse_args()
     if result.runs < 1:
         parser.error("--runs must be positive")
@@ -249,6 +257,50 @@ def discover_many(roots: list[Path]) -> list[dict[str, Any]]:
     ]
 
 
+def names_wild(name: str, directory: Path) -> bool:
+    """Recognize a Wild arm from its benchmark label or driver directory."""
+    return any(
+        re.search(r"(^|[^a-z0-9])wild([^a-z0-9]|$)", value.lower())
+        for value in (name, str(directory))
+    )
+
+
+def comparison_exclusion(
+    workload: dict[str, Any],
+    *,
+    name_a: str,
+    linker_a: Path,
+    name_b: str,
+    linker_b: Path,
+) -> str | None:
+    """Explain a known semantic mismatch, or return None when comparable."""
+    has_wild = names_wild(name_a, linker_a) or names_wild(name_b, linker_b)
+    arguments = workload["capture"].get("arguments", [])
+    exports_dynamic = any(
+        argument in {"-rdynamic", "--export-dynamic", "-Wl,--export-dynamic"}
+        for argument in arguments
+    )
+    if workload["project_id"].lower() == "redis" and has_wild and exports_dynamic:
+        return (
+            "Wild does not implement Redis's -rdynamic semantics: it omits "
+            "dynamic symbol exports emitted by Bald and GNU ld"
+        )
+    return None
+
+
+def exclusion_record(workload: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        key: workload[key]
+        for key in (
+            "project",
+            "project_id",
+            "binary",
+            "capture_root",
+            "capture_path",
+        )
+    } | {"reason": reason}
+
+
 def clean_output(path: Path) -> None:
     for candidate in (path, Path(f"{path}.bald-cache")):
         try:
@@ -379,6 +431,31 @@ def main() -> int:
             for workload in workloads
             if logical_binary_name(workload["binary"]) in requested
         ]
+
+    exclusions: list[dict[str, Any]] = []
+    if not args.include_incomparable:
+        comparable: list[dict[str, Any]] = []
+        for workload in workloads:
+            reason = comparison_exclusion(
+                workload,
+                name_a=args.name_a,
+                linker_a=args.linker_a,
+                name_b=args.name_b,
+                linker_b=args.linker_b,
+            )
+            if reason is None:
+                comparable.append(workload)
+            else:
+                exclusions.append(exclusion_record(workload, reason))
+        workloads = comparable
+    for exclusion in exclusions:
+        print(
+            f"excluded {exclusion['project']:24s} {exclusion['binary']:40s} "
+            f"{exclusion['reason']}",
+            flush=True,
+        )
+    if not workloads:
+        raise SystemExit("no comparable captured application links selected")
     print(
         f"discovered {len(workloads)} candidate application links "
         f"from {len(args.capture_root)} capture root(s)",
@@ -452,9 +529,11 @@ def main() -> int:
                      "sha256": sha256(args.linker_b / "ld")},
         "runs": args.runs,
         "seed": args.seed,
+        "exclusions": exclusions,
         "results": rows,
         "summary": {
             "candidates": len(rows),
+            "excluded": len(exclusions),
             "successful": len(successful),
             "unavailable": len(rows) - len(active),
             "b_wins": sum(ratio < 1 for ratio in ratios),
