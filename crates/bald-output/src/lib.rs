@@ -159,7 +159,11 @@ pub fn write(
                 .par_iter()
                 .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
                 .collect();
-            let gchunk = (global_syms.len() / 16).max(1024);
+            // Two chunks per worker hide name-length and page-fault skew on
+            // export-heavy DSOs; ordinary links retain the 16-way floor and
+            // the 1K-symbol minimum keeps task overhead bounded.
+            let gchunks = (rayon::current_num_threads() * 2).clamp(16, 64);
+            let gchunk = (global_syms.len() / gchunks).max(1024);
             let global_meta: Vec<usize> = global_syms
                 .par_chunks(gchunk)
                 .map(|c| c.iter().map(|(_, n)| n.len() + 1).sum())
@@ -308,7 +312,7 @@ pub fn write(
     #[cfg(target_os = "linux")]
     if !reused
         && !prepared_covers_output
-        && total_size >= 128 << 20
+        && total_size >= 64 << 20
         && !std::env::var_os("BALD_FALLOCATE").is_some_and(|v| v == "0")
     {
         let t = std::time::Instant::now();

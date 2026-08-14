@@ -4,8 +4,6 @@
 //! and output crates so the counting and apply passes agree exactly.
 
 use anyhow::{Result, bail};
-use rustc_hash::FxHashSet;
-
 use bald_elf::*;
 use bald_input::{FileRef, ObjectFile};
 use bald_layout_types::*;
@@ -514,7 +512,7 @@ pub const GF_IFUNC: u8 = 1 << 4;
 pub fn build_global_flags(
     files: &[FileRef],
     resolution: &Resolution,
-    preemptible: &FxHashSet<u32>,
+    preemptible: &GlobalSet,
 ) -> Vec<u8> {
     use rayon::prelude::*;
     resolution
@@ -642,7 +640,7 @@ pub fn base_relative_target_cached(
 /// it is a preemptible export of this shared library? Sharing this with the
 /// wrapper lets the scan pass resolve `gidx` once per relocation and reuse it.
 #[inline]
-pub fn is_interposable(resolution: &Resolution, preemptible: &FxHashSet<u32>, gidx: u32) -> bool {
+pub fn is_interposable(resolution: &Resolution, preemptible: &GlobalSet, gidx: u32) -> bool {
     matches!(
         resolution.globals[gidx as usize].def,
         bald_resolve::Definition::Dynamic { .. }
@@ -653,7 +651,7 @@ pub fn is_interposable(resolution: &Resolution, preemptible: &FxHashSet<u32>, gi
 #[inline]
 pub fn gotpcrel_relaxable_global(
     resolution: &Resolution,
-    preemptible: Option<&FxHashSet<u32>>,
+    preemptible: Option<&GlobalSet>,
     gidx: u32,
 ) -> bool {
     if preemptible.is_some_and(|p| p.contains(&gidx)) {
@@ -669,7 +667,7 @@ pub fn gotpcrel_relaxable(
     file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
-    preemptible: Option<&FxHashSet<u32>>,
+    preemptible: Option<&GlobalSet>,
     sym_idx: u32,
 ) -> bool {
     let i = sym_idx as usize;
@@ -710,7 +708,7 @@ pub fn interposable_gidx(
     file_idx: u32,
     obj: &ObjectFile,
     resolution: &Resolution,
-    preemptible: &FxHashSet<u32>,
+    preemptible: &GlobalSet,
     sym_idx: u32,
 ) -> Option<u32> {
     let i = sym_idx as usize;

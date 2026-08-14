@@ -321,7 +321,7 @@ pub struct DynInfo {
     /// Exports of this shared library that a loaded definition may interpose
     /// (empty for executables and under -Bsymbolic): references to them stay
     /// loader-mediated exactly like DSO imports.
-    pub preemptible: FxHashSet<u32>,
+    pub preemptible: GlobalSet,
     /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
     pub dt_flags: u64,
     /// gidx per PLT entry, in slot order (entry i sits after PLT0).
@@ -397,6 +397,68 @@ pub struct DynInfo {
     pub gnu_version_d_sec: Option<u32>,
     /// Number of Dyn entries in .dynamic (including DT_NULL).
     pub dyn_count: u64,
+}
+
+/// Membership set over resolution-global indices.
+///
+/// Ordinary dynamic links retain sparse sets. Large shared libraries can
+/// carry hundreds of thousands of exports or preemptible definitions; a hash
+/// table for almost every global is slower and much larger than one dense
+/// membership byte. Dense clones share that immutable bitmap.
+#[derive(Clone)]
+pub enum GlobalSet {
+    Sparse(FxHashSet<u32>),
+    Dense(std::sync::Arc<[u8]>),
+}
+
+impl Default for GlobalSet {
+    fn default() -> Self {
+        Self::Sparse(FxHashSet::default())
+    }
+}
+
+impl GlobalSet {
+    pub fn from_indices(indices: Vec<u32>, globals: usize) -> Self {
+        if indices.len() < 4_096 {
+            return Self::Sparse(indices.into_iter().collect());
+        }
+        let mut flags = vec![0; globals];
+        for &index in &indices {
+            flags[index as usize] = 1;
+        }
+        Self::Dense(flags.into())
+    }
+
+    pub fn from_slice(indices: &[u32], globals: usize) -> Self {
+        if indices.len() < 4_096 {
+            return Self::Sparse(indices.iter().copied().collect());
+        }
+        let mut flags = vec![0; globals];
+        for &index in indices {
+            flags[index as usize] = 1;
+        }
+        Self::Dense(flags.into())
+    }
+
+    #[inline]
+    pub fn contains(&self, index: &u32) -> bool {
+        match self {
+            Self::Sparse(set) => set.contains(index),
+            Self::Dense(flags) => flags[*index as usize] != 0,
+        }
+    }
+
+    pub fn iter(&self) -> Box<dyn Iterator<Item = u32> + '_> {
+        match self {
+            Self::Sparse(set) => Box::new(set.iter().copied()),
+            Self::Dense(flags) => Box::new(
+                flags
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, &member)| member.ne(&0).then_some(index as u32)),
+            ),
+        }
+    }
 }
 
 pub enum DynsymMap {

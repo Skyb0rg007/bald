@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use bald_input::{FileRef, ObjectFile};
 use bald_layout_types::GotEntry;
-use bald_layout_types::{DEFERRED_VALUE, Layout};
+use bald_layout_types::{DEFERRED_VALUE, GlobalSet, Layout};
 use bald_reloc::{
     GotUse, LdForm, classify_gotpcrel, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
@@ -386,7 +386,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                 | R_AARCH64_TLSDESC_ADD_LO12
                 | R_AARCH64_TLSDESC_CALL => {
                     let t = got_target(job.file, obj, resolution, rela.sym())?;
-                    let empty = rustc_hash::FxHashSet::default();
+                    let empty = GlobalSet::default();
                     let preempt = layout
                         .dynamic
                         .as_ref()

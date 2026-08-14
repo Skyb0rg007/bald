@@ -100,7 +100,7 @@ pub struct ScanPre {
     exports: Vec<u32>,
     export_node: FxHashMap<u32, usize>,
     explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
-    preemptible: FxHashSet<u32>,
+    preemptible: GlobalSet,
     global_flags: Vec<u8>,
     per_file_got: Vec<ScanResult>,
 }
@@ -114,7 +114,7 @@ pub struct ScanPrepare {
     exports: Vec<u32>,
     export_node: FxHashMap<u32, usize>,
     explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
-    preemptible: FxHashSet<u32>,
+    preemptible: GlobalSet,
     gflags: Vec<u8>,
     has_interposable: bool,
     has_ifuncs: bool,
@@ -157,14 +157,14 @@ pub fn scan_prepare(
         // indexed parallel collect preserves resolution order, which is also
         // dynsym order. Keep ordinary export tables serial to avoid paying a
         // pool dispatch for a sub-millisecond scan.
-        let classify = |(gidx, g): (usize, &bald_resolve::Global)| {
+        let exported_vis = |g: &bald_resolve::Global| {
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
                     // --exclude-libs: definitions pulled from the named
                     // archives are treated as hidden for export purposes.
                     if excluded_from_exports(&obj.name, exclude_libs) {
-                        return None;
+                        return false;
                     }
                     // STV_DEFAULT (0) and STV_PROTECTED (3) are both exported;
                     // protected additionally binds non-interposably (below).
@@ -177,51 +177,94 @@ pub fn scan_prepare(
                 // shared library's exported dynsym.
                 _ => false,
             };
-            if !exported_vis {
-                return None;
-            }
-            // A `.symver` name (foo@VER / foo@@VER) exports under its base name;
-            // version scripts match the base too. The explicit version, if any,
-            // overrides the node-derived versym below.
-            let (base, symver) = split_symver(g.name);
-            let node = if let Some(vs) = version_script {
-                // classify → Some(node) exports (with that node's version);
-                // None means a `local:` pattern hid the symbol.
-                Some(vs.classify(base)?)
-            } else {
-                None
+            exported_vis
+        };
+        if version_script.is_none() {
+            // The overwhelmingly common path needs only the global index.
+            // Keeping `Option<node>` and `Option<(Vec, bool)>` beside every
+            // one made the temporary classified table roughly ten times
+            // wider than its final export vector on giant generated DSOs.
+            // Detect the rare `.symver` spelling during the same parallel
+            // pass, and only build its owned side table when one exists.
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let has_symver = AtomicBool::new(false);
+            let classify = |(gidx, g): (usize, &bald_resolve::Global)| {
+                if !exported_vis(g) {
+                    return None;
+                }
+                if g.name.contains(&b'@') {
+                    has_symver.store(true, Ordering::Relaxed);
+                }
+                Some(gidx as u32)
             };
-            Some((
-                gidx as u32,
-                node,
-                symver.map(|(ver, default)| (ver.to_vec(), default)),
-            ))
-        };
-        let classified: Vec<_> = if resolution.globals.len() >= 4_096 {
-            resolution
-                .globals
-                .par_iter()
-                .enumerate()
-                .filter_map(classify)
-                .collect()
-        } else {
-            resolution
-                .globals
-                .iter()
-                .enumerate()
-                .filter_map(classify)
-                .collect()
-        };
-        exports.reserve(classified.len());
-        export_node.reserve(classified.len().min(64));
-        explicit_ver.reserve(classified.len().min(64));
-        for (gidx, node, symver) in classified {
-            exports.push(gidx);
-            if let Some(node) = node {
-                export_node.insert(gidx, node);
+            exports = if resolution.globals.len() >= 4_096 {
+                resolution
+                    .globals
+                    .par_iter()
+                    .enumerate()
+                    .filter_map(classify)
+                    .collect()
+            } else {
+                resolution
+                    .globals
+                    .iter()
+                    .enumerate()
+                    .filter_map(classify)
+                    .collect()
+            };
+            if has_symver.load(Ordering::Relaxed) {
+                let versions: Vec<_> = exports
+                    .par_iter()
+                    .filter_map(|&gidx| {
+                        split_symver(resolution.globals[gidx as usize].name)
+                            .1
+                            .map(|(version, default)| (gidx, version.to_vec(), default))
+                    })
+                    .collect();
+                explicit_ver.reserve(versions.len());
+                for (gidx, version, default) in versions {
+                    explicit_ver.insert(gidx, (version, default));
+                }
             }
-            if let Some(symver) = symver {
-                explicit_ver.insert(gidx, symver);
+        } else {
+            let vs = version_script.unwrap();
+            let classify = |(gidx, g): (usize, &bald_resolve::Global)| {
+                if !exported_vis(g) {
+                    return None;
+                }
+                // A `.symver` name (foo@VER / foo@@VER) exports under its
+                // base name; version scripts match that base too.
+                let (base, symver) = split_symver(g.name);
+                Some((
+                    gidx as u32,
+                    vs.classify(base)?,
+                    symver.map(|(version, default)| (version.to_vec(), default)),
+                ))
+            };
+            let classified: Vec<_> = if resolution.globals.len() >= 4_096 {
+                resolution
+                    .globals
+                    .par_iter()
+                    .enumerate()
+                    .filter_map(classify)
+                    .collect()
+            } else {
+                resolution
+                    .globals
+                    .iter()
+                    .enumerate()
+                    .filter_map(classify)
+                    .collect()
+            };
+            exports.reserve(classified.len());
+            export_node.reserve(classified.len().min(64));
+            explicit_ver.reserve(classified.len().min(64));
+            for (gidx, node, symver) in classified {
+                exports.push(gidx);
+                export_node.insert(gidx, node);
+                if let Some(symver) = symver {
+                    explicit_ver.insert(gidx, symver);
+                }
             }
         }
     }
@@ -379,34 +422,34 @@ pub fn scan_prepare(
     // (everything) and -Bsymbolic-functions (functions) opt back into direct
     // binding; IFUNCs always bind directly (their canonical-stub protocol is
     // module-internal).
-    let preemptible: FxHashSet<u32> = if shared && bsymbolic != bald_args::Bsymbolic::All {
-        exports
-            .iter()
-            .copied()
-            .filter(|&gidx| {
-                let is_func = match resolution.globals[gidx as usize].def {
-                    Definition::Section(r) => matches!(
-                        files[r.file as usize].symbols[r.sym as usize].sym_type(),
-                        STT_FUNC | STT_GNU_IFUNC
-                    ),
-                    _ => false,
-                };
-                let (is_ifunc, is_protected) = match resolution.globals[gidx as usize].def {
-                    Definition::Section(r) => {
-                        let s = &files[r.file as usize].symbols[r.sym as usize];
-                        (s.sym_type() == STT_GNU_IFUNC, s.st_other & 0x3 == 3)
-                    }
-                    _ => (false, false),
-                };
-                // Protected symbols cannot be interposed, so they bind directly
-                // within the module — never preemptible.
-                !is_ifunc
-                    && !is_protected
-                    && !(bsymbolic == bald_args::Bsymbolic::Functions && is_func)
-            })
-            .collect()
+    let preemptible = if shared && bsymbolic != bald_args::Bsymbolic::All {
+        let classify = |&gidx: &u32| {
+            let is_func = match resolution.globals[gidx as usize].def {
+                Definition::Section(r) => matches!(
+                    files[r.file as usize].symbols[r.sym as usize].sym_type(),
+                    STT_FUNC | STT_GNU_IFUNC
+                ),
+                _ => false,
+            };
+            let (is_ifunc, is_protected) = match resolution.globals[gidx as usize].def {
+                Definition::Section(r) => {
+                    let s = &files[r.file as usize].symbols[r.sym as usize];
+                    (s.sym_type() == STT_GNU_IFUNC, s.st_other & 0x3 == 3)
+                }
+                _ => (false, false),
+            };
+            // Protected symbols cannot be interposed, so they bind directly
+            // within the module — never preemptible.
+            !is_ifunc && !is_protected && !(bsymbolic == bald_args::Bsymbolic::Functions && is_func)
+        };
+        let indices = if exports.len() >= 4_096 {
+            exports.par_iter().copied().filter(classify).collect()
+        } else {
+            exports.iter().copied().filter(classify).collect()
+        };
+        GlobalSet::from_indices(indices, resolution.globals.len())
     } else {
-        FxHashSet::default()
+        GlobalSet::default()
     };
 
     // IFUNC references are rare (glibc, a few crypto libraries); most links
@@ -852,7 +895,7 @@ pub fn build_dynamic_shape(
         // Preemptible exports appear in import_order too (their references
         // are loader-mediated); their dynsym entry is the DEFINED export at
         // the tail, not an extra UNDEF at the head.
-        let export_set: FxHashSet<u32> = d.exports.iter().copied().collect();
+        let export_set = GlobalSet::from_slice(&d.exports, resolution.globals.len());
         let undef_imports: Vec<u32> = import_order
             .iter()
             .copied()
@@ -1160,7 +1203,7 @@ pub fn build_dynamic_shape(
             global_flags[gidx as usize] |= bald_reloc::GF_BASE_REL;
         }
     }
-    for &gidx in &preemptible {
+    for gidx in preemptible.iter() {
         global_flags[gidx as usize] &= !bald_reloc::GF_BASE_REL;
     }
     #[cfg(debug_assertions)]
