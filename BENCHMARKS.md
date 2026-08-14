@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-280 rounds of updates follow, newest first. This section is the distillation:
+281 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,43 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 281): refresh the PGO Wild baseline to upstream main
+
+The Wild comparison binary was five commits behind upstream. Its checkout was
+fast-forwarded from `5a9a8a1f242a49b695b5c7be09529a6cd46526d9` to
+`c4e9aa44642661e09cf5d7b2e033272fdc471c5b`, the August 14 upstream `main`,
+then rebuilt with `scripts/build-wild-pgo.sh`. This is a source-matched PGO
+build trained on the same common full-link corpus as the prior canonical Wild
+build. The new profile SHA-256 is
+`9f27d600bcc01f8d7f16ee0ecbc7b783982dfb57ad5179997da5b74867e3e5cd`;
+the new Wild binary SHA-256 is
+`64185751f3070c1ec96ab6bdbc013d4d08db4893bbd0fc84f86b3bd995d5186b`.
+
+A 15-pair old/new A/B over six representative captured links separates the
+upstream update from Bald's changes. Comparing canonical scripted PGO builds,
+new-Wild/old-Wild is 1.01364 geomean (**1.36% slower**) and 1.00797 median.
+Nethogs (0.99331), memcached (0.99487), and iotop (1.00073) are effectively
+flat; cargo-udeps is 1.01522, iperf3 is 1.01833, and repgrep is 1.06094. The
+older full-corpus scorecard used a separate temporary fair-PGO binary rather
+than the later repository-managed canonical build. On this same six-link
+slice that fair build is 2.39% faster than the old canonical build, explaining
+why a direct fair-old/new comparison reports a larger 4.11% change. Both old
+artifacts are retained so the provenance difference remains measurable.
+
+The definitive nine-pair comparison of unchanged Bald against the refreshed
+Wild has 126/126 valid links. Bald wins 124 and its equal-workload Bald/Wild
+geomean is 0.59866 (**40.13% faster**, median 0.56717). Against round 280's
+0.60671, refreshing Wild improves the reported Bald/Wild ratio by 1.33% and
+the stated lead by 0.80 percentage points. Nethogs is the new noise-floor raw
+loss at 1.00214; iotop wins at 0.97606. Redis remains a nominal 1.04473 loss
+under its already documented unequal `-rdynamic` semantics, where Wild omits
+thousands of required exports.
+
+No Bald source, binary, or PGO profile changed in this round. Raw reports are
+`/tmp/wild-old-fair-vs-canonical-targeted-9.json`,
+`/tmp/wild-old-vs-latest-canonical-targeted-15.json`, and
+`/tmp/bald-vs-wild-latest-c4e9aa4-full126-9.json`.
 
 ## Update - 2026-08-14 (round 280): prefault compact archive and Rust outputs during the link
 
