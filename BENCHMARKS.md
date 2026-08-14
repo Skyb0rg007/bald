@@ -6,11 +6,14 @@ thread-count options: a score is comparable only when the complete matrix ran.
 
 The scorecard rebuilds Bald with the committed PGO profile and trains Wild on
 the same common full-link corpus, then prints both commits, binary and PGO
-profile hashes, toolchain/host identity, exact CPU affinity and start/end host
-load, and a content fingerprint for every workload.
+profile hashes, Wild's source/corpus training key, toolchain/host identity,
+exact CPU affinity and start/end host load, and a content fingerprint for
+every workload.
 Every linker is invoked directly with a fresh output, Bald's full-link cache is
-disabled, forked descendants are charged through cgroups, and every output is
-executed (or loaded and called for the shared-library row). Results report the
+disabled, wall and CPU start at the same pre-exec release boundary, aggregate
+RSS sampling starts only after the measured linker has replaced the launcher,
+forked descendants are charged through cgroups, and every output is executed
+(or loaded and called for the shared-library row). Results report the
 Wild-median/Bald-median speedup with a paired bootstrap 95% interval, total CPU,
 sampled aggregate peak RSS across all cgroup members, and output size. The JSON
 report retains every raw sample as well as the summaries, including a paired
@@ -23,6 +26,11 @@ scaling and a one-object edited relink. Inputs are warm in the kernel page
 cache; “fresh” means a new output and no Bald incremental-cache reuse. Ambient linker, Rayon, loader, and allocator
 tuning variables are removed from both linkers' and verification environments; ambient compiler overrides are also
 removed while constructing the measured artifacts.
+
+Historical updates before round 290 often use “X% faster” for `1 - Bald/Wild`.
+That quantity is precisely **X% lower latency**; multiplicative speedup is
+`Wild/Bald` and has a different percentage. Raw ratios in those updates remain
+unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
 ## What this branch changed
 
@@ -92,7 +100,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-289 rounds of updates follow, newest first. This section is the distillation:
+290 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -149,12 +157,11 @@ others structurally could not see:
    thread-count harnesses now set `BALD_CACHE=0`; the total-CPU harness keeps
    production defaults but drains the descendant cgroup before cleanup.
 8. **Timing the launcher around the linker.** The captured-application harness
-   used to start a new Python replay process inside every timed sample. That
-   fixed cost largely cancels in milliseconds but pulls a ratio toward 1.0;
-   on nethogs it hid almost half of Bald's relative lead. Construct the
-   recorded compiler command before starting the clock and exec it directly.
-   Also name the scope honestly: a compiler capture measures driver plus
-   linker, while the fixed scorecard invokes the linker itself.
+   first started a Python replay process inside every timed sample, then still
+   timed the compiler driver's fixed link setup. Both additive terms pull a
+   ratio toward 1.0. Use the compiler only as an untimed probe to recover its
+   exact final linker argv and LTO environment, then measure a ready/go direct
+   linker exec. Name the scope explicitly in every report.
 
 ### Attribution recipes
 
@@ -179,6 +186,80 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 290): audit benchmark accounting end to end
+
+Round 289's statement that the canonical scorecard was already correct was
+wrong. This audit followed every number back to its start/stop boundary,
+artifact identity, cache policy, environment, validation oracle, and aggregate
+formula. It found several independent defects:
+
+- The scorecard started cgroup CPU before its forked Python child had completed
+  setup, and sampled that Python image for RSS. CPU now baselines at the same
+  ready/go release as wall time; RSS arms only after `/proc/PID/exe` is the
+  measured linker. A direct 20 ms `/bin/sleep` regression check reports about
+  1.4 ms CPU and 1.5 MiB RSS rather than the old Python floor.
+- Edited relinks set `BALD_CACHE=1`, but Bald interprets a nonzero value as a
+  custom cache **path**, not a boolean. Every sample therefore shared a file
+  literally named `1`. Incremental measurements now omit `BALD_CACHE`, using
+  each output's isolated default cache; cold links alone set it to zero.
+- The captured-application fix in round 289 removed Python but still measured
+  compiler-driver setup. An untimed compiler probe now records the exact final
+  linker argv and GCC LTO environment; timed samples execute that linker
+  directly from a ready/go boundary. Post-parent descendants are drained
+  outside the interval and before the next sample.
+- Wild's default fork allowed PGO training commands and the final profile merge
+  to race descendant/profile flushing. Training now uses `--no-fork`, as Bald's
+  training already does. A content key covers Wild's tracked source, rustc,
+  recipe, and every recursive common-corpus input, so an exact match is reused
+  and a source or corpus change retrains rather than silently comparing a
+  different stochastic artifact.
+- Bald's internal stats began wall accounting at `main` entry but began CPU
+  later, discarded pre-fork coordinator CPU after resetting `RUSAGE_SELF`, and
+  ended route records before GCC plugin cleanup. Schema v7 includes the
+  pre-fork coordinator, times terminal `lto-cleanup`, and states exact included
+  and excluded wall/resource scopes. All packers and analyzers enforce it.
+- The wall, CPU, PMU, concurrent, thread, legacy synthetic, captured, and Mach-O
+  harnesses now share the same controlled environment and direct-exec boundary
+  where applicable, use current PGO Wild by default, drain descendants between
+  samples, and validate outputs. Concurrent makespan begins only after all
+  children are ready; background compile throughput is counted over that exact
+  window. A failed warm-up or timed output aborts before any standings table is
+  printed. The Mach-O cold table also uses fresh outputs and interleaved arms.
+
+The corrected canonical scorecard completed its entire fixed matrix. Default
+policy wins 13/13 rows. Equal-workload `Wild/Bald` geomeans are **2.879x** on
+the six trained workloads and **3.372x** on seven held-out workloads. The
+weakest default row is held-out Rust release: 58.27 ms Bald versus 58.73 ms
+Wild, `Wild/Bald=1.008`; its paired interval crosses parity, so this is not a
+statistically resolved win. At four forced workers that same workload is also
+effectively tied, 58.65 versus 58.66 ms (`Wild/Bald=1.000`). The corrected
+edited relink is 8.22 versus 36.55 ms (`Wild/Bald=4.448`). Every output was
+behaviorally executed. The run used Bald
+`b73b25e527f0d9aaef1a2b79accef022ce5552f4fda9c0bcf066eea18ff47beb` with
+profile `aece49bfe35879d6017fdff0d57276b2be583eb8d2b617def4f1c0e8611f2349`
+and Wild `881122cdb628ccf86625151cead3fcca8bd2933efcf4f8dd3b363881f516ce7b`
+with profile `9d20976bee1be608d7ec3d48a22365a253d871e94f6c792b98d45cf42d2cab04`.
+The raw report is `/tmp/bald-scorecard.json`.
+
+The corrected captured corpus has no missing-input shrinkage: all **126**
+semantically comparable links completed five paired rounds; the same 12
+`-rdynamic` cases remain excluded because Wild's output semantics are wrong.
+Bald wins 126/126. `Bald/Wild` is **0.47574 geomean** and 0.46631 median—that
+is 52.43% lower equal-workload latency. The closest rows are Doxygen 0.89327
+(10.67% lower latency), cargo-udeps 0.85846, and btop 0.84206. The preceding
+round-289 direct-compiler report was 0.49586 on the same 126 rows; removing the
+remaining fixed driver term improves the measured ratio by 4.06%. Generic
+captured outputs are still validated as successful nonempty ELF files rather
+than executed with application-specific arguments, so canonical behavioral
+claims remain confined to the fixed scorecard. The raw report is
+`/tmp/bald-accounting-final-direct-linker-5.json`.
+
+Accordingly, old captured-application absolute times and exact ratios, old
+scorecard CPU/RSS columns, old edited-relink numbers, schema-v6 LTO totals, and
+Wild profiles trained with the fork are superseded. The broad wall-latency
+conclusion survives, but those measurements must not be mixed with schema-v7,
+direct-linker, source/corpus-keyed results.
 
 ## Update - 2026-08-14 (round 289): repair captured-link and LTO resource accounting
 

@@ -17,8 +17,8 @@ shaped decisions:
 This script is that instrument. It runs `jobs` links at once and reports the
 two numbers a solo benchmark structurally cannot produce:
 
-  makespan     wall from first launch to last exit -- what a build actually
-               waits for.
+  makespan     wall from releasing every ready linker process together to the
+               last original linker process exiting -- what a build waits for.
   total CPU    machine-seconds charged to the whole batch, split user/system,
                INCLUDING forked teardown and cache children (the cgroup keeps
                counting after the parent exits; see bench-cpu.py).
@@ -57,6 +57,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_env
+
 BENCH = "/home/user/reference/bench"
 MOLDB = "/home/user/reference/mold/build"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -73,8 +76,17 @@ WORKLOADS = {
     "w8": (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], "version"),
     "w10": (BENCH, [f"@{BENCH}/rgd/link.rsp"], "version"),
     "musl": (BENCH, ["/usr/lib/x86_64-linux-musl/crt1.o", f"{BENCH}/musl/main.o",
-                     "/usr/lib/x86_64-linux-musl/libc.a"], 0),
+                     "/usr/lib/x86_64-linux-musl/libc.a"], 42),
 }
+
+
+def controlled_env():
+    """Remove ambient linker/thread/jobserver policy from measured children."""
+    cache = os.environ.get("BALD_CACHE")
+    env = bench_env.controlled_environment()
+    if cache is not None:
+        env["BALD_CACHE"] = cache
+    return env
 
 
 def my_cgroup():
@@ -119,10 +131,7 @@ def make_cgroup(parent, name):
 
 
 def remove_cgroup(path):
-    try:
-        os.rmdir(path)
-    except OSError:
-        pass  # still draining; a later round's mkdir is exist_ok
+    os.rmdir(path)
 
 
 def cpu_usec(cg):
@@ -143,8 +152,8 @@ def cpu_usec(cg):
 
 def drain(cg, timeout=30.0):
     """Wait until the cgroup empties -- the forked teardown/cache children."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         with open(os.path.join(cg, "cgroup.procs")) as f:
             if not f.read().strip():
                 return True
@@ -250,30 +259,31 @@ def stop_load(load):
     return cpu
 
 
-def verify(out, check, cwd):
+def verify(out, check, cwd, env):
     """Trap 1: a link that failed is fast, and its timings look plausible."""
     if not os.path.exists(out) or os.path.getsize(out) == 0:
         return False
     try:
         if check == "version":
             r = subprocess.run([out, "--version"], cwd=cwd, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=30)
+                               stderr=subprocess.DEVNULL, timeout=30, env=env)
             return r.returncode == 0
         r = subprocess.run([out], cwd=cwd, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=30)
+                           stderr=subprocess.DEVNULL, timeout=30, env=env)
         return r.returncode == check
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-def run_batch(parent, wl, arm, jobs, tag):
-    """Launch `jobs` links at once; return (makespan_ms, total, user, sys, ok)."""
+def run_batch(parent, wl, arm, jobs, tag, load=None):
+    """Launch a batch; return wall/CPU/validity plus in-window compile rate."""
     cwd, args, check = WORKLOADS[wl]
-    cg = make_cgroup(parent, f"bpar-{os.getpid()}-{tag}-{safe(arm)}-{jobs}")
     spec = arm_spec(arm)
     if spec is None:
         return None
+    cg = make_cgroup(parent, f"bpar-{os.getpid()}-{tag}-{safe(arm)}-{jobs}")
     prefix, extra, binary = spec
+    env = controlled_env()
     outs = [f"{OUTD}/{wl}.{tag}.{i}" for i in range(jobs)]
     for o in outs:
         for f in (o, o + ".bald-cache"):
@@ -282,26 +292,61 @@ def run_batch(parent, wl, arm, jobs, tag):
             except FileNotFoundError:
                 pass
 
-    def enter():
-        # Enter the measured cgroup before exec so every descendant this child
-        # forks -- teardown, cache writer -- is charged to the batch too.
-        with open(os.path.join(cg, "cgroup.procs"), "w") as f:
-            f.write(str(os.getpid()))
+    # Fork each launcher and let it finish Python setup before the measured
+    # boundary.  Releasing every child through a pipe at once both avoids
+    # charging interpreter/preexec work to the cgroup CPU counter and removes
+    # sequential Popen launch skew from the concurrent makespan.
+    children = []
+    null_fd = os.open(os.devnull, os.O_RDWR)
+    try:
+        for out in outs:
+            ready_r, ready_w = os.pipe()
+            go_r, go_w = os.pipe()
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    os.close(ready_r)
+                    os.close(go_w)
+                    with open(os.path.join(cg, "cgroup.procs"), "w") as f:
+                        f.write(str(os.getpid()))
+                    os.chdir(cwd)
+                    os.dup2(null_fd, 1)
+                    os.dup2(null_fd, 2)
+                    os.write(ready_w, b"1")
+                    if os.read(go_r, 1) != b"1":
+                        os._exit(126)
+                    os.execvpe(binary if not prefix else prefix[0],
+                               prefix + [binary] + extra + args + ["-o", out], env)
+                except BaseException:
+                    os._exit(126)
+            os.close(ready_w)
+            os.close(go_r)
+            children.append((pid, ready_r, go_w))
 
-    t0 = time.perf_counter()
-    procs = [subprocess.Popen(prefix + [binary] + extra + args + ["-o", o], cwd=cwd,
-                              preexec_fn=enter, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL)
-             for o in outs]
-    rcs = [p.wait() for p in procs]
-    makespan = (time.perf_counter() - t0) * 1000.0
+        if any(os.read(ready_r, 1) != b"1" for _, ready_r, _ in children):
+            raise RuntimeError("a linker launcher failed before the ready barrier")
+        baseline = cpu_usec(cg)
+        compiles_before = compiles_done(load) if load else 0
+        t0 = time.perf_counter()
+        for _, _, go_w in children:
+            os.write(go_w, b"1")
+        rcs = [os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+               for pid, _, _ in children]
+        makespan = (time.perf_counter() - t0) * 1000.0
+        compiles_after = compiles_done(load) if load else 0
+    finally:
+        os.close(null_fd)
+        for _, ready_r, go_w in children:
+            os.close(ready_r)
+            os.close(go_w)
     drained = drain(cg)
-    # The cgroup was created empty for this batch, so these are absolute.
-    tot, usr, sysd = cpu_usec(cg)
+    final = cpu_usec(cg)
+    tot, usr, sysd = (max(0, end - start)
+                      for end, start in zip(final, baseline))
 
     ok = all(rc == 0 for rc in rcs) and drained
     if ok:
-        ok = all(verify(o, check, cwd) for o in outs)
+        ok = all(verify(o, check, cwd, env) for o in outs)
     # Only safe to unlink now: the cgroup is drained, so no surviving cache
     # child can recreate these files under the next measurement (trap 7).
     for o in outs:
@@ -311,7 +356,19 @@ def run_batch(parent, wl, arm, jobs, tag):
             except FileNotFoundError:
                 pass
     remove_cgroup(cg)
-    return makespan, tot / 1000.0, usr / 1000.0, sysd / 1000.0, ok
+    compile_rate = (
+        (compiles_after - compiles_before) / (makespan / 1000.0)
+        if load and makespan > 0
+        else 0.0
+    )
+    return (
+        makespan,
+        tot / 1000.0,
+        usr / 1000.0,
+        sysd / 1000.0,
+        ok,
+        compile_rate,
+    )
 
 
 def main():
@@ -331,7 +388,6 @@ def main():
     # Each arm is measured at 1 job and at `jobs` jobs; the solo row is the
     # baseline that turns CPU/link into a statement about contention.
     cells = {(a, j): [] for a in arms for j in (1, jobs)}
-    failures = 0
     for r in range(rounds):
         # Rotate arm order every round so drift cannot favour one arm.
         for a in arms[r % len(arms):] + arms[:r % len(arms)]:
@@ -339,26 +395,22 @@ def main():
                 # The compile load is started per batch and sampled only
                 # across the link window, so its warm-up is never counted.
                 load = start_load(parent, cc, f"r{r}-{a}-{j}") if cc else None
-                c0 = compiles_done(load) if load else 0
-                t0 = time.perf_counter()
-                res = run_batch(parent, wl, a, j, f"r{r}")
-                window = time.perf_counter() - t0
-                ccps = ((compiles_done(load) - c0) / window) if load else 0.0
+                res = run_batch(parent, wl, a, j, f"r{r}", load)
                 if load:
                     stop_load(load)
                 if res is None:
                     continue
                 if not res[4]:
-                    failures += 1
-                    continue
-                cells[(a, j)].append(res + (ccps,))
+                    raise SystemExit(
+                        f"bench-parallel: {wl} {a} jobs={j} round={r} "
+                        "failed verification"
+                    )
+                cells[(a, j)].append(res)
                 time.sleep(0.45)
 
     print(f"bench-parallel: {wl}, {jobs} concurrent, {rounds} rounds, "
           f"BALD_CACHE={os.environ.get('BALD_CACHE', 'default')}")
     print(f"bench-parallel: {BALD}")
-    if failures:
-        print(f"bench-parallel: WARNING {failures} batch(es) failed verification")
     if cc:
         print(f"bench-parallel: {cc} background compile jobs "
               f"(cc/s = TUs finished per second during the link window; "

@@ -10,7 +10,10 @@ ELF rounds paid for:
     to every sample, which pulls every ratio toward 1 (round 114).
   * verify the link WORKED before believing a number. A failed link is fast
     and its timings look entirely plausible (round 132). Every linker's
-    output is executed once and must return the workload's known exit code.
+    output from every sample is executed and must return the workload's known
+    exit code.
+  * rotate arm order every round so machine drift does not favor the linker
+    measured first or last.
   * report best-of-N and median. Best-of-N is the low-noise estimator; the
     median says whether the best was a fluke.
   * name the regime. These are many-input links, which is bald's design
@@ -25,15 +28,26 @@ Usage:
 """
 
 import argparse
+import hashlib
 import os
 import shutil
 import statistics
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import bench_env
+import bench_exec
+
+
+def controlled_env(overrides=None) -> dict:
+    """Give every linker the same allocator/thread/dynamic-loader policy."""
+    environment = bench_env.controlled_environment()
+    if overrides:
+        environment.update(overrides)
+    return environment
 
 
 def expected_exit(n: int) -> int:
@@ -48,6 +62,14 @@ def sdk_path() -> str:
     return subprocess.run(
         ["xcrun", "--show-sdk-path"], capture_output=True, text=True, check=True
     ).stdout.strip()
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def build_corpus(d: Path, n: int) -> None:
@@ -107,20 +129,50 @@ def linkers(sdk: str, objs: list, out_stem: Path) -> dict:
 
 def verify(name: str, argv: list, out: str, want: int) -> None:
     """Link once, then RUN the result. Timing a broken link is the trap."""
-    r = subprocess.run(argv, capture_output=True, text=True)
+    environment = controlled_env()
+    r = subprocess.run(argv, capture_output=True, text=True, env=environment)
     if r.returncode != 0:
         raise SystemExit(f"{name}: link failed\n{r.stderr[:2000]}")
     if not os.path.exists(out):
         raise SystemExit(f"{name}: link reported success but wrote no {out}")
     os.chmod(out, 0o755)
-    e = subprocess.run([out], capture_output=True).returncode
+    e = subprocess.run([out], capture_output=True, env=environment).returncode
     if e != want:
         raise SystemExit(f"{name}: output ran with exit {e}, expected {want}")
     print(f"    {name:<15} links, runs, exit={e}, {os.path.getsize(out):,} bytes")
 
 
-def bench(argv: list, runs: int, env=None) -> list:  # env: Optional[dict], 3.9-compatible
-    """Time `runs` links, best-of used by the caller.
+def warm(argv: list, output: Path, want: int, environment: dict) -> None:
+    """Warm input pages and reject a broken arm before measurement."""
+    completed = subprocess.run(argv, capture_output=True, env=environment)
+    if completed.returncode != 0:
+        raise SystemExit(f"timing warm-up failed: {argv[0]}")
+    if subprocess.run(
+        [str(output)], capture_output=True, env=environment
+    ).returncode != want:
+        raise SystemExit(f"timing warm-up produced an invalid output: {argv[0]}")
+
+
+def sample(argv: list, output: Path, want: int, environment: dict,
+           *, fresh: bool) -> float:
+    """Measure one direct exec and behaviorally validate it outside the clock."""
+    if fresh:
+        output.unlink(missing_ok=True)
+    elapsed, returncode, drained, diagnostic = bench_exec.run(
+        argv, cwd=Path.cwd(), environment=environment, timeout=120.0
+    )
+    if returncode != 0 or not drained:
+        raise SystemExit(f"timed link failed: {argv[0]}\n{diagnostic}")
+    if subprocess.run(
+        [str(output)], capture_output=True, env=environment
+    ).returncode != want:
+        raise SystemExit(f"timed link produced an invalid output: {argv[0]}")
+    return elapsed
+
+
+def bench(argv: list, runs: int, output: Path, want: int, env=None,
+          *, fresh: bool) -> list:  # env: Optional[dict], 3.9-compatible
+    """Time one arm when there is no competing arm to interleave.
 
     `env` is not optional decoration for bald: this loop re-runs the SAME
     command to the SAME output with the SAME inputs, which is precisely the
@@ -132,16 +184,9 @@ def bench(argv: list, runs: int, env=None) -> list:  # env: Optional[dict], 3.9-
     resulting "9.7x" was comparing a cache lookup against two linkers. Cold
     links here mean cache off, as they do in perf-gate.sh.
     """
-    e = dict(os.environ)
-    if env:
-        e.update(env)
-    subprocess.run(argv, capture_output=True, env=e)  # warm the page cache
-    samples = []
-    for _ in range(runs):
-        t0 = time.perf_counter()
-        subprocess.run(argv, capture_output=True, env=e)
-        samples.append((time.perf_counter() - t0) * 1000.0)
-    return samples
+    e = controlled_env(env)
+    warm(argv, output, want, e)
+    return [sample(argv, output, want, e, fresh=fresh) for _ in range(runs)]
 
 
 def main() -> int:
@@ -175,16 +220,35 @@ def main() -> int:
     cwd = os.getcwd()
     os.chdir(corpus)
     try:
+        print("\n== linker identities ==")
+        for name, argv in cmds.items():
+            executable = Path(argv[0]) if "/" in argv[0] else Path(shutil.which(argv[0]) or "")
+            executable = executable.resolve(strict=True)
+            print(f"    {name:<15} {sha256(executable)}  {executable}")
         for name, argv in cmds.items():
             verify(name, argv, outs[name], expected_exit(args.n))
 
         print(f"\n== timing: COLD links, best and median of {args.runs}")
         print("   (bald's cache is off here; a warm relink is reported separately below)")
-        results = {}
-        for name, argv in cmds.items():
-            cold = {"BALD_CACHE": "0"} if name.startswith("bald") else None
-            s = bench(argv, args.runs, cold)
-            results[name] = (min(s), statistics.median(s))
+        names = list(cmds)
+        cold_envs = {
+            name: controlled_env({"BALD_CACHE": "0"} if name.startswith("bald") else None)
+            for name in names
+        }
+        samples = {name: [] for name in names}
+        for name in names:
+            warm(cmds[name], Path(outs[name]), expected_exit(args.n), cold_envs[name])
+        for round_index in range(args.runs):
+            order = names[round_index % len(names):] + names[:round_index % len(names)]
+            for name in order:
+                samples[name].append(sample(
+                    cmds[name], Path(outs[name]), expected_exit(args.n),
+                    cold_envs[name], fresh=True,
+                ))
+        results = {
+            name: (min(values), statistics.median(values))
+            for name, values in samples.items()
+        }
         base = results["bald"][0]
         print(f"    {'linker':<15} {'best':>9} {'median':>9}   vs bald")
         for name, (b, m) in sorted(results.items(), key=lambda kv: kv[1][0]):
@@ -194,7 +258,9 @@ def main() -> int:
         # what an edit-compile-link loop sees — but it is not a link, and
         # putting it in the table above would compare it against linkers that
         # cannot do it.
-        warm = bench(cmds["bald --no-fork"], args.runs)
+        warm = bench(cmds["bald --no-fork"], args.runs,
+                     Path(outs["bald --no-fork"]), expected_exit(args.n),
+                     fresh=False)
         print(f"\n== warm relink (unchanged inputs, cache on): "
               f"best {min(warm):.2f}ms  median {statistics.median(warm):.2f}ms")
         print("   This is the null-link fast path, NOT a link: no input is re-read.")
@@ -203,6 +269,7 @@ def main() -> int:
         if not args.keep:
             for p in outs.values():
                 Path(p).unlink(missing_ok=True)
+                Path(f"{p}.bald-cache").unlink(missing_ok=True)
     return 0
 
 

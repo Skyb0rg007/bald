@@ -3,10 +3,11 @@
 
 The capture population is intentionally external to the repository: complete
 Rust application links preserve gigabytes of inputs. This driver discovers
-the substantial final executables, probes both linkers, rotates workload and
-arm order between rounds, validates every fresh output as ELF, and retains all
-raw samples in JSON. The timed process is the recorded compiler driver itself;
-the Python replay helper is deliberately not part of each sample.
+the substantial final executables, uses one untimed compiler probe per arm to
+recover the driver's exact linker argv, rotates workload and arm order between
+rounds, validates every fresh output as ELF, and retains all raw samples in
+JSON. Timed samples exec the selected linker directly: neither Python nor
+compiler-driver setup is in the measurement.
 """
 
 from __future__ import annotations
@@ -19,10 +20,11 @@ import os
 from pathlib import Path
 import random
 import re
+import shutil
 import statistics
-import subprocess
-import time
 from typing import Any
+
+import bench_exec
 
 
 CAPTURE_SCHEMA = "bald.compiler-capture"
@@ -35,12 +37,20 @@ SOURCE_SUFFIXES = {
     ".go", ".rs", ".i", ".ii",
 }
 SCRUBBED_ENVIRONMENT = {
-    "CC", "CFLAGS", "COLLECT_GCC", "COLLECT_GCC_OPTIONS", "COMPILER_PATH",
-    "CPATH", "CPLUS_INCLUDE_PATH", "CXX", "CXXFLAGS", "GCC_EXEC_PREFIX",
-    "GLIBC_TUNABLES", "GOMP_CPU_AFFINITY", "LIBRARY_PATH", "LD_PRELOAD",
-    "MALLOC_ARENA_MAX", "MALLOC_CONF", "OMP_NUM_THREADS", "OMP_PLACES",
-    "OMP_PROC_BIND", "RAYON_NUM_THREADS", "TEMP", "TMP", "TMPDIR",
+    "CARGO_ENCODED_RUSTFLAGS", "CARGO_MAKEFLAGS", "CC", "CFLAGS",
+    "COLLECT_GCC", "COLLECT_GCC_OPTIONS", "COMPILER_PATH", "CPATH",
+    "CPLUS_INCLUDE_PATH", "CXX", "CXXFLAGS", "GCC_EXEC_PREFIX",
+    "GLIBC_TUNABLES", "GOMP_CPU_AFFINITY", "LD_BIND_NOW", "LD_LIBRARY_PATH",
+    "LD_PRELOAD", "LIBRARY_PATH", "MAKEFLAGS", "MALLOC_ARENA_MAX",
+    "MALLOC_CONF", "MFLAGS", "NUM_JOBS", "OMP_NUM_THREADS", "OMP_PLACES",
+    "OMP_PROC_BIND", "RAYON_NUM_THREADS", "RUSTFLAGS", "RUST_LOG", "TEMP",
+    "TMP", "TMPDIR", "RUST_BACKTRACE", "RUST_LIB_BACKTRACE", "RUST_MIN_STACK",
 }
+SCRUBBED_ENVIRONMENT_PREFIXES = (
+    "BALD_", "WILD_", "RAYON_", "OMP_", "GOMP_", "MALLOC_",
+    "MIMALLOC_", "JEMALLOC_", "KMP_", "MOLD_", "DYLD_", "Malloc",
+)
+LINKER_CAPTURE_SHIM = Path(__file__).with_name("capture-linker-invocation.py")
 
 
 def parse_args() -> argparse.Namespace:
@@ -184,6 +194,18 @@ def compiler_command(
         ],
         cwd,
     )
+
+
+def controlled_environment() -> dict[str, str]:
+    environment = os.environ.copy()
+    for name in list(environment):
+        if (
+            name.startswith(SCRUBBED_ENVIRONMENT_PREFIXES)
+            or name in SCRUBBED_ENVIRONMENT
+        ):
+            environment.pop(name, None)
+    environment.update(BALD_CACHE="0", LANG="C", LC_ALL="C", TZ="UTC")
+    return environment
 
 
 def lto_mode(capture: dict[str, Any]) -> str | None:
@@ -384,47 +406,126 @@ def clean_output(path: Path) -> None:
             pass
 
 
-def run_one(
+def recorded_output(arguments: list[str], cwd: Path) -> Path | None:
+    output: str | None = None
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument in {"-o", "--output"} and index + 1 < len(arguments):
+            output = arguments[index + 1]
+            index += 2
+            continue
+        if argument.startswith("--output="):
+            output = argument.partition("=")[2]
+        elif argument.startswith("-o") and len(argument) > 2:
+            output = argument[2:]
+        index += 1
+    if output is None:
+        return None
+    path = Path(output)
+    return (path if path.is_absolute() else cwd / path).resolve()
+
+
+def validate_elf(output: Path, returncode: int) -> tuple[bool, int]:
+    size = output.stat().st_size if output.is_file() else 0
+    valid = returncode == 0 and size > 0
+    if valid:
+        with output.open("rb") as source:
+            valid = source.read(4) == b"\x7fELF"
+    return valid, size
+
+
+def probe_invocation(
     *,
     driver: Path,
     capture: dict[str, Any],
     output: Path,
+    probe_root: Path,
+    timeout: int,
+) -> tuple[dict[str, Any] | None, bool, int, str]:
+    """Run the compiler once, recording the exact selected-linker command."""
+    clean_output(output)
+    shutil.rmtree(probe_root, ignore_errors=True)
+    probe_root.mkdir(parents=True, exist_ok=False)
+    wrapper = probe_root / "driver"
+    records = probe_root / "records"
+    wrapper.mkdir()
+    records.mkdir()
+    (wrapper / "ld").symlink_to(LINKER_CAPTURE_SHIM)
+    environment = controlled_environment()
+    environment.update({
+        "BALD_CAPTURE_LINKER_REAL": str((driver / "ld").resolve()),
+        "BALD_CAPTURE_LINKER_RECORD_DIR": str(records),
+    })
+    try:
+        command, cwd = compiler_command(capture, wrapper, output)
+        _, returncode, drained, diagnostic = bench_exec.run(
+            command, cwd=cwd, environment=environment, timeout=timeout
+        )
+    except (KeyError, OSError, RuntimeError, TypeError) as error:
+        clean_output(output)
+        shutil.rmtree(probe_root, ignore_errors=True)
+        return None, False, 0, str(error)
+    valid, size = validate_elf(output, returncode)
+    record_values = []
+    for path in sorted(records.glob("linker-*.json")):
+        try:
+            record_values.append(json.loads(path.read_text()))
+        except (OSError, json.JSONDecodeError):
+            pass
+    matching = [
+        record
+        for record in record_values
+        if isinstance(record.get("argv"), list)
+        and recorded_output(record["argv"], Path(str(record.get("cwd", cwd))))
+        == output.resolve()
+    ]
+    if not drained:
+        diagnostic = f"compiler probe process group did not drain; {diagnostic}"
+        valid = False
+    if len(matching) != 1:
+        diagnostic = (
+            f"expected one final-link invocation, found {len(matching)} "
+            f"among {len(record_values)}; {diagnostic}"
+        )
+        valid = False
+    invocation = None
+    if valid:
+        record = matching[0]
+        direct_environment = controlled_environment()
+        direct_environment.update(record.get("environment", {}))
+        invocation = {
+            "command": [str((driver / "ld").resolve()), *record["argv"]],
+            "cwd": Path(record["cwd"]),
+            "environment": direct_environment,
+        }
+    clean_output(output)
+    shutil.rmtree(probe_root)
+    return invocation, valid, size, diagnostic
+
+
+def run_one(
+    *,
+    invocation: dict[str, Any],
+    output: Path,
     timeout: int,
 ) -> tuple[float, bool, int, str]:
     clean_output(output)
-    environment = os.environ.copy()
-    for name in list(environment):
-        if (
-            name.startswith(("BALD_", "WILD_", "OMP_", "GOMP_"))
-            or name in SCRUBBED_ENVIRONMENT
-        ):
-            environment.pop(name, None)
-    environment["BALD_CACHE"] = "0"
     try:
-        command, cwd = compiler_command(capture, driver, output)
-    except (KeyError, OSError, RuntimeError, TypeError) as error:
-        return 0.0, False, 0, str(error)
-    started = time.perf_counter_ns()
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env=environment,
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
+        elapsed_ms, returncode, drained, diagnostic = bench_exec.run(
+            invocation["command"],
+            cwd=invocation["cwd"],
+            environment=invocation["environment"],
             timeout=timeout,
         )
-    except subprocess.TimeoutExpired as error:
-        return (time.perf_counter_ns() - started) / 1e6, False, 0, str(error)
-    elapsed_ms = (time.perf_counter_ns() - started) / 1e6
-    size = output.stat().st_size if output.is_file() else 0
-    valid = completed.returncode == 0 and size > 0
+    except (KeyError, OSError, RuntimeError, TypeError) as error:
+        return 0.0, False, 0, str(error)
+    valid, size = validate_elf(output, returncode)
+    valid &= drained
     if valid:
-        with output.open("rb") as source:
-            valid = source.read(4) == b"\x7fELF"
-    diagnostic = completed.stderr[-4096:] if not valid else ""
+        diagnostic = ""
+    elif not drained:
+        diagnostic = f"linker process group did not drain; {diagnostic}"
     clean_output(output)
     return elapsed_ms, valid, size, diagnostic
 
@@ -444,7 +545,11 @@ def sha256(path: Path) -> str | None:
 
 
 def serializable(workload: dict[str, Any]) -> dict[str, Any]:
-    result = {key: value for key, value in workload.items() if key != "capture"}
+    result = {
+        key: value
+        for key, value in workload.items()
+        if key != "capture" and not key.startswith("_")
+    }
     a_ms = result["a_ms"]
     b_ms = result["b_ms"]
     if a_ms and len(a_ms) == len(b_ms) and not result["errors"]:
@@ -540,11 +645,23 @@ def main() -> int:
     for index, workload in enumerate(workloads):
         output = args.output_root / f"{index:03d}.output"
         capture = workload["capture"]
-        a = run_one(driver=args.linker_a, capture=capture,
-                    output=output, timeout=args.timeout)
-        b = run_one(driver=args.linker_b, capture=capture,
-                    output=output, timeout=args.timeout)
-        if a[1] and b[1]:
+        a = probe_invocation(
+            driver=args.linker_a,
+            capture=capture,
+            output=output,
+            probe_root=args.output_root / f"probe-{index:03d}-a",
+            timeout=args.timeout,
+        )
+        b = probe_invocation(
+            driver=args.linker_b,
+            capture=capture,
+            output=output,
+            probe_root=args.output_root / f"probe-{index:03d}-b",
+            timeout=args.timeout,
+        )
+        if a[1] and b[1] and a[0] is not None and b[0] is not None:
+            workload["_invocation_a"] = a[0]
+            workload["_invocation_b"] = b[0]
             active.append(index)
             state = "ready"
         else:
@@ -558,16 +675,17 @@ def main() -> int:
         print(f"round {round_index + 1}/{args.runs}", flush=True)
         for index in order:
             workload = workloads[index]
-            capture = workload["capture"]
             output = args.output_root / f"{index:03d}.output"
-            arms = (("a", args.linker_a), ("b", args.linker_b))
+            arms = (
+                ("a", workload["_invocation_a"]),
+                ("b", workload["_invocation_b"]),
+            )
             if (round_index + index) & 1:
                 arms = arms[::-1]
             pair: dict[str, tuple[float, bool, int, str]] = {}
-            for tag, driver in arms:
+            for tag, invocation in arms:
                 pair[tag] = run_one(
-                    driver=driver,
-                    capture=capture,
+                    invocation=invocation,
                     output=output,
                     timeout=args.timeout,
                 )
@@ -588,7 +706,7 @@ def main() -> int:
     ratios = [row["paired_b_over_a"] for row in successful]
     report = {
         "schema": "bald.captured-app-benchmark",
-        "version": 3,
+        "version": 4,
         # Retain the singular field for consumers of version 1 reports.
         "capture_root": (
             str(args.capture_root[0].resolve())
@@ -603,8 +721,14 @@ def main() -> int:
         "runs": args.runs,
         "seed": args.seed,
         "measurement": {
-            "timed_scope": "compiler-driver-and-selected-linker",
-            "launcher": "direct-compiler-exec",
+            "timed_scope": "pre-exec-release-through-linker-parent-exit",
+            "launcher": "direct-linker-exec-from-untimed-compiler-probe",
+            "excluded": [
+                "python-harness-fork-and-setup",
+                "compiler-driver-setup",
+                "post-parent-exit-descendant-teardown",
+            ],
+            "between_samples": "wait-for-linker-process-group-drain",
             "fresh_output": True,
             "bald_cache": False,
             "input_page_cache": "warmed-by-probe",
@@ -613,7 +737,7 @@ def main() -> int:
             "host_load_start": start_load,
             "host_load_end": os.getloadavg(),
             "scrubbed_environment": sorted(SCRUBBED_ENVIRONMENT),
-            "scrubbed_environment_prefixes": ["BALD_", "WILD_", "OMP_", "GOMP_"],
+            "scrubbed_environment_prefixes": list(SCRUBBED_ENVIRONMENT_PREFIXES),
         },
         "exclusions": exclusions,
         "results": rows,

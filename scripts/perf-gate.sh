@@ -120,6 +120,43 @@ mkdir -p "$T/base" "$T/cand"
 mapfile -t W1_ARGS < <(cd "$BENCH/w1" && printf '%s\n' s*.o)
 W1_ARGS+=(main.o)
 
+controlled() {
+    local prefix name
+    for prefix in BALD_ WILD_ RAYON_ OMP_ GOMP_ MALLOC_ MIMALLOC_ JEMALLOC_ \
+        KMP_ MOLD_ DYLD_ Malloc; do
+        while IFS= read -r name; do
+            unset "$name"
+        done < <(compgen -A variable "$prefix")
+    done
+    unset CARGO_MAKEFLAGS GLIBC_TUNABLES LD_BIND_NOW LD_LIBRARY_PATH LD_PRELOAD \
+        MAKEFLAGS MFLAGS NUM_JOBS RUST_BACKTRACE RUST_LIB_BACKTRACE RUST_MIN_STACK
+    export LANG=C LC_ALL=C TZ=UTC
+    "$@"
+}
+
+verify_output() { # workload output
+    local name=$1 out=$2 want rc
+    [ -s "$out" ] || {
+        echo "perf-gate: $name produced no non-empty output" >&2
+        return 1
+    }
+    case $name in
+        w6|w8|w10|w6null)
+            controlled "$out" --version >/dev/null 2>&1
+            return
+            ;;
+        w1) want=17 ;;
+        w5) want=26 ;;
+        musl) want=42 ;;
+        *) echo "perf-gate: no output oracle for $name" >&2; return 1 ;;
+    esac
+    if controlled "$out" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+    if [ "$rc" -ne "$want" ]; then
+        echo "perf-gate: $name output returned $rc, expected $want" >&2
+        return 1
+    fi
+}
+
 summary() {
     local file=$1 count
     count=$(awk '/^summary:/ {print $2}' "$file")
@@ -135,13 +172,14 @@ measure() { # side binary name workdir args...
     shift 4
     local out="$T/$side/out" cg="$T/$side/$name.cg" err="$T/$side/$name.stderr"
     rm -f "$out" "$out.bald-cache" "$cg" "$err"
-    if ! (cd "$wd" && RAYON_NUM_THREADS=1 BALD_CACHE=0 \
+    if ! (cd "$wd" && controlled env RAYON_NUM_THREADS=1 BALD_CACHE=0 \
         valgrind --tool=callgrind --callgrind-out-file="$cg" \
         "$bin" --no-fork "$@" -o "$out" >/dev/null 2>"$err"); then
         echo "perf-gate: $side $name link FAILED" >&2
         tail -20 "$err" >&2
         return 1
     fi
+    verify_output "$name" "$out" || return 1
     summary "$cg"
 }
 
@@ -150,14 +188,15 @@ measure_null() { # side binary
     local out="$T/$side/null" cg="$T/$side/w6null.cg"
     local prime_err="$T/$side/w6null-prime.stderr" err="$T/$side/w6null.stderr"
     rm -f "$out" "$out.bald-cache" "$cg" "$prime_err" "$err"
-    if ! (cd "$MOLD_BUILD" && RAYON_NUM_THREADS=1 \
+    if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
         "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$out" \
         >/dev/null 2>"$prime_err"); then
         echo "perf-gate: $side w6null prime FAILED" >&2
         tail -20 "$prime_err" >&2
         return 1
     fi
-    if ! (cd "$MOLD_BUILD" && RAYON_NUM_THREADS=1 \
+    verify_output w6null "$out" || return 1
+    if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
         valgrind --tool=callgrind --callgrind-out-file="$cg" \
         "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$out" \
         >/dev/null 2>"$err"); then
@@ -170,6 +209,7 @@ measure_null() { # side binary
         tail -20 "$err" >&2
         return 1
     fi
+    verify_output w6null "$out" || return 1
     summary "$cg"
 }
 

@@ -36,31 +36,62 @@ EOF
 ls "$DIR"/*.c | xargs -P "$(nproc)" -I{} cc -c -ffreestanding -fno-pic \
     -fno-asynchronous-unwind-tables -o {}.o {}
 
-cargo build --release --manifest-path "$ROOT/Cargo.toml" 2>/dev/null
+"$ROOT/scripts/build-pgo.sh" >/dev/null 2>&1
+EXPECTED=$((N & 255))
+
+controlled() {
+    local prefix name
+    for prefix in BALD_ WILD_ RAYON_ OMP_ GOMP_ MALLOC_ MIMALLOC_ JEMALLOC_ \
+        KMP_ MOLD_ DYLD_ Malloc; do
+        while IFS= read -r name; do
+            unset "$name"
+        done < <(compgen -A variable "$prefix")
+    done
+    unset CARGO_MAKEFLAGS GLIBC_TUNABLES LD_BIND_NOW LD_LIBRARY_PATH LD_PRELOAD \
+        MAKEFLAGS MFLAGS NUM_JOBS RUST_BACKTRACE RUST_LIB_BACKTRACE RUST_MIN_STACK
+    export BALD_CACHE=0 LANG=C LC_ALL=C TZ=UTC
+    "$@"
+}
+
+verify_output() {
+    local name="$1" output="$2" rc=0
+    controlled "./$output" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -ne "$EXPECTED" ]; then
+        echo "$name: output returned $rc, expected $EXPECTED" >&2
+        return 1
+    fi
+}
 
 bench() {
-    local name="$1"; shift
-    # warmup
-    "$@" >/dev/null 2>&1 || { echo "$name: failed"; return; }
-    local best=999999999 start end ms
+    local name="$1" output="$2"; shift 2
+    # The helper starts its clock at a ready/go boundary immediately before
+    # exec, so shell/environment setup is not charged to sub-10ms links.
+    rm -f "$output" "$output.bald-cache"
+    controlled python3 "$ROOT/scripts/bench_exec.py" -- "$@" >/dev/null \
+        || { echo "$name: failed"; return 1; }
+    verify_output "$name warm-up" "$output"
+    local best=999999999999 measurement us rc
     for ((r = 0; r < RUNS; r++)); do
-        start=$(date +%s%N)
-        "$@" >/dev/null 2>&1
-        end=$(date +%s%N)
-        ms=$(((end - start) / 1000000))
-        ((ms < best)) && best=$ms
+        rm -f "$output" "$output.bald-cache"
+        measurement=$(controlled python3 "$ROOT/scripts/bench_exec.py" -- "$@") \
+            || { echo "$name: failed"; return 1; }
+        us=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["wall_us"])' \
+            "$measurement")
+        verify_output "$name sample $r" "$output"
+        ((us < best)) && best=$us
     done
-    printf '%-10s best of %d: %5d ms\n' "$name" "$RUNS" "$best"
+    printf '%-10s best of %d: %5d.%03d ms  (verified exit %d)\n' \
+        "$name" "$RUNS" $((best / 1000)) $((best % 1000)) "$EXPECTED"
 }
 
 cd "$DIR"
-bench bald "$ROOT/target/release/bald" -o out.bald ./*.o
-for ld in ld ld.gold ld.lld mold ld.wild; do
+bench bald out.bald "$ROOT/target/release/bald" -o out.bald ./*.o
+WILD=${WILD:-/home/user/reference/wild/target-bald-pgo/use/release/wild}
+if [ -x "$WILD" ]; then
+    bench wild out.wild "$WILD" -o out.wild -e _start ./*.o
+fi
+for ld in ld ld.gold ld.lld mold; do
     if command -v "$ld" >/dev/null; then
-        bench "$ld" "$ld" -o "out.$ld" -e _start ./*.o
+        bench "$ld" "out.$ld" "$ld" -o "out.$ld" -e _start ./*.o
     fi
 done
-
-# Verify the linked outputs actually run and agree.
-expected="$(./out.bald; echo $?)"
-echo "bald output exit code: $expected"

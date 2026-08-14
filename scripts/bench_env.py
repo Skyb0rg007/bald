@@ -1,0 +1,47 @@
+"""Shared environment boundary for benchmark and routing subprocesses."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterable
+
+
+SCRUB_PREFIXES = (
+    "BALD_",
+    "WILD_",
+    "RAYON_",
+    "OMP_",
+    "GOMP_",
+    "MALLOC_",
+    "MIMALLOC_",
+    "JEMALLOC_",
+    "KMP_",
+    "MOLD_",
+    "DYLD_",
+    "Malloc",
+)
+SCRUB_EXACT = {
+    "CARGO_MAKEFLAGS",
+    "GLIBC_TUNABLES",
+    "LD_BIND_NOW",
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+    "MAKEFLAGS",
+    "MFLAGS",
+    "NUM_JOBS",
+    "RUST_BACKTRACE",
+    "RUST_LIB_BACKTRACE",
+    "RUST_MIN_STACK",
+}
+
+
+def controlled_environment(preserve: Iterable[str] = ()) -> dict[str, str]:
+    """Return a reproducible linker environment, optionally retaining keys."""
+    environment = dict(os.environ)
+    retained = {key: environment[key] for key in preserve if key in environment}
+    for key in tuple(environment):
+        if key.startswith(SCRUB_PREFIXES) or key in SCRUB_EXACT:
+            environment.pop(key, None)
+    environment.update(retained)
+    environment.update(LANG="C", LC_ALL="C", TZ="UTC")
+    return environment

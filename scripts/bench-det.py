@@ -40,6 +40,8 @@ Caveats, so nobody reads more into this than it holds:
 """
 import os, re, subprocess, sys, glob, statistics, tempfile
 
+import bench_env
+
 BENCH = os.environ.get("BENCH", "/home/user/reference/bench")
 MOLDB = os.environ.get("MOLD_BUILD", "/home/user/reference/mold/build")
 TMP = tempfile.mkdtemp(prefix="bald-det-")
@@ -52,6 +54,27 @@ WL = {
     "musl": (BENCH, ["/usr/lib/x86_64-linux-musl/crt1.o", f"{BENCH}/musl/main.o",
                      "/usr/lib/x86_64-linux-musl/libc.a"]),
 }
+EXPECTED = {"w6": "version", "w8": "version", "w1": 17, "w5": 26, "musl": 42}
+
+
+def controlled_env(threads):
+    environment = bench_env.controlled_environment()
+    environment.update(BALD_CACHE="0", RAYON_NUM_THREADS=str(threads))
+    return environment
+
+
+def verify_output(output, wl, environment):
+    expected = EXPECTED[wl]
+    command = [output, "--version"] if expected == "version" else [output]
+    completed = subprocess.run(
+        command,
+        env=environment,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if completed.returncode != (0 if expected == "version" else expected):
+        sys.exit(f"bench-det: {wl} produced an invalid executable")
 
 
 def w5_args():
@@ -70,7 +93,7 @@ def sim(binary, wl, threads):
     for f in (out, out + ".bald-cache", cg):
         if os.path.exists(f):
             os.unlink(f)
-    env = dict(os.environ, BALD_CACHE="0", RAYON_NUM_THREADS=str(threads))
+    env = controlled_env(threads)
     r = subprocess.run(
         ["valgrind", "--tool=callgrind", "--cache-sim=yes", "--branch-sim=yes",
          f"--callgrind-out-file={cg}", binary, f"--threads={threads}", "--no-fork"]
@@ -78,6 +101,7 @@ def sim(binary, wl, threads):
         cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if r.returncode != 0:
         sys.exit(f"bench-det: {wl} link FAILED under {binary}")
+    verify_output(out, wl, env)
     # Parse the event NAMES rather than assuming the column order.
     events, summary = None, None
     with open(cg) as f:
@@ -107,9 +131,12 @@ def faults(binary, wl, threads):
         for f in (out, out + ".bald-cache"):
             if os.path.exists(f):
                 os.unlink(f)
-        env = dict(os.environ, BALD_CACHE="0", RAYON_NUM_THREADS=str(threads))
+        env = controlled_env(threads)
         p = subprocess.run([binary, "--stats", "--no-fork"] + args + ["-o", out],
                            cwd=cwd, env=env, capture_output=True, text=True)
+        if p.returncode != 0 or not os.path.isfile(out):
+            sys.exit(f"bench-det: {wl} fault-count link FAILED under {binary}")
+        verify_output(out, wl, env)
         vals.append(sum(int(m) for m in re.findall(r"(\d+) flt", p.stderr)))
     return statistics.median(vals)
 
@@ -132,7 +159,9 @@ LABEL = {"Ir": "instructions", "D1m": "D1 misses", "LLm": "LL misses",
 
 
 def main():
-    a, b = sys.argv[1], sys.argv[2]
+    a, b = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    if not os.access(a, os.X_OK) or not os.access(b, os.X_OK):
+        raise SystemExit("bench-det: both arms must be executable files")
     wls = sys.argv[3].split(",") if len(sys.argv) > 3 else ["w8"]
     threads = int(sys.argv[4]) if len(sys.argv) > 4 else 1
     for wl in wls:

@@ -1,0 +1,166 @@
+"""Direct-exec wall-clock boundary shared by benchmark harnesses."""
+
+from __future__ import annotations
+
+import json
+import os
+import select
+import signal
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
+    """Wait for post-parent-exit descendants so samples cannot overlap."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(process_group, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.0005)
+    return False
+
+
+def run(
+    command: list[str],
+    *,
+    cwd: str | Path,
+    environment: dict[str, str],
+    timeout: float = 120.0,
+) -> tuple[float, int, bool, str]:
+    """Return ``(wall_ms, exit_code, descendants_drained, stderr_tail)``.
+
+    The child completes interpreter, cgroup-independent setup before a ready
+    signal. Wall starts when it is released immediately before ``execve`` and
+    stops when that original process exits. A regular file captures stderr so
+    an orphaned teardown child cannot extend the interval by retaining a pipe.
+    Descendants are drained after the clock stops and before this returns.
+    """
+    ready_r, ready_w = os.pipe()
+    go_r, go_w = os.pipe()
+    with tempfile.TemporaryFile(mode="w+") as error_file:
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.close(ready_r)
+                os.close(go_w)
+                os.setpgid(0, 0)
+                devnull = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(devnull, 1)
+                os.dup2(error_file.fileno(), 2)
+                if devnull > 2:
+                    os.close(devnull)
+                os.chdir(cwd)
+                os.write(ready_w, b"R")
+                os.close(ready_w)
+                if os.read(go_r, 1) != b"G":
+                    os._exit(126)
+                os.close(go_r)
+                os.execvpe(command[0], command, environment)
+            except BaseException as error:
+                try:
+                    os.write(2, f"benchmark child: {error}\n".encode())
+                finally:
+                    os._exit(127)
+
+        os.close(ready_w)
+        os.close(go_r)
+        ready = os.read(ready_r, 1)
+        os.close(ready_r)
+        if ready != b"R":
+            os.close(go_w)
+            _, status = os.waitpid(pid, 0)
+            return 0.0, os.waitstatus_to_exitcode(status), False, "launcher failed"
+
+        started = time.perf_counter_ns()
+        os.write(go_w, b"G")
+        os.close(go_w)
+        reaped_status: int | None = None
+        if hasattr(os, "pidfd_open"):
+            pidfd = os.pidfd_open(pid)
+            poller = select.poll()
+            poller.register(pidfd, select.POLLIN)
+            finished = bool(poller.poll(round(timeout * 1000)))
+            os.close(pidfd)
+        elif hasattr(select, "kqueue"):
+            # Darwin's process-exit event avoids adding a polling quantum to
+            # the short Mach-O links this helper is used to compare.
+            queue = select.kqueue()
+            event = select.kevent(
+                pid,
+                filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                fflags=select.KQ_NOTE_EXIT,
+            )
+            finished = bool(queue.control([event], 1, timeout))
+            queue.close()
+        else:
+            # Last-resort portable fallback. Poll waitpid without including
+            # launcher setup or silently giving up timeout enforcement.
+            deadline = time.monotonic() + timeout
+            finished = False
+            while time.monotonic() < deadline:
+                waited, status = os.waitpid(pid, os.WNOHANG)
+                if waited == pid:
+                    reaped_status = status
+                    finished = True
+                    break
+                time.sleep(0.00025)
+        if finished:
+            if reaped_status is None:
+                _, status = os.waitpid(pid, 0)
+            else:
+                status = reaped_status
+        else:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            _, status = os.waitpid(pid, 0)
+        elapsed_ms = (time.perf_counter_ns() - started) / 1e6
+        drained = wait_for_process_group(pid)
+        if not drained:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            wait_for_process_group(pid)
+        error_file.seek(0)
+        diagnostic = error_file.read()[-4096:]
+    if not finished:
+        diagnostic = f"timed out after {timeout}s; {diagnostic}"
+    return elapsed_ms, os.waitstatus_to_exitcode(status), drained, diagnostic
+
+
+def main() -> int:
+    """Small shell bridge; argv after ``--`` is executed in the current cwd."""
+    try:
+        separator = sys.argv.index("--")
+    except ValueError:
+        raise SystemExit("usage: bench_exec.py [TIMEOUT] -- COMMAND [ARG ...]")
+    timeout = float(sys.argv[1]) if separator == 2 else 120.0
+    command = sys.argv[separator + 1:]
+    if not command:
+        raise SystemExit("bench_exec.py: missing command")
+    wall_ms, returncode, drained, diagnostic = run(
+        command,
+        cwd=Path.cwd(),
+        environment=dict(os.environ),
+        timeout=timeout,
+    )
+    print(json.dumps({
+        "wall_us": round(wall_ms * 1000),
+        "returncode": returncode,
+        "drained": drained,
+        "diagnostic": diagnostic,
+    }))
+    return 0 if returncode == 0 and drained else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

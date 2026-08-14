@@ -29,6 +29,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import bench_env
+
 
 def positive_int(text: str) -> int:
     value = int(text)
@@ -92,6 +94,7 @@ def verify_output(args: argparse.Namespace, output: Path) -> None:
     completed = subprocess.run(
         command,
         executable=str(output) if args.verify_argv0 else None,
+        env=bench_env.controlled_environment(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         timeout=args.timeout,
@@ -235,13 +238,7 @@ def main() -> int:
                 output = temporary / f"out-r{round_index}-{name}"
                 workload_id = f"{run_token}-r{round_index}-{name}"
                 before = set(args.record_dir.glob("route-*.json"))
-                environment = os.environ.copy()
-                for variable in (
-                    "RAYON_NUM_THREADS",
-                    "BALD_ROUTE_BOOTSTRAP_THREADS",
-                    "BALD_ROUTE_POOL_LIFECYCLE",
-                ):
-                    environment.pop(variable, None)
+                environment = bench_env.controlled_environment()
                 environment.update(
                     BALD_CACHE="0",
                     BALD_NULL="0",
@@ -291,7 +288,7 @@ def main() -> int:
                 schema_version = int(record.get("version", 0))
                 if (
                     record.get("schema") != "bald.workload-shape"
-                    or schema_version not in range(1, 7)
+                    or schema_version not in range(1, 8)
                 ):
                     raise RuntimeError(
                         f"{name} recorded an unsupported schema: "
@@ -382,7 +379,12 @@ def main() -> int:
                 schema_versions[name].add(schema_version)
 
                 phases = record.get("phases", [])
-                if not phases or phases[-1].get("name") != "write":
+                terminal_names = (
+                    {"write", "lto-cleanup"}
+                    if schema_version >= 7
+                    else {"write"}
+                )
+                if not phases or phases[-1].get("name") not in terminal_names:
                     raise RuntimeError(f"{name} produced an incomplete record")
                 elapsed = int(phases[-1]["total_wall_ns"])
                 samples[name].append(elapsed)

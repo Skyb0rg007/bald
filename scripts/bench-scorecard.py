@@ -44,6 +44,7 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bench_env
 import bench_rwargs as rwargs
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,6 +58,7 @@ WILD_PGO_ROOT = Path(os.environ.get(
 WILD = WILD_PGO_ROOT / "use" / "release" / "wild"
 WILD_PGO_PROFILE = WILD_PGO_ROOT / "wild.profdata"
 WILD_PGO_STAMP = WILD_PGO_ROOT / "use.profile-sha256"
+WILD_PGO_TRAINING_STAMP = WILD_PGO_ROOT / "training-input.sha256"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 with (WILD_REPO / "Cargo.toml").open("rb") as f:
     WILD_TOOLCHAIN = tomllib.load(f)["workspace"]["package"]["rust-version"]
@@ -68,6 +70,8 @@ DEFAULT_ROUNDS = 15
 SCALING_ROUNDS = 9
 BOOTSTRAPS = 4000
 LINKERS = ("bald", "wild")
+LINKER_ENV_PREFIXES = bench_env.SCRUB_PREFIXES
+LINKER_ENV_EXACT = bench_env.SCRUB_EXACT
 
 
 @dataclasses.dataclass(frozen=True)
@@ -188,8 +192,11 @@ def prepare() -> None:
                          "run scripts/build-pgo.sh")
     if BALD.stat().st_mtime_ns > PGO_STAMP.stat().st_mtime_ns:
         raise SystemExit("scorecard: Bald binary is newer than its PGO stamp")
-    if not WILD.is_file() or not WILD_PGO_PROFILE.is_file() or not WILD_PGO_STAMP.is_file():
-        raise SystemExit("scorecard: Wild PGO binary, profile, or stamp is missing after build")
+    if (not WILD.is_file() or not WILD_PGO_PROFILE.is_file()
+            or not WILD_PGO_STAMP.is_file() or not WILD_PGO_TRAINING_STAMP.is_file()):
+        raise SystemExit(
+            "scorecard: Wild PGO binary, profile, or training stamp is missing after build"
+        )
     if WILD_PGO_STAMP.read_text().strip() != sha256(WILD_PGO_PROFILE):
         raise SystemExit("scorecard: Wild PGO stamp does not match the profile content")
     if WILD.stat().st_mtime_ns > WILD_PGO_STAMP.stat().st_mtime_ns:
@@ -295,21 +302,62 @@ def drain(cgroup: Path, timeout: float = 30.0) -> bool:
     return False
 
 
-def rss_monitor(cgroup: Path, stop: threading.Event, peak: list[int]) -> None:
+def remove_cgroup(cgroup: Path, timeout: float = 2.0) -> None:
+    """Remove an empty cgroup after the kernel finishes task teardown."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            cgroup.rmdir()
+            return
+        except OSError as error:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"could not remove measurement cgroup {cgroup}: {error}"
+                ) from error
+            time.sleep(0.0005)
+
+
+def rss_monitor(
+    cgroup: Path,
+    stop: threading.Event,
+    started: threading.Event,
+    peak: list[int],
+    executable: Path,
+) -> None:
     """Sample aggregate resident pages for every live cgroup member.
 
     The fork/exec handshake moves the child into the cgroup and blocks it until
     this monitor is running, so even a ~2 ms link is sampled. Summing process
     RSS intentionally includes forked teardown and counts shared pages once
-    per process, matching conventional aggregate peak-RSS tools.
+    per process, matching conventional aggregate peak-RSS tools. Sampling does
+    not begin until a cgroup member has execed the measured linker: before
+    that, the forked child is still a copy of this Python harness and would
+    impose a false ~13 MiB floor on every result.
     """
     page_size = os.sysconf("SC_PAGE_SIZE")
+    executable = executable.resolve()
+    armed = False
+    started.set()
     while not stop.is_set():
         total = 0
         try:
             pids = (cgroup / "cgroup.procs").read_text().split()
         except FileNotFoundError:
             return
+        if not armed:
+            for pid in pids:
+                try:
+                    armed = (
+                        Path(os.readlink(Path("/proc") / pid / "exe")).resolve()
+                        == executable
+                    )
+                except (FileNotFoundError, ProcessLookupError, OSError):
+                    pass
+                if armed:
+                    break
+            if not armed:
+                time.sleep(0.00005)
+                continue
         for pid in pids:
             try:
                 resident_pages = int((Path("/proc") / pid / "statm").read_text().split()[1])
@@ -369,18 +417,9 @@ def verify_output(wl: Workload, out: Path) -> bool:
 
 def linker_env(incremental: bool) -> dict[str, str]:
     """Controlled environment shared by both linkers and output verification."""
-    env = dict(os.environ)
-    for key in tuple(env):
-        if (key.startswith(("BALD_", "WILD_", "RAYON_"))
-                or key in {"LD_PRELOAD", "LD_LIBRARY_PATH", "MALLOC_CONF",
-                           "MALLOC_ARENA_MAX", "GLIBC_TUNABLES"}):
-            env.pop(key, None)
-    env.update({
-        "BALD_CACHE": "1" if incremental else "0",
-        "LANG": "C",
-        "LC_ALL": "C",
-        "TZ": "UTC",
-    })
+    env = bench_env.controlled_environment()
+    if not incremental:
+        env["BALD_CACHE"] = "0"
     return env
 
 
@@ -450,10 +489,28 @@ class Runner:
             _, status = os.waitpid(pid, 0)
             return os.waitstatus_to_exitcode(status), 0.0, False, 0, 0, 0, 0
 
+        # Subtract the forked Python child's cgroup-join and pipe setup. Wall
+        # starts at the ready/go boundary below; CPU must start there too.
+        before_total, before_user, before_system = cpu_stat(cgroup)
         stop = threading.Event()
+        monitor_started = threading.Event()
         peak_rss = [0]
-        monitor = threading.Thread(target=rss_monitor, args=(cgroup, stop, peak_rss), daemon=True)
+        monitor = threading.Thread(
+            target=rss_monitor,
+            args=(cgroup, stop, monitor_started, peak_rss, Path(argv[0])),
+            daemon=True,
+        )
         monitor.start()
+        if not monitor_started.wait(timeout=1):
+            os.close(go_w)
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+            stop.set()
+            monitor.join(timeout=1)
+            return 127, 0.0, False, 0, 0, 0, 0
         start = time.perf_counter()
         os.write(go_w, b"G")
         os.close(go_w)
@@ -464,13 +521,24 @@ class Runner:
         wall_ms = (time.perf_counter() - start) * 1000.0
         os.close(pidfd)
         if not finished:
-            os.kill(pid, signal.SIGKILL)
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             kill = cgroup / "cgroup.kill"
             if kill.exists():
                 kill.write_text("1")
         _, status = os.waitpid(pid, 0)
         drained = drain(cgroup)
+        if not drained:
+            kill = cgroup / "cgroup.kill"
+            if kill.exists():
+                kill.write_text("1")
+                drain(cgroup)
         total, user, system = cpu_stat(cgroup)
+        total = max(0, total - before_total)
+        user = max(0, user - before_user)
+        system = max(0, system - before_system)
         stop.set()
         monitor.join(timeout=1)
         return (os.waitstatus_to_exitcode(status), wall_ms, drained,
@@ -496,14 +564,14 @@ class Runner:
             err.seek(0)
             stderr = err.read()
 
-        ok = rc == 0 and drained and verify_output(actual, out)
+        ok = rc == 0 and drained and peak_rss > 0 and verify_output(actual, out)
         output_mib = out.stat().st_size / (1024 * 1024) if out.exists() else 0.0
         for path in (out, Path(str(out) + ".bald-cache")):
             path.unlink(missing_ok=True)
         try:
-            cgroup.rmdir()
-        except OSError:
-            pass
+            remove_cgroup(cgroup)
+        except RuntimeError as error:
+            raise SystemExit(f"scorecard: {error}") from error
         if not ok:
             rendered = shlex.join(argv)
             raise SystemExit(f"scorecard: {linker} {wl.name} failed verification\n"
@@ -621,7 +689,11 @@ def prime_edit(linker: str, wl: Workload, current: Path, out: Path,
     env = linker_env(linker == "bald")
     p = subprocess.run(argv, cwd=wl.cwd, env=env, stdout=subprocess.DEVNULL,
                        stderr=subprocess.PIPE, text=True)
-    if p.returncode != 0:
+    cache = Path(str(out) + ".bald-cache")
+    valid = p.returncode == 0 and out.is_file() and out.stat().st_size > 0
+    if linker == "bald":
+        valid = valid and cache.is_file() and cache.stat().st_size > 0
+    if not valid:
         raise SystemExit(f"scorecard: could not prime {linker} edited relink\n{p.stderr[-3000:]}")
 
 
@@ -687,15 +759,34 @@ def main() -> int:
         "wild_git": git_identity(WILD_REPO),
         "wild_sha256": sha256(WILD),
         "wild_pgo_sha256": sha256(WILD_PGO_PROFILE),
+        "wild_pgo_training_key": WILD_PGO_TRAINING_STAMP.read_text().strip(),
         "protocol": ("same-corpus PGO builds; fresh output; BALD_CACHE=0; warm input "
                      "page cache; direct exec; fork included; controlled linker environment"),
+        "measurement": {
+            "wall_scope": "pre-exec-release-through-linker-parent-exit",
+            "wall_excludes": [
+                "harness-fork",
+                "cgroup-join",
+                "pre-exec-python-setup",
+                "post-parent-exit-descendant-teardown",
+            ],
+            "cpu_scope": "post-ready-cgroup-through-descendants-drained",
+            "peak_rss_scope": "post-exec-sampled-aggregate-through-descendants-drained",
+            "fresh_output": True,
+            "bald_cache": False,
+            "input_page_cache": "warm",
+            "validation": "behavioral-execution",
+            "scrubbed_environment": sorted(LINKER_ENV_EXACT),
+            "scrubbed_environment_prefixes": list(LINKER_ENV_PREFIXES),
+        },
         "input_fingerprints": {wl.name: input_fingerprint(wl) for wl in matrix},
     }
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
                 "cpu_affinity", "load_average_start", "bald_rustc", "wild_rustc",
                 "bald_git", "bald_sha256", "bald_pgo_sha256",
-                "wild_git", "wild_sha256", "wild_pgo_sha256"):
+                "wild_git", "wild_sha256", "wild_pgo_sha256",
+                "wild_pgo_training_key"):
         print(f"{key:>18}: {provenance[key]}")
     print(f"{'protocol':>18}: {provenance['protocol']}")
     print(" input fingerprints:")
@@ -743,7 +834,8 @@ def main() -> int:
 
     provenance["load_average_end"] = list(os.getloadavg())
     print(f"  load_average_end: {provenance['load_average_end']}")
-    report = {"provenance": provenance, "standings": standings,
+    report = {"schema": "bald.performance-scorecard", "version": 2,
+              "provenance": provenance, "standings": standings,
               "population_summaries": population_summaries,
               "scaling": scaling, "edited_relink": edit}
     RESULT_JSON.write_text(json.dumps(report, indent=2) + "\n")

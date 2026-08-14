@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3, 4, 5, 6}
+VERSIONS = {1, 2, 3, 4, 5, 6, 7}
 
 
 def sha256(path: Path) -> str:
@@ -53,13 +53,30 @@ def validate_route(record: dict, path: Path) -> None:
             raise ValueError(f"{path}: invalid refinement_phase")
         if (intermediate is None) != (phase is None):
             raise ValueError(f"{path}: inconsistent refinement fields")
-    if version >= 6:
-        measurement = record.get("measurement", {})
-        if measurement != {
+    if version == 6:
+        if record.get("measurement", {}) != {
             "cpu_scope": "process-tree",
             "minor_fault_scope": "process-tree",
         }:
             raise ValueError(f"{path}: schema v6 has invalid measurement scope")
+    if version >= 7:
+        if record.get("measurement", {}) != {
+            "wall_scope": "main-entry-through-output-completion-and-plugin-cleanup",
+            "cpu_scope": "link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot",
+            "minor_fault_scope": "link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot",
+            "excluded_work": [
+                "route-observation-probes",
+                "route-record-serialization",
+                "success-notification",
+                "post-notify-teardown",
+            ],
+            "excluded_resources": [
+                "fork-coordinator-after-prefork-snapshot",
+                "unreaped-descendants",
+            ],
+        }:
+            raise ValueError(f"{path}: schema v7 has invalid measurement scope")
+    if version >= 6:
         if any(
             "child_cpu_ns" not in sample or "child_minor_faults" not in sample
             for sample in record.get("phases", [])

@@ -76,11 +76,14 @@ fi
 "$REF/mold/build/mold" --version | head -1
 
 # --- build wild (cargo, release) ------------------------------------------
-# Wild currently requires a newer compiler than Bald's default toolchain.
-# Pin the installed compiler used by the captured Rust release corpus; never
-# accept an arbitrary stale target/release/wild merely because it exists.
-log "building wild (Rust 1.95, locked)"
-( cd "$REF/wild" && rustup run 1.95-x86_64-unknown-linux-gnu \
+# Build the ordinary reference binary with the exact minimum toolchain declared
+# by this Wild checkout. Competitive benchmarks use build-wild-pgo.sh instead;
+# this unprofiled build remains useful for compatibility and differential tests.
+WILD_TOOLCHAIN=$(python3 -c \
+    'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
+    "$REF/wild/Cargo.toml")
+log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use PGO Wild)"
+( cd "$REF/wild" && rustup run "$WILD_TOOLCHAIN" \
     cargo build --release --locked --bin wild )
 "$REF/wild/target/release/wild" --version | head -1
 

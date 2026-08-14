@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import bench_env
+
 
 def positive_int(text: str) -> int:
     value = int(text)
@@ -83,6 +85,7 @@ def verify_output(
     completed = subprocess.run(
         command,
         executable=str(path) if verify_argv0 else None,
+        env=bench_env.controlled_environment(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         timeout=timeout,
@@ -209,10 +212,7 @@ def main() -> int:
                 output = temporary / f"out-r{round_index}-t{arm}"
                 workload_id = f"{run_token}-r{round_index}-t{arm}"
                 before = set(args.record_dir.glob("route-*.json"))
-                environment = os.environ.copy()
-                environment.pop("RAYON_NUM_THREADS", None)
-                environment.pop("BALD_ROUTE_BOOTSTRAP_THREADS", None)
-                environment.pop("BALD_ROUTE_POOL_LIFECYCLE", None)
+                environment = bench_env.controlled_environment()
                 environment.update(
                     BALD_CACHE="0",
                     BALD_NULL="0",
@@ -287,7 +287,12 @@ def main() -> int:
                     )
                 actual_workers[width].add(workers)
                 phases = record.get("phases", [])
-                if not phases or phases[-1].get("name") != "write":
+                terminal_names = (
+                    {"write", "lto-cleanup"}
+                    if int(record.get("version", 0)) >= 7
+                    else {"write"}
+                )
+                if not phases or phases[-1].get("name") not in terminal_names:
                     raise RuntimeError(f"record for {workload_id} is incomplete")
                 elapsed = int(phases[-1]["total_wall_ns"])
                 boundary_name = {

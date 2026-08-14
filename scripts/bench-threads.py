@@ -12,8 +12,10 @@ Usage: bench-threads.py <workload>[,<workload>...] [runs] [n1,n2,...]
 import os
 import subprocess
 import sys
-import time
 import statistics
+
+import bench_exec
+import bench_env
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -54,15 +56,15 @@ def run_one(wl, threads, tag):
     if threads:
         cmd.append(f"--threads={threads}")
     cmd += args + ["-o", out]
-    env = dict(os.environ, BALD_CACHE="0")
-    t0 = time.perf_counter()
-    p = subprocess.run(cmd, cwd=cwd, env=env,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    ms = (time.perf_counter() - t0) * 1000.0
-    ok = p.returncode == 0
+    env = bench_env.controlled_environment()
+    env["BALD_CACHE"] = "0"
+    ms, returncode, drained, _ = bench_exec.run(
+        cmd, cwd=cwd, environment=env
+    )
+    ok = returncode == 0 and drained
     if ok:
         probe = [out] if verify[0] == "exit" else [out, "--version"]
-        r = subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        r = subprocess.run(probe, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ok = r.returncode == (verify[1] if verify[0] == "exit" else 0)
     for f in (out, out + ".bald-cache"):
         try:
@@ -80,16 +82,18 @@ def main():
 
     for wl in wls:
         res = {a: [] for a in arms}
-        bad = {a: 0 for a in arms}
         for a in arms:
-            run_one(wl, a, "warm")
+            if not run_one(wl, a, "warm")[1]:
+                raise SystemExit(f"bench-threads: {wl} threads={a} warm-up failed")
         for i in range(n):
             order = arms[i % len(arms):] + arms[:i % len(arms)]
             for a in order:
                 ms, ok = run_one(wl, a, str(i))
-                res[a].append(ms)
                 if not ok:
-                    bad[a] += 1
+                    raise SystemExit(
+                        f"bench-threads: {wl} threads={a} sample {i} failed verification"
+                    )
+                res[a].append(ms)
         print(f"=== {wl} (n={n}, interleaved, bald thread sweep) ===")
         base = None
         for a in arms:
@@ -101,9 +105,8 @@ def main():
                 base = (mn, med)
             else:
                 rel = f"   {mn / base[0]:.3f}x min / {med / base[1]:.3f}x med"
-            flag = "" if bad[a] == 0 else f"  [{bad[a]}/{n} BAD]"
             print(f"  {label:8s} min {mn:8.2f}  p25 {v[len(v) // 4]:8.2f}  med {med:8.2f}"
-                  f"{rel}{flag}")
+                  f"{rel}")
         sys.stdout.flush()
 
 

@@ -30,7 +30,14 @@ if [ -z "$PGO_TMPROOT" ]; then
 fi
 PROF=$(mktemp -d "$PGO_TMPROOT/bald-pgo-prof.XXXXXX")
 trap 'rm -rf "$PROF"' EXIT HUP INT TERM
-RUSTFLAGS="-Cprofile-generate=$PROF" cargo build --release --target-dir target-pgo
+for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
+    case "$name" in
+        CARGO_BUILD_*|CARGO_PROFILE_*) unset "$name" ;;
+    esac
+done
+unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR MAKEFLAGS MFLAGS \
+    NUM_JOBS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTFLAGS
+RUSTFLAGS="-Cprofile-generate=$PROF" cargo build --release --locked --target-dir target-pgo
 # The linker forks before doing the real work. Parent and child otherwise
 # inherit the same default profile filename and can concurrently corrupt it;
 # give every process its own raw file and let llvm-profdata merge them below.

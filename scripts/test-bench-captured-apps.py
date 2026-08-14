@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -89,6 +91,28 @@ def main() -> None:
         "/new/output",
     ]
     assert cwd == Path("/tmp")
+    assert BENCHMARK.recorded_output(
+        ["a.o", "-o", "out"], Path("/work")
+    ) == Path("/work/out")
+    assert BENCHMARK.recorded_output(
+        ["--output=/tmp/out", "a.o"], Path("/work")
+    ) == Path("/tmp/out")
+
+    saved = dict(os.environ)
+    try:
+        os.environ.update({
+            "MAKEFLAGS": "--jobserver-auth=3,4",
+            "BALD_THREADS": "7",
+            "MIMALLOC_PURGE_DELAY": "0",
+        })
+        environment = BENCHMARK.controlled_environment()
+        assert "MAKEFLAGS" not in environment
+        assert "BALD_THREADS" not in environment
+        assert "MIMALLOC_PURGE_DELAY" not in environment
+        assert environment["BALD_CACHE"] == "0"
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
     with tempfile.TemporaryDirectory() as temporary_text:
         temporary = Path(temporary_text)
@@ -202,6 +226,38 @@ def main() -> None:
             name_b="Bald",
             linker_b=Path("/tmp/bald-driver"),
         ) is None
+
+        # Exercise the accounting path end to end: the compiler runs only in
+        # the untimed probe, while the measured call reuses the captured ld
+        # argv and still produces a valid ELF output.
+        direct = temporary / "direct"
+        direct.mkdir()
+        source = direct / "main.c"
+        source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+        obj = direct / "main.o"
+        subprocess.run(["cc", "-c", str(source), "-o", str(obj)], check=True)
+        driver = direct / "driver"
+        driver.mkdir()
+        (driver / "ld").symlink_to("/usr/bin/ld")
+        output = direct / "output"
+        invocation, valid, _, diagnostic = BENCHMARK.probe_invocation(
+            driver=driver,
+            capture={
+                "compiler": "/usr/bin/cc",
+                "cwd": str(direct),
+                "arguments": [str(obj), "-o", str(direct / "captured")],
+            },
+            output=output,
+            probe_root=direct / "probe",
+            timeout=30,
+        )
+        assert valid and invocation is not None, diagnostic
+        elapsed, valid, size, diagnostic = BENCHMARK.run_one(
+            invocation=invocation,
+            output=output,
+            timeout=30,
+        )
+        assert elapsed > 0 and valid and size > 0, diagnostic
 
     print("bench-captured-apps: OK")
 

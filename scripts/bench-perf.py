@@ -31,11 +31,16 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_env
+
 BENCH = "/home/user/reference/bench"
 MOLDB = "/home/user/reference/mold/build"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.environ.get("BALD", f"{ROOT}/target/release/bald")
-WILD = "/home/user/reference/wild/target/release/wild"
+WILD = os.environ.get(
+    "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
+)
 MOLD = f"{MOLDB}/mold"
 MUSL = "/usr/lib/x86_64-linux-musl"
 OUTD = "/dev/shm/bperf"
@@ -78,13 +83,13 @@ def objs(d, pat):
 
 
 WORKLOADS = {
-    "musl": (BENCH, [f"{MUSL}/crt1.o", f"{BENCH}/musl/main.o", f"{MUSL}/libc.a"], False),
-    "w1":   (f"{BENCH}/w1", objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"], True),
+    "musl": (BENCH, [f"{MUSL}/crt1.o", f"{BENCH}/musl/main.o", f"{MUSL}/libc.a"], False, 42),
+    "w1":   (f"{BENCH}/w1", objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"], True, 17),
     "w5":   (f"{BENCH}/cpp-dbg",
-             [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o"), True),
-    "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], False),
-    "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], False),
-    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False),
+             [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o"), True, 26),
+    "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], False, "version"),
+    "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], False, "version"),
+    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False, "version"),
 }
 
 
@@ -96,8 +101,68 @@ def cgroups():
     return "/sys/fs/cgroup/" + rel, rel
 
 
+def controlled_env():
+    cache = os.environ.get("BALD_CACHE")
+    env = bench_env.controlled_environment()
+    if cache is not None:
+        env["BALD_CACHE"] = cache
+    return env
+
+
+def verify_output(out, expected, env):
+    if not os.path.isfile(out) or os.path.getsize(out) == 0:
+        return False
+    command = [out, "--version"] if expected == "version" else [out]
+    completed = subprocess.run(
+        command,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return completed.returncode == (0 if expected == "version" else expected)
+
+
+def blocked_linker(command, cwd, environment, cgroup):
+    """Fork a linker that joins its cgroup, signals ready, then waits."""
+    ready_r, ready_w = os.pipe()
+    go_r, go_w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(ready_r)
+            os.close(go_w)
+            with open(os.path.join(cgroup, "cgroup.procs"), "w") as target:
+                target.write(str(os.getpid()))
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, 1)
+            os.dup2(devnull, 2)
+            if devnull > 2:
+                os.close(devnull)
+            os.chdir(cwd)
+            os.write(ready_w, b"R")
+            os.close(ready_w)
+            if os.read(go_r, 1) != b"G":
+                os._exit(126)
+            os.close(go_r)
+            os.execvpe(command[0], command, environment)
+        except BaseException:
+            os._exit(127)
+    os.close(ready_w)
+    os.close(go_r)
+    ready = os.read(ready_r, 1)
+    os.close(ready_r)
+    if ready != b"R":
+        os.close(go_w)
+        _, status = os.waitpid(pid, 0)
+        raise RuntimeError(
+            f"linker launcher exited {os.waitstatus_to_exitcode(status)} before ready"
+        )
+    return pid, go_w
+
+
 def run_one(cg, cgrel, linker, wl, tag, events):
-    cwd, args, needs_entry = WORKLOADS[wl]
+    cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
     for f in (out, out + ".bald-cache"):
         try:
@@ -112,32 +177,65 @@ def run_one(cg, cgrel, linker, wl, tag, events):
         cmd += ["-e", "_start"]
     cmd += args + ["-o", out]
 
-    # The inner shell joins the cgroup, then becomes the linker. The outer
-    # shell stays outside it (so it is not counted) and holds the measurement
-    # window open until the forked teardown has drained.
-    inner = ('echo $$ > "$1/cgroup.procs"; shift; exec "$@"')
-    script = (
-        f'bash -c {shq(inner)} _ {shq(cg)} ' + " ".join(shq(a) for a in cmd) +
-        f' >/dev/null 2>&1; while [ -s {shq(cg + "/cgroup.procs")} ]; do sleep 0.001; done'
+    environment = controlled_env()
+    with open(os.path.join(cg, "cgroup.procs")) as processes:
+        if processes.read().strip():
+            raise RuntimeError(f"bench-perf: measurement cgroup is occupied: {cg}")
+    pid, go_w = blocked_linker(cmd, cwd, environment, cg)
+    ready_r, ready_w = os.pipe()
+    monitor = (
+        "import os,sys,time; p=sys.argv[1]; fd=int(sys.argv[2]); "
+        "os.write(fd,b'R'); os.close(fd); d=time.monotonic()+120; "
+        "exec(\"while open(p+'/cgroup.procs').read().strip():\\n"
+        " if time.monotonic()>=d: raise SystemExit(124)\\n"
+        " time.sleep(0.0005)\")"
     )
-    t0 = time.perf_counter()
-    p = subprocess.run(
+    p = subprocess.Popen(
         [PERF, "stat", "-a", "-e", events, "-G", cgrel, "-x,", "--",
-         "bash", "-c", script],
-        cwd=cwd, capture_output=True, text=True)
-    wall = (time.perf_counter() - t0) * 1000.0
-    ok = os.path.exists(out)
+         sys.executable, "-c", monitor, cg, str(ready_w)],
+        cwd=cwd,
+        env=environment,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        pass_fds=(ready_w,),
+    )
+    os.close(ready_w)
+    perf_ready = os.read(ready_r, 1)
+    os.close(ready_r)
+    if perf_ready != b"R":
+        os.close(go_w)
+        _, status = os.waitpid(pid, 0)
+        _, stderr = p.communicate()
+        raise RuntimeError(
+            f"perf failed before ready; linker={os.waitstatus_to_exitcode(status)}\n{stderr}"
+        )
+    started = time.perf_counter()
+    os.write(go_w, b"G")
+    os.close(go_w)
+    _, status = os.waitpid(pid, 0)
+    wall = (time.perf_counter() - started) * 1000.0
     try:
-        os.unlink(out)
-    except FileNotFoundError:
-        pass
-    v = parse(p.stderr)
+        _, stderr = p.communicate(timeout=150)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        _, stderr = p.communicate()
+    returncode = os.waitstatus_to_exitcode(status)
+    v = parse(stderr)
+    counters = any(not key.startswith("_") for key in v)
+    ok = (
+        returncode == 0
+        and p.returncode == 0
+        and counters
+        and verify_output(out, expected, environment)
+    )
+    for path in (out, out + ".bald-cache"):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
     v["_wall"] = wall
     return v, ok
-
-
-def shq(s):
-    return "'" + s.replace("'", "'\\''") + "'"
 
 
 def parse(text):
@@ -175,19 +273,28 @@ def main():
     os.makedirs(OUTD, exist_ok=True)
     cg, cgrel = cgroups()
     os.makedirs(cg, exist_ok=True)
+    passes = dict(PASSES)
+    if not os.path.isdir("/sys/bus/event_source/devices/cpu_core"):
+        print("bench-perf: hybrid cpu_core PMU unavailable; skipping topdown passes")
+        passes = {"core": PASSES["core"]}
 
     for wl in wls:
         print(f"=== {wl} (n={n}, cgroup-scoped hardware counters) ===")
-        for pas, events in PASSES.items():
+        for pas, events in passes.items():
             res = {a: [] for a in arms}
             for a in arms:
-                run_one(cg, cgrel, a, wl, "warm", events)
+                _, ok = run_one(cg, cgrel, a, wl, "warm", events)
+                if not ok:
+                    raise SystemExit(f"bench-perf: {a} {wl} {pas} warm-up failed")
             for i in range(n):
                 order = arms[i % len(arms):] + arms[:i % len(arms)]
                 for a in order:
                     v, ok = run_one(cg, cgrel, a, wl, str(i), events)
-                    if ok:
-                        res[a].append(v)
+                    if not ok:
+                        raise SystemExit(
+                            f"bench-perf: {a} {wl} {pas} sample {i} failed"
+                        )
+                    res[a].append(v)
             for a in arms:
                 rows = res[a]
                 if not rows:
@@ -213,12 +320,9 @@ def main():
                     acyc = med(rows, lambda r: r.get("cpu_atom/cycles/", 0))
                     ains = med(rows, lambda r: r.get("cpu_atom/instructions/", 0))
                     wall = min(r["_wall"] for r in rows)
-                    # Cycles are summed over every CPU that ran a task, so
-                    # cycles/wall is the average number of cores actually
-                    # turning. Frequency differs between P and E cores, so
-                    # read it as "roughly this many cores", not a headcount.
-                    cores = (cyc / 1e6) / max(wall, 1e-9) / 4000.0 * 1000.0
-                    print(f"  {a:5s} wall {wall:6.1f}ms  ~{cores:4.1f} cores  "
+                    # Direct linker-parent wall is diagnostic here; standings
+                    # still come from the paired direct-exec wall harnesses.
+                    print(f"  {a:5s} link-wall {wall:6.1f}ms  "
                           f"cyc {cyc/1e6:8.1f}M  ins {ins/1e6:8.1f}M  "
                           f"IPC {ins/max(cyc,1):4.2f} (P {pins/max(pcyc,1):4.2f} / "
                           f"E {ains/max(acyc,1):4.2f})  "

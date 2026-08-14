@@ -85,7 +85,12 @@ def total_wall_ns(record: dict[str, Any]) -> int:
     if not isinstance(phases, list) or not phases:
         raise ValueError("route record has no phases")
     terminal = phases[-1]
-    if terminal.get("name") != "write":
+    terminal_names = (
+        {"write", "lto-cleanup"}
+        if int(record.get("version", 0)) >= 7
+        else {"write"}
+    )
+    if terminal.get("name") not in terminal_names:
         raise ValueError("route record has no terminal write phase")
     return int(terminal["total_wall_ns"])
 
@@ -117,7 +122,7 @@ def analyze(manifest_path: Path) -> dict[str, Any]:
             record = json.load(source)
         if (
             record.get("schema") != "bald.workload-shape"
-            or record.get("version") not in {5, 6}
+            or record.get("version") not in {5, 6, 7}
         ):
             raise ValueError(f"unexpected route schema: {route_path}")
         population = str(entry["population"])

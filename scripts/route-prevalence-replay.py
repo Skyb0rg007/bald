@@ -5,7 +5,8 @@ The input populations contain one directory per project and a ``capture``
 subdirectory written by ``route-capture-compiler.py``.  Compile-only records
 are counted but not replayed.  Unique link commands are run once through the
 exact supplied Bald binary, their temporary outputs are verified as ELF and
-unlinked immediately, and one path-free schema-v6 route record is retained.
+unlinked immediately, and one path-free schema-v6-or-newer route record is
+retained.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+
+import bench_env
 
 
 CAPTURE_SCHEMA = "bald.compiler-capture"
@@ -218,13 +221,7 @@ def replay_one(
         route_dir.mkdir()
         output = temporary / "output"
         workload_id = f"{population}/{project}/{identity[:16]}"
-        environment = os.environ.copy()
-        for name in (
-            "RAYON_NUM_THREADS",
-            "BALD_ROUTE_BOOTSTRAP_THREADS",
-            "BALD_ROUTE_POOL_LIFECYCLE",
-        ):
-            environment.pop(name, None)
+        environment = bench_env.controlled_environment()
         environment.update(
             {
                 "BALD_CACHE": "0",
@@ -302,7 +299,10 @@ def replay_one(
             }
         with route_paths[0].open(encoding="utf-8") as source:
             route = json.load(source)
-        if route.get("schema") != ROUTE_SCHEMA or route.get("version") != 6:
+        if (
+            route.get("schema") != ROUTE_SCHEMA
+            or route.get("version") not in {6, 7}
+        ):
             return {
                 **base,
                 "status": "failed",

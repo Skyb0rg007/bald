@@ -101,6 +101,14 @@ fn main() {
         h ^ parsed.aux_hash
     };
     bald_input::cache::set_args_hash(args_hash);
+    // Preserve the coordinator's startup resources before a measurement-enabled
+    // fork. RUSAGE_SELF resets in the child, although the phase wall clock
+    // deliberately starts at process entry. Without this offset the first
+    // phase omitted argument parsing and other pre-fork CPU/fault work.
+    let capture_resources =
+        parsed.stats || std::env::var_os("BALD_STATS").is_some() || route::enabled();
+    let pre_fork_usage = (parsed.fork && capture_resources).then(|| usage(libc::RUSAGE_SELF));
+
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
     let done_fd = if parsed.fork {
@@ -108,6 +116,11 @@ fn main() {
     } else {
         None
     };
+    if done_fd.is_some()
+        && let Some(startup) = pre_fork_usage
+    {
+        let _ = PRE_FORK_USAGE.set(startup);
+    }
     // After the fork (threads do not survive it), before any rayon use.
     //
     // Building the pool costs ~0.25 ms plus ~25 us per thread, and on a null
@@ -1823,6 +1836,10 @@ fn finish_link_expanded(
         timer.phase("layout");
         bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
         timer.phase("write");
+        if let Some(plugin) = &mut lto {
+            plugin.cleanup();
+            timer.phase("lto-cleanup");
+        }
         if let Some(record) = &route_record {
             record.write(&args.output, &timer.samples);
         }
@@ -1894,13 +1911,14 @@ fn finish_link_expanded(
     }
     report_mem("post-write");
     timer.phase("write");
-    if let Some(record) = &route_record {
-        record.write(&args.output, &timer.samples);
-    }
 
     // Let the plugin delete its temporary object files now the output exists.
     if let Some(plugin) = &mut lto {
         plugin.cleanup();
+        timer.phase("lto-cleanup");
+    }
+    if let Some(record) = &route_record {
+        record.write(&args.output, &timer.samples);
     }
 
     // The link is done: everything below only needs to reach the caller (or
@@ -3261,6 +3279,11 @@ struct ResourceUsage {
     children: Usage,
 }
 
+/// Resource work done by the original coordinator before it forked the link
+/// child. The child inherits this value in memory, while its kernel rusage
+/// counters restart at zero.
+static PRE_FORK_USAGE: std::sync::OnceLock<Usage> = std::sync::OnceLock::new();
+
 /// CPU and faults charged so far to either this process or its reaped
 /// descendants. GCC's LTO plugin runs its backend in child processes; looking
 /// only at RUSAGE_SELF made a many-core LTO phase appear almost CPU-idle.
@@ -3291,15 +3314,20 @@ impl Timer {
     fn new(enabled: bool, capture_elf_route: bool) -> Self {
         let now = START.get().copied().unwrap_or_else(Instant::now);
         let capture = capture_elf_route && route::enabled();
-        let mut last_usage = if enabled || capture {
-            resource_usage()
-        } else {
-            ResourceUsage::default()
-        };
-        // The timer starts at process entry, before the first resource
-        // snapshot. Retain the historical startup-fault accounting.
-        last_usage.own.minor_faults = 0;
-        last_usage.children.minor_faults = 0;
+        // Kernel resource counters start at exec (and therefore include the
+        // loader/pre-main work that START's wall clock cannot observe). In a
+        // forked link they restart in the child, so a negative baseline adds
+        // coordinator work through the snapshot immediately before fork to
+        // phase one. The record explicitly excludes the coordinator after
+        // that snapshot; recovering those few instructions would require a
+        // second parent-to-child accounting pipe on a diagnostic-only path.
+        let mut last_usage = ResourceUsage::default();
+        if enabled || capture {
+            if let Some(startup) = PRE_FORK_USAGE.get() {
+                last_usage.own.cpu_secs = -startup.cpu_secs;
+                last_usage.own.minor_faults = -startup.minor_faults;
+            }
+        }
         Timer {
             print: enabled,
             capture,

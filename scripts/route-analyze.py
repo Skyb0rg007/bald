@@ -19,7 +19,7 @@ from typing import Iterator
 
 
 SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3, 4, 5, 6}
+VERSIONS = {1, 2, 3, 4, 5, 6, 7}
 VARIABLE_GROUPS = {"pid", "recorded_unix_ns", "workload_id", "route", "phases"}
 
 
@@ -111,13 +111,30 @@ def validate(record: dict, source: Path) -> None:
             raise ValueError(
                 f"{source}: intermediate workers and refinement phase must agree"
             )
-    if version >= 6:
-        measurement = record.get("measurement", {})
-        if measurement != {
+    if version == 6:
+        if record.get("measurement", {}) != {
             "cpu_scope": "process-tree",
             "minor_fault_scope": "process-tree",
         }:
             raise ValueError(f"{source}: schema v6 has invalid measurement scope")
+    if version >= 7:
+        if record.get("measurement", {}) != {
+            "wall_scope": "main-entry-through-output-completion-and-plugin-cleanup",
+            "cpu_scope": "link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot",
+            "minor_fault_scope": "link-process-and-reaped-descendants-plus-prefork-coordinator-through-prefork-snapshot",
+            "excluded_work": [
+                "route-observation-probes",
+                "route-record-serialization",
+                "success-notification",
+                "post-notify-teardown",
+            ],
+            "excluded_resources": [
+                "fork-coordinator-after-prefork-snapshot",
+                "unreaped-descendants",
+            ],
+        }:
+            raise ValueError(f"{source}: schema v7 has invalid measurement scope")
+    if version >= 6:
         if any(
             "child_cpu_ns" not in sample or "child_minor_faults" not in sample
             for sample in record.get("phases", [])
@@ -127,7 +144,12 @@ def validate(record: dict, source: Path) -> None:
 
 def elapsed_ns(record: dict, objective: str) -> int:
     phases = record.get("phases")
-    if not phases or phases[-1].get("name") != "write":
+    terminal_names = (
+        {"write", "lto-cleanup"}
+        if int(record.get("version", 0)) >= 7
+        else {"write"}
+    )
+    if not phases or phases[-1].get("name") not in terminal_names:
         raise ValueError("record has no terminal write phase")
     elapsed = int(phases[-1]["total_wall_ns"])
     boundary_name = {

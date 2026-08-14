@@ -25,17 +25,21 @@ question is total machine cost. Set BALD_CACHE=0 when comparing cold-link work
 alone: unique output paths cannot reuse the cache.
 """
 import os
+import statistics
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_env
 
 BENCH = "/home/user/reference/bench"
 MOLDB = "/home/user/reference/mold/build"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.environ.get("BALD", f"{ROOT}/target/release/bald")
-WILD = "/home/user/reference/wild/target/release/wild"
+WILD = os.environ.get(
+    "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
+)
 MOLD = f"{MOLDB}/mold"
 MUSL = "/usr/lib/x86_64-linux-musl"
 OUTD = "/dev/shm/bcpu"
@@ -49,13 +53,13 @@ def objs(d, pat):
 
 # Same definitions as bench-stand.py: (cwd, args, needs -e _start for non-bald)
 WORKLOADS = {
-    "musl": (BENCH, [f"{MUSL}/crt1.o", f"{BENCH}/musl/main.o", f"{MUSL}/libc.a"], False),
-    "w1":   (f"{BENCH}/w1", objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"], True),
+    "musl": (BENCH, [f"{MUSL}/crt1.o", f"{BENCH}/musl/main.o", f"{MUSL}/libc.a"], False, 42),
+    "w1":   (f"{BENCH}/w1", objs(f"{BENCH}/w1", "s*.o") + [f"{BENCH}/w1/main.o"], True, 17),
     "w5":   (f"{BENCH}/cpp-dbg",
-             [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o"), True),
-    "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], False),
-    "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], False),
-    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False),
+             [f"{BENCH}/cpp-dbg/start.cpp.o"] + objs(f"{BENCH}/cpp-dbg", "tu*.cpp.o"), True, 26),
+    "w6":   (MOLDB, [f"@{BENCH}/mold-link.rsp"], False, "version"),
+    "w8":   (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"], False, "version"),
+    "w10":  (BENCH, [f"@{BENCH}/rgd/link.rsp"], False, "version"),
 }
 
 
@@ -84,8 +88,8 @@ def cpu_usec(cg):
 
 def drain(cg, timeout=10.0):
     """Wait until no process remains in the cgroup (the forked teardown)."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         with open(os.path.join(cg, "cgroup.procs")) as f:
             if not f.read().strip():
                 return True
@@ -93,8 +97,76 @@ def drain(cg, timeout=10.0):
     return False
 
 
+def controlled_env():
+    cache = os.environ.get("BALD_CACHE")
+    env = bench_env.controlled_environment()
+    if cache is not None:
+        env["BALD_CACHE"] = cache
+    return env
+
+
+def fork_exec(cmd, cwd, env, cg):
+    """Exec after a ready/go barrier; charge CPU from the same boundary as wall."""
+    ready_r, ready_w = os.pipe()
+    go_r, go_w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(ready_r)
+            os.close(go_w)
+            with open(os.path.join(cg, "cgroup.procs"), "w") as target:
+                target.write(str(os.getpid()))
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, 1)
+            os.dup2(devnull, 2)
+            if devnull > 2:
+                os.close(devnull)
+            os.chdir(cwd)
+            os.write(ready_w, b"R")
+            os.close(ready_w)
+            if os.read(go_r, 1) != b"G":
+                os._exit(126)
+            os.close(go_r)
+            os.execvpe(cmd[0], cmd, env)
+        except BaseException:
+            os._exit(127)
+
+    os.close(ready_w)
+    os.close(go_r)
+    ready = os.read(ready_r, 1)
+    os.close(ready_r)
+    if ready != b"R":
+        os.close(go_w)
+        _, status = os.waitpid(pid, 0)
+        return os.waitstatus_to_exitcode(status), 0.0, False, 0, 0, 0
+    before = cpu_usec(cg)
+    started = time.perf_counter()
+    os.write(go_w, b"G")
+    os.close(go_w)
+    _, status = os.waitpid(pid, 0)
+    wall = (time.perf_counter() - started) * 1000.0
+    drained = drain(cg)
+    after = cpu_usec(cg)
+    delta = tuple(max(0, end - start) for start, end in zip(before, after))
+    return os.waitstatus_to_exitcode(status), wall, drained, *delta
+
+
+def verify_output(out, expected, env):
+    if not os.path.isfile(out) or os.path.getsize(out) == 0:
+        return False
+    command = [out, "--version"] if expected == "version" else [out]
+    result = subprocess.run(
+        command,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return result.returncode == (0 if expected == "version" else expected)
+
+
 def run_one(cg, linker, wl, tag):
-    cwd, args, needs_entry = WORKLOADS[wl]
+    cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
     for f in (out, out + ".bald-cache"):
         try:
@@ -110,20 +182,9 @@ def run_one(cg, linker, wl, tag):
         cmd += ["-e", "_start"]
     cmd += args + ["-o", out]
 
-    # The child adds itself to the cgroup before exec, so every descendant it
-    # forks is accounted too.
-    def enter():
-        with open(os.path.join(cg, "cgroup.procs"), "w") as f:
-            f.write(str(os.getpid()))
-
-    b_tot, b_usr, b_sys = cpu_usec(cg)
-    t0 = time.perf_counter()
-    p = subprocess.run(cmd, cwd=cwd, preexec_fn=enter,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    wall = (time.perf_counter() - t0) * 1000.0
-    drained = drain(cg)
-    a_tot, a_usr, a_sys = cpu_usec(cg)
-    ok = p.returncode == 0 and drained
+    environment = controlled_env()
+    rc, wall, drained, total, user, system = fork_exec(cmd, cwd, environment, cg)
+    ok = rc == 0 and drained and verify_output(out, expected, environment)
     # The cgroup is drained, so a forked cache child can no longer recreate
     # either file after cleanup (the wall harnesses instead disable it).
     for f in (out, out + ".bald-cache"):
@@ -131,8 +192,7 @@ def run_one(cg, linker, wl, tag):
             os.unlink(f)
         except FileNotFoundError:
             pass
-    return (wall, (a_tot - b_tot) / 1000.0, (a_usr - b_usr) / 1000.0,
-            (a_sys - b_sys) / 1000.0, ok)
+    return (wall, total / 1000.0, user / 1000.0, system / 1000.0, ok)
 
 
 def main():
@@ -142,30 +202,40 @@ def main():
     os.makedirs(OUTD, exist_ok=True)
     cg = os.path.join(my_cgroup(), "lnkcpu")
     os.makedirs(cg, exist_ok=True)
+    with open(os.path.join(cg, "cgroup.procs")) as processes:
+        occupied = processes.read().strip()
+    if occupied:
+        raise SystemExit(f"bench-cpu: measurement cgroup is not empty: {cg}")
 
     for wl in wls:
         res = {l: [] for l in arms}
         for l in arms:
-            run_one(cg, l, wl, "warm")
+            if not run_one(cg, l, wl, "warm")[4]:
+                raise SystemExit(f"bench-cpu: {l} {wl} warm-up failed")
         for i in range(n):
             names = arms
             for l in names[i % len(names):] + names[:i % len(names)]:
-                res[l].append(run_one(cg, l, wl, str(i)))
+                sample = run_one(cg, l, wl, str(i))
+                if not sample[4]:
+                    raise SystemExit(
+                        f"bench-cpu: {l} {wl} sample {i} failed verification"
+                    )
+                res[l].append(sample)
         print(f"=== {wl} (n={n}, interleaved, cgroup CPU accounting) ===")
         base_cpu = None
         for l in arms:
-            ok = all(r[4] for r in res[l])
-            mid = len(res[l]) // 2
-            w = sorted(r[0] for r in res[l])[0]
-            c = sorted(r[1] for r in res[l])[mid]
-            u = sorted(r[2] for r in res[l])[mid]
-            s_ = sorted(r[3] for r in res[l])[mid]
-            rel = "" if base_cpu is None else f"  {c / base_cpu:5.2f}x bald cpu"
+            wall_min = min(r[0] for r in res[l])
+            wall_med = statistics.median(r[0] for r in res[l])
+            c = statistics.median(r[1] for r in res[l])
+            u = statistics.median(r[2] for r in res[l])
+            s_ = statistics.median(r[3] for r in res[l])
+            util = statistics.median(r[1] / r[0] for r in res[l])
+            rel = "" if base_cpu is None else f"  {c / base_cpu:5.2f}x {arms[0]} cpu"
             if base_cpu is None:
                 base_cpu = c
-            print(f"  {l:8s} wall(min) {w:7.2f}  cpu {c:7.1f} = usr {u:7.1f} + sys {s_:6.1f}"
-                  f"  ({100 * s_ / c:4.1f}% sys)  x{c / w:5.1f} cores{rel}"
-                  + ("" if ok else "  [FAILED]"))
+            print(f"  {l:8s} wall min/med {wall_min:7.2f}/{wall_med:7.2f}  "
+                  f"cpu med {c:7.1f}  usr {u:7.1f}  sys {s_:6.1f}"
+                  f"  ({100 * s_ / max(c, 1e-9):4.1f}% sys)  x{util:5.1f} cores{rel}")
         sys.stdout.flush()
 
 

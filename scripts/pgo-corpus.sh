@@ -10,6 +10,21 @@ B=$1
 # profiles the same core link and makes every warm-cache and profraw boundary
 # deterministic.
 run_bald() {
+    cache_set=${BALD_CACHE+x}
+    cache_value=${BALD_CACHE-}
+    for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
+        case "$name" in
+            BALD_*|WILD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*)
+                unset "$name"
+                ;;
+        esac
+    done
+    unset CARGO_MAKEFLAGS GLIBC_TUNABLES LD_BIND_NOW LD_LIBRARY_PATH LD_PRELOAD \
+        MAKEFLAGS MFLAGS NUM_JOBS RUST_BACKTRACE RUST_LIB_BACKTRACE RUST_MIN_STACK
+    if [ "$cache_set" = x ]; then
+        export BALD_CACHE=$cache_value
+    fi
+    export LANG=C LC_ALL=C TZ=UTC
     "$B" --no-fork "$@"
 }
 # Scratch space: $BALD_SCRATCH if set, else a fresh temp dir. (This used to be

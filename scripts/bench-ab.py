@@ -16,7 +16,10 @@ is: cp target/release/bald /tmp/base, change, rebuild with build-pgo.sh,
 A/B against /tmp/base). Round 99-100 accepted nothing on a bare median:
 on a busy host only mins and paired ratios mean anything.
 """
-import os, subprocess, sys, time, statistics, glob
+import os, subprocess, sys, statistics, glob
+
+import bench_exec
+import bench_env
 
 BENCH = os.environ.get("BALD_BENCH_ROOT", "/home/user/reference/bench")
 MOLDB = os.environ.get("BALD_MOLD_BUILD", "/home/user/reference/mold/build")
@@ -61,19 +64,19 @@ for name, cwd_var, rsp_var in (
 def run(binary, wl, tag, threads=None):
     cwd, args, expect = WL[wl]
     out = f"{OUTD}/{wl}.{tag}"
-    env = dict(os.environ, BALD_CACHE="0")
+    env = bench_env.controlled_environment()
+    env["BALD_CACHE"] = "0"
     if threads:
         env["RAYON_NUM_THREADS"] = str(threads)
-    t0 = time.perf_counter()
-    p = subprocess.run([binary] + args + ["-o", out], cwd=cwd, env=env,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    ms = (time.perf_counter() - t0) * 1000
-    ok = p.returncode == 0
+    ms, returncode, drained, _ = bench_exec.run(
+        [binary] + args + ["-o", out], cwd=cwd, environment=env
+    )
+    ok = returncode == 0 and drained
     if ok and expect == "version":
-        ok = subprocess.run([out, "--version"], stdout=subprocess.DEVNULL,
+        ok = subprocess.run([out, "--version"], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL).returncode == 0
     elif ok and expect is not None:
-        ok = subprocess.run([out], stdout=subprocess.DEVNULL,
+        ok = subprocess.run([out], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL).returncode == expect
     for f in (out, out + ".bald-cache"):
         try: os.unlink(f)
@@ -82,25 +85,30 @@ def run(binary, wl, tag, threads=None):
 
 
 def main():
-    a, b = sys.argv[1], sys.argv[2]
+    a, b = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    if not os.access(a, os.X_OK) or not os.access(b, os.X_OK):
+        raise SystemExit("bench-ab: both arms must be executable files")
     wls = sys.argv[3].split(",")
     n = int(sys.argv[4]) if len(sys.argv) > 4 else 25
     threads = int(sys.argv[5]) if len(sys.argv) > 5 else None
     for wl in wls:
-        run(a, wl, "warm", threads); run(b, wl, "warm", threads)
-        ra, rb, bad = [], [], 0
+        if not run(a, wl, "warm", threads)[1] or not run(b, wl, "warm", threads)[1]:
+            raise SystemExit(f"bench-ab: {wl} warm-up failed")
+        ra, rb = [], []
         for i in range(n):
             first = (a, ra, "a") if i % 2 == 0 else (b, rb, "b")
             second = (b, rb, "b") if i % 2 == 0 else (a, ra, "a")
             for binary, acc, tag in (first, second):
                 ms, ok = run(binary, wl, f"{tag}{i}", threads)
+                if not ok:
+                    raise SystemExit(
+                        f"bench-ab: {wl} {tag} sample {i} failed verification"
+                    )
                 acc.append(ms)
-                bad += 0 if ok else 1
         ratios = sorted(y / x for x, y in zip(ra, rb))
         sa, sb = sorted(ra), sorted(rb)
         p10 = lambda v: v[max(0, len(v) // 10)]
-        print(f"=== {wl} (n={n}{', t=' + str(threads) if threads else ''}) "
-              f"{'BAD OUTPUTS: ' + str(bad) if bad else ''}")
+        print(f"=== {wl} (n={n}{', t=' + str(threads) if threads else ''})")
         print(f"    A {os.path.basename(a):16s} min {sa[0]:7.2f}  p10 {p10(sa):7.2f}  med {statistics.median(sa):7.2f}")
         print(f"    B {os.path.basename(b):16s} min {sb[0]:7.2f}  p10 {p10(sb):7.2f}  med {statistics.median(sb):7.2f}")
         print(f"    B/A  min {sb[0]/sa[0]:5.3f}   med {statistics.median(sb)/statistics.median(sa):5.3f}"

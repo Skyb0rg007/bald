@@ -12,12 +12,17 @@
 This remains a focused diagnostic harness. Competitive claims use the fixed,
 artifact-checked scripts/bench-scorecard.py matrix.
 """
-import os, subprocess, sys, time, statistics, shutil, itertools
+import os, subprocess, sys, statistics
+import bench_rwargs as rwargs
+import bench_exec
+import bench_env
 
 BENCH = "/home/user/reference/bench"
 MOLDB = "/home/user/reference/mold/build"
 BALD = os.environ.get("BALD", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target/release/bald"))
-WILD = "/home/user/reference/wild/target/release/wild"
+WILD = os.environ.get(
+    "WILD", "/home/user/reference/wild/target-bald-pgo/use/release/wild"
+)
 MOLD = f"{MOLDB}/mold"
 OUTD = os.environ.get("OUTD", "/dev/shm/bstand")
 MUSL = "/usr/lib/x86_64-linux-musl"
@@ -60,22 +65,26 @@ RG_RUNWITH = f"{BENCH}/rg/run-with"
 
 
 def run_rg(linker, tag):
-    """W9 replays a captured link script; it sets its own arguments."""
+    """W9 reconstructs the capture and execs the linker directly."""
     out = f"{OUTD}/rg.{linker}.{tag}"
-    env = dict(os.environ, OUT=out)
-    if linker == "bald":
-        env["BALD_CACHE"] = "0"
-    t0 = time.perf_counter()
-    p = subprocess.run(["bash", RG_RUNWITH, LINKERS[linker][0]], env=env,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    ms = (time.perf_counter() - t0) * 1000.0
-    ok = p.returncode == 0 and subprocess.run(
+    env = controlled_env()
+    command = rwargs.argv(RG_RUNWITH, LINKERS[linker], out)
+    ms, returncode, drained, _ = bench_exec.run(
+        command, cwd=os.getcwd(), environment=env
+    )
+    ok = returncode == 0 and drained and subprocess.run(
         [out, "--version"], stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL).returncode == 0
+        stderr=subprocess.DEVNULL, env=env).returncode == 0
     for f in (out, out + ".bald-cache"):
         try: os.unlink(f)
         except FileNotFoundError: pass
     return ms, ok
+
+
+def controlled_env():
+    env = bench_env.controlled_environment()
+    env["BALD_CACHE"] = "0"
+    return env
 
 
 def run_one(linker, wl, tag):
@@ -89,22 +98,19 @@ def run_one(linker, wl, tag):
     # -o goes LAST: the W6/W8 response files carry their own `-o mold`, and the
     # last -o wins. (Putting ours first silently relinked mold's build tree.)
     cmd += args + ["-o", out]
-    env = dict(os.environ)
-    if linker == "bald":
-        env["BALD_CACHE"] = "0"
-    t0 = time.perf_counter()
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, env=env)
-    t1 = time.perf_counter()
-    ms = (t1 - t0) * 1000.0
-    ok = p.returncode == 0
+    env = controlled_env()
+    ms, returncode, drained, _ = bench_exec.run(
+        cmd, cwd=cwd, environment=env
+    )
+    ok = returncode == 0 and drained
     if ok:
         if verify[0] == "exit":
-            r = subprocess.run([out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            r = subprocess.run([out], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, env=env)
             ok = r.returncode == verify[1]
         else:
             r = subprocess.run([out, "--version"], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
+                               stderr=subprocess.DEVNULL, env=env)
             ok = r.returncode == 0
     for f in (out, out + ".bald-cache"):
         try: os.unlink(f)
@@ -125,17 +131,20 @@ def main():
 
     for wl in wls:
         res = {l: [] for l in linkers}
-        bad = {l: 0 for l in linkers}
         # warmup one round
         for l in linkers:
-            run_one(l, wl, "warm")
+            _, ok = run_one(l, wl, "warm")
+            if not ok:
+                raise SystemExit(f"bench-stand: {l} {wl} warm-up failed")
         for i in range(n):
             order = linkers[i % len(linkers):] + linkers[:i % len(linkers)]
             for l in order:
                 ms, ok = run_one(l, wl, f"{i}")
-                res[l].append(ms)
                 if not ok:
-                    bad[l] += 1
+                    raise SystemExit(
+                        f"bench-stand: {l} {wl} sample {i} failed verification"
+                    )
+                res[l].append(ms)
         print(f"=== {wl}  (n={n}, interleaved, out={OUTD}) ===")
         base = None
         base_name = None
@@ -148,9 +157,8 @@ def main():
             else:
                 rel = (f"   {l}/{base_name} {s['min']/base['min']:.2f}x min / "
                        f"{s['med']/base['med']:.2f}x med")
-            flag = "" if bad[l] == 0 else f"  [{bad[l]}/{n} BAD OUTPUT]"
             print(f"  {l:5s} min {s['min']:8.2f}  p25 {s['p25']:8.2f}  med {s['med']:8.2f} "
-                  f" max {s['max']:8.2f}{rel}{flag}")
+                  f" max {s['max']:8.2f}{rel}")
         sys.stdout.flush()
 
 
