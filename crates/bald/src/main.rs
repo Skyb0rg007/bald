@@ -1284,6 +1284,91 @@ struct PreparedLink {
     layout_prepopulate: Option<output::LayoutPrepopulate>,
 }
 
+fn prepare_large_raw_archive(
+    args: &args::Args,
+    timer: &mut Timer,
+    raw: Vec<input::RawInput>,
+    lto: Option<bald_lto::LtoPlugin>,
+    mut route_record: Option<route::WorkloadRecord>,
+    layout_prepopulate: Option<output::LayoutPrepopulate>,
+) -> Result<PreparedLink> {
+    let lazy_bytes: usize = raw
+        .iter()
+        .filter_map(|unit| match unit {
+            input::RawInput::Member(member) => Some(member.data.len()),
+            _ => None,
+        })
+        .sum();
+    let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(raw.len()));
+    let merge_pipeline = (pre.is_some() && !args.relocatable).then(|| {
+        bald_layout_bin::MergePipeline::new(raw.len(), args.strip_debug || args.strip_all)
+    });
+    let gc_pipeline = (pre.is_some()
+        && args.gc_sections
+        && !args.relocatable
+        && rayon::current_num_threads() >= 8
+        && !std::env::var_os("BALD_GC_PIPELINE").is_some_and(|v| v == "0"))
+    .then(|| bald_gc::GcPipeline::new(raw.len()));
+    let analyze = |idx: usize, obj: &'static input::ObjectFile| {
+        if let Some(mp) = merge_pipeline.as_ref() {
+            mp.fill(idx, obj);
+        }
+        if let Some(gp) = gc_pipeline.as_ref() {
+            gp.fill(idx, obj);
+        }
+    };
+    let select = || {
+        resolve::select_live_raw_pipelined(
+            &raw,
+            &args.undefined,
+            &args.wrap,
+            pre.as_ref(),
+            (merge_pipeline.is_some() || gc_pipeline.is_some())
+                .then_some(&analyze as &(dyn Fn(usize, &'static input::ObjectFile) + Sync)),
+        )
+    };
+    let live = if let Some(gp) = gc_pipeline.as_ref() {
+        rayon::join(select, || {
+            raw.par_iter().enumerate().for_each(|(idx, unit)| {
+                if let input::RawInput::Object(obj) = unit {
+                    gp.fill(idx, obj);
+                }
+            })
+        })
+        .0
+    } else {
+        select()
+    };
+    if let Some(record) = &mut route_record {
+        timer.exclude(|| record.observe_raw_extraction(&raw, &live));
+    }
+    timer.phase("extract");
+    let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
+    let rt = std::time::Instant::now();
+    let (files, dsos, file_indices) = input::materialize_selected_raw(raw, &live, pre.as_ref())?;
+    if let Some(record) = &mut route_record {
+        timer.exclude(|| record.observe_live(&files, &dsos));
+    }
+    if rdbg {
+        eprintln!(
+            "main.materialize: {:.3} ms",
+            rt.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    Ok(PreparedLink {
+        files,
+        file_indices,
+        dsos,
+        merge_pipeline,
+        gc_pipeline,
+        lto,
+        route_record,
+        resolve_debug: rdbg,
+        resolve_started: rt,
+        layout_prepopulate,
+    })
+}
+
 fn prepare_link_expanded(
     args: &args::Args,
     input_estimate: InputEstimate,
@@ -1326,6 +1411,25 @@ fn prepare_link_expanded(
         timer.exclude(|| record.observe_post_lto(&raw));
     }
     timer.phase("lto");
+    // A huge sparse archive otherwise pays a serial wide-enum repack for
+    // every member before the resolver discards almost all of them. RawInput
+    // already implements the exact same extraction view, so keep the compact
+    // table through the fixpoint and materialize only selected members. The
+    // route is deliberately narrow: below this size the ordinary conversion
+    // is cheap, while LTO units need the plugin/fallback materialization path.
+    const DIRECT_RAW_EXTRACTION_MEMBERS: usize = 8_192;
+    let raw_members = raw
+        .iter()
+        .filter(|unit| matches!(unit, input::RawInput::Member(_)))
+        .count();
+    if raw_members >= DIRECT_RAW_EXTRACTION_MEMBERS
+        && !raw
+            .iter()
+            .any(|unit| matches!(unit, input::RawInput::Lto(_)))
+    {
+        timer.phase("parse");
+        return prepare_large_raw_archive(args, timer, raw, lto, route_record, layout_prepopulate);
+    }
     let loaded = input::materialize_raw(raw)?;
     timer.phase("parse");
 

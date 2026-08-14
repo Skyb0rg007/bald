@@ -2108,7 +2108,7 @@ pub enum LoadedFile {
     Lazy {
         name: &'static str,
         data: &'static [u8],
-        syms: Vec<LazySym>,
+        syms: &'static [LazySym],
         meta: &'static [GsymMeta],
     },
     Dso(bald_dynamic::SharedObject),
@@ -2119,6 +2119,16 @@ pub enum LoadedFile {
 /// ObjectFile::parse for members that actually join the link.
 pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>> {
     Ok(scan_member(name, data)?.0)
+}
+
+/// Keep a lazy member's summary for the lifetime of the linker process.
+///
+/// Input bytes and parser metadata already have this lifetime. Keeping the
+/// parallel symbol row beside them also avoids tens of thousands of serial
+/// allocator frees when a large archive selects only a small fraction of its
+/// members; the OS reclaims the linker's arenas together at process exit.
+fn retain_lazy_symbols(syms: Vec<LazySym>) -> &'static [LazySym] {
+    Box::leak(syms.into_boxed_slice())
 }
 
 /// Archive-member probe: returns the extraction-fixpoint symbol summary,
@@ -2337,7 +2347,7 @@ pub enum RawInput {
     /// expansion collects — moving a ~200-byte ObjectFile by value through
     /// every collect/flatten showed up as a few percent of the link's
     /// instructions, and a heap Box would pay a malloc/free pair per file.
-    Object(&'static mut ObjectFile),
+    Object(&'static ObjectFile),
     /// Possible LTO input: raw bitcode, or an ELF object carrying
     /// `.gnu.lto_*` sections. Left unparsed for the plugin claim pass.
     Lto(&'static LtoUnit),
@@ -2364,7 +2374,7 @@ pub struct LtoUnit {
     /// one in ELF LTO objects; raw LLVM bitcode has none, so `None` makes the
     /// optional early selection route fail closed and preserves the plugin's
     /// previous all-input behavior.
-    pub syms: Option<Vec<LazySym>>,
+    pub syms: Option<&'static [LazySym]>,
     pub meta: &'static [GsymMeta],
     /// An archive member outside --whole-archive, which — if no plugin
     /// claims it — joins the extraction fixpoint like any member.
@@ -2375,7 +2385,7 @@ pub struct LtoUnit {
 pub struct MemberUnit {
     pub name: &'static str,
     pub data: &'static [u8],
-    pub syms: Vec<LazySym>,
+    pub syms: &'static [LazySym],
     pub meta: &'static [GsymMeta],
 }
 
@@ -2575,7 +2585,7 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
                 Ok(LoadedFile::Lazy {
                     name,
                     data,
-                    syms,
+                    syms: retain_lazy_symbols(syms),
                     meta,
                 })
             } else {
@@ -2585,10 +2595,7 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
         RawInput::Member(u) => Ok(LoadedFile::Lazy {
             name: u.name,
             data: u.data,
-            // The unit lives in the arena; taking the summary out leaves a
-            // dead-but-never-dropped Vec header behind, same as arena_box's
-            // other one-shot handoffs.
-            syms: unsafe { std::ptr::read(&u.syms) },
+            syms: u.syms,
             meta: u.meta,
         }),
         RawInput::Dso(dso) => Ok(LoadedFile::Dso(dso)),
@@ -2824,6 +2831,56 @@ pub fn materialize_pre_indexed(
     Ok((objects, dsos, indices))
 }
 
+/// Materialize the selected subset of a non-LTO raw input table directly.
+///
+/// Large sparse archives should not first expand every pointer-sized
+/// `RawInput::Member` into a wide `LoadedFile` only to discard almost all of
+/// them after extraction. The raw summaries are already sufficient for the
+/// fixpoint; this consumes its live mask and parses just the selected rows,
+/// retaining original indices for the parse/merge/GC pipelines.
+pub fn materialize_selected_raw(
+    raw: Vec<RawInput>,
+    live: &[bool],
+    pre: Option<&PreParsed>,
+) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>, Vec<usize>)> {
+    let selected = live.iter().filter(|&&keep| keep).count();
+    let mut dsos = Vec::new();
+    let mut objs = Vec::with_capacity(selected);
+    for (i, (unit, &keep)) in raw.into_iter().zip(live).enumerate() {
+        if !keep {
+            continue;
+        }
+        match unit {
+            RawInput::Dso(dso) => dsos.push(dso),
+            other => objs.push((i, other)),
+        }
+    }
+    let indexed: Vec<(usize, FileRef)> = par_collect_ok(objs.into_par_iter().map(|(i, unit)| {
+        let obj = match unit {
+            RawInput::Object(obj) => Ok(obj),
+            RawInput::Member(member) => match pre.and_then(|p| p.take(i)) {
+                Some(result) => result,
+                None => {
+                    parse_object_prehashed(member.name, member.data, member.meta).map(|obj| &*obj)
+                }
+            },
+            // The driver only selects this path after proving no LTO unit
+            // remains, but keep the failure explicit if that invariant is
+            // ever weakened.
+            RawInput::Lto(_) => bail!("internal error: LTO unit in raw materialization"),
+            RawInput::Dso(_) => unreachable!(),
+        }?;
+        Ok((i, obj))
+    }))?;
+    let mut objects = Vec::with_capacity(indexed.len());
+    let mut indices = Vec::with_capacity(indexed.len());
+    for (idx, obj) in indexed {
+        indices.push(idx);
+        objects.push(obj);
+    }
+    Ok((objects, dsos, indices))
+}
+
 /// Leak an owned path as a `'static` display/name string. Only for the few
 /// per-link resolved paths (libraries, linker-script entries); named objects
 /// borrow argv directly.
@@ -2870,7 +2927,7 @@ fn expand_path(
                     RawInput::Lto(arena_box(LtoUnit {
                         name: path,
                         data,
-                        syms: summary_known.then_some(syms),
+                        syms: summary_known.then(|| retain_lazy_symbols(syms)),
                         meta,
                         lazy: false,
                     }))
@@ -2910,7 +2967,7 @@ fn expand_path(
                                 RawInput::Lto(arena_box(LtoUnit {
                                     name: m.name,
                                     data: m.data,
-                                    syms: summary_known.then_some(syms),
+                                    syms: summary_known.then(|| retain_lazy_symbols(syms)),
                                     meta,
                                     lazy: false,
                                 }))
@@ -2927,7 +2984,7 @@ fn expand_path(
                         return Ok(RawInput::Member(arena_box(MemberUnit {
                             name: m.name,
                             data: m.data,
-                            syms: Vec::new(),
+                            syms: &[],
                             meta: &[],
                         })));
                     }
@@ -2938,7 +2995,7 @@ fn expand_path(
                         return Ok(RawInput::Lto(arena_box(LtoUnit {
                             name: m.name,
                             data: m.data,
-                            syms: summary_known.then_some(syms),
+                            syms: summary_known.then(|| retain_lazy_symbols(syms)),
                             meta,
                             lazy: true,
                         })));
@@ -2946,7 +3003,7 @@ fn expand_path(
                     Ok(RawInput::Member(arena_box(MemberUnit {
                         name: m.name,
                         data: m.data,
-                        syms,
+                        syms: retain_lazy_symbols(syms),
                         meta,
                     })))
                 })
