@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-283 rounds of updates follow, newest first. This section is the distillation:
+284 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,55 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 284): add twelve native and Rust applications
+
+The captured-application population now has twelve more independent projects,
+split evenly between Rust and native C/C++ builds. Every final link is
+preserved with its inputs rather than depending on compiler temporaries. The
+new captures span fat-LTO Rust commands with only a few direct files, a
+175-file conventional Rust link, small native dynamic links, a static-libcurl
+archive link, and tmux's 156-object debug build:
+
+| added application | revision | arguments | direct files | direct input bytes | full-run Bald/Wild |
+|---|---:|---:|---:|---:|---:|
+| bat | `b671e53c2cd0` | 32 | 3 | 23,656,750 | 0.60528 |
+| bottom | `9272641d68a2` | 30 | 2 | 18,831,588 | 0.60097 |
+| btop 1.4.4 | `0f398abd64fe` | 30 | 14 | 6,850,408 | 0.95948 |
+| curl | `a3aaca10d9ac` | 56 | 45 | 2,301,006 | 0.81582 |
+| delta | `95a0e224f55c` | 207 | 175 | 166,677,660 | 0.64170 |
+| eza | `471bfbc7b03c` | 33 | 3 | 17,395,230 | 0.74840 |
+| fd | `ee20f426ddf3` | 29 | 2 | 16,231,228 | 0.70260 |
+| htop | `8da1d45fb5f8` | 119 | 87 | 4,261,768 | 0.88078 |
+| jq | `4bb50d772bd3` | 17 | 3 | 2,977,096 | 0.77774 |
+| just | `7c9dbbc3b5f4` | 32 | 3 | 19,937,122 | 0.64086 |
+| Ninja | `b51a1e37c2fb` | 40 | 34 | 4,747,472 | 1.00031 |
+| tmux | `851c5a933d48` | 189 | 156 | 63,855,512 | 0.61480 |
+
+btop main required a newer C++ standard library than this host provides, so
+the corpus uses the unmodified v1.4.4 release rather than patching the input
+program. Ninja's Release configuration enables IPO; its roughly 1.25-second
+row is intentionally an LTO-plugin workload rather than a four-megabyte
+ordinary link.
+
+The isolated new-population run has 12/12 valid links and 12 Bald wins, with a
+0.72649 geomean (**27.35% faster**). The complete nine-pair run now has 137
+comparable links, up from 125, with 137/137 successful. Redis is separately
+reported as the one semantic exclusion. Bald wins 136 raw rows and its
+Bald/Wild geomean is 0.60592 (**39.41% faster**, median 0.58215). Ninja's
+1.00031 mixed-run result is a near-tie; a 101-pair isolated confirmation is
+0.99048, a **0.95% Bald win**. Thus every new program has a confirmed Bald
+win, although Ninja is a genuine narrow boundary rather than a 20% win.
+
+The retained Bald PGO binary SHA-256 is
+`4cde1d2aa2bef303c14d86396350d1f0dc585bc8dde9c1f2c336278f5f0f6c09`;
+the PGO Wild binary is
+`64185751f3070c1ec96ab6bdbc013d4d08db4893bbd0fc84f86b3bd995d5186b`.
+The preserved captures total 342 MiB within the 2.6-GiB source-and-build root
+at `/tmp/bald-corpus-expansion-20260814`. Raw reports are
+`/tmp/bald-corpus-expansion-vs-wild-9.json`,
+`/tmp/bald-ninja-vs-wild-101.json`, and
+`/tmp/bald-expanded-137-vs-wild-9.json`.
 
 ## Update - 2026-08-14 (round 283): exclude semantically invalid Redis/Wild comparisons
 
