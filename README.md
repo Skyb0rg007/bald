@@ -80,9 +80,11 @@ runs the same pipeline (machine inferred from the objects) with the ARM64
 relocations — ADRP/ADD/LDR page-relative pairs, BRANCH26/19/14, ADDR64/
 ADDR32NB — an adrp/ldr/br import thunk, 8-byte RUNTIME_FUNCTIONs, and
 brk-filled code padding. Verified structurally with `llvm-readobj` and
-differentially against `lld-link`. A real CRT-linked C++ program
-(exceptions, TLS) is the next milestone, once a Windows CRT is available to
-link against.
+differentially against `lld-link`. The x86-64 output is also executed under
+Wine: real MinGW-w64 CRT C and C++ programs cover stdio, static archives and
+C++ exception unwinding; native TLS is checked across threads; and the Windows
+loader calls Bald DLL entry points, resolves function and data exports, and
+base-relocates same-address DLLs. ARM64 execution remains future work.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap

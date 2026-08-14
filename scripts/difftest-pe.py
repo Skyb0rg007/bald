@@ -3,11 +3,11 @@
 bald and by lld-link must agree on what every instruction in `.text` REFERS
 TO, once each image's own layout is accounted for.
 
-difftest.py can execute its ELF outputs and compare exit codes. A PE binary
-cannot be run here (no wine), so the check is structural — but not weakly so.
-`.text` after relocation is the linker's actual answer: symbol resolution,
-COMDAT winner selection, archive extraction and relocation arithmetic all land
-in those bytes.
+The structural comparison works on any host with the LLVM tools. When Wine is
+available, each generated program is also executed: the generator computes its
+expected exit code, and both bald's and lld-link's images must return it. This
+catches loader-visible defects (headers, unwind registration, image mapping)
+that a comparison of relocated instruction streams cannot.
 
 Comparing the bytes directly does NOT work, and the way it fails is worth
 recording. bald and lld-link lay sections out differently by design — bald
@@ -26,7 +26,7 @@ same way produce the same normalized stream whatever addresses they chose.
 Sensitivity is not assumed: flipping one byte of a linked .text makes the
 comparison fail, which is the check that this is testing anything at all.
 
-Usage: difftest-pe.py [iterations] [--seed N] [--bald PATH] [--keep]
+Usage: difftest-pe.py [iterations] [--seed N] [--bald PATH] [--keep] [--no-wine]
 
 Skips loudly without clang's MSVC target or lld-link.
 """
@@ -78,8 +78,10 @@ def gen_program(rng, d):
     # Inline functions duplicated across TUs -> COMDAT sections the linker
     # must dedup, picking one winner. A wrong winner shows up in .text.
     hdr = ["#pragma once"]
+    shared_factors = []
     for c in range(ncomdat):
         k = rng.randrange(1, 97)
+        shared_factors.append(k)
         hdr.append(f"__inline int shared_{c}(int x){{ return x*{k} + {c}; }}")
     open(os.path.join(d, "sh.h"), "w").write("\n".join(hdr) + "\n")
 
@@ -88,17 +90,24 @@ def gen_program(rng, d):
     # agree on WHICH body the call site reaches, and picking the wrong one
     # shows up as a different resolved target.
     weak_tu, strong_tu = 0, min(1, ntu - 1)
+    globals_ = []
+    first_chars = []
+    contested_factor = None
     for t in range(ntu):
         src = ['#include "sh.h"']
         fn = f"tu{t}_fn"
         names.append(fn)
         lit = "".join(rng.choice("abcdefghijklmnop") for _ in range(rng.randint(3, 12)))
+        first_chars.append(ord(lit[0]))
         src.append(f'static const char s{t}[] = "{lit}";')
-        src.append(f"int g{t} = {rng.randrange(0, 9999)};")
+        global_value = rng.randrange(0, 9999)
+        globals_.append(global_value)
+        src.append(f"int g{t} = {global_value};")
         if t == weak_tu and ntu > 1:
             src.append(f"__attribute__((weak)) int contested(int x){{ return x + {rng.randrange(100,199)}; }}")
         elif t == strong_tu:
-            src.append(f"int contested(int x){{ return x * {rng.randrange(2,9)}; }}")
+            contested_factor = rng.randrange(2, 9)
+            src.append(f"int contested(int x){{ return x * {contested_factor}; }}")
         src.append("int contested(int);")
         body = [f"int a = x + g{t};"]
         for c in range(ncomdat):
@@ -124,7 +133,23 @@ def gen_program(rng, d):
     # it in, and if either linker does the function sets will differ.
     open(os.path.join(d, "unref.c"), "w").write(
         f"int never_called(int x){{ return x ^ {rng.randrange(1000, 9999)}; }}\n")
-    return [f"t{t}.c" for t in range(ntu)] + ["main.c", "unref.c"]
+
+    # Model the generated C exactly, so Wine execution has an independent
+    # oracle rather than merely asking two linkers to agree with each other.
+    assert contested_factor is not None
+
+    def tu_value(t, x):
+        value = x + globals_[t]
+        for c, factor in enumerate(shared_factors):
+            value += (x + c) * factor + c
+        if t + 1 < ntu:
+            value += tu_value(t + 1, x >> 1)
+        value += first_chars[t]
+        value += x * contested_factor
+        return value
+
+    expected = sum(tu_value(t, t + 1) for t in range(ntu)) & 0x7f
+    return [f"t{t}.c" for t in range(ntu)] + ["main.c", "unref.c"], expected
 
 
 def compile_objs(d, srcs, extra):
@@ -297,12 +322,22 @@ def main():
 
     rng = random.Random(seed)
     root = tempfile.mkdtemp(prefix="bald-diffpe-")
+    wine = None if "--no-wine" in sys.argv else shutil.which("wine")
+    wine_runs = 0
+    wine_passed = 0
+    wine_env = None
+    if wine:
+        wine_prefix = os.path.join(root, "wineprefix")
+        os.makedirs(wine_prefix, exist_ok=True)
+        wine_env = os.environ.copy()
+        wine_env.update({"WINEPREFIX": wine_prefix, "WINEARCH": "win64",
+                         "WINEDEBUG": "-all"})
     bad_runs = 0
     skipped = 0
     for it in range(iters):
         d = os.path.join(root, f"it{it}")
         os.makedirs(d, exist_ok=True)
-        srcs = gen_program(rng, d)
+        srcs, expected = gen_program(rng, d)
         # No -ffunction-sections: it turns every function into its own COMDAT,
         # and the two linkers then ORDER those sections differently (bald puts
         # the first COMDAT it sees at the front of .text, lld-link does not).
@@ -365,6 +400,18 @@ def main():
             print(f"[{it}] bald produced an unparseable image: {e}")
             bad_runs += 1
             continue
+        if wine and not bad:
+            bald_run = subprocess.run([wine, be], cwd=d, env=wine_env,
+                                      capture_output=True)
+            lld_run = subprocess.run([wine, le], cwd=d, env=wine_env,
+                                     capture_output=True)
+            wine_runs += 1
+            if bald_run.returncode == expected and lld_run.returncode == expected:
+                wine_passed += 1
+            if bald_run.returncode != expected:
+                bad.append(f"Wine exit code: bald {bald_run.returncode}, expected {expected}")
+            if lld_run.returncode != expected:
+                bad.append(f"Wine exit code: lld {lld_run.returncode}, expected {expected}")
         if bad:
             bad_runs += 1
             print(f"[{it}] MISMATCH ({' '.join(extra)}), inputs in {d}")
@@ -377,6 +424,10 @@ def main():
     compared = iters - bad_runs - skipped
     print(f"\ndone: {compared}/{iters} compared and agreed with lld-link"
           + (f" ({skipped} skipped: input did not build, or lld-link declined it)" if skipped else ""))
+    if wine:
+        print(f"runtime: {wine_passed}/{wine_runs} generated cases returned the expected result under Wine")
+    else:
+        print("runtime: skipped (Wine unavailable or --no-wine); structural comparison only")
     if compared == 0:
         print("NOTHING WAS COMPARED — this is a loud skip, not a pass")
     if not keep:
