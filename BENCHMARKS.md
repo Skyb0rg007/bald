@@ -32,6 +32,60 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-14 (round 294): add a linker-heavy non-LTO showcase
+
+The captured corpus already contained genuine heavy non-LTO links, but the
+canonical synthetic rows were mostly tens of milliseconds and therefore poor
+demonstrations of Bald's behavior once linker work itself becomes substantial.
+`scripts/bench-linker-showcase.py` now reproducibly generates six programs that
+cover large debug C++, exported C and C++ DSOs, eager archive extraction, and a
+large vendor archive with sparse extraction. Compilation and archive creation
+finish before measurement; there is no LTO or compiler driver in a timed
+sample. The harness reuses the scorecard's direct-exec ready/go boundary,
+cgroup process-tree CPU/RSS accounting, environment control, alternating
+paired order, fresh outputs, and behavioral verification.
+
+The intentionally large fixtures include a 4,097-object/197 MiB debug C++
+monolith, an 8,193-object registry DSO, a 32,769-object generated API server
+with 524,288 exported functions, a 16,384-member eagerly extracted service
+archive, and a 65,536-member vendor SDK from which the consumer selects about
+1%. The generator uses append-then-index archive construction: replacement
+mode made the one-time 65,536-member setup pathologically slow even though
+archive construction is outside every recorded linker interval.
+
+An 11-round run on the 48-core/96-thread EPYC compared the current PGO Bald
+`035c2be` against PGO Wild `c4e9aa4`. Inputs were warm and the host's starting
+load average was 0.34/1.69/2.19. All outputs executed or loaded successfully:
+
+| program | Bald median | Wild median | Wild/Bald | Bald latency reduction |
+|---|---:|---:|---:|---:|
+| C++ monolith | 83.58 ms | 162.66 ms | 1.946x | 48.62% |
+| C++ SDK DSO | 136.12 ms | 190.28 ms | 1.398x | 28.46% |
+| shared registry | 40.34 ms | 128.22 ms | 3.179x | 68.54% |
+| generated API server | 269.24 ms | 475.79 ms | 1.767x | 43.41% |
+| archive service | 65.31 ms | 111.36 ms | 1.705x | 41.35% |
+| vendor SDK consumer | 67.42 ms | 150.73 ms | 2.236x | 55.27% |
+
+The result is not just a fixed-startup artifact. On the heaviest row Wild
+consumed 21.28 CPU-seconds versus Bald's 1.72 CPU-seconds while producing the
+same 81.3 MiB output shape; Bald still delivered 43.4% lower wall latency after
+Wild had enough work to amortize startup. Conversely, scaling the smaller
+registry shape into that server reduced its apparent factor from 3.18x to
+1.77x. Both rows are retained so the showcase exposes that scaling behavior
+instead of presenting only the most flattering size.
+
+The real application corpus supplies non-generated examples too. Excluding
+every LTO row, `ripgrep-all`'s four direct link targets total 551.03 ms in Wild
+and 224.60 ms in Bald (`Wild/Bald=2.453x`), while `termusic`'s two targets total
+731.51 and 366.30 ms (`1.997x`). Those sums describe total direct-linker work,
+not a claim about the wall time of a build system that may schedule targets
+concurrently.
+
+The raw generated-corpus report is `/tmp/bald-linker-showcase.json`. It records
+every sample, exact linker/profile/source identities, load averages, manifest,
+and a content hash for every byte of every workload's direct inputs and
+response file.
+
 ## What this branch changed
 
 77 commits on `claude/many-core-scaling`, 27 code files, +1849/-344. Through
