@@ -2036,6 +2036,70 @@ pub enum LazySym {
     Common(&'static [u8]),
 }
 
+/// GCC's slim-LTO proxy ELF symbol table contains only `__gnu_lto_slim`.
+/// The real linker-visible symbols live in `.gnu.lto_.symtab.*`, encoded as
+/// two NUL-terminated strings (name and COMDAT key) followed by kind,
+/// visibility, size, and slot fields. Decode the subset archive extraction
+/// needs. Returning `None` is deliberate: an unfamiliar future encoding must
+/// make early LTO extraction fail closed rather than discard a live member.
+fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(Vec<LazySym>, &'static [GsymMeta])> {
+    const RECORD_TAIL: usize = 1 + 1 + 8 + 4;
+    const DEF: u8 = 0;
+    const WEAK_DEF: u8 = 1;
+    const UNDEF: u8 = 2;
+    const WEAK_UNDEF: u8 = 3;
+    const COMMON: u8 = 4;
+
+    let next = |pos: &mut usize| -> Option<(&'static [u8], u8)> {
+        let rest = data.get(*pos..)?;
+        let name_len = rest.iter().position(|&byte| byte == 0)?;
+        let name = &rest[..name_len];
+        *pos = pos.checked_add(name_len + 1)?;
+        let rest = data.get(*pos..)?;
+        let comdat_len = rest.iter().position(|&byte| byte == 0)?;
+        *pos = pos.checked_add(comdat_len + 1)?;
+        let tail = data.get(*pos..pos.checked_add(RECORD_TAIL)?)?;
+        let kind = tail[0];
+        if kind > COMMON {
+            return None;
+        }
+        *pos += RECORD_TAIL;
+        Some((name, kind))
+    };
+
+    // Validate and count first so the metadata can use the same arena-backed,
+    // exactly-sized representation as ordinary object summaries.
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    while pos < data.len() {
+        next(&mut pos)?;
+        count += 1;
+    }
+    let meta = arena_slice_zeroed::<GsymMeta>(count);
+    let mut syms = Vec::with_capacity(count);
+    pos = 0;
+    for row in meta.iter_mut() {
+        let (name, kind) = next(&mut pos)?;
+        let h = name_bytes_hash(name);
+        let c = name_confirm(name);
+        *row = GsymMeta {
+            len: name.len() as u32,
+            _pad: 0,
+            h,
+            c,
+        };
+        syms.push(match kind {
+            DEF => LazySym::StrongDef(name),
+            WEAK_DEF => LazySym::Def(name),
+            UNDEF => LazySym::StrongUndef(name),
+            WEAK_UNDEF => LazySym::WeakUndef(name),
+            COMMON => LazySym::Common(name),
+            _ => unreachable!(),
+        });
+    }
+    Some((syms, meta))
+}
+
 /// An input file: eagerly parsed object, an archive member that stays a
 /// cheap symbol summary until the reachability fixpoint extracts it, or a
 /// shared object contributing runtime-bound definitions.
@@ -2059,13 +2123,34 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
 
 /// Archive-member probe: returns the extraction-fixpoint symbol summary,
 /// row-aligned parser-native metadata, and whether the member is LTO input
-/// (bitcode, or ELF carrying `.gnu.lto_*` sections),
-/// discovered in one walk over the section headers. An LTO member returns an
-/// empty summary — the plugin, not the fixpoint, decides its fate.
+/// (bitcode, or ELF carrying `.gnu.lto_*` sections), plus whether an LTO
+/// summary was understood,
+/// discovered in one walk over the section headers. ELF LTO members retain
+/// GCC's real IR summary so archive reachability can be decided before the
+/// plugin is asked to compile them. Raw LLVM bitcode and unknown future LTO
+/// encodings return an unknown summary so the caller can fail closed.
 pub fn scan_member(
     name: &str,
     data: &'static [u8],
-) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool)> {
+) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    scan_member_impl(name, data, true)
+}
+
+/// Scan the proxy ELF symbols of a fat LTO object that the plugin declined,
+/// rather than its IR symbols. These rows must remain parallel to the ELF
+/// symbol table because full parsing can reuse them.
+fn scan_elf_member(
+    name: &str,
+    data: &'static [u8],
+) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    scan_member_impl(name, data, false)
+}
+
+fn scan_member_impl(
+    name: &str,
+    data: &'static [u8],
+    prefer_lto_symbols: bool,
+) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
     let rd_u16 = |off: usize| -> Result<u16> {
         data.get(off..off + 2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
@@ -2083,7 +2168,7 @@ pub fn scan_member(
     };
 
     if is_bitcode(data) {
-        return Ok((Vec::new(), &[], true));
+        return Ok((Vec::new(), &[], true, false));
     }
     if data.len() < 64 || data[..4] != ELF_MAGIC {
         bail!("{name}: not an ELF object");
@@ -2135,21 +2220,36 @@ pub fn scan_member(
     // object — a fat LTO member the plugin declines joins the extraction
     // fixpoint like any other member.
     let mut lto = false;
+    let mut lto_symtab = None;
     let mut symtab_shndx = None;
     for i in 0..shnum {
         let sh = shdr(i);
         let name_off = u32::from_le_bytes([sh[0], sh[1], sh[2], sh[3]]) as usize;
-        if !lto
-            && shstr
-                .get(name_off..)
-                .is_some_and(|s| s.starts_with(b".gnu.lto_"))
-        {
-            lto = true;
+        if let Some(rest) = shstr.get(name_off..) {
+            if !lto && rest.starts_with(b".gnu.lto_") {
+                lto = true;
+            }
+            if prefer_lto_symbols
+                && lto_symtab.is_none()
+                && (rest.starts_with(b".gnu.lto_.symtab\0")
+                    || rest.starts_with(b".gnu.lto_.symtab."))
+            {
+                let off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
+                let size = u64::from_le_bytes(sh[32..40].try_into().unwrap()) as usize;
+                lto_symtab = off.checked_add(size).and_then(|end| data.get(off..end));
+            }
         }
         if symtab_shndx.is_none() && u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) == SHT_SYMTAB
         {
             symtab_shndx = Some(i);
         }
+    }
+
+    if lto
+        && prefer_lto_symbols
+        && let Some(summary) = lto_symtab.and_then(scan_gcc_lto_symbols)
+    {
+        return Ok((summary.0, summary.1, true, true));
     }
 
     let mut syms = Vec::new();
@@ -2222,7 +2322,7 @@ pub fn scan_member(
         }
         meta = globals;
     }
-    Ok((syms, meta, lto))
+    Ok((syms, meta, lto, !lto || !prefer_lto_symbols))
 }
 
 /// An input unit produced by path expansion. Expansion is the pass that has
@@ -2260,6 +2360,12 @@ pub struct ExpandedInputs {
 pub struct LtoUnit {
     pub name: &'static str,
     pub data: &'static [u8],
+    /// Linker-visible IR symbol summary for archive reachability. GCC embeds
+    /// one in ELF LTO objects; raw LLVM bitcode has none, so `None` makes the
+    /// optional early selection route fail closed and preserves the plugin's
+    /// previous all-input behavior.
+    pub syms: Option<Vec<LazySym>>,
+    pub meta: &'static [GsymMeta],
     /// An archive member outside --whole-archive, which — if no plugin
     /// claims it — joins the extraction fixpoint like any member.
     pub lazy: bool,
@@ -2465,7 +2571,7 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
                     );
                 }
                 // A declined fat LTO member still links via its machine code.
-                let (syms, meta, _) = scan_member(name, data)?;
+                let (syms, meta, _, _) = scan_elf_member(name, data)?;
                 Ok(LoadedFile::Lazy {
                     name,
                     data,
@@ -2759,11 +2865,16 @@ fn expand_path(
         )? {
             Some(obj) => Ok(RawGroup::One(RawInput::Object(obj), data.len() as u64)),
             None => Ok(RawGroup::One(
-                RawInput::Lto(arena_box(LtoUnit {
-                    name: path,
-                    data,
-                    lazy: false,
-                })),
+                {
+                    let (syms, meta, _, summary_known) = scan_member(path, data)?;
+                    RawInput::Lto(arena_box(LtoUnit {
+                        name: path,
+                        data,
+                        syms: summary_known.then_some(syms),
+                        meta,
+                        lazy: false,
+                    }))
+                },
                 data.len() as u64,
             )),
         },
@@ -2794,11 +2905,16 @@ fn expand_path(
                     if whole_archive {
                         return Ok(match parse_object_or_lto(m.name, m.data, None)? {
                             Some(obj) => RawInput::Object(obj),
-                            None => RawInput::Lto(arena_box(LtoUnit {
-                                name: m.name,
-                                data: m.data,
-                                lazy: false,
-                            })),
+                            None => {
+                                let (syms, meta, _, summary_known) = scan_member(m.name, m.data)?;
+                                RawInput::Lto(arena_box(LtoUnit {
+                                    name: m.name,
+                                    data: m.data,
+                                    syms: summary_known.then_some(syms),
+                                    meta,
+                                    lazy: false,
+                                }))
+                            }
                         });
                     }
                     // rustc puts one metadata-only ELF member named
@@ -2817,11 +2933,13 @@ fn expand_path(
                     }
                     // One header walk yields both the LTO verdict and the
                     // extraction-fixpoint summary.
-                    let (syms, meta, lto) = scan_member(m.name, m.data)?;
+                    let (syms, meta, lto, summary_known) = scan_member(m.name, m.data)?;
                     if lto {
                         return Ok(RawInput::Lto(arena_box(LtoUnit {
                             name: m.name,
                             data: m.data,
+                            syms: summary_known.then_some(syms),
+                            meta,
                             lazy: true,
                         })));
                     }
@@ -2856,6 +2974,8 @@ fn expand_path(
             RawInput::Lto(arena_box(LtoUnit {
                 name: path,
                 data,
+                syms: None,
+                meta: &[],
                 lazy: false,
             })),
             data.len() as u64,

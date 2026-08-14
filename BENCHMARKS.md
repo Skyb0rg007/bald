@@ -187,6 +187,50 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-14 (round 293): preserve lazy extraction for GCC LTO archives
+
+Bald used to offer every LTO archive member to the linker plugin before
+ordinary archive extraction ran. GCC therefore claimed and considered dead IR
+that GNU-style archive semantics would never extract. On the Doxygen link this
+was visible in the plugin resolution file: Bald supplied 168 IR units and
+64,041 resolution lines while Wild supplied 165 units and 63,906 lines. The
+three extra units were `mscgen_usage.c.o`, `ParseException.cc.o`, and
+`cfg.cpp.o`.
+
+GCC slim-LTO objects cannot be selected from their proxy ELF symbol table: it
+contains only the `__gnu_lto_slim` marker. Expansion now decodes GCC's embedded
+`.gnu.lto_.symtab.*` linker summary and runs the ordinary mixed archive
+reachability fixpoint before loading the plugin. Only reached IR members are
+offered to GCC. Regular members remain lazy for the authoritative post-codegen
+extraction pass, and only regular members reached by the early fixpoint
+participate in plugin resolution; otherwise a dead regular definition can
+incorrectly preempt a selected IR definition. Raw LLVM bitcode and unfamiliar
+future encodings have no understood pre-plugin summary and fail closed to the
+old conservative all-IR behavior.
+
+The real Doxygen replay now selects 164 of 167 lazy IR members plus its one
+direct IR input. Its resolution file is exactly 165 units / 63,906 lines, and
+the resulting executable passes `--version`. Focused tests cover unreachable
+IR without any usable plugin, weak undefined references, both directions of a
+regular/IR transitive archive chain, and dead regular definitions beside a
+selected IR definition. The complete 188-test ELF integration suite passes.
+
+The pre-plugin fixpoint itself costs about 3.4 ms on Doxygen and under 1 ms on
+ccache. An eleven-pair controlled cold direct-linker confirmation against the
+preserved prior PGO binary measured:
+
+| application | prior PGO median | lazy-LTO PGO median | paired new / old |
+|---|---:|---:|---:|
+| ccache | 1,180.506 ms | 1,165.192 ms | **0.97530** |
+| Doxygen | 11,208.732 ms | 11,221.369 ms | **1.00021** |
+
+The two-row paired geomean is **0.98767**. Doxygen is performance-neutral at
+this noise floor (median paired delta +2.3 ms, with individual deltas spanning
+roughly -108 to +91 ms), while ccache's median paired delta is -29.5 ms. Both
+links discard three archive IR units; the other three GCC auto-LTO corpus links
+do not enter the new preselection path. All fresh outputs validated. Raw data:
+`/tmp/ccache-doxygen-lazy-extraction-ab-11-20260814.json`.
+
 ## Update - 2026-08-14 (round 292): route LTRANS isolation by partition working set
 
 Round 291's size gate was not sufficient. A fresh GCC 13 `-flto=auto` build
