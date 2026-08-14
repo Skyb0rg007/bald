@@ -3244,22 +3244,46 @@ struct Timer {
     capture: bool,
     start: Instant,
     last: Instant,
-    last_cpu: f64,
-    last_minflt: i64,
+    last_usage: ResourceUsage,
     last_arena: usize,
     samples: Vec<route::PhaseSample>,
 }
 
-/// Whole-process CPU seconds (user+sys across all threads) so far. Lets
-/// `--stats` report per-phase CPU utilization: cpu-delta / wall-delta is the
-/// average number of busy cores during the phase, which is what exposes
-/// serial stretches and barrier idling that wall time alone hides.
-fn process_cpu_secs() -> f64 {
+#[derive(Clone, Copy, Default)]
+struct Usage {
+    cpu_secs: f64,
+    minor_faults: i64,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ResourceUsage {
+    own: Usage,
+    children: Usage,
+}
+
+/// CPU and faults charged so far to either this process or its reaped
+/// descendants. GCC's LTO plugin runs its backend in child processes; looking
+/// only at RUSAGE_SELF made a many-core LTO phase appear almost CPU-idle.
+fn usage(who: libc::c_int) -> Usage {
     unsafe {
         let mut ru: libc::rusage = std::mem::zeroed();
-        libc::getrusage(libc::RUSAGE_SELF, &mut ru);
+        libc::getrusage(who, &mut ru);
         let t = |tv: libc::timeval| tv.tv_sec as f64 + tv.tv_usec as f64 * 1e-6;
-        t(ru.ru_utime) + t(ru.ru_stime)
+        Usage {
+            cpu_secs: t(ru.ru_utime) + t(ru.ru_stime),
+            minor_faults: ru.ru_minflt,
+        }
+    }
+}
+
+fn process_cpu_secs() -> f64 {
+    usage(libc::RUSAGE_SELF).cpu_secs
+}
+
+fn resource_usage() -> ResourceUsage {
+    ResourceUsage {
+        own: usage(libc::RUSAGE_SELF),
+        children: usage(libc::RUSAGE_CHILDREN),
     }
 }
 
@@ -3267,17 +3291,21 @@ impl Timer {
     fn new(enabled: bool, capture_elf_route: bool) -> Self {
         let now = START.get().copied().unwrap_or_else(Instant::now);
         let capture = capture_elf_route && route::enabled();
+        let mut last_usage = if enabled || capture {
+            resource_usage()
+        } else {
+            ResourceUsage::default()
+        };
+        // The timer starts at process entry, before the first resource
+        // snapshot. Retain the historical startup-fault accounting.
+        last_usage.own.minor_faults = 0;
+        last_usage.children.minor_faults = 0;
         Timer {
             print: enabled,
             capture,
             start: now,
             last: now,
-            last_cpu: if enabled || capture {
-                process_cpu_secs()
-            } else {
-                0.0
-            },
-            last_minflt: 0,
+            last_usage,
             last_arena: 0,
             samples: Vec::new(),
         }
@@ -3286,41 +3314,53 @@ impl Timer {
     fn phase(&mut self, name: &str) {
         if self.print || self.capture {
             let now = Instant::now();
-            let cpu = process_cpu_secs();
+            let usage = resource_usage();
             let wall = now.duration_since(self.last).as_secs_f64();
-            let util = if wall > 0.0 {
-                (cpu - self.last_cpu) / wall
-            } else {
-                0.0
-            };
+            let own_cpu = (usage.own.cpu_secs - self.last_usage.own.cpu_secs).max(0.0);
+            let child_cpu = (usage.children.cpu_secs - self.last_usage.children.cpu_secs).max(0.0);
+            let cpu = own_cpu + child_cpu;
+            let util = if wall > 0.0 { cpu / wall } else { 0.0 };
             // Minor-fault delta per phase: kernel page-fault work is real
             // CPU the user/util split doesn't attribute; the counter names
             // which phase's touch pattern causes it.
-            let mf = minor_faults();
+            let own_faults = (usage.own.minor_faults - self.last_usage.own.minor_faults).max(0);
+            let child_faults =
+                (usage.children.minor_faults - self.last_usage.children.minor_faults).max(0);
+            let faults = own_faults + child_faults;
             let arena = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
             let total = now.duration_since(self.start);
             if self.print {
-                eprintln!(
-                    "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {:>6} flt  +{:>5.1}MB (total {:.3} ms)",
-                    wall * 1e3,
-                    mf - self.last_minflt,
-                    (arena - self.last_arena) as f64 / 1e6,
-                    total.as_secs_f64() * 1e3,
-                );
+                if child_cpu > 0.0 || child_faults > 0 {
+                    let child_util = if wall > 0.0 { child_cpu / wall } else { 0.0 };
+                    eprintln!(
+                        "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus (child x{child_util:.2})  {faults:>6} flt (child {child_faults})  +{:>5.1}MB (total {:.3} ms)",
+                        wall * 1e3,
+                        (arena - self.last_arena) as f64 / 1e6,
+                        total.as_secs_f64() * 1e3,
+                    );
+                } else {
+                    eprintln!(
+                        "bald: {name:>8}: {:>8.3} ms  x{util:.2} cpus  {faults:>6} flt  +{:>5.1}MB (total {:.3} ms)",
+                        wall * 1e3,
+                        (arena - self.last_arena) as f64 / 1e6,
+                        total.as_secs_f64() * 1e3,
+                    );
+                }
             }
             if self.capture {
                 self.samples.push(route::PhaseSample {
                     name: name.to_owned(),
                     wall_ns: wall_duration_ns(now.duration_since(self.last)),
-                    cpu_ns: ((cpu - self.last_cpu).max(0.0) * 1e9) as u64,
-                    minor_faults: (mf - self.last_minflt).max(0) as u64,
+                    cpu_ns: (cpu * 1e9) as u64,
+                    child_cpu_ns: (child_cpu * 1e9) as u64,
+                    minor_faults: faults as u64,
+                    child_minor_faults: child_faults as u64,
                     arena_bytes: arena.saturating_sub(self.last_arena) as u64,
                     total_wall_ns: wall_duration_ns(total),
                 });
             }
             self.last = now;
-            self.last_cpu = cpu;
-            self.last_minflt = mf;
+            self.last_usage = usage;
             self.last_arena = arena;
         }
     }
@@ -3333,18 +3373,22 @@ impl Timer {
             return observe();
         }
         let before_wall = Instant::now();
-        let before_cpu = process_cpu_secs();
-        let before_faults = minor_faults();
+        let before_usage = resource_usage();
         let before_arena = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
         let result = observe();
-        let cpu_delta = (process_cpu_secs() - before_cpu).max(0.0);
-        let fault_delta = (minor_faults() - before_faults).max(0);
+        let after_usage = resource_usage();
         let arena_after = bald_input::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
         let elapsed = before_wall.elapsed();
         self.start += elapsed;
         self.last += elapsed;
-        self.last_cpu += cpu_delta;
-        self.last_minflt += fault_delta;
+        self.last_usage.own.cpu_secs +=
+            (after_usage.own.cpu_secs - before_usage.own.cpu_secs).max(0.0);
+        self.last_usage.children.cpu_secs +=
+            (after_usage.children.cpu_secs - before_usage.children.cpu_secs).max(0.0);
+        self.last_usage.own.minor_faults +=
+            (after_usage.own.minor_faults - before_usage.own.minor_faults).max(0);
+        self.last_usage.children.minor_faults +=
+            (after_usage.children.minor_faults - before_usage.children.minor_faults).max(0);
         self.last_arena = self
             .last_arena
             .saturating_add(arena_after.saturating_sub(before_arena));
@@ -3354,12 +3398,4 @@ impl Timer {
 
 fn wall_duration_ns(duration: std::time::Duration) -> u64 {
     duration.as_nanos().min(u64::MAX as u128) as u64
-}
-
-fn minor_faults() -> i64 {
-    unsafe {
-        let mut ru: libc::rusage = std::mem::zeroed();
-        libc::getrusage(libc::RUSAGE_SELF, &mut ru);
-        ru.ru_minflt
-    }
 }

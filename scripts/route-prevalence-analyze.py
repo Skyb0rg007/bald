@@ -115,7 +115,10 @@ def analyze(manifest_path: Path) -> dict[str, Any]:
             raise ValueError(f"route checksum mismatch: {route_path}")
         with route_path.open(encoding="utf-8") as source:
             record = json.load(source)
-        if record.get("schema") != "bald.workload-shape" or record.get("version") != 5:
+        if (
+            record.get("schema") != "bald.workload-shape"
+            or record.get("version") not in {5, 6}
+        ):
             raise ValueError(f"unexpected route schema: {route_path}")
         population = str(entry["population"])
         project = f"{population}/{entry['project']}"

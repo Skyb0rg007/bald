@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-287 rounds of updates follow, newest first. This section is the distillation:
+289 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -148,6 +148,13 @@ others structurally could not see:
    `/dev/shm`, and produced misleading W10 failures. Cold wall, A/B, and
    thread-count harnesses now set `BALD_CACHE=0`; the total-CPU harness keeps
    production defaults but drains the descendant cgroup before cleanup.
+8. **Timing the launcher around the linker.** The captured-application harness
+   used to start a new Python replay process inside every timed sample. That
+   fixed cost largely cancels in milliseconds but pulls a ratio toward 1.0;
+   on nethogs it hid almost half of Bald's relative lead. Construct the
+   recorded compiler command before starting the clock and exec it directly.
+   Also name the scope honestly: a compiler capture measures driver plus
+   linker, while the fixed scorecard invokes the linker itself.
 
 ### Attribution recipes
 
@@ -173,10 +180,96 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-14 (round 289): repair captured-link and LTO resource accounting
+
+Two independent accounting errors survived because both biased the story in
+plausible directions.
+
+First, `BALD_STATS` used `getrusage(RUSAGE_SELF)`. GCC LTO runs WPA and LTRANS
+in descendants, so Doxygen's 11.5-second `lto` bucket printed `x0.02 cpus` and
+only Bald's 18,110 minor faults. It was then incorrectly described as an
+external, immutable GCC floor. The wall time was real, but the inference was
+not: the linker chooses plugin resolutions, options, subprocess environment,
+partitioning, and concurrency, and the last three linker-side routes already
+changed that bucket materially.
+
+Schema-v6 phase records now charge self plus reaped descendants to `cpu_ns`
+and `minor_faults`, retain the descendant portions separately, and declare the
+process-tree scope in the record. A direct Doxygen check reports 11,725.53 ms
+at `x14.65 cpus`, of which `x14.61` is child work, plus 2,252,995 minor faults,
+2,234,824 of them in descendants. Ordinary non-LTO phase records are unchanged
+apart from the explicit schema.
+
+Second, `bench-captured-apps.py` timed a fresh Python interpreter which then
+execed the captured compiler. It now constructs the identical rewritten argv
+before the clock and starts the recorded compiler directly. Thirty-one paired
+nethogs links with unchanged PGO Wild and Bald binaries expose the size of the
+mistake:
+
+| launcher inside timed region | Wild ms | Bald ms | paired Bald/Wild |
+|---|---:|---:|---:|
+| Python replay + compiler driver | 62.31 | 50.92 | 0.79383 |
+| compiler driver directly | 23.49 | 12.92 | 0.56111 |
+
+The harness report is now schema v3 and records its exact scope, launcher,
+CPU affinity, start/end load, warmed-by-probe page-cache condition, fresh
+output/cache-off policy, environment scrub, LTO mode, and the important
+limitation that generic captured outputs receive ELF validation rather than
+behavioral execution. The fixed `bench-scorecard.py` was already direct-linker,
+environment-scrubbed, cgroup-accounted, and execution-verified, so this launcher
+bug does not affect its published standings.
+
+The semantic audit also corrected the population denominator. The current
+Wild exclusion is intentionally based on `-rdynamic` semantics, not a Redis
+name. Twelve of 138 discovered links request executable exports that Wild
+does not emit correctly: fastfetch, fio, htop, irssi, lighttpd, nmap, Redis,
+sysbench, Valkey, wrk, xplr, and zsh. Therefore the earlier claim of 137
+comparable links (only Redis excluded) is stale; the valid cross-linker
+population has 126 rows. Reaggregating the old report on those same 126 gives
+0.59708 geomean and 125 raw wins before correcting its launcher.
+
+The corrected five-pair run with the final round-288 Bald and current PGO Wild
+has 126/126 successful comparisons and 126 Bald wins. Bald/Wild is 0.49586
+geomean (**50.41% faster**) and 0.49374 median. The closest row is cargo-udeps
+at 0.83776 (**16.22% faster**), followed by git-branchless at 0.79602. The
+change from the old 0.59708 same-set aggregate is not purely a harness effect:
+that older report predates the recent GCC LTO routing, while the controlled
+nethogs table above holds both linker binaries fixed. The canonical corrected
+report is `/tmp/bald-accounting-full137-vs-wild-5.json` (the historical
+filename says 137; the report itself correctly contains 126 comparisons and
+12 exclusions).
+
+The four comparable GCC auto-LTO applications were also rerun through the
+corrected direct-compiler launcher for three pairs. Bald/Wild is 0.79980
+geomean (**20.02% faster**), effectively identical to round 288's old-launcher
+0.79978: btop 0.83964, ccache 0.75876, Doxygen 0.88908, and tmux 0.72243.
+That is the expected control—20-40 ms of launcher overhead matters on nethogs,
+not on 1.2-12.9-second LTO links. The report is
+`/tmp/gcc-lto-accounting-corrected-vs-wild-3.json`.
+
+The stats correction is dormant on an ordinary link. An exact PGO rebuild of
+the preceding `6328489` commit was interleaved for 31 pairs against the
+corrected build; all outputs executed successfully. The paired new/old ratios
+were W6 1.001, W8 0.965, and W10 0.999. Treat that as performance-neutral:
+there is no consistent normal-link regression, and the apparent W8 gain is
+not attributed to accounting-only source changes. Baseline and corrected
+binary SHA-256 values were `22ef38bc45d4` and `9e2b09f3b638` respectively.
+
+An audit of the remaining replay-helper call sites found no second standings
+bug. The prevalence and relocation tools use the helper to reproduce compiler
+commands, but make routing decisions from Bald's in-process schema-v6 phase
+records; their outer replay wall is either diagnostic metadata or ignored.
+The fixed scorecard and the ordinary A/B, thread, CPU, and PMU harnesses launch
+their measured linker directly. The CPU and PMU harnesses already use cgroups
+and wait for descendants, which remains the authoritative way to include
+forked work that outlives a linker's parent process.
+
 ## Update - 2026-08-14 (round 288): route large GCC LTO through transparent huge pages
 
-The remaining Doxygen time is inside two dependent GCC stages, not Bald's
-linker core. `-ftime-report` puts whole-program analysis at about 6.3 seconds,
+The remaining Doxygen time is inside two dependent GCC stages invoked through
+Bald's plugin orchestration rather than its ordinary ELF core. It is still
+linker-controlled end-to-end work. `-ftime-report` puts whole-program analysis
+at about 6.3 seconds,
 followed by a 5.8-second LTRANS critical path. Monitoring the 128 streamed
 partitions every 5 ms found that GCC emits them only from 5.85 to 6.19 seconds,
 at the end of WPA, so producer/consumer overlap can recover at most a few
@@ -251,9 +344,12 @@ confirmation is `/tmp/gcc-lto-thp-finalsource-vs-wild-3-round288.json`.
 
 ## Update - 2026-08-14 (round 287): cap saturated GCC LTO backend concurrency
 
-Doxygen's 12.9-second link is not a Bald linker bottleneck. `BALD_STATS`
-attributes 12,905 ms to the GCC plugin/LTO backend and only about 35 ms to
-Bald's parse, resolve, layout, and write phases combined. The preceding route
+Doxygen's 12.9-second link is dominated by Bald-controlled GCC plugin work.
+`BALD_STATS` attributes 12,905 ms of wall time to the GCC plugin/LTO backend
+and only about 35 ms to Bald's parse, resolve, layout, and write phases
+combined. Round 289 corrects the omitted descendant CPU/fault accounting and
+the resulting false claim that this bucket was an immutable floor. The
+preceding route
 already gives this 168-unit, 145-MB IR set GCC's 128 balanced partitions;
 raising the partition cap to 160-256 had not helped.
 

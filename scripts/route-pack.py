@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3, 4, 5}
+VERSIONS = {1, 2, 3, 4, 5, 6}
 
 
 def sha256(path: Path) -> str:
@@ -40,9 +40,9 @@ def validate_route(record: dict, path: Path) -> None:
             raise ValueError(f"{path}: invalid speculative_workers")
     if version >= 5:
         if "speculative_workers" in route:
-            raise ValueError(f"{path}: schema v5 retains speculative_workers")
+            raise ValueError(f"{path}: schema v5+ retains speculative_workers")
         if "intermediate_workers" not in route or "refinement_phase" not in route:
-            raise ValueError(f"{path}: schema v5 lacks refinement fields")
+            raise ValueError(f"{path}: schema v5+ lacks refinement fields")
         intermediate = route["intermediate_workers"]
         phase = route["refinement_phase"]
         if intermediate is not None and (
@@ -53,6 +53,18 @@ def validate_route(record: dict, path: Path) -> None:
             raise ValueError(f"{path}: invalid refinement_phase")
         if (intermediate is None) != (phase is None):
             raise ValueError(f"{path}: inconsistent refinement fields")
+    if version >= 6:
+        measurement = record.get("measurement", {})
+        if measurement != {
+            "cpu_scope": "process-tree",
+            "minor_fault_scope": "process-tree",
+        }:
+            raise ValueError(f"{path}: schema v6 has invalid measurement scope")
+        if any(
+            "child_cpu_ns" not in sample or "child_minor_faults" not in sample
+            for sample in record.get("phases", [])
+        ):
+            raise ValueError(f"{path}: schema v6 lacks child resource counters")
 
 
 def main() -> int:

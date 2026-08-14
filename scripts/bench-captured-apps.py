@@ -5,7 +5,8 @@ The capture population is intentionally external to the repository: complete
 Rust application links preserve gigabytes of inputs. This driver discovers
 the substantial final executables, probes both linkers, rotates workload and
 arm order between rounds, validates every fresh output as ELF, and retains all
-raw samples in JSON.
+raw samples in JSON. The timed process is the recorded compiler driver itself;
+the Python replay helper is deliberately not part of each sample.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ import random
 import re
 import statistics
 import subprocess
-import sys
 import time
 from typing import Any
 
@@ -33,6 +33,13 @@ SOURCE_SUFFIXES = {
     ".m", ".mm", ".s", ".sx",
     ".f", ".for", ".ftn", ".f90", ".f95", ".f03", ".f08",
     ".go", ".rs", ".i", ".ii",
+}
+SCRUBBED_ENVIRONMENT = {
+    "CC", "CFLAGS", "COLLECT_GCC", "COLLECT_GCC_OPTIONS", "COMPILER_PATH",
+    "CPATH", "CPLUS_INCLUDE_PATH", "CXX", "CXXFLAGS", "GCC_EXEC_PREFIX",
+    "GLIBC_TUNABLES", "GOMP_CPU_AFFINITY", "LIBRARY_PATH", "LD_PRELOAD",
+    "MALLOC_ARENA_MAX", "MALLOC_CONF", "OMP_NUM_THREADS", "OMP_PLACES",
+    "OMP_PROC_BIND", "RAYON_NUM_THREADS", "TEMP", "TMP", "TMPDIR",
 }
 
 
@@ -129,6 +136,65 @@ def compiles_source(capture: dict[str, Any]) -> bool:
     )
 
 
+def replay_arguments(arguments: list[str]) -> list[str]:
+    """Remove output and linker-selection options owned by the harness."""
+    result: list[str] = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == "-o" and index + 1 < len(arguments):
+            index += 2
+            continue
+        if argument.startswith("-o") and len(argument) > 2:
+            index += 1
+            continue
+        if argument in {"-B", "-fuse-ld"} and index + 1 < len(arguments):
+            index += 2
+            continue
+        if argument.startswith("-B") and len(argument) > 2:
+            index += 1
+            continue
+        if argument.startswith("-fuse-ld="):
+            index += 1
+            continue
+        result.append(argument)
+        index += 1
+    return result
+
+
+def compiler_command(
+    capture: dict[str, Any], driver: Path, output: Path
+) -> tuple[list[str], Path]:
+    compiler = Path(str(capture["compiler"]))
+    arguments = capture.get("arguments")
+    if not compiler.is_file() or not os.access(compiler, os.X_OK):
+        raise RuntimeError(f"recorded compiler is not executable: {compiler}")
+    if not isinstance(arguments, list) or not all(
+        isinstance(argument, str) for argument in arguments
+    ):
+        raise RuntimeError("capture arguments are malformed")
+    cwd = Path(str(capture["cwd"]))
+    return (
+        [
+            str(compiler),
+            f"-B{driver.resolve()}",
+            *replay_arguments(arguments),
+            "-o",
+            str(output),
+        ],
+        cwd,
+    )
+
+
+def lto_mode(capture: dict[str, Any]) -> str | None:
+    modes = [
+        argument
+        for argument in capture.get("arguments", [])
+        if argument == "-flto" or argument.startswith("-flto=")
+    ]
+    return modes[-1] if modes else None
+
+
 def discover(root: Path) -> list[dict[str, Any]]:
     """Choose application outputs, excluding build scripts and proc macros.
 
@@ -214,6 +280,8 @@ def discover(root: Path) -> list[dict[str, Any]]:
                 "argument_count": argument_count,
                 "direct_file_count": len(files),
                 "direct_input_bytes": sum(item.stat().st_size for item in files),
+                "compiler": str(capture.get("compiler", "")),
+                "lto_mode": lto_mode(capture),
                 "a_ms": [],
                 "b_ms": [],
                 "a_output_bytes": [],
@@ -318,35 +386,29 @@ def clean_output(path: Path) -> None:
 
 def run_one(
     *,
-    replay: Path,
     driver: Path,
-    capture: Path,
+    capture: dict[str, Any],
     output: Path,
     timeout: int,
 ) -> tuple[float, bool, int, str]:
     clean_output(output)
     environment = os.environ.copy()
     for name in list(environment):
-        if name.startswith("BALD_") or name in {
-            "RAYON_NUM_THREADS", "LD_PRELOAD", "MALLOC_CONF", "MALLOC_ARENA_MAX"
-        }:
+        if (
+            name.startswith(("BALD_", "WILD_", "OMP_", "GOMP_"))
+            or name in SCRUBBED_ENVIRONMENT
+        ):
             environment.pop(name, None)
     environment["BALD_CACHE"] = "0"
-    command = [
-        sys.executable,
-        str(replay),
-        "--capture",
-        str(capture),
-        "--linker-dir",
-        str(driver),
-        "--",
-        "-o",
-        str(output),
-    ]
+    try:
+        command, cwd = compiler_command(capture, driver, output)
+    except (KeyError, OSError, RuntimeError, TypeError) as error:
+        return 0.0, False, 0, str(error)
     started = time.perf_counter_ns()
     try:
         completed = subprocess.run(
             command,
+            cwd=cwd,
             env=environment,
             check=False,
             stdout=subprocess.DEVNULL,
@@ -404,7 +466,6 @@ def write_report(path: Path, report: dict[str, Any]) -> None:
 
 def main() -> int:
     args = parse_args()
-    replay = Path(__file__).with_name("route-replay-compiler.py")
     for driver in (args.linker_a, args.linker_b):
         if not (driver / "ld").exists():
             raise SystemExit(f"linker directory has no ld: {driver}")
@@ -468,14 +529,20 @@ def main() -> int:
         f"from {len(args.capture_root)} capture root(s)",
         flush=True,
     )
+    start_load = os.getloadavg()
+    affinity = (
+        sorted(os.sched_getaffinity(0))
+        if hasattr(os, "sched_getaffinity")
+        else None
+    )
 
     active: list[int] = []
     for index, workload in enumerate(workloads):
         output = args.output_root / f"{index:03d}.output"
-        capture = Path(workload["capture_path"])
-        a = run_one(replay=replay, driver=args.linker_a, capture=capture,
+        capture = workload["capture"]
+        a = run_one(driver=args.linker_a, capture=capture,
                     output=output, timeout=args.timeout)
-        b = run_one(replay=replay, driver=args.linker_b, capture=capture,
+        b = run_one(driver=args.linker_b, capture=capture,
                     output=output, timeout=args.timeout)
         if a[1] and b[1]:
             active.append(index)
@@ -491,7 +558,7 @@ def main() -> int:
         print(f"round {round_index + 1}/{args.runs}", flush=True)
         for index in order:
             workload = workloads[index]
-            capture = Path(workload["capture_path"])
+            capture = workload["capture"]
             output = args.output_root / f"{index:03d}.output"
             arms = (("a", args.linker_a), ("b", args.linker_b))
             if (round_index + index) & 1:
@@ -499,7 +566,6 @@ def main() -> int:
             pair: dict[str, tuple[float, bool, int, str]] = {}
             for tag, driver in arms:
                 pair[tag] = run_one(
-                    replay=replay,
                     driver=driver,
                     capture=capture,
                     output=output,
@@ -522,7 +588,7 @@ def main() -> int:
     ratios = [row["paired_b_over_a"] for row in successful]
     report = {
         "schema": "bald.captured-app-benchmark",
-        "version": 2,
+        "version": 3,
         # Retain the singular field for consumers of version 1 reports.
         "capture_root": (
             str(args.capture_root[0].resolve())
@@ -536,6 +602,19 @@ def main() -> int:
                      "sha256": sha256(args.linker_b / "ld")},
         "runs": args.runs,
         "seed": args.seed,
+        "measurement": {
+            "timed_scope": "compiler-driver-and-selected-linker",
+            "launcher": "direct-compiler-exec",
+            "fresh_output": True,
+            "bald_cache": False,
+            "input_page_cache": "warmed-by-probe",
+            "validation": "successful-exit-and-elf-magic",
+            "cpu_affinity": affinity,
+            "host_load_start": start_load,
+            "host_load_end": os.getloadavg(),
+            "scrubbed_environment": sorted(SCRUBBED_ENVIRONMENT),
+            "scrubbed_environment_prefixes": ["BALD_", "WILD_", "OMP_", "GOMP_"],
+        },
         "exclusions": exclusions,
         "results": rows,
         "summary": {

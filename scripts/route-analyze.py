@@ -19,7 +19,7 @@ from typing import Iterator
 
 
 SCHEMA = "bald.workload-shape"
-VERSIONS = {1, 2, 3, 4, 5}
+VERSIONS = {1, 2, 3, 4, 5, 6}
 VARIABLE_GROUPS = {"pid", "recorded_unix_ns", "workload_id", "route", "phases"}
 
 
@@ -94,9 +94,9 @@ def validate(record: dict, source: Path) -> None:
             )
     if version >= 5:
         if "speculative_workers" in route:
-            raise ValueError(f"{source}: schema v5 route retains speculative_workers")
+            raise ValueError(f"{source}: schema v5+ route retains speculative_workers")
         if "intermediate_workers" not in route or "refinement_phase" not in route:
-            raise ValueError(f"{source}: schema v5 route lacks refinement fields")
+            raise ValueError(f"{source}: schema v5+ route lacks refinement fields")
         intermediate = route["intermediate_workers"]
         phase = route["refinement_phase"]
         if intermediate is not None and (
@@ -111,6 +111,18 @@ def validate(record: dict, source: Path) -> None:
             raise ValueError(
                 f"{source}: intermediate workers and refinement phase must agree"
             )
+    if version >= 6:
+        measurement = record.get("measurement", {})
+        if measurement != {
+            "cpu_scope": "process-tree",
+            "minor_fault_scope": "process-tree",
+        }:
+            raise ValueError(f"{source}: schema v6 has invalid measurement scope")
+        if any(
+            "child_cpu_ns" not in sample or "child_minor_faults" not in sample
+            for sample in record.get("phases", [])
+        ):
+            raise ValueError(f"{source}: schema v6 lacks child resource counters")
 
 
 def elapsed_ns(record: dict, objective: str) -> int:

@@ -291,7 +291,7 @@ def main() -> int:
                 schema_version = int(record.get("version", 0))
                 if (
                     record.get("schema") != "bald.workload-shape"
-                    or schema_version not in range(1, 6)
+                    or schema_version not in range(1, 7)
                 ):
                     raise RuntimeError(
                         f"{name} recorded an unsupported schema: "
@@ -329,7 +329,7 @@ def main() -> int:
                     or "refinement_phase" not in route
                     or (actual_intermediate is None) != (actual_refinement is None)
                 ):
-                    raise RuntimeError(f"{name} schema v5 route is invalid: {route}")
+                    raise RuntimeError(f"{name} schema v5+ route is invalid: {route}")
                 if kind == "single" and (
                     lifecycle != "single"
                     or actual_bootstrap != workers

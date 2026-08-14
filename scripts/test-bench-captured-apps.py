@@ -69,6 +69,26 @@ def main() -> None:
     assert BENCHMARK.logical_project_name("008-pueue") == "pueue"
     assert BENCHMARK.logical_project_name("pueue") == "pueue"
     assert BENCHMARK.logical_binary_name("pueued-0123456789abcdef") == "pueued"
+    assert BENCHMARK.replay_arguments([
+        "old.o", "-o", "old", "-B", "/old", "-fuse-ld=lld", "new.o"
+    ]) == ["old.o", "new.o"]
+    command, cwd = BENCHMARK.compiler_command(
+        {
+            "compiler": "/usr/bin/cc",
+            "cwd": "/tmp",
+            "arguments": ["old.o", "-oold", "-B/old", "-fuse-ld", "lld"],
+        },
+        Path("/new/linker"),
+        Path("/new/output"),
+    )
+    assert command == [
+        "/usr/bin/cc",
+        "-B/new/linker",
+        "old.o",
+        "-o",
+        "/new/output",
+    ]
+    assert cwd == Path("/tmp")
 
     with tempfile.TemporaryDirectory() as temporary_text:
         temporary = Path(temporary_text)
