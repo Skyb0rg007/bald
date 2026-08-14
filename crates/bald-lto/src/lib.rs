@@ -10,7 +10,7 @@
 use anyhow::{Result, bail};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 // --- plugin-api.h constants -------------------------------------------------
@@ -376,6 +376,41 @@ fn anon_fd() -> Result<OwnedFd> {
     Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(raw) })
 }
 
+/// Descriptor for a plugin claim, avoiding a second copy when the bytes
+/// already have an exact standalone backing file.
+///
+/// Direct LTO objects are mmaped from their input path. Archive members are
+/// materialized by the caller before they reach this API. In both cases the
+/// plugin can read that file directly; the memfd fallback is only for an
+/// unusual caller whose name is not a file (or no longer matches its view).
+fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
+    if let Ok(file) = std::fs::File::open(Path::new(name))
+        && file
+            .metadata()
+            .is_ok_and(|metadata| metadata.len() == data.len() as u64)
+    {
+        return Ok(file.into());
+    }
+
+    let fd = anon_fd()?;
+    let mut written = 0usize;
+    while written < data.len() {
+        let n = unsafe {
+            libc::write(
+                fd.as_raw_fd(),
+                data[written..].as_ptr() as *const c_void,
+                data.len() - written,
+            )
+        };
+        if n <= 0 {
+            bail!("writing LTO input to memfd failed");
+        }
+        written += n as usize;
+    }
+    unsafe { libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET) };
+    Ok(fd)
+}
+
 #[cfg(not(target_os = "linux"))]
 fn anon_fd() -> Result<OwnedFd> {
     let mut tmpl: Vec<u8> = b"/tmp/bald-lto-input.XXXXXX\0".to_vec();
@@ -570,24 +605,10 @@ impl LtoPlugin {
             state.claiming = Some(idx);
             state.claimed_current = false;
         }
-        // An anonymous fd gives the plugin a real fd + offset 0 view of the
-        // bytes (archive members have no standalone file to open).
-        let fd: OwnedFd = anon_fd()?;
-        let mut written = 0usize;
-        while written < data.len() {
-            let n = unsafe {
-                libc::write(
-                    fd.as_raw_fd(),
-                    data[written..].as_ptr() as *const c_void,
-                    data.len() - written,
-                )
-            };
-            if n <= 0 {
-                bail!("writing LTO input to memfd failed");
-            }
-            written += n as usize;
-        }
-        unsafe { libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET) };
+        // Normal inputs already have exact standalone backing files. Reuse
+        // them instead of copying every IR object into a memfd; the fallback
+        // still supports non-file callers of this crate.
+        let fd = claim_fd(name, data)?;
 
         let cfile_name = CString::new(name)?;
         let file = LdPluginInputFile {
