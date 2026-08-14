@@ -173,6 +173,82 @@ others structurally could not see:
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
 
+## Update - 2026-08-14 (round 288): route large GCC LTO through transparent huge pages
+
+The remaining Doxygen time is inside two dependent GCC stages, not Bald's
+linker core. `-ftime-report` puts whole-program analysis at about 6.3 seconds,
+followed by a 5.8-second LTRANS critical path. Monitoring the 128 streamed
+partitions every 5 ms found that GCC emits them only from 5.85 to 6.19 seconds,
+at the end of WPA, so producer/consumer overlap can recover at most a few
+tenths. The critical partition is effectively one indivisible, Flex-generated
+`scannerYYlex` function (168,369 bytes of machine code). Lowering GCC's maximum
+partition weight from 1,000,000 through 64,000, raising the partition count to
+320, changing streaming parallelism, changing LTO compression, reordering
+LTRANS jobs, `-pipe`, tmpfs, affinity, and alternative partition algorithms
+did not split or materially shorten it. Disabling its expensive RTL passes
+would weaken the requested `-O3` output and was rejected.
+
+The productive remaining dimension was the allocator inherited by GCC's
+subprocesses. On Linux/glibc, `glibc.malloc.hugetlb=1` advises transparent huge
+pages for malloc's large arenas; retaining allocations below 64 MiB in those
+arenas avoids scattering compiler IR across ordinary mmap allocations. An
+isolated phase run reduced WPA from about 6.29 to 5.96 seconds and the scanner
+LTRANS from about 5.63 to 5.35 seconds. Kernel-wide `always` THP, larger heap
+padding, larger tcaches, GCC garbage-collection thresholds, and direct hugetlb
+mode added no repeatable benefit.
+
+Bald now supplies
+`glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864` only to GCC's
+wrapper/compiler children when the existing automatic executable-LTO route
+has at least 16 MiB of claimed IR. Bald itself was already running before the
+tunables are installed. Smaller Ninja, iotop, and htop inputs remain on glibc's
+defaults; explicit LTO routing remains untouched. An existing user
+`hugetlb` or `mmap_threshold` setting wins, while unrelated `GLIBC_TUNABLES`
+entries are preserved.
+
+Five final prior-Bald/new-Bald pairs succeeded with unchanged Bald output
+sizes. The new route wins all four eligible rows; htop is below the byte gate
+and is neutral. The equal-workload geomean is 0.96998 (**3.00% faster**).
+A separate seven-pair Doxygen confirmation is 12,143.04 versus 11,590.62 ms,
+ratio 0.95623 (**4.38% faster**).
+
+| application | prior Bald ms | new Bald ms | paired new/old |
+|---|---:|---:|---:|
+| btop | 1,750.73 | 1,663.78 | 0.94995 (**5.00% faster**) |
+| ccache | 1,259.41 | 1,247.74 | 0.98346 (**1.65% faster**) |
+| Doxygen | 12,129.37 | 11,544.13 | 0.95112 (**4.89% faster**) |
+| tmux | 1,598.71 | 1,511.48 | 0.96461 (**3.54% faster**) |
+| htop | 411.29 | 415.85 | 1.00177 (neutral, route excluded) |
+
+Against current source-matched PGO Wild, all four semantically comparable
+rows win. The longer five-pair run has a 0.79325 geomean (**20.68% faster**);
+a three-pair confirmation after non-UTF-8 environment hardening measures the
+exact final source at 0.79978 (**20.02% faster**). This meets the population
+target, not the stronger claim that every member is 20% faster: final-source
+btop leads by 15.56% and Doxygen by 10.87%. Htop remains excluded because Wild
+omits its required executable dynamic exports.
+
+| application | PGO Wild ms | PGO Bald ms | paired Bald/Wild |
+|---|---:|---:|---:|
+| tmux | 2,117.21 | 1,523.31 | 0.73302 (**26.70% faster**) |
+| ccache | 1,660.08 | 1,231.07 | 0.74157 (**25.84% faster**) |
+| btop | 1,963.23 | 1,651.28 | 0.84445 (**15.56% faster**) |
+| Doxygen | 13,006.08 | 11,573.20 | 0.89132 (**10.87% faster**) |
+
+Two source-matched PGO regenerations were rejected. Training with btop moved
+unchanged tmux to 1.00733 and htop to 1.01699 versus the committed profile;
+training with Doxygen still moved htop to 1.01182 over seven pairs. The
+retained profile keeps htop neutral and every admitted allocator route faster;
+its SHA-256 remains
+`4ea282e33b1105e8977b18901692ed0cd0a1aefde2d9107cbf89318fb9a1c0ec`.
+Final Bald SHA-256 is
+`aeeef3580fabf516a5728615ecd9fe677b816d2fe4430d43ec09145adf972b44`.
+The complete suite is green. Canonical raw reports are
+`/tmp/gcc-lto-thp-ab-5-round288.json`,
+`/tmp/doxygen-thp-production-ab-7-round288.json`, and
+`/tmp/gcc-lto-thp-vs-wild-5-round288.json`; the exact-final-source
+confirmation is `/tmp/gcc-lto-thp-finalsource-vs-wild-3-round288.json`.
+
 ## Update - 2026-08-14 (round 287): cap saturated GCC LTO backend concurrency
 
 Doxygen's 12.9-second link is not a Bald linker bottleneck. `BALD_STATS`
