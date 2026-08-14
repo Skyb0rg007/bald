@@ -518,6 +518,24 @@ mod input_estimate_tests {
         );
         assert_eq!(probes.get(), 300);
     }
+
+    #[test]
+    fn compact_gc_links_use_a_tight_reservation() {
+        assert_eq!(compact_gc_prepopulate_mib(177, 340 << 20), None);
+        assert_eq!(compact_gc_prepopulate_mib(176, 340 << 20), Some(112));
+        assert_eq!(compact_gc_prepopulate_mib(130, 63 << 20), None);
+        assert_eq!(compact_gc_prepopulate_mib(109, 77 << 20), Some(32));
+        assert_eq!(compact_gc_prepopulate_mib(148, 120 << 20), Some(48));
+        assert_eq!(compact_gc_prepopulate_mib(122, 340 << 20), Some(112));
+    }
+
+    #[test]
+    fn compact_archive_links_use_a_bounded_reservation() {
+        assert_eq!(compact_archive_prepopulate_mib((192 << 20) - 1), None);
+        assert_eq!(compact_archive_prepopulate_mib(268 << 20), Some(128));
+        assert_eq!(compact_archive_prepopulate_mib(558 << 20), Some(192));
+        assert_eq!(compact_archive_prepopulate_mib(1060 << 20), Some(192));
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -738,26 +756,34 @@ fn start_layout_prepopulate(
         Some(0) => return Ok(None),
         Some(mib) => mib,
         None => {
-            // Starting early reserves disk space and adds faulting traffic to
-            // every phase. It pays when a long many-object layout can hide
-            // the faults of a substantial output. Rust compiler-driver links
-            // put their runtime and standard-library archives at the command
-            // tail, so the final 96 inputs distinguish the applications with
-            // enough output work far better than the old first-64 sample.
-            // Only a positive endpoint gate pays to price the middle.
-            let mut head_input_bytes = 0u64;
-            let Some(total_input_bytes) =
-                layout_prepopulate_input_bytes(args.inputs.len(), |index| {
-                    let bytes = input_size_estimate(&args.inputs[index]);
-                    if index < 64 {
-                        head_input_bytes = head_input_bytes.saturating_add(bytes);
-                    }
-                    bytes
-                })
-            else {
-                return Ok(None);
-            };
-            layout_prepopulate_mib_for_shape(args.inputs.len(), total_input_bytes, head_input_bytes)
+            if let Some(mib) = compact_layout_prepopulate_mib(args) {
+                mib
+            } else {
+                // Starting early reserves disk space and adds faulting traffic to
+                // every phase. It pays when a long many-object layout can hide
+                // the faults of a substantial output. Rust compiler-driver links
+                // put their runtime and standard-library archives at the command
+                // tail, so the final 96 inputs distinguish the applications with
+                // enough output work far better than the old first-64 sample.
+                // Only a positive endpoint gate pays to price the middle.
+                let mut head_input_bytes = 0u64;
+                let Some(total_input_bytes) =
+                    layout_prepopulate_input_bytes(args.inputs.len(), |index| {
+                        let bytes = input_size_estimate(&args.inputs[index]);
+                        if index < 64 {
+                            head_input_bytes = head_input_bytes.saturating_add(bytes);
+                        }
+                        bytes
+                    })
+                else {
+                    return Ok(None);
+                };
+                layout_prepopulate_mib_for_shape(
+                    args.inputs.len(),
+                    total_input_bytes,
+                    head_input_bytes,
+                )
+            }
         }
     };
     // At this point the predicted mapping is large enough that output-order
@@ -779,6 +805,84 @@ fn start_layout_prepopulate(
     let prepared = output::LayoutPrepopulate::start(&args.output, mib << 20, prepopulate_workers)?;
     input::configure_random_mmap_input(streaming_write && prepared.is_some());
     Ok(prepared)
+}
+
+/// A small command can still hide a substantial output behind either Rust's
+/// many GC-able rlibs or a few enormous C++ archives. These shapes need much
+/// tighter reservations than the giant-output route's 512-MiB floor.
+const COMPACT_GC_MAX_INPUTS: usize = 176;
+const COMPACT_ARCHIVE_MAX_INPUTS: usize = 100;
+
+fn compact_layout_prepopulate_mib(args: &args::Args) -> Option<usize> {
+    const GENERAL_MIN_INPUTS: usize = 200;
+    if args.inputs.len() >= GENERAL_MIN_INPUTS {
+        return None;
+    }
+
+    if args.gc_sections {
+        if args.inputs.len() > COMPACT_GC_MAX_INPUTS {
+            return None;
+        }
+        let total_bytes = args.inputs.iter().fold(0u64, |bytes, input| {
+            bytes.saturating_add(input_size_estimate(input))
+        });
+        return compact_gc_prepopulate_mib(args.inputs.len(), total_bytes);
+    }
+
+    if args.inputs.len() > COMPACT_ARCHIVE_MAX_INPUTS {
+        return None;
+    }
+
+    // Non-GC links are much less predictable: H2O carries 152 MiB of direct
+    // input but emits only 15 MiB. Restrict this route to explicit large
+    // archives, the common shape shared by Doxygen, Cppcheck and Aria2. Path
+    // checks are free of metadata traffic; only `.a` inputs are stat'd.
+    let archive_bytes = args.inputs.iter().fold(0u64, |bytes, input| {
+        let bald_args::InputKind::File(path) = &input.kind else {
+            return bytes;
+        };
+        if !std::path::Path::new(path)
+            .extension()
+            .is_some_and(|extension| extension == "a")
+        {
+            return bytes;
+        }
+        bytes.saturating_add(
+            std::fs::metadata(path)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0),
+        )
+    });
+    compact_archive_prepopulate_mib(archive_bytes)
+}
+
+fn compact_gc_prepopulate_mib(inputs: usize, total_input_bytes: u64) -> Option<usize> {
+    const MIN_TOTAL_BYTES: u64 = 64 << 20;
+    if inputs > COMPACT_GC_MAX_INPUTS || total_input_bytes < MIN_TOTAL_BYTES {
+        return None;
+    }
+    let headroom = if total_input_bytes < 96 << 20 {
+        8 << 20
+    } else {
+        16 << 20
+    };
+    let predicted_mib = total_input_bytes
+        .saturating_div(4)
+        .saturating_add(headroom)
+        .div_ceil(1 << 20);
+    Some(predicted_mib.next_multiple_of(16).clamp(32, 192) as usize)
+}
+
+fn compact_archive_prepopulate_mib(archive_bytes: u64) -> Option<usize> {
+    const MIN_ARCHIVE_BYTES: u64 = 192 << 20;
+    if archive_bytes < MIN_ARCHIVE_BYTES {
+        return None;
+    }
+    let predicted_mib = archive_bytes
+        .saturating_div(4)
+        .saturating_add(48 << 20)
+        .div_ceil(1 << 20);
+    Some(predicted_mib.next_multiple_of(16).clamp(80, 192) as usize)
 }
 
 fn layout_prepopulate_input_bytes(
