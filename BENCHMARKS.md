@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-284 rounds of updates follow, newest first. This section is the distillation:
+285 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,65 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 285): route GCC's automatic LTO into enough balanced partitions
+
+Ninja's near-tie was not an ordinary linker bottleneck. `BALD_STATS` attributes
+1,213 ms of its roughly 1,226-ms link to GCC's LTO plugin; Bald's own parse,
+resolution, layout, and write work totals about 4 ms. Exec tracing showed that
+Bald and Wild pass the same plugin options, both request `-fwpa=96`, and both
+receive only six LTRANS jobs. Their six streamed LTO partitions are
+byte-identical. Changing the nominal worker width above six is consequently
+neutral: fixed widths 6, 8, 12, 16, and 32 all reproduce `-flto=auto`'s
+roughly 1.24-second result, while widths 1, 2, and 4 are progressively slower.
+
+The useful routing dimension is GCC's partition granularity. Its production
+`balanced` partitioner defaults to a 10,000-estimated-instruction minimum,
+which prevents a many-core host from seeing enough independent code-generation
+jobs. Lowering that minimum retains balanced whole-program partitioning while
+exposing the parallelism the user requested with `-flto=auto`. On Ninja the
+sweep moved monotonically from 1,236 ms at 10,000 through 1,007 at 8,000,
+882 at 5,000, and 713 at 4,000 to 512 ms at 2,000. A 1,000 minimum creates 60
+partitions but is no faster. The discarded `-flto-partition=max` experiment
+was 580 ms, slower than tuned balanced partitioning and documented by GCC as
+an internal-testing mode.
+
+Bald now applies `--param=lto-min-partition=2000` before GCC's plugin finishes
+when all of the following input-derived boundaries hold: the command selected
+`-flto=auto`, the host exposes at least 32 CPUs, GCC claimed at least eight IR
+units totaling at least 256 KiB, the output is an executable, and the user did
+not explicitly select a partition algorithm or minimum. Shared and relocatable
+outputs, fixed-width LTO, small/low-parallelism links, and every explicit user
+choice remain untouched. Ninja now produces 33 balanced LTRANS partitions.
+
+Over 21 production PGO pairs, final Ninja is **513.92 ms versus 1,238.36 ms**
+for the previous Bald, a **58.47% reduction** (ratio 0.41529). Against the
+latest PGO Wild it is **520.88 versus 1,258.68 ms**, so Bald is **58.78%
+faster** (ratio 0.41216). The independent iotop GCC-LTO capture improves
+30.61% versus previous Bald (861.43 versus 1,240.39 ms) and is 31.49% faster
+than Wild (867.58 versus 1,267.70 ms). A five-pair 138-program Bald/Bald audit
+of the initially selected 1,000 minimum had no execution failures, improved
+1.04% geomean overall, and left the 136 non-GCC-LTO rows at 0.99930 geomean;
+the final 2,000 setting changes only the two eligible rows.
+
+The 2,000 minimum is also the resource Pareto point. Seven-run descendant-aware
+cgroup accounting on Ninja measured 497.50-ms wall, 6,047 ms total CPU, and
+1,113 MiB aggregate peak RSS, versus 1,239.84 ms, 5,122 ms, and 426 MiB before.
+Thus the 60% wall win costs 18% more total compiler CPU and higher transient
+memory; the rejected 1,000 setting cost 7,512 ms CPU and 1,821 MiB without a
+wall benefit. The exact final Ninja test binary passes all 425 upstream tests,
+has the same dynamic symbol surface, and is indistinguishable on a generated
+34-MiB, 1,500-target manifest (224.8 versus 223.2 ms). Its text grows by only
+223 bytes and the ELF by 1,664 bytes.
+
+The full Bald suite is green. The final PGO binary SHA-256 is
+`6efa55bdabecd3446759957387094207383958350cb6b8b67c6f4ade4960feb7`;
+the profile remains
+`5d693485ca444c292ce66f50c27e323783584d0924c1380c7e0c4bb67da8c1ee`.
+Raw reports are `/tmp/bald-ninja-lto-route2000-ab-21.json`,
+`/tmp/bald-ninja-lto-route2000-vs-wild-21.json`,
+`/tmp/bald-ninja-lto-min-partition-sweep.json`, and
+`/tmp/bald-lto-route-corpus-ab-5.json`.
 
 ## Update - 2026-08-14 (round 284): add twelve native and Rust applications
 
