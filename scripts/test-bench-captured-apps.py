@@ -35,6 +35,8 @@ def add_capture(
     capture_dir.mkdir(parents=True, exist_ok=True)
     input_path = capture_dir / "input.o"
     input_path.write_bytes(b"object")
+    output_path = capture_dir / binary
+    output_path.write_bytes(b"existing captured output")
     capture_path = capture_dir / f"compiler-{binary}-{recorded_unix_ns}.json"
     capture_path.write_text(
         json.dumps(
@@ -44,8 +46,8 @@ def add_capture(
                 "recorded_unix_ns": recorded_unix_ns,
                 "compiler": "/usr/bin/cc",
                 "cwd": str(capture_dir),
-                "arguments": [str(input_path)] * argument_count,
-                "output": str(capture_dir / binary),
+                "arguments": [str(input_path)] * argument_count + ["-o", str(output_path)],
+                "output": str(output_path),
                 "link": True,
                 "preserved_input_directory": (
                     str(capture_dir / "preserved") if preserved else None
@@ -103,6 +105,8 @@ def main() -> None:
         assert Path(example["capture_path"]) == second_capture
         assert Path(example["capture_path"]) != first_capture
         assert example["capture_root"] == str(second.resolve())
+        assert example["direct_file_count"] == 120
+        assert example["direct_input_bytes"] == 120 * len(b"object")
         assert not any(
             row["binary"] == "ephemeral-sibling" for row in workloads
         )

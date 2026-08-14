@@ -157,8 +157,14 @@ def discover(root: Path) -> list[dict[str, Any]]:
             preserved = capture.get("preserved_input_directory") is not None
             if not preserved and argument_count < max(120, largest * 7 // 10):
                 continue
-            files = [Path(token) for token in capture["arguments"]
-                     if isinstance(token, str) and Path(token).is_file()]
+            captured_output = Path(capture["output"])
+            files = [
+                Path(token)
+                for token in capture["arguments"]
+                if isinstance(token, str)
+                and Path(token) != captured_output
+                and Path(token).is_file()
+            ]
             workloads.append({
                 "project": project.name,
                 "project_id": logical_project_name(project.name),
