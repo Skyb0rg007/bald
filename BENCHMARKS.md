@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-281 rounds of updates follow, newest first. This section is the distillation:
+282 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,62 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 282): keep tiny dynamic links off the full-machine pool
+
+Nethogs' original capture was not a linker benchmark. Its final `g++` command
+passed `main.cpp` alongside eight objects, so every arm spent roughly 300 ms
+compiling the same source before invoking its selected linker. That produced a
+misleading near-tie: unchanged Bald was 0.97941 against Wild over 31 pairs,
+but most of the denominator was compiler work. The capture was rebuilt at the
+same `459a786ca4c` revision with `main.cpp` compiled once and all nine objects
+preserved. On that link-only capture, unchanged Bald is 0.86621 against the
+latest PGO Wild over 51 pairs (**13.38% faster**).
+
+The corrected capture exposed a real scheduling error. GCC's driver presents
+14 concrete files totaling only 565,312 bytes, followed by nine `-l` entries.
+The conservative pre-expansion estimate charges each unresolved library a
+nominal 2 MiB, producing a fictitious 19,439,680-byte workload and selecting
+the host's 24-worker ceiling. Expansion later reveals 1,088 units and 12.8 MiB
+of archive contents, but no archive member is selected; the output is only
+198,448 bytes. A controlled single-pool sweep measured 11.009 ms internal for
+the automatic 24-worker route versus 7.147 ms at two and 7.555 ms at four.
+End-to-end validation selected four: two workers are 0.85% slower over 151
+pairs, while four has the safer boundary across the related native links.
+
+The router now recognizes this class without a project exception. An eligible
+command has at most 96 inputs, at least eight concrete files, at least four
+ordinary dynamic-library references, and less than 4 MiB of completely priced
+concrete input. It suppresses the nominal-byte two-stage route and uses the
+existing four-worker small-link pool. Explicit worker controls remain
+authoritative. A 31-pair audit of every matching application is 0.90992
+geomean (**9.01% faster**) and wins all seven rows: memcached 0.87236, wrk
+0.88311, OpenSSH 0.89199, lighttpd 0.90292, zsh 0.90334, nethogs 0.92190, and
+iotop 0.99944. The complete 126-link Bald/Bald audit is 0.99460 geomean.
+
+Against latest PGO Wild, final nethogs is 0.77605 over 101 isolated pairs
+(**22.39% faster**; 45.44 versus 57.30 ms). Its noisier nine-round position
+inside the complete corpus is 0.81107 (**18.89% faster**). The complete
+corrected scorecard has 126/126 valid links, Bald wins 125, and Bald/Wild is
+0.59869 geomean (**40.13% faster**, median 0.56661). Redis is again the only
+raw loss, at 1.03509 under its unequal `-rdynamic` semantics.
+
+`scripts/bench-captured-apps.py` now rejects compile-and-link commands that
+name source files, resolves relative inputs against the captured working
+directory when reporting their count and volume, and has focused tests for
+both rules. The new self-contained link-only population is
+`/tmp/bald-nethogs-linkonly-20260814`; without it the old twelve roots expose
+125 valid links rather than silently retaining the compiler benchmark.
+`scripts/test-all.sh` is green. The retained profile remains unchanged at
+`5d693485ca444c292ce66f50c27e323783584d0924c1380c7e0c4bb67da8c1ee`;
+the final PGO binary is
+`4cde1d2aa2bef303c14d86396350d1f0dc585bc8dde9c1f2c336278f5f0f6c09`.
+Raw reports are `/tmp/bald-nethogs-linkonly-vs-wild-51.json`,
+`/tmp/bald-nethogs-final-ab-151.json`,
+`/tmp/bald-small-dynamic-final-gate-ab-31.json`,
+`/tmp/bald-small-dynamic-full126-ab-5.json`,
+`/tmp/bald-nethogs-final-vs-wild-101.json`, and
+`/tmp/bald-small-dynamic-vs-wild-full126-9.json`.
 
 ## Update - 2026-08-14 (round 281): refresh the PGO Wild baseline to upstream main
 
