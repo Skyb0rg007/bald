@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-279 rounds of updates follow, newest first. This section is the distillation:
+280 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,63 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 280): prefault compact archive and Rust outputs during the link
+
+The 126-link expansion exposed a paging class that the giant-output route
+could not select. Doxygen emits a 177-MiB executable from only 16 linker
+inputs, so the old 200-input gate left every output page to fault during the
+write phase. A forced, correctly sized 192-MiB reservation reduced its
+internal write phase from 114.97 to 38.83 ms and the complete measured link
+from 231.77 to 162.35 ms. Cppcheck and Aria2 have the same few-large-archives
+shape; a second population consists of compact Rust debug links whose
+GC-able rlibs produce 22-103 MiB outputs.
+
+The early output-prepopulation router now recognizes those shapes without a
+project-name exception:
+
+- A GC-sections command with at most 176 inputs prices its direct inputs and
+  routes at 64 MiB or more. Its reservation is one quarter of input plus 8 or
+  16 MiB, rounded to 16-MiB buckets and bounded to 32-192 MiB.
+- A non-GC command with at most 100 inputs stats only explicit `.a` files and
+  routes when they total at least 192 MiB. Its reservation is one quarter of
+  archive volume plus 48 MiB, bounded to 80-192 MiB.
+
+The semantic and count gates matter. H2O carries 152 MiB of input but emits
+only 15 MiB, so it is excluded before the archive scan. Kondo's 185 linker
+inputs sit beyond the compact-GC cap; forced 32- and 48-MiB reservations did
+not win there. This replaced an initial broad metadata sweep that improved
+the targets but cost neighboring links 1-2%.
+
+Against the exact pre-round Bald PGO binary, the final 15-row selected run is
+0.79309 geomean (**20.7% faster**) and wins every row. The individual paired
+ratios include Doxygen 0.70212, Cppcheck 0.73764, CycloneDX Cargo 0.74650,
+cargo-aoc 0.76342, cargo-zigbuild 0.76935, cargo-rr 0.77027, McFly 0.78855,
+and Cargo-deb 0.96666. The smallest admitted ripgrep-all helper independently
+confirms at 0.93534 over 21 pairs.
+
+The definitive nine-pair comparison against PGO Wild has 126/126 valid
+links, Bald wins 125, and its equal-workload Bald/Wild geomean is 0.60671
+(**39.3% faster**, median 0.57777). The previous round was 0.62872, so this
+route improves the complete scorecard by **3.5%**. Redis remains the only raw
+loss at 1.05015 under its already documented unequal `-rdynamic` semantics;
+iotop (0.99168), nethogs (0.98210), iperf3 (0.91852), and memcached (0.99460)
+all win in this run.
+
+The corpus harness no longer counts an existing captured output path as a
+direct input when the compiler command contains its `-o` argument; timings
+were unaffected, but route provenance had overstated input bytes. A canonical
+source-matched PGO retrain was tested and rejected: it moved the complete
+126-link geomean by only -0.12%, made the median slightly worse, and
+redistributed individual rows inconsistently. The retained profile remains
+authoritative. `scripts/test-all.sh` is green. Final profile SHA-256 is
+`5d693485ca444c292ce66f50c27e323783584d0924c1380c7e0c4bb67da8c1ee`;
+the final PGO binary is
+`8e2d6719330d0e6722684b30993a02084a47790da051421c0d2867843efabff3`.
+Raw reports are `/tmp/bald-compact-shape-final2-ab-15.json`,
+`/tmp/bald-compact-rga-open-final-ab-21.json`,
+`/tmp/bald-compact-retrained-vs-retained-full126-5.json`, and
+`/tmp/bald-compact-route-vs-wild-full126-9.json`.
 
 ## Update - 2026-08-14 (round 279): expand to 126 links and remove redundant LTO plugin probes
 
