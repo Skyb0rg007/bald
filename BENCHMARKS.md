@@ -92,7 +92,7 @@ closure: the layout->write barrier is structural, but independent work
 
 ## How to measure this linker
 
-285 rounds of updates follow, newest first. This section is the distillation:
+286 rounds of updates follow, newest first. This section is the distillation:
 what each instrument can and cannot see, and the traps that have actually
 produced wrong conclusions here. Every claim below cost at least one round.
 
@@ -172,6 +172,74 @@ others structurally could not see:
   than fills (r119).
 - Not: constants fitted to one workload (r120, r133), or micro-optimisations
   whose risk is spread across many call sites for ~1% (r-values/merge_sym).
+
+## Update - 2026-08-14 (round 286): broaden GCC auto-LTO coverage and route by IR shape
+
+Five self-contained GCC 13 `-flto=auto` application links now extend the
+external captured corpus. They deliberately cover shapes absent from the
+Ninja/iotop pair: a few very large template-heavy C++ units, archive-contained
+mixed C/C++ IR, an export-dynamic C executable, a 156-unit debug build, and a
+large generated C++ program whose IR is almost entirely inside archives.
+
+| application | revision | direct files | direct bytes | GCC IR inputs | default/final partitions |
+|---|---:|---:|---:|---:|---:|
+| btop | `0f398abd64fe` | 14 | 22,253,392 | 14 | 28 / 46 |
+| ccache | `aa5642289037` | 8 (five archives) | 22,267,112 | 81 | 26 / 72 |
+| htop | `8da1d45fb5f8` | 87 | 2,411,216 | 87 | 6 / 33 |
+| tmux | `851c5a933d48` | 156 | 65,473,856 | 156 | 25 / 128 |
+| Doxygen | `5c84792736fb` | 11 (ten archives) | 145,108,448 | 168 | 128 / 128 |
+
+The original fixed 2,000 minimum generalized strongly but over-partitioned
+some C++ links: it created 124 btop and 128 ccache LTRANS jobs. A GCC-grain
+sweep found that btop prefers 6,000 and ccache 4,000, while Ninja, iotop,
+htop, tmux, and already-saturated Doxygen retain 2,000. Bald now selects those
+three grains from the claimed IR byte/unit shape. In a same-PGO-binary
+nine-pair isolation against an explicit old 2,000 control, final btop is
+1,749.14 versus 1,901.49 ms (ratio 0.92584, **7.42% faster**) and ccache is
+1,239.80 versus 1,324.32 ms (ratio 0.92986, **7.01% faster**). The preceding
+fixed-grain change had already improved ccache 20.41%, htop 64.19%, and tmux
+22.95% versus prior Bald; Doxygen was neutral because GCC already hit its
+128-partition cap. Raising that cap to 160, 192, or 256 was 1-2% slower than
+the 12.94-second 128-partition control.
+
+The final five-pair PGO Wild comparison has four semantically comparable
+rows, all successful:
+
+| application | PGO Wild ms | PGO Bald ms | paired Bald/Wild |
+|---|---:|---:|---:|
+| tmux | 2,080.05 | 1,581.14 | 0.76228 (**23.77% faster**) |
+| ccache | 1,658.14 | 1,289.82 | 0.78355 (**21.64% faster**) |
+| btop | 1,950.79 | 1,757.72 | 0.89759 (**10.24% faster**) |
+| Doxygen | 12,989.52 | 12,923.01 | 1.00679 (paired tie / 0.68% loss) |
+
+The equal-workload geomean is 0.85714 (**14.29% faster**). Htop remains a
+valid Bald-before/Bald-after routing workload but is excluded from Wild
+standings: its `-rdynamic` link has 512 GNU-defined dynamic symbols and 509 in
+Bald (GNU's three boundary symbols are the difference), while Wild emits only
+five. The benchmark exclusion is consequently semantic for every
+export-dynamic application rather than hard-coded to Redis.
+
+The expanded boundary matrix also found and fixed two real partial-LTO gaps.
+An all-LTO `-r` link now preserves GCC's slim IR for a later final link; a
+mixed LTO/non-LTO `-r` link selects GCC's `nolto-rel` fallback so the final
+plugin cannot claim the combined object and hide its regular definitions.
+The integration test compiles, partial-links, final-links, and runs both
+forms. Real btop replays also confirm that shared auto-LTO stays at GCC's
+default grain, fixed-width LTO and explicit partition minimum/cap settings are
+untouched, and the last effective `-flto=` option wins.
+
+The complete suite is green (187 ELF integration tests). The canonical PGO
+profile was regenerated after the object-parser change: 101 pairs put W10 at
+1.004, 51 pairs put W6 at 0.999 and W8 at 1.000, while musl improves to 0.958.
+The final Bald SHA-256 is
+`f066a1b069d107902883dab6c0649759caa34d60c8bd8da0cc405e0329bae16e`;
+the profile is
+`3c650b962de357493fe3f70251d0e9377e8f144cd1c367e54daad42bc07d00a4`.
+The 251-MiB corpus is
+`/tmp/bald-gcc-auto-lto-expansion-20260814`; raw reports include
+`/tmp/bald-gcc-auto-lto-survey-before-new.json`,
+`/tmp/bald-gcc-auto-lto-sweeps/`, and
+`/tmp/bald-gcc-auto-lto-final-vs-wild-5.json`.
 
 ## Update - 2026-08-14 (round 285): route GCC's automatic LTO into enough balanced partitions
 

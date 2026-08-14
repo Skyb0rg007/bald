@@ -278,12 +278,19 @@ def comparison_exclusion(
     arguments = workload["capture"].get("arguments", [])
     exports_dynamic = any(
         argument in {"-rdynamic", "--export-dynamic", "-Wl,--export-dynamic"}
+        or (
+            argument.startswith("-Wl,")
+            and any(
+                option in {"-E", "--export-dynamic"}
+                for option in argument.removeprefix("-Wl,").split(",")
+            )
+        )
         for argument in arguments
     )
-    if workload["project_id"].lower() == "redis" and has_wild and exports_dynamic:
+    if has_wild and exports_dynamic:
         return (
-            "Wild does not implement Redis's -rdynamic semantics: it omits "
-            "dynamic symbol exports emitted by Bald and GNU ld"
+            "Wild does not implement executable export-dynamic semantics: "
+            "it omits dynamic symbol exports emitted by Bald and GNU ld"
         )
     return None
 

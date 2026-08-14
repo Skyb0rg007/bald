@@ -1158,6 +1158,11 @@ fn init_priority(in_name: &[u8], out_name: &[u8]) -> u32 {
 /// join the loadable image; non-alloc sections (.debug_*, .comment) are
 /// copied into the file after it — debuggers read them by file offset.
 #[inline]
+fn is_linker_ir_section(name: &[u8]) -> bool {
+    name.starts_with(b".gnu.lto_") || name == b".llvmbc" || name == b".llvmcmd"
+}
+
+#[inline]
 fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
     // All three callers reject name-irrelevant types before fetching `name`.
     debug_assert!(!name_irrelevant_type(shdr.sh_type));
@@ -1169,11 +1174,7 @@ fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
     // LLVM's embedded bitcode and command line (rustc emits them into every
     // rlib for potential LTO); a final link drops them, as lld/mold/wild do —
     // otherwise they bloat the output by megabytes (e.g. ~7 MiB on ripgrep).
-    if name == b".note.GNU-stack"
-        || name.starts_with(b".gnu.lto_")
-        || name == b".llvmbc"
-        || name == b".llvmcmd"
-    {
+    if name == b".note.GNU-stack" || is_linker_ir_section(name) {
         return false;
     }
     if strip_debug && (name.starts_with(b".debug_") || name.starts_with(b".zdebug_")) {
@@ -2717,7 +2718,9 @@ pub fn bin_core(
                 }
                 n => n,
             };
-            if !is_placed(shdr, in_name, strip_debug) {
+            if !is_placed(shdr, in_name, strip_debug)
+                && !(relocatable && is_linker_ir_section(in_name))
+            {
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,
                     offset: 0,

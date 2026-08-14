@@ -1330,7 +1330,7 @@ pub struct ObjectFile {
 impl ObjectFile {
     pub fn parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut Self> {
         // The probe is off, so `parse_impl` never returns None.
-        Ok(Self::parse_impl(name, data, false, None, None)?.unwrap())
+        Ok(Self::parse_impl(name, data, false, false, None, None)?.unwrap())
     }
 
     /// Parse, or classify as LTO input. With `probe_lto`, returns `None` as
@@ -1343,6 +1343,7 @@ impl ObjectFile {
         name: &'static str,
         data: &'static [u8],
         probe_lto: bool,
+        allow_slim_lto: bool,
         cache_key: Option<cache::Key>,
         prehashed_globals: Option<&'static [GsymMeta]>,
     ) -> Result<Option<&'static mut Self>> {
@@ -1500,7 +1501,8 @@ impl ObjectFile {
         // machine code to link. Erroring beats silently linking an object
         // whose every function is missing. (Fat LTO objects lack the marker
         // and link fine via their machine-code sections.)
-        if any_lto_name
+        if !allow_slim_lto
+            && any_lto_name
             && symbols
                 .iter()
                 .any(|s| c_str(strtab, s.st_name) == b"__gnu_lto_slim")
@@ -2511,7 +2513,7 @@ pub fn parse_object_or_lto(
     if is_bitcode(data) {
         return Ok(None);
     }
-    ObjectFile::parse_impl(name, data, true, cache_key, None)
+    ObjectFile::parse_impl(name, data, true, false, cache_key, None)
         .with_context(|| format!("failed to parse {name}"))
 }
 
@@ -2532,6 +2534,18 @@ pub fn parse_object(name: &'static str, data: &'static [u8]) -> Result<&'static 
     ObjectFile::parse(name, data).with_context(|| format!("failed to parse {name}"))
 }
 
+/// Parse the slim LTO object emitted by GCC's plugin for a relocatable link.
+/// It is safe only as input to Bald's `-r` writer, which preserves its IR
+/// sections for a later final LTO link instead of treating them as machine
+/// code.
+pub fn parse_relocatable_lto_object(
+    name: &'static str,
+    data: &'static [u8],
+) -> Result<&'static mut ObjectFile> {
+    ObjectFile::parse_impl(name, data, false, true, None, None)?
+        .with_context(|| format!("failed to parse relocatable LTO output {name}"))
+}
+
 fn parse_object_prehashed(
     name: &'static str,
     data: &'static [u8],
@@ -2550,7 +2564,7 @@ fn parse_object_prehashed(
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
-    ObjectFile::parse_impl(name, data, false, None, Some(globals))?
+    ObjectFile::parse_impl(name, data, false, false, None, Some(globals))?
         .with_context(|| format!("failed to parse {name}"))
 }
 

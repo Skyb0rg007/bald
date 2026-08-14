@@ -138,36 +138,45 @@ def main() -> None:
         workloads = BENCHMARK.discover_many([second, third])
         assert Path(workloads[0]["capture_path"]) == second_capture
 
-        redis_capture = add_capture(
+        export_capture = add_capture(
             first,
-            project="redis",
-            binary="redis-server",
+            project="exporting-app",
+            binary="exporting-app",
             recorded_unix_ns=60,
             preserved=True,
         )
-        redis = BENCHMARK.discover(first)[-1]
-        redis["capture"]["arguments"].append("-rdynamic")
+        exporting = BENCHMARK.discover(first)[-1]
+        exporting["capture"]["arguments"].append("-rdynamic")
         reason = BENCHMARK.comparison_exclusion(
-            redis,
+            exporting,
             name_a="PGO Wild",
             linker_a=Path("/tmp/linker-a"),
             name_b="Bald",
             linker_b=Path("/tmp/linker-b"),
         )
-        assert reason is not None and "-rdynamic" in reason
-        assert BENCHMARK.exclusion_record(redis, reason)["capture_path"] == str(
-            redis_capture
+        assert reason is not None and "export-dynamic" in reason
+        assert BENCHMARK.exclusion_record(exporting, reason)["capture_path"] == str(
+            export_capture
         )
         assert BENCHMARK.comparison_exclusion(
-            redis,
+            exporting,
             name_a="old Bald",
             linker_a=Path("/tmp/old-bald"),
             name_b="new Bald",
             linker_b=Path("/tmp/new-bald"),
         ) is None
-        redis["capture"]["arguments"].remove("-rdynamic")
+        exporting["capture"]["arguments"].remove("-rdynamic")
+        exporting["capture"]["arguments"].append("-Wl,-E,--gc-sections")
         assert BENCHMARK.comparison_exclusion(
-            redis,
+            exporting,
+            name_a="A",
+            linker_a=Path("/tmp/wild-pgo-driver"),
+            name_b="Bald",
+            linker_b=Path("/tmp/bald-driver"),
+        ) is not None
+        exporting["capture"]["arguments"].remove("-Wl,-E,--gc-sections")
+        assert BENCHMARK.comparison_exclusion(
+            exporting,
             name_a="A",
             linker_a=Path("/tmp/wild-pgo-driver"),
             name_b="Bald",
