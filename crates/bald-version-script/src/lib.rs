@@ -107,9 +107,10 @@ impl VersionScript {
     /// Resolve a defined global's fate: `Some(node_index)` if the symbol is
     /// exported (bound to that node's version), `None` if it is local/hidden.
     /// Precedence follows ld: an exact `global:` match wins over any wildcard;
-    /// then exact `local:`; then global wildcards; then local wildcards. GNU ld
-    /// lets any matching global wildcard beat a local wildcard, including a
-    /// textually more specific one; `local: *` remains the usual catch-all.
+    /// then exact `local:`; then non-catch-all global wildcards, non-catch-all
+    /// local wildcards, `global: *`, and finally `local: *`. For matching
+    /// non-catch-all global wildcards, the last node wins; wildcard textual
+    /// specificity is not considered.
     pub fn classify(&self, name: &[u8]) -> Option<usize> {
         // Exact matches first, across all nodes, global beating local. Answered
         // by the precomputed indexes (was a scan over every node's patterns).
@@ -119,34 +120,47 @@ impl VersionScript {
         if self.exact_local.contains(name) {
             return None;
         }
-        // Then wildcards. Any matching global wildcard beats any matching
-        // local wildcard in GNU ld. The last matching global wildcard selects
-        // the version node; wildcard textual specificity is not considered.
-        let mut wildcard_global = None;
-        let mut matched_local = false;
-        for (i, n) in self.nodes.iter().enumerate() {
-            for p in &n.globals {
-                if let Pattern::Glob(_) = p
-                    && p.matches(name)
+        // GNU treats bare `*` as a deferred catch-all. Any other matching
+        // global wildcard beats any matching local wildcard; if only the two
+        // catch-alls match, global wins. The last non-star global match owns
+        // the version.
+        let mut global = None;
+        let mut local = false;
+        let mut star_global = None;
+        let mut star_local = false;
+        for (i, node) in self.nodes.iter().enumerate() {
+            for pattern in &node.globals {
+                if let Pattern::Glob(glob) = pattern
+                    && pattern.matches(name)
                 {
-                    wildcard_global = Some(i);
+                    if glob == "*" {
+                        star_global = Some(i);
+                    } else {
+                        global = Some(i);
+                    }
                 }
             }
-            for p in &n.locals {
-                if let Pattern::Glob(_) = p
-                    && p.matches(name)
+            for pattern in &node.locals {
+                if let Pattern::Glob(glob) = pattern
+                    && pattern.matches(name)
                 {
-                    matched_local = true;
+                    if glob == "*" {
+                        star_local = true;
+                    } else {
+                        local = true;
+                    }
                 }
             }
         }
-        match wildcard_global {
-            Some(i) => Some(i),
-            None if matched_local => None,
-            // Matched nothing: default is to export (ld keeps unmatched globals
-            // visible unless a `local: *` says otherwise).
-            None => Some(usize::MAX), // exported, but no specific node → base version
+        if let Some(i) = global.or(star_global.filter(|_| !local)) {
+            return Some(i);
         }
+        if local || star_local {
+            return None;
+        }
+        // Matched nothing: default is to export (ld keeps unmatched globals
+        // visible unless a `local: *` says otherwise).
+        Some(usize::MAX) // exported, but no specific node → base version
     }
 }
 
@@ -231,6 +245,9 @@ enum Tok {
     Semi,
     Colon,
     Word(String),
+    /// A double-quoted symbol expression: GNU treats wildcard bytes inside it
+    /// literally rather than passing them to fnmatch.
+    Literal(String),
 }
 
 fn tokenize(text: &str) -> Vec<Tok> {
@@ -267,6 +284,21 @@ fn tokenize(text: &str) -> Vec<Tok> {
             b':' => {
                 toks.push(Tok::Colon);
                 i += 1;
+            }
+            b'"' => {
+                i += 1;
+                let mut word = String::new();
+                while i < b.len() && b[i] != b'"' {
+                    if b[i] == b'\\' && i + 1 < b.len() {
+                        i += 1;
+                    }
+                    word.push(b[i] as char);
+                    i += 1;
+                }
+                if i < b.len() {
+                    i += 1;
+                }
+                toks.push(Tok::Literal(word));
             }
             _ => {
                 let start = i;
@@ -342,6 +374,18 @@ impl Parser<'_> {
                         self.pos += 1;
                     }
                 }
+                Some(Tok::Literal(w)) => {
+                    let pat = Pattern::Exact(w.clone());
+                    if current_global {
+                        node.globals.push(pat);
+                    } else {
+                        node.locals.push(pat);
+                    }
+                    self.pos += 1;
+                    if self.peek() == Some(&Tok::Semi) {
+                        self.pos += 1;
+                    }
+                }
                 Some(Tok::Semi) => {
                     self.pos += 1;
                 }
@@ -413,6 +457,27 @@ mod tests {
     }
 
     #[test]
+    fn specific_local_wildcard_beats_global_star() {
+        let vs = VersionScript::parse(
+            "V1 { global: *; }; V2 { global: helper_one; local: [ahp]*; } V1;",
+        )
+        .unwrap();
+        assert_eq!(vs.classify(b"helper_one"), Some(1));
+        assert_eq!(vs.classify(b"helper_two"), None);
+        assert_eq!(vs.classify(b"private_hidden"), None);
+    }
+
+    #[test]
+    fn specific_global_wildcard_beats_local_star() {
+        let vs =
+            VersionScript::parse("V1 { global: api_*; }; V2 { global: api_a*; local: *; } V1;")
+                .unwrap();
+        assert_eq!(vs.classify(b"api_alpha"), Some(1));
+        assert_eq!(vs.classify(b"api_beta"), Some(0));
+        assert_eq!(vs.classify(b"api_gamma"), Some(0));
+    }
+
+    #[test]
     fn glob_matching() {
         assert!(glob_match(b"*", b"anything"));
         assert!(glob_match(b"foo_*", b"foo_bar"));
@@ -421,6 +486,14 @@ mod tests {
         assert!(glob_match(b"[a-c]x", b"bx"));
         assert!(!glob_match(b"[a-c]x", b"dx"));
         assert!(glob_match(b"_ZN*", b"_ZN3fooEv"));
+    }
+
+    #[test]
+    fn quoted_patterns_are_literal() {
+        let vs = VersionScript::parse(r#"V { global: "api_alpha"; "api_*"; local: *; };"#).unwrap();
+        assert_eq!(vs.classify(b"api_alpha"), Some(0));
+        assert_eq!(vs.classify(b"api_*"), Some(0));
+        assert_eq!(vs.classify(b"api_beta"), None);
     }
 
     #[test]

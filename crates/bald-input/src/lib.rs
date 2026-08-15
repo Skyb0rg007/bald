@@ -3071,10 +3071,10 @@ fn expand_path(
             let mut out = Vec::new();
             let mut object_bytes = 0u64;
             for entry in entries {
-                let p = if let Some(lib) = entry.strip_prefix("-l") {
+                let p = if let Some(lib) = entry.path.strip_prefix("-l") {
                     find_library(lib, lib_dirs, static_mode)?
                 } else {
-                    let direct = PathBuf::from(&entry);
+                    let direct = PathBuf::from(&entry.path);
                     if direct.is_absolute() {
                         match probe(direct) {
                             Ok(p) => p,
@@ -3083,11 +3083,11 @@ fn expand_path(
                     } else {
                         // Bare names resolve against the script's directory,
                         // then the library search path (GNU ld semantics).
-                        match probe(parent.join(&entry)) {
+                        match probe(parent.join(&entry.path)) {
                             Ok(rel) => rel,
                             Err(_) => lib_dirs
                                 .iter()
-                                .map(|d| d.join(&entry))
+                                .map(|d| d.join(&entry.path))
                                 .find_map(|p| probe(p).ok())
                                 .unwrap_or(direct),
                         }
@@ -3097,7 +3097,7 @@ fn expand_path(
                     leak_path(p),
                     lib_dirs,
                     static_mode,
-                    as_needed,
+                    as_needed || entry.as_needed,
                     whole_archive,
                     prefer_known_len,
                     depth + 1,
@@ -3110,9 +3110,154 @@ fn expand_path(
     }
 }
 
-/// Parse the GROUP/INPUT subset of GNU ld scripts, returning the referenced
-/// file names. Returns None if the content doesn't look like such a script.
-fn parse_script_file_list(data: &[u8]) -> Option<Vec<String>> {
+#[derive(Debug, PartialEq, Eq)]
+struct ScriptEntry {
+    path: String,
+    as_needed: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ScriptToken {
+    Word(String),
+    LParen,
+    RParen,
+}
+
+/// Tokenize the small input-file-list subset. Quotes may appear around a whole
+/// path or a span inside one; backslash quotes the following byte. Keeping
+/// parens as tokens is what lets AS_NEEDED retain its positional scope.
+fn tokenize_script(text: &str) -> Option<Vec<ScriptToken>> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b if b.is_ascii_whitespace() || b == b',' => i += 1,
+            b'(' => {
+                out.push(ScriptToken::LParen);
+                i += 1;
+            }
+            b')' => {
+                out.push(ScriptToken::RParen);
+                i += 1;
+            }
+            _ => {
+                let mut word = String::new();
+                while i < bytes.len()
+                    && !bytes[i].is_ascii_whitespace()
+                    && !matches!(bytes[i], b'(' | b')' | b',')
+                {
+                    match bytes[i] {
+                        quote @ (b'\'' | b'"') => {
+                            i += 1;
+                            while i < bytes.len() && bytes[i] != quote {
+                                if bytes[i] == b'\\' {
+                                    i += 1;
+                                    if i == bytes.len() {
+                                        return None;
+                                    }
+                                }
+                                word.push(bytes[i] as char);
+                                i += 1;
+                            }
+                            if i == bytes.len() {
+                                return None;
+                            }
+                            i += 1;
+                        }
+                        b'\\' => {
+                            i += 1;
+                            if i == bytes.len() {
+                                return None;
+                            }
+                            word.push(bytes[i] as char);
+                            i += 1;
+                        }
+                        b => {
+                            word.push(b as char);
+                            i += 1;
+                        }
+                    }
+                }
+                if word.is_empty() {
+                    return None;
+                }
+                out.push(ScriptToken::Word(word));
+            }
+        }
+    }
+    Some(out)
+}
+
+struct ScriptParser<'a> {
+    tokens: &'a [ScriptToken],
+    pos: usize,
+    files: Vec<ScriptEntry>,
+}
+
+impl ScriptParser<'_> {
+    fn take_word(&mut self) -> Option<&str> {
+        let ScriptToken::Word(word) = self.tokens.get(self.pos)? else {
+            return None;
+        };
+        self.pos += 1;
+        Some(word)
+    }
+
+    fn lparen(&mut self) -> Option<()> {
+        if self.tokens.get(self.pos) != Some(&ScriptToken::LParen) {
+            return None;
+        }
+        self.pos += 1;
+        Some(())
+    }
+
+    fn skip_group(&mut self) -> Option<()> {
+        self.lparen()?;
+        let mut depth = 1usize;
+        while depth != 0 {
+            match self.tokens.get(self.pos)? {
+                ScriptToken::LParen => depth += 1,
+                ScriptToken::RParen => depth -= 1,
+                ScriptToken::Word(_) => {}
+            }
+            self.pos += 1;
+        }
+        Some(())
+    }
+
+    fn file_group(&mut self, as_needed: bool) -> Option<()> {
+        self.lparen()?;
+        loop {
+            match self.tokens.get(self.pos)? {
+                ScriptToken::RParen => {
+                    self.pos += 1;
+                    return Some(());
+                }
+                ScriptToken::LParen => return None,
+                ScriptToken::Word(word)
+                    if matches!(word.as_str(), "GROUP" | "INPUT" | "AS_NEEDED") =>
+                {
+                    let nested_as_needed = as_needed || word == "AS_NEEDED";
+                    self.pos += 1;
+                    self.file_group(nested_as_needed)?;
+                }
+                ScriptToken::Word(word) => {
+                    self.files.push(ScriptEntry {
+                        path: word.clone(),
+                        as_needed,
+                    });
+                    self.pos += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Parse the GROUP/INPUT subset of GNU ld scripts, returning referenced file
+/// names plus their scoped AS_NEEDED state. Returns None for anything outside
+/// this deliberately small grammar.
+fn parse_script_file_list(data: &[u8]) -> Option<Vec<ScriptEntry>> {
     if data.len() > 4096 || !data.is_ascii() {
         return None;
     }
@@ -3126,28 +3271,28 @@ fn parse_script_file_list(data: &[u8]) -> Option<Vec<String>> {
     }
     stripped.push_str(rest);
 
-    let tokens: Vec<&str> = stripped
-        .split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == ',')
-        .filter(|t| !t.is_empty())
-        .collect();
-
-    let mut files = Vec::new();
-    let mut in_list = false;
+    let tokens = tokenize_script(&stripped)?;
+    let mut parser = ScriptParser {
+        tokens: &tokens,
+        pos: 0,
+        files: Vec::new(),
+    };
     let mut seen_directive = false;
-    for tok in tokens {
-        match tok {
+    while parser.pos < parser.tokens.len() {
+        match parser.take_word()? {
             "GROUP" | "INPUT" => {
-                in_list = true;
                 seen_directive = true;
+                parser.file_group(false)?;
             }
-            "AS_NEEDED" => {} // static link: treat contents as normal inputs
-            "OUTPUT_FORMAT" | "TARGET" => in_list = false,
-            t if t.starts_with("elf") || t.starts_with('"') => {} // format names
-            t if in_list => files.push(t.to_string()),
-            _ => return None, // unknown directive: not our subset
+            "AS_NEEDED" => {
+                seen_directive = true;
+                parser.file_group(true)?;
+            }
+            "OUTPUT_FORMAT" | "TARGET" => parser.skip_group()?,
+            _ => return None,
         }
     }
-    seen_directive.then_some(files)
+    seen_directive.then_some(parser.files)
 }
 
 #[derive(PartialEq)]
@@ -3306,5 +3451,32 @@ mod hash_tests {
         b[16] = b'y';
         assert_eq!(name_bytes_hash(&a), name_bytes_hash(&b));
         assert_ne!(name_confirm(&a), name_confirm(&b));
+    }
+
+    #[test]
+    fn input_script_preserves_as_needed_scope() {
+        let entries = parse_script_file_list(
+            b"OUTPUT_FORMAT(\"elf64-x86-64\") GROUP(\"a path.o\" AS_NEEDED(libx.so liby.so) elf-helper.o)",
+        )
+        .unwrap();
+        let got: Vec<_> = entries
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.as_needed))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a path.o", false),
+                ("libx.so", true),
+                ("liby.so", true),
+                ("elf-helper.o", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn input_script_rejects_unbalanced_groups() {
+        assert!(parse_script_file_list(b"GROUP(a.o AS_NEEDED(libx.so)").is_none());
+        assert!(parse_script_file_list(b"GROUP a.o").is_none());
     }
 }

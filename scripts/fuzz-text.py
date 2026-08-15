@@ -16,9 +16,15 @@ VS_SEEDS = [
     b"{ global: a; local: *; };\n",
     b"V1 { global: a; }; V2 { global: b_impl; } V1;\n",
     b"/* c */ LIB { global:\n a;\n # line\n local: *; };\n",
+    b'V1 { global: "a"; "b_*"; local: *; };\n',
+    b"V1 { global: a*; }; V2 { global: b_*; local: [ac]*; *; } V1;\n",
 ]
 LS_SEEDS = [b"GROUP ( lib.o )\n", b"INPUT(lib.o)\n",
             b"GROUP ( lib.o lib.o )\n", b"/* c */ INPUT ( lib.o )\n"]
+LS_SEEDS += [
+    b'OUTPUT_FORMAT("elf64-x86-64") GROUP(lib.o AS_NEEDED("lib.o"))\n',
+    b"TARGET(elf64-x86-64) INPUT(GROUP(lib.o) AS_NEEDED(lib.o))\n",
+]
 TOKENS = [b"{", b"}", b";", b":", b"global", b"local", b"*", b"[", b"]", b"-",
           b"(", b")", b"GROUP", b"INPUT", b'"', b"\\", b"\n", b"a", b"/*", b"*/",
           b"AS_NEEDED", b"extern", b"C++", b"0", b"-l", b" "]

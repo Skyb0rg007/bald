@@ -50,6 +50,68 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 307): fuzz DSO scripts and randomized version expressions
+
+The semantic text fuzzer now makes the distinctions that were previously
+invisible. Input-script cases include used and unused DSOs both inside and
+outside `AS_NEEDED(...)`; GNU's and Bald's filtered `DT_NEEDED` sets must agree
+with an independently known set, and both dynamically linked programs execute.
+Other cases use real object/archive names containing spaces inside quoted
+`GROUP`/`INPUT` entries and quote `OUTPUT_FORMAT`. The malformed text corpus now
+starts from these nested, quoted and scoped forms too.
+
+Version scripts are no longer selected only from fixed templates. Half of the
+cases randomly distribute unique exact, `*`, multi-star, `?`, range and negated
+character-class expressions between global/local clauses in one or two
+inherited nodes. A separate fixed case quotes ordinary symbol expressions;
+GNU's documented rule is that double-quoted expressions are literal, including
+any wildcard bytes they contain.
+
+Those additions found three more correctness bugs:
+
+- the input parser recognized the `AS_NEEDED` token but flattened away its
+  scope, so an unreferenced DSO inside it still appeared in `DT_NEEDED`;
+- the first wildcard-precedence correction did not distinguish bare `*` from
+  an explicit wildcard expression across nodes; and
+- quoted version expressions retained their quote bytes and matched nothing.
+
+The input-file-list parser is now structural rather than a parenthesis-losing
+string split. Its bounded 4KB grammar tokenizes balanced groups, quoted and
+backslash-escaped path spans, and carries `{path, as_needed}` per entry. Nested
+script expansion ORs that scoped state with the outer command-line state, so
+an outer `--as-needed` still applies transitively. This also fixes the old
+accidental treatment of every quoted input and every file beginning with
+`elf` as an output-format name. A focused integration regression puts a quoted
+unused DSO inside script `AS_NEEDED` while the outer argv explicitly says
+`--no-as-needed` and proves the DSO is absent.
+
+The version lexer now represents double-quoted expressions as literal tokens.
+The classifier follows GNU BFD's complete ordering: exact expressions first;
+non-catch-all global wildcards then beat non-catch-all local wildcards;
+specific local beats `global: *`; specific global beats `local: *`; and
+`global: *` wins if only catch-alls remain. The last matching non-catch-all
+global node supplies the version, without a textual-specificity score. Five
+focused wildcard/literal regressions cover the discovered boundaries.
+
+Three campaigns against the final implementation covered 3,411 semantic cases:
+1,223 at seed 600000, 1,637 at seed 700000, and 551 in the 20-second full gate
+at seed 0. The updated malformed text target covered another 18,635 inputs
+(11,064 at seed 700000 plus 7,571 in the full gate). All were clean. The full
+gate is green with 193 integration tests, every native/cross/scale ELF check,
+all 38 PE comparisons and Wine executions, all eleven subprocess fuzzers, the
+595-cycle incremental soak, byte-identical self-host and executable corpus.
+macOS/SDK/lipo/SQLite omissions remain loud skips.
+
+After exact-source PGO retraining, the same-run single-thread Callgrind gate
+against commit `b74f799` changed by W1 +0.09%, W5 -0.17%, W6 -0.20%, W8
++0.28%, W10 +0.09%, musl -0.56%, and W6 incremental-null -0.68%. Every row is
+inside the +1.50% ceiling. The final PGO profile is
+`7c2ca45a06004d75db0043e86ec6593048c2d2b83fd43dd01a84c8674f2211be`;
+the measured Bald binary is
+`c544c112904ce91afacb5c9356528ff21c061a198c8480b650dbb26d5d7ca863`.
+The deterministic gate is `/tmp/bald-text-semantic-round307-perf-gate.txt`;
+the full-test log is `/tmp/bald-text-semantic-round307-full-test.txt`.
+
 ## Update - 2026-08-15 (round 306): semantic text fuzzing finds version-script precedence bugs
 
 The arbitrary-byte text fuzzer remains useful for parser crashes, signals and

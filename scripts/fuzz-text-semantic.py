@@ -158,7 +158,17 @@ provider_two:
 .size provider_two, .-provider_two
 """,
     )
-    for stem in ("main", "one", "two"):
+    write(
+        fixtures / "optional.s",
+        """.globl optional_fn
+.type optional_fn, @function
+optional_fn:
+  mov $71, %eax
+  ret
+.size optional_fn, .-optional_fn
+""",
+    )
+    for stem in ("main", "one", "two", "optional"):
         require_success(
             run(
                 ["cc", "-c", "-o", f"{stem}.o", f"{stem}.s"],
@@ -175,11 +185,29 @@ provider_two:
         ),
         "building linker-script archive",
     )
+    require_success(
+        run(
+            ["ar", "rcs", "libone.a", "one.o"],
+            cwd=fixtures,
+            timeout_error=HarnessError,
+        ),
+        "building dynamic linker-script archive",
+    )
+    for output, obj in (("libused.so", "two.o"), ("liboptional.so", "optional.o")):
+        require_success(
+            run(
+                ["ld", "-shared", "-soname", output, "--build-id=none", "-o", output, obj],
+                cwd=fixtures,
+                timeout_error=HarnessError,
+            ),
+            f"building linker-script DSO {output}",
+        )
     return fixtures
 
 
 VERSION_CASES = (
     (None, (("global", ("api_alpha", "api_beta")), ("local", ("*",)))),
+    ("V1", (("global", ('"api_alpha"', '"helper_one"')), ("local", ("*",)))),
     ("V1", (("global", ("api_*",)), ("local", ("*",)))),
     ("V1", (("global", ("api_[ab]*", "helper_one")), ("local", ("*",)))),
     ("V1", (("global", ("api_?????", "helper_?ne")), ("local", ("*",)))),
@@ -216,6 +244,25 @@ MULTI_VERSION_CASES = (
     ),
 )
 
+VERSION_PATTERN_POOL = (
+    *SYMBOLS.keys(),
+    "*",
+    "api_*",
+    "helper_*",
+    "private_*",
+    "*_one",
+    "*a*",
+    "api_?????",
+    "helper_?ne",
+    "private_??????",
+    "api_[ab]*",
+    "api_[a-c]*",
+    "api_[!g]*",
+    "api_[^g]*",
+    "helper_[ot]*",
+    "[ahp]*",
+)
+
 
 def render_node(rng, name, clauses, parent=None):
     pieces = []
@@ -240,6 +287,27 @@ def render_node(rng, name, clauses, parent=None):
 
 
 def version_script(rng):
+    if rng.random() < 0.5:
+        node_count = rng.choice((1, 1, 2, 2, 2))
+        rendered = []
+        available = list(VERSION_PATTERN_POOL)
+        rng.shuffle(available)
+        for index in range(node_count):
+            global_count = rng.randint(1, 4)
+            globals_ = tuple(available.pop() for _ in range(global_count))
+            locals_ = tuple(available.pop() for _ in range(rng.randint(0, 3)))
+            if index == node_count - 1 and rng.random() < 0.7 and "*" in available:
+                available.remove("*")
+                locals_ += ("*",)
+            clauses = [("global", globals_)]
+            if locals_:
+                clauses.append(("local", locals_))
+            name = "V1" if index == 0 else "V2"
+            parent = "V1" if index == 1 else None
+            rendered.append(render_node(rng, name, clauses, parent))
+        names = {"V1", "V2"} if node_count == 2 else {"V1"}
+        return "".join(rendered), names
+
     name, clauses = rng.choice(VERSION_CASES)
     first = render_node(rng, name, clauses)
     # Multiple named nodes exercise version definitions and inheritance. Keep
@@ -295,6 +363,17 @@ def version_names(path, expected_names, cwd, *, candidate=False):
     return names & expected_names
 
 
+def needed_libraries(path, cwd, *, candidate=False):
+    result = run(
+        ["readelf", "--dynamic", "--wide", path],
+        cwd=cwd,
+        timeout_error=Finding if candidate else HarnessError,
+    )
+    require_success(result, f"reading dynamic tags from {path}", candidate=candidate)
+    text = result.stdout.decode("utf-8", "replace")
+    return set(re.findall(r"\(NEEDED\).*?\[([^]]+)\]", text))
+
+
 def fuzz_version(case, fixtures, bald, rng):
     script, expected_versions = version_script(rng)
     write(case / "versions.map", script)
@@ -344,7 +423,10 @@ def write_linker_scripts(case, rng):
     # script containing them, a detail ordinary argv-only tests cannot cover.
     script_dir = case / "parts" if rng.random() < 0.4 else case
     script_dir.mkdir(exist_ok=True)
-    shape = rng.randrange(7)
+    shape = rng.randrange(13)
+    dynamic = 7 <= shape <= 10
+    expected_needed = set()
+    copies = None
     if shape == 0:
         leaf = "INPUT(main.o)\nGROUP(libproviders.a)\n"
     elif shape == 1:
@@ -357,8 +439,29 @@ def write_linker_scripts(case, rng):
         leaf = "/* archive group */\nGROUP ( main.o libproviders.a )\n"
     elif shape == 5:
         leaf = "/* group rescan: archive deliberately precedes its user */\nGROUP(libproviders.a main.o)\n"
-    else:
+    elif shape == 6:
         leaf = "GROUP(libproviders.a main.o libproviders.a)\n"
+    elif shape == 7:
+        leaf = "INPUT(main.o libone.a AS_NEEDED(libused.so liboptional.so))\n"
+        expected_needed = {"libused.so"}
+    elif shape == 8:
+        leaf = "INPUT(main.o libone.a libused.so AS_NEEDED(liboptional.so))\n"
+        expected_needed = {"libused.so"}
+    elif shape == 9:
+        leaf = "GROUP(main.o libone.a AS_NEEDED(liboptional.so) libused.so)\n"
+        expected_needed = {"libused.so"}
+    elif shape == 10:
+        leaf = "INPUT(main.o libone.a libused.so liboptional.so)\n"
+        expected_needed = {"libused.so", "liboptional.so"}
+    elif shape == 11:
+        leaf = 'GROUP("main object.o" "lib providers.a")\n'
+        copies = (("main.o", "main object.o"), ("libproviders.a", "lib providers.a"))
+    else:
+        leaf = (
+            'OUTPUT_FORMAT("elf64-x86-64")\n'
+            'INPUT("main object.o") GROUP("lib providers.a")\n'
+        )
+        copies = (("main.o", "main object.o"), ("libproviders.a", "lib providers.a"))
 
     depth = rng.randint(0, 6) if rng.random() < 0.65 else 0
     current = "leaf.ld"
@@ -370,17 +473,34 @@ def write_linker_scripts(case, rng):
         current = parent
     relative = current if script_dir == case else f"parts/{current}"
     write(case / "top.ld", f"INPUT({relative})\n")
-    return script_dir
+    return script_dir, dynamic, expected_needed, copies
 
 
 def fuzz_linker_script(case, fixtures, bald, rng):
-    script_dir = write_linker_scripts(case, rng)
-    for name in ("main.o", "libproviders.a"):
-        shutil.copy2(fixtures / name, script_dir / name)
+    script_dir, dynamic, expected_needed, copies = write_linker_scripts(case, rng)
+    if copies is None:
+        names = (
+            ("main.o", "libone.a", "libused.so", "liboptional.so")
+            if dynamic
+            else ("main.o", "libproviders.a")
+        )
+        copies = tuple((name, name) for name in names)
+    for source, destination in copies:
+        shutil.copy2(fixtures / source, script_dir / destination)
     common = [
         "-o", "program", "-e", "_start", "--build-id=none",
         "-L.", "-Lparts", "top.ld",
     ]
+    if dynamic:
+        interpreter = next(
+            (p for p in (Path("/lib64/ld-linux-x86-64.so.2"), Path("/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2")) if p.exists()),
+            None,
+        )
+        if interpreter is None:
+            raise HarnessError("no x86-64 ELF interpreter found")
+        common[0:0] = [
+            "--dynamic-linker", str(interpreter), "-rpath", str(script_dir), "-z", "now",
+        ]
     reference = run(["ld", *common], cwd=case, timeout_error=HarnessError)
     require_success(reference, "GNU input-script link")
     os.replace(case / "program", case / "gnu-program")
@@ -389,6 +509,17 @@ def fuzz_linker_script(case, fixtures, bald, rng):
     candidate = run([bald, "--no-fork", *common], cwd=case, env=env)
     require_success(candidate, "bald input-script link", candidate=True)
     os.replace(case / "program", case / "bald-program")
+
+    if dynamic:
+        relevant = {"libused.so", "liboptional.so"}
+        gnu_needed = needed_libraries("gnu-program", case) & relevant
+        bald_needed = needed_libraries("bald-program", case, candidate=True) & relevant
+        if gnu_needed != expected_needed:
+            raise HarnessError(
+                f"GNU DT_NEEDED set {gnu_needed}, expected {expected_needed}"
+            )
+        if bald_needed != gnu_needed:
+            raise Finding(f"DT_NEEDED mismatch: GNU {gnu_needed}, bald {bald_needed}")
 
     gnu_run = run([case / "gnu-program"], cwd=case, timeout_error=HarnessError)
     if gnu_run.returncode != 42:
