@@ -50,6 +50,65 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 310): model-based ELF ICF fuzzing
+
+`fuzz-icf-semantic.py` is the fourteenth subprocess fuzzer in the full gate.
+It generates x86-64 graphs of independently sectioned functions and read-only
+objects, split randomly across one to three input files. Structural types have
+one to three instances and random cyclic references using `R_X86_64_64`,
+`R_X86_64_32` and explicit `R_X86_64_PC32` relocations with positive, zero and
+negative addends. Cases also vary merge-string content and addends, and
+SHT_LLVM_ADDRSIG exclusions under `--icf=safe`; `--icf=all` additionally models
+Bald's read-only-data folding.
+
+An independent partition-refinement model starts from raw structural types and
+iterates relocation-target equivalence to a fixed point. It predicts the exact
+address partition of every generated `node_*` and `data_*` symbol. Bald must
+match that partition exactly and execute with an independently known result.
+LLD and Gold also link and execute every applicable case, but their address
+partitions are deliberately not used as an exact oracle: both may under-fold,
+and Gold can treat different relocation structures as output-equivalent where
+Bald's documented policy does not. Every failure retains the objects, sources,
+argv and a JSON graph manifest keyed by its random seed.
+
+The fuzzer found a cyclic refinement defect. Each round started its new digest
+from the previous class value rather than the candidate's immutable structural
+seed. In mutually recursive partitions, `h(x, x)` could therefore erase the
+distinction between different instruction streams and merge their numeric
+classes. The final exact comparison blocked the observed direct wrong fold,
+but it also prevented legitimate twins in one of the collided classes from
+folding; a downstream caller could inherit the collapsed target class. Each
+round now rebuilds the signature from the structural seed plus the preceding
+target classes. This replaces one value source without adding work to the
+refinement loop.
+
+A focused integration regression constructs two same-topology recursive
+classes with different instruction bytes, plus callers that execute them. It
+requires both legitimate twin pairs to fold, the two structural classes and
+their callers to remain distinct, and the program to return the expected
+result. After the fix, three focused campaigns, the full gate, and a final
+campaign against the shipping PGO binary covered 3,173 expanded cases (1,588
+`all`, 1,585 `safe`) with no further finding.
+
+The full gate is green with 194 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all fourteen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips.
+
+After exact-source PGO retraining, the same-run single-thread Callgrind gate
+against commit `1993afb` changed by W1 +1.09%, W5 +0.07%, W6 +0.18%, W8
++0.25%, W10 +0.08%, musl +0.15%, and W6 incremental-null +0.84%. Every row is
+inside the +1.50% ceiling. A targeted template-heavy C++ `--icf=all` comparison
+changed by +0.11% and both outputs returned the expected value. The final PGO
+profile is
+`eec9d12b7426492836d8c2d80cae5b1d3268c9b47d5963d37674a96e2bf96225`;
+the measured Bald binary is
+`50c1dd74f7876b65e42775e72dc06c675cfa7c50bd9ff7ada37f3ceea8bd6825`.
+The deterministic gate is `/tmp/bald-icf-semantic-round310-perf-gate.txt`, the
+targeted ICF result is `/tmp/bald-icf-semantic-round310-icf-perf.txt`, and the
+full-test log is `/tmp/bald-icf-semantic-round310-full-test.txt`.
+
 ## Update - 2026-08-15 (round 309): model-based GC reachability fuzzing
 
 `fuzz-gc-semantic.py` is the thirteenth subprocess fuzzer in the full gate. It

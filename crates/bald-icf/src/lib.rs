@@ -513,7 +513,13 @@ pub fn compute(
             .into_par_iter()
             .map(|i| {
                 let Some(c) = &cands[i] else { return 0 };
-                let mut x = class[i];
+                // Rebuild the signature from the immutable structural seed
+                // each round. Starting from the previous class lets two
+                // different seeds in mutually recursive partitions cancel
+                // through h(x, x), merging classes instead of only refining
+                // them. Besides losing folds, such a merge can leak into a
+                // caller's target signature.
+                let mut x = c.seed;
                 for t in &c.targets {
                     x = match *t {
                         Target::Cand(j, off) => h(h(x, class[j as usize]), off),
