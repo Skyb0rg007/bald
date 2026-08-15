@@ -13,7 +13,9 @@ Measured that way wild reports 0.00s of CPU for a 25 ms link.
 So each link runs in its own cgroup. Descendants inherit it, the counter keeps
 running after the parent exits, and cpu.stat's usage_usec is the true total.
 The run is not complete until cgroup.procs drains — that is the forked
-teardown still working.
+teardown still working. Both caller-visible parent wall and full completion
+wall are reported; average-core utilization uses completion wall so its
+numerator and denominator cover the same interval.
 
 Usage: bench-cpu.py <workload>[,<workload>...] [runs] [arm[,arm...]]
 
@@ -138,7 +140,7 @@ def fork_exec(cmd, cwd, env, cg):
     if ready != b"R":
         os.close(go_w)
         _, status = os.waitpid(pid, 0)
-        return os.waitstatus_to_exitcode(status), 0.0, False, 0, 0, 0
+        return os.waitstatus_to_exitcode(status), 0.0, 0.0, False, 0, 0, 0
     before = cpu_usec(cg)
     started = time.perf_counter()
     os.write(go_w, b"G")
@@ -146,9 +148,10 @@ def fork_exec(cmd, cwd, env, cg):
     _, status = os.waitpid(pid, 0)
     wall = (time.perf_counter() - started) * 1000.0
     drained = drain(cg)
+    completion = (time.perf_counter() - started) * 1000.0
     after = cpu_usec(cg)
     delta = tuple(max(0, end - start) for start, end in zip(before, after))
-    return os.waitstatus_to_exitcode(status), wall, drained, *delta
+    return os.waitstatus_to_exitcode(status), wall, completion, drained, *delta
 
 
 def verify_output(out, expected, env):
@@ -183,7 +186,9 @@ def run_one(cg, linker, wl, tag):
     cmd += args + ["-o", out]
 
     environment = controlled_env()
-    rc, wall, drained, total, user, system = fork_exec(cmd, cwd, environment, cg)
+    rc, wall, completion, drained, total, user, system = fork_exec(
+        cmd, cwd, environment, cg
+    )
     ok = rc == 0 and drained and verify_output(out, expected, environment)
     # The cgroup is drained, so a forked cache child can no longer recreate
     # either file after cleanup (the wall harnesses instead disable it).
@@ -192,7 +197,14 @@ def run_one(cg, linker, wl, tag):
             os.unlink(f)
         except FileNotFoundError:
             pass
-    return (wall, total / 1000.0, user / 1000.0, system / 1000.0, ok)
+    return (
+        wall,
+        completion,
+        total / 1000.0,
+        user / 1000.0,
+        system / 1000.0,
+        ok,
+    )
 
 
 def main():
@@ -210,13 +222,13 @@ def main():
     for wl in wls:
         res = {l: [] for l in arms}
         for l in arms:
-            if not run_one(cg, l, wl, "warm")[4]:
+            if not run_one(cg, l, wl, "warm")[5]:
                 raise SystemExit(f"bench-cpu: {l} {wl} warm-up failed")
         for i in range(n):
             names = arms
             for l in names[i % len(names):] + names[:i % len(names)]:
                 sample = run_one(cg, l, wl, str(i))
-                if not sample[4]:
+                if not sample[5]:
                     raise SystemExit(
                         f"bench-cpu: {l} {wl} sample {i} failed verification"
                     )
@@ -226,16 +238,20 @@ def main():
         for l in arms:
             wall_min = min(r[0] for r in res[l])
             wall_med = statistics.median(r[0] for r in res[l])
-            c = statistics.median(r[1] for r in res[l])
-            u = statistics.median(r[2] for r in res[l])
-            s_ = statistics.median(r[3] for r in res[l])
-            util = statistics.median(r[1] / r[0] for r in res[l])
+            completion_med = statistics.median(r[1] for r in res[l])
+            c = statistics.median(r[2] for r in res[l])
+            u = statistics.median(r[3] for r in res[l])
+            s_ = statistics.median(r[4] for r in res[l])
+            # Both numerator and denominator now end after descendant drain.
+            util = statistics.median(r[2] / r[1] for r in res[l])
             rel = "" if base_cpu is None else f"  {c / base_cpu:5.2f}x {arms[0]} cpu"
             if base_cpu is None:
                 base_cpu = c
-            print(f"  {l:8s} wall min/med {wall_min:7.2f}/{wall_med:7.2f}  "
+            print(f"  {l:8s} link-wall min/med {wall_min:7.2f}/{wall_med:7.2f}  "
+                  f"complete med {completion_med:7.2f}  "
                   f"cpu med {c:7.1f}  usr {u:7.1f}  sys {s_:6.1f}"
-                  f"  ({100 * s_ / max(c, 1e-9):4.1f}% sys)  x{util:5.1f} cores{rel}")
+                  f"  ({100 * s_ / max(c, 1e-9):4.1f}% sys)  "
+                  f"x{util:5.1f} completion-window cores{rel}")
         sys.stdout.flush()
 
 

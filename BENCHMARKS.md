@@ -4,20 +4,32 @@ Run `scripts/bench-scorecard.py`. It has no workload, linker, run-count, or
 thread-count options: a score is comparable only when the complete matrix ran.
 `scripts/bench-vs-all.sh` is a compatibility alias for the same command.
 
-The scorecard rebuilds Bald with the committed PGO profile and trains Wild on
-the same common full-link corpus, then prints both commits, binary and PGO
-profile hashes, Wild's source/corpus training key, toolchain/host identity,
-exact CPU affinity and start/end host load, and a content fingerprint for
-every workload.
+The scorecard rebuilds Bald from the measured source tree with its committed
+shipping PGO profile and trains Wild on the common full-link subset, then
+prints both commits, complete source-tree, binary and PGO profile hashes,
+Wild's source/corpus training key, toolchain/host identity, exact CPU affinity,
+host/cgroup controls (including ancestor limits) and start/end load. An untimed
+`strace` provenance link records and content-addresses every regular file each
+linker actually opens, including `-L`/`-l` results, linker scripts, plugins and
+thin-archive members. Inputs are rehashed after the timed suite, and publication
+fails if any changed. The direct-argv-only fingerprint is retained separately
+for compatibility. The edited-relink row separately records both phase argv,
+its regenerated-state recipe and every immutable source object.
 Every linker is invoked directly with a fresh output, Bald's full-link cache is
-disabled, wall and CPU start at the same pre-exec release boundary, aggregate
-RSS sampling starts only after the measured linker has replaced the launcher,
-forked descendants are charged through cgroups, and every output is executed
-(or loaded and called for the shared-library row). Results report the
-Wild-median/Bald-median speedup with a paired bootstrap 95% interval, total CPU,
-sampled aggregate peak RSS across all cgroup members, and output size. The JSON
-report retains every raw sample as well as the summaries, including a paired
-bootstrap interval for each population's equal-workload geomean.
+disabled, and wall, completion and CPU start at the same pre-exec release
+boundary. Caller wall stops at linker-parent exit; completion and cgroup CPU
+continue until all descendants drain. Memory resets cgroup `memory.peak` while
+the launcher is blocked at that same ready/go boundary and records the starting
+`memory.current`, so early linker allocations cannot be erased or launcher
+residue hidden. When that controller is unavailable, the report labels its
+fallback as sampled aggregate RSS, which double-counts shared pages.
+Every output is executed (or loaded and called for the shared-library row).
+Results report `exp(median(log(Wild/Bald)))` over adjacent order-balanced pairs
+with a paired bootstrap 95% interval, total CPU, memory, completion latency and
+output size. The JSON retains every raw sample and states that aggregate
+intervals quantify run noise conditional on the fixed workload set.
+Each cell's seeded AB/BA schedule is balanced to within one pair and stored in
+the report, avoiding deterministic two-sample aliasing without losing balance.
 
 The fixed matrix separates the six PGO-trained workloads from held-out C++
 release/function-section, Rust release, shared-library, and 1/25/100-percent
@@ -31,6 +43,70 @@ Historical updates before round 290 often use “X% faster” for `1 - Bald/Wild
 That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
+
+## Update - 2026-08-15 (round 295): bind every benchmark number to its scope and inputs
+
+A second end-to-end accounting audit found no arithmetic error capable of
+overturning the large canonical latency wins, but it found six remaining ways
+an exact-looking number could be misattributed or compared under a different
+definition. This round repairs them without changing linker code:
+
+- `bench-scorecard.py` now actually invokes `build-pgo.sh`, as this document
+  already claimed. It hashes the complete tracked plus nonignored-untracked
+  source trees before and after each build and aborts if either changes. A
+  binary hash can no longer be silently associated with newer source merely
+  because an old PGO stamp still exists. The showcase uses the same build
+  boundary.
+- Direct argv recursion could not see `-L`/`-l` resolution, linker scripts,
+  plugins or thin-archive members. Untimed production-policy provenance links
+  now run under descendant-following file-open tracing; the report keeps exact
+  trace argv, measured argv templates and a path/size/SHA-256 identity for every
+  opened regular file. Captured compiler probes collect the same manifest while
+  already warming their inputs, and
+  their reports retain the exact final linker argv, cwd, compiler-protocol
+  environment and an effective-environment hash. Wild's PGO key is versioned
+  again and now covers nonignored untracked source, library resolution and
+  search-directory membership.
+- Caller latency and descendant resource accounting intentionally have
+  different end points. Every canonical raw sample now also records completion
+  latency through cgroup drain. `bench-cpu.py` uses that matching interval for
+  its average-core calculation instead of dividing descendant-inclusive CPU by
+  parent-only wall.
+- Aggregate RSS remains useful diagnostically but is not unique memory: forked
+  shared pages are counted once per process and a sampler can miss a transient.
+  The scorecard now resets cgroup `memory.peak` at its ready/go boundary and
+  reports both the starting charge and peak when the memory controller is
+  delegated. That captures early startup allocations without hiding launcher
+  residue; scopes where child memory accounting is unavailable retain the
+  accurately named RSS fallback.
+- Canonical rows formerly used a ratio of marginal medians while captured rows
+  used a median of paired ratios. All competitive harnesses now share the
+  reciprocal, multiplicative estimand `exp(median(log(B/A)))`, resample whole
+  pairs, interpolate bootstrap percentiles, and label aggregate intervals as
+  conditional on their fixed workload population. Captured-app aggregates
+  resample the common outer-round index jointly across rows, retaining
+  cross-workload covariance. On round 290's raw data the
+  definition change would move individual rows by at most 4.1%, the trained
+  geomean by -0.7% and the held-out geomean by +1.6%; it does not change the
+  qualitative result or resolve the Rust-release tie.
+- Fixed AB/BA alternation could alias a periodic background task. Pair order is
+  now seeded, balanced to within one, and retained alongside every cell's raw
+  samples; captured workload order is independently seeded and reconstructible
+  from the recorded seed.
+
+The final pass also records effective limits at every cgroup ancestor, traces
+the generated linker-heavy showcase, records the two-phase edited-relink
+recipe, and rehashes all manifested inputs after timing. File digest caches are
+stat-identity-aware, so a changed input cannot be mislabeled with a digest
+cached before the run.
+
+Schema versions are now 3 for the canonical scorecard, 5 for captured
+applications and 2 for the linker-heavy showcase. Focused regression tests
+exercise environment scrubbing, resolved-file tracing, reciprocal paired
+statistics, pre-exec CPU/RSS exclusion, and a parent that exits while its
+descendant remains alive. No new performance standings are claimed by this
+accounting-only round; published round-290/294 numbers retain their original
+estimand and schema.
 
 ## Update - 2026-08-14 (round 294): add a linker-heavy non-LTO showcase
 

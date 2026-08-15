@@ -13,11 +13,15 @@ the same matrix:
 * edited relink: Bald's one-object incremental patch versus Wild's full relink.
 
 Each sample gets a unique output and BALD_CACHE=0, so no full-link row can turn
-into a null relink. Linkers are alternated every round. Every output is run (or
-loaded and called for the DSO), and forked descendants are charged through a
-fresh cgroup for total CPU; aggregate RSS is sampled from that cgroup's live
-processes. Inputs are intentionally
-warm in the kernel page cache: this measures the linker, not storage latency.
+into a null relink. Seeded AB/BA order is balanced and recorded per cell. Every
+output is run (or loaded and called for the DSO). Caller latency stops at
+linker-parent exit; completion time and total cgroup CPU continue through
+descendant drain. Cgroup
+memory peak is preferred when delegated, with explicitly labelled sampled
+aggregate RSS retained as a fallback. Untimed tracing content-addresses every
+regular file the linkers actually open, including resolved libraries, scripts,
+plugins, and thin-archive members. Inputs are intentionally warm in the kernel
+page cache: this measures the linker, not storage latency.
 """
 
 from __future__ import annotations
@@ -27,10 +31,8 @@ import datetime as dt
 import glob
 import hashlib
 import json
-import math
 import os
 import platform
-import random
 import select
 import shlex
 import signal
@@ -45,7 +47,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_env
+import bench_manifest
 import bench_rwargs as rwargs
+import bench_stats
 
 ROOT = Path(__file__).resolve().parent.parent
 REF = Path("/home/user/reference")
@@ -88,10 +92,13 @@ class Workload:
 @dataclasses.dataclass
 class Sample:
     wall_ms: float
+    completion_ms: float
     cpu_ms: float
     user_ms: float
     sys_ms: float
     peak_mib: float
+    cgroup_memory_start_mib: float | None
+    cgroup_memory_peak_mib: float | None
     output_mib: float
 
 
@@ -151,17 +158,18 @@ def run_checked(argv: list[str], *, cwd: Path = ROOT,
 
 
 def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
+    return bench_manifest.sha256(path)
 
 
-def prepare() -> None:
+def prepare() -> dict[str, str]:
     print("== preparing canonical corpus and PGO artifacts ==", flush=True)
     env = build_env()
+    bald_source_before = bench_manifest.source_tree_fingerprint(ROOT)
     run_checked([str(ROOT / "scripts" / "bench-setup.sh")], env=env)
+    run_checked([str(ROOT / "scripts" / "build-pgo.sh")], env=env)
+    bald_source_after = bench_manifest.source_tree_fingerprint(ROOT)
+    if bald_source_before != bald_source_after:
+        raise SystemExit("scorecard: Bald source tree changed while artifacts were built")
     for workload in workload_matrix():
         if workload.run_with is None:
             continue
@@ -184,7 +192,15 @@ def prepare() -> None:
         "BALD_MOLD_BUILD": str(MOLD_BUILD),
         "BALD_W10_RSP": str(W10_RSP),
     })
+    wild_source_before = bench_manifest.source_tree_fingerprint(
+        WILD_REPO, excluded_roots=(WILD_PGO_ROOT,)
+    )
     run_checked([str(ROOT / "scripts" / "build-wild-pgo.sh")], env=wild_env)
+    wild_source_after = bench_manifest.source_tree_fingerprint(
+        WILD_REPO, excluded_roots=(WILD_PGO_ROOT,)
+    )
+    if wild_source_before != wild_source_after:
+        raise SystemExit("scorecard: Wild source tree changed while artifacts were built")
     if not BALD.is_file() or not PGO_PROFILE.is_file() or not PGO_STAMP.is_file():
         raise SystemExit("scorecard: shipping PGO Bald build, profile, or stamp is missing")
     if PGO_STAMP.read_text().strip() != sha256(PGO_PROFILE):
@@ -201,17 +217,20 @@ def prepare() -> None:
         raise SystemExit("scorecard: Wild PGO stamp does not match the profile content")
     if WILD.stat().st_mtime_ns > WILD_PGO_STAMP.stat().st_mtime_ns:
         raise SystemExit("scorecard: Wild binary is newer than its PGO stamp")
+    return {
+        "bald_source_sha256": bald_source_after,
+        "wild_source_sha256": wild_source_after,
+    }
 
 _FILE_DIGESTS: dict[Path, str] = {}
 
 
 def input_fingerprint(wl: Workload) -> str:
-    """Hash argv plus every directly named input, recursively through rsp files.
+    """Compatibility hash of argv and directly named files through rsp files.
 
-    Absolute paths remain in the hash on purpose: a scorecard is reproducible
-    only when both the bytes and the captured invocation match. File digests
-    are cached across workloads, so W6/W8 and the archive-density sweep do not
-    reread shared inputs.
+    This deliberately does not claim to resolve libraries or linker scripts;
+    ``resolved_input_manifest`` is the authoritative provenance record.
+    Absolute paths remain in the hash and file digests are cached across rows.
     """
     h = hashlib.sha256()
 
@@ -271,6 +290,11 @@ def available_cpu_ids() -> list[int]:
         return sorted(os.sched_getaffinity(0))
     except AttributeError:
         return list(range(os.cpu_count() or 1))
+
+
+def host_controls() -> dict:
+    """Record controls that can silently change parallel benchmark capacity."""
+    return bench_manifest.linux_host_controls(parent_cgroup())
 
 
 def parent_cgroup() -> Path:
@@ -437,6 +461,156 @@ def build_env() -> dict[str, str]:
     return env
 
 
+def resolved_input_manifest(wl: Workload) -> dict:
+    """Trace both untimed linkers and content-address every opened input.
+
+    Parsing argv alone cannot see ``-L``/``-l`` resolution, linker scripts,
+    plugins, or members of thin archives.  The trace is outside all recorded
+    intervals. ``strace -f`` follows the production-default fork behavior and
+    waits for traced descendants, while the measured argv template substitutes
+    only a stable output placeholder.
+    """
+    OUTD.mkdir(parents=True, exist_ok=True)
+    arms = {}
+    for linker in LINKERS:
+        out = OUTD / f"manifest.{wl.name}.{linker}"
+        cache = Path(str(out) + ".bald-cache")
+        trace = OUTD / f"manifest.{wl.name}.{linker}.strace"
+        for path in (out, cache, trace):
+            path.unlink(missing_ok=True)
+        traced_argv = command(linker, wl, out, None)
+        try:
+            returncode, stderr, paths = bench_manifest.trace_command_inputs(
+                traced_argv,
+                cwd=wl.cwd,
+                environment=linker_env(False),
+                trace=trace,
+                excluded=(out, cache, trace),
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            raise SystemExit(
+                f"scorecard: could not trace resolved inputs for {linker} {wl.name}: {error}"
+            ) from error
+        valid = returncode == 0 and verify_output(wl, out)
+        if not valid:
+            raise SystemExit(
+                f"scorecard: traced provenance link failed for {linker} {wl.name}\n"
+                f"{stderr[-3000:]}"
+            )
+        identities = bench_manifest.file_identities(paths)
+        measured_argv = command(linker, wl, Path("/OUTPUT"), None)
+        arms[linker] = {
+            "cwd": str(wl.cwd.resolve()),
+            "trace_argv": traced_argv,
+            "argv_template": measured_argv,
+            "files": identities,
+            "sha256": bench_manifest.manifest_fingerprint(
+                cwd=wl.cwd, argv=measured_argv, identities=identities
+            ),
+        }
+        for path in (out, cache, trace):
+            path.unlink(missing_ok=True)
+    combined = hashlib.sha256()
+    combined.update(b"bald.scorecard-input-arms.v1\0")
+    for linker in LINKERS:
+        combined.update(linker.encode() + b"\0")
+        combined.update(arms[linker]["sha256"].encode() + b"\0")
+    return {"sha256": combined.hexdigest(), "arms": arms}
+
+
+def edited_relink_input_manifest() -> dict:
+    """Describe the immutable inputs and both phases of the edited-relink row.
+
+    The incremental cache and primed output are regenerated by the recorded
+    linker binary before every timed edit, so their identity is defined by the
+    prime argv and these content-addressed source objects rather than by a
+    reusable external fixture.
+    """
+    base = BENCH / "mid201"
+    stable_inputs = [
+        base / f"s{i}.o" for i in range(200) if i != 30
+    ] + [base / "main.o", base / "s30.base.o", base / "s30.edit.o"]
+    identities = bench_manifest.file_identities(stable_inputs)
+    wl = Workload("edit-one-object", "held-out", base, (), ("exit", 4), True)
+    current = Path("/EDIT_OBJECT")
+    out = Path("/EDIT_OUTPUT")
+    source_args = [str(base / f"s{i}.o") for i in range(200)] + [str(base / "main.o")]
+    args = tuple(str(current) if Path(arg).name == "s30.o" else arg
+                 for arg in source_args)
+    actual = dataclasses.replace(wl, args=args)
+    arms = {}
+    for linker in LINKERS:
+        prime = command(
+            linker,
+            actual,
+            out,
+            None,
+            no_fork=True,
+            incremental=(linker == "bald"),
+        )
+        measured = command(
+            linker,
+            actual,
+            out,
+            None,
+            incremental=(linker == "bald"),
+        )
+        arm_digest = hashlib.sha256()
+        arm_digest.update(b"bald.edited-relink-arm.v1\0")
+        for argv in (prime, measured):
+            arm_digest.update(bench_manifest.manifest_fingerprint(
+                cwd=base, argv=argv, identities=identities
+            ).encode() + b"\0")
+        arms[linker] = {
+            "cwd": str(base.resolve()),
+            "prime_argv_template": prime,
+            "measured_argv_template": measured,
+            "environment_sha256": bench_manifest.environment_fingerprint(
+                linker_env(linker == "bald")
+            ),
+            "sha256": arm_digest.hexdigest(),
+        }
+    combined = hashlib.sha256()
+    combined.update(b"bald.edited-relink-input.v1\0")
+    for linker in LINKERS:
+        combined.update(linker.encode() + b"\0")
+        combined.update(arms[linker]["sha256"].encode() + b"\0")
+    return {
+        "sha256": combined.hexdigest(),
+        "files": identities,
+        "arms": arms,
+        "prime_state": "regenerated from s30.base.o before every timed s30.edit.o link",
+    }
+
+
+def assert_manifest_inputs_unchanged(manifests: list[dict]) -> None:
+    """Fail rather than publish if a traced input changed during measurement."""
+    identities: dict[str, dict[str, int | str]] = {}
+
+    def merge(files: dict[str, dict[str, int | str]]) -> None:
+        for path, identity in files.items():
+            previous = identities.setdefault(path, identity)
+            if previous != identity:
+                raise SystemExit(
+                    f"scorecard: benchmark input changed between provenance links: {path}"
+                )
+
+    for manifest in manifests:
+        if "files" in manifest:
+            merge(manifest["files"])
+        for arm in manifest.get("arms", {}).values():
+            if "files" in arm:
+                merge(arm["files"])
+    changed = bench_manifest.changed_file_identities(identities)
+    if changed:
+        rendered = "\n".join(f"  {path}" for path in changed[:20])
+        extra = f"\n  ... and {len(changed) - 20} more" if len(changed) > 20 else ""
+        raise SystemExit(
+            "scorecard: benchmark inputs changed after provenance collection:\n"
+            f"{rendered}{extra}"
+        )
+
+
 class Runner:
     def __init__(self) -> None:
         self.parent = parent_cgroup()
@@ -445,7 +619,10 @@ class Runner:
 
     @staticmethod
     def fork_exec(argv: list[str], cwd: Path, env: dict[str, str], cgroup: Path,
-                  stderr_fd: int) -> tuple[int, float, bool, int, int, int, int]:
+                  stderr_fd: int) -> tuple[
+                      int, float, float, bool, int, int, int, int,
+                      int | None, int | None
+                  ]:
         """Join the cgroup, arm RSS sampling, then exec the linker directly.
 
         A ready/go pipe keeps the child blocked after joining the cgroup. The
@@ -487,7 +664,10 @@ class Runner:
         if ready != b"R":
             os.close(go_w)
             _, status = os.waitpid(pid, 0)
-            return os.waitstatus_to_exitcode(status), 0.0, False, 0, 0, 0, 0
+            return (
+                os.waitstatus_to_exitcode(status), 0.0, 0.0, False,
+                0, 0, 0, 0, None, None,
+            )
 
         # Subtract the forked Python child's cgroup-join and pipe setup. Wall
         # starts at the ready/go boundary below; CPU must start there too.
@@ -510,7 +690,20 @@ class Runner:
             os.waitpid(pid, 0)
             stop.set()
             monitor.join(timeout=1)
-            return 127, 0.0, False, 0, 0, 0, 0
+            return 127, 0.0, 0.0, False, 0, 0, 0, 0, None, None
+        # Arm cgroup memory accounting while the child is blocked at the same
+        # ready/go boundary as wall and CPU. Waiting until exec is observable
+        # can erase an allocation peak from the linker's earliest startup. The
+        # ready-state charge is retained so launcher residue remains explicit.
+        memory_start = None
+        memory_peak = cgroup / "memory.peak"
+        memory_current = cgroup / "memory.current"
+        if memory_peak.exists() and memory_current.exists():
+            try:
+                memory_peak.write_text("0")
+                memory_start = int(memory_current.read_text())
+            except (OSError, ValueError):
+                memory_start = None
         start = time.perf_counter()
         os.write(go_w, b"G")
         os.close(go_w)
@@ -535,14 +728,22 @@ class Runner:
             if kill.exists():
                 kill.write_text("1")
                 drain(cgroup)
+        completion_ms = (time.perf_counter() - start) * 1000.0
         total, user, system = cpu_stat(cgroup)
         total = max(0, total - before_total)
         user = max(0, user - before_user)
         system = max(0, system - before_system)
         stop.set()
         monitor.join(timeout=1)
-        return (os.waitstatus_to_exitcode(status), wall_ms, drained,
-                total, user, system, peak_rss[0])
+        cgroup_memory_peak = None
+        if memory_start is not None:
+            try:
+                cgroup_memory_peak = int(memory_peak.read_text())
+            except (FileNotFoundError, OSError, ValueError):
+                pass
+        return (os.waitstatus_to_exitcode(status), wall_ms, completion_ms, drained,
+                total, user, system, peak_rss[0], memory_start,
+                cgroup_memory_peak)
 
     def run(self, linker: str, wl: Workload, tag: str, threads: int | None = None,
             *, incremental: bool = False, args_override: tuple[str, ...] | None = None,
@@ -559,8 +760,9 @@ class Runner:
         env = linker_env(incremental)
 
         with tempfile.TemporaryFile(mode="w+") as err:
-            rc, wall_ms, drained, total, user, system, peak_rss = self.fork_exec(
-                argv, actual.cwd, env, cgroup, err.fileno())
+            (rc, wall_ms, completion_ms, drained, total, user, system,
+             peak_rss, cgroup_memory_start, cgroup_memory_peak) = self.fork_exec(
+                 argv, actual.cwd, env, cgroup, err.fileno())
             err.seek(0)
             stderr = err.read()
 
@@ -576,25 +778,29 @@ class Runner:
             rendered = shlex.join(argv)
             raise SystemExit(f"scorecard: {linker} {wl.name} failed verification\n"
                              f"command: {rendered}\n{stderr[-3000:]}")
-        return Sample(wall_ms, total / 1000.0, user / 1000.0, system / 1000.0,
-                      peak_rss / (1024 * 1024), output_mib)
+        return Sample(
+            wall_ms,
+            completion_ms,
+            total / 1000.0,
+            user / 1000.0,
+            system / 1000.0,
+            peak_rss / (1024 * 1024),
+            (cgroup_memory_start / (1024 * 1024)
+             if cgroup_memory_start is not None else None),
+            (cgroup_memory_peak / (1024 * 1024)
+             if cgroup_memory_peak is not None else None),
+            output_mib,
+        )
 
 
 def paired_speedup(bald: list[Sample], wild: list[Sample], key: str) -> tuple[float, float, float]:
-    """Wild median / Bald median with a paired nonparametric bootstrap."""
-    seed = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "little")
-    rng = random.Random(seed)
-    n = len(bald)
-
-    def ratio(indices: list[int]) -> float:
-        wild_med = statistics.median(wild[i].wall_ms for i in indices)
-        bald_med = statistics.median(bald[i].wall_ms for i in indices)
-        return wild_med / bald_med
-
-    point = ratio(list(range(n)))
-    boots = sorted(ratio([rng.randrange(n) for _ in range(n)])
-                   for _ in range(BOOTSTRAPS))
-    return point, boots[int(0.025 * len(boots))], boots[int(0.975 * len(boots))]
+    """Geometric paired-median Wild/Bald with a paired bootstrap."""
+    return bench_stats.paired_ratio(
+        [sample.wall_ms for sample in bald],
+        [sample.wall_ms for sample in wild],
+        key,
+        BOOTSTRAPS,
+    )
 
 
 def med(samples: list[Sample], field: str) -> float:
@@ -602,13 +808,37 @@ def med(samples: list[Sample], field: str) -> float:
 
 
 def sample_summary(samples: list[Sample]) -> dict:
+    cgroup_starts = [
+        sample.cgroup_memory_start_mib
+        for sample in samples
+        if sample.cgroup_memory_start_mib is not None
+    ]
+    cgroup_peaks = [
+        sample.cgroup_memory_peak_mib
+        for sample in samples
+        if sample.cgroup_memory_peak_mib is not None
+    ]
     return {
         "wall_median_ms": med(samples, "wall_ms"),
         "wall_min_ms": min(s.wall_ms for s in samples),
+        "completion_median_ms": med(samples, "completion_ms"),
         "cpu_median_ms": med(samples, "cpu_ms"),
         "user_median_ms": med(samples, "user_ms"),
         "sys_median_ms": med(samples, "sys_ms"),
+        # Compatibility name retained for schema-v2 consumers.  It remains the
+        # sampled aggregate RSS metric and is not cgroup-unique memory.
         "peak_median_mib": med(samples, "peak_mib"),
+        "aggregate_rss_peak_median_mib": med(samples, "peak_mib"),
+        "cgroup_memory_start_median_mib": (
+            statistics.median(cgroup_starts)
+            if len(cgroup_starts) == len(samples)
+            else None
+        ),
+        "cgroup_memory_peak_median_mib": (
+            statistics.median(cgroup_peaks)
+            if len(cgroup_peaks) == len(samples)
+            else None
+        ),
         "output_median_mib": med(samples, "output_mib"),
         "samples": [dataclasses.asdict(s) for s in samples],
     }
@@ -619,8 +849,9 @@ def benchmark_cell(runner: Runner, wl: Workload, rounds: int,
     for linker in LINKERS:
         runner.run(linker, wl, f"{label}-warm", threads)
     rows = {linker: [] for linker in LINKERS}
-    for i in range(rounds):
-        order = LINKERS if i % 2 == 0 else tuple(reversed(LINKERS))
+    pair_orders = bench_stats.balanced_pair_orders(rounds, f"{wl.name}:{label}")
+    for i, pair_order in enumerate(pair_orders):
+        order = LINKERS if pair_order == "AB" else tuple(reversed(LINKERS))
         for linker in order:
             rows[linker].append(runner.run(linker, wl, f"{label}-{i}", threads))
     speedup, lo, hi = paired_speedup(rows["bald"], rows["wild"], f"{wl.name}:{label}")
@@ -629,54 +860,52 @@ def benchmark_cell(runner: Runner, wl: Workload, rounds: int,
         "population": wl.population,
         "threads": threads,
         "rounds": rounds,
+        "pair_orders": pair_orders,
         "bald": sample_summary(rows["bald"]),
         "wild": sample_summary(rows["wild"]),
         "speedup_wild_over_bald": speedup,
         "speedup_ci95": [lo, hi],
+        "speedup_estimand": bench_stats.ESTIMAND.replace("B_wall/A_wall", "Wild_wall/Bald_wall"),
     }
 
 
 def print_cell(row: dict) -> None:
     b, w = row["bald"], row["wild"]
     lo, hi = row["speedup_ci95"]
+    b_memory = b["cgroup_memory_peak_median_mib"]
+    w_memory = w["cgroup_memory_peak_median_mib"]
+    if b_memory is None or w_memory is None:
+        b_memory = b["aggregate_rss_peak_median_mib"]
+        w_memory = w["aggregate_rss_peak_median_mib"]
     print(f"{row['workload']:<17} {row['population']:<8} "
           f"{b['wall_median_ms']:7.2f}/{b['wall_min_ms']:6.2f} "
           f"{w['wall_median_ms']:7.2f}/{w['wall_min_ms']:6.2f} "
           f"{row['speedup_wild_over_bald']:6.3f} [{lo:5.3f},{hi:5.3f}] "
           f"{b['cpu_median_ms']:7.1f}/{w['cpu_median_ms']:7.1f} "
-          f"{b['peak_median_mib']:6.1f}/{w['peak_median_mib']:6.1f} "
+          f"{b_memory:6.1f}/{w_memory:6.1f} "
           f"{b['output_median_mib']:6.1f}/{w['output_median_mib']:6.1f}")
-
-
-def geometric_mean(values: list[float]) -> float:
-    return math.exp(sum(math.log(v) for v in values) / len(values))
 
 
 def aggregate_speedup(rows: list[dict], population: str) -> dict:
     """Equal-workload geomean with paired resampling within each workload."""
     selected = [r for r in rows if r["population"] == population]
-    point = geometric_mean([r["speedup_wild_over_bald"] for r in selected])
-    seed = int.from_bytes(hashlib.sha256(f"aggregate:{population}".encode()).digest()[:8],
-                          "little")
-    rng = random.Random(seed)
-    boots = []
-    for _ in range(BOOTSTRAPS):
-        ratios = []
-        for row in selected:
-            bald = row["bald"]["samples"]
-            wild = row["wild"]["samples"]
-            indices = [rng.randrange(len(bald)) for _ in bald]
-            ratios.append(
-                statistics.median(wild[i]["wall_ms"] for i in indices)
-                / statistics.median(bald[i]["wall_ms"] for i in indices)
-            )
-        boots.append(geometric_mean(ratios))
-    boots.sort()
+    pairs = [
+        (
+            [sample["wall_ms"] for sample in row["bald"]["samples"]],
+            [sample["wall_ms"] for sample in row["wild"]["samples"]],
+        )
+        for row in selected
+    ]
+    point, low, high = bench_stats.aggregate_paired_ratio(
+        pairs, f"aggregate:{population}", BOOTSTRAPS
+    )
     return {
         "population": population,
         "workloads": [r["workload"] for r in selected],
         "geomean_wild_over_bald": point,
-        "ci95": [boots[int(0.025 * len(boots))], boots[int(0.975 * len(boots))]],
+        "ci95": [low, high],
+        "estimand": f"equal-workload geomean of {bench_stats.ESTIMAND}",
+        "ci_scope": "paired run noise conditional on this fixed workload set",
     }
 
 
@@ -702,8 +931,10 @@ def benchmark_edit(runner: Runner) -> dict:
     source_args = [str(base / f"s{i}.o") for i in range(200)] + [str(base / "main.o")]
     wl = Workload("edit-one-object", "held-out", base, (), ("exit", 4), True)
     rows = {linker: [] for linker in LINKERS}
+    pair_orders = bench_stats.balanced_pair_orders(DEFAULT_ROUNDS, "edit-one-object")
     for i in range(DEFAULT_ROUNDS + 1):
-        order = LINKERS if i % 2 == 0 else tuple(reversed(LINKERS))
+        pair_order = "AB" if i == 0 else pair_orders[i - 1]
+        order = LINKERS if pair_order == "AB" else tuple(reversed(LINKERS))
         for linker in order:
             current = OUTD / f"edit-current.{linker}.{i}.o"
             out = OUTD / f"edit-prime.{linker}.{i}"
@@ -724,10 +955,12 @@ def benchmark_edit(runner: Runner) -> dict:
         "population": wl.population,
         "threads": None,
         "rounds": DEFAULT_ROUNDS,
+        "pair_orders": pair_orders,
         "bald": sample_summary(rows["bald"]),
         "wild": sample_summary(rows["wild"]),
         "speedup_wild_over_bald": speedup,
         "speedup_ci95": [lo, hi],
+        "speedup_estimand": bench_stats.ESTIMAND.replace("B_wall/A_wall", "Wild_wall/Bald_wall"),
     }
 
 
@@ -736,8 +969,13 @@ def main() -> int:
         raise SystemExit("usage: scripts/bench-scorecard.py  (the canonical matrix has no options)")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
-    prepare()
+    preparation = prepare()
     matrix = workload_matrix()
+    print("== resolving and hashing actual linker inputs ==", flush=True)
+    resolved_manifests = {
+        workload.name: resolved_input_manifest(workload) for workload in matrix
+    }
+    edit_manifest = edited_relink_input_manifest()
     cpu_ids = available_cpu_ids()
     cpus = len(cpu_ids)
     provenance = {
@@ -749,19 +987,23 @@ def main() -> int:
         "available_cpus": cpus,
         "cpu_affinity": cpu_ids,
         "load_average_start": list(os.getloadavg()),
+        "host_controls_start": host_controls(),
         "bald_rustc": subprocess.run(["rustc", "--version", "--verbose"], capture_output=True,
                                      text=True, check=True).stdout.strip(),
         "wild_rustc": subprocess.run(["rustup", "run", WILD_TOOLCHAIN, "rustc", "--version", "--verbose"],
                                      capture_output=True, text=True, check=True).stdout.strip(),
         "bald_git": git_identity(ROOT),
+        "bald_source_sha256": preparation["bald_source_sha256"],
         "bald_sha256": sha256(BALD),
         "bald_pgo_sha256": sha256(PGO_PROFILE),
         "wild_git": git_identity(WILD_REPO),
+        "wild_source_sha256": preparation["wild_source_sha256"],
         "wild_sha256": sha256(WILD),
         "wild_pgo_sha256": sha256(WILD_PGO_PROFILE),
         "wild_pgo_training_key": WILD_PGO_TRAINING_STAMP.read_text().strip(),
-        "protocol": ("same-corpus PGO builds; fresh output; BALD_CACHE=0; warm input "
-                     "page cache; direct exec; fork included; controlled linker environment"),
+        "protocol": ("source-bound PGO builds; resolved-input manifests; fresh output; "
+                     "BALD_CACHE=0; warm input page cache; direct exec; fork included; "
+                     "controlled linker environment"),
         "measurement": {
             "wall_scope": "pre-exec-release-through-linker-parent-exit",
             "wall_excludes": [
@@ -771,21 +1013,57 @@ def main() -> int:
                 "post-parent-exit-descendant-teardown",
             ],
             "cpu_scope": "post-ready-cgroup-through-descendants-drained",
+            "completion_scope": "pre-exec-release-through-descendants-drained",
             "peak_rss_scope": "post-exec-sampled-aggregate-through-descendants-drained",
+            "cgroup_memory_peak_scope": (
+                "ready-state reset immediately before pre-exec release through "
+                "descendants drained when memory controller is delegated"
+            ),
+            "cgroup_memory_start": (
+                "ready-state memory.current is retained per sample to expose launcher residue"
+            ),
+            "memory_primary": (
+                "cgroup memory.peak when available; otherwise sampled aggregate RSS"
+            ),
             "fresh_output": True,
             "bald_cache": False,
             "input_page_cache": "warm",
             "validation": "behavioral-execution",
+            "speedup_estimand": bench_stats.ESTIMAND.replace(
+                "B_wall/A_wall", "Wild_wall/Bald_wall"
+            ),
+            "confidence_interval": (
+                "paired percentile bootstrap; workload aggregates condition on fixed matrix"
+            ),
+            "pair_order": "seeded AB/BA schedule balanced to within one and recorded per cell",
             "scrubbed_environment": sorted(LINKER_ENV_EXACT),
             "scrubbed_environment_prefixes": list(LINKER_ENV_PREFIXES),
+            "full_link_environment_sha256": bench_manifest.environment_fingerprint(
+                linker_env(False)
+            ),
+            "incremental_environment_sha256": bench_manifest.environment_fingerprint(
+                linker_env(True)
+            ),
+            "build_environment_sha256": bench_manifest.environment_fingerprint(build_env()),
         },
-        "input_fingerprints": {wl.name: input_fingerprint(wl) for wl in matrix},
+        "input_fingerprints": {
+            **{
+                name: manifest["sha256"]
+                for name, manifest in resolved_manifests.items()
+            },
+            "edit-one-object": edit_manifest["sha256"],
+        },
+        "direct_argv_input_fingerprints": {
+            wl.name: input_fingerprint(wl) for wl in matrix
+        },
+        "resolved_input_manifests": resolved_manifests,
+        "edited_relink_input_manifest": edit_manifest,
     }
     print("\n== provenance ==")
     for key in ("timestamp_utc", "host", "kernel", "machine", "cpu", "available_cpus",
                 "cpu_affinity", "load_average_start", "bald_rustc", "wild_rustc",
-                "bald_git", "bald_sha256", "bald_pgo_sha256",
-                "wild_git", "wild_sha256", "wild_pgo_sha256",
+                "bald_git", "bald_source_sha256", "bald_sha256", "bald_pgo_sha256",
+                "wild_git", "wild_source_sha256", "wild_sha256", "wild_pgo_sha256",
                 "wild_pgo_training_key"):
         print(f"{key:>18}: {provenance[key]}")
     print(f"{'protocol':>18}: {provenance['protocol']}")
@@ -795,8 +1073,9 @@ def main() -> int:
 
     runner = Runner()
     print(f"\n== default-policy standings ({DEFAULT_ROUNDS} paired rounds) ==")
+    print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
     print("workload          set      bald med/min   wild med/min   W/B speedup 95% CI  "
-          " CPU ms B/W     peak MiB B/W   out MiB B/W")
+          " CPU ms B/W     memory MiB B/W out MiB B/W")
     standings = []
     for wl in matrix:
         row = benchmark_cell(runner, wl, DEFAULT_ROUNDS, None, "default")
@@ -827,14 +1106,17 @@ def main() -> int:
 
     print(f"\n== edited relink ({DEFAULT_ROUNDS} paired rounds) ==")
     print("Bald: --incremental one-object patch; Wild: full link after the same edit.")
+    print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
     edit = benchmark_edit(runner)
     print("workload          set      bald med/min   wild med/min   W/B speedup 95% CI  "
-          " CPU ms B/W     peak MiB B/W   out MiB B/W")
+          " CPU ms B/W     memory MiB B/W out MiB B/W")
     print_cell(edit)
 
+    assert_manifest_inputs_unchanged([*resolved_manifests.values(), edit_manifest])
     provenance["load_average_end"] = list(os.getloadavg())
+    provenance["host_controls_end"] = host_controls()
     print(f"  load_average_end: {provenance['load_average_end']}")
-    report = {"schema": "bald.performance-scorecard", "version": 2,
+    report = {"schema": "bald.performance-scorecard", "version": 3,
               "provenance": provenance, "standings": standings,
               "population_summaries": population_summaries,
               "scaling": scaling, "edited_relink": edit}

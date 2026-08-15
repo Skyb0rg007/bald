@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -61,6 +62,33 @@ def main() -> int:
     environment = os.environ.copy()
     environment.pop("BALD_CAPTURE_LINKER_REAL", None)
     environment.pop("BALD_CAPTURE_LINKER_RECORD_DIR", None)
+    trace_path = environment.pop("BALD_CAPTURE_LINKER_TRACE", None)
+    if trace_path is not None:
+        tracer = shutil.which("strace")
+        if tracer is None:
+            print("capture-linker-invocation: strace is required", file=sys.stderr)
+            return 2
+        os.execve(
+            tracer,
+            [
+                tracer,
+                "-f",
+                "-qq",
+                "-yy",
+                "-s",
+                "65535",
+                "-e",
+                "trace=open,openat,openat2",
+                "-e",
+                "status=successful",
+                "-o",
+                trace_path,
+                "--",
+                str(real),
+                *sys.argv[1:],
+            ],
+            environment,
+        )
     os.execve(real, [str(real), *sys.argv[1:]], environment)
     raise AssertionError("execve returned")
 

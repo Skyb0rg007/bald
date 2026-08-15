@@ -31,7 +31,8 @@ log() { echo "==> $*"; }
 # targeting aarch64-pc-windows, so no aarch64 mingw cross-gcc is needed.
 #   valgrind         callgrind instruction/cache profiles — the perf work's
 #                    deterministic judge on noisy containers
-APT_PKGS=(hyperfine lld llvm mingw-w64 musl-tools valgrind
+#   strace           records the actual files opened by untimed provenance links
+APT_PKGS=(hyperfine lld llvm mingw-w64 musl-tools valgrind strace
           g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static)
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)

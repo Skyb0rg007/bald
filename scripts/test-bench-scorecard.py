@@ -4,10 +4,16 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
+import math
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import bench_manifest
+import bench_stats
 
 
 def load_scorecard():
@@ -18,6 +24,16 @@ def load_scorecard():
     module = importlib.util.module_from_spec(spec)
     # dataclasses resolves postponed annotations through sys.modules.
     sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_pgo_key():
+    path = Path(__file__).with_name("pgo-training-key.py")
+    spec = importlib.util.spec_from_file_location("pgo_training_key", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
@@ -66,18 +82,120 @@ def main() -> None:
                 cgroup,
                 error_file.fileno(),
             )
-        rc, wall_ms, drained, cpu_us, _, _, peak_rss = result
+        (rc, wall_ms, completion_ms, drained, cpu_us, _, _,
+         peak_rss, cgroup_memory_start, cgroup_memory_peak) = result
         assert rc == 0 and drained
         assert 10.0 <= wall_ms < 1000.0, wall_ms
+        assert completion_ms >= wall_ms
         assert 0 < peak_rss < 8 * 1024 * 1024, peak_rss
         # This catches charging the forked Python child's setup to the sample.
         assert cpu_us < 20_000, cpu_us
+        if cgroup_memory_start is not None:
+            assert cgroup_memory_peak is not None
+            assert cgroup_memory_peak >= cgroup_memory_start
+
+        descendant = cgroup.parent / f"bscore-test-descendant-{os.getpid()}"
+        descendant.mkdir()
+        try:
+            with tempfile.TemporaryFile() as error_file:
+                result = scorecard.Runner.fork_exec(
+                    [
+                        sys.executable,
+                        "-c",
+                        ("import os,time; pid=os.fork(); "
+                         "time.sleep(0.04) if pid==0 else None; "
+                         "os._exit(0)"),
+                    ],
+                    Path("/"),
+                    scorecard.linker_env(False),
+                    descendant,
+                    error_file.fileno(),
+                )
+            rc, wall_ms, completion_ms, drained, *_ = result
+            assert rc == 0 and drained
+            assert completion_ms >= wall_ms + 15.0, (wall_ms, completion_ms)
+        finally:
+            kill = descendant / "cgroup.kill"
+            if (descendant / "cgroup.procs").read_text().strip() and kill.exists():
+                kill.write_text("1")
+                scorecard.drain(descendant)
+            scorecard.remove_cgroup(descendant)
     finally:
         kill = cgroup / "cgroup.kill"
         if (cgroup / "cgroup.procs").read_text().strip() and kill.exists():
             kill.write_text("1")
             scorecard.drain(cgroup)
         scorecard.remove_cgroup(cgroup)
+
+    ratio, low, high = bench_stats.paired_ratio(
+        [10.0, 20.0, 40.0], [20.0, 40.0, 80.0], "exact", bootstraps=200
+    )
+    reverse, _, _ = bench_stats.paired_ratio(
+        [20.0, 40.0, 80.0], [10.0, 20.0, 40.0], "reverse", bootstraps=200
+    )
+    assert ratio == low == high == 2.0
+    assert math.isclose(reverse, 1.0 / ratio)
+    aggregate, aggregate_low, aggregate_high = bench_stats.aggregate_paired_ratio(
+        [([10.0, 20.0, 40.0], [20.0, 40.0, 80.0])],
+        "aggregate-exact",
+        bootstraps=200,
+    )
+    assert aggregate == aggregate_low == aggregate_high == 2.0
+    orders = bench_stats.balanced_pair_orders(15, "orders")
+    assert orders == bench_stats.balanced_pair_orders(15, "orders")
+    assert abs(orders.count("AB") - orders.count("BA")) == 1
+
+    with tempfile.TemporaryDirectory() as temporary_text:
+        temporary = Path(temporary_text)
+        trace = temporary / "true.strace"
+        rc, diagnostic, inputs = bench_manifest.trace_command_inputs(
+            ["/bin/true"],
+            cwd=Path("/"),
+            environment=scorecard.linker_env(False),
+            trace=trace,
+        )
+        assert rc == 0, diagnostic
+        assert inputs and all(path.is_file() for path in inputs)
+
+        pgo_key = load_pgo_key()
+        library = temporary / "libexample.so"
+        response = temporary / "link.rsp"
+        library.write_bytes(b"first")
+        response.write_text(f"-L{temporary} -lexample\n")
+
+        def response_digest() -> str:
+            digest = hashlib.sha256()
+            pgo_key.update_response(digest, response, temporary, set())
+            return digest.hexdigest()
+
+        before = response_digest()
+        library.write_bytes(b"second")
+        assert response_digest() != before
+
+        identity = bench_manifest.file_identities([library])
+        library.write_bytes(b"third!")
+        assert bench_manifest.changed_file_identities(identity) == [str(library.resolve())]
+
+        repository = temporary / "repository"
+        repository.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+        tracked = repository / "recipe.sh"
+        tracked.write_text("#!/bin/sh\nexit 0\n")
+        subprocess.run(["git", "add", "recipe.sh"], cwd=repository, check=True)
+        source_before = bench_manifest.source_tree_fingerprint(repository)
+        tracked.chmod(0o755)
+        assert bench_manifest.source_tree_fingerprint(repository) != source_before
+        generated = repository / "generated"
+        generated.mkdir()
+        artifact = generated / "artifact"
+        artifact.write_text("one")
+        excluded_before = bench_manifest.source_tree_fingerprint(
+            repository, excluded_roots=(generated,)
+        )
+        artifact.write_text("two")
+        assert bench_manifest.source_tree_fingerprint(
+            repository, excluded_roots=(generated,)
+        ) == excluded_before
 
     print("bench-scorecard: OK")
 

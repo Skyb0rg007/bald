@@ -510,24 +510,42 @@ def main() -> int:
         return 0
 
     scorecard = load_scorecard()
+    preparation = scorecard.prepare()
     validate_linkers(scorecard)
+    scorecard_workloads = [
+        scorecard.Workload(
+            workload["name"],
+            "showcase",
+            workload["cwd"],
+            workload["args"],
+            workload["verify"],
+            workload["needs_entry"],
+        )
+        for workload in workloads
+    ]
+    print("==> resolving and hashing actual showcase linker inputs", flush=True)
+    resolved_manifests = {
+        workload.name: scorecard.resolved_input_manifest(workload)
+        for workload in scorecard_workloads
+    }
     load_average_start = list(os.getloadavg())
+    host_controls_start = scorecard.host_controls()
     runner = scorecard.Runner()
     rows = []
     print(f"\n== linker-heavy showcase ({args.rounds} paired rounds) ==")
+    print("memory: cgroup memory.peak when complete; otherwise sampled aggregate RSS")
     print("workload          bald med/min   wild med/min   W/B speedup 95% CI  "
-          " CPU ms B/W     peak MiB B/W   out MiB B/W")
-    for workload in workloads:
-        wl = scorecard.Workload(
-            workload["name"], "showcase", workload["cwd"], workload["args"],
-            workload["verify"], workload["needs_entry"])
+          " CPU ms B/W     memory MiB B/W out MiB B/W")
+    for wl in scorecard_workloads:
         row = scorecard.benchmark_cell(runner, wl, args.rounds, None, "default")
         rows.append(row)
         scorecard.print_cell(row)
 
+    scorecard.assert_manifest_inputs_unchanged(list(resolved_manifests.values()))
+
     report = {
         "schema": "bald.linker-heavy-showcase",
-        "version": 1,
+        "version": 2,
         "provenance": {
             "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": platform.node(),
@@ -535,17 +553,24 @@ def main() -> int:
             "available_cpus": len(scorecard.available_cpu_ids()),
             "load_average_start": load_average_start,
             "load_average_end": list(os.getloadavg()),
+            "host_controls_start": host_controls_start,
+            "host_controls_end": scorecard.host_controls(),
             "bald_git": scorecard.git_identity(ROOT),
+            "bald_source_sha256": preparation["bald_source_sha256"],
             "bald_sha256": scorecard.sha256(scorecard.BALD),
             "bald_pgo_sha256": scorecard.sha256(scorecard.PGO_PROFILE),
             "wild_git": scorecard.git_identity(scorecard.WILD_REPO),
+            "wild_source_sha256": preparation["wild_source_sha256"],
             "wild_sha256": scorecard.sha256(scorecard.WILD),
             "wild_pgo_sha256": scorecard.sha256(scorecard.WILD_PGO_PROFILE),
             "corpus": str(args.corpus),
             "corpus_fingerprints": corpus_fingerprints(workloads),
+            "resolved_input_manifests": resolved_manifests,
             "manifest": manifest,
             "protocol": ("precompiled non-LTO inputs; direct linker exec; fresh outputs; "
-                         "BALD_CACHE=0; warm inputs; alternating paired rounds; outputs executed"),
+                         "BALD_CACHE=0; warm inputs; balanced seeded paired rounds; "
+                         "outputs executed; resolved inputs revalidated after measurement; "
+                         f"estimand={scorecard.bench_stats.ESTIMAND}"),
         },
         "standings": rows,
     }

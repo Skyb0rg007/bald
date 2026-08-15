@@ -3,9 +3,10 @@
 
     scripts/bench-ab.py <binary-A> <binary-B> w6,w8 21 [threads]
 
-Alternates A and B sample by sample (drift cancels), reports min / p10 /
-median for each plus the median of the per-pair ratio — the paired statistic
-is what survives a noisy box, since both arms see the same interference.
+Uses a seeded, balanced and printed A/B order (drift cancels), reports min / p10 /
+median for each plus the geometric median of the paired ratio and its paired
+bootstrap interval — the paired statistic is what survives a noisy box, since
+both arms see the same interference.
 Every output is executed and its exit code checked, so a fast-but-broken
 link fails loudly rather than winning the A/B.
 The cache child is disabled: every output path is unique, so it cannot help
@@ -20,6 +21,7 @@ import os, subprocess, sys, statistics, glob
 
 import bench_exec
 import bench_env
+import bench_stats
 
 BENCH = os.environ.get("BALD_BENCH_ROOT", "/home/user/reference/bench")
 MOLDB = os.environ.get("BALD_MOLD_BUILD", "/home/user/reference/mold/build")
@@ -95,9 +97,10 @@ def main():
         if not run(a, wl, "warm", threads)[1] or not run(b, wl, "warm", threads)[1]:
             raise SystemExit(f"bench-ab: {wl} warm-up failed")
         ra, rb = [], []
-        for i in range(n):
-            first = (a, ra, "a") if i % 2 == 0 else (b, rb, "b")
-            second = (b, rb, "b") if i % 2 == 0 else (a, ra, "a")
+        pair_orders = bench_stats.balanced_pair_orders(n, f"bench-ab:{wl}:{threads}")
+        for i, pair_order in enumerate(pair_orders):
+            first = (a, ra, "a") if pair_order == "AB" else (b, rb, "b")
+            second = (b, rb, "b") if pair_order == "AB" else (a, ra, "a")
             for binary, acc, tag in (first, second):
                 ms, ok = run(binary, wl, f"{tag}{i}", threads)
                 if not ok:
@@ -105,14 +108,17 @@ def main():
                         f"bench-ab: {wl} {tag} sample {i} failed verification"
                     )
                 acc.append(ms)
-        ratios = sorted(y / x for x, y in zip(ra, rb))
+        paired, paired_low, paired_high = bench_stats.paired_ratio(
+            ra, rb, f"bench-ab:{wl}:{threads}:B/A"
+        )
         sa, sb = sorted(ra), sorted(rb)
         p10 = lambda v: v[max(0, len(v) // 10)]
         print(f"=== {wl} (n={n}{', t=' + str(threads) if threads else ''})")
+        print(f"    pair order {','.join(pair_orders)}")
         print(f"    A {os.path.basename(a):16s} min {sa[0]:7.2f}  p10 {p10(sa):7.2f}  med {statistics.median(sa):7.2f}")
         print(f"    B {os.path.basename(b):16s} min {sb[0]:7.2f}  p10 {p10(sb):7.2f}  med {statistics.median(sb):7.2f}")
         print(f"    B/A  min {sb[0]/sa[0]:5.3f}   med {statistics.median(sb)/statistics.median(sa):5.3f}"
-              f"   paired-median {statistics.median(ratios):5.3f}")
+              f"   paired {paired:5.3f} [{paired_low:5.3f},{paired_high:5.3f}]")
         sys.stdout.flush()
 
 

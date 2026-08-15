@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build Wild with source-matched PGO trained on Bald's common full-link
-# corpus. The Bald-only incremental ladder has no Wild equivalent and is
-# deliberately omitted.
+# corpus. The content key includes the actual tracked/nonignored source plus
+# direct and -l-resolved corpus inputs. The Bald-only incremental ladder has no
+# Wild equivalent and is deliberately omitted.
 set -eu
 
 WILD_REPO=${BALD_WILD_REPO:-/home/user/reference/wild}
@@ -48,6 +49,7 @@ TOOLCHAIN=$(python3 -c \
 RUSTC_VERSION=$(rustup run "$TOOLCHAIN" rustc -Vv)
 TRAINING_KEY=$(python3 "$(dirname "$0")/pgo-training-key.py" \
     --wild-repo "$WILD_REPO" \
+    --wild-pgo-root "$PGO_ROOT" \
     --bench "$BENCH" \
     --mold-build "$MOLD_BUILD" \
     --w10-rsp "$W10_RSP" \

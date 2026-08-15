@@ -252,12 +252,30 @@ def main() -> None:
             timeout=30,
         )
         assert valid and invocation is not None, diagnostic
+        assert str(obj.resolve()) in invocation["input_files"]
+        assert invocation["input_manifest_sha256"]
         elapsed, valid, size, diagnostic = BENCHMARK.run_one(
             invocation=invocation,
             output=output,
             timeout=30,
         )
         assert elapsed > 0 and valid and size > 0, diagnostic
+
+        serialized = BENCHMARK.serializable({
+            "project": "project",
+            "project_id": "project",
+            "binary": "program-0123456789abcdef",
+            "a_ms": [10.0, 20.0, 40.0],
+            "b_ms": [20.0, 40.0, 80.0],
+            "a_output_bytes": [1, 1, 1],
+            "b_output_bytes": [1, 1, 1],
+            "errors": [],
+            "_invocation_a": invocation,
+            "_invocation_b": invocation,
+        })
+        assert serialized["paired_b_over_a"] == 2.0
+        assert serialized["paired_b_over_a_ci95"] == [2.0, 2.0]
+        assert serialized["a_invocation"]["input_manifest_sha256"]
 
     print("bench-captured-apps: OK")
 

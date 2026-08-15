@@ -7,15 +7,15 @@ the substantial final executables, uses one untimed compiler probe per arm to
 recover the driver's exact linker argv, rotates workload and arm order between
 rounds, validates every fresh output as ELF, and retains all raw samples in
 JSON. Timed samples exec the selected linker directly: neither Python nor
-compiler-driver setup is in the measurement.
+compiler-driver setup is in the measurement. The untimed probe traces and
+content-addresses every regular file opened by the linker, so resolved
+libraries, linker scripts, plugins, and thin-archive members remain auditable.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import random
@@ -25,6 +25,9 @@ import statistics
 from typing import Any
 
 import bench_exec
+import bench_env
+import bench_manifest
+import bench_stats
 
 
 CAPTURE_SCHEMA = "bald.compiler-capture"
@@ -36,7 +39,7 @@ SOURCE_SUFFIXES = {
     ".f", ".for", ".ftn", ".f90", ".f95", ".f03", ".f08",
     ".go", ".rs", ".i", ".ii",
 }
-SCRUBBED_ENVIRONMENT = {
+SCRUBBED_ENVIRONMENT = set(bench_env.SCRUB_EXACT) | {
     "CARGO_ENCODED_RUSTFLAGS", "CARGO_MAKEFLAGS", "CC", "CFLAGS",
     "COLLECT_GCC", "COLLECT_GCC_OPTIONS", "COMPILER_PATH", "CPATH",
     "CPLUS_INCLUDE_PATH", "CXX", "CXXFLAGS", "GCC_EXEC_PREFIX",
@@ -46,10 +49,7 @@ SCRUBBED_ENVIRONMENT = {
     "OMP_PROC_BIND", "RAYON_NUM_THREADS", "RUSTFLAGS", "RUST_LOG", "TEMP",
     "TMP", "TMPDIR", "RUST_BACKTRACE", "RUST_LIB_BACKTRACE", "RUST_MIN_STACK",
 }
-SCRUBBED_ENVIRONMENT_PREFIXES = (
-    "BALD_", "WILD_", "RAYON_", "OMP_", "GOMP_", "MALLOC_",
-    "MIMALLOC_", "JEMALLOC_", "KMP_", "MOLD_", "DYLD_", "Malloc",
-)
+SCRUBBED_ENVIRONMENT_PREFIXES = bench_env.SCRUB_PREFIXES
 LINKER_CAPTURE_SHIM = Path(__file__).with_name("capture-linker-invocation.py")
 
 
@@ -197,12 +197,9 @@ def compiler_command(
 
 
 def controlled_environment() -> dict[str, str]:
-    environment = os.environ.copy()
+    environment = bench_env.controlled_environment()
     for name in list(environment):
-        if (
-            name.startswith(SCRUBBED_ENVIRONMENT_PREFIXES)
-            or name in SCRUBBED_ENVIRONMENT
-        ):
+        if name in SCRUBBED_ENVIRONMENT:
             environment.pop(name, None)
     environment.update(BALD_CACHE="0", LANG="C", LC_ALL="C", TZ="UTC")
     return environment
@@ -308,6 +305,7 @@ def discover(root: Path) -> list[dict[str, Any]]:
                 "b_ms": [],
                 "a_output_bytes": [],
                 "b_output_bytes": [],
+                "pair_orders": [],
                 "errors": [],
             })
     return workloads
@@ -449,6 +447,7 @@ def probe_invocation(
     probe_root.mkdir(parents=True, exist_ok=False)
     wrapper = probe_root / "driver"
     records = probe_root / "records"
+    trace = probe_root / "linker-inputs.strace"
     wrapper.mkdir()
     records.mkdir()
     (wrapper / "ld").symlink_to(LINKER_CAPTURE_SHIM)
@@ -456,6 +455,7 @@ def probe_invocation(
     environment.update({
         "BALD_CAPTURE_LINKER_REAL": str((driver / "ld").resolve()),
         "BALD_CAPTURE_LINKER_RECORD_DIR": str(records),
+        "BALD_CAPTURE_LINKER_TRACE": str(trace),
     })
     try:
         command, cwd = compiler_command(capture, wrapper, output)
@@ -494,11 +494,28 @@ def probe_invocation(
         record = matching[0]
         direct_environment = controlled_environment()
         direct_environment.update(record.get("environment", {}))
+        try:
+            input_paths = bench_manifest.parse_strace_inputs(
+                trace,
+                excluded=(output, Path(f"{output}.bald-cache"), trace),
+            )
+            input_files = bench_manifest.file_identities(input_paths)
+        except OSError as error:
+            diagnostic = f"could not read resolved-input trace: {error}; {diagnostic}"
+            valid = False
+            input_files = {}
         invocation = {
             "command": [str((driver / "ld").resolve()), *record["argv"]],
             "cwd": Path(record["cwd"]),
             "environment": direct_environment,
+            "protocol_environment": record.get("environment", {}),
+            "input_files": input_files,
         }
+        invocation["input_manifest_sha256"] = bench_manifest.manifest_fingerprint(
+            cwd=invocation["cwd"],
+            argv=invocation["command"],
+            identities=input_files,
+        )
     clean_output(output)
     shutil.rmtree(probe_root)
     return invocation, valid, size, diagnostic
@@ -537,11 +554,44 @@ def sha256(path: Path) -> str | None:
         return None
     if not path.is_file():
         return None
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    return bench_manifest.sha256(path)
+
+
+def public_invocation(invocation: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "argv": invocation["command"],
+        "cwd": str(invocation["cwd"]),
+        "protocol_environment": invocation["protocol_environment"],
+        "effective_environment_sha256": bench_manifest.environment_fingerprint(
+            invocation["environment"]
+        ),
+        "input_manifest_sha256": invocation["input_manifest_sha256"],
+        "input_files": invocation["input_files"],
+    }
+
+
+def assert_invocation_inputs_unchanged(workloads: list[dict[str, Any]]) -> None:
+    identities: dict[str, dict[str, int | str]] = {}
+    for workload in workloads:
+        for tag in ("a", "b"):
+            invocation = workload.get(f"_invocation_{tag}")
+            if invocation is None:
+                continue
+            for path, identity in invocation["input_files"].items():
+                previous = identities.setdefault(path, identity)
+                if previous != identity:
+                    raise SystemExit(
+                        "captured benchmark input changed between compiler probes: "
+                        f"{path}"
+                    )
+    changed = bench_manifest.changed_file_identities(identities)
+    if changed:
+        rendered = "\n".join(f"  {path}" for path in changed[:20])
+        extra = f"\n  ... and {len(changed) - 20} more" if len(changed) > 20 else ""
+        raise SystemExit(
+            "captured benchmark inputs changed after compiler probes:\n"
+            f"{rendered}{extra}"
+        )
 
 
 def serializable(workload: dict[str, Any]) -> dict[str, Any]:
@@ -550,15 +600,24 @@ def serializable(workload: dict[str, Any]) -> dict[str, Any]:
         for key, value in workload.items()
         if key != "capture" and not key.startswith("_")
     }
+    for tag in ("a", "b"):
+        invocation = workload.get(f"_invocation_{tag}")
+        if invocation is not None:
+            result[f"{tag}_invocation"] = public_invocation(invocation)
     a_ms = result["a_ms"]
     b_ms = result["b_ms"]
     if a_ms and len(a_ms) == len(b_ms) and not result["errors"]:
+        key = (
+            f"captured:{result['project_id']}:"
+            f"{logical_binary_name(result['binary'])}:B/A"
+        )
+        ratio, low, high = bench_stats.paired_ratio(a_ms, b_ms, key)
         result.update({
             "a_median_ms": statistics.median(a_ms),
             "b_median_ms": statistics.median(b_ms),
-            "paired_b_over_a": statistics.median(
-                b / a for a, b in zip(a_ms, b_ms)
-            ),
+            "paired_b_over_a": ratio,
+            "paired_b_over_a_ci95": [low, high],
+            "paired_b_over_a_estimand": bench_stats.ESTIMAND,
         })
     return result
 
@@ -635,6 +694,7 @@ def main() -> int:
         flush=True,
     )
     start_load = os.getloadavg()
+    host_controls_start = bench_manifest.linux_host_controls()
     affinity = (
         sorted(os.sched_getaffinity(0))
         if hasattr(os, "sched_getaffinity")
@@ -680,7 +740,13 @@ def main() -> int:
                 ("a", workload["_invocation_a"]),
                 ("b", workload["_invocation_b"]),
             )
-            if (round_index + index) & 1:
+            if not workload["pair_orders"]:
+                workload["pair_orders"] = bench_stats.balanced_pair_orders(
+                    args.runs,
+                    f"captured-order:{args.seed}:{workload['project_id']}:"
+                    f"{logical_binary_name(workload['binary'])}",
+                )
+            if workload["pair_orders"][round_index] == "BA":
                 arms = arms[::-1]
             pair: dict[str, tuple[float, bool, int, str]] = {}
             for tag, invocation in arms:
@@ -701,12 +767,22 @@ def main() -> int:
                         "diagnostic": diagnostic,
                     })
 
+    assert_invocation_inputs_unchanged(workloads)
     rows = [serializable(workload) for workload in workloads]
     successful = [row for row in rows if "paired_b_over_a" in row]
     ratios = [row["paired_b_over_a"] for row in successful]
+    aggregate = (
+        bench_stats.aggregate_paired_ratio(
+            [(row["a_ms"], row["b_ms"]) for row in successful],
+            "captured-apps:aggregate:B/A",
+            joint_rounds=True,
+        )
+        if successful
+        else None
+    )
     report = {
         "schema": "bald.captured-app-benchmark",
-        "version": 4,
+        "version": 5,
         # Retain the singular field for consumers of version 1 reports.
         "capture_root": (
             str(args.capture_root[0].resolve())
@@ -733,9 +809,17 @@ def main() -> int:
             "bald_cache": False,
             "input_page_cache": "warmed-by-probe",
             "validation": "successful-exit-and-elf-magic",
+            "speedup_estimand": bench_stats.ESTIMAND,
+            "confidence_interval": (
+                "paired percentile bootstrap; aggregate resamples whole outer rounds "
+                "and conditions on fixed captured rows"
+            ),
+            "pair_order": "seeded AB/BA schedule balanced to within one and recorded per row",
             "cpu_affinity": affinity,
             "host_load_start": start_load,
             "host_load_end": os.getloadavg(),
+            "host_controls_start": host_controls_start,
+            "host_controls_end": bench_manifest.linux_host_controls(),
             "scrubbed_environment": sorted(SCRUBBED_ENVIRONMENT),
             "scrubbed_environment_prefixes": list(SCRUBBED_ENVIRONMENT_PREFIXES),
         },
@@ -747,8 +831,12 @@ def main() -> int:
             "successful": len(successful),
             "unavailable": len(rows) - len(active),
             "b_wins": sum(ratio < 1 for ratio in ratios),
-            "b_over_a_geomean": math.prod(ratios) ** (1 / len(ratios)) if ratios else None,
+            "b_over_a_geomean": aggregate[0] if aggregate else None,
+            "b_over_a_geomean_ci95": list(aggregate[1:]) if aggregate else None,
             "b_over_a_median": statistics.median(ratios) if ratios else None,
+            "ci_scope": (
+                "paired outer-round noise conditional on this fixed workload set"
+            ),
         },
     }
     write_report(args.json, report)
