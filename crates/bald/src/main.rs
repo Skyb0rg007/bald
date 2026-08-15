@@ -144,7 +144,11 @@ fn main() {
     // The forced two-stage control remains an ELF-only measurement facility.
     // Normal ELF links with no explicit width may independently select the
     // automatic route. Mach-O and COFF retain their established global pool.
-    let elf_input = !first_input_is_macho(&parsed) && !first_input_is_coff(&parsed);
+    // Detect once and carry the answer through policy selection and backend
+    // dispatch. The old pair of boolean probes reopened the same first input
+    // here and then repeated both probes inside `link`.
+    let input_format = detect_input_format(&parsed);
+    let elf_input = input_format == InputFormat::Elf;
     let route_bootstrap_workers = route::enabled()
         .then(pool::route_bootstrap_threads)
         .flatten()
@@ -188,6 +192,7 @@ fn main() {
     }
     match link(
         &parsed,
+        input_format,
         defer_pool,
         input_estimate,
         route_bootstrap_workers,
@@ -690,6 +695,7 @@ fn complete_fast_relink(
 
 fn link(
     args: &args::Args,
+    input_format: InputFormat,
     defer_pool: bool,
     input_estimate: Option<InputEstimate>,
     route_bootstrap_workers: Option<usize>,
@@ -704,31 +710,29 @@ fn link(
             .unwrap_or_else(rayon::current_num_threads);
         configure_compact_wide_arena(args, estimate, expansion_workers);
     }
-    // Route Mach-O inputs to the Mach-O backend. We detect the format by
-    // peeking the magic of the first concrete input file.
-    //
-    // Neither backend goes through the ELF fast-path check below, so a
-    // deferred pool has to be installed before handing off.
-    if first_input_is_macho(args) {
-        if defer_pool {
-            pool::install(args.threads);
+    // Mach-O and COFF do not go through the ELF fast-path check below, so a
+    // deferred pool has to be installed before handing either one off.
+    match input_format {
+        InputFormat::Macho => {
+            if defer_pool {
+                pool::install(args.threads);
+            }
+            // The timer has to be built HERE, not below: the ELF path
+            // constructs it after this dispatch has already returned, which
+            // made --stats a silent no-op on Mach-O.
+            let mut timer = Timer::new(
+                args.stats || std::env::var_os("BALD_STATS").is_some(),
+                false,
+            );
+            return link_macho(args, &mut timer);
         }
-        // The timer has to be built HERE, not below: the ELF path constructs
-        // it after this dispatch has already returned, which made --stats a
-        // silent no-op on Mach-O.
-        let mut timer = Timer::new(
-            args.stats || std::env::var_os("BALD_STATS").is_some(),
-            false,
-        );
-        return link_macho(args, &mut timer);
-    }
-    // Route COFF inputs to the Windows PE backend (Phase 1: freestanding
-    // objects → PE32+ executable).
-    if first_input_is_coff(args) {
-        if defer_pool {
-            pool::install(args.threads);
+        InputFormat::Coff => {
+            if defer_pool {
+                pool::install(args.threads);
+            }
+            return link_pe(args);
         }
-        return link_pe(args);
+        InputFormat::Elf => {}
     }
 
     // BALD_STATS matches --stats, for links whose argv a build system owns
@@ -2089,7 +2093,168 @@ fn render_map(
     out
 }
 
-/// Peek the first concrete input file to see if it is a Mach-O object.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum InputFormat {
+    Elf,
+    Macho,
+    Coff,
+}
+
+/// Recognize an object format from a small header. `None` means that the
+/// bytes do not identify a supported object format; callers decide whether
+/// that is an archive envelope or the ELF/default path.
+fn recognized_input_format(data: &[u8]) -> Option<InputFormat> {
+    if macho_input::is_macho(data) || macho_input::is_fat(data) {
+        Some(InputFormat::Macho)
+    } else if coff::is_coff(data) {
+        Some(InputFormat::Coff)
+    } else if data.starts_with(&bald_elf::ELF_MAGIC) {
+        Some(InputFormat::Elf)
+    } else if bald_macho_lto::is_bitcode(data) {
+        // Pure LLVM bitcode carries no container format. Preserve the old
+        // host-based routing rule until target triples are decoded here.
+        Some(if cfg!(target_os = "macos") {
+            InputFormat::Macho
+        } else {
+            InputFormat::Elf
+        })
+    } else {
+        None
+    }
+}
+
+/// An ar envelope is format-neutral. Inspect members only when every concrete
+/// command-line input was an archive, so ordinary links pay only one tiny
+/// header read. The data is retained because thin-archive parsing and member
+/// names use the linker's process-lifetime borrowing model.
+fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
+    let data = std::fs::read(path).ok()?;
+    let thin = data.starts_with(input::archive::THIN_MAGIC);
+    let archive_path = String::leak(path.display().to_string());
+    let data = Box::leak(data.into_boxed_slice());
+    if let Ok(members) = input::archive::parse_archive(archive_path, data, thin) {
+        for member in members {
+            if let Some(format) = recognized_input_format(member.data) {
+                return Some(format);
+            }
+        }
+    }
+
+    // A short-import member is unmistakably COFF but is not itself a COFF
+    // object. Regular import libraries can consist entirely of these records.
+    if !thin
+        && let Ok(archive) = coff::Archive::parse(data)
+        && archive
+            .members
+            .iter()
+            .any(|(_, member)| matches!(member, coff::Member::Import(_)))
+    {
+        return Some(InputFormat::Coff);
+    }
+    None
+}
+
+/// Determine the backend once. Archives are skipped while looking for an
+/// ordinary object because the same `!<arch>` magic is used by every format;
+/// only an archive-only invocation needs the member fallback above.
+fn detect_input_format(args: &args::Args) -> InputFormat {
+    let mut first_archive: Option<std::path::PathBuf> = None;
+    for input in &args.inputs {
+        let path = match &input.kind {
+            args::InputKind::Framework(_) => return InputFormat::Macho,
+            args::InputKind::Lib(_) => continue,
+            args::InputKind::File(path) => std::path::Path::new(path),
+        };
+        let Ok(mut file) = std::fs::File::open(path) else {
+            continue;
+        };
+        use std::io::Read;
+        // COFF needs 20 bytes; Mach-O, fat, ELF, bitcode and ar need at most
+        // eight. One read replaces the old Mach-O and COFF reads.
+        let mut header = [0u8; 20];
+        let Ok(n) = file.read(&mut header) else {
+            continue;
+        };
+        let header = &header[..n];
+        if header.starts_with(input::archive::ARCHIVE_MAGIC)
+            || header.starts_with(input::archive::THIN_MAGIC)
+        {
+            first_archive.get_or_insert_with(|| path.to_path_buf());
+            continue;
+        }
+        return recognized_input_format(header).unwrap_or(InputFormat::Elf);
+    }
+    first_archive
+        .as_deref()
+        .and_then(archive_input_format)
+        .unwrap_or(InputFormat::Elf)
+}
+
+#[cfg(test)]
+mod input_format_tests {
+    use super::*;
+
+    fn ar_with_member(body: &[u8]) -> Vec<u8> {
+        let mut archive = input::archive::ARCHIVE_MAGIC.to_vec();
+        let mut header = [b' '; 60];
+        header[..4].copy_from_slice(b"x.o/");
+        let size = body.len().to_string();
+        header[48..48 + size.len()].copy_from_slice(size.as_bytes());
+        header[58..].copy_from_slice(b"`\n");
+        archive.extend_from_slice(&header);
+        archive.extend_from_slice(body);
+        if body.len() & 1 != 0 {
+            archive.push(b'\n');
+        }
+        archive
+    }
+
+    fn archived_format(body: &[u8]) -> InputFormat {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("only.a");
+        std::fs::write(&path, ar_with_member(body)).unwrap();
+        archive_input_format(&path).unwrap()
+    }
+
+    #[test]
+    fn recognizes_supported_object_headers() {
+        let mut coff_header = [0u8; 20];
+        coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        assert_eq!(
+            recognized_input_format(&bald_elf::ELF_MAGIC),
+            Some(InputFormat::Elf)
+        );
+        assert_eq!(
+            recognized_input_format(&macho::MH_MAGIC_64.to_le_bytes()),
+            Some(InputFormat::Macho)
+        );
+        assert_eq!(
+            recognized_input_format(&coff_header),
+            Some(InputFormat::Coff)
+        );
+        assert_eq!(recognized_input_format(b"not an object"), None);
+    }
+
+    #[test]
+    fn archive_only_links_use_their_members_format() {
+        let mut coff_header = [0u8; 20];
+        coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        assert_eq!(archived_format(&bald_elf::ELF_MAGIC), InputFormat::Elf);
+        assert_eq!(
+            archived_format(&macho::MH_MAGIC_64.to_le_bytes()),
+            InputFormat::Macho
+        );
+        assert_eq!(archived_format(&coff_header), InputFormat::Coff);
+    }
+
+    #[test]
+    fn import_only_library_is_coff() {
+        let mut short_import = [0u8; 20];
+        short_import[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
+        assert_eq!(archived_format(&short_import), InputFormat::Coff);
+    }
+}
+
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
 ///
 /// clang passes `-lto_library` on every link it drives, so this is only for a
@@ -2108,74 +2273,6 @@ fn default_lto_library() -> Option<std::path::PathBuf> {
         .parent()?
         .join("lib/libLTO.dylib");
     p.exists().then_some(p)
-}
-
-fn first_input_is_macho(args: &args::Args) -> bool {
-    // Walk the inputs until one ANSWERS, rather than deciding on the first
-    // file whatever it is.
-    //
-    // An archive answers nothing by itself: `!<arch>` is the same magic on
-    // every platform. Stopping there sent a Mach-O link whose first input was
-    // a static library — `-force_load libfoo.a`, or just `libfoo.a` written
-    // before the objects — to the ELF backend, which then failed with
-    // "cannot find -lSystem". So an archive is skipped and the next input
-    // consulted; if every input is an archive, the first member's magic
-    // decides.
-    let mut first_archive: Option<std::path::PathBuf> = None;
-    for input in &args.inputs {
-        let args::InputKind::File(path) = &input.kind else {
-            // -l / -framework: a framework can only be Mach-O.
-            if matches!(input.kind, args::InputKind::Framework(_)) {
-                return true;
-            }
-            continue;
-        };
-        let Ok(mut f) = std::fs::File::open(std::path::Path::new(path)) else {
-            continue;
-        };
-        use std::io::Read;
-        // 8, not 4: a universal file needs its magic AND slice count, and a
-        // link whose first input is universal is still a Mach-O link.
-        // A short read is not a failure: `read`, not `read_exact`, so a file
-        // under 8 bytes is still classified on what it does have.
-        let mut magic = [0u8; 8];
-        let Ok(n) = f.read(&mut magic) else { continue };
-        let m = &magic[..n];
-        if macho_input::is_macho(m) || macho_input::is_fat(m) {
-            return true;
-        }
-        // `-flto` objects are PURE BITCODE: nothing in them says Mach-O, so
-        // dispatching on magic sent the whole link to the ELF backend, which
-        // then reported "cannot find -lSystem". Bitcode says nothing about
-        // the target either, so it settles nothing on its own — but on a host
-        // that produces Mach-O it must not settle the question the wrong way.
-        if bald_macho_lto::is_bitcode(m) {
-            return cfg!(target_os = "macos");
-        }
-        if m.starts_with(input::archive::ARCHIVE_MAGIC) || m.starts_with(input::archive::THIN_MAGIC)
-        {
-            first_archive.get_or_insert_with(|| std::path::PathBuf::from(path));
-            continue;
-        }
-        // Anything else that parses as a magic — ELF, COFF — settles it.
-        return false;
-    }
-    // Only archives: ask the first one's first member.
-    if let Some(p) = first_archive {
-        if let Ok(data) = std::fs::read(&p) {
-            let thin = data.starts_with(input::archive::THIN_MAGIC);
-            if let Ok(members) = input::archive::parse_archive(
-                String::leak(p.display().to_string()),
-                Box::leak(data.into_boxed_slice()),
-                thin,
-            ) {
-                if let Some(m) = members.first() {
-                    return macho_input::is_macho(m.data) || macho_input::is_fat(m.data);
-                }
-            }
-        }
-    }
-    false
 }
 
 /// Resolve `-l<name>` to a file, or None.
@@ -2342,45 +2439,6 @@ fn macho_target_cputype(args: &args::Args, paths: &[(std::path::PathBuf, bool, b
         }
     }
     HOST
-}
-
-fn first_input_is_coff(args: &args::Args) -> bool {
-    let mut first_archive: Option<std::path::PathBuf> = None;
-    for input in &args.inputs {
-        if let args::InputKind::File(path) = &input.kind {
-            if let Ok(mut f) = std::fs::File::open(std::path::Path::new(path)) {
-                use std::io::Read;
-                let mut magic = [0u8; 20];
-                if let Ok(n) = f.read(&mut magic) {
-                    let magic = &magic[..n];
-                    if coff::is_coff(magic) {
-                        return true;
-                    }
-                    if coff::is_archive(magic) {
-                        first_archive.get_or_insert_with(|| path.into());
-                        continue;
-                    }
-                }
-            }
-            return false;
-        }
-    }
-
-    // Like Mach-O detection above, an archive alone does not identify its
-    // object format. If every concrete input was an archive, inspect its real
-    // members. Import records are intrinsically COFF; regular members still
-    // have to carry a COFF header because the ar envelope is cross-format.
-    if let Some(path) = first_archive
-        && let Ok(data) = std::fs::read(path)
-        && let Ok(archive) = coff::Archive::parse(&data)
-    {
-        return archive.members.iter().any(|(_, member)| match member {
-            coff::Member::Coff(data) => coff::is_coff(data),
-            coff::Member::Import(_) => true,
-            coff::Member::Meta => false,
-        });
-    }
-    false
 }
 
 /// Translate a COFF object's symbol table into the format-neutral state used
