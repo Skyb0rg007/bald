@@ -1865,6 +1865,7 @@ fn finish_link_expanded(
             &resolution,
             &mut discarded,
             &args.entry,
+            &args.undefined,
             args.shared,
         );
     } else {
@@ -1876,6 +1877,7 @@ fn finish_link_expanded(
                 &resolution,
                 &mut discarded,
                 &args.entry,
+                &args.undefined,
                 gc_pre.as_ref(),
                 args.shared,
             )?;

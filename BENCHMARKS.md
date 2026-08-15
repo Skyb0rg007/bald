@@ -50,6 +50,58 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 308): fuzz interacting symbol-resolution options
+
+`fuzz-symbol-options.py` is the twelfth subprocess fuzzer in the full gate. It
+generates valid x86-64 links in five balanced families rather than mutating
+bytes: multi-hop section and absolute `--defsym` aliases, `--wrap` through
+archive members, forced archive extraction under `--gc-sections` and
+`--whole-archive`, and shared-library export filtering with `--exclude-libs`.
+Every case is linked by both GNU ld and Bald. Executables run with an independent
+expected exit value, DSOs are loaded and called, forced static symbols are
+compared with `nm`, and filtered dynamic symbols are compared with `nm -D`.
+The exact generated argument vector is retained with any failing case.
+
+The new oracle found three correctness bugs:
+
+- Bald resolved symbol-valued `--defsym` assignments in one pass. A valid
+  forward chain ending in a later absolute assignment therefore failed when an
+  intermediate target had not been installed yet. Alias resolution now runs to
+  a fixed point after absolute assignments and ordinary symbols are final;
+  unresolved or cyclic tails still produce an error.
+- `-u`/`--undefined`/`--require-defined` pulled a requested archive member into
+  the link, but `--gc-sections` did not treat that request as a root and swept
+  its defining section. Both the overlapped and monolithic GC paths now add the
+  resolved forced symbols as roots. This work is proportional only to the
+  explicitly supplied `-u` names and is absent from ordinary links.
+- Archive extraction incorrectly applied `--wrap` to literal `-u` seeds. GNU
+  treats `-u foo` as a request for `foo`; only undefined symbol occurrences in
+  input files are renamed. Bald therefore pulled an unrequested
+  `__wrap_foo` archive member. Forced-archive cases now compose random wrap
+  sets and compare both raw and wrapper symbols.
+
+Focused integration coverage reproduces the multi-hop absolute assignment,
+the exact `-u + archive + --gc-sections` failure, and `-u` combined with
+`--wrap`. Four disjoint campaigns plus the full gate covered 6,580 cases
+against the expanded final implementation, exactly 1,316 in each family. All
+were clean.
+
+The full gate is green with 193 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all twelve subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips.
+
+After exact-source PGO retraining, the same-run single-thread Callgrind gate
+against commit `c3ea9c3` changed by W1 -0.17%, W5 -0.07%, W6 -0.02%, W8
+-0.58%, W10 -1.03%, musl +0.13%, and W6 incremental-null -0.44%. Every row is
+inside the +1.50% ceiling. The final PGO profile is
+`8ca4bea9abb40d258af91289b82b1825714a609eb426bc035cf1c7efc07c5480`;
+the measured Bald binary is
+`7de613b58c430b90142739d67f78935567c1d41fba3f2ecc1e022bf69d6b0162`.
+The deterministic gate is `/tmp/bald-symbol-options-round308-perf-gate.txt`;
+the full-test log is `/tmp/bald-symbol-options-round308-full-test.txt`.
+
 ## Update - 2026-08-15 (round 307): fuzz DSO scripts and randomized version expressions
 
 The semantic text fuzzer now makes the distinctions that were previously
