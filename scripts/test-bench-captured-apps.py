@@ -34,8 +34,9 @@ def add_capture(
     argument_count: int = 120,
     compile_source: bool = False,
     lto_arguments: tuple[str, ...] = (),
+    capture_subdir: str = "",
 ) -> Path:
-    capture_dir = root / "projects" / project / "capture"
+    capture_dir = root / "projects" / project / "capture" / capture_subdir
     capture_dir.mkdir(parents=True, exist_ok=True)
     input_path = capture_dir / "input.o"
     input_path.write_bytes(b"object")
@@ -160,7 +161,15 @@ def main() -> None:
             binary="example-fedcba9876543210",
             recorded_unix_ns=10,
             preserved=True,
+        )
+        thin_capture = add_capture(
+            second,
+            project="example",
+            binary="example-1111111111111111",
+            recorded_unix_ns=11,
+            preserved=True,
             lto_arguments=("-flto=thin",),
+            capture_subdir="thin",
         )
         add_capture(
             first,
@@ -187,17 +196,32 @@ def main() -> None:
         )
 
         workloads = BENCHMARK.discover_many([first, second])
-        assert [(row["project_id"], BENCHMARK.logical_binary_name(row["binary"]))
-                for row in workloads] == [("example", "example"), ("other", "helper")]
+        assert [
+            (
+                row["project_id"],
+                BENCHMARK.logical_binary_name(row["binary"]),
+                row["lto_stratum"],
+            )
+            for row in workloads
+        ] == [
+            ("example", "example", "non-lto"),
+            ("example", "example", "thin-lto"),
+            ("other", "helper", "non-lto"),
+        ]
         example = workloads[0]
         assert Path(example["capture_path"]) == second_capture
         assert Path(example["capture_path"]) != first_capture
         assert example["capture_root"] == str(second.resolve())
         assert example["direct_file_count"] == 120
         assert example["direct_input_bytes"] == 120 * len(b"object")
-        assert example["lto_mode"] == "-flto=thin"
-        assert example["lto_stratum"] == "thin-lto"
-        assert example["lto_evidence"] == ["-flto=thin"]
+        assert example["lto_mode"] is None
+        assert example["lto_stratum"] == "non-lto"
+        assert example["lto_evidence"] == []
+        thin = workloads[1]
+        assert Path(thin["capture_path"]) == thin_capture
+        assert thin["lto_mode"] == "-flto=thin"
+        assert thin["lto_stratum"] == "thin-lto"
+        assert thin["lto_evidence"] == ["-flto=thin"]
         assert not any(
             row["binary"] == "ephemeral-sibling" for row in workloads
         )

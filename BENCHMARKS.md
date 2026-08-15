@@ -50,6 +50,70 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 297): add matched Clang ThinLTO/full-LTO applications
+
+The comparable captured population had six GCC full-LTO links and no ThinLTO
+link. `scripts/generate-clang-lto-app-corpus.py` now pins six application
+revisions and builds every one twice with Clang and LLVM's archive tools:
+`-flto=thin` and `-flto=full`. It preserves the final compiler-driver link
+inputs, executes each built program's version check, verifies the effective
+LTO flag in each record, and writes the compiler identity, revisions, recipes
+and capture sizes to a manifest. Optional btop GPU backends and curl protocols
+are fixed to prevent those major features from drifting with incidental host
+packages. Project and mode selectors exist for recipe diagnosis; the default
+remains the complete twelve-link matrix.
+
+| application | revision | direct files | input MiB, Thin-full | Thin Bald/Wild | full Bald/Wild |
+|---|---:|---:|---:|---:|---:|
+| Ninja | `b51a1e3` | 34 | 1.17-1.17 | 0.93746 | 0.94701 |
+| btop | `0f398ab` | 10 | 7.28-7.28 | 0.99611 | 0.98811 |
+| ccache | `aa56422` | 7 | 5.94-6.04 | 0.98950 | 0.99931 |
+| jq | `4bb50d7` | 4 | 2.58-2.61 | 1.00791 | 0.99304 |
+| curl | `a3aaca1` | 45 | 2.68-2.72 | 0.99623 | 0.99612 |
+| tmux | `851c5a9` | 156 | 13.08-13.09 | 0.95675 | 0.99131 |
+
+Two tooling defects initially hid these variants. The capture wrapper resolved
+the `/usr/bin/clang++` multicall name to `clang`, silently changing driver mode
+and omitting the C++ runtime. It now preserves the selected executable spelling
+while using the resolved path only for its recursion check. Corpus discovery
+also keyed repeated links by only project and binary, so ThinLTO and full-LTO
+builds of one output displaced each other. LTO stratum is now part of that
+identity, and discovery recurses through explicit `capture/thin` and
+`capture/full` directories. Focused tests cover both cases.
+
+The new corpus found a real LLVMgold correctness failure. For valid bitcode
+with no externally visible symbols, LLVMgold sets the linker-plugin
+`claim_file` result but need not call `add_symbols`. Bald incorrectly required
+both signals, classified the module as unclaimed and closed the descriptor
+LLVMgold would read during `all_symbols_read`. ccache exposed the archive-member
+form and curl the direct-object form. The plugin's explicit claim result is now
+authoritative; the descriptor retention policy is otherwise unchanged. An
+integration regression forces an empty bitcode translation unit through both a
+direct input and `--whole-archive` in ThinLTO and full-LTO modes. All twelve
+real application links now succeed through both Bald and Wild.
+
+A nine-pair run compared shipping-PGO Bald
+`7953553b01ba7b7c7488ed8ddb68c344634f03fafbabc1fbf6c22b0743ab23ef`
+with PGO Wild
+`a47b0a503954a1a2680af61139ab7c7c326128cece20070b0ec12a838166ec48`.
+The host started at load 0.33/0.81/1.07 on 96 available CPUs; all 12 rows and
+all 108 pairs passed, with no unavailable or excluded workload:
+
+| fixed population | rows | Bald wins | Bald/Wild geomean | paired 95% interval | latency reduction |
+|---|---:|---:|---:|---:|---:|
+| Clang ThinLTO | 6 | 5 | 0.98034 | 0.97131-0.99231 | 1.97% |
+| Clang full LTO | 6 | 6 | 0.98565 | 0.98284-0.99204 | 1.43% |
+
+These intervals resample the common outer round jointly across each fixed set
+of six applications. They quantify paired run noise for those applications,
+not uncertainty over all possible programs. The timed interval includes all
+plugin and backend work controlled or orchestrated by the linker; no compiler
+floor is estimated or subtracted, and there is still no Thin/full mixed
+aggregate. The raw schema-6 report is
+`/tmp/bald-clang-lto-pgo-9.json`. Combined with the earlier GCC population, the
+captured coverage is now twelve comparable full-LTO variants and six ThinLTO
+variants.
+
 ## Update - 2026-08-15 (round 296): separate LTO performance populations
 
 The captured-application harness previously labeled each row's raw `-flto`

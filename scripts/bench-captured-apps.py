@@ -269,8 +269,14 @@ def discover(root: Path) -> list[dict[str, Any]]:
     if not projects.is_dir():
         raise ValueError(f"capture population has no projects directory: {root}")
     for project in sorted(path for path in projects.iterdir() if path.is_dir()):
-        groups: dict[str, list[tuple[int, int, Path, dict[str, Any]]]] = {}
-        for path in (project / "capture").glob("compiler-*.json"):
+        groups: dict[
+            tuple[str, str],
+            list[tuple[int, int, Path, dict[str, Any]]],
+        ] = {}
+        # Corpus generators may separate variants into capture/thin,
+        # capture/full, and similar directories. Recurse so that this layout
+        # remains directly consumable without flattening or renaming records.
+        for path in (project / "capture").rglob("compiler-*.json"):
             try:
                 capture = load_capture(path)
             except (OSError, ValueError, json.JSONDecodeError):
@@ -285,7 +291,10 @@ def discover(root: Path) -> list[dict[str, Any]]:
                 continue
             if compiles_source(capture):
                 continue
-            groups.setdefault(logical_binary_name(binary), []).append(
+            groups.setdefault((
+                logical_binary_name(binary),
+                classify_lto(capture)["stratum"],
+            ), []).append(
                 (len(arguments), int(capture.get("recorded_unix_ns", 0)), path, capture)
             )
         if not groups:
@@ -359,12 +368,14 @@ def discover_many(roots: list[Path]) -> list[dict[str, Any]]:
     """Combine populations, retaining the best copy of duplicate workloads.
 
     Corpus generations often number project directories differently. Treat a
-    de-numbered project plus logical binary name as one workload. A preserved,
+    de-numbered project, logical binary name, and LTO stratum as one workload.
+    This retains matched non-LTO/ThinLTO/full-LTO builds of an application
+    while de-duplicating repeated captures within a stratum. A preserved,
     self-contained capture wins; otherwise prefer the newest record, then the
     larger link command. Root order is the final deterministic tie-breaker.
     """
     selected: dict[
-        tuple[str, str],
+        tuple[str, str, str],
         tuple[tuple[bool, int, int, int], dict[str, Any]],
     ] = {}
     for root_index, root in enumerate(roots):
@@ -373,6 +384,7 @@ def discover_many(roots: list[Path]) -> list[dict[str, Any]]:
             key = (
                 workload["project_id"],
                 logical_binary_name(workload["binary"]),
+                workload["lto_stratum"],
             )
             rank = (
                 capture.get("preserved_input_directory") is not None,
@@ -656,7 +668,8 @@ def serializable(workload: dict[str, Any]) -> dict[str, Any]:
     if a_ms and len(a_ms) == len(b_ms) and not result["errors"]:
         key = (
             f"captured:{result['project_id']}:"
-            f"{logical_binary_name(result['binary'])}:B/A"
+            f"{logical_binary_name(result['binary'])}:"
+            f"{result['lto_stratum']}:B/A"
         )
         ratio, low, high = bench_stats.paired_ratio(a_ms, b_ms, key)
         result.update({
@@ -843,7 +856,8 @@ def main() -> int:
                 workload["pair_orders"] = bench_stats.balanced_pair_orders(
                     args.runs,
                     f"captured-order:{args.seed}:{workload['project_id']}:"
-                    f"{logical_binary_name(workload['binary'])}",
+                    f"{logical_binary_name(workload['binary'])}:"
+                    f"{workload['lto_stratum']}",
                 )
             if workload["pair_orders"][round_index] == "BA":
                 arms = arms[::-1]

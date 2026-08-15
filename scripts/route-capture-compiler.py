@@ -161,9 +161,15 @@ def main() -> int:
         )
         return 2
 
-    real = Path(real_text).resolve()
+    # Preserve the spelling used to select a multicall driver. Resolving
+    # clang++ to clang changes the driver's language mode and omits the C++
+    # runtime libraries from links even though both names reach one binary.
+    real = Path(real_text)
+    if not real.is_absolute():
+        real = Path.cwd() / real
+    real = real.absolute()
     wrapper = Path(sys.argv[0]).resolve()
-    if real == wrapper:
+    if real.resolve() == wrapper:
         print("route-capture-compiler: real compiler resolves to wrapper", file=sys.stderr)
         return 2
     if not real.is_file() or not os.access(real, os.X_OK):

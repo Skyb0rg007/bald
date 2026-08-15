@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -69,6 +70,35 @@ def main() -> None:
         )
         subprocess.run([str(executable)], check=True)
         assert preserved.parent == input_directory
+
+        # Multicall compilers such as clang/clang++ select behavior from the
+        # invoked path. The capture shim must not resolve that alias before
+        # exec or record a replay path with different driver semantics.
+        argv0_source = root / "argv0.c"
+        argv0_source.write_text(
+            "#include <string.h>\n"
+            "int main(int argc, char **argv) {\n"
+            "  return strstr(argv[0], \"++\") == 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        multicall = root / "multicall"
+        subprocess.run(
+            [compiler, str(argv0_source), "-o", str(multicall)], check=True
+        )
+        compiler_alias = root / "compiler++"
+        compiler_alias.symlink_to(multicall)
+        records = root / "records"
+        environment = os.environ.copy()
+        environment.update({
+            "BALD_CAPTURE_COMPILER": str(compiler_alias),
+            "BALD_CAPTURE_DIR": str(records),
+        })
+        subprocess.run([str(SCRIPT)], check=True, env=environment)
+        record_paths = list(records.glob("compiler-*.json"))
+        assert len(record_paths) == 1
+        record = json.loads(record_paths[0].read_text(encoding="utf-8"))
+        assert record["compiler"] == str(compiler_alias)
 
     print("route-capture-compiler: OK")
 
