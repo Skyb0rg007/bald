@@ -933,10 +933,31 @@ pub fn build_dynamic_shape(
             // offsets in dynsym order, resize once, then copy and hash the
             // disjoint strings in parallel. The serial fold below only fills
             // the index table; it no longer scans or copies name bytes.
-            let names: Vec<&[u8]> = dynsym_order
-                .par_iter()
-                .map(|&gidx| split_symver(resolution.globals[gidx as usize].name).0)
-                .collect();
+            // For a shared or -E link, export classification already parsed
+            // every `.symver` spelling and populated `explicit_ver`. When that
+            // table is empty, the contiguous export tail is therefore known
+            // to contain no `@` suffixes: use its names directly instead of
+            // rescanning hundreds of thousands of byte strings. Imports, COPY
+            // definitions and executable auto-exports are not covered by that
+            // invariant and retain the general parser.
+            let names: Vec<&[u8]> = if (shared || opts.export_dynamic) && explicit_ver.is_empty() {
+                let export_start = dynsym_order.len() - d.exports.len();
+                let (prefix, exports) = dynsym_order.split_at(export_start);
+                prefix
+                    .par_iter()
+                    .map(|&gidx| split_symver(resolution.globals[gidx as usize].name).0)
+                    .chain(exports.par_iter().map(|&gidx| {
+                        let name = resolution.globals[gidx as usize].name;
+                        debug_assert!(!name.contains(&b'@'));
+                        name
+                    }))
+                    .collect()
+            } else {
+                dynsym_order
+                    .par_iter()
+                    .map(|&gidx| split_symver(resolution.globals[gidx as usize].name).0)
+                    .collect()
+            };
             let mut name_offsets = Vec::with_capacity(names.len());
             let mut next = d.dynstr.len();
             for name in &names {

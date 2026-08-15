@@ -50,6 +50,43 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 300): reuse export classification for dynamic names
+
+The large dynamic-string-table path reparsed every exported name with
+`split_symver`, even though the preceding export-classification pass had
+already parsed the same names and recorded every explicit version. When that
+record is empty, the contiguous export tail is now known to be unversioned and
+uses the original name slices directly. Undefined imports and COPY definitions
+remain on the general parser, and any link containing an explicitly versioned
+export retains the old path. This avoids a second scan of the very large export
+surface without changing small links or `.symver` handling.
+
+On the 524,288-export generated-API DSO under `--hash-style=gnu`, seven-run
+hardware-counter means fell from 2,456,320,668 to 2,360,247,426 instructions
+(-3.91%) and from 1,517.99 to 1,491.78 ms task CPU (-1.73%); cycles fell 1.99%.
+Over 63 fresh-output, seeded balanced pairs, candidate/baseline wall time was
+`0.99725` with paired 95% interval `0.96484-1.02992`. The interval does not
+resolve a latency change on this noisy host, but the point estimate is
+favorable and the deterministic work reduction is clear.
+
+A reversed-arm 63-pair ordinary-link sweep found no regression: the reported
+baseline/candidate ratios were W6 `0.996` (`0.981-1.037`), W8 `1.000`
+(`0.978-1.018`), and W10 `1.002` (`0.977-1.016`). Those outputs contain only
+120-341 dynamic symbols and cannot enter the new ≥4,096-symbol path. GNU-only
+and default/both generated-API outputs are each byte-identical between
+binaries. The complete gate is green: the release suite, 6/6 native ELF
+semantic plus 50/50 randomized differentials, 10/10 AArch64/RISC-V cases, 8/8
+PE semantic plus 30/30 randomized comparisons, 38/38 PE executions under Wine,
+all fuzzers, the 595-cycle incremental soak, byte-identical self-host, and the
+executable corpus.
+
+The baseline PGO binary is
+`680b3f8d03bf2fb63fe88f0afd4a74799eb5bf1365e1e7247ccdce4c79b813ab`;
+the candidate is
+`e74c3d24da8991bf4e9e804460e3b5819bd0270cfdcb6e3954e83643e87f5bac`.
+Raw measurements are `/tmp/bald-unversioned-export-tail-guarded-api-63.json`
+and `/tmp/bald-unversioned-export-tail-guarded-canonical-reversed-63.txt`.
+
 ## Update - 2026-08-15 (round 299): honor the requested dynamic hash-table policy
 
 CPU sampling of the 524,288-export generated-API link found dynamic-symbol
