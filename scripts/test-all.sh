@@ -92,8 +92,9 @@ if [ "$FULL" = 1 ]; then
     # soak-style runs stay manual. FUZZ_SECS raises the budget.
     echo "== fuzz sweep (${FUZZ_SECS}s per fuzzer) =="
     fuzz_fail=0
-    for f in fuzz.py fuzz-semantic.py fuzz-archive.py fuzz-dso.py fuzz-text.py \
-             fuzz-macho.py fuzz-macho-semantic.py fuzz-coff.py; do
+    for f in fuzz.py fuzz-semantic.py fuzz-relocatable.py fuzz-archive.py \
+             fuzz-dso.py fuzz-text.py fuzz-macho.py fuzz-macho-semantic.py \
+             fuzz-coff.py; do
         printf '  %-24s ' "$f"
         out=$(python3 "scripts/$f" "$FUZZ_SECS" 2>&1) || fuzz_fail=1
         echo "$out" | tail -1

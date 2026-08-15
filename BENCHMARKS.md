@@ -50,6 +50,41 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 303): fuzz cross-linker relocatable pipelines
+
+The relocatable regression added in round 302 found a real bug immediately,
+but it still covered only one fixed input. `fuzz-relocatable.py` now generates
+valid multi-stage ELF links rather than damaged bytes. GNU ld first creates a
+partial object and final executable to establish that the generated case and
+its oracle are sound. Bald then creates the same partial object, and the two
+partials are final-linked in every remaining producer/consumer combination:
+Bald-to-GNU, GNU-to-Bald and Bald-to-Bald. All four executables must print an
+independently calculated value. Thus a pair of matching bugs in one linker's
+writer and reader cannot pass by agreeing with itself.
+
+Every case keeps duplicate C++ inline functions, templates and inline data
+(COMDAT), a thrown exception crossing the partial-object boundary
+(`.eh_frame`), COMMON definitions, initialized TLS, optional weak/strong
+override, mergeable strings, per-function/data sections, and transitive lazy
+archive extraction live at runtime. The generator varies GCC versus Clang,
+`-O0`/`-O1`/`-O2`, PIC versus non-PIC and debug policy, shuffles ordinary
+input and archive-member order, and asks `readelf` to validate each partial
+object's ELF/section/group/relocation/symbol structure. Reference failures are
+reported separately as harness errors; Bald failures preserve the complete
+case and print an exact seed replay command. Timed cases disable the unrelated
+full-link cache and keep Bald in the foreground so cleanup cannot race its
+teardown worker.
+
+The fuzzer is part of `test-all.sh --full` with the same configurable budget
+as the other subprocess fuzzers. Three disjoint campaigns covered 186 unique
+cases and executed 744 cross-linked final binaries: 35 cases from the
+20-second full gate at seed 0, 51 at seed 1000, and 100 at seed 10000. All were
+clean. The complete supported gate remains green, including 7/7 deterministic
+and 50/50 randomized native ELF cases, 10/10 cross-ELF cases, the 262k-symbol
+differential, all 38 PE comparisons and Wine executions, all nine subprocess
+fuzzers, the 595-cycle incremental soak, self-host and the executable corpus.
+Unavailable macOS/SDK/SQLite checks remain loud skips.
+
 ## Update - 2026-08-15 (round 302): widen correctness and linker-heavy corpora
 
 The coverage audit found three material holes despite broad feature coverage:

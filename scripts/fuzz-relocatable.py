@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""Semantic fuzzer for multi-stage ELF relocatable links.
+
+Every generated case is valid source, not damaged bytes.  Bald and GNU ld
+each combine the same objects into a ``-r`` partial object; both partials are
+then final-linked by both linkers.  All four executables must satisfy an
+independently calculated runtime oracle.  Crossing the producer and consumer
+prevents matching bugs in one linker from making its own output look healthy.
+
+The corpus varies compiler, optimization, PIC and debug policy while keeping
+COMDAT functions/data, C++ exceptions and unwind tables, COMMON, TLS,
+weak/strong resolution, merge strings, function/data sections, and transitive
+archive extraction live in every case.
+
+Usage: python3 scripts/fuzz-relocatable.py [seconds] [seed] [--bald PATH]
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BALD = ROOT / "target" / "release" / "bald"
+
+
+class FuzzFailure(RuntimeError):
+    pass
+
+
+class HarnessFailure(RuntimeError):
+    pass
+
+
+def run_checked(
+    command: list[str],
+    cwd: Path,
+    what: str,
+    *,
+    timeout: float = 15.0,
+) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    # The corpus never reuses an output, so a full-link cache can only add
+    # asynchronous state and obscure which generated case caused a failure.
+    environment["BALD_CACHE"] = "0"
+    try:
+        result = subprocess.run(
+            command,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=environment,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise FuzzFailure(f"{what} hung: {' '.join(command)}") from error
+    if result.returncode != 0:
+        raise FuzzFailure(
+            f"{what} failed ({result.returncode}): {' '.join(command)}\n"
+            f"{result.stderr[-2000:]}"
+        )
+    return result
+
+
+def write(path: Path, body: str) -> None:
+    path.write_text(body, encoding="utf-8")
+
+
+def compile_source(
+    directory: Path,
+    compiler: str,
+    name: str,
+    body: str,
+    flags: list[str],
+) -> Path:
+    source = directory / name
+    obj = directory / f"{name}.o"
+    write(source, body)
+    try:
+        run_checked(
+            [compiler, "-c", *flags, str(source), "-o", str(obj)],
+            directory,
+            f"compile {name}",
+        )
+    except FuzzFailure as error:
+        raise HarnessFailure(str(error)) from error
+    return obj
+
+
+def make_archive(directory: Path, members: list[Path]) -> Path:
+    archive = directory / "libpartial.a"
+    try:
+        run_checked(
+            ["ar", "rcs", str(archive), *(str(member) for member in members)],
+            directory,
+            "build archive",
+        )
+    except FuzzFailure as error:
+        raise HarnessFailure(str(error)) from error
+    return archive
+
+
+def make_partial(
+    directory: Path,
+    name: str,
+    inputs: list[Path],
+    picker: list[str],
+) -> Path:
+    partial = directory / f"partial.{name}.o"
+    run_checked(
+        ["g++", "-r", "-o", str(partial), *(str(path) for path in inputs), *picker],
+        directory,
+        f"{name} relocatable link",
+    )
+    header = run_checked(
+        ["readelf", "-hW", str(partial)], directory, f"inspect {name} ELF header"
+    ).stdout
+    if "REL (Relocatable file)" not in header:
+        raise FuzzFailure(f"{name} -r output is not ET_REL")
+    run_checked(
+        ["readelf", "-SWrgs", str(partial)],
+        directory,
+        f"inspect {name} relocatable metadata",
+    )
+    return partial
+
+
+def final_link(
+    directory: Path,
+    partial_name: str,
+    partial: Path,
+    final_name: str,
+    picker: list[str],
+    main_obj: Path,
+    expected_stdout: str,
+) -> None:
+    executable = directory / f"final.{partial_name}.{final_name}"
+    run_checked(
+        [
+            "g++",
+            "-no-pie",
+            "-o",
+            str(executable),
+            str(main_obj),
+            str(partial),
+            *picker,
+        ],
+        directory,
+        f"{partial_name} partial -> {final_name} final link",
+    )
+    result = run_checked(
+        [str(executable)],
+        directory,
+        f"run {partial_name} partial -> {final_name} final",
+    )
+    if result.stdout != expected_stdout:
+        raise FuzzFailure(
+            f"{partial_name} partial -> {final_name} final produced "
+            f"{result.stdout!r}, expected {expected_stdout!r}"
+        )
+
+
+def generate_case(
+    directory: Path,
+    case_seed: int,
+    bald_picker: list[str],
+    have_clang: bool,
+) -> int:
+    rng = random.Random(case_seed)
+    use_clang = have_clang and rng.random() < 0.5
+    cc, cxx = ("clang", "clang++") if use_clang else ("gcc", "g++")
+    optimization = rng.choice(("-O0", "-O1", "-O2"))
+    pic = rng.choice(("-fPIC", "-fno-pic"))
+    debug = rng.random() < 0.75
+    common_flags = [optimization, pic, "-ffunction-sections", "-fdata-sections"]
+    if debug:
+        common_flags.append("-g")
+    cxx_flags = ["-std=c++17", *common_flags]
+
+    unit_count = rng.randint(2, 7)
+    inline_mul = rng.randint(2, 13)
+    inline_add = rng.randint(1, 31)
+    inline_data = rng.randint(3, 29)
+    template_add = rng.randint(1, 23)
+    common_value = rng.randint(2, 31)
+    tls_value = rng.randint(2, 31)
+    weak_value = rng.randint(7, 47)
+    have_strong = rng.random() < 0.65
+    selected_value = rng.randint(53, 97) if have_strong else weak_value
+    throw_trigger = rng.randint(3, 17)
+    throw_bonus = rng.randint(19, 71)
+    archive_mul = rng.randint(2, 11)
+    archive_add = rng.randint(3, 37)
+
+    write(
+        directory / "partial.hpp",
+        "#pragma once\n"
+        f"inline int shared_data = {inline_data};\n"
+        "__attribute__((noinline)) inline int shared_inline(int x) noexcept {\n"
+        f"  return x * {inline_mul} + {inline_add} + shared_data;\n"
+        "}\n"
+        "template<int N> __attribute__((noinline)) int shared_template(int x) {\n"
+        f"  return x * N + {template_add};\n"
+        "}\n",
+    )
+
+    objects: list[Path] = []
+    expected = common_value + tls_value
+    unit_declarations: list[str] = []
+    for index in range(unit_count):
+        argument = index + 2
+        specialization = rng.randint(2, 9)
+        literal = "".join(rng.choice("abcdefghijklmnpqrstuvwxyz") for _ in range(8))
+        expected += (
+            argument * inline_mul
+            + inline_add
+            + inline_data
+            + argument * specialization
+            + template_add
+            + common_value
+            + tls_value
+            + selected_value
+            + ord(literal[0])
+        )
+        unit_declarations.append(f'extern "C" int partial_unit_{index}(int);')
+        objects.append(
+            compile_source(
+                directory,
+                cxx,
+                f"unit-{index}.cpp",
+                '#include "partial.hpp"\n'
+                'extern "C" int common_value;\n'
+                'extern "C" __thread int tls_value;\n'
+                'extern "C" int selected_value(void);\n'
+                f'extern "C" __attribute__((noinline)) const char *unit_message_{index}(void) {{\n'
+                f'  return "{literal}";\n'
+                "}\n"
+                f'extern "C" int partial_unit_{index}(int x) {{\n'
+                f"  return shared_inline(x) + shared_template<{specialization}>(x)\n"
+                "       + common_value + tls_value + selected_value()\n"
+                f"       + (unsigned char)unit_message_{index}()[0];\n"
+                "}\n",
+                cxx_flags,
+            )
+        )
+
+    objects.append(
+        compile_source(
+            directory,
+            cc,
+            "common-one.c",
+            "int common_value;\n"
+            f"__thread int tls_value = {tls_value};\n"
+            "void set_common_value(int x) { common_value = x; }\n",
+            [*common_flags, "-fcommon"],
+        )
+    )
+    objects.append(
+        compile_source(
+            directory,
+            cc,
+            "common-two.c",
+            "int common_value;\n"
+            "int read_common_value(void) { return common_value; }\n"
+            "extern __thread int tls_value;\n"
+            "int read_tls_value(void) { return tls_value; }\n",
+            [*common_flags, "-fcommon"],
+        )
+    )
+    objects.append(
+        compile_source(
+            directory,
+            cc,
+            "weak.c",
+            "__attribute__((weak)) int selected_value(void) "
+            f"{{ return {weak_value}; }}\n",
+            common_flags,
+        )
+    )
+    if have_strong:
+        objects.append(
+            compile_source(
+                directory,
+                cc,
+                "strong.c",
+                f"int selected_value(void) {{ return {selected_value}; }}\n",
+                common_flags,
+            )
+        )
+
+    objects.append(
+        compile_source(
+            directory,
+            cxx,
+            "thrower.cpp",
+            f'extern "C" int maybe_throw(int x) {{\n'
+            f"  if (x == {throw_trigger}) throw x + {throw_bonus};\n"
+            "  return x - 1;\n"
+            "}\n",
+            cxx_flags,
+        )
+    )
+
+    archive_user = compile_source(
+        directory,
+        cc,
+        "archive-user.c",
+        "int archive_entry(int);\n"
+        "int archived_value(int x) { return archive_entry(x); }\n",
+        common_flags,
+    )
+    objects.append(archive_user)
+    archive_helper = compile_source(
+        directory,
+        cc,
+        "archive-helper.c",
+        f"int archive_helper(int x) {{ return x * {archive_mul} + {archive_add}; }}\n",
+        common_flags,
+    )
+    archive_entry = compile_source(
+        directory,
+        cc,
+        "archive-entry.c",
+        "int archive_helper(int);\n"
+        "int archive_entry(int x) { return archive_helper(x) + 5; }\n",
+        common_flags,
+    )
+    archive_unused = compile_source(
+        directory,
+        cc,
+        "archive-unused.c",
+        "int archive_unused(void) { return 12345; }\n",
+        common_flags,
+    )
+    archive_members = [archive_helper, archive_entry, archive_unused]
+    rng.shuffle(archive_members)
+    archive = make_archive(directory, archive_members)
+    archive_argument = rng.randint(2, 13)
+    expected += archive_argument * archive_mul + archive_add + 5
+    expected += throw_trigger + throw_bonus
+
+    unit_calls = "\n".join(
+        f"  value += partial_unit_{index}({index + 2});"
+        for index in range(unit_count)
+    )
+    expected_stdout = f"reloc-seed={case_seed:016x} value={expected}\n"
+    main_obj = compile_source(
+        directory,
+        cxx,
+        "main.cpp",
+        "#include <cstdio>\n"
+        + "\n".join(unit_declarations)
+        + "\n"
+        'extern "C" void set_common_value(int);\n'
+        'extern "C" int read_common_value(void);\n'
+        'extern "C" int read_tls_value(void);\n'
+        'extern "C" int archived_value(int);\n'
+        'extern "C" int maybe_throw(int);\n'
+        "int main() {\n"
+        f"  set_common_value({common_value});\n"
+        "  int value = read_common_value() + read_tls_value();\n"
+        + unit_calls
+        + "\n"
+        f"  value += archived_value({archive_argument});\n"
+        f"  try {{ value += maybe_throw({throw_trigger}); }}\n"
+        "  catch (int caught) { value += caught; }\n"
+        f'  std::printf("reloc-seed={case_seed:016x} value=%d\\n", value);\n'
+        f"  return value == {expected} ? 0 : 1;\n"
+        "}\n",
+        ["-std=c++17", optimization, "-g" if debug else "-g0"],
+    )
+
+    rng.shuffle(objects)
+    partial_inputs = [*objects, archive]
+    # Establish the generated case's validity with the all-reference path
+    # first. A failure there is a harness/compiler problem, not a Bald find.
+    picker_by_name = {
+        "gnu": ["-fuse-ld=bfd"],
+        "bald": bald_picker,
+    }
+    try:
+        partials = {
+            "gnu": make_partial(directory, "gnu", partial_inputs, picker_by_name["gnu"]),
+        }
+        final_link(
+            directory,
+            "gnu",
+            partials["gnu"],
+            "gnu",
+            picker_by_name["gnu"],
+            main_obj,
+            expected_stdout,
+        )
+    except FuzzFailure as error:
+        raise HarnessFailure(str(error)) from error
+
+    partials["bald"] = make_partial(
+        directory, "bald", partial_inputs, picker_by_name["bald"]
+    )
+    for partial_name, final_name in (
+        ("bald", "gnu"),
+        ("gnu", "bald"),
+        ("bald", "bald"),
+    ):
+        final_link(
+            directory,
+            partial_name,
+            partials[partial_name],
+            final_name,
+            picker_by_name[final_name],
+            main_obj,
+            expected_stdout,
+        )
+    return 4
+
+
+def host_supported(bald: Path) -> bool:
+    required = ("gcc", "g++", "ar", "readelf", "ld")
+    missing = [tool for tool in required if shutil.which(tool) is None]
+    if missing:
+        print(f"skipping: relocatable fuzzer needs {', '.join(missing)}")
+        print("skipping: this is a loud skip, not a pass: no -r cases were fuzzed")
+        return False
+    if not os.access(bald, os.X_OK):
+        raise SystemExit(f"build the release binary first ({bald} missing)")
+    with tempfile.TemporaryDirectory(prefix="bald-relfuzz-probe-") as temporary:
+        directory = Path(temporary)
+        source = directory / "probe.c"
+        obj = directory / "probe.o"
+        source.write_text("int probe(void) { return 0; }\n", encoding="ascii")
+        result = subprocess.run(
+            ["gcc", "-c", str(source), "-o", str(obj)], capture_output=True
+        )
+        if result.returncode != 0 or obj.read_bytes()[:4] != b"\x7fELF":
+            print("skipping: the host compiler does not emit ELF")
+            print("skipping: this is a loud skip, not a pass: no -r cases were fuzzed")
+            return False
+    return True
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("seconds", nargs="?", type=float, default=60.0)
+    parser.add_argument("seed", nargs="?", type=int, default=0)
+    parser.add_argument("--bald", type=Path, default=DEFAULT_BALD)
+    args = parser.parse_args()
+    if args.seconds < 0:
+        parser.error("seconds must be non-negative")
+    if not host_supported(args.bald):
+        return 0
+
+    root = Path(tempfile.mkdtemp(prefix="bald-relfuzz-"))
+    stage = root / "bald-driver"
+    stage.mkdir()
+    (stage / "ld").symlink_to(args.bald.resolve())
+    # The compiler driver must pass this through to Bald itself. Keeping the
+    # linker in the foreground prevents its detached cache writer from racing
+    # successful-case cleanup or failure preservation.
+    bald_picker = [f"-B{stage}", "-Wl,--no-fork"]
+    have_clang = shutil.which("clang") is not None and shutil.which("clang++") is not None
+    started = time.monotonic()
+    cases = 0
+    finals = 0
+    try:
+        while cases == 0 or time.monotonic() - started < args.seconds:
+            case_seed = args.seed + cases
+            directory = root / f"case-{case_seed}"
+            directory.mkdir()
+            try:
+                finals += generate_case(directory, case_seed, bald_picker, have_clang)
+            except HarnessFailure as error:
+                print(f"[{cases + 1}] HARNESS ERROR seed={case_seed}: {error}")
+                print(
+                    f"reproduce: {Path(__file__).resolve()} 0 {case_seed} "
+                    f"--bald {args.bald.resolve()}"
+                )
+                print(f"inputs preserved in {directory}")
+                return 2
+            except FuzzFailure as error:
+                print(f"[{cases + 1}] FINDING seed={case_seed}: {error}")
+                print(
+                    f"reproduce: {Path(__file__).resolve()} 0 {case_seed} "
+                    f"--bald {args.bald.resolve()}"
+                )
+                print(f"inputs preserved in {directory}")
+                return 1
+            shutil.rmtree(directory)
+            cases += 1
+    finally:
+        if not any(root.glob("case-*")):
+            shutil.rmtree(root, ignore_errors=True)
+
+    print(f"{cases} cases, {finals} cross-linked executables, 0 findings — clean")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
