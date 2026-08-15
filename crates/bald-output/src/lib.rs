@@ -309,10 +309,17 @@ pub fn write(
     let prepared_covers_output = prepared_map
         .as_ref()
         .is_some_and(|map| map.len() >= total_size as usize);
+    // Late extent reservation pays only once outputs are genuinely large.
+    // The original 64-MiB gate admitted 81-107 MiB outputs whose synchronous
+    // fallocate cost dominated the faults it avoided (9-32% slower end to
+    // end across three independent many-object links). The measured winners
+    // start at 146 MiB, so keep a little margin below them without charging
+    // the moderate-output class.
+    const LATE_FALLOCATE_MIN_BYTES: u64 = 128 << 20;
     #[cfg(target_os = "linux")]
     if !reused
         && !prepared_covers_output
-        && total_size >= 64 << 20
+        && total_size >= LATE_FALLOCATE_MIN_BYTES
         && !std::env::var_os("BALD_FALLOCATE").is_some_and(|v| v == "0")
     {
         let t = std::time::Instant::now();
@@ -321,8 +328,8 @@ pub fn write(
         // those faults serialize on delayed-allocation locks (Mise spent over
         // half its sampled cycles spinning there). Reserving the extent once
         // costs about 1 ms and cuts 15-30 ms from 146-778 MB cold outputs.
-        // The older 50 MB corpus was 10% slower with fallocate, hence the
-        // conservative size gate. A reused inode already has its extents.
+        // Moderate 81-107 MiB outputs are also slower with fallocate, hence
+        // the conservative size gate. A reused inode already has its extents.
         // Advisory: unsupported filesystems simply keep the old fault path.
         let result = unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, total_size as libc::off_t) };
         if dbg {

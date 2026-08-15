@@ -50,6 +50,46 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 298): keep synchronous extent reservation off moderate outputs
+
+A fresh phase audit covered both the six PGO-trained non-LTO workloads and the
+six linker-heavy showcase rows. The canonical links remain flat: expansion is
+the largest phase on the many-tiny-object and musl rows, while fused
+copy/relocate is the largest phase on W6/W8/W10. The heavy rows exposed a much
+less diffuse cost. Bald synchronously called `fallocate` for every fresh output
+at least 64 MiB even though the original experiment had already found upfront
+extent allocation slower on moderate files. On this host the syscall alone
+took 25-50 ms for three 81-107 MiB outputs.
+
+The late-reservation gate is now 128 MiB. This changes only the 64-128 MiB
+class: the established 146-778 MiB winners still reserve their extents, early
+prepopulated outputs still reuse their already-reserved mapping, and small or
+reused outputs retain their old path. Direct PGO-binary comparisons used
+fresh outputs, `BALD_CACHE=0`, the common ready/go direct-exec boundary,
+seeded balanced pair order, descendant draining, and byte-identity checks:
+
+| non-LTO workload | pairs | candidate/baseline | paired 95% interval | latency reduction |
+|---|---:|---:|---:|---:|
+| C++ monolith | 15 | 0.76102 | 0.63715-0.77822 | 23.90% |
+| C++ SDK DSO | 15 | 0.74329 | 0.66147-0.79608 | 25.67% |
+| generated API server | 31 | 0.90527 | 0.87455-0.92717 | 9.47% |
+
+A separate 21-pair sweep over W1/W5/W6/W8/W10/musl found no regression in
+the unaffected canonical rows; W1 improved (`0.947`, 95% interval
+`0.921-0.975`) and the other five intervals included no change. All three
+target outputs were byte-identical between binaries. The complete suite is
+green, including native and cross-ELF differentials, 38/38 PE runtime cases
+under Wine, every fuzzer, the 595-cycle incremental soak, self-host identity,
+and execute-what-you-link checks.
+
+The baseline PGO binary is
+`5a98d13529c76e4e28af57bd37ba0d11838df209da445538715db1492be8b218`;
+the candidate is
+`f7351aff74bc8980b1048ba6f6ea6d34f8df1a8ba2ffce24ac986d68ab40cfdf`.
+Raw targeted samples are
+`/tmp/bald-late-fallocate-threshold-15.json` and
+`/tmp/bald-late-fallocate-api-31.json`.
+
 ## Update - 2026-08-15 (round 297): add matched Clang ThinLTO/full-LTO applications
 
 The comparable captured population had six GCC full-LTO links and no ThinLTO
