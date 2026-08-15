@@ -50,6 +50,64 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 301): specialize giant global-address tables
+
+The 524,288-export generated-API DSO exposed another scale-specific cost in
+`assign_addresses`: every ordinary section-defined global took the general
+ELF resolver path and carried an incremental-cache origin through the parallel
+record table. The general path must handle extended section indices, dropped
+and merge sections, relaxation deletions, TLS, IFUNCs, COMMON and absolute
+definitions. Almost the entire generated surface needs none of that machinery.
+
+Links with at least 262,144 globals now use a narrow static-symbol record and
+resolve a normal, directly placed section definition from its already parsed
+symbol and placement. Every exceptional record falls back to the established
+resolver. The specialization is disabled when the static symbol table is
+stripped, when relaxation deletions exist, and while incremental origins are
+being recorded. Ordinary links therefore retain their old resolver and record
+shape. Both record forms reuse one parallel error collector and one stable
+parallel compactor rather than duplicating the concurrency and unsafe scatter.
+
+The exact source was retrained before measurement. On the target GNU-hash DSO,
+two independently seeded 63-pair blocks combine to candidate/baseline
+`0.99772` with paired 95% interval `0.97179-1.02061`: no wall-time change is
+resolved on this noisy host. An 11-run hardware-counter pass found 5.0% less
+task CPU and 3.3% fewer page faults; cycles fell 0.29%, while retired
+instructions rose 0.45% after the source-matched PGO retrain. This is not
+claimed as a deterministic instruction reduction, but it meets the
+no-observed-latency-penalty bar while reducing total CPU on the intended giant
+table.
+
+The same-run single-thread Callgrind gate protects links below the giant-table
+threshold. Candidate deltas were W1 -0.68%, W5 +0.66%, W6 -0.95%, W8 -1.21%,
+W10 -1.76%, musl -4.24%, and W6 incremental-null -0.09%; every row passed the
++1.50% ceiling. That run also found and fixed a gate bug: its environment
+scrubber enumerated shell-local `MOLD_*` variables and accidentally unset the
+corpus path. It now removes only exported ambient variables.
+
+Default/both-hash and GNU-only target outputs are byte-identical to the
+control. A second giant-table differential mixed TLS, COMMON, absolute,
+SHF_MERGE and GNU IFUNC globals into the generated corpus; both hash policies
+were again byte-identical, exercising every important fallback while the fast
+path was active. Focused static-symbol, four fast-relink and eight incremental
+tests pass. The complete supported gate is green: the release suite, 6/6
+native ELF semantic plus 50/50 randomized differentials, 10/10
+AArch64/RISC-V cases, 8/8 PE semantic plus 30/30 randomized comparisons,
+38/38 PE executions under Wine, every fuzzer, the 595-cycle incremental soak,
+byte-identical self-host, and the executable corpus. The skip census still
+reports unavailable macOS/SDK checks explicitly; no Mach-O execution is
+claimed on this Linux host.
+
+The baseline PGO binary is
+`e74c3d24da8991bf4e9e804460e3b5819bd0270cfdcb6e3954e83643e87f5bac`;
+the candidate is
+`b46f1c681b3311516ad57829faf4d86e4abca7ef6eec9d88dc3eaa3f0e529861`;
+the source-matched PGO profile is
+`513f4bd751b1b64cd193d1f20cac21a378ca49224aa2ef5f6ad6b4f37b662f3a`.
+Raw wall samples are `/tmp/bald-assign-final-exact-api-63.json` and
+`/tmp/bald-assign-final-exact-api-repeat-63.json`; the deterministic gate is
+`/tmp/bald-assign-final-perf-gate.txt`.
+
 ## Update - 2026-08-15 (round 300): reuse export classification for dynamic names
 
 The large dynamic-string-table path reparsed every exported name with

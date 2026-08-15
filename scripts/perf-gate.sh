@@ -121,13 +121,14 @@ mapfile -t W1_ARGS < <(cd "$BENCH/w1" && printf '%s\n' s*.o)
 W1_ARGS+=(main.o)
 
 controlled() {
-    local prefix name
-    for prefix in BALD_ WILD_ RAYON_ OMP_ GOMP_ MALLOC_ MIMALLOC_ JEMALLOC_ \
-        KMP_ MOLD_ DYLD_ Malloc; do
-        while IFS= read -r name; do
-            unset "$name"
-        done < <(compgen -A variable "$prefix")
-    done
+    local name
+    while IFS= read -r name; do
+        case "$name" in
+            BALD_*|WILD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*)
+                unset "$name"
+                ;;
+        esac
+    done < <(env | sed 's/=.*//' | LC_ALL=C sort)
     unset CARGO_MAKEFLAGS GLIBC_TUNABLES LD_BIND_NOW LD_LIBRARY_PATH LD_PRELOAD \
         MAKEFLAGS MFLAGS NUM_JOBS RUST_BACKTRACE RUST_LIB_BACKTRACE RUST_MIN_STACK
     export LANG=C LC_ALL=C TZ=UTC

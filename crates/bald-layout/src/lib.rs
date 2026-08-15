@@ -782,6 +782,21 @@ fn assign_addresses(
     // hotspot otherwise. The optional output record is a by-product of the
     // same pass, replacing collect_symtab's second walk.
     type GlobalOut = (Sym, &'static [u8], Option<(u32, u32)>);
+    type FastGlobalOut = (Sym, &'static [u8]);
+    enum GlobalRecords {
+        General(Vec<Option<GlobalOut>>),
+        Fast(Vec<Option<FastGlobalOut>>),
+    }
+    // Generated export surfaces can carry hundreds of thousands of ordinary
+    // section-defined globals. Keep the general resolver unchanged below,
+    // but let that qualitatively different shape bypass its XINDEX, merge,
+    // relaxation and IFUNC machinery when the already-inspected record proves
+    // none applies. The high gate keeps ordinary links on their established
+    // instruction path.
+    let fast_regular_globals = emit_symtab
+        && !record_origins
+        && resolution.globals.len() >= 262_144
+        && deletions.is_empty();
     let resolve_global = |gidx: usize, g: &mut bald_resolve::Global| -> Result<Option<GlobalOut>> {
         let emitted = match g.def {
             Definition::Section(r) => {
@@ -954,26 +969,55 @@ fn assign_addresses(
         };
         Ok(emitted)
     };
-
-    // Infallible fold + error slot (see the write loop): the only failure is
-    // a malformed symbol, so Result is kept off rayon's per-item plumbing.
-    let val_err = std::sync::Mutex::new(None);
-    let global_opts: Vec<Option<GlobalOut>> = if emit_symtab {
-        resolution
-            .globals
-            .par_iter_mut()
-            .enumerate()
-            .map(|(gidx, g)| match resolve_global(gidx, g) {
-                Ok(out) => out,
-                Err(e) => {
-                    *val_err
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
-                    None
+    let resolve_fast_global =
+        |gidx: usize, g: &mut bald_resolve::Global| -> Result<Option<FastGlobalOut>> {
+            if let Definition::Section(r) = g.def {
+                let obj = &files[r.file as usize];
+                let sym = &obj.symbols[r.sym as usize];
+                let shndx = sym.st_shndx;
+                if shndx != SHN_UNDEF
+                    && shndx < SHN_LORESERVE
+                    && sym.sym_type() != STT_GNU_IFUNC
+                    && let Some(p) = placements[r.file as usize].get(shndx as usize)
+                    && p.out_sec < MERGE_SEC
+                {
+                    g.value = outsecs[p.out_sec as usize].addr + p.offset + sym.st_value;
+                    return Ok(Some((
+                        Sym {
+                            st_name: 0,
+                            st_info: sym.st_info,
+                            st_other: 0,
+                            st_shndx: sec_shndx[p.out_sec as usize],
+                            st_value: if sym.sym_type() == STT_TLS {
+                                g.value - tls_vaddr
+                            } else {
+                                g.value
+                            },
+                            st_size: sym.st_size,
+                        },
+                        g.name,
+                    )));
                 }
-            })
-            .collect()
+            }
+            resolve_global(gidx, g).map(|out| out.map(|(sym, name, _)| (sym, name)))
+        };
+
+    let global_records = if emit_symtab {
+        if fast_regular_globals {
+            GlobalRecords::Fast(collect_global_records(
+                &mut resolution.globals,
+                resolve_fast_global,
+            )?)
+        } else {
+            GlobalRecords::General(collect_global_records(
+                &mut resolution.globals,
+                resolve_global,
+            )?)
+        }
     } else {
+        // The only failure is malformed input. Keep Result off Rayon's
+        // per-item plumbing and publish the rare error through one slot.
+        let val_err = std::sync::Mutex::new(None);
         resolution
             .globals
             .par_iter_mut()
@@ -985,11 +1029,11 @@ fn assign_addresses(
                         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
                 }
             });
-        Vec::new()
+        if let Some(e) = val_err.into_inner().unwrap() {
+            return Err(e);
+        }
+        GlobalRecords::General(Vec::new())
     };
-    if let Some(e) = val_err.into_inner().unwrap() {
-        return Err(e);
-    }
 
     // --- Precompute every symbol's value per file (parallel). The relocation
     // loop then never touches a hash map: locals are computed from placements,
@@ -1003,64 +1047,21 @@ fn assign_addresses(
     // Compact globals concurrently with the per-file value/local-symbol
     // pass. Both are stable indexed scatters, preserving the established
     // file-then-resolution output order byte for byte.
-    const CCHUNK: usize = 4096;
     let ((global_syms, global_origins), per_file) = rayon::join(
         || {
             if !emit_symtab {
                 return (Vec::new(), Vec::new());
             }
-            let counts: Vec<usize> = global_opts
-                .par_chunks(CCHUNK)
-                .map(|c| c.iter().filter(|o| o.is_some()).count())
-                .collect();
-            let mut starts: Vec<usize> = Vec::with_capacity(counts.len());
-            let mut acc = 0usize;
-            for &c in &counts {
-                starts.push(acc);
-                acc += c;
-            }
-            let n_globals = acc;
-            let mut syms: Vec<(Sym, &'static [u8])> = Vec::with_capacity(n_globals);
-            let mut origins: Vec<Option<(u32, u32)>> =
-                Vec::with_capacity(if record_origins { n_globals } else { 0 });
-            struct GlobView(*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>);
-            // SAFETY: each parallel chunk owns a distinct run determined by
-            // the prefix sums below; no two workers write the same slot.
-            unsafe impl Sync for GlobView {}
-            impl GlobView {
-                fn ptrs(&self) -> (*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>) {
-                    (self.0, self.1)
+            match &global_records {
+                GlobalRecords::General(records) => {
+                    compact_global_records(records, record_origins, |(sym, name, origin)| {
+                        ((sym, name), origin)
+                    })
+                }
+                GlobalRecords::Fast(records) => {
+                    compact_global_records(records, false, |record| (record, None))
                 }
             }
-            let view = GlobView(syms.as_mut_ptr(), origins.as_mut_ptr());
-            global_opts
-                .par_chunks(CCHUNK)
-                .zip(starts.par_iter())
-                .for_each(|(chunk, &start)| {
-                    let (symp, originp) = view.ptrs();
-                    let mut i = start;
-                    for entry in chunk.iter().flatten() {
-                        let (sym, name, origin) = *entry;
-                        // SAFETY: i stays inside this chunk's reserved run,
-                        // and the runs are disjoint by construction.
-                        unsafe {
-                            symp.add(i).write((sym, name));
-                            if record_origins {
-                                originp.add(i).write(origin);
-                            }
-                        }
-                        i += 1;
-                    }
-                });
-            // SAFETY: every slot below n_globals was initialized exactly once
-            // above (origins only when their vector reserved matching space).
-            unsafe {
-                syms.set_len(n_globals);
-                if record_origins {
-                    origins.set_len(n_globals);
-                }
-            }
-            (syms, origins)
         },
         || {
             files
@@ -1321,6 +1322,103 @@ fn assign_addresses(
         veneers: Vec::new(),
         veneer_route: FxHashMap::default(),
     })
+}
+
+/// Resolve globals in parallel while keeping the rare malformed-input error
+/// off Rayon's per-item result plumbing.
+#[inline]
+fn collect_global_records<T, F>(
+    globals: &mut [bald_resolve::Global],
+    resolve: F,
+) -> Result<Vec<Option<T>>>
+where
+    T: Send,
+    F: Fn(usize, &mut bald_resolve::Global) -> Result<Option<T>> + Sync,
+{
+    let err = std::sync::Mutex::new(None);
+    let records = globals
+        .par_iter_mut()
+        .enumerate()
+        .map(|(gidx, global)| match resolve(gidx, global) {
+            Ok(record) => record,
+            Err(e) => {
+                *err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                None
+            }
+        })
+        .collect();
+    if let Some(e) = err.into_inner().unwrap() {
+        return Err(e);
+    }
+    Ok(records)
+}
+
+/// Stable parallel compaction shared by the general global-symbol record and
+/// the narrower giant-table record. `split` projects either representation to
+/// the final symbol plus its optional incremental-cache origin.
+#[inline]
+fn compact_global_records<T, F>(
+    records: &[Option<T>],
+    record_origins: bool,
+    split: F,
+) -> (Vec<(Sym, &'static [u8])>, Vec<Option<(u32, u32)>>)
+where
+    T: Copy + Sync,
+    F: Fn(T) -> ((Sym, &'static [u8]), Option<(u32, u32)>) + Sync,
+{
+    const CCHUNK: usize = 4096;
+    let counts: Vec<usize> = records
+        .par_chunks(CCHUNK)
+        .map(|c| c.iter().filter(|o| o.is_some()).count())
+        .collect();
+    let mut starts: Vec<usize> = Vec::with_capacity(counts.len());
+    let mut acc = 0usize;
+    for &count in &counts {
+        starts.push(acc);
+        acc += count;
+    }
+    let n_globals = acc;
+    let mut syms: Vec<(Sym, &'static [u8])> = Vec::with_capacity(n_globals);
+    let mut origins: Vec<Option<(u32, u32)>> =
+        Vec::with_capacity(if record_origins { n_globals } else { 0 });
+    struct GlobView(*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>);
+    // SAFETY: each parallel chunk owns a distinct run determined by the
+    // prefix sums; no workers overlap.
+    unsafe impl Sync for GlobView {}
+    impl GlobView {
+        fn ptrs(&self) -> (*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>) {
+            (self.0, self.1)
+        }
+    }
+    let view = GlobView(syms.as_mut_ptr(), origins.as_mut_ptr());
+    records
+        .par_chunks(CCHUNK)
+        .zip(starts.par_iter())
+        .for_each(|(chunk, &start)| {
+            let (symp, originp) = view.ptrs();
+            let mut i = start;
+            for entry in chunk.iter().flatten() {
+                let (sym, origin) = split(*entry);
+                // SAFETY: i stays inside this chunk's reserved run, and the
+                // runs are disjoint.
+                unsafe {
+                    symp.add(i).write(sym);
+                    if record_origins {
+                        originp.add(i).write(origin);
+                    }
+                }
+                i += 1;
+            }
+        });
+    // SAFETY: every slot below n_globals was initialized exactly once above
+    // (origins only when their vector reserved matching space).
+    unsafe {
+        syms.set_len(n_globals);
+        if record_origins {
+            origins.set_len(n_globals);
+        }
+    }
+    (syms, origins)
 }
 
 #[allow(clippy::too_many_arguments)]
