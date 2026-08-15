@@ -101,7 +101,6 @@ struct LdPluginTv {
 // --- linker-side state -------------------------------------------------------
 
 /// One symbol reported by the plugin for a claimed file.
-#[derive(Clone)]
 pub struct PluginSym {
     pub name: Vec<u8>,
     pub kind: u8,
@@ -272,8 +271,8 @@ unsafe extern "C" fn cb_set_extra_library_path(path: *const c_char) -> c_int {
 
 /// Hand the plugin a real fd + name + size for a claimed handle. LLVMgold
 /// requires this callback to be registered (it fails onload otherwise) and
-/// re-reads the IR through it during codegen. The fd is the memfd from
-/// `claim`, rewound to the start.
+/// re-reads the IR through it during codegen. The retained staging descriptor
+/// is rewound before each handoff.
 unsafe extern "C" fn cb_get_input_file(
     handle: *const c_void,
     file: *mut LdPluginInputFile,
@@ -377,10 +376,10 @@ fn anon_fd() -> Result<OwnedFd> {
 /// Descriptor for a plugin claim, avoiding a second copy when the bytes
 /// already have an exact standalone backing file.
 ///
-/// Direct LTO objects are mmaped from their input path. Archive members are
-/// materialized by the caller before they reach this API. In both cases the
-/// plugin can read that file directly; the memfd fallback is only for an
-/// unusual caller whose name is not a file (or no longer matches its view).
+/// Direct LTO objects are mmaped from their input path, so the plugin can read
+/// that file directly. Archive members may retain a display name such as
+/// `libfoo.a(member.o)`; the memfd fallback gives those bytes an independent
+/// descriptor without requiring a filesystem extraction.
 fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
     if let Ok(file) = std::fs::File::open(Path::new(name))
         && file
@@ -663,14 +662,17 @@ impl LtoPlugin {
         Ok(is_claimed.then_some(idx))
     }
 
-    pub fn symbols(&self, handle: usize) -> Vec<PluginSym> {
-        STATE
+    /// Move a claimed file's symbol summary into the linker-side resolver.
+    ///
+    /// The plugin owns its original `ld_plugin_symbol` array and supplies it
+    /// again to `get_symbols`; our callback needs only the resolution vector.
+    /// Keeping a second deep copy here therefore duplicated every symbol name
+    /// for the whole LTO link without serving a later callback.
+    pub fn take_symbols(&mut self, handle: usize) -> Vec<PluginSym> {
+        let mut guard = STATE
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-            .unwrap()
-            .syms[handle]
-            .clone()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut guard.as_mut().unwrap().syms[handle])
     }
 
     /// Provide per-symbol resolutions and run the compilation. Returns the
@@ -704,17 +706,17 @@ impl LtoPlugin {
         if rc != LDPS_OK {
             bail!("LTO plugin compilation failed ({rc})");
         }
-        let guard = STATE
+        let mut guard = STATE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let state = guard.as_ref().unwrap();
+        let state = guard.as_mut().unwrap();
         if state.added_files.is_empty() {
             bail!("LTO plugin produced no object files");
         }
         Ok((
-            state.added_files.clone(),
-            state.added_libs.clone(),
-            state.extra_lib_paths.clone(),
+            std::mem::take(&mut state.added_files),
+            std::mem::take(&mut state.added_libs),
+            std::mem::take(&mut state.extra_lib_paths),
         ))
     }
 

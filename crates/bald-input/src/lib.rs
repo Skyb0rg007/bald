@@ -1837,6 +1837,29 @@ impl ObjectFile {
         c_str_static(self.strtab, sym.st_name)
     }
 
+    /// Visit the extraction-resolution summary already present in this parsed
+    /// object. LTO needs the same definition/reference facts when resolving IR
+    /// against regular objects; re-scanning the ELF section table and symbol
+    /// bytes there would discard the parse-time symbol index and name cache.
+    pub fn for_each_lazy_symbol(&self, mut visit: impl FnMut(LazySym)) {
+        for (i, sym) in self.symbols.iter().enumerate().skip(self.first_global) {
+            let name = self.sym_name(sym);
+            let binding = sym.st_info >> 4;
+            match self.sym_shndx(i) {
+                shndx if shndx == SHN_UNDEF as u32 => {
+                    if binding == STB_WEAK {
+                        visit(LazySym::WeakUndef(name));
+                    } else {
+                        visit(LazySym::StrongUndef(name));
+                    }
+                }
+                shndx if shndx == SHN_COMMON as u32 => visit(LazySym::Common(name)),
+                _ if binding == STB_WEAK => visit(LazySym::Def(name)),
+                _ => visit(LazySym::StrongDef(name)),
+            }
+        }
+    }
+
     /// Unbounded string-table tail for cheap empty/prefix rejection. Callers
     /// must use `sym_name` before retaining the complete symbol name.
     #[inline]
