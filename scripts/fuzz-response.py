@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Semantic and robustness fuzzer for GNU-style ``@file`` expansion.
 
-Valid cases place a freestanding two-object program behind randomly quoted,
-escaped and nested response files.  Bald and GNU ld must both link it and both
-outputs must exit 42.  Malformed cases cover self/mutual cycles, excessive
-nesting, non-UTF-8, unmatched quotes, dangling escapes and random text; Bald
-must reject or accept them without a panic, signal or hang.
+Valid cases place a freestanding two-object program behind whole and mid-token
+quotes, whitespace and non-whitespace escapes, Unicode paths, and linear or
+branching response trees.  Bald and GNU ld must both link it and both outputs
+must exit 42.  Malformed cases cover cycles, excessive nesting and fan-out,
+non-UTF-8/binary/NUL input, unmatched quotes, dangling escapes, long argument
+lists and random text; Bald must reject or accept them without a panic, signal
+or hang.
 
 Usage: python3 scripts/fuzz-response.py [seconds] [seed] [--bald PATH]
 """
@@ -93,20 +95,71 @@ def assemble(directory: Path, name: str, source: str) -> Path:
     return obj
 
 
-def quote_token(token: str, rng: random.Random) -> str:
-    """Render one response token using a syntax understood by GNU ld and Bald."""
-    if not any(character.isspace() for character in token):
-        return token
-    style = rng.randrange(3)
-    if style == 0 and "'" not in token:
-        return f"'{token}'"
-    if style == 1 and '"' not in token:
-        return f'"{token}"'
-    return "".join("\\" + character if character.isspace() else character for character in token)
+def render_token(token: str, rng: random.Random, style: int | None = None) -> str:
+    """Render one token using a GNU response-file spelling with the same value."""
+    assert token
+    style = rng.randrange(6) if style is None else style % 6
+    if style == 0:
+        return "".join(
+            "\\" + character
+            if character.isspace() or character in "'\"\\"
+            else character
+            for character in token
+        )
+    if style == 1:
+        contents = "".join(
+            "\\" + character if character in "'\\" else character
+            for character in token
+        )
+        return f"'{contents}'"
+    if style == 2:
+        contents = "".join(
+            "\\" + character if character in '\"\\' else character
+            for character in token
+        )
+        return f'"{contents}"'
+    if style == 3:
+        # GNU backslash quoting applies to ordinary bytes too, not only spaces.
+        # Force at least one such escape and vary the rest.
+        forced = rng.randrange(len(token))
+        return "".join(
+            "\\" + character
+            if character.isspace()
+            or character in "'\"\\"
+            or index == forced
+            or rng.randrange(7) == 0
+            else character
+            for index, character in enumerate(token)
+        )
+
+    if style == 5:
+        quote = rng.choice(("'", '"'))
+        contents = "".join(
+            "\\" + character if character in (quote, "\\") else character
+            for character in token
+        )
+        return quote + contents + quote
+
+    # Concatenate an unquoted prefix, quoted middle and unquoted suffix. For
+    # paths, make the quoted span cover every space while retaining both bare
+    # sides; for short option tokens, retain at least a bare prefix.
+    if any(character in "'\"\\" for character in token):
+        return render_token(token, rng, 3)
+    whitespace = [index for index, character in enumerate(token) if character.isspace()]
+    if whitespace and whitespace[0] > 0 and whitespace[-1] + 1 < len(token):
+        start = rng.randrange(1, whitespace[0] + 1)
+        end = rng.randrange(whitespace[-1] + 1, len(token))
+    elif len(token) >= 3:
+        start = rng.randrange(1, len(token) - 1)
+        end = rng.randrange(start + 1, len(token))
+    else:
+        start, end = 1, len(token)
+    quote = rng.choice(("'", '"'))
+    return token[:start] + quote + token[start:end] + quote + token[end:]
 
 
 def join_tokens(tokens: list[str], rng: random.Random) -> str:
-    separators = (" ", "\n", "\t", " \n  ")
+    separators = (" ", "\n", "\t", "\r\n", "\v", "\f", " \n  ")
     return "".join(
         token + (rng.choice(separators) if index + 1 < len(tokens) else "\n")
         for index, token in enumerate(tokens)
@@ -119,18 +172,67 @@ def write_valid_tree(
     main_obj: Path,
     value_obj: Path,
 ) -> Path:
-    objects = [str(main_obj), str(value_obj)]
+    # A second spelling of the fixture paths broadens both the UTF-8 and quote
+    # surface without asking the assembler to run for every fuzz iteration.
+    if rng.randrange(2) == 0:
+        unicode_main = directory / "máin λ object.o"
+        unicode_value = directory / "välue Ω object.o"
+    else:
+        unicode_main = directory / "máin 'single' \"double\" \\ object.o"
+        unicode_value = directory / "välue 'single' \"double\" \\ object.o"
+    shutil.copyfile(main_obj, unicode_main)
+    shutil.copyfile(value_obj, unicode_value)
+    objects = [str(unicode_main), str(unicode_value)]
     rng.shuffle(objects)
     tokens = ["-e", "_start", "--build-id=none", *objects]
-    leaf = directory / "leaf arguments.rsp"
-    leaf.write_text(
-        join_tokens([quote_token(token, rng) for token in tokens], rng),
-        encoding="utf-8",
-    )
-    current = leaf
+    style = rng.randrange(6)
+
+    if rng.randrange(2) == 0:
+        leaf = directory / "leaf λ arguments.rsp"
+        leaf.write_text(
+            join_tokens(
+                [
+                    render_token(token, rng, style + index)
+                    for index, token in enumerate(tokens)
+                ],
+                rng,
+            ),
+            encoding="utf-8",
+        )
+        current = leaf
+    else:
+        # Keep the option group first, but place each object behind its own
+        # sibling. This exercises multiple recursive iterators at one depth.
+        groups = [tokens[:3], [tokens[3]], [tokens[4]]]
+        children: list[Path] = []
+        for group_index, group in enumerate(groups):
+            child = directory / f"branch {group_index} λ.rsp"
+            child.write_text(
+                join_tokens(
+                    [
+                        render_token(token, rng, style + group_index + token_index)
+                        for token_index, token in enumerate(group)
+                    ],
+                    rng,
+                ),
+                encoding="utf-8",
+            )
+            children.append(child)
+        current = directory / "branch root Ω.rsp"
+        current.write_text(
+            join_tokens(
+                [
+                    render_token(f"@{child}", rng, style + index + 2)
+                    for index, child in enumerate(children)
+                ],
+                rng,
+            ),
+            encoding="utf-8",
+        )
+
     for depth in range(rng.randint(0, 7)):
-        parent = directory / f"nested level {depth}.rsp"
-        reference = quote_token(f"@{current}", rng)
+        parent = directory / f"nested λ level {depth}.rsp"
+        reference = render_token(f"@{current}", rng, style + depth)
         parent.write_text(join_tokens([reference], rng), encoding="utf-8")
         current = parent
     return current
@@ -185,19 +287,19 @@ def run_valid(
 def malformed_response(directory: Path, rng: random.Random, mode: int) -> tuple[Path, str]:
     first = directory / "malformed first.rsp"
     if mode == 0:
-        first.write_text(quote_token(f"@{first}", rng) + "\n", encoding="utf-8")
+        first.write_text(render_token(f"@{first}", rng) + "\n", encoding="utf-8")
         return first, "self-cycle"
     if mode == 1:
         second = directory / "malformed second.rsp"
-        first.write_text(quote_token(f"@{second}", rng) + "\n", encoding="utf-8")
-        second.write_text(quote_token(f"@{first}", rng) + "\n", encoding="utf-8")
+        first.write_text(render_token(f"@{second}", rng) + "\n", encoding="utf-8")
+        second.write_text(render_token(f"@{first}", rng) + "\n", encoding="utf-8")
         return first, "mutual-cycle"
     if mode == 2:
         current = directory / "depth 80.rsp"
         current.write_text("missing-object.o\n", encoding="utf-8")
         for depth in reversed(range(80)):
             parent = directory / f"depth {depth}.rsp"
-            parent.write_text(quote_token(f"@{current}", rng) + "\n", encoding="utf-8")
+            parent.write_text(render_token(f"@{current}", rng) + "\n", encoding="utf-8")
             current = parent
         return current, "excessive-depth"
     if mode == 3:
@@ -209,11 +311,31 @@ def malformed_response(directory: Path, rng: random.Random, mode: int) -> tuple[
     if mode == 5:
         first.write_text("missing-object.o\\", encoding="utf-8")
         return first, "dangling-escape"
+    if mode == 6:
+        alphabet = string.ascii_letters + string.digits + "@'\"\\-_/ \t\r\n\v\f"
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 16_384)))
+        first.write_text(text, encoding="utf-8")
+        return first, "random-text"
+    if mode == 7:
+        first.write_bytes(rng.randbytes(rng.randint(0, 16_384)))
+        return first, "random-binary"
+    if mode == 8:
+        first.write_bytes(b"-e\0_start\r\nmissing\0object.o\n")
+        return first, "embedded-NUL"
+    if mode == 9:
+        leaf = directory / "fanout leaf.rsp"
+        leaf.write_text("--build-id=none\n", encoding="utf-8")
+        current = leaf
+        for depth in range(12):
+            parent = directory / f"fanout {depth}.rsp"
+            reference = render_token(f"@{current}", rng)
+            parent.write_text(f"{reference}\n{reference}\n", encoding="utf-8")
+            current = parent
+        return current, "recursive-fanout"
 
-    alphabet = string.ascii_letters + string.digits + "@'\"\\-_/ \t\n"
-    text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 16_384)))
-    first.write_text(text, encoding="utf-8")
-    return first, "random-text"
+    count = rng.randint(1, 20_000)
+    first.write_text("unknown-response-argument\n" * count, encoding="utf-8")
+    return first, "long-argument-list"
 
 
 def run_malformed(directory: Path, rng: random.Random, bald: Path, mode: int) -> None:
@@ -223,7 +345,7 @@ def run_malformed(directory: Path, rng: random.Random, bald: Path, mode: int) ->
         [str(bald), "--no-fork", "-o", str(output), f"@{response}"], directory
     )
     classify_bald(result, description)
-    if mode in (0, 1, 2, 3) and result.returncode == 0:
+    if mode in (0, 1, 2, 3, 8, 9, 10) and result.returncode == 0:
         raise Finding(f"{description}: malformed response unexpectedly succeeded")
 
 
@@ -291,12 +413,12 @@ def main() -> int:
             rng = random.Random(case_seed)
             directory = root / f"case-{case_seed} with spaces"
             directory.mkdir()
-            # Seven malformed shapes followed by two semantic cases ensures a
-            # short gate reaches every robustness class without starving the
-            # valid quoting/nesting oracle.
-            mode = case_seed % 9
+            # Eleven malformed shapes followed by three semantic cases ensures
+            # a short gate reaches every robustness class without starving the
+            # valid quoting/tree oracle.
+            mode = case_seed % 14
             try:
-                if mode < 7:
+                if mode < 11:
                     run_malformed(directory, rng, args.bald, mode)
                     malformed_cases += 1
                 else:

@@ -50,6 +50,65 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 305): broaden the response grammar and stress surface
+
+The two immediate round-304 findings justified widening the response fuzzer's
+grammar rather than merely running more seeds through the same generator.
+Semantic cases now rotate through six equivalent token spellings: escaped
+whitespace, whole single and double quotes, dense backslash escaping of
+ordinary bytes, mid-token quoted spans concatenated with bare text, and quotes
+containing escaped quote/backslash bytes. Object and response names vary
+between ordinary UTF-8 paths and names containing spaces, non-ASCII codepoints,
+both quote characters and literal backslashes. Cases also vary linear versus
+branching response trees and every C whitespace separator. GNU ld still proves
+each generated tree valid before Bald links and runs the same exit-42 oracle.
+
+The malformed/stress population grew from seven to eleven modes. In addition
+to cycles, depth, invalid UTF-8, unmatched quotes, dangling escapes and random
+text, it now includes arbitrary binary input, embedded NULs, exponentially
+shared response fan-out and up to 20,000 arguments. Candidate timeouts, signals
+and panic diagnostics remain findings; reference-tool failures remain harness
+errors.
+
+Broadened semantic seed 11 found a third response-parser bug immediately:
+GNU accepts quote spans in the middle of a token, while Bald only selected its
+quote parser when the first byte was special. Replaying that fix exposed a
+fourth mismatch: vertical tab is GNU response whitespace but is deliberately
+excluded by Rust's `is_ascii_whitespace`. A follow-up grammar audit also found
+that Bald's quote loop did not apply backslash escaping inside quotes, so paths
+containing literal quotes could not be represented. The exceptional tokenizer
+is now a small quote/backslash state machine matching those interactions, and a
+new integration regression combines mid-token quotes, an ordinary-byte escape,
+vertical-tab/form-feed separators, and a filename containing spaces, both quote
+characters and a backslash.
+
+The complete grammar cannot be selected from the first token byte, but ordinary
+build response files should not pay a syntax branch on every byte. Each file is
+therefore NUL-terminated after reading and one optimized `strcspn` detects
+quote, backslash or vertical tab. Files with none use the previous
+allocation-free tokenizer in a separate loop; only exceptional files enter the
+state machine. After exact-source PGO retraining, the single-thread Callgrind
+gate against round 304 changed by W1 -0.14%, W5 +0.06%, W6 +0.16%, W8 +0.24%,
+W10 +0.34%, musl +0.37%, and W6 incremental-null +1.07%. Every row remains
+inside the +1.50% ceiling, including the response-heavy and null-link rows.
+
+Three disjoint final campaigns covered 7,724 cases: 1,653 GNU-oracled semantic
+trees and 6,071 malformed/stress inputs. The 20-second full gate covered 1,704
+cases at seed 0, the 60-second campaign covered 5,164 at seed 100000, and a
+10-second campaign covered 856 at seed 200000. All were clean. The final full
+gate is green with 193 integration tests, all native/cross/scale ELF checks,
+all 38 PE comparisons and Wine executions, all ten subprocess fuzzers, the
+595-cycle incremental soak, byte-identical self-host and the executable corpus.
+Unavailable macOS/SDK/lipo/SQLite checks remain loud skips.
+
+The final PGO profile is
+`966af45cd4c3af2c70937aa737cff0ca5a27ebc18be41b2ccb1b99e894fce7bb`;
+the measured Bald binary is
+`240f41d585d67b4ff43fde2100c1c2cc2bbedbdc6c90c9fb3ac03fc97240ffc7`.
+The deterministic gate is `/tmp/bald-response-expanded-final-perf-gate.txt`;
+the complete final test log is
+`/tmp/bald-response-expanded-final-full-test.txt`.
+
 ## Update - 2026-08-15 (round 304): fuzz recursive response files
 
 `fuzz-response.py` now exercises the command-line layer that sits in front of
