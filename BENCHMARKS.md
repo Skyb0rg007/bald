@@ -50,6 +50,49 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-16 (round 311): model-based ELF COMDAT fuzzing
+
+`fuzz-comdat-semantic.py` is the fifteenth subprocess fuzzer in the full gate.
+It generates three to eight conflicting COMDAT signatures distributed across
+two to five input objects. Every copy is a three-section group containing a
+function, an externally named data object and a local data object. Their
+contents deliberately differ, and the externally visible members independently
+use weak or global binding. An independent first-in-link-order model predicts
+the exact selected value for every signature and therefore the program's exact
+exit status; GNU ld must first agree with that model.
+
+Every case tests ordinary direct links and a randomly chosen prefix combined
+with `-r`. GNU and Bald each produce a partial object, then both linkers consume
+both producers' output with the remaining suffix. A consecutive span of the
+same flattened input order is also placed in an archive and extracted under
+`--whole-archive`; that path receives the same direct, partial and crossed
+producer/consumer coverage. Half the cases add `--gc-sections`. `readelf`
+independently verifies that every partial output preserves exactly the modeled
+set of SHT_GROUP signatures, while twelve final executables per case must all
+return the modeled value. Failures retain sources, objects, argv and the full
+seeded manifest.
+
+Three campaigns plus the full gate covered 2,440 cases (1,195
+`--gc-sections`, 1,245 ordinary), representing 29,280 executed final programs.
+No model disagreement or Bald finding occurred. This is a permanent target, so
+future full gates continue exploring COMDAT ordering, binding, archive and
+partial-link interactions.
+
+The full gate is green with 194 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all fifteen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips.
+
+This round changes only test and documentation scripts: no production Rust or
+PGO profile changed. Rebuilding from the existing profile reproduced the exact
+shipping binary hash
+`50c1dd74f7876b65e42775e72dc06c675cfa7c50bd9ff7ada37f3ceea8bd6825` and
+profile hash
+`eec9d12b7426492836d8c2d80cae5b1d3268c9b47d5963d37674a96e2bf96225`.
+There is therefore no shipping-code performance change to benchmark. The full
+test log is `/tmp/bald-comdat-semantic-round311-full-test.txt`.
+
 ## Update - 2026-08-15 (round 310): model-based ELF ICF fuzzing
 
 `fuzz-icf-semantic.py` is the fourteenth subprocess fuzzer in the full gate.
