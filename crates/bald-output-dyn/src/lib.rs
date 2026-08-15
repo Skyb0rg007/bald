@@ -177,28 +177,30 @@ pub fn write_dynamic(
     // loader must find them to bind DSO-internal writes to the copies).
     let nsym = dynsyms.len() as u32;
     let nbucket = nsym.max(1);
-    let hash = sec(d.hash_sec);
-    let h0 = hash.offset as usize;
-    write32(out, h0, nbucket);
-    write32(out, h0 + 4, nsym);
-    let buckets = h0 + 8;
-    let chains = buckets + nbucket as usize * 4;
     let dynstr_name = |off: u32| -> &[u8] {
         let rest = &d.dynstr[off as usize..];
         let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
         &rest[..end]
     };
     debug_assert!(d.dynsym_hashes.is_empty() || d.dynsym_hashes.len() + 1 == dynsyms.len());
-    for (i, sym) in dynsyms.iter().enumerate().skip(1) {
-        let elf_h = if d.dynsym_hashes.is_empty() {
-            elf_hash(dynstr_name(sym.st_name))
-        } else {
-            d.dynsym_hashes[i - 1].0
-        };
-        let b = buckets + (elf_h % nbucket) as usize * 4;
-        let head = u32::from_le_bytes(out[b..b + 4].try_into().unwrap());
-        write32(out, chains + i * 4, head);
-        write32(out, b, i as u32);
+    if let Some(hash_sec) = d.hash_sec {
+        let hash = sec(hash_sec);
+        let h0 = hash.offset as usize;
+        write32(out, h0, nbucket);
+        write32(out, h0 + 4, nsym);
+        let buckets = h0 + 8;
+        let chains = buckets + nbucket as usize * 4;
+        for (i, sym) in dynsyms.iter().enumerate().skip(1) {
+            let elf_h = if d.dynsym_hashes.is_empty() {
+                elf_hash(dynstr_name(sym.st_name))
+            } else {
+                d.dynsym_hashes[i - 1].0
+            };
+            let b = buckets + (elf_h % nbucket) as usize * 4;
+            let head = u32::from_le_bytes(out[b..b + 4].try_into().unwrap());
+            write32(out, chains + i * 4, head);
+            write32(out, b, i as u32);
+        }
     }
 
     // .gnu.hash: single-bucket table over the exported symbols (the dynsym
@@ -764,14 +766,18 @@ pub fn write_dynamic(
         d_tag: DT_STRSZ,
         d_val: d.dynstr.len() as u64,
     });
-    dyns.push(Dyn {
-        d_tag: DT_HASH,
-        d_val: sec(d.hash_sec).addr,
-    });
-    dyns.push(Dyn {
-        d_tag: DT_GNU_HASH,
-        d_val: sec(d.gnu_hash_sec.unwrap()).addr,
-    });
+    if let Some(hash_sec) = d.hash_sec {
+        dyns.push(Dyn {
+            d_tag: DT_HASH,
+            d_val: sec(hash_sec).addr,
+        });
+    }
+    if let Some(gnu_hash_sec) = d.gnu_hash_sec {
+        dyns.push(Dyn {
+            d_tag: DT_GNU_HASH,
+            d_val: sec(gnu_hash_sec).addr,
+        });
+    }
     dyns.push(Dyn {
         d_tag: DT_DEBUG,
         d_val: 0,

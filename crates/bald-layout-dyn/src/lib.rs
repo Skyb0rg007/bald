@@ -55,19 +55,25 @@ fn split_symver(name: &[u8]) -> (&[u8], Option<(&[u8], bool)>) {
     }
 }
 
-/// Compute both loader-visible name hashes in one pass while `name` is hot.
+/// Compute the requested loader-visible name hashes while `name` is hot.
 #[inline]
-fn dynamic_symbol_hashes(name: &[u8]) -> (u32, u32) {
-    let mut elf: u32 = 0;
-    let mut gnu: u32 = 5381;
-    for &b in name {
-        elf = (elf << 4).wrapping_add(b as u32);
-        let high = elf & 0xf000_0000;
-        elf ^= high >> 24;
-        elf &= !high;
-        gnu = gnu.wrapping_mul(33).wrapping_add(b as u32);
+fn dynamic_symbol_hashes(name: &[u8], style: bald_args::HashStyle) -> (u32, u32) {
+    match style {
+        bald_args::HashStyle::Sysv => (elf_hash(name), 0),
+        bald_args::HashStyle::Gnu => (0, gnu_hash(name)),
+        bald_args::HashStyle::Both => {
+            let mut elf: u32 = 0;
+            let mut gnu: u32 = 5381;
+            for &b in name {
+                elf = (elf << 4).wrapping_add(b as u32);
+                let high = elf & 0xf000_0000;
+                elf ^= high >> 24;
+                elf &= !high;
+                gnu = gnu.wrapping_mul(33).wrapping_add(b as u32);
+            }
+            (elf, gnu)
+        }
     }
-    (elf, gnu)
 }
 
 /// Everything phase 2 decides.
@@ -579,6 +585,7 @@ pub fn build_dynamic_shape(
         relro,
         now,
         pack_relative_relocs,
+        hash_style,
         shared,
         soname,
         rpath,
@@ -717,7 +724,7 @@ pub fn build_dynamic_shape(
             runpath_off: None,
             dynsym_sec: 0,
             dynstr_sec: 0,
-            hash_sec: 0,
+            hash_sec: None,
             gnu_hash_sec: None,
             gnu_hash_symoffset: 0,
             gnu_hash_nexports: 0,
@@ -962,7 +969,7 @@ pub fn build_dynamic_shape(
                     unsafe {
                         dynstr.write(off as usize, name);
                     }
-                    dynamic_symbol_hashes(name)
+                    dynamic_symbol_hashes(name, hash_style)
                 })
                 .collect();
             let first_idx = d.dynsyms.len() as u32 + 1;
@@ -1037,7 +1044,8 @@ pub fn build_dynamic_shape(
                 if ds.value == orig.value && *name != g.name && ds.sym_type == STT_OBJECT {
                     let off = d.dynstr.len() as u32;
                     if cache_dynsym_hashes {
-                        d.dynsym_hashes.push(dynamic_symbol_hashes(name));
+                        d.dynsym_hashes
+                            .push(dynamic_symbol_hashes(name, hash_style));
                     }
                     d.dynstr.extend_from_slice(name);
                     d.dynstr.push(0);
@@ -1329,14 +1337,17 @@ pub fn build_dynamic_shape(
         o.size = nsym * 24;
         d.dynstr_sec = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
         outsecs[d.dynstr_sec as usize].size = d.dynstr.len() as u64;
-        d.hash_sec = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
-        let o = &mut outsecs[d.hash_sec as usize];
-        o.align = 8;
-        o.size = 8 + 4 * (nsym.max(1) + nsym); // nbucket = nsym
+        if hash_style != bald_args::HashStyle::Gnu {
+            let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
+            let o = &mut outsecs[hash as usize];
+            o.align = 8;
+            o.size = 8 + 4 * (nsym.max(1) + nsym); // nbucket = nsym
+            d.hash_sec = Some(hash);
+        }
         // .gnu.hash: header(16) + 1 bloom word(8) + 1 bucket(4) + chain per
         // export(4). One bucket keeps every export consecutive from the symbol
         // offset (no dynsym sort needed); still a valid, loader-usable table.
-        {
+        if hash_style != bald_args::HashStyle::Sysv {
             let gh = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
             let o = &mut outsecs[gh as usize];
             o.align = 8;
@@ -1500,7 +1511,9 @@ pub fn build_dynamic_shape(
 
         // .dynamic entry count: NEEDED×k + fixed tags + optional groups + NULL.
         d.dyn_count = d.needed_off.len() as u64
-            + 7 // SYMTAB SYMENT STRTAB STRSZ HASH GNU_HASH DEBUG
+            + 5 // SYMTAB SYMENT STRTAB STRSZ DEBUG
+            + d.hash_sec.is_some() as u64 // DT_HASH
+            + d.gnu_hash_sec.is_some() as u64 // DT_GNU_HASH
             + d.soname_off.is_some() as u64 // DT_SONAME
             + d.runpath_off.is_some() as u64 // DT_RUNPATH
             + init_fini_tags
@@ -1614,8 +1627,16 @@ mod tests {
             b"_ZN4core3ptr42drop_in_place$LT$alloc..string..String$GT$".as_slice(),
         ] {
             assert_eq!(
-                dynamic_symbol_hashes(name),
+                dynamic_symbol_hashes(name, bald_args::HashStyle::Both),
                 (elf_hash(name), gnu_hash(name))
+            );
+            assert_eq!(
+                dynamic_symbol_hashes(name, bald_args::HashStyle::Sysv),
+                (elf_hash(name), 0)
+            );
+            assert_eq!(
+                dynamic_symbol_hashes(name, bald_args::HashStyle::Gnu),
+                (0, gnu_hash(name))
             );
         }
     }

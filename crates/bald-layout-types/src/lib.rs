@@ -363,7 +363,7 @@ pub struct DynInfo {
     pub runpath_off: Option<u32>,
     pub dynsym_sec: u32,
     pub dynstr_sec: u32,
-    pub hash_sec: u32,
+    pub hash_sec: Option<u32>,
     pub gnu_hash_sec: Option<u32>,
     /// .dynsym index of the first exported (hashed) symbol; imports precede it.
     pub gnu_hash_symoffset: u32,
@@ -974,6 +974,7 @@ pub struct Options<'a> {
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,
+    pub hash_style: bald_args::HashStyle,
     /// Out-of-band size hint (bytes) for `.relr.dyn`, threaded through layout
     /// without perturbing the hot-path signatures. 0 on pass 1 (the section is
     /// sized to nothing); pass 2 sets it to the exact encoded size. See

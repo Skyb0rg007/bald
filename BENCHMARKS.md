@@ -50,6 +50,53 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 299): honor the requested dynamic hash-table policy
+
+CPU sampling of the 524,288-export generated-API link found dynamic-symbol
+hashing and table emission among the largest remaining layout/write costs.
+Bald accepted GCC's `-hash-style=gnu` and GNU ld's
+`--hash-style=sysv|gnu|both`, but treated them as no-ops and always emitted
+both tables. That did unnecessary linker work, enlarged the output, and did
+not honor the linker's requested ABI surface.
+
+The option is now parsed and threaded through dynamic layout. GNU-only links
+compute only GNU hashes and emit only `.gnu.hash`/`DT_GNU_HASH`; SysV-only
+links do the corresponding thing for `.hash`/`DT_HASH`; `both` and the
+no-option default preserve the previous output policy. The large-name cache
+also specializes its hash loop, rather than calculating the discarded hash.
+
+On the generated-API DSO under `--hash-style=gnu`, the output shrank from
+85,304,656 to 81,110,288 bytes (exactly 4 MiB). Seven-run hardware-counter
+means fell from 2,696,289,857 to 2,455,567,663 instructions (-8.9%) and from
+1,598.23 to 1,514.71 ms task CPU (-5.2%). Wall time is neutral-to-faster on
+this noisy 96-CPU host: over 63 seeded balanced pairs, candidate/baseline was
+`0.99341` with paired 95% interval `0.96695-1.02566`. The canonical W6 row,
+whose captured compiler line already requests GNU-only, was `0.999` over 63
+pairs (`0.976-1.020`); 21-pair W8 and W10 intervals also included no change.
+There is therefore no measured latency penalty on ordinary links, while the
+work and output-size reductions at export scale are deterministic.
+
+Correctness tests cover parser spellings and all three section/dynamic-tag
+combinations, then execute each output through the system loader. The complete
+gate is green: the release suite, 6/6 native ELF semantic plus 50/50 randomized
+differentials, 10/10 AArch64/RISC-V cases, 8/8 PE semantic plus 30/30
+randomized comparisons, 38/38 PE executions under Wine, all fuzzers, the
+595-cycle incremental soak, byte-identical self-host, and the executable
+corpus.
+
+Two nearby hypotheses were measured and rejected. Disabling the concurrent
+output-population helper was 2.5-7.2% slower by point estimate on the three
+81-107 MiB showcase outputs (all intervals included no change). A vectorized
+unversioned-symbol prescreen removed sampled instructions but was wall-neutral
+(`1.00621`, 95% interval `0.96956-1.04006`) and was reverted. The baseline PGO
+binary is `f7351aff74bc8980b1048ba6f6ea6d34f8df1a8ba2ffce24ac986d68ab40cfdf`;
+the hash-style candidate is
+`680b3f8d03bf2fb63fe88f0afd4a74799eb5bf1365e1e7247ccdce4c79b813ab`.
+Raw samples are `/tmp/bald-hash-style-api-63.json`,
+`/tmp/bald-hash-style-w6-63.txt`,
+`/tmp/bald-populate-off-showcase-15.json`, and
+`/tmp/bald-symver-memchr-api-31.json`.
+
 ## Update - 2026-08-15 (round 298): keep synchronous extent reservation off moderate outputs
 
 A fresh phase audit covered both the six PGO-trained non-LTO workloads and the

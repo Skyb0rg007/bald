@@ -220,7 +220,7 @@ work.
 
 - Dynamic + PIE executables: PT_INTERP, lazy-binding PLT, GLOB_DAT/COPY
   relocations (with glibc's alias sets), R_X86_64_RELATIVE for ASLR,
-  .dynsym/.hash/.gnu.hash, DT_NEEDED, DT_FLAGS_1
+  .dynsym plus `--hash-style=sysv|gnu|both`, DT_NEEDED, DT_FLAGS_1
 - Shared libraries (`-shared`): exported dynsym, DT_SONAME, **interposable
   exports by default** (PLT/GLOB_DAT/symbolic relocations, so LD_PRELOAD
   and cross-DSO overrides behave like GNU ld), `-Bsymbolic` /

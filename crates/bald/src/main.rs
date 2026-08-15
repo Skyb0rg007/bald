@@ -1666,6 +1666,7 @@ fn finish_link_expanded(
         relro: args.relro,
         now: args.now,
         pack_relative_relocs: args.pack_relative_relocs,
+        hash_style: args.hash_style,
         relr_hint: std::sync::atomic::AtomicU64::new(0),
         // Not under -r (the output is re-linked; debug stays raw) nor
         // --incremental (the patch path assumes fixed raw section slots).

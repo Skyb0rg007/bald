@@ -121,6 +121,15 @@ pub enum IcfArg {
     All,
 }
 
+/// Loader symbol-hash tables requested by `--hash-style`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HashStyle {
+    Sysv,
+    Gnu,
+    #[default]
+    Both,
+}
+
 pub struct Args {
     pub inputs: Vec<Input>,
     pub lib_dirs: Vec<PathBuf>,
@@ -167,6 +176,8 @@ pub struct Args {
     /// Pack R_*_RELATIVE dynamic relocations into the compact RELR bitmap
     /// (.relr.dyn / DT_RELR). -z pack-relative-relocs / --pack-dyn-relocs=relr.
     pub pack_relative_relocs: bool,
+    /// Dynamic symbol hash tables to emit (`--hash-style=sysv|gnu|both`).
+    pub hash_style: HashStyle,
     /// Compress output `.debug_*` sections into the ELF `SHF_COMPRESSED`
     /// format. --compress-debug-sections=zlib|zstd.
     pub compress_debug: DebugCompress,
@@ -323,6 +334,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut relro = true;
     let mut now = false;
     let mut pack_relative_relocs = false;
+    let mut hash_style = HashStyle::Both;
     let mut compress_debug = DebugCompress::None;
     let mut shared = false;
     let mut soname: Option<String> = None;
@@ -859,14 +871,16 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("-plugin-opt=") => {
                 plugin_opts.push(s["-plugin-opt=".len()..].to_string());
             }
-            s if s.starts_with("--sysroot=")
-                || s.starts_with("--hash-style=")
-                // Single-dash spelling (what the GCC driver actually passes).
-                // bald always emits both .hash and .gnu.hash, so the requested
-                // style is a no-op — but it must be matched here, before the
-                // `-h<soname>` prefix rule below would swallow it as a soname.
-                || s.starts_with("-hash-style=")
-                || s.starts_with("-dynamic-linker=") => {}
+            s if s.starts_with("--hash-style=") || s.starts_with("-hash-style=") => {
+                let style = s.rsplit_once('=').unwrap().1;
+                hash_style = match style {
+                    "sysv" => HashStyle::Sysv,
+                    "gnu" => HashStyle::Gnu,
+                    "both" => HashStyle::Both,
+                    _ => bail!("unknown hash style: {style}"),
+                };
+            }
+            s if s.starts_with("--sysroot=") || s.starts_with("-dynamic-linker=") => {}
             s if s.starts_with("-o") && s.len() > 2 => output = PathBuf::from(&s[2..]),
             s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {
                 entry = s[2..].to_string();
@@ -978,6 +992,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         relro,
         now,
         pack_relative_relocs,
+        hash_style,
         compress_debug,
         shared,
         soname,
@@ -1437,8 +1452,18 @@ mod tests {
         // The glued `-h<soname>` rule must NOT swallow -hash-style=<style>
         // (the GCC driver passes the single-dash form): a shared library's
         // DT_SONAME would otherwise be corrupted to "ash-style=gnu".
-        assert_eq!(p(&["-hash-style=gnu", "o.o"]).unwrap().soname, None);
-        assert_eq!(p(&["--hash-style=both", "o.o"]).unwrap().soname, None);
+        let gnu = p(&["-hash-style=gnu", "o.o"]).unwrap();
+        assert_eq!(gnu.soname, None);
+        assert_eq!(gnu.hash_style, HashStyle::Gnu);
+        assert_eq!(
+            p(&["--hash-style=sysv", "o.o"]).unwrap().hash_style,
+            HashStyle::Sysv
+        );
+        assert_eq!(
+            p(&["--hash-style=both", "o.o"]).unwrap().hash_style,
+            HashStyle::Both
+        );
+        assert!(p(&["--hash-style=unknown", "o.o"]).is_err());
     }
 
     #[test]
