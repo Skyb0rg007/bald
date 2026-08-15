@@ -33,6 +33,7 @@ def add_capture(
     preserved: bool,
     argument_count: int = 120,
     compile_source: bool = False,
+    lto_arguments: tuple[str, ...] = (),
 ) -> Path:
     capture_dir = root / "projects" / project / "capture"
     capture_dir.mkdir(parents=True, exist_ok=True)
@@ -54,7 +55,9 @@ def add_capture(
                 "recorded_unix_ns": recorded_unix_ns,
                 "compiler": "/usr/bin/cc",
                 "cwd": str(capture_dir),
-                "arguments": arguments + ["-o", str(output_path)],
+                "arguments": (
+                    arguments + list(lto_arguments) + ["-o", str(output_path)]
+                ),
                 "output": str(output_path),
                 "link": True,
                 "preserved_input_directory": (
@@ -98,6 +101,32 @@ def main() -> None:
         ["--output=/tmp/out", "a.o"], Path("/work")
     ) == Path("/tmp/out")
 
+    lto_cases = [
+        ([], "non-lto", None),
+        (["-fno-fat-lto-objects"], "non-lto", None),
+        (["-flto"], "full-lto", "-flto"),
+        (["-flto=full"], "full-lto", "-flto=full"),
+        (["-flto=auto"], "full-lto", "-flto=auto"),
+        (["-flto=jobserver"], "full-lto", "-flto=jobserver"),
+        (["-flto=12"], "full-lto", "-flto=12"),
+        (["-flto=thin"], "thin-lto", "-flto=thin"),
+        (["-flto=thin", "-fno-lto"], "non-lto", "-fno-lto"),
+        (["-fno-lto", "-flto=thin"], "thin-lto", "-flto=thin"),
+        (["-flto=future-mode"], "unknown-lto", "-flto=future-mode"),
+        (["-flto=0"], "unknown-lto", "-flto=0"),
+    ]
+    for arguments, expected_stratum, expected_policy in lto_cases:
+        classification = BENCHMARK.classify_lto({"arguments": arguments})
+        assert classification["stratum"] == expected_stratum
+        assert classification["policy_argument"] == expected_policy
+        assert classification["evidence"] == [
+            argument
+            for argument in arguments
+            if argument == "-fno-lto"
+            or argument == "-flto"
+            or argument.startswith("-flto=")
+        ]
+
     saved = dict(os.environ)
     try:
         os.environ.update({
@@ -131,6 +160,7 @@ def main() -> None:
             binary="example-fedcba9876543210",
             recorded_unix_ns=10,
             preserved=True,
+            lto_arguments=("-flto=thin",),
         )
         add_capture(
             first,
@@ -165,6 +195,9 @@ def main() -> None:
         assert example["capture_root"] == str(second.resolve())
         assert example["direct_file_count"] == 120
         assert example["direct_input_bytes"] == 120 * len(b"object")
+        assert example["lto_mode"] == "-flto=thin"
+        assert example["lto_stratum"] == "thin-lto"
+        assert example["lto_evidence"] == ["-flto=thin"]
         assert not any(
             row["binary"] == "ephemeral-sibling" for row in workloads
         )
@@ -265,6 +298,7 @@ def main() -> None:
             "project": "project",
             "project_id": "project",
             "binary": "program-0123456789abcdef",
+            "lto_stratum": "non-lto",
             "a_ms": [10.0, 20.0, 40.0],
             "b_ms": [20.0, 40.0, 80.0],
             "a_output_bytes": [1, 1, 1],
@@ -276,6 +310,45 @@ def main() -> None:
         assert serialized["paired_b_over_a"] == 2.0
         assert serialized["paired_b_over_a_ci95"] == [2.0, 2.0]
         assert serialized["a_invocation"]["input_manifest_sha256"]
+
+        strata = BENCHMARK.summarize_lto_strata([
+            serialized,
+            {
+                "project_id": "thin-project",
+                "binary": "thin-program",
+                "lto_stratum": "thin-lto",
+                "a_ms": [8.0, 8.0, 8.0],
+                "b_ms": [4.0, 4.0, 4.0],
+                "paired_b_over_a": 0.5,
+            },
+            {
+                "project_id": "full-project",
+                "binary": "full-program",
+                "lto_stratum": "full-lto",
+                "a_ms": [5.0, 5.0, 5.0],
+                "b_ms": [10.0, 10.0, 10.0],
+                "paired_b_over_a": 2.0,
+            },
+        ])
+        assert list(strata) == list(BENCHMARK.LTO_STRATA)
+        assert strata["non-lto"]["b_over_a_geomean"] == 2.0
+        assert strata["thin-lto"]["b_over_a_geomean"] == 0.5
+        assert strata["thin-lto"]["b_wins"] == 1
+        assert strata["full-lto"]["b_over_a_geomean"] == 2.0
+        assert strata["unknown-lto"]["candidates"] == 0
+        assert strata["unknown-lto"]["b_over_a_geomean"] is None
+        summary = BENCHMARK.report_summary(
+            [serialized], excluded=3, unavailable=0
+        )
+        assert summary["candidates"] == 1
+        assert summary["excluded"] == 3
+        assert summary["aggregate_policy"] == (
+            "no cross-LTO-stratum latency aggregate"
+        )
+        assert "b_over_a_geomean" not in summary
+        assert "b_over_a_geomean_ci95" not in summary
+        assert "b_over_a_median" not in summary
+        assert "b_wins" not in summary
 
     print("bench-captured-apps: OK")
 

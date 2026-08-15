@@ -31,6 +31,7 @@ import bench_stats
 
 
 CAPTURE_SCHEMA = "bald.compiler-capture"
+LTO_STRATA = ("non-lto", "thin-lto", "full-lto", "unknown-lto")
 RUST_ARTIFACT_HASH = re.compile(r"-[0-9a-f]{16}$")
 NUMBERED_PROJECT = re.compile(r"^[0-9]+-")
 SOURCE_SUFFIXES = {
@@ -205,13 +206,51 @@ def controlled_environment() -> dict[str, str]:
     return environment
 
 
-def lto_mode(capture: dict[str, Any]) -> str | None:
-    modes = [
-        argument
-        for argument in capture.get("arguments", [])
-        if argument == "-flto" or argument.startswith("-flto=")
-    ]
-    return modes[-1] if modes else None
+def classify_lto(capture: dict[str, Any]) -> dict[str, Any]:
+    """Classify the link driver's effective LTO policy, retaining evidence.
+
+    Compiler options are applied left-to-right, so the last ``-flto`` or
+    ``-fno-lto`` policy wins. GCC's auto, jobserver, and numeric modes control
+    full WPA/LTRANS LTO rather than LLVM ThinLTO. Unknown enabling values get
+    their own stratum instead of being silently mixed with non-LTO links.
+    """
+    stratum = "non-lto"
+    policy_argument: str | None = None
+    evidence: list[str] = []
+    arguments = capture.get("arguments", [])
+    if not isinstance(arguments, list):
+        arguments = []
+    for argument in arguments:
+        if not isinstance(argument, str):
+            continue
+        if argument == "-fno-lto":
+            evidence.append(argument)
+            policy_argument = argument
+            stratum = "non-lto"
+            continue
+        if argument == "-flto":
+            evidence.append(argument)
+            policy_argument = argument
+            stratum = "full-lto"
+            continue
+        if not argument.startswith("-flto="):
+            continue
+        evidence.append(argument)
+        policy_argument = argument
+        value = argument.partition("=")[2].lower()
+        if value == "thin":
+            stratum = "thin-lto"
+        elif value in {"full", "auto", "jobserver"} or re.fullmatch(
+            r"[1-9][0-9]*", value
+        ):
+            stratum = "full-lto"
+        else:
+            stratum = "unknown-lto"
+    return {
+        "stratum": stratum,
+        "policy_argument": policy_argument,
+        "evidence": evidence,
+    }
 
 
 def discover(root: Path) -> list[dict[str, Any]]:
@@ -289,6 +328,7 @@ def discover(root: Path) -> list[dict[str, Any]]:
                 and capture_path(capture, token) != captured_output
                 and capture_path(capture, token).is_file()
             ]
+            lto = classify_lto(capture)
             workloads.append({
                 "project": project.name,
                 "project_id": logical_project_name(project.name),
@@ -300,7 +340,11 @@ def discover(root: Path) -> list[dict[str, Any]]:
                 "direct_file_count": len(files),
                 "direct_input_bytes": sum(item.stat().st_size for item in files),
                 "compiler": str(capture.get("compiler", "")),
-                "lto_mode": lto_mode(capture),
+                # lto_mode is retained as the raw effective policy for older
+                # report consumers; lto_stratum is the aggregate boundary.
+                "lto_mode": lto["policy_argument"],
+                "lto_stratum": lto["stratum"],
+                "lto_evidence": lto["evidence"],
                 "a_ms": [],
                 "b_ms": [],
                 "a_output_bytes": [],
@@ -392,6 +436,9 @@ def exclusion_record(workload: dict[str, Any], reason: str) -> dict[str, Any]:
             "binary",
             "capture_root",
             "capture_path",
+            "lto_mode",
+            "lto_stratum",
+            "lto_evidence",
         )
     } | {"reason": reason}
 
@@ -622,6 +669,58 @@ def serializable(workload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def summarize_lto_strata(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Build separate fixed-population aggregates for every LTO stratum."""
+    result: dict[str, dict[str, Any]] = {}
+    for stratum in LTO_STRATA:
+        candidates = [row for row in rows if row["lto_stratum"] == stratum]
+        successful = [
+            row for row in candidates if "paired_b_over_a" in row
+        ]
+        ratios = [row["paired_b_over_a"] for row in successful]
+        aggregate = (
+            bench_stats.aggregate_paired_ratio(
+                [(row["a_ms"], row["b_ms"]) for row in successful],
+                f"captured-apps:aggregate:{stratum}:B/A",
+                joint_rounds=True,
+            )
+            if successful
+            else None
+        )
+        result[stratum] = {
+            "candidates": len(candidates),
+            "successful": len(successful),
+            "unsuccessful": len(candidates) - len(successful),
+            "b_wins": sum(ratio < 1 for ratio in ratios),
+            "b_over_a_geomean": aggregate[0] if aggregate else None,
+            "b_over_a_geomean_ci95": list(aggregate[1:]) if aggregate else None,
+            "b_over_a_median": statistics.median(ratios) if ratios else None,
+            "aggregate_estimand": (
+                f"equal-workload geomean of {bench_stats.ESTIMAND}"
+            ),
+            "ci_scope": (
+                "paired outer-round noise conditional on this fixed stratum's "
+                "workload set"
+            ),
+        }
+    return result
+
+
+def report_summary(
+    rows: list[dict[str, Any]], *, excluded: int, unavailable: int
+) -> dict[str, Any]:
+    """Return population counts and LTO-separated latency summaries only."""
+    successful = [row for row in rows if "paired_b_over_a" in row]
+    return {
+        "candidates": len(rows),
+        "excluded": excluded,
+        "successful": len(successful),
+        "unavailable": unavailable,
+        "aggregate_policy": "no cross-LTO-stratum latency aggregate",
+        "strata": summarize_lto_strata(rows),
+    }
+
+
 def write_report(path: Path, report: dict[str, Any]) -> None:
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     temporary.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
@@ -770,19 +869,15 @@ def main() -> int:
     assert_invocation_inputs_unchanged(workloads)
     rows = [serializable(workload) for workload in workloads]
     successful = [row for row in rows if "paired_b_over_a" in row]
-    ratios = [row["paired_b_over_a"] for row in successful]
-    aggregate = (
-        bench_stats.aggregate_paired_ratio(
-            [(row["a_ms"], row["b_ms"]) for row in successful],
-            "captured-apps:aggregate:B/A",
-            joint_rounds=True,
-        )
-        if successful
-        else None
+    summary = report_summary(
+        rows,
+        excluded=len(exclusions),
+        unavailable=len(rows) - len(active),
     )
+    strata = summary["strata"]
     report = {
         "schema": "bald.captured-app-benchmark",
-        "version": 5,
+        "version": 6,
         # Retain the singular field for consumers of version 1 reports.
         "capture_root": (
             str(args.capture_root[0].resolve())
@@ -811,8 +906,20 @@ def main() -> int:
             "validation": "successful-exit-and-elf-magic",
             "speedup_estimand": bench_stats.ESTIMAND,
             "confidence_interval": (
-                "paired percentile bootstrap; aggregate resamples whole outer rounds "
-                "and conditions on fixed captured rows"
+                "paired percentile bootstrap; each LTO-stratum aggregate resamples "
+                "whole outer rounds and conditions on that stratum's fixed rows"
+            ),
+            "lto_classification": (
+                "captured compiler-driver link-policy arguments applied left-to-right"
+            ),
+            "lto_timing_scope": (
+                "end-to-end direct-linker wall time, including linker-invoked LTO "
+                "plugin/backend work before linker-parent exit; no compiler-work "
+                "adjustment is subtracted"
+            ),
+            "aggregate_policy": (
+                "separate non-LTO, ThinLTO, full-LTO, and unknown-LTO populations; "
+                "no cross-stratum latency aggregate"
             ),
             "pair_order": "seeded AB/BA schedule balanced to within one and recorded per row",
             "cpu_affinity": affinity,
@@ -825,26 +932,26 @@ def main() -> int:
         },
         "exclusions": exclusions,
         "results": rows,
-        "summary": {
-            "candidates": len(rows),
-            "excluded": len(exclusions),
-            "successful": len(successful),
-            "unavailable": len(rows) - len(active),
-            "b_wins": sum(ratio < 1 for ratio in ratios),
-            "b_over_a_geomean": aggregate[0] if aggregate else None,
-            "b_over_a_geomean_ci95": list(aggregate[1:]) if aggregate else None,
-            "b_over_a_median": statistics.median(ratios) if ratios else None,
-            "ci_scope": (
-                "paired outer-round noise conditional on this fixed workload set"
-            ),
-        },
+        "summary": summary,
     }
     write_report(args.json, report)
-    print("\npaired standings (B/A below one means B wins)")
-    for row in sorted(successful, key=lambda item: item["paired_b_over_a"]):
-        print(f"  {row['project']:24s} {row['binary']:38s} "
-              f"{row['paired_b_over_a']:.5f}")
-    print(f"summary: {report['summary']}")
+    for stratum in LTO_STRATA:
+        stratum_rows = [
+            row for row in successful if row["lto_stratum"] == stratum
+        ]
+        print(f"\n{stratum} paired standings (B/A below one means B wins)")
+        if not stratum_rows:
+            print("  no successful workloads")
+        for row in sorted(stratum_rows, key=lambda item: item["paired_b_over_a"]):
+            print(f"  {row['project']:24s} {row['binary']:38s} "
+                  f"{row['paired_b_over_a']:.5f}")
+        print(f"  aggregate: {strata[stratum]}")
+    print(
+        "\nsummary: "
+        f"candidates={len(rows)} excluded={len(exclusions)} "
+        f"successful={len(successful)} unavailable={len(rows) - len(active)}; "
+        "no cross-LTO-stratum aggregate"
+    )
     print(f"wrote {args.json}")
     # A missing probe is a broken corpus, not a smaller benchmark. Keep its
     # diagnostic in JSON, but also fail the command so automation cannot

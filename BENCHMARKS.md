@@ -39,10 +39,49 @@ cache; “fresh” means a new output and no Bald incremental-cache reuse. Ambie
 tuning variables are removed from both linkers' and verification environments; ambient compiler overrides are also
 removed while constructing the measured artifacts.
 
+Captured-application reports keep non-LTO, ThinLTO, full-LTO and unrecognized
+LTO-policy links in separate populations. There is no latency aggregate across
+those strata. LTO rows measure the complete direct-linker interval, including
+plugin/backend work that the linker orchestrates before its parent exits; no
+estimate of “unavoidable compiler work” is subtracted.
+
 Historical updates before round 290 often use “X% faster” for `1 - Bald/Wild`.
 That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
+
+## Update - 2026-08-15 (round 296): separate LTO performance populations
+
+The captured-application harness previously labeled each row's raw `-flto`
+flag but still combined LTO and non-LTO rows into one headline geomean. That
+number answered a corpus-mixture question whose value changed with the number
+of LTO applications sampled, while LTO includes backend work absent from an
+ordinary final link. Schema 6 removes that mixed latency aggregate.
+
+Every row now records a canonical `lto_stratum`, its effective raw policy
+argument and all classification evidence. Compiler-driver link options are
+applied left-to-right: a later `-fno-lto` disables an earlier request;
+`-flto=thin` is ThinLTO; bare `-flto`, `full`, GCC `auto`/`jobserver` and
+positive numeric worker modes are full LTO. An unfamiliar enabling value is
+reported as `unknown-lto`, never silently folded into non-LTO. The JSON and
+console output contain four separate fixed-population summaries even when a
+stratum is empty, and exclusions retain their LTO classification as well.
+
+This is a reporting boundary, not an adjustment to the clock. The timed scope
+continues to be the exact linker argv recovered by an untimed compiler probe,
+from the common pre-exec release through linker-parent exit. Linker-invoked LTO
+plugin and backend work remains inside that wall time because plugin protocol,
+partitioning, options and concurrency are partly linker-controlled. The
+compiler driver's setup remains outside it. No guessed compiler floor is
+subtracted from either arm.
+
+As a check on the change, reaggregating the existing five-round schema-4 raw
+samples produces 120 non-LTO rows at Bald/Wild 0.46696 (95% interval
+0.46443-0.46916) and six GCC full-LTO rows at 0.69071
+(0.68023-0.69823). The captured comparable population has no ThinLTO or
+unknown-LTO row yet, so those summaries are explicitly empty. These are a
+post-hoc application of the round-295 estimand to existing samples, not new
+performance measurements.
 
 ## Update - 2026-08-15 (round 295): bind every benchmark number to its scope and inputs
 
