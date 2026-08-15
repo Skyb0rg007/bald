@@ -1,8 +1,10 @@
 #!/bin/sh
-# PGO training corpus: the six benchmark workloads (cold, warm, cache-off)
-# plus the incremental ladder. $1 = instrumented bald (absolute path).
+# PGO training corpus: the six canonical benchmark workloads (cold, warm,
+# cache-off), one giant-symbol DSO, plus the incremental ladder.
+# $1 = instrumented bald (absolute path).
 set -e
 B=$1
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # A normal Bald invocation releases its caller before the teardown child has
 # flushed its raw LLVM profile and cache. Training immediately reuses and then
 # cleans the same output directory, so those children can race the next pass
@@ -78,6 +80,17 @@ if [ -f "$MUSL_ROOT/crt1.o" ] && [ -f "$MUSL_ROOT/libc.a" ]; then
 else
     echo "pgo-corpus: skipping musl (set BALD_MUSL_ROOT to its crt/lib directory)" >&2
 fi
+
+# Giant static/dynamic symbol surface. The canonical workloads top out at a
+# few hundred dynamic symbols, so without one deliberately low-weight sample
+# LLVM never observes the scale-specialized global/dynsym paths used by SDKs
+# and generated API servers. Share the exact fixture with difftest-scale.py so
+# training cannot drift away from the correctness oracle.
+mkdir -p "$T/scale"
+python3 "$SCRIPT_DIR/gen-scale-symbols.py" "$T/scale/scale.s" >/dev/null
+cc -c -fPIC "$T/scale/scale.s" -o "$T/scale/scale.o"
+BALD_CACHE=0 run_bald -shared --hash-style=gnu \
+    -o "$T/scale/scale.so" "$T/scale/scale.o"
 
 # Incremental ladder: prime / null / verified-null / patch-grow / patch-shrink
 cd $T

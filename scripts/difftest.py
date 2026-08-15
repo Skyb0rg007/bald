@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Differential ELF correctness testing against GNU ld.
 
-Six deterministic cases first cover symbol/archive resolution, dynamic
-imports, versioning, interposition/RELRO, RELR, and C++ exceptions. Each
-output must satisfy an independent runtime oracle; dynamic cases also inspect
-normalized ELF metadata. A randomized multi-TU sweep follows for breadth.
+Seven deterministic cases first cover symbol/archive resolution, dynamic
+imports, versioning, interposition/RELRO, RELR, relocatable round trips, and
+C++ exceptions. Each output must satisfy an independent runtime oracle;
+dynamic cases also inspect normalized ELF metadata. A randomized multi-TU
+sweep follows for breadth.
 
 Each iteration generates a random program shaped to stress linker paths:
 COMDAT groups (C++ inline/template functions duplicated across TUs), weak vs
@@ -472,6 +473,74 @@ def semantic_cxx_exceptions(d, bald):
         expect_run(exe, "caught\n")
 
 
+def semantic_relocatable_roundtrip(d, bald):
+    write_source(
+        d,
+        "partial.h",
+        "__attribute__((noinline)) inline int partial_inline(int x){ return x*3+1; }\n",
+    )
+    one = compile_source(
+        d,
+        "partial-one.cpp",
+        '#include "partial.h"\nextern "C" int common_value;\n'
+        'extern "C" int partial_one(int x){ return partial_inline(x)+common_value; }\n',
+        compiler="g++",
+        flags=("-O0", "-g", "-ffunction-sections", "-fdata-sections"),
+    )
+    two = compile_source(
+        d,
+        "partial-two.cpp",
+        '#include "partial.h"\nextern "C" int common_value;\n'
+        'extern "C" int partial_two(int x){ return partial_inline(x)+2*common_value; }\n',
+        compiler="g++",
+        flags=("-O0", "-g", "-ffunction-sections", "-fdata-sections"),
+    )
+    common_one = compile_source(
+        d,
+        "partial-common-one.c",
+        "int common_value; void set_common(int x){ common_value=x; }\n",
+        flags=("-fcommon", "-ffunction-sections", "-fdata-sections"),
+    )
+    common_two = compile_source(
+        d,
+        "partial-common-two.c",
+        "int common_value; int read_common(void){ return common_value; }\n",
+        flags=("-fcommon", "-ffunction-sections", "-fdata-sections"),
+    )
+    main = compile_source(
+        d,
+        "partial-main.cpp",
+        "#include <cstdio>\n"
+        'extern "C" void set_common(int); extern "C" int read_common(void);\n'
+        'extern "C" int partial_one(int); extern "C" int partial_two(int);\n'
+        "int main(){ set_common(5); int value=partial_one(2)+partial_two(3)+read_common(); "
+        'std::printf("partial=%d\\n",value); return value==37?0:1; }\n',
+        compiler="g++",
+        flags=("-O1",),
+    )
+    linkers = tuple(semantic_linkers(bald))
+    partials = {}
+    for name, picker in linkers:
+        partial = os.path.join(d, f"partial.{name}.o")
+        link_output(
+            d,
+            "g++",
+            partial,
+            [one, two, common_one, common_two],
+            picker,
+            ("-r",),
+        )
+        partials[name] = partial
+
+    # Cross the first and final linkers. This prevents a matching pair of
+    # bugs in one linker from making its own partial output appear healthy.
+    for partial_name, partial in partials.items():
+        for final_name, picker in linkers:
+            exe = os.path.join(d, f"roundtrip.{partial_name}.{final_name}")
+            link_output(d, "g++", exe, [main, partial], picker)
+            expect_run(exe, "partial=37\n")
+
+
 def run_semantic_matrix(bald):
     cases = (
         ("symbol-and-archive-resolution", semantic_resolution),
@@ -479,6 +548,7 @@ def run_semantic_matrix(bald):
         ("versioned-exports", semantic_versioned_exports),
         ("interposition-relro-now", semantic_interposition_relro),
         ("packed-relr", semantic_relr),
+        ("relocatable-cross-roundtrip", semantic_relocatable_roundtrip),
         ("cross-dso-cxx-exceptions", semantic_cxx_exceptions),
     )
     failures = 0
@@ -492,7 +562,7 @@ def run_semantic_matrix(bald):
             except (OSError, SemanticFailure) as e:
                 failures += 1
                 print(f"[semantic {i}/{len(cases)}] {name}: FAIL\n  {e}")
-    return failures
+    return failures, len(cases)
 
 
 def one_iteration(seed, bald):
@@ -723,7 +793,7 @@ def main():
     stage = tempfile.mkdtemp(prefix="difftest-ld")
     os.symlink(bald, f"{stage}/ld")
     bald_ld = f"{stage}/ld"
-    semantic_fails = run_semantic_matrix(bald_ld)
+    semantic_fails, semantic_total = run_semantic_matrix(bald_ld)
     fails = semantic_fails
     for i in range(n):
         status, detail = one_iteration(seed0 + i, bald_ld)
@@ -734,7 +804,7 @@ def main():
             print(f"[{i + 1}/{n}] ok (last exit {detail})")
     random_fails = fails - semantic_fails
     print(
-        f"done: {6 - semantic_fails}/6 semantic, "
+        f"done: {semantic_total - semantic_fails}/{semantic_total} semantic, "
         f"{n - random_fails}/{n} randomized matched"
     )
     sys.exit(1 if fails else 0)

@@ -31,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CORPUS = Path("/home/user/reference/bench/linker-showcase-v1")
 DEFAULT_RESULT = Path("/tmp/bald-linker-showcase.json")
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 CPP_UNITS = 4096
 CPP_ROUTINES = 24
 DSO_UNITS = 8192
@@ -41,6 +41,7 @@ MEGA_DSO_UNITS = 32768
 MEGA_DSO_EXPORTS = 16
 VENDOR_SDK_MEMBERS = 65536
 VENDOR_SDK_SELECTION_STRIDE = 100
+API_CONSUMER_IMPORTS = MEGA_DSO_UNITS
 
 
 def load_scorecard():
@@ -305,6 +306,118 @@ def prepare_mega_dso(base: Path, jobs: int) -> dict:
     }
 
 
+def prepare_api_consumer(base: Path, jobs: int) -> dict:
+    """A DSO importing a broad slice of the generated API server.
+
+    The exporter benchmark above stresses construction of a 524k-name dynamic
+    surface.  This complementary shape makes one large object reference one
+    function per endpoint, plus data and TLS, through that same surface.  It
+    therefore measures DSO lookup, import resolution, PLT/GOT allocation and
+    dynamic-relocation emission rather than another self-contained exporter.
+    """
+    provider_dir = base / "generated-api-server"
+    directory = base / "generated-api-consumer"
+    directory.mkdir(parents=True, exist_ok=True)
+    endpoint_objects = [
+        provider_dir / f"endpoint{index:05d}.o"
+        for index in range(API_CONSUMER_IMPORTS)
+    ]
+    missing = [path for path in endpoint_objects if not path.is_file()]
+    if missing:
+        raise RuntimeError(
+            "generated API consumer requires prepare_mega_dso first; "
+            f"missing {len(missing)} endpoint objects"
+        )
+
+    state_source = directory / "provider-state.c"
+    write_if_changed(
+        state_source,
+        "unsigned generated_api_data = 17u;\n"
+        "__thread unsigned generated_api_tls = 19u;\n",
+    )
+    state_obj = directory / "provider-state.o"
+    commands: list[tuple[str, ...]] = []
+    if not state_obj.is_file() or state_obj.stat().st_mtime_ns < state_source.stat().st_mtime_ns:
+        commands.append((
+            "cc", "-c", "-O2", "-fPIC", "-fno-asynchronous-unwind-tables",
+            str(state_source), "-o", str(state_obj),
+        ))
+
+    consumer_source = directory / "consumer.c"
+    consumer_lines = [
+        *[
+            f"unsigned registry_unit_{index:05d}_operation_0(unsigned);"
+            for index in range(API_CONSUMER_IMPORTS)
+        ],
+        "extern unsigned generated_api_data;",
+        "extern __thread unsigned generated_api_tls;",
+        "unsigned score(void) {",
+        "  unsigned value = 11u;",
+        *[
+            f"  value = registry_unit_{index:05d}_operation_0(value);"
+            for index in range(API_CONSUMER_IMPORTS)
+        ],
+        "  return value + generated_api_data + generated_api_tls;",
+        "}",
+    ]
+    write_if_changed(consumer_source, "\n".join(consumer_lines) + "\n")
+    consumer_obj = directory / "consumer.o"
+    if not consumer_obj.is_file() or consumer_obj.stat().st_mtime_ns < consumer_source.stat().st_mtime_ns:
+        commands.append((
+            "cc", "-c", "-O1", "-fPIC", "-fno-asynchronous-unwind-tables",
+            str(consumer_source), "-o", str(consumer_obj),
+        ))
+    compile_many(commands, jobs, "generated API provider and consumer")
+
+    provider = directory / "libgenerated-api-provider.so"
+    provider_inputs = [state_obj, *endpoint_objects]
+    newest_input = max(path.stat().st_mtime_ns for path in provider_inputs)
+    if not provider.is_file() or provider.stat().st_mtime_ns < newest_input:
+        response = directory / "provider.rsp"
+        write_if_changed(
+            response,
+            "\n".join(shlex.quote(str(path)) for path in provider_inputs) + "\n",
+        )
+        temporary = provider.with_name(provider.name + ".building")
+        temporary.unlink(missing_ok=True)
+        subprocess.run([
+            "cc", "-shared", "-Wl,--hash-style=gnu",
+            "-Wl,-soname,libgenerated-api-provider.so",
+            "-o", str(temporary), f"@{response}",
+        ], check=True)
+        os.replace(temporary, provider)
+
+    expected = 11
+    for index in range(API_CONSUMER_IMPORTS):
+        expected = (expected * 33 + index * MEGA_DSO_EXPORTS + 11) & 0xFFFFFFFF
+    expected = (expected + 17 + 19) & 0xFFFFFFFF
+    response = directory / "link.rsp"
+    link_args = [
+        str(consumer_obj),
+        str(provider),
+        "-shared",
+        "-soname",
+        "libgenerated-api-consumer.so",
+        "-z",
+        "relro",
+        "-z",
+        "now",
+        "--as-needed",
+        "--hash-style=gnu",
+        "-rpath",
+        str(directory),
+    ]
+    write_if_changed(response, "\n".join(shlex.quote(arg) for arg in link_args) + "\n")
+    return {
+        "name": "generated-api-consumer",
+        "cwd": directory,
+        "args": (f"@{response}",),
+        "verify": ("dso", expected),
+        "needs_entry": False,
+        "inputs": [consumer_obj, provider],
+    }
+
+
 def archive_source(index: int, members: int) -> str:
     if index + 1 == members:
         return f"unsigned archive_service_{index:05d}(unsigned x) {{ return x + {index + 3}u; }}\n"
@@ -481,6 +594,7 @@ def main() -> int:
         "mega_dso_exports": MEGA_DSO_EXPORTS,
         "vendor_sdk_members": VENDOR_SDK_MEMBERS,
         "vendor_sdk_selection_stride": VENDOR_SDK_SELECTION_STRIDE,
+        "api_consumer_imports": API_CONSUMER_IMPORTS,
     }
     args.corpus.mkdir(parents=True, exist_ok=True)
     manifest_path = args.corpus / "manifest.json"
@@ -488,16 +602,23 @@ def main() -> int:
         previous = json.loads(manifest_path.read_text())
         conflicts = {key: (previous[key], value) for key, value in manifest.items()
                      if key in previous and previous[key] != value}
-        if conflicts:
+        # Version 2 is an additive workload over the unchanged version-1
+        # fixtures. Reuse those expensive generated objects in place; any
+        # other disagreement still requires a new corpus root.
+        if conflicts == {"generator_version": (1, GENERATOR_VERSION)}:
+            print(f"==> upgrading additive showcase manifest in {args.corpus}")
+        elif conflicts:
             raise SystemExit(
                 f"{args.corpus} was generated with conflicting parameters {conflicts}; "
                 "use a new --corpus")
     write_if_changed(manifest_path, json.dumps(manifest, indent=2) + "\n")
 
+    mega_dso = prepare_mega_dso(args.corpus, args.jobs)
     workloads = [
         *prepare_cpp(args.corpus, args.jobs),
         prepare_dso(args.corpus, args.jobs),
-        prepare_mega_dso(args.corpus, args.jobs),
+        mega_dso,
+        prepare_api_consumer(args.corpus, args.jobs),
         prepare_archive(args.corpus, args.jobs),
         prepare_vendor_sdk(args.corpus, args.jobs),
     ]

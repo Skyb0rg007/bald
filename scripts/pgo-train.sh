@@ -6,7 +6,7 @@
 # target-pgo/release/bald. Train on links that look like your real ones —
 # the committed profile was trained on the benchmark suite's six workloads
 # (many-object, archive, C++ -g, mold self-link with and without
-# --gc-sections), cold and warm.
+# --gc-sections), one giant-symbol DSO, and the incremental ladder.
 set -e
 if [ "$#" -eq 0 ]; then
     echo "usage: scripts/pgo-train.sh <linker-invocation> [...]" >&2

@@ -923,6 +923,14 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
 
         let values = &layout.values[frag.file as usize];
         for rela in bald_eh_frame::relas_for_frag(obj, frag)? {
+            // A relocatable link neutralizes references from discarded
+            // COMDAT copies with relocation type zero. NONE is zero on every
+            // supported ELF architecture and has no target, width, or effect.
+            // Skip it before classification and symbol indexing so Bald can
+            // consume its own -r output just as GNU ld can.
+            if rela.rtype() == 0 {
+                continue;
+            }
             // .eh_frame carries the same handful of pointer relocations on every
             // target, but with per-arch type numbers (and the same number means
             // different things across arches), so classify by (arch, type).

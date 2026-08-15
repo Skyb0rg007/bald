@@ -50,6 +50,73 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 302): widen correctness and linker-heavy corpora
+
+The coverage audit found three material holes despite broad feature coverage:
+the native differential never passed a relocatable object between different
+linkers, no repeatable correctness case crossed the 262,144-global routing
+threshold, and the linker-heavy showcase built enormous exported APIs without
+measuring a consumer that imports them.
+
+The native ELF differential now has a seventh deterministic case. Two C++
+translation units provide duplicate inline/COMDAT code, unwind information,
+debug information and per-function/data sections, while two C units provide
+COMMON definitions. Bald and GNU ld each produce a partial `-r` object; each
+partial object is then final-linked by both linkers, and all four executables
+must print the independent `partial=37` oracle. This immediately found a real
+interoperability bug: Bald's partial link correctly neutralized a relocation
+from a discarded COMDAT FDE as `R_X86_64_NONE`, but a later Bald link tried to
+classify that no-op as a real `.eh_frame` relocation and rejected its own
+output. `.eh_frame` application now ignores relocation type zero before symbol
+lookup. The focused integration regression and all four differential
+round-trips pass.
+
+`difftest-scale.py` adds a deterministic 262,144-global assembly fixture. It
+also contains weak definitions, TLS, COMMON and absolute symbols, an
+`SHF_MERGE` string, an undefined weak and a GNU IFUNC. Bald and GNU ld each
+link an executable and a GNU-hash-only DSO; both outputs run, both DSO entry
+points return 42, and normalized names and symbol types across the complete
+ordinary and exceptional surfaces must match. The fixture generator is shared
+with PGO training so the correctness case and the single deliberately
+low-weight giant-symbol training link cannot drift apart.
+
+The linker-heavy showcase now has seven workloads. Its new
+`generated-api-consumer` reuses the 32,768-object provider whose 16 operations
+per endpoint form 524,288 function exports, but times a separate DSO importing
+one function from every endpoint plus provider data and TLS. It therefore
+exercises broad DSO lookup, import resolution, PLT/GOT allocation and dynamic
+relocation emission instead of another producer link. The output is loaded and
+its score checked after every timed link. In seven seeded, order-balanced pairs,
+Bald/Wild medians were 139.55/145.47 ms: `Wild/Bald=1.0295`, paired-bootstrap
+95% interval `1.0124-1.1070`. Median task CPU was 227.5/906.1 ms. Bald used
+more sampled aggregate RSS, 192.4 versus 70.1 MiB, and produced a 3.482 versus
+3.472 MiB DSO; those tradeoffs are retained in the raw report. All six older
+showcase rows also passed their runtime oracles, with `Wild/Bald` between
+1.704 and 3.111.
+
+After retraining from the final source, the same-run single-thread Callgrind
+gate against round 301 changed by W1 +0.11%, W5 +0.32%, W6 +0.30%, W8 +0.25%,
+W10 -1.54%, musl -0.54%, and W6 incremental-null -0.61%; every row remains
+inside the +1.50% ceiling. The broader profile adds 728 bytes. Its stripped
+binary is 4,072,744 bytes, 19,112 bytes (0.47%) larger than round 301's
+4,053,632-byte binary.
+
+The full supported gate is green: the Rust suite; 7/7 deterministic plus 50/50
+randomized native ELF comparisons; 10/10 AArch64/RISC-V semantic comparisons;
+the new scale differential; 8/8 deterministic plus 30/30 randomized PE
+comparisons and all 38 executions under Wine; every 20-second fuzzer; the
+595-cycle incremental soak; byte-identical self-host; and the executable
+corpus. Mach-O execution and unavailable SDK/lipo/SQLite fixtures remain loud
+skips rather than passes.
+
+The final PGO profile is
+`3cecb7787c1b726d3d323bb3c35aa46167cd1771e359e85f18681d9f24c4b9f0`;
+the measured Bald binary is
+`5e007f72c59c0b4e827e87686b9b9db954a510d57fe56c90b591a87d4ebc9253`.
+The complete showcase report is
+`/tmp/bald-linker-showcase-expanded-final.json`; the deterministic regression
+gate is `/tmp/bald-expanded-corpus-final-perf-gate.txt`.
+
 ## Update - 2026-08-15 (round 301): specialize giant global-address tables
 
 The 524,288-export generated-API DSO exposed another scale-specific cost in
