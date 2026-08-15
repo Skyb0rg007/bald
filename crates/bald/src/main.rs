@@ -3335,7 +3335,7 @@ fn cmdline_args() -> impl Iterator<Item = &'static str> {
         }
         None => Box::new(std::env::args().skip(1).map(|s| &*String::leak(s))),
     };
-    expand_all(iter)
+    expand_all(iter, 0)
 }
 
 /// Options whose VALUE may legitimately begin with `@`, and which therefore
@@ -3361,7 +3361,10 @@ const LITERAL_VALUE_OPTS: &[&str] = &[
 
 /// Response-file expansion with one token of lookbehind, so the value of an
 /// option in `LITERAL_VALUE_OPTS` is passed through untouched.
-fn expand_all(iter: impl Iterator<Item = &'static str>) -> impl Iterator<Item = &'static str> {
+fn expand_all(
+    iter: impl Iterator<Item = &'static str>,
+    response_depth: usize,
+) -> impl Iterator<Item = &'static str> {
     let mut prev: Option<&'static str> = None;
     iter.flat_map(move |a| {
         let literal = prev.is_some_and(|p| LITERAL_VALUE_OPTS.contains(&p));
@@ -3369,10 +3372,14 @@ fn expand_all(iter: impl Iterator<Item = &'static str>) -> impl Iterator<Item = 
         if literal {
             Box::new(std::iter::once(a)) as Box<dyn Iterator<Item = &'static str>>
         } else {
-            expand_response(a)
+            expand_response(a, response_depth)
         }
     })
 }
+
+/// Enough nesting for generated build-system response trees while keeping a
+/// self-reference or mutual cycle far from exhausting the process stack.
+const MAX_RESPONSE_DEPTH: usize = 64;
 
 /// GNU @file response-file expansion: an argument `@path` is replaced by the
 /// whitespace-separated (with '"'/'\'' quoting) arguments read from `path`,
@@ -3381,10 +3388,17 @@ fn expand_all(iter: impl Iterator<Item = &'static str>) -> impl Iterator<Item = 
 /// like every other argument. A missing file is a fatal error, matching GNU
 /// ld — except a bare "@" or unreadable path that some builds pass through
 /// literally is kept as a normal argument would be reported by parse.
-fn expand_response(arg: &'static str) -> Box<dyn Iterator<Item = &'static str>> {
+fn expand_response(
+    arg: &'static str,
+    response_depth: usize,
+) -> Box<dyn Iterator<Item = &'static str>> {
     let Some(path) = arg.strip_prefix('@') else {
         return Box::new(std::iter::once(arg));
     };
+    if response_depth >= MAX_RESPONSE_DEPTH {
+        eprintln!("bald: response-file nesting exceeds {MAX_RESPONSE_DEPTH} levels at {arg}");
+        std::process::exit(1);
+    }
     let data = match std::fs::read_to_string(path) {
         Ok(d) => &*String::leak(d),
         Err(e) => {
@@ -3402,49 +3416,56 @@ fn expand_response(arg: &'static str) -> Box<dyn Iterator<Item = &'static str>> 
         if i >= bytes.len() {
             break;
         }
-        // Quoted tokens ('...' or "...") may contain whitespace; backslash
-        // escapes the next byte outside quotes. Unquoted-unescaped tokens —
-        // the entire population in practice — borrow the leaked buffer.
-        if bytes[i] == b'"' || bytes[i] == b'\'' || bytes[i] == b'\\' {
-            let mut tok: Vec<u8> = Vec::new();
-            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
-                match bytes[i] {
-                    q @ (b'"' | b'\'') => {
-                        i += 1;
-                        while i < bytes.len() && bytes[i] != q {
-                            tok.push(bytes[i]);
-                            i += 1;
-                        }
-                        i += 1; // closing quote
-                    }
-                    b'\\' if i + 1 < bytes.len() => {
-                        tok.push(bytes[i + 1]);
-                        i += 2;
-                    }
-                    b => {
-                        tok.push(b);
-                        i += 1;
-                    }
-                }
-            }
-            match String::from_utf8(tok) {
-                Ok(t) => out.push(&*String::leak(t)),
-                Err(_) => {
-                    eprintln!("bald: non-UTF-8 argument in {arg}");
-                    std::process::exit(1);
-                }
-            }
-        } else {
-            let start = i;
+        let start = i;
+        // Quoted tokens may contain whitespace; backslash escapes the next
+        // byte outside quotes. Most response arguments are unquoted, so scan
+        // those exactly as before. A backslash immediately before the token's
+        // apparent ending whitespace is the practical mid-token case (paths
+        // containing spaces); rewind only that token into the general parser.
+        if !matches!(bytes[i], b'"' | b'\'' | b'\\') {
             while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
                 i += 1;
             }
-            out.push(&data[start..i]);
+            if i == bytes.len() || bytes[i - 1] != b'\\' {
+                out.push(&data[start..i]);
+                continue;
+            }
+            i = start;
+        }
+        let mut tok: Vec<u8> = Vec::new();
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            match bytes[i] {
+                q @ (b'"' | b'\'') => {
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != q {
+                        tok.push(bytes[i]);
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1; // closing quote
+                    }
+                }
+                b'\\' if i + 1 < bytes.len() => {
+                    tok.push(bytes[i + 1]);
+                    i += 2;
+                }
+                b => {
+                    tok.push(b);
+                    i += 1;
+                }
+            }
+        }
+        match String::from_utf8(tok) {
+            Ok(t) => out.push(&*String::leak(t)),
+            Err(_) => {
+                eprintln!("bald: non-UTF-8 argument in {arg}");
+                std::process::exit(1);
+            }
         }
     }
     // Recurse with the same lookbehind: a response file may itself contain
     // `-install_name @rpath/…`.
-    Box::new(expand_all(out.into_iter()))
+    Box::new(expand_all(out.into_iter(), response_depth + 1))
 }
 
 struct Timer {

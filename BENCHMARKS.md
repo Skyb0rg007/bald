@@ -50,6 +50,59 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 304): fuzz recursive response files
+
+`fuzz-response.py` now exercises the command-line layer that sits in front of
+every object-format backend. Its semantic cases build a two-object freestanding
+ELF executable, move the objects and response files under paths containing
+spaces, vary single/double quoting and backslash-escaped spaces, and generate
+up to seven nested response files. GNU ld first establishes that each generated
+tree is valid; Bald must then link an executable with the same exit-42 oracle.
+Its robustness cases cover direct and mutual recursion, excessive nesting,
+non-UTF-8 input, unmatched quotes, dangling escapes and random text. Timeouts,
+signals and panic diagnostics are findings, while oracle/harness failures are
+reported separately. Every finding preserves its inputs and prints an exact
+seed replay command. The fuzzer is now the tenth subprocess fuzzer in
+`test-all.sh --full`.
+
+The first seed immediately found that a self-referential response file recursed
+until Rust overflowed its stack and aborted. Expansion now carries an explicit
+depth and rejects a tree beyond 64 levels with a normal diagnostic. After that
+fix, seed 14 found that a GNU-valid backslash-escaped space was recognized only
+when the backslash was the token's first byte, so an ordinary absolute path was
+split at the space. The parser now keeps the established allocation-free scan
+for ordinary tokens and rewinds only a token whose apparent ending whitespace
+is escaped. This handles space-containing build paths without adding another
+whole-file scan or a per-byte syntax branch to the common response path. Two
+focused integration regressions lock down cyclic nesting and nested,
+mid-token-escaped paths.
+
+Four disjoint campaigns against the final implementation covered 17,788 unique
+cases: 3,952 semantic response trees and 13,836 malformed inputs. The 20-second
+full gate covered 3,563 cases at seed 0; additional campaigns covered 10,673 at
+seed 100000, 1,774 at seed 200000 and 1,778 at seed 300000. All were clean.
+The final complete supported gate is green: 192 integration tests; 7/7 native
+ELF semantic and 50/50 randomized comparisons; 10/10 cross-ELF cases; the
+262k-symbol scale differential; 8/8 PE semantic and 30/30 randomized
+comparisons with all 38 outputs executed under Wine; all ten subprocess
+fuzzers; the 595-cycle incremental soak; byte-identical self-host; and the
+executable corpus. macOS/SDK/lipo/SQLite omissions remain loud skips.
+
+The initial general-parser implementation exposed a 7.47% instruction
+regression on the deliberately hypersensitive W6 incremental-null case, so it
+was not accepted. After preserving the ordinary-token scan and retraining PGO
+from the exact source, the same-run single-thread Callgrind gate against round
+302 changed by W1 +0.04%, W5 -0.14%, W6 -0.09%, W8 -0.18%, W10 +0.89%, musl
++0.14%, and W6 incremental-null +0.60%. Every row is within the +1.50% ceiling;
+the response-heavy full-link rows are slightly improved rather than regressed.
+
+The final PGO profile is
+`7709901fadcffc1b0093a76d0e97d114983b5912c7fff0071aa3ce9984f99369`;
+the measured Bald binary is
+`6f6f2445618c9f07b4c10b949d78c2ea542b32ea9bcb3a8ddff27649e2f8b317`.
+The deterministic gate is `/tmp/bald-response-fuzz-final-perf-gate.txt`; the
+complete final test log is `/tmp/bald-response-fuzz-final-full-test.txt`.
+
 ## Update - 2026-08-15 (round 303): fuzz cross-linker relocatable pipelines
 
 The relocatable regression added in round 302 found a real bug immediately,
