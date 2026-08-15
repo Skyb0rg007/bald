@@ -128,7 +128,6 @@ struct State {
     extra_lib_paths: Vec<PathBuf>,
     /// Set while claim_file runs: the handle add_symbols may target.
     claiming: Option<usize>,
-    claimed_current: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -202,7 +201,6 @@ unsafe extern "C" fn cb_add_symbols(
         });
     }
     state.syms[idx] = out;
-    state.claimed_current = true;
     LDPS_OK
 }
 
@@ -603,7 +601,6 @@ impl LtoPlugin {
             state.syms.push(Vec::new());
             state.views.push(data);
             state.claiming = Some(idx);
-            state.claimed_current = false;
         }
         // Normal inputs already have exact standalone backing files. Reuse
         // them instead of copying every IR object into a memfd; the fallback
@@ -645,7 +642,13 @@ impl LtoPlugin {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let state = guard.as_mut().unwrap();
         state.claiming = None;
-        let is_claimed = claimed != 0 && state.claimed_current;
+        // `claimed` is the plugin API's authoritative answer.  LLVMgold does
+        // not necessarily call add_symbols for a valid bitcode module that
+        // contains no externally visible symbols, but it still claims the
+        // file and reads it again during all_symbols_read.  Requiring an
+        // add_symbols callback here misclassified such modules as unclaimed
+        // and, worse, closed the descriptor LLVMgold still owned.
+        let is_claimed = claimed != 0;
         let retain =
             is_claimed && matches!(self.input_fd_policy, InputFdPolicy::RetainThroughFinish);
         if !retain {
