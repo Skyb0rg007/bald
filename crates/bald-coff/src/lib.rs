@@ -309,6 +309,19 @@ impl<'a> CoffObject<'a> {
         }
     }
 
+    /// Raw symbol-table index named by a weak external's auxiliary record.
+    /// COFF uses this for aliases such as clang's `__attribute__((weak))`:
+    /// resolve the public name normally first, then use the linked symbol when
+    /// no strong definition exists.
+    pub fn weak_fallback_index(&self, index: usize) -> Option<u32> {
+        let sym = self.symbols.get(index)?;
+        if sym.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+            return None;
+        }
+        let aux = self.aux.get(index)?.as_ref()?;
+        Some(u32::from_le_bytes(aux[..4].try_into().unwrap()))
+    }
+
     /// A section's name (same encoding: inline, or `/<decimal>` string offset).
     pub fn section_name<'s>(&'s self, sh: &'s SectionHeader) -> &'s [u8] {
         if sh.name[0] == b'/' {
