@@ -107,8 +107,9 @@ impl VersionScript {
     /// Resolve a defined global's fate: `Some(node_index)` if the symbol is
     /// exported (bound to that node's version), `None` if it is local/hidden.
     /// Precedence follows ld: an exact `global:` match wins over any wildcard;
-    /// then exact `local:`; then the most specific wildcard; a `global: *` and
-    /// `local: *` are the catch-alls.
+    /// then exact `local:`; then global wildcards; then local wildcards. GNU ld
+    /// lets any matching global wildcard beat a local wildcard, including a
+    /// textually more specific one; `local: *` remains the usual catch-all.
     pub fn classify(&self, name: &[u8]) -> Option<usize> {
         // Exact matches first, across all nodes, global beating local. Answered
         // by the precomputed indexes (was a scan over every node's patterns).
@@ -118,47 +119,35 @@ impl VersionScript {
         if self.exact_local.contains(name) {
             return None;
         }
-        // Then wildcards. A `global:` wildcard exports (into that node); a
-        // `local:` wildcard hides. If both match, the more specific (longer,
-        // non-`*`) pattern wins; ties favor local, matching ld's "local: *"
-        // default-hide idiom.
-        let mut best: Option<(usize, isize)> = None; // (node, specificity) for global
-        let mut local_spec: isize = -1;
+        // Then wildcards. Any matching global wildcard beats any matching
+        // local wildcard in GNU ld. The last matching global wildcard selects
+        // the version node; wildcard textual specificity is not considered.
+        let mut wildcard_global = None;
+        let mut matched_local = false;
         for (i, n) in self.nodes.iter().enumerate() {
             for p in &n.globals {
-                if let Pattern::Glob(g) = p
+                if let Pattern::Glob(_) = p
                     && p.matches(name)
                 {
-                    let s = glob_specificity(g);
-                    if best.is_none_or(|(_, bs)| s > bs) {
-                        best = Some((i, s));
-                    }
+                    wildcard_global = Some(i);
                 }
             }
             for p in &n.locals {
-                if let Pattern::Glob(g) = p
+                if let Pattern::Glob(_) = p
                     && p.matches(name)
                 {
-                    local_spec = local_spec.max(glob_specificity(g));
+                    matched_local = true;
                 }
             }
         }
-        match best {
-            Some((i, gs)) if gs > local_spec => Some(i),
-            _ if local_spec >= 0 => None,
+        match wildcard_global {
+            Some(i) => Some(i),
+            None if matched_local => None,
             // Matched nothing: default is to export (ld keeps unmatched globals
             // visible unless a `local: *` says otherwise).
-            Some((i, _)) => Some(i),
             None => Some(usize::MAX), // exported, but no specific node → base version
         }
     }
-}
-
-/// Rough specificity: number of non-wildcard bytes. `*` scores 0.
-fn glob_specificity(g: &str) -> isize {
-    g.bytes()
-        .filter(|b| !matches!(b, b'*' | b'?' | b'[' | b']'))
-        .count() as isize
 }
 
 /// Shell-style glob match supporting `*`, `?`, and `[...]` classes.
@@ -398,6 +387,29 @@ mod tests {
         let vs = VersionScript::parse("V { global: keep; local: *; };").unwrap();
         assert_eq!(vs.classify(b"keep"), Some(0));
         assert_eq!(vs.classify(b"drop"), None);
+    }
+
+    #[test]
+    fn equally_specific_global_wildcard_beats_local_wildcard() {
+        let vs = VersionScript::parse("V { global: helper_???; local: *; helper_*; };").unwrap();
+        assert_eq!(vs.classify(b"helper_one"), Some(0));
+        assert_eq!(vs.classify(b"helper_two"), Some(0));
+    }
+
+    #[test]
+    fn global_wildcard_beats_more_specific_local_wildcard() {
+        let vs = VersionScript::parse("V { global: api_*; local: api_a*; *; };").unwrap();
+        assert_eq!(vs.classify(b"api_alpha"), Some(0));
+        assert_eq!(vs.classify(b"api_beta"), Some(0));
+    }
+
+    #[test]
+    fn later_global_wildcard_selects_version() {
+        let vs =
+            VersionScript::parse("V1 { global: api_a*; }; V2 { global: api_*; local: *; } V1;")
+                .unwrap();
+        assert_eq!(vs.classify(b"api_alpha"), Some(1));
+        assert_eq!(vs.classify(b"api_beta"), Some(1));
     }
 
     #[test]

@@ -50,6 +50,67 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 306): semantic text fuzzing finds version-script precedence bugs
+
+The arbitrary-byte text fuzzer remains useful for parser crashes, signals and
+hangs, but a valid script can be parsed safely and still mean the wrong thing.
+`fuzz-text-semantic.py` is therefore the eleventh subprocess fuzzer in the full
+gate. It generates only the GNU grammar subset Bald claims to support and asks
+GNU ld to validate every case before treating it as an oracle.
+
+Version-script cases build the same six-function PIC object with GNU ld and
+Bald, then compare only the generated symbols' decorated dynamic names and the
+generated version-definition names. A separate loader process `dlopen`s each
+DSO, calls every visible function, validates its return value, and returns a
+bit mask of the symbols that `dlsym` could see. Cases vary anonymous and named
+nodes, inheritance, exact patterns, `*`, `?`, bracket classes, comments,
+whitespace, overlapping global/local wildcards and overlapping wildcard
+exports in different version nodes.
+
+Input-script cases link and execute an exit-42 freestanding program assembled
+from an object and a lazy two-member archive. They vary `GROUP`/`INPUT`,
+`AS_NEEDED` around static input, `OUTPUT_FORMAT`, `TARGET`, `-l` search,
+reversed archive-before-user ordering, duplicate archives, script-relative
+files and zero through six nested scripts. Candidate timeouts, link failures,
+malformed output and semantic differences are findings; failures or timeouts
+from GNU ld and inspection tools are separately reported as harness errors.
+Every failure directory and its exact 64-bit case seed are preserved.
+
+The new overlap population immediately found that Bald's documented
+“most-specific wildcard wins” rule did not match GNU ld. There were three
+observable failures in the same classifier:
+
+- equally specific `global: helper_???` and `local: helper_*` matches were
+  hidden by Bald but exported by GNU;
+- even a textually more specific local wildcard (`global: api_*; local:
+  api_a*`) must lose to the matching global wildcard; and
+- when global wildcards in multiple nodes match, the last matching node owns
+  the symbol, independent of textual specificity.
+
+The classifier now follows GNU's actual precedence: exact global, exact local,
+any global wildcard, then local wildcard; the last matching global wildcard
+selects the version node. Three focused unit regressions cover the minimized
+cases. Removing the specificity calculation also makes the corrected wildcard
+path do less work.
+
+Three post-fix campaigns with the expanded generator covered 3,119 cases: 845
+at seed 5, 571 in the 20-second full gate at seed 0, and 1,703 at seed 100000.
+All were clean. The complete gate is green with 193 integration tests, every
+native/cross/scale ELF comparison, all 38 PE comparisons and Wine executions,
+all eleven subprocess fuzzers, the 595-cycle incremental soak, byte-identical
+self-host and the executable corpus. The macOS/SDK/lipo/SQLite omissions remain
+loud skips.
+
+After exact-source PGO retraining, the same-run single-thread Callgrind gate
+against round 305 changed by W1 +0.20%, W5 +0.23%, W6 +0.00%, W8 +0.08%, W10
+-0.20%, musl +0.38%, and W6 incremental-null +1.12%. Every row remains within
+the +1.50% ceiling. The final PGO profile is
+`af6da44f0ed7880954de5d67b80a0e1bbf1cc4c041d221fab378072cc9f42b93`;
+the measured Bald binary is
+`c71ae053bcfec6496c0b189502d5f7fd362430c3307a78a30ed2ddfb24cdda51`.
+The deterministic gate is `/tmp/bald-text-semantic-final-perf-gate.txt`; the
+complete full-test log is `/tmp/bald-text-semantic-full-test.txt`.
+
 ## Update - 2026-08-15 (round 305): broaden the response grammar and stress surface
 
 The two immediate round-304 findings justified widening the response fuzzer's
