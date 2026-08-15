@@ -24,11 +24,15 @@ log() { echo "==> $*"; }
 #   wine64 / wine    runs the linked PE executables under the same test
 #   musl-tools       musl-gcc + libc.a for the static-archive benchmark
 #                    workload (scripts/bench-vs-all.sh Workload 2)
+#   g++-aarch64-linux-gnu / g++-riscv64-linux-gnu
+#                    build the cross-architecture ELF runtime tests
+#   qemu-user-static  executes those AArch64/RISC-V binaries in the suite
 # aarch64 Windows objects are produced by clang (already in the base image)
 # targeting aarch64-pc-windows, so no aarch64 mingw cross-gcc is needed.
 #   valgrind         callgrind instruction/cache profiles — the perf work's
 #                    deterministic judge on noisy containers
-APT_PKGS=(hyperfine lld llvm mingw-w64 musl-tools valgrind)
+APT_PKGS=(hyperfine lld llvm mingw-w64 musl-tools valgrind
+          g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static)
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
 
@@ -49,6 +53,11 @@ fi
 command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
     && x86_64-w64-mingw32-gcc --version | head -1 || log "mingw-w64 not found"
 command -v wine >/dev/null 2>&1 && wine --version 2>/dev/null | head -1 || true
+for tool in aarch64-linux-gnu-g++ riscv64-linux-gnu-g++ \
+            qemu-aarch64-static qemu-riscv64-static; do
+    command -v "$tool" >/dev/null 2>&1 \
+        && "$tool" --version | head -1 || log "$tool not found"
+done
 
 # --- Rust aarch64 cross target --------------------------------------------
 # Lets the crates be built for aarch64 and run under qemu, which is how the
@@ -58,8 +67,8 @@ command -v wine >/dev/null 2>&1 && wine --version 2>/dev/null | head -1 || true
 #   QEMU_CPU=max \
 #   cargo test -p bald-sha256 --target aarch64-unknown-linux-gnu
 # QEMU_CPU=max makes the emulated CPU advertise `sha2` so the crypto path (not
-# the scalar fallback) is exercised. qemu-aarch64-static and the
-# aarch64-linux-gnu cross-linker are already in the base image.
+# the scalar fallback) is exercised. The cross-linkers and qemu-user-static are
+# installed above because the ELF runtime tests depend on them too.
 if command -v rustup >/dev/null 2>&1; then
     rustup target add aarch64-unknown-linux-gnu >/dev/null 2>&1 \
         && log "rust target aarch64-unknown-linux-gnu ready" \

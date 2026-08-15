@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Differential linker fuzzing: random multi-TU programs linked by bald and
-GNU ld must produce binaries with identical behavior (exit codes).
+"""Differential ELF correctness testing against GNU ld.
+
+Six deterministic cases first cover symbol/archive resolution, dynamic
+imports, versioning, interposition/RELRO, RELR, and C++ exceptions. Each
+output must satisfy an independent runtime oracle; dynamic cases also inspect
+normalized ELF metadata. A randomized multi-TU sweep follows for breadth.
 
 Each iteration generates a random program shaped to stress linker paths:
 COMDAT groups (C++ inline/template functions duplicated across TUs), weak vs
@@ -14,6 +18,8 @@ Usage: difftest.py [iterations] [--seed N] [--bald PATH]
 """
 import os
 import random
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -129,6 +135,364 @@ def gen_program(rng, d):
 
 def run(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+
+
+class SemanticFailure(RuntimeError):
+    pass
+
+
+def checked(cmd, cwd, what, env=None):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        raise SemanticFailure(
+            f"{what} failed ({r.returncode}): {' '.join(map(str, cmd))}\n"
+            f"{r.stderr[-1200:]}"
+        )
+    return r
+
+
+def write_source(d, name, body):
+    path = os.path.join(d, name)
+    with open(path, "w") as f:
+        f.write(body)
+    return path
+
+
+def compile_source(d, name, body, compiler="gcc", flags=()):
+    src = write_source(d, name, body)
+    obj = src + ".o"
+    checked([compiler, "-c", *flags, "-o", obj, src], d, f"compile {name}")
+    return obj
+
+
+def link_output(d, driver, out, inputs, picker, flags=()):
+    checked(
+        [driver, *flags, "-o", out, *inputs, *picker],
+        d,
+        f"link {os.path.basename(out)}",
+    )
+
+
+def expect_run(path, stdout, env=None):
+    renv = dict(os.environ)
+    if env:
+        renv.update(env)
+    r = subprocess.run([path], capture_output=True, text=True, env=renv)
+    if r.returncode != 0 or r.stdout != stdout:
+        raise SemanticFailure(
+            f"{os.path.basename(path)} runtime mismatch: rc={r.returncode}, "
+            f"stdout={r.stdout!r}, expected={stdout!r}, stderr={r.stderr[-600:]!r}"
+        )
+
+
+def readelf(path, *args):
+    tool = shutil.which("readelf") or shutil.which("llvm-readelf")
+    if not tool:
+        raise SemanticFailure("readelf/llvm-readelf is required for semantic ELF checks")
+    return checked([tool, *args, path], os.path.dirname(path), "readelf").stdout
+
+
+def needed_libraries(path):
+    return set(re.findall(r"\(NEEDED\).*?\[([^]]+)\]", readelf(path, "-dW")))
+
+
+def dynamic_symbol_rows(path):
+    rows = []
+    for line in readelf(path, "--dyn-syms", "-W").splitlines():
+        cols = line.split()
+        if len(cols) >= 8 and cols[0].rstrip(":").isdigit():
+            rows.append((cols[3], cols[4], cols[6], cols[7]))
+    return rows
+
+
+def semantic_linkers(bald):
+    return (("bald", [f"-B{os.path.dirname(bald)}"]), ("ref", REF_PICKER))
+
+
+def semantic_resolution(d, bald):
+    main = compile_source(
+        d,
+        "choice-main.c",
+        "#include <stdio.h>\nextern int choice(void);\n"
+        "int main(void){ printf(\"choice=%d\\n\", choice()); return 0; }\n",
+    )
+    weak = compile_source(
+        d, "weak.c", "__attribute__((weak)) int choice(void){ return 17; }\n"
+    )
+    strong = compile_source(d, "strong.c", "int choice(void){ return 42; }\n")
+
+    common_main = compile_source(
+        d,
+        "common-main.c",
+        "#include <stdio.h>\nextern int common_value;\n"
+        "int main(void){ common_value=29; printf(\"common=%d\\n\", common_value); return 0; }\n",
+    )
+    common_a = compile_source(d, "common-a.c", "int common_value;\n", flags=("-fcommon",))
+    common_b = compile_source(d, "common-b.c", "int common_value;\n", flags=("-fcommon",))
+
+    archive_main = compile_source(
+        d,
+        "archive-main.c",
+        "#include <stdio.h>\nextern int archive_head(void);\n"
+        "int main(void){ printf(\"archive=%d\\n\", archive_head()); return 0; }\n",
+    )
+    eager = compile_source(d, "eager.c", "int archive_guard=5;\n")
+    head = compile_source(
+        d,
+        "head.c",
+        "extern int archive_tail(void); extern int archive_guard;\n"
+        "int archive_head(void){ return archive_tail()+archive_guard; }\n",
+    )
+    tail = compile_source(d, "tail.c", "int archive_tail(void){ return 37; }\n")
+    unused = compile_source(
+        d,
+        "unused.c",
+        "int archive_guard=99; int unused_member(void){ return 1; }\n",
+    )
+    archive = os.path.join(d, "libchain.a")
+    # Put the poisonous unused member first and the root last: extraction must
+    # be lazy and must iterate from head to tail independent of member order.
+    checked(["ar", "rcs", archive, unused, tail, head], d, "create archive")
+
+    variants = (
+        ("weak-only", [main, weak], "choice=17\n"),
+        ("weak-strong", [main, weak, strong], "choice=42\n"),
+        ("strong-weak", [main, strong, weak], "choice=42\n"),
+        ("common", [common_main, common_a, common_b], "common=29\n"),
+        ("archive", [archive_main, eager, archive], "archive=42\n"),
+    )
+    for linker, picker in semantic_linkers(bald):
+        for name, inputs, expected in variants:
+            out = os.path.join(d, f"{name}.{linker}")
+            link_output(d, "gcc", out, inputs, picker)
+            expect_run(out, expected)
+
+
+def semantic_dynamic_imports(d, bald):
+    used = compile_source(
+        d,
+        "used.c",
+        "int used_data=31; __thread int used_tls=9;\n"
+        "int used_fn(int x){ return x+7; }\n",
+        flags=("-fPIC",),
+    )
+    unused = compile_source(d, "unused-dso.c", "int never_used(void){ return 99; }\n", flags=("-fPIC",))
+    main = compile_source(
+        d,
+        "imports-main.c",
+        "#include <stdio.h>\nextern int used_data, used_fn(int); extern __thread int used_tls;\n"
+        "int main(void){ used_tls+=3; int v=used_fn(5)+used_data+used_tls; "
+        "printf(\"dynamic=%d\\n\",v); return v==55?0:1; }\n",
+        flags=("-fPIE",),
+    )
+    expected_imports = {"used_fn", "used_data", "used_tls"}
+    for linker, picker in semantic_linkers(bald):
+        outdir = os.path.join(d, linker)
+        os.makedirs(outdir)
+        used_so = os.path.join(outdir, "libused.so")
+        unused_so = os.path.join(outdir, "libunused.so")
+        link_output(d, "gcc", used_so, [used], picker, ("-shared", "-Wl,-soname,libused.so"))
+        link_output(d, "gcc", unused_so, [unused], picker, ("-shared", "-Wl,-soname,libunused.so"))
+        exe = os.path.join(outdir, "imports")
+        link_output(
+            d,
+            "gcc",
+            exe,
+            [main, used_so, unused_so],
+            picker,
+            ("-pie", "-Wl,--as-needed", "-Wl,-rpath,$ORIGIN"),
+        )
+        expect_run(exe, "dynamic=55\n")
+        custom_needed = {n for n in needed_libraries(exe) if n.startswith("libused") or n.startswith("libunused")}
+        if custom_needed != {"libused.so"}:
+            raise SemanticFailure(f"{linker}: wrong --as-needed result: {sorted(custom_needed)}")
+        dynamic_rows = dynamic_symbol_rows(exe)
+        dyn_names = {name.split("@", 1)[0] for _typ, _bind, _ndx, name in dynamic_rows}
+        if not expected_imports <= dyn_names:
+            raise SemanticFailure(f"{linker}: missing dynamic symbols: {sorted(expected_imports - dyn_names)}")
+        und = {
+            name.split("@", 1)[0]
+            for _typ, _bind, ndx, name in dynamic_rows
+            if ndx == "UND"
+        }
+        # A data import may legally be defined in the executable by a COPY
+        # relocation; function and TLS imports must remain loader-bound UND.
+        required_und = {"used_fn", "used_tls"}
+        if not required_und <= und:
+            raise SemanticFailure(f"{linker}: missing undefined imports: {sorted(required_und - und)}")
+        relocs = readelf(exe, "-rW")
+        missing = {name for name in expected_imports if name not in relocs}
+        if missing:
+            raise SemanticFailure(f"{linker}: imports have no dynamic relocation: {sorted(missing)}")
+
+
+def semantic_versioned_exports(d, bald):
+    obj = compile_source(
+        d,
+        "versioned.c",
+        "int public_api(void){ return 23; } int hidden_api(void){ return 99; }\n",
+        flags=("-fPIC",),
+    )
+    version_map = write_source(
+        d, "exports.map", "LIB_API_1 { global: public_api; local: *; };\n"
+    )
+    main = compile_source(
+        d,
+        "version-main.c",
+        "#include <stdio.h>\nextern int public_api(void);\n"
+        "int main(void){ int v=public_api(); printf(\"version=%d\\n\",v); return v==23?0:1; }\n",
+    )
+    for linker, picker in semantic_linkers(bald):
+        outdir = os.path.join(d, linker)
+        os.makedirs(outdir)
+        so = os.path.join(outdir, "libvers.so")
+        link_output(
+            d,
+            "gcc",
+            so,
+            [obj],
+            picker,
+            ("-shared", "-Wl,-soname,libvers.so", f"-Wl,--version-script={version_map}"),
+        )
+        names = {row[3] for row in dynamic_symbol_rows(so)}
+        if "public_api@@LIB_API_1" not in names or any(n.startswith("hidden_api") for n in names):
+            raise SemanticFailure(f"{linker}: wrong versioned exports: {sorted(names)}")
+        if "LIB_API_1" not in readelf(so, "-VW"):
+            raise SemanticFailure(f"{linker}: missing LIB_API_1 version definition")
+        exe = os.path.join(outdir, "version-client")
+        link_output(d, "gcc", exe, [main, so], picker, ("-Wl,-rpath,$ORIGIN",))
+        expect_run(exe, "version=23\n")
+
+
+def semantic_interposition_relro(d, bald):
+    lib = compile_source(
+        d,
+        "interpose-lib.c",
+        "__attribute__((noinline)) int helper(int x){ return x+1; }\n"
+        "int compute(int x){ return helper(x)*10; }\n",
+        flags=("-O2", "-fPIC"),
+    )
+    preload = compile_source(
+        d,
+        "preload.c",
+        "int helper(int x){ return x+1000; }\n",
+        flags=("-O2", "-fPIC"),
+    )
+    main = compile_source(
+        d,
+        "interpose-main.c",
+        "#include <stdio.h>\nextern int compute(int);\n"
+        "int main(void){ printf(\"interpose=%d\\n\",compute(5)); return 0; }\n",
+    )
+    pre_so = os.path.join(d, "libpreload.so")
+    link_output(d, "gcc", pre_so, [preload], REF_PICKER, ("-shared",))
+    for linker, picker in semantic_linkers(bald):
+        outdir = os.path.join(d, linker)
+        os.makedirs(outdir)
+        so = os.path.join(outdir, "libinterpose.so")
+        link_output(
+            d,
+            "gcc",
+            so,
+            [lib],
+            picker,
+            ("-shared", "-Wl,-soname,libinterpose.so", "-Wl,-z,relro,-z,now"),
+        )
+        exe = os.path.join(outdir, "interpose")
+        link_output(
+            d,
+            "gcc",
+            exe,
+            [main, so],
+            picker,
+            ("-Wl,-rpath,$ORIGIN", "-Wl,-z,relro,-z,now"),
+        )
+        expect_run(exe, "interpose=60\n")
+        expect_run(exe, "interpose=10050\n", {"LD_PRELOAD": pre_so})
+        dynamic = readelf(so, "-dW")
+        if "BIND_NOW" not in dynamic or "GNU_RELRO" not in readelf(so, "-lW"):
+            raise SemanticFailure(f"{linker}: -z now/relro metadata missing")
+
+
+def semantic_relr(d, bald):
+    ptrs = ",".join(f"&values[{i}]" for i in range(64))
+    obj = compile_source(
+        d,
+        "relr.c",
+        "#include <stdio.h>\nstatic long values[64];\n"
+        f"static long *ptrs[64]={{{ptrs}}};\n"
+        "int main(void){ long s=0; for(int i=0;i<64;i++){*ptrs[i]=i;s+=*ptrs[i];} "
+        "printf(\"relr=%ld\\n\",s); return s==2016?0:1; }\n",
+        flags=("-fPIE",),
+    )
+    for linker, picker in semantic_linkers(bald):
+        exe = os.path.join(d, f"relr.{linker}")
+        link_output(
+            d,
+            "gcc",
+            exe,
+            [obj],
+            picker,
+            ("-pie", "-Wl,-z,pack-relative-relocs"),
+        )
+        expect_run(exe, "relr=2016\n")
+        dynamic = readelf(exe, "-dW")
+        if not all(f"({tag})" in dynamic for tag in ("RELR", "RELRSZ", "RELRENT")):
+            raise SemanticFailure(f"{linker}: incomplete DT_RELR metadata")
+        if "GLIBC_ABI_DT_RELR" not in readelf(exe, "-VW"):
+            raise SemanticFailure(f"{linker}: missing GLIBC_ABI_DT_RELR marker")
+
+
+def semantic_cxx_exceptions(d, bald):
+    thrower = compile_source(
+        d,
+        "thrower.cpp",
+        "#include <stdexcept>\nextern \"C\" void throw_value(void){ "
+        "throw std::runtime_error(\"matrix\"); }\n",
+        compiler="g++",
+        flags=("-O2", "-fPIC"),
+    )
+    main = compile_source(
+        d,
+        "catcher.cpp",
+        "#include <cstdio>\n#include <stdexcept>\n#include <string>\n"
+        "extern \"C\" void throw_value(void);\n"
+        "int main(){ try{throw_value();} catch(const std::runtime_error&e){ "
+        "if(std::string(e.what())==\"matrix\"){puts(\"caught\");return 0;}} return 1;}\n",
+        compiler="g++",
+        flags=("-O2",),
+    )
+    for linker, picker in semantic_linkers(bald):
+        outdir = os.path.join(d, linker)
+        os.makedirs(outdir)
+        so = os.path.join(outdir, "libthrow.so")
+        link_output(d, "g++", so, [thrower], picker, ("-shared", "-Wl,-soname,libthrow.so"))
+        exe = os.path.join(outdir, "catcher")
+        link_output(d, "g++", exe, [main, so], picker, ("-Wl,-rpath,$ORIGIN",))
+        expect_run(exe, "caught\n")
+
+
+def run_semantic_matrix(bald):
+    cases = (
+        ("symbol-and-archive-resolution", semantic_resolution),
+        ("function-data-tls-imports", semantic_dynamic_imports),
+        ("versioned-exports", semantic_versioned_exports),
+        ("interposition-relro-now", semantic_interposition_relro),
+        ("packed-relr", semantic_relr),
+        ("cross-dso-cxx-exceptions", semantic_cxx_exceptions),
+    )
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix="difftest-semantic-") as root:
+        for i, (name, case) in enumerate(cases, 1):
+            d = os.path.join(root, name)
+            os.makedirs(d)
+            try:
+                case(d, bald)
+                print(f"[semantic {i}/{len(cases)}] {name}: ok")
+            except (OSError, SemanticFailure) as e:
+                failures += 1
+                print(f"[semantic {i}/{len(cases)}] {name}: FAIL\n  {e}")
+    return failures
 
 
 def one_iteration(seed, bald):
@@ -332,6 +696,10 @@ def elf_host():
         print(f"skipping: the reference linker ({' '.join(REF_PICKER)}) cannot link here")
         print("skipping: this is a loud skip, not a pass: no links were compared")
         return False
+    if not (shutil.which("readelf") or shutil.which("llvm-readelf")):
+        print("skipping: no readelf/llvm-readelf for semantic metadata checks")
+        print("skipping: this is a loud skip, not a pass: no links were compared")
+        return False
     return True
 
 
@@ -355,7 +723,8 @@ def main():
     stage = tempfile.mkdtemp(prefix="difftest-ld")
     os.symlink(bald, f"{stage}/ld")
     bald_ld = f"{stage}/ld"
-    fails = 0
+    semantic_fails = run_semantic_matrix(bald_ld)
+    fails = semantic_fails
     for i in range(n):
         status, detail = one_iteration(seed0 + i, bald_ld)
         if status not in ("ok",):
@@ -363,7 +732,11 @@ def main():
             print(f"[{i}] {status}: {detail}")
         elif (i + 1) % 10 == 0:
             print(f"[{i + 1}/{n}] ok (last exit {detail})")
-    print(f"done: {n - fails}/{n} matched")
+    random_fails = fails - semantic_fails
+    print(
+        f"done: {6 - semantic_fails}/6 semantic, "
+        f"{n - random_fails}/{n} randomized matched"
+    )
     sys.exit(1 if fails else 0)
 
 
