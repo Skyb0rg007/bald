@@ -50,6 +50,48 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-15 (round 309): model-based GC reachability fuzzing
+
+`fuzz-gc-semantic.py` is the thirteenth subprocess fuzzer in the full gate. It
+generates valid x86-64 section graphs with 6–18 independently collected
+functions, random strong and weak relocation edges, and a random split between
+eager objects and archive members. Roots can come from `_start`, `-u` or
+`--undefined`, `SHF_GNU_RETAIN`, `.init_array`, and references to
+`__start_registry`/`__stop_registry`. Some edges pass through a local symbol in
+a uniquely named orphan section, so the graph exercises both direct global
+edges and Bald's local-section edge representation.
+
+The oracle is not just a Bald/GNU output comparison. An independent model first
+computes archive extraction (where strong references extract and weak ones do
+not), then computes the GC closure over the loaded graph. GNU ld must agree
+exactly with the model before its result is accepted as a reference. For each
+link, GNU and Bald must expose exactly the modeled `node_*` symbols, preserve
+exactly the modeled local bridge sections, and execute with the independently
+known exit value. A mismatch retains the complete inputs, argv and JSON graph
+manifest under its case seed.
+
+The initial direct-edge design covered 2,205 cases. After adding the local
+bridge representation, three focused campaigns covered 2,351 cases, and the
+20-second full gate added 134, for 2,485 cases against the final design and
+4,690 cases overall. No model disagreement or Bald finding occurred. This is a
+new permanent semantic target rather than a one-off campaign, so future full
+gates continue exploring GC/archive/root interactions.
+
+The full gate is green with 193 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all thirteen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips.
+
+This round changes only test and documentation scripts: no production Rust or
+PGO profile changed. Rebuilding from the existing profile reproduced the exact
+shipping binary hash
+`7de613b58c430b90142739d67f78935567c1d41fba3f2ecc1e022bf69d6b0162` and
+profile hash
+`8ca4bea9abb40d258af91289b82b1825714a609eb426bc035cf1c7efc07c5480`.
+There is therefore no shipping-code performance change to benchmark. The full
+test log is `/tmp/bald-gc-semantic-round309-full-test.txt`.
+
 ## Update - 2026-08-15 (round 308): fuzz interacting symbol-resolution options
 
 `fuzz-symbol-options.py` is the twelfth subprocess fuzzer in the full gate. It
