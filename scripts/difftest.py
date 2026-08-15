@@ -255,12 +255,50 @@ def semantic_resolution(d, bald):
     # be lazy and must iterate from head to tail independent of member order.
     checked(["ar", "rcs", archive, unused, tail, head], d, "create archive")
 
+    upgrade_main = compile_source(
+        d,
+        "upgrade-main.c",
+        "#include <stdio.h>\nextern int upgrade_value, upgrade_head(void);\n"
+        "int main(void){ printf(\"upgrade=%d\\n\", "
+        "upgrade_value+upgrade_head()); return 0; }\n",
+    )
+    upgrade_common = compile_source(
+        d,
+        "upgrade-common.c",
+        "int upgrade_value;\n",
+        flags=("-fcommon",),
+    )
+    upgrade_head = compile_source(
+        d,
+        "upgrade-head.c",
+        "__attribute__((weak)) int upgrade_value=17;\n"
+        "int upgrade_head(void){ return upgrade_value; }\n",
+    )
+    upgrade_strong = compile_source(
+        d, "upgrade-strong.c", "int upgrade_value=42;\n"
+    )
+    upgrade_archive = os.path.join(d, "libupgrade.a")
+    # The main's strong undefined extracts upgrade_head before the common's
+    # queued archive upgrade is considered.  The weak definition in that live
+    # member still loses to the common and must not suppress extraction of the
+    # later strong definition.
+    checked(
+        ["ar", "rcs", upgrade_archive, upgrade_head, upgrade_strong],
+        d,
+        "create common-upgrade archive",
+    )
+
     variants = (
         ("weak-only", [main, weak], "choice=17\n"),
         ("weak-strong", [main, weak, strong], "choice=42\n"),
         ("strong-weak", [main, strong, weak], "choice=42\n"),
         ("common", [common_main, common_a, common_b], "common=29\n"),
         ("archive", [archive_main, eager, archive], "archive=42\n"),
+        (
+            "archive-common-upgrade",
+            [upgrade_main, upgrade_common, upgrade_archive],
+            "upgrade=84\n",
+        ),
     )
     for linker, picker in semantic_linkers(bald):
         for name, inputs, expected in variants:

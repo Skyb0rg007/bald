@@ -50,6 +50,61 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-16 (round 312): model-based ELF resolution fuzzing
+
+`fuzz-resolution-semantic.py` is the sixteenth subprocess fuzzer in the full
+gate. It generates six to eleven archive members, two to three eager objects,
+three to seven multiply defined functions and three to seven multiply defined
+data symbols. Definitions vary among weak, common and strong; archive members
+carry cyclic strong-reference graphs, while isolated poison members are named
+only by weak undefined references and must remain lazy.
+
+An independent four-rank model computes the archive-extraction fixed point,
+the exact live-member set, every winning definition, merged common size and
+alignment, binding, and a 64-bit runtime checksum. Each case checks GNU and
+Bald direct links, GNU and Bald `-r` outputs, and every GNU/Bald partial-object
+producer/consumer combination. `readelf` must expose exactly the modeled
+member markers and symbol metadata, and all six final executables must write
+the exact modeled checksum. Half the cases use `--gc-sections`; failures retain
+all sources, objects, outputs and a seeded JSON manifest.
+
+The generator deliberately stays inside the semantic intersection used for
+the GNU reference check. Bald's documented mold-style global fixpoint can
+extract a strong member for a common introduced by a later archive member,
+where GNU's positional policy does not. Eager-common upgrades remain covered,
+including the weak-member ordering that found the product defect.
+
+The fuzzer found that extraction represented definitions with only
+NO/COMMON/REAL states. A weak definition extracted for another symbol raised
+the state to REAL before a queued common-upgrade request was drained. Although
+weak loses to common during final resolution, that collapsed state suppressed
+the later strong archive member, producing the wrong runtime value. Extraction
+now uses the monotone order NO < WEAK < COMMON < REAL. Weak still satisfies an
+ordinary undefined reference, but it cannot erase a live common's request for
+a strong replacement. A fixed differential regression reproduces the exact
+common/weak/strong archive ordering.
+
+Focused campaigns, the full gate and a final campaign against the shipping PGO
+binary covered 1,552 cases (782 `--gc-sections`, 770 ordinary), representing
+9,312 executed final programs. No further Bald finding occurred.
+
+The full gate is green with 194 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all sixteen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips.
+
+After exact-source PGO retraining, the same-run single-thread Callgrind gate
+against commit `a375ec8` changed by W1 -0.75%, W5 +0.00%, W6 -0.17%, W8
+-0.04%, W10 +0.80%, musl -0.07%, and W6 incremental-null -0.49%. Every row is
+inside the +1.50% ceiling. The final PGO profile is
+`295671acd35e1feff8c17f99167015af93bbcd11b4915dabc4f7d4a8fbc1c55b`;
+the shipping Bald binary is
+`2d3fb30c396e2f01aa9aa5d0ba0e0054ad93138c9960c408325312e6c25a45e5`.
+The deterministic gate is
+`/tmp/bald-resolution-semantic-round312-perf-gate.txt`, and the full-test log
+is `/tmp/bald-resolution-semantic-round312-full-test.txt`.
+
 ## Update - 2026-08-16 (round 311): model-based ELF COMDAT fuzzing
 
 `fuzz-comdat-semantic.py` is the fifteenth subprocess fuzzer in the full gate.

@@ -95,6 +95,7 @@ if [ "$FULL" = 1 ]; then
     for f in fuzz.py fuzz-semantic.py fuzz-relocatable.py fuzz-archive.py \
              fuzz-dso.py fuzz-text.py fuzz-text-semantic.py fuzz-symbol-options.py \
              fuzz-gc-semantic.py fuzz-icf-semantic.py fuzz-comdat-semantic.py \
+             fuzz-resolution-semantic.py \
              fuzz-response.py fuzz-macho.py \
              fuzz-macho-semantic.py fuzz-coff.py; do
         printf '  %-24s ' "$f"
