@@ -67,7 +67,7 @@ if [ "$FULL" = 1 ]; then
     echo "== differential sweep (50 iterations vs GNU ld) =="
     python3 scripts/difftest.py 50 || exit 1
     echo
-    echo "== differential sweep (PE, 30 iterations vs lld-link) =="
+    echo "== differential sweep (PE, 8 semantic + 30 randomized vs lld-link) =="
     python3 scripts/difftest-pe.py 30 || exit 1
     echo
     echo "== differential sweep (Mach-O, 30 iterations vs ld64.lld) =="

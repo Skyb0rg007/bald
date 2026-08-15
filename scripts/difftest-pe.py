@@ -3,11 +3,13 @@
 bald and by lld-link must agree on what every instruction in `.text` REFERS
 TO, once each image's own layout is accounted for.
 
-The structural comparison works on any host with the LLVM tools. When Wine is
-available, each generated program is also executed: the generator computes its
-expected exit code, and both bald's and lld-link's images must return it. This
-catches loader-visible defects (headers, unwind registration, image mapping)
-that a comparison of relocated instruction streams cannot.
+The structural comparison works on any host with the LLVM tools. A
+deterministic semantic matrix covers archive reachability, COMDAT selection,
+imports, common symbols, and weak/strong resolution; random multi-TU cases
+continue to exercise relocation and layout combinations. When Wine is
+available, every case is also executed: the generator computes its expected
+exit code, and both bald's and lld-link's images must return it. This catches
+loader-visible defects that a structural comparison cannot.
 
 Comparing the bytes directly does NOT work, and the way it fails is worth
 recording. bald and lld-link lay sections out differently by design — bald
@@ -67,6 +69,41 @@ def pe_image_base(path):
     # PE32+ keeps ImageBase as a u64 at optional-header offset 24; PE32 a u32 at 28.
     return (struct.unpack_from("<Q", d, pe + 24 + 24)[0] if magic == 0x20b
             else struct.unpack_from("<I", d, pe + 24 + 28)[0])
+
+
+def pe_data_directory(path, index):
+    """Return one PE data-directory entry as ``(rva, size)``."""
+    d = open(path, "rb").read()
+    pe = struct.unpack_from("<I", d, 0x3C)[0]
+    optional = pe + 24
+    magic = struct.unpack_from("<H", d, optional)[0]
+    if magic == 0x20b:
+        count_off, directories = optional + 108, optional + 112
+    elif magic == 0x10b:
+        count_off, directories = optional + 92, optional + 96
+    else:
+        raise ValueError(f"unknown PE optional-header magic {magic:#x}")
+    count = struct.unpack_from("<I", d, count_off)[0]
+    if index >= count or directories + index * 8 + 8 > len(d):
+        return 0, 0
+    return struct.unpack_from("<II", d, directories + index * 8)
+
+
+def pe_imports(path):
+    """Return the imported ``(dll, symbol)`` pairs from llvm-readobj."""
+    r = subprocess.run(["llvm-readobj", "--coff-imports", path], capture_output=True)
+    if r.returncode != 0:
+        raise ValueError(f"llvm-readobj rejected imports in {path}")
+    current = None
+    imports = set()
+    for line in r.stdout.decode("utf8", "replace").splitlines():
+        line = line.strip()
+        if line.startswith("Name:"):
+            current = line.split(":", 1)[1].strip().lower()
+        elif line.startswith("Symbol:") and current:
+            symbol = line.split(":", 1)[1].strip().split(" ", 1)[0]
+            imports.add((current, symbol))
+    return imports
 
 
 def gen_program(rng, d):
@@ -164,6 +201,32 @@ def compile_objs(d, srcs, extra):
     return objs
 
 
+def compile_one(d, name, source, extra=()):
+    open(os.path.join(d, name), "w").write(source)
+    objs = compile_objs(d, [name], list(extra))
+    if objs is None:
+        raise RuntimeError(f"clang failed to compile semantic case {name}")
+    return objs[0]
+
+
+def make_archive(path, members):
+    r = subprocess.run(["llvm-lib", f"/out:{path}", *members], capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError("llvm-lib failed: " + r.stderr.decode("utf8", "replace")[:300])
+
+
+def make_import_library(d, dll, exports):
+    definition = os.path.join(d, dll + ".def")
+    open(definition, "w").write(
+        f"LIBRARY {dll}.dll\nEXPORTS\n" + "\n".join(exports) + "\n")
+    library = os.path.join(d, dll + ".lib")
+    r = subprocess.run(["llvm-dlltool", "-m", "i386:x86-64", "-d", definition,
+                        "-l", library], capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError("llvm-dlltool failed: " + r.stderr.decode("utf8", "replace")[:300])
+    return library
+
+
 ADDR_RE = re.compile(r"0x([0-9a-f]{6,16})")
 RIP_RE = re.compile(r"-?0x[0-9a-f]+\(%rip\)")
 LEAD_RE = re.compile(r"^\s*([0-9a-f]+):\s*")
@@ -221,7 +284,7 @@ def normalized_text(path):
 CALL_RE = re.compile(r"^(callq|jmp)\s+<\.text\+(0x[0-9a-f]+)>")
 
 
-def normalized_functions(path):
+def normalized_functions(path, normalize_insn=None):
     """`.text` split into functions, each normalized, returned SORTED.
 
     Comparing the concatenated stream assumes both linkers emit functions in
@@ -238,6 +301,8 @@ def normalized_functions(path):
     resolved a call to the same body agree whatever address it landed at.
     """
     lines = normalized_text_addressed(path)
+    if normalize_insn:
+        lines = [(address, normalize_insn(insn)) for address, insn in lines]
     if not lines:
         return []
     starts = {lines[0][0]}
@@ -283,9 +348,7 @@ def normalized_functions(path):
     return sorted(out)
 
 
-def compare(bald_exe, lld_exe):
-    """Returns a list of human-readable mismatches (empty when they agree)."""
-    a, b = normalized_functions(bald_exe), normalized_functions(lld_exe)
+def compare_function_lists(a, b):
     if a == b:
         return []
     if len(a) != len(b):
@@ -300,10 +363,214 @@ def compare(bald_exe, lld_exe):
     return []
 
 
+def compare(bald_exe, lld_exe):
+    """Returns a list of human-readable mismatches (empty when they agree)."""
+    return compare_function_lists(normalized_functions(bald_exe), normalized_functions(lld_exe))
+
+
+def compare_common_storage(bald_exe, lld_exe):
+    """Ignore the legal .bss-vs-.data choice for zero-initialized commons."""
+    def normalize(path):
+        common = lambda insn: insn.replace("<.bss+", "<common+").replace(
+            "<.data+", "<common+")
+        return normalized_functions(path, common)
+
+    return compare_function_lists(normalize(bald_exe), normalize(lld_exe))
+
+
+def compare_exception_directory(bald_exe, lld_exe):
+    """COMDAT-associated unwind records must be retained exactly once."""
+    bald_dir = pe_data_directory(bald_exe, 3)  # IMAGE_DIRECTORY_ENTRY_EXCEPTION
+    lld_dir = pe_data_directory(lld_exe, 3)
+    bad = []
+    if bald_dir[1] == 0:
+        bad.append("bald exception directory is empty")
+    if bald_dir[1] != lld_dir[1]:
+        bad.append(f"exception directory size: bald {bald_dir[1]} vs lld {lld_dir[1]}")
+    return bad
+
+
+def imports_check(expected):
+    expected = {(dll.lower(), symbol) for dll, symbol in expected}
+
+    def check(bald_exe, lld_exe):
+        bald_imports, lld_imports = pe_imports(bald_exe), pe_imports(lld_exe)
+        bad = []
+        if bald_imports != lld_imports:
+            bad.append(f"imports differ: bald {sorted(bald_imports)} vs lld {sorted(lld_imports)}")
+        if bald_imports != expected:
+            bad.append(f"imports differ from oracle: got {sorted(bald_imports)}, expected {sorted(expected)}")
+        return bad
+
+    return check
+
+
+def make_semantic_cases(root, have):
+    """Build deterministic cases whose meaning is independent of PE layout."""
+    cases, skipped = [], []
+    semantic = os.path.join(root, "semantic")
+    os.makedirs(semantic, exist_ok=True)
+
+    # COFF common symbols: two tentative definitions must coalesce into one
+    # allocation, and both objects must refer to that same storage.
+    d = os.path.join(semantic, "common")
+    os.makedirs(d)
+    setter = compile_one(d, "setter.c", "int shared; int set_shared(int x){ shared=x; return shared; }\n",
+                         ["-O1", "-fcommon"])
+    getter = compile_one(d, "getter.c", "int shared; int get_shared(void){ return shared; }\n",
+                         ["-O1", "-fcommon"])
+    main_obj = compile_one(
+        d, "main.c",
+        "int set_shared(int); int get_shared(void);\n"
+        "int mainCRTStartup(void){ set_shared(42); return get_shared(); }\n",
+        ["-O1"])
+    cases.append(("common-coalescing", d, [setter, getter, main_obj], 42,
+                  [compare_common_storage]))
+
+    # A real definition overrides a weak external regardless of input order.
+    d = os.path.join(semantic, "weak-strong")
+    os.makedirs(d)
+    weak = compile_one(d, "weak.c",
+                       "__attribute__((weak)) int chosen(void){ return 9; }\n", ["-O1"])
+    strong = compile_one(d, "strong.c", "int chosen(void){ return 41; }\n", ["-O1"])
+    main_obj = compile_one(
+        d, "main.c", "int chosen(void); int mainCRTStartup(void){ return chosen()+1; }\n",
+        ["-O1"])
+    cases.append(("weak-strong-selection", d, [weak, strong, main_obj], 42, [compare]))
+    cases.append(("strong-weak-selection", d, [strong, weak, main_obj], 42, [compare]))
+    # With no strong definition, the weak external's auxiliary symbol is the
+    # callable fallback. This is distinct from merely letting a strong symbol
+    # hide the weak record.
+    cases.append(("weak-fallback", d, [weak, main_obj], 10, [compare]))
+
+    # Duplicate inline functions are COMDATs. Their associated .pdata/.xdata
+    # records must follow the selected copy instead of surviving twice.
+    d = os.path.join(semantic, "comdat")
+    os.makedirs(d)
+    open(os.path.join(d, "inline.h"), "w").write(
+        "inline int selected_inline(int x){ return x*x+1; }\n")
+    one = compile_one(
+        d, "one.c", '#include "inline.h"\nint one(int x){ return selected_inline(x)+1; }\n',
+        ["-O0"])
+    two = compile_one(
+        d, "two.c",
+        '#include "inline.h"\nint one(int);\nint two(int x){ return selected_inline(x)+2; }\n'
+        'int mainCRTStartup(void){ return one(3)+two(4); }\n', ["-O0"])
+    cases.append(("comdat-associative-unwind", d, [one, two], 30,
+                  [compare, compare_exception_directory]))
+
+    if have("llvm-lib"):
+        # No eager object refers to the entry. The linker's entry root alone
+        # must pull it, while the unrelated member remains absent.
+        d = os.path.join(semantic, "archive-entry")
+        os.makedirs(d)
+        entry = compile_one(d, "entry.c", "int mainCRTStartup(void){ return 42; }\n", ["-O1"])
+        unused = compile_one(d, "unused.c", "int archive_unused(void){ return 99; }\n", ["-O1"])
+        library = os.path.join(d, "entry.lib")
+        make_archive(library, [entry, unused])
+        cases.append(("archive-entry-root", d, [library], 42, [compare]))
+
+        # Members are mutually recursive and deliberately stored in the
+        # opposite order. Reaching a() must pull both to a fixed point but not
+        # the third unused member.
+        d = os.path.join(semantic, "archive-cycle")
+        os.makedirs(d)
+        a = compile_one(
+            d, "a.c", "int archive_b(int);\n"
+            "int archive_a(int x){ return x ? archive_b(x-1)+3 : 5; }\n", ["-O1"])
+        b = compile_one(
+            d, "b.c", "int archive_a(int);\n"
+            "int archive_b(int x){ return x ? archive_a(x-1)+7 : 11; }\n", ["-O1"])
+        unused = compile_one(d, "unused.c", "int cycle_unused(void){ return 100; }\n", ["-O1"])
+        main_obj = compile_one(
+            d, "main.c", "int archive_a(int);\n"
+            "int mainCRTStartup(void){ return archive_a(4); }\n", ["-O1"])
+        library = os.path.join(d, "cycle.lib")
+        make_archive(library, [b, unused, a])
+        cases.append(("archive-transitive-cycle", d, [main_obj, library], 25, [compare]))
+    else:
+        skipped.extend(["archive-entry-root", "archive-transitive-cycle"])
+
+    if have("llvm-dlltool"):
+        # A locally-built DLL supplies both a function and exported data;
+        # kernel32 supplies ExitProcess. This checks direct imports, data
+        # imports, two DLL descriptors, and actual loader binding under Wine.
+        d = os.path.join(semantic, "imports")
+        os.makedirs(d)
+        fixture_obj = compile_one(
+            d, "fixture.c",
+            "__declspec(dllexport) int shared_value=35;\n"
+            "__declspec(dllexport) int add_shared(int x){ return x+shared_value; }\n",
+            ["-O1"])
+        fixture_dll = os.path.join(d, "fixture.dll")
+        fixture_lib = os.path.join(d, "fixture.lib")
+        r = subprocess.run([
+            "lld-link", "/dll", "/noentry", "/nodefaultlib",
+            f"/out:{fixture_dll}", f"/implib:{fixture_lib}", fixture_obj], capture_output=True)
+        if r.returncode != 0:
+            raise RuntimeError("lld-link could not build fixture DLL: "
+                               + r.stderr.decode("utf8", "replace")[:300])
+        kernel32 = make_import_library(d, "kernel32", ["ExitProcess", "GetCurrentProcessId"])
+        main_obj = compile_one(
+            d, "main.c",
+            "__declspec(dllimport) int shared_value;\n"
+            "__declspec(dllimport) int add_shared(int);\n"
+            "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\n"
+            "void mainCRTStartup(void){ ExitProcess((unsigned)(add_shared(5)+shared_value)); }\n",
+            ["-O1"])
+        expected_imports = {
+            ("fixture.dll", "add_shared"),
+            ("fixture.dll", "shared_value"),
+            ("kernel32.dll", "ExitProcess"),
+        }
+        cases.append(("function-data-multidll-imports", d,
+                      [main_obj, fixture_lib, kernel32], 75,
+                      [imports_check(expected_imports)]))
+    else:
+        skipped.append("function-data-multidll-imports")
+
+    return cases, skipped
+
+
+def run_semantic_case(case, bald, wine, wine_env):
+    name, d, inputs, expected, checks = case
+    bald_exe, lld_exe = os.path.join(d, "bald.exe"), os.path.join(d, "lld.exe")
+    rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", bald_exe, *inputs],
+                        capture_output=True)
+    rl = subprocess.run(["lld-link", "/entry:mainCRTStartup", "/subsystem:console",
+                         "/nodefaultlib", "/opt:noref", f"/out:{lld_exe}", *inputs],
+                        capture_output=True)
+    bad = []
+    if rl.returncode != 0:
+        bad.append("lld-link failed: " + rl.stderr.decode("utf8", "replace")[:300])
+    if rb.returncode != 0:
+        bad.append("bald failed: " + rb.stderr.decode("utf8", "replace")[:300])
+    if bad:
+        return bad, 0, 0
+    try:
+        for check in checks:
+            bad.extend(check(bald_exe, lld_exe))
+    except ValueError as error:
+        bad.append(str(error))
+
+    wine_runs = wine_passed = 0
+    if wine:
+        bald_run = subprocess.run([wine, bald_exe], cwd=d, env=wine_env, capture_output=True)
+        lld_run = subprocess.run([wine, lld_exe], cwd=d, env=wine_env, capture_output=True)
+        wine_runs = 1
+        if bald_run.returncode == expected and lld_run.returncode == expected:
+            wine_passed = 1
+        if bald_run.returncode != expected:
+            bad.append(f"Wine exit code: bald {bald_run.returncode}, expected {expected}")
+        if lld_run.returncode != expected:
+            bad.append(f"Wine exit code: lld {lld_run.returncode}, expected {expected}")
+    return bad, wine_runs, wine_passed
+
+
 def main():
     iters = int(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else 30
     seed = 0
-    keep = "--keep" in sys.argv
+    keep_inputs = "--keep" in sys.argv
     if "--seed" in sys.argv:
         seed = int(sys.argv[sys.argv.index("--seed") + 1])
     bald = BALD
@@ -332,49 +599,53 @@ def main():
         wine_env = os.environ.copy()
         wine_env.update({"WINEPREFIX": wine_prefix, "WINEARCH": "win64",
                          "WINEDEBUG": "-all"})
+    try:
+        semantic_cases, semantic_skipped = make_semantic_cases(root, have)
+    except RuntimeError as error:
+        print(f"semantic case setup FAILED: {error}")
+        if not keep_inputs:
+            shutil.rmtree(root, ignore_errors=True)
+        else:
+            print(f"inputs preserved in {root}")
+        return 1
+
     bad_runs = 0
+    semantic_bad = 0
+    for case in semantic_cases:
+        name = case[0]
+        bad, ran, passed = run_semantic_case(case, bald, wine, wine_env)
+        wine_runs += ran
+        wine_passed += passed
+        if bad:
+            semantic_bad += 1
+            bad_runs += 1
+            keep_inputs = True
+            print(f"[semantic:{name}] MISMATCH, inputs in {case[1]}")
+            for message in bad:
+                print(f"     {message}")
+        else:
+            print(f"[semantic:{name}] ok")
+    for name in semantic_skipped:
+        print(f"[semantic:{name}] skipped: required LLVM archive/import tool unavailable")
+    sys.stdout.flush()
+
+    random_bad = 0
     skipped = 0
     for it in range(iters):
         d = os.path.join(root, f"it{it}")
         os.makedirs(d, exist_ok=True)
         srcs, expected = gen_program(rng, d)
-        # No -ffunction-sections: it turns every function into its own COMDAT,
-        # and the two linkers then ORDER those sections differently (bald puts
-        # the first COMDAT it sees at the front of .text, lld-link does not).
-        # A PE image carries no symbol table, so <section+offset> cannot tell
-        # "ordered differently" from "resolved to the wrong function" — both
-        # show up as a shifted target. Re-enabling it needs the callee
-        # identified by CONTENT (hash the bytes at the target) rather than by
-        # address; until then, comparing nothing beats comparing noise.
-        # Neither -ffunction-sections nor a static library is in this set, and
-        # the reason is the same for both: they change the order of .DATA
-        # contributions as well as .text. The function-level comparison below
-        # made .text ordering a non-issue, but a function that reads a global
-        # still renders as <.data+off>, and the same variable lands at a
-        # different offset in each image. Identifying the datum by CONTENT does
-        # not work either — hashing the bytes at the target bleeds into the
-        # NEIGHBOURING variable, which is itself ordered differently, and that
-        # attempt made the mismatch count worse (16 -> 19 on the same seed).
-        # It needs the target's SIZE, which the image does not record. Until
-        # then these stay out, and archive extraction is covered by
-        # static_archive_members_are_pulled_lazily in tests/pe.rs.
+        # Archives and function-section COMDATs reorder .data contributions,
+        # whose sizes a stripped PE image does not retain. Putting those shapes
+        # into this random positional-data comparison creates false positives;
+        # the deterministic semantic matrix above covers them with programs
+        # and comparators designed to be independent of contribution order.
         extra = rng.choice([["-O1"], ["-O2"], ["-O0"]])
         objs = compile_objs(d, srcs, extra)
         if objs is None:
             skipped += 1
             continue
-        # Half the runs link the non-main objects out of a static library, so
-        # archive extraction (and its reachability fixpoint) is exercised.
-        link_inputs = objs
-        if False and shutil.which("llvm-lib"):
-            lib = os.path.join(d, "tus.lib")
-            members = [o for o in objs if os.path.basename(o) != "main.obj"]
-            keep = [o for o in objs if os.path.basename(o) == "main.obj"]
-            if subprocess.run(["llvm-lib", f"/out:{lib}"] + members,
-                              capture_output=True).returncode == 0:
-                link_inputs = keep + [lib]
-        else:
-            link_inputs = [o for o in objs if os.path.basename(o) != "unref.obj"]
+        link_inputs = [o for o in objs if os.path.basename(o) != "unref.obj"]
         be, le = os.path.join(d, "bald.exe"), os.path.join(d, "lld.exe")
         rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", be] + link_inputs,
                             capture_output=True)
@@ -393,12 +664,14 @@ def main():
             print(f"[{it}] bald FAILED where lld-link succeeded ({' '.join(extra)})\n"
                   f"     {rb.stderr.decode('utf8', 'replace')[:200]}")
             bad_runs += 1
+            random_bad += 1
             continue
         try:
             bad = compare(be, le)
         except ValueError as e:
             print(f"[{it}] bald produced an unparseable image: {e}")
             bad_runs += 1
+            random_bad += 1
             continue
         if wine and not bad:
             bald_run = subprocess.run([wine, be], cwd=d, env=wine_env,
@@ -414,23 +687,29 @@ def main():
                 bad.append(f"Wine exit code: lld {lld_run.returncode}, expected {expected}")
         if bad:
             bad_runs += 1
+            random_bad += 1
             print(f"[{it}] MISMATCH ({' '.join(extra)}), inputs in {d}")
             for m in bad:
                 print(f"     {m}")
-            keep = True
+            keep_inputs = True
         if (it + 1) % 10 == 0:
-            print(f"[{it+1}/{iters}] ok" if not bad_runs else f"[{it+1}/{iters}] {bad_runs} bad")
+            print(f"[random:{it+1}/{iters}] ok" if not random_bad
+                  else f"[random:{it+1}/{iters}] {random_bad} bad")
             sys.stdout.flush()
-    compared = iters - bad_runs - skipped
-    print(f"\ndone: {compared}/{iters} compared and agreed with lld-link"
+    semantic_compared = len(semantic_cases) - semantic_bad
+    compared = iters - random_bad - skipped
+    print(f"\nsemantic: {semantic_compared}/{len(semantic_cases)} compared and agreed with lld-link"
+          + (f" ({len(semantic_skipped)} skipped: {', '.join(semantic_skipped)})"
+             if semantic_skipped else ""))
+    print(f"random: {compared}/{iters} compared and agreed with lld-link"
           + (f" ({skipped} skipped: input did not build, or lld-link declined it)" if skipped else ""))
     if wine:
         print(f"runtime: {wine_passed}/{wine_runs} generated cases returned the expected result under Wine")
     else:
         print("runtime: skipped (Wine unavailable or --no-wine); structural comparison only")
-    if compared == 0:
+    if compared + semantic_compared == 0:
         print("NOTHING WAS COMPARED — this is a loud skip, not a pass")
-    if not keep:
+    if not keep_inputs:
         shutil.rmtree(root, ignore_errors=True)
     else:
         print(f"inputs preserved in {root}")
