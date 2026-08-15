@@ -8,9 +8,9 @@
 # skip-passes). The census counts and lists them so a skip is a visible,
 # deliberate state instead of a silent pass.
 #
-# --full additionally runs the differential sweep (bald vs GNU ld on
-# randomized program shapes), the incremental soak, and the self-host build
-# (bald links bald, byte-identical to the reference link).
+# --full additionally runs the native and cross-architecture differential
+# sweeps, fuzzers, the incremental soak, and the self-host build (bald links
+# bald, byte-identical to the reference link).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -66,6 +66,9 @@ if [ "$FULL" = 1 ]; then
     echo
     echo "== differential sweep (6 semantic + 50 randomized vs GNU ld) =="
     python3 scripts/difftest.py 50 || exit 1
+    echo
+    echo "== differential sweep (AArch64/RISC-V, 5 semantic each vs GNU ld) =="
+    python3 scripts/difftest-cross.py || exit 1
     echo
     echo "== differential sweep (PE, 8 semantic + 30 randomized vs lld-link) =="
     python3 scripts/difftest-pe.py 30 || exit 1

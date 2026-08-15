@@ -279,6 +279,13 @@ relaxed `.text` matches ld.lld's size byte-for-byte. The marginal
 GP-relative and TLS-local-exec relaxations are not yet performed, so
 output is occasionally a couple of instructions larger — always correct.
 
+Both cross backends are executed under qemu-user and differentially checked
+against their GNU linkers. Identical objects cover static relocations (plus
+RISC-V call relaxation), PIE function/data/TLS imports, shared-library lazy
+binding and interposition, IFUNC/IRELATIVE, and C++ exceptions across a DSO;
+normalized dynamic symbols, relocations, dependencies, TLS, and RELRO metadata
+are checked alongside explicit runtime results.
+
 See [DESIGN.md](DESIGN.md) for the architecture, the performance
 techniques adopted from mold and wild, and the roadmap (macOS/Mach-O
 support is the next major target).

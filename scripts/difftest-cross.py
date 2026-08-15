@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""Differential AArch64/RISC-V ELF correctness under qemu-user.
+
+Identical cross-compiled objects are linked by bald and GNU ld.bfd. Both
+outputs must satisfy explicit runtime oracles, and normalized ELF metadata is
+compared where layout differences do not matter. The matrix covers static
+relocations, PIE function/data/TLS imports, lazy binding and interposition,
+IFUNC/IRELATIVE, and C++ exceptions across a DSO boundary.
+
+Usage: difftest-cross.py [--target all|aarch64|riscv64] [--bald PATH]
+"""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+
+import difftest as native
+
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BALD = os.path.join(ROOT, "target", "release", "bald")
+
+
+@dataclass(frozen=True)
+class Target:
+    name: str
+    prefix: str
+    qemu: str
+    sysroot: str
+    machine: str
+    reloc_prefix: str
+    compile_flags: tuple[str, ...] = ()
+
+    @property
+    def cc(self):
+        return f"{self.prefix}gcc"
+
+    @property
+    def cxx(self):
+        return f"{self.prefix}g++"
+
+    @property
+    def objdump(self):
+        return f"{self.prefix}objdump"
+
+    def compile(self, d, name, body, *, cxx=False, flags=()):
+        return native.compile_source(
+            d,
+            name,
+            body,
+            compiler=self.cxx if cxx else self.cc,
+            flags=(*self.compile_flags, *flags),
+        )
+
+    def execute(self, path, expected, preload=None):
+        env = dict(os.environ)
+        env["QEMU_LD_PREFIX"] = self.sysroot
+        env["LD_LIBRARY_PATH"] = os.path.dirname(path)
+        env.pop("LD_PRELOAD", None)
+        if preload:
+            # LD_PRELOAD on qemu itself would try to load a guest DSO into the
+            # host process. QEMU_SET_ENV passes it to the emulated process.
+            env["QEMU_SET_ENV"] = f"LD_PRELOAD={preload}"
+        r = subprocess.run(
+            [self.qemu, path], capture_output=True, text=True, env=env, timeout=20
+        )
+        if r.returncode != 0 or r.stdout != expected:
+            raise native.SemanticFailure(
+                f"{self.name}/{os.path.basename(path)} runtime mismatch: "
+                f"rc={r.returncode}, stdout={r.stdout!r}, expected={expected!r}, "
+                f"stderr={r.stderr[-600:]!r}"
+            )
+
+
+TARGETS = {
+    "aarch64": Target(
+        "aarch64",
+        "aarch64-linux-gnu-",
+        "qemu-aarch64-static",
+        "/usr/aarch64-linux-gnu",
+        "AArch64",
+        "R_AARCH64_",
+    ),
+    "riscv64": Target(
+        "riscv64",
+        "riscv64-linux-gnu-",
+        "qemu-riscv64-static",
+        "/usr/riscv64-linux-gnu",
+        "RISC-V",
+        "R_RISCV_",
+        ("-march=rv64gc", "-mabi=lp64d"),
+    ),
+}
+
+
+def target_available(t):
+    missing = [
+        tool
+        for tool in (t.cc, t.cxx, t.objdump, t.qemu)
+        if shutil.which(tool) is None
+    ]
+    if not os.path.isdir(t.sysroot):
+        missing.append(t.sysroot)
+    if missing:
+        print(f"skipping: {t.name} cross differential tools missing: {', '.join(missing)}")
+        return False
+    return True
+
+
+def linkers(stage):
+    return (("bald", [f"-B{stage}"]), ("ref", ["-fuse-ld=bfd"]))
+
+
+def header(path):
+    return native.readelf(path, "-hW")
+
+
+def custom_metadata(path, names, library_prefixes=()):
+    dyn_names = {
+        name.split("@", 1)[0]
+        for _typ, _bind, _ndx, name in native.dynamic_symbol_rows(path)
+        if name.split("@", 1)[0] in names
+    }
+    reltext = native.readelf(path, "-rW")
+    reloc_names = {name for name in names if name in reltext}
+    needed = {
+        name
+        for name in native.needed_libraries(path)
+        if any(name.startswith(prefix) for prefix in library_prefixes)
+    }
+    return dyn_names, reloc_names, needed
+
+
+def assert_machine(t, path, elf_type):
+    text = header(path)
+    type_line = next((line for line in text.splitlines() if "Type:" in line), "")
+    if t.machine not in text or elf_type not in type_line:
+        raise native.SemanticFailure(
+            f"{t.name}/{os.path.basename(path)} has wrong ELF header:\n{text}"
+        )
+
+
+def static_sources(t):
+    if t.name == "aarch64":
+        start = r"""
+extern long feature_data;
+extern int verify(long);
+void _start(void) {
+    int rc = verify(feature_data);
+    register long x8 asm("x8") = 93;
+    register long x0 asm("x0") = rc;
+    asm volatile("svc #0" :: "r"(x8), "r"(x0));
+}
+"""
+    else:
+        start = r"""
+extern long feature_data;
+extern int verify(long);
+void _start(void) {
+    int rc = verify(feature_data);
+    register long a7 asm("a7") = 93;
+    register long a0 asm("a0") = rc;
+    asm volatile("ecall" :: "r"(a7), "r"(a0));
+}
+"""
+    definitions = """
+long feature_data = 35;
+__attribute__((noinline)) int add7(int x) { return x + 7; }
+int (*feature_ptr)(int) = add7;
+__attribute__((noinline)) int verify(long x) { return feature_ptr((int)x) == 42 ? 0 : 1; }
+"""
+    return start, definitions
+
+
+def static_relocations(t, d, stage):
+    start_src, defs_src = static_sources(t)
+    extra = ("-O1", "-ffreestanding", "-fno-pic", "-mrelax") if t.name == "riscv64" else (
+        "-O1",
+        "-ffreestanding",
+        "-fno-pic",
+    )
+    start = t.compile(d, "start.c", start_src, flags=extra)
+    defs = t.compile(d, "defs.c", defs_src, flags=extra)
+    if t.name == "riscv64":
+        input_relocs = native.readelf(start, "-rW")
+        if "R_RISCV_CALL_PLT" not in input_relocs or "R_RISCV_RELAX" not in input_relocs:
+            raise native.SemanticFailure("riscv64 static fixture lacks CALL_PLT+RELAX")
+
+    outputs = {}
+    for linker, picker in linkers(stage):
+        exe = os.path.join(d, f"static.{linker}")
+        native.link_output(
+            d,
+            t.cc,
+            exe,
+            [start, defs],
+            picker,
+            ("-nostdlib", "-static", "-no-pie", "-Wl,-e,_start"),
+        )
+        t.execute(exe, "")
+        assert_machine(t, exe, "EXEC")
+        outputs[linker] = exe
+
+    if t.name == "riscv64":
+        # Both linkers must consume the blessed auipc+jalr CALL_PLT pair into
+        # one in-range jal. Total .text size is intentionally not compared:
+        # GNU ld and bald make different, legal padding/layout choices around
+        # unrelated functions; executing both catches bad ALIGN fix-ups.
+        for linker, exe in outputs.items():
+            dis = native.checked([t.objdump, "-d", exe], d, "objdump").stdout
+            call = next((line for line in dis.splitlines() if "<verify>" in line and ":" in line), "")
+            if not re.search(r"\bjal\b", call):
+                raise native.SemanticFailure(f"{linker}: call to verify was not relaxed to jal: {call}")
+
+
+def dynamic_imports(t, d, stage):
+    lib = t.compile(
+        d,
+        "features.c",
+        "int feature_data=30; __thread int feature_tls=9;\n"
+        "int feature_fn(int x){ return x+7; }\n",
+        flags=("-O2", "-fPIC"),
+    )
+    main = t.compile(
+        d,
+        "features-main.c",
+        "#include <stdio.h>\nextern int feature_data, feature_fn(int); "
+        "extern __thread int feature_tls;\n"
+        "int main(void){ feature_tls+=3; int v=feature_fn(5)+feature_data+feature_tls; "
+        "printf(\"features=%d\\n\",v); return v==54?0:1; }\n",
+        flags=("-O2", "-fPIE"),
+    )
+    signatures = {}
+    names = {"feature_fn", "feature_data", "feature_tls"}
+    for linker, picker in linkers(stage):
+        outdir = os.path.join(d, linker)
+        os.makedirs(outdir)
+        so = os.path.join(outdir, "libfeatures.so")
+        native.link_output(
+            d,
+            t.cc,
+            so,
+            [lib],
+            picker,
+            ("-shared", "-Wl,-soname,libfeatures.so"),
+        )
+        exe = os.path.join(outdir, "features")
+        native.link_output(
+            d,
+            t.cc,
+            exe,
+            [main, so],
+            picker,
+            ("-pie", "-Wl,-z,relro", "-Wl,-rpath,$ORIGIN"),
+        )
+        t.execute(exe, "features=54\n")
+        assert_machine(t, exe, "DYN")
+        phdrs = native.readelf(exe, "-lW")
+        if "GNU_RELRO" not in phdrs or "TLS" not in native.readelf(so, "-lW"):
+            raise native.SemanticFailure(f"{t.name}/{linker}: RELRO or DSO PT_TLS missing")
+        relocs = native.readelf(exe, "-rW")
+        if t.reloc_prefix not in relocs:
+            raise native.SemanticFailure(f"{t.name}/{linker}: target dynamic relocations missing")
+        signatures[linker] = custom_metadata(exe, names, ("libfeatures",))
+        dyn_names, reloc_names, needed = signatures[linker]
+        if dyn_names != names or reloc_names != names or needed != {"libfeatures.so"}:
+            raise native.SemanticFailure(
+                f"{t.name}/{linker}: incomplete import metadata: {signatures[linker]}"
+            )
+    if signatures["bald"] != signatures["ref"]:
+        raise native.SemanticFailure(f"{t.name}: normalized import metadata differs")
+
+
+def lazy_interposition(t, d, stage):
+    lib = t.compile(
+        d,
+        "interpose-lib.c",
+        "__attribute__((noinline)) int helper(int x){return x+1;}\n"
+        "int compute(int x){return helper(x)*10;}\n",
+        flags=("-O2", "-fPIC"),
+    )
+    preload = t.compile(
+        d,
+        "preload.c",
+        "int helper(int x){return x+1000;}\n",
+        flags=("-O2", "-fPIC"),
+    )
+    main = t.compile(
+        d,
+        "interpose-main.c",
+        "#include <stdio.h>\nextern int compute(int);\n"
+        "int main(void){printf(\"interpose=%d\\n\",compute(5));return 0;}\n",
+        flags=("-O2",),
+    )
+    pre_so = os.path.join(d, "libpreload.so")
+    native.link_output(d, t.cc, pre_so, [preload], ["-fuse-ld=bfd"], ("-shared",))
+
+    signatures = {}
+    for linker, picker in linkers(stage):
+        outdir = os.path.join(d, linker)
+        os.makedirs(outdir)
+        so = os.path.join(outdir, "libinterpose.so")
+        native.link_output(
+            d,
+            t.cc,
+            so,
+            [lib],
+            picker,
+            ("-shared", "-Wl,-soname,libinterpose.so", "-Wl,-z,relro"),
+        )
+        exe = os.path.join(outdir, "interpose")
+        native.link_output(
+            d,
+            t.cc,
+            exe,
+            [main, so],
+            picker,
+            ("-no-pie", "-Wl,-z,relro", "-Wl,-rpath,$ORIGIN"),
+        )
+        t.execute(exe, "interpose=60\n")
+        t.execute(exe, "interpose=10050\n", pre_so)
+        dynamic = native.readelf(so, "-dW")
+        relocs = native.readelf(so, "-rW")
+        if "BIND_NOW" in dynamic or "GNU_RELRO" not in native.readelf(so, "-lW"):
+            raise native.SemanticFailure(f"{t.name}/{linker}: not a lazy partial-RELRO DSO")
+        if not any("JUMP_SLOT" in line and "helper" in line for line in relocs.splitlines()):
+            raise native.SemanticFailure(f"{t.name}/{linker}: helper lacks JUMP_SLOT")
+        signatures[linker] = custom_metadata(so, {"helper"})[:2]
+    if signatures["bald"] != signatures["ref"]:
+        raise native.SemanticFailure(f"{t.name}: normalized interposition metadata differs")
+
+
+def ifunc_irelative(t, d, stage):
+    definition = t.compile(
+        d,
+        "ifunc-def.c",
+        "static int real(int x){return x+100;}\n"
+        "static int (*resolve(void))(int){return real;}\n"
+        "int chosen(int) __attribute__((ifunc(\"resolve\")));\n",
+        flags=("-O2", "-fPIC"),
+    )
+    use = t.compile(
+        d,
+        "ifunc-main.c",
+        "#include <stdio.h>\nextern int chosen(int); static int (*fp)(int)=chosen;\n"
+        "int main(void){int v=chosen(5)+fp(6);printf(\"ifunc=%d\\n\",v);return v==211?0:1;}\n",
+        flags=("-O2", "-fPIE"),
+    )
+    for linker, picker in linkers(stage):
+        exe = os.path.join(d, f"ifunc.{linker}")
+        native.link_output(d, t.cc, exe, [definition, use], picker, ("-pie",))
+        t.execute(exe, "ifunc=211\n")
+        relocs = native.readelf(exe, "-rW")
+        if "IRELATIVE" not in relocs or t.reloc_prefix not in relocs:
+            raise native.SemanticFailure(f"{t.name}/{linker}: no target IRELATIVE relocation")
+
+
+def cxx_exceptions(t, d, stage):
+    thrower = t.compile(
+        d,
+        "thrower.cpp",
+        "#include <stdexcept>\nextern \"C\" void throw_value(void){"
+        "throw std::runtime_error(\"cross-matrix\");}\n",
+        cxx=True,
+        flags=("-O2", "-fPIC"),
+    )
+    catcher = t.compile(
+        d,
+        "catcher.cpp",
+        "#include <cstdio>\n#include <stdexcept>\n#include <string>\n"
+        "extern \"C\" void throw_value(void);\n"
+        "int main(){try{throw_value();}catch(const std::runtime_error&e){"
+        "if(std::string(e.what())==\"cross-matrix\"){puts(\"caught\");return 0;}}return 1;}\n",
+        cxx=True,
+        flags=("-O2",),
+    )
+    for linker, picker in linkers(stage):
+        outdir = os.path.join(d, linker)
+        os.makedirs(outdir)
+        so = os.path.join(outdir, "libthrow.so")
+        native.link_output(
+            d, t.cxx, so, [thrower], picker, ("-shared", "-Wl,-soname,libthrow.so")
+        )
+        exe = os.path.join(outdir, "catcher")
+        native.link_output(
+            d, t.cxx, exe, [catcher, so], picker, ("-Wl,-rpath,$ORIGIN",)
+        )
+        t.execute(exe, "caught\n")
+        for image in (exe, so):
+            sections = native.readelf(image, "-SW")
+            if ".eh_frame" not in sections or ".eh_frame_hdr" not in sections:
+                raise native.SemanticFailure(
+                    f"{t.name}/{linker}/{os.path.basename(image)}: unwind sections missing"
+                )
+        if "libthrow.so" not in native.needed_libraries(exe):
+            raise native.SemanticFailure(f"{t.name}/{linker}: libthrow DT_NEEDED missing")
+
+
+CASES = (
+    ("static-relocations-and-relaxation", static_relocations),
+    ("pie-function-data-tls-imports", dynamic_imports),
+    ("shared-lazy-binding-interposition", lazy_interposition),
+    ("ifunc-irelative", ifunc_irelative),
+    ("cross-dso-cxx-exceptions", cxx_exceptions),
+)
+
+
+def run_target(t, bald):
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix=f"difftest-{t.name}-") as root:
+        stage = os.path.join(root, "bald-ld")
+        os.makedirs(stage)
+        os.symlink(os.path.abspath(bald), os.path.join(stage, "ld"))
+        for i, (name, case) in enumerate(CASES, 1):
+            d = os.path.join(root, name)
+            os.makedirs(d)
+            try:
+                case(t, d, stage)
+                print(f"[{t.name} {i}/{len(CASES)}] {name}: ok")
+            except (OSError, subprocess.TimeoutExpired, native.SemanticFailure) as e:
+                failures += 1
+                print(f"[{t.name} {i}/{len(CASES)}] {name}: FAIL\n  {e}")
+    return failures
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", choices=("all", *TARGETS), default="all")
+    parser.add_argument("--bald", default=BALD)
+    args = parser.parse_args()
+    if not os.path.exists(args.bald):
+        raise SystemExit(f"build the release binary first ({args.bald} missing)")
+
+    selected = TARGETS.values() if args.target == "all" else (TARGETS[args.target],)
+    selected = [t for t in selected if target_available(t)]
+    if not selected:
+        print("skipping: no cross-ELF target can be tested")
+        return
+    failures = sum(run_target(t, args.bald) for t in selected)
+    total = len(selected) * len(CASES)
+    print(f"done: {total - failures}/{total} cross-ELF semantic cases passed")
+    raise SystemExit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
