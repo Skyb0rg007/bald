@@ -50,6 +50,77 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 316): fuzz the LTO plugin's resolution path
+
+Round 315 was found by an application rather than by a fuzzer, and the reason
+was structural: `fuzz-dynamic-semantic.py` built every input from assembly, so
+no case it could generate was ever an LTO link and the plugin's resolution
+path was unreachable. Roughly a third of its cases are now LTO links. Their
+sources are C compiled to slim IR — `.text` empty, `.gnu.lto_*` present — and
+the link runs through the compiler driver, because the GCC plugin needs the
+lto-wrapper argv only a driver supplies and asserts without it. Each linker
+under test is reached through a `-B` directory whose `ld` is that linker.
+
+The new cases reach a decision no assembled case can: whether the linker
+claims a definition as a root, and therefore whether the plugin keeps it at
+all. Nearly every LTO case puts a definition in exactly the state both LTO
+defects hid in — exported by the executable, referenced by nothing in the
+link.
+
+The second case of the first run was a finding, and the same shape as round
+315 one level up. An executable definition that shadows a symbol a linked
+library exports is dynamic on its own, so the library's references reach the
+executable's copy. To the plugin that same definition is an unreferenced
+function, and Bald's claim covered `-shared`, `--export-dynamic`, `-r` and the
+dynamic list but not the shadowing rule, so the plugin deleted it and the
+export went with it. Names a linked shared object defines are now roots.
+
+The round also corrected round 315's own judgement. That round made
+`--dynamic-list-data` claim every prevailing definition, reasoning that
+over-preserving could only inhibit dead-stripping. GNU ld does not do that,
+and measuring both settled it: under LTO a named list survives, while the type
+rule reaches nothing, because a plugin symbol carries no ELF type. Bald claims
+named patterns only now, and agrees with GNU in both modes.
+
+One further difference belongs to the generator rather than to a linker. Under
+`-fpie` a compiler addresses extern data directly, because the definition may
+turn out to be the executable's own, so C cases produce copy relocations in
+PIE links that the assembly generator never made. The model derives copy
+relocations from the reference form instead of from PIE.
+
+Three campaigns against the shipping binary and the full gate covered 8,313
+cases against the final design (4,165 PIE, 4,148 non-PIE), representing 33,252
+executed final programs. 2,932 were LTO links, and 2,783 of those put a
+definition in the unreferenced-but-exported state where both LTO defects hid.
+No further Bald finding occurred.
+
+The full gate is green with 199 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all seventeen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips. A fixed regression covers the shadowing rule under LTO and fails on the
+previous binary.
+
+The PGO profile is deliberately unchanged, and the gate below is what settled
+that. Rebuilding this round's source against the committed profile moved every
+row by +0.00% except musl +0.07% and W6 incremental-null +0.47%: the change
+touches only the plugin's resolution path, which the training corpus does not
+exercise. Retraining was measured twice on the same source and disagreed with
+itself by more than the change is worth — W10 came out +2.03% once and +0.74%
+the second time, the first while fuzz campaigns were loading the host — so the
+retraining step carries about a percentage point of drift in either direction.
+Shipping a retrained profile would have meant a uniformly worse binary and a
+noisier record for no source-attributable reason. The control is commit
+`a43bf7a`'s shipping binary
+`f43520c69d3b44215429baa8f0b298fac9f35bd73baae9b650061150b8538cfe`;
+this round ships
+`05c54449235d7f16cf78df1d4f0244474524fdd09582c35175df5a024d07ac81`
+against the unchanged profile
+`23db1e6b850b6025e74de1d1086195f2e088aa6f34622212888d00e13762cc9c`.
+The deterministic gate is
+`/tmp/bald-lto-fuzz-round316-perf-gate.txt`, and the full-test log
+is `/tmp/bald-lto-fuzz-round316-full-test.txt`.
+
 ## Update - 2026-08-17 (round 315): GDB relinked, and what that found
 
 Round 294 demoted GDB to a scheduler diagnostic because Bald could not link

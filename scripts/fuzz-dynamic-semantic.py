@@ -26,6 +26,13 @@ Bald must then match it as the library producer, as the executable producer,
 and as both.  `readelf` must expose exactly the modeled dynamic-symbol exports,
 `R_X86_64_COPY` set and canonical-PLT set.
 
+Roughly a third of cases are LTO links: the sources are C compiled to slim IR
+and the link runs through the compiler driver, because the GCC plugin needs
+the lto-wrapper argv only a driver supplies.  Those cases reach a decision no
+assembled case can — whether the linker claims a definition as a root, and so
+whether the plugin keeps it at all — and a compiler addresses extern data
+directly under `-fpie`, so they also produce copy relocations in PIE links.
+
 Both dynamic-list families take part: `--dynamic-list`, `--dynamic-list-data`
 and the two C++ variants, which also bind a library's unlisted exports
 directly, and `--export-dynamic-symbol[-list]`, which names the same kind of
@@ -326,9 +333,12 @@ def list_is_explicit(spec):
     return spec["mode"] not in ("none", "dynamic-list-data")
 
 
-def list_matches(spec, symbol):
+def list_matches(spec, symbol, *, names_only=False):
     if spec["mode"] == "dynamic-list-data":
-        return symbol["kind"] == "data"
+        # Under LTO the type rule reaches nothing: the plugin reports no ELF
+        # type, so neither linker can claim data as a root at that point, and
+        # an unreferenced definition is gone before the export set is built.
+        return symbol["kind"] == "data" and not names_only
     # The C++ families name mangled operator-new and typeinfo symbols, which
     # no generated name can be: they contribute symbolic binding and no
     # exceptions at all.
@@ -399,14 +409,21 @@ def binds_locally(symbol, bsymbolic, library_list):
     return bsymbolic != "none" or list_is_symbolic(library_list)
 
 
-def model_case(symbols, bsymbolic, pie, export_dynamic, library_list, program_list):
+def model_case(symbols, bsymbolic, pie, export_dynamic, library_list, program_list, lto):
     """Predict every observable: exports, copy relocations and exit status."""
     total = 0
     for symbol in symbols:
         index = symbol["index"]
         local = binds_locally(symbol, bsymbolic, library_list)
+        # A copy relocation appears wherever the executable's reference is
+        # direct rather than GOT-mediated. The assembly generator makes that
+        # choice itself, and only outside PIE; a compiler under -fpie still
+        # addresses extern data directly, because the definition may turn out
+        # to be the executable's own, so a C case gets one either way.
         copy_reloc = (
-            symbol["role"] == "reference" and symbol["kind"] == "data" and not pie
+            symbol["role"] == "reference"
+            and symbol["kind"] == "data"
+            and (lto or not pie)
         )
         symbol["copy_reloc"] = copy_reloc
         symbol["local_binding"] = local
@@ -420,7 +437,7 @@ def model_case(symbols, bsymbolic, pie, export_dynamic, library_list, program_li
         exe_exports = symbol["role"] == "define" and (
             export_dynamic
             or symbol["visibility"] != "hidden"
-            or list_matches(program_list, symbol)
+            or list_matches(program_list, symbol, names_only=lto)
         )
         symbol["exe_exported"] = exe_exports
 
@@ -438,7 +455,7 @@ def model_case(symbols, bsymbolic, pie, export_dynamic, library_list, program_li
             probe = symbol["exe_written"]
         elif not local and exe_exports:
             probe = symbol["exe_value"]
-        elif symbol["role"] == "reference" and pie:
+        elif symbol["role"] == "reference" and not copy_reloc:
             # No copy: the executable wrote the library's own storage.
             probe = symbol["exe_written"]
         else:
@@ -530,6 +547,144 @@ def copy_relocations(path, case, *, candidate=False):
     return names
 
 
+def c_visibility(symbol):
+    if symbol["visibility"] == "default":
+        return ""
+    return f'__attribute__((visibility("{symbol["visibility"]}"))) '
+
+
+def library_source_c(symbols):
+    """The library, as C compiled to LTO IR rather than assembled.
+
+    Same shape as the assembly generator: every symbol is defined, and every
+    probe reads it back through the library's own reference. GCC defaults to
+    -fsemantic-interposition, so an interposable symbol keeps its PLT/GOT
+    reference here exactly as the hand-written version does.
+    """
+    lines = []
+    for symbol in symbols:
+        vis = c_visibility(symbol)
+        if symbol["kind"] == "func":
+            lines.append(f'{vis}int {symbol["name"]}(void) {{ return {symbol["dso_value"]}; }}')
+        else:
+            lines.append(f'{vis}int {symbol["name"]} = {symbol["dso_value"]};')
+    for symbol in symbols:
+        name, probe = symbol["name"], probe_name(symbol)
+        body = f"{name}()" if symbol["kind"] == "func" else name
+        lines.append(f"int {probe}(void) {{ return {body}; }}")
+    for symbol in symbols:
+        if symbol["address_taken"]:
+            lines.append(
+                f'void *{address_probe_name(symbol)}(void)'
+                f' {{ return (void *)&{symbol["name"]}; }}'
+            )
+    return "\n".join(lines) + "\n"
+
+
+EXIT_HELPER = """
+static __inline__ void exit_now(int code) {
+  __asm__ __volatile__("syscall" :: "a"(60), "D"(code) : "memory");
+  __builtin_unreachable();
+}
+"""
+
+
+def program_source_c(symbols, pie):
+    lines = []
+    for symbol in symbols:
+        if symbol["role"] == "define":
+            if symbol["kind"] == "func":
+                lines.append(
+                    f'int {symbol["name"]}(void) {{ return {symbol["exe_value"]}; }}'
+                )
+            else:
+                lines.append(f'int {symbol["name"]} = {symbol["exe_value"]};')
+        elif symbol["role"] == "reference":
+            if symbol["kind"] == "func":
+                lines.append(f'extern int {symbol["name"]}(void);')
+            else:
+                lines.append(f'extern int {symbol["name"]};')
+    for symbol in symbols:
+        lines.append(f"extern int {probe_name(symbol)}(void);")
+        if symbol["address_taken"]:
+            lines.append(f"extern void *{address_probe_name(symbol)}(void);")
+    lines.append(EXIT_HELPER)
+    lines.append("void _start(void) {")
+    lines.append("  int total = 0;")
+    referenced = [symbol for symbol in symbols if symbol["role"] == "reference"]
+    for symbol in referenced:
+        if symbol["kind"] == "data":
+            lines.append(f'  total += {weight(symbol["index"])} * {symbol["name"]};')
+    for symbol in referenced:
+        if symbol["kind"] == "data":
+            lines.append(f'  {symbol["name"]} = {symbol["exe_written"]};')
+    for symbol in referenced:
+        if symbol["kind"] == "func":
+            lines.append(
+                f'  total += {weight(symbol["index"])} * {symbol["name"]}();'
+            )
+    for symbol in symbols:
+        lines.append(
+            f'  total += {weight(symbol["index"])} * {probe_name(symbol)}();'
+        )
+    for symbol in symbols:
+        if symbol["address_taken"]:
+            lines.append(
+                f'  if ((void *)&{symbol["name"]} == {address_probe_name(symbol)}())'
+                f' total += {weight(symbol["index"]) * 7};'
+            )
+    lines.append("  exit_now(total & 255);")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def compile_lto(case, stem, source, *, pic, pie):
+    """Compile one C source to a slim LTO object (IR, no machine code)."""
+    write(case / f"{stem}.c", source)
+    flags = ["-O2", "-flto", "-fno-fat-lto-objects", "-ffreestanding"]
+    flags.append("-fpic" if pic else ("-fpie" if pie else "-fno-pie"))
+    result = run(["gcc", *flags, "-c", "-o", f"{stem}.o", f"{stem}.c"], cwd=case)
+    require_success(result, f"compiling {stem}")
+
+
+def linker_dir(case, linker, name):
+    """A -B directory whose `ld` is the linker under test.
+
+    An LTO link has to run through the compiler driver: the GCC plugin needs
+    the lto-wrapper argv the driver supplies, and asserts without it.
+    """
+    directory = case / f"driver-{name}"
+    directory.mkdir(exist_ok=True)
+    link = directory / "ld"
+    if not link.exists():
+        link.symlink_to(Path(linker).resolve() if Path(linker).is_absolute() else shutil.which(linker))
+    return directory
+
+
+def link_lto(linker, name, output, case, inputs, args, shared, pie, *, candidate=False):
+    """Drive an LTO link through gcc, with `ld` resolved to the linker tested."""
+    directory = linker_dir(case, linker, name)
+    flags = [f"-B{directory}", "-O2", "-flto", "-nostdlib", "-ffreestanding"]
+    if shared:
+        flags.extend(("-shared", "-fpic"))
+    else:
+        flags.append("-pie" if pie else "-no-pie")
+    # -shared/-pie belong to the driver; everything else is a linker option
+    # and reaches ld in order, multi-token options included.
+    flags.extend(
+        f"-Wl,{argument}"
+        for argument in args
+        if argument not in ("-shared", "-pie")
+    )
+    result = run(
+        ["gcc", *flags, "-o", output, *inputs],
+        cwd=case,
+        candidate=candidate,
+        timeout=60,
+    )
+    require_success(result, f"building {output}", candidate=candidate)
+
+
 def assemble(case, stem, source):
     write(case / f"{stem}.s", source)
     result = run(["cc", "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=case)
@@ -537,7 +692,16 @@ def assemble(case, stem, source):
 
 
 def link_library(
-    linker, output, case, bsymbolic, library_list, *, candidate=False, bald_linker=False
+    linker,
+    output,
+    case,
+    bsymbolic,
+    library_list,
+    lto,
+    name,
+    *,
+    candidate=False,
+    bald_linker=False,
 ):
     args = ["-shared", "-soname", SONAME, "--build-id=none"]
     if bsymbolic == "all":
@@ -547,6 +711,19 @@ def link_library(
     args.extend(list_flags(library_list, case, "library"))
     if bald_linker:
         args.append("--no-fork")
+    if lto:
+        link_lto(
+            linker,
+            name,
+            output,
+            case,
+            ["provider.o"],
+            args,
+            True,
+            False,
+            candidate=candidate,
+        )
+        return
     result = run(
         [linker, *args, "-o", output, "provider.o"],
         cwd=case,
@@ -564,6 +741,8 @@ def link_program(
     pie,
     export_dynamic,
     program_list,
+    lto,
+    name,
     *,
     candidate=False,
     bald_linker=False,
@@ -576,6 +755,19 @@ def link_program(
     args.extend(list_flags(program_list, case, "program"))
     if bald_linker:
         args.append("--no-fork")
+    if lto:
+        link_lto(
+            linker,
+            name,
+            output,
+            case,
+            ["main.o", library],
+            args,
+            False,
+            pie,
+            candidate=candidate,
+        )
+        return
     result = run(
         [linker, *args, "-o", output, "main.o", library],
         cwd=case,
@@ -642,12 +834,21 @@ def generate(case, rng):
     export_dynamic = rng.random() < 0.6
     library_list = generate_list(rng, symbols, for_library=True)
     program_list = generate_list(rng, symbols, for_library=False)
+    lto = rng.random() < 0.35
     expected, library_exports, program_exports, copies, canonical = model_case(
-        symbols, bsymbolic, pie, export_dynamic, library_list, program_list
+        symbols, bsymbolic, pie, export_dynamic, library_list, program_list, lto
     )
 
-    assemble(case, "provider", library_source(symbols))
-    assemble(case, "main", program_source(symbols, pie))
+    # An LTO case feeds the linkers IR instead of machine code, which is the
+    # only way to reach the plugin's resolution path: whether the linker
+    # claims a definition as a root decides whether it survives at all, and
+    # nothing built from assembly can exercise that.
+    if lto:
+        compile_lto(case, "provider", library_source_c(symbols), pic=True, pie=False)
+        compile_lto(case, "main", program_source_c(symbols, pie), pic=False, pie=pie)
+    else:
+        assemble(case, "provider", library_source(symbols))
+        assemble(case, "main", program_source(symbols, pie))
     # A clean run only means something if the interesting states occurred, so
     # each case records which ones it reached and the summary aggregates them.
     coverage = {
@@ -670,6 +871,16 @@ def generate(case, rng):
         "canonical_plt": any(
             symbol["address_taken"] and not pie for symbol in symbols
         ),
+        "lto": lto,
+        # The state both LTO defects hid in: a definition the executable
+        # exports while nothing in the link references it. The plugin deletes
+        # exactly these unless the linker claims them as roots, and no
+        # assembled case can reach the decision at all.
+        "lto_unreferenced_export": lto
+        and any(
+            symbol["role"] == "define" and symbol["exe_exported"]
+            for symbol in symbols
+        ),
         "library_list": library_list["mode"] != "none",
         "program_list": program_list["mode"] != "none",
         # The state the whole option exists for: symbolic binding is on, and a
@@ -688,6 +899,7 @@ def generate(case, rng):
     manifest = {
         "symbols": symbols,
         "bsymbolic": bsymbolic,
+        "lto": lto,
         "library_list": library_list,
         "program_list": program_list,
         "pie": pie,
@@ -702,6 +914,7 @@ def generate(case, rng):
     write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
     return {
         "bsymbolic": bsymbolic,
+        "lto": lto,
         "library_list": library_list,
         "program_list": program_list,
         "pie": pie,
@@ -719,7 +932,15 @@ def fuzz_case(case, bald, loader, rng):
     for producer in ("gnu", "bald"):
         (case / producer).mkdir()
 
-    link_library("ld", f"gnu/{SONAME}", case, plan["bsymbolic"], plan["library_list"])
+    link_library(
+        "ld",
+        f"gnu/{SONAME}",
+        case,
+        plan["bsymbolic"],
+        plan["library_list"],
+        plan["lto"],
+        "gnu",
+    )
     gnu_exports, _ = dynamic_symbols(case / "gnu" / SONAME, case)
     if gnu_exports != plan["library_exports"]:
         raise HarnessError(
@@ -733,6 +954,8 @@ def fuzz_case(case, bald, loader, rng):
         case,
         plan["bsymbolic"],
         plan["library_list"],
+        plan["lto"],
+        "bald",
         candidate=True,
         bald_linker=True,
     )
@@ -759,6 +982,8 @@ def fuzz_case(case, bald, loader, rng):
             plan["pie"],
             plan["export_dynamic"],
             plan["program_list"],
+            plan["lto"],
+            "bald" if bald_linker else "gnu",
             candidate=candidate,
             bald_linker=bald_linker,
         )
