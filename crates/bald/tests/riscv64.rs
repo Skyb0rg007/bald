@@ -883,3 +883,73 @@ fn shared_library_output() {
         "exports missing:\n{dtext}"
     );
 }
+
+#[test]
+fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
+    // Non-PIC code builds an imported symbol's address with lui/addi, and the
+    // linker owes it one out of the executable's own image: a canonical PLT
+    // for a function, a copy relocation for data. Bald recorded no import at
+    // all for those relocations, so the executable resolved both against
+    // nothing — it disagreed with the library about `&f`, and a write through
+    // imported data faulted. GNU ld emits both; measured on real cross links.
+    if !tools() || !lld_available() {
+        eprintln!("skipping: tools/lld unavailable");
+        return;
+    }
+    let t = R::new();
+    let libo = cc_pic(&t, "lib.c", "int f(void){ return 5; }\nint shared_data = 7;\n");
+    let so = t.path("libimp.so");
+    assert!(
+        Command::new("ld.lld")
+            .args(["-m", "elf64lriscv", "-shared", "-o"])
+            .arg(&so)
+            .arg(&libo)
+            .args(["-soname", "libimp.so"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let cli = t.cc(
+        "client.c",
+        "extern int f(void);\nextern int shared_data;\nvoid *taken;\n\
+         void _start(void){ taken = (void*)&f; shared_data = 9;\n\
+         register long a7 asm(\"a7\")=93, a0 asm(\"a0\")=0; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0)); }\n",
+        "medlow",
+    );
+    let exe = t.path("client.elf");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "--no-pie", "-e", "_start", "-o"])
+        .arg(&exe)
+        .arg(&cli)
+        .arg(&so)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let readelf_out = |args: &[&str]| -> String {
+        let out = Command::new(readelf())
+            .args(args)
+            .arg(&exe)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let relocs = readelf_out(&["-rW"]);
+    assert!(
+        relocs.contains("R_RISCV_COPY") && relocs.contains("shared_data"),
+        "a non-PIC write to imported data needs a copy relocation:\n{relocs}"
+    );
+    let dynsyms = readelf_out(&["--dyn-syms", "-W"]);
+    let canonical = dynsyms.lines().any(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        f.len() >= 8 && f[7] == "f" && f[1].trim_start_matches('0') != ""
+    });
+    assert!(
+        canonical,
+        "an address-taken import needs a canonical PLT the library can find:\n{dynsyms}"
+    );
+}

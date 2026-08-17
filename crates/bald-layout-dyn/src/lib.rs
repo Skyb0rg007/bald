@@ -857,11 +857,20 @@ pub fn build_dynamic_shape(
                 } else if f.abs_ref && is_import {
                     d.abs_imports.push(gidx);
                 }
-            } else if f.direct || f.plt_call {
+            } else if f.direct || f.plt_call || f.abs_ref {
                 // Executable: canonical PLT for functions, COPY for data.
                 // (On x86-64 a call is R_X86_64_PLT32 → Direct; on aarch64 a
                 // CALL26 → PltCall. Data references are always Direct.)
-                if sym_type == STT_OBJECT && f.direct {
+                //
+                // An absolute reference counts here too. x86-64 classifies one
+                // as Direct as well, but aarch64's ABS64 and RISC-V's
+                // R_RISCV_64 are AbsRef alone, and ignoring them left an
+                // address-taken import with no PLT entry and an imported data
+                // object with no copy: the executable resolved both against
+                // its own image while the library kept its definition, so
+                // pointer identity silently failed and a write through an
+                // imported data symbol faulted.
+                if sym_type == STT_OBJECT && (f.direct || f.abs_ref) {
                     if size == 0 {
                         bail!(
                             "cannot copy-relocate zero-sized object {} from a shared library",
@@ -873,14 +882,15 @@ pub fn build_dynamic_shape(
                     let i = d.plt_syms.len() as u32;
                     d.plt_map.insert(gidx, i);
                     d.plt_syms.push(gidx);
-                    // On x86-64 only an address-taking reference needs this
-                    // stub to be the symbol's process-wide address; a call
-                    // does not, and publishing it there makes the library's
-                    // own references resolve back into this executable. The
-                    // aarch64 and RISC-V backends publish the stub for any
-                    // non-weak reference, so the narrowing is
-                    // per-architecture exactly as GNU ld's is.
-                    if f.abs_ref || opts.arch != Arch::X86_64 {
+                    // Only an address-taking reference needs this stub to be
+                    // the symbol's process-wide address; a call does not, and
+                    // publishing it there makes the library's own references
+                    // resolve back into this executable. GNU ld's aarch64
+                    // backend agrees with x86-64 here — a call-only import
+                    // carries st_value 0 — while its RISC-V backend publishes
+                    // the stub for any non-weak reference. Both were measured
+                    // against the real linkers rather than assumed.
+                    if f.abs_ref || opts.arch == Arch::Riscv64 {
                         canonical.push(gidx);
                     }
                 }

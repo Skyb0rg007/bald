@@ -246,6 +246,33 @@ fn scan_file_aarch64(
                 R_AARCH64_ABS64 if dso.is_some() => {
                     imports.push((dso.unwrap(), ImportKind::AbsRef));
                 }
+                // Non-PIC code forms a symbol's address with adrp/add, a
+                // MOVW sequence or a direct load, and against a DSO import
+                // the linker has to supply that address out of the
+                // executable's own image: a canonical PLT for a function, a
+                // copy relocation for data, exactly as GNU ld does. Recorded
+                // as both, because Direct is what creates the copy or the PLT
+                // entry and AbsRef is what publishes the stub as the symbol's
+                // process-wide address. Without either the reference resolved
+                // against nothing — the executable disagreed with the library
+                // about a function's address, and a write through an imported
+                // data symbol faulted.
+                R_AARCH64_ABS32 | R_AARCH64_ABS16
+                | R_AARCH64_ADR_PREL_LO21
+                | R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC
+                | R_AARCH64_ADD_ABS_LO12_NC
+                | R_AARCH64_LDST8_ABS_LO12_NC | R_AARCH64_LDST16_ABS_LO12_NC
+                | R_AARCH64_LDST32_ABS_LO12_NC | R_AARCH64_LDST64_ABS_LO12_NC
+                | R_AARCH64_LDST128_ABS_LO12_NC
+                | R_AARCH64_MOVW_UABS_G0 | R_AARCH64_MOVW_UABS_G0_NC
+                | R_AARCH64_MOVW_UABS_G1 | R_AARCH64_MOVW_UABS_G1_NC
+                | R_AARCH64_MOVW_UABS_G2 | R_AARCH64_MOVW_UABS_G2_NC
+                | R_AARCH64_MOVW_UABS_G3
+                    if !shared && dso.is_some() =>
+                {
+                    imports.push((dso.unwrap(), ImportKind::AbsRef));
+                    imports.push((dso.unwrap(), ImportKind::Direct));
+                }
                 R_AARCH64_NONE
                 | R_AARCH64_ABS64 | R_AARCH64_ABS32 | R_AARCH64_ABS16
                 | R_AARCH64_PREL64 | R_AARCH64_PREL32 | R_AARCH64_PREL16
@@ -369,6 +396,7 @@ fn scan_file_riscv64(
     placements: &[Placement],
     sec_flags: &[u64],
     gflags: &[u8],
+    shared: bool,
     has_ifuncs: bool,
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
@@ -449,6 +477,19 @@ fn scan_file_riscv64(
                     if let Some(g) = dso {
                         imports.push((g, ImportKind::Tls));
                     }
+                }
+                // The same gap aarch64 had: lui/addi (and the store form)
+                // build an imported symbol's address inside the executable's
+                // own image, so the linker owes it one — a canonical PLT for
+                // a function, a copy relocation for data. Recorded as Direct
+                // and AbsRef together: Direct creates the copy or the PLT
+                // entry, AbsRef publishes the stub as the process-wide
+                // address.
+                R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32
+                    if alloc && !shared && dso.is_some() =>
+                {
+                    imports.push((dso.unwrap(), ImportKind::AbsRef));
+                    imports.push((dso.unwrap(), ImportKind::Direct));
                 }
                 R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD | R_RISCV_32
                 | R_RISCV_64 | R_RISCV_32_PCREL | R_RISCV_HI20 | R_RISCV_LO12_I
@@ -867,7 +908,7 @@ pub fn scan_file(
     }
     if arch == Arch::Riscv64 {
         return scan_file_riscv64(
-            file_idx, obj, files, resolution, placements, sec_flags, gflags, has_ifuncs,
+            file_idx, obj, files, resolution, placements, sec_flags, gflags, shared, has_ifuncs,
         );
     }
     // Per-type class byte (see build_rclass): the loop below settles most

@@ -62,8 +62,10 @@ while [ "$i" -le "$CANDIDATES" ]; do
     printf 'candidate %s  ' "$i"
     THIS=$(score)
     echo "worst row ${THIS}%"
-    if [ "$(printf '%s\n%s\n' "$THIS" "$BEST" | sort -g | head -1)" = "$THIS" ] \
-        && [ "$THIS" != "$BEST" ]; then
+    # Adopt only on a margin. The first real use returned 1.29% against an
+    # incumbent 1.30%: switching profiles for a hundredth of a point is churn
+    # dressed as a decision, and well inside the spread between two draws.
+    if [ "$(awk -v a="$THIS" -v b="$BEST" 'BEGIN { print (b - a >= 0.25) ? "yes" : "no" }')" = yes ]; then
         BEST=$THIS
         BEST_PROFILE="$WORK/candidate-$i.profdata"
     fi

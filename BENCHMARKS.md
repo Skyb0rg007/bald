@@ -50,6 +50,72 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 321): the aarch64 and RISC-V assumption, measured
+
+Round 313 narrowed canonical-PLT publication to address-taken imports on
+x86-64 and left the other two architectures alone, on the stated grounds that
+"the aarch64 and RISC-V backends publish the stub for any non-weak reference."
+That sentence was written from recollection, not measurement, and it is half
+wrong. GNU ld's aarch64 backend behaves exactly like x86-64 — a call-only
+import carries `st_value` 0 — while only RISC-V publishes the stub for any
+reference. Bald was therefore publishing canonical addresses for every
+call-only import on aarch64, `__libc_start_main` and `abort` among them.
+
+Measuring that turned up something worse. Non-PIC code forms a symbol's
+address with adrp/add on aarch64 and lui/addi on RISC-V, and both scanners
+classified those relocations as producing no import at all. An imported symbol
+reached that way got no PLT entry, no copy relocation and no dynamic symbol:
+
+  * an address-taken function resolved to the executable's own stub while the
+    library kept its definition, so `&f` disagreed across the boundary — the
+    same failure round 313 fixed on x86-64, still live on both other
+    architectures; and
+  * imported data in a non-PIE executable got no copy relocation, and writing
+    through it **faulted**. GNU ld emits the copy and the program runs.
+
+Both were confirmed against real cross links and executed under qemu: GNU ld
+returns 0 from a pointer-identity check and from a write-then-read through
+imported data, Bald returned 1 and SIGSEGV respectively, on both
+architectures. Absolute and address-forming references to imports now record
+Direct and AbsRef together — Direct creates the copy or the PLT entry, AbsRef
+publishes the stub — and canonical publication is gated on address-taking for
+x86-64 and aarch64, with RISC-V publishing for any reference. Every one of
+those rules is now a measurement against the reference linker rather than a
+recollection. Fixed regressions in the aarch64 and RISC-V suites cover the
+copy relocation and the canonical entry; the RISC-V one fails on the previous
+binary.
+
+The full gate is green with 201 integration tests, 21 aarch64 and 11 RISC-V
+checks, the native/cross/scale differential sweeps, all 38 PE comparisons and
+Wine executions, all nineteen subprocess fuzzers, the 595-cycle incremental
+soak, byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips.
+
+W6 +1.30% and W8 +1.11%, the largest this session and inside the +1.50%
+ceiling, with every other row under +0.55%. The cost is not profile
+staleness: `pgo-select.sh` trained two fresh candidates and neither recovered
+the rows (1.29% and 1.75% against the incumbent's 1.30%), so the incumbent
+profile stays. Nor is it a semantic change on x86-64, where an absolute
+reference already recorded both Direct and AbsRef and the widened condition
+cannot fire differently; what is left is code layout, which PGO does not fully
+control and a retrain does not steer. The fix removes a segfault on two
+architectures, so it ships at that price with the price recorded.
+
+Using the selector for the first time on a real decision also corrected it: it
+adopted a candidate that was better by a hundredth of a point, which is churn
+dressed as a decision and far inside the spread between two draws. It now
+requires a 0.25-point margin before replacing the incumbent.
+
+The control is commit `ff75950`'s shipping binary
+`f5005fd5e3c68f8adcb3472ddafaee944d2fe8a68ffc87ad71774a399f1e2adf`;
+this round ships
+`e401e4db41b880d4e935dc233c7bd41a6640f24677c50dd65ce078ec7b43252b`
+against the unchanged profile
+`23db1e6b850b6025e74de1d1086195f2e088aa6f34622212888d00e13762cc9c`.
+The deterministic gate is
+`/tmp/bald-crossarch-round321-perf-gate.txt` and the full-test log is
+`/tmp/bald-crossarch-round321-full-test.txt`.
+
 ## Update - 2026-08-17 (round 320): why retraining the PGO profile kept losing
 
 Rounds 316 through 318 each retrained the profile from exact source and each
