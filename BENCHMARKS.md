@@ -50,6 +50,76 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 317): fuzz LTO resolution across the IR boundary
+
+`fuzz-lto-resolution.py` is the eighteenth subprocess fuzzer in the full gate.
+Round 316 put LTO links inside the dynamic-symbol fuzzer, but only in that
+fuzzer's shape: one library, one executable, no archives and no renaming. This
+one mixes IR objects, ordinary objects and an archive of IR members, and asks
+the question the last three defects have hidden behind — does the linker's
+root claim match the set of symbols the link actually needs?
+
+The interesting references are the ones that do not look like references when
+the plugin asks. An ordinary object's call reaches an IR definition across the
+boundary. `--wrap` renames a reference after resolutions are reported, so the
+wrapper and the `__real_` original are needed under names nothing mentions.
+`-u` names a root no object references. An archive member is pulled in only if
+something still needs it once IR is in play. The model computes extraction,
+the winning definition for every symbol and each wrap's effect, so it knows the
+program's exact exit status; GNU ld must reproduce it before Bald is judged
+against it.
+
+Two defects, both `--wrap` against IR, and both hard link failures rather than
+silent wrong answers. An ordinary object's reference to a wrapped symbol
+reaches `__wrap_target`, and the wrapper reaches the original through
+`__real_target`, but the claim was built from the names as written: neither
+`__wrap_target` nor the original was claimed, the plugin deleted whichever of
+them was IR, and the link failed on a symbol that no longer existed. All three
+names are roots now.
+
+The second was the same rename missing one level down, in archive extraction.
+An eager IR object's `__real_X` reference was probed under its own name, so
+the member defining `X` was never extracted — `selected 0/1 lazy IR members` —
+and the link failed on a symbol the plugin's own output still referenced. The
+object path applied the rename; the summary path beside it, which is how an
+IR object's symbols arrive, did not.
+
+The fuzzer corrected its own model twice on the way, and neither rule is
+documented anywhere. `--wrap` renames undefined references and nothing else,
+so a call inside the unit that defines its target is never wrapped — and
+neither is a call from IR to IR, because the plugin merges those units and
+settles it before wrapping can apply. Both were measured across the four
+caller/target combinations, where GNU ld and Bald already agreed.
+
+Three campaigns against the shipping binary and the full gate covered 7,642
+cases. 5,555 placed a definition in an IR archive member that had to be
+extracted before it could be kept, 4,314 sent a reference across the boundary
+from an ordinary object into IR, 4,358 wrapped a call and 3,777 had a wrap
+suppressed because the reference never became undefined. No further Bald
+finding occurred.
+
+The full gate is green with 200 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all eighteen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips. One fixed regression covers both defects — an IR wrapper, an IR original
+in an archive, an ordinary reference — and fails on the previous binary.
+
+The PGO profile is again unchanged, on the same evidence as round 316.
+Rebuilding this round's source against the committed profile moved every row
+by +0.00% except W6 incremental-null +0.43% — a row that moved +0.47% last
+round on a change that altered nothing — and the retraining step's own drift
+is about a percentage point. The control is commit `e79c35a`'s shipping binary
+`05c54449235d7f16cf78df1d4f0244474524fdd09582c35175df5a024d07ac81`;
+this round ships
+`45616821f43e0c5a158d63025e4addaa64557ec1086f68da3472d375355c3580`
+against the unchanged profile
+`23db1e6b850b6025e74de1d1086195f2e088aa6f34622212888d00e13762cc9c`.
+The deterministic gate is
+`/tmp/bald-lto-resolution-round317-perf-gate.txt`, and the full-test log
+is `/tmp/bald-lto-resolution-round317-full-test.txt`.
+
+
 ## Update - 2026-08-17 (round 316): fuzz the LTO plugin's resolution path
 
 Round 315 was found by an application rather than by a fuzzer, and the reason
