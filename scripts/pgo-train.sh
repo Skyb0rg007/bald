@@ -3,7 +3,15 @@
 # merge. Usage: scripts/pgo-train.sh <linker-invocation> [...]
 #   e.g. scripts/pgo-train.sh 'target-pgo/release/bald -o /tmp/out @link.rsp'
 # Each argument is run as a shell command with the instrumented binary at
-# target-pgo/release/bald. Train on links that look like your real ones —
+# target-pgo/release/bald.
+#
+# Training is not reproducible: rerunning this on unchanged source produces a
+# different profile and a measurably different binary, because instrumentation
+# counts rayon's idle spin loops along with real work. scripts/pgo-select.sh
+# retrains as a measured choice among several draws, with the committed
+# profile in the running, rather than accepting one unlabelled sample.
+#
+# Train on links that look like your real ones —
 # the committed profile was trained on the benchmark suite's six workloads
 # (many-object, archive, C++ -g, mold self-link with and without
 # --gc-sections), one giant-symbol DSO, and the incremental ladder.

@@ -50,6 +50,62 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 320): why retraining the PGO profile kept losing
+
+Rounds 316 through 318 each retrained the profile from exact source and each
+retrain came out slower than the committed one — W10 +2.03% once, then +0.74%,
+then +0.73%. Three rounds shipped the committed profile instead and said so.
+This round measured the cause rather than working around it again.
+
+Training is not reproducible. The instrumented binary counts every instruction
+a rayon worker retires, and an idle worker spinning while it waits for work
+retires a great many that are scheduling artifact rather than work. Two runs
+of the training corpus over one workload disagree by 1.53% in total counted
+events at the default worker count, 6.21% pinned to eight workers and 17.75%
+pinned to four — the fewer the workers relative to cores, the longer the
+spinning and the wilder the count. At one worker they disagree by 0.011%.
+`perf-gate.sh` already pins its measurement to one worker for exactly this
+reason; the training beside it never did.
+
+Small counter differences are not small in effect, because LLVM turns them
+into different inlining and block-layout decisions. That is the whole story of
+the last three rounds: each was comparing one unlabelled sample from a
+distribution against another, and reading the difference as though the source
+had caused it.
+
+Two ways to remove the noise were tried and both failed. Pinning training to a
+single worker makes the profile reproducible to 0.0015% and the binary worse —
+W10 +1.50%, at the gate's ceiling — because the spinning goes but so does the
+parallel execution the profile is meant to describe. Merging three training
+passes, the standard remedy for a noisy profile, barely moved it: W10 +0.65%
+against +0.73% for a single pass, so this is not noise that averages out.
+
+Seven independent draws have now been measured against the committed profile —
+three single-pass retrains, one three-pass merge, one single-worker retrain and
+two more from the selector below — and every one was worse. The corpus is not
+degraded: all its workloads run, including the conditional musl section, and
+the block counts confirm the profile covers the same functions. Whether the
+committed profile is a good tail of a wide distribution or better for a reason
+not yet found, a single retrain is not evidence either way.
+
+`scripts/pgo-select.sh` makes retraining a measured choice. It trains N
+candidates, builds and gates each against a control, and keeps whichever wins
+with the incumbent in the running, scoring on the worst row because the gate's
+ceiling is a per-row rule. Run with two candidates it reported incumbent 0%,
+candidates +0.91% and +0.96%, and kept the incumbent — reproducing the
+shipping binary exactly. That is the same decision the last three rounds made
+by hand, now made on stated evidence and repeatable by anyone.
+
+This round changes only scripts: no production Rust and no PGO profile
+changed. The shipping binary is unchanged at
+`f5005fd5e3c68f8adcb3472ddafaee944d2fe8a68ffc87ad71774a399f1e2adf`
+against profile
+`23db1e6b850b6025e74de1d1086195f2e088aa6f34622212888d00e13762cc9c`,
+which is the binary round 319's full gate ran against, so there is no
+shipping-code change to benchmark. The selector's own gate output is
+`/tmp/pgo-pinned-gate.txt` (single-worker training) and
+`/tmp/pgo-merged3-gate.txt` (three-pass merge).
+
 ## Update - 2026-08-17 (round 319): fuzz the incremental patcher
 
 `fuzz-incremental.py` is the nineteenth subprocess fuzzer in the full gate,
