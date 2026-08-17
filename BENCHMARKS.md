@@ -50,6 +50,53 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 322): relocatable LTO through the compiler driver
+
+Two LTO inputs to the root claim were still untested: a relocatable link over
+IR, and `--whole-archive` over an archive of IR members. The second agrees
+with GNU ld — an unreferenced member is kept and the program runs. The first
+did not work at all through a compiler driver.
+
+`bald -r a.o b.o` over IR objects succeeds when invoked directly. GCC's
+`-flto -r` line does not: it carries `-plugin-opt=-pass-through=-lgcc`,
+`-lgcc_s` and `-lc`, which exist so the plugin's libraries reach a *final*
+link. Materializing them in a relocatable link resolves `-lgcc_s` to a shared
+object, which `-r` rejects — correctly, as GNU ld rejects an explicit `.so`
+there too — so every driver-run relocatable LTO link failed on a line GNU
+accepts. Pass-through libraries are now skipped under `-r`, where their
+archives would not be extracted anyway.
+
+`fuzz-lto-resolution.py` folds the IR objects into one relocatable object
+first in about a third of its cases, so the final link consumes a partial the
+plugin produced. The first version of that staging passed `-nostdlib` and the
+pre-fix binary sailed through 66 cases: `-nostdlib` suppresses the very
+pass-through options the relocatable path has to survive. Without it the same
+binary fails on the second case. A harness that sanitizes the command line out
+of the thing under test proves nothing, and this one nearly shipped that way.
+
+Three campaigns against the shipping binary and the full gate covered 7,015
+cases, 2,086 of which staged a relocatable link first. No further Bald finding
+occurred. A fixed regression links two IR objects into a partial through the
+driver and then into a program, and fails on the previous binary.
+
+The full gate is green with 202 integration tests, 21 aarch64 and 11 RISC-V
+checks, every native/cross/scale ELF check, all 38 PE comparisons and Wine
+executions, all nineteen subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips.
+
+The change is one condition on a path only LTO reaches, and the gate agrees:
+every load moved +0.00%, with musl +0.05% and W6 incremental-null +0.19%. The
+profile is unchanged. The control is commit `989f636`'s shipping binary
+`e401e4db41b880d4e935dc233c7bd41a6640f24677c50dd65ce078ec7b43252b`;
+this round ships
+`4a885a6015e0927700c6f6cb478e59b2310dfe004efe63e039701da4c209d14f`
+against profile
+`23db1e6b850b6025e74de1d1086195f2e088aa6f34622212888d00e13762cc9c`.
+The deterministic gate is
+`/tmp/bald-relocatable-lto-round322-perf-gate.txt` and the full-test log is
+`/tmp/bald-relocatable-lto-round322-full-test.txt`.
+
 ## Update - 2026-08-17 (round 321): the aarch64 and RISC-V assumption, measured
 
 Round 313 narrowed canonical-PLT publication to address-taken imports on

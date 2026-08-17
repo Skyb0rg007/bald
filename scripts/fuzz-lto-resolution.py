@@ -422,6 +422,7 @@ def generate(case, rng):
             ),
             "gc_sections": gc_sections,
             "undefined_root": bool(undefined),
+            "relocatable_stage": False,
             "defsym_alias": bool(defsym),
             "excluded_archive": exclude_libs,
         },
@@ -441,16 +442,57 @@ def dynamic_exports(path, case, *, candidate=False):
     return sorted(names)
 
 
+def link_partial(linker, name, output, case, inputs, pie, *, candidate=False):
+    """Combine inputs into one relocatable object, through the driver.
+
+    A driver-run `-flto -r` line carries the plugin's pass-through libraries,
+    and those have nothing to contribute to an object: their archives are not
+    extracted, and -lgcc_s is a shared library, which a relocatable link
+    rejects. Materializing them turned every such link into an error.
+    """
+    directory = linker_dir(case, linker, name)
+    # Deliberately not -nostdlib: a plain driver line is what carries the
+    # plugin's -pass-through options, and those are what the relocatable path
+    # has to survive. Suppressing them hides the very thing under test.
+    flags = [f"-B{directory}", "-O2", "-flto", "-r"]
+    if pie:
+        flags.append("-fpie")
+    result = run(
+        ["gcc", *flags, "-o", output, *inputs], cwd=case, candidate=candidate
+    )
+    require_success(result, f"building {output}", candidate=candidate)
+
+
 def fuzz_case(case, bald, rng):
     options, expected, exports, pie = generate(case, rng)
     inputs = ["entry.o", "ir_a.o", "ir_b.o", "regular.o", "libmembers.a"]
-    link("ld", "gnu", "gnu.out", case, inputs, options, pie)
+    # Some cases fold the IR objects into one relocatable object first, so the
+    # final link consumes a partial the plugin produced rather than the IR.
+    if rng.random() < 0.3:
+        link_partial("ld", "gnu", "gnu-partial.o", case, ["ir_a.o", "ir_b.o"], pie)
+        link_partial(
+            str(bald),
+            "bald",
+            "bald-partial.o",
+            case,
+            ["ir_a.o", "ir_b.o"],
+            pie,
+            candidate=True,
+        )
+        gnu_inputs = ["entry.o", "gnu-partial.o", "regular.o", "libmembers.a"]
+        bald_inputs = ["entry.o", "bald-partial.o", "regular.o", "libmembers.a"]
+        manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
+        manifest["coverage"]["relocatable_stage"] = True
+        write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+    else:
+        gnu_inputs = bald_inputs = inputs
+    link("ld", "gnu", "gnu.out", case, gnu_inputs, options, pie)
     execute("gnu.out", case, expected)
     if exports is not None:
         found = dynamic_exports(case / "gnu.out", case)
         if found != exports:
             raise HarnessError(f"GNU exports {found}, model {exports}")
-    link(str(bald), "bald", "bald.out", case, inputs, options, pie, candidate=True)
+    link(str(bald), "bald", "bald.out", case, bald_inputs, options, pie, candidate=True)
     execute("bald.out", case, expected, candidate=True)
     if exports is not None:
         found = dynamic_exports(case / "bald.out", case, candidate=True)
