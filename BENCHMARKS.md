@@ -50,6 +50,69 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 318): the rest of the root claim
+
+Rounds 315 through 317 each found the linker's pre-plugin root claim missing
+an input. This round worked the remaining ones deliberately — `--defsym`,
+`--exclude-libs`, IFUNC and version scripts on executables — and two more
+were missing. IFUNC and executable version scripts agree with GNU ld already.
+
+`--defsym alias=target` names a definition nothing else references, and the
+alias is built long after the plugin has been told how every symbol resolves.
+An IR target left IR-only is deleted before the alias can be made, and the
+link fails with `target symbol is undefined or cyclic` — a definition the
+linker was told to alias, gone because the linker never said it wanted it.
+Targets are roots now.
+
+`--exclude-libs` failed differently, and silently. The exclusion is decided
+from the defining file's `archive.a(member.o)` name, but the plugin replaces
+those members with its own objects in /tmp, so by export time nothing connects
+a symbol to the archive it came from and the test quietly stops matching:
+Bald exported an excluded archive's symbols where GNU ld did not. The names an
+excluded archive contributes are now recorded at claim time, while the members
+are still identifiable, and carried across the plugin.
+
+`fuzz-lto-resolution.py` gained both dimensions and a real export oracle. That
+required building the export cases as PIE: these are freestanding links with
+no libc and no interpreter, so a static one has no dynamic symbol table for
+`--export-dynamic` to fill, and the check would have compared two empty sets
+forever. Against the previous binary the fuzzer reproduces the exclusion
+defect within a handful of cases.
+
+Three campaigns against the shipping binary and the full gate covered 7,546
+cases. 5,446 placed a definition in an IR archive member, 4,244 sent a
+reference from an ordinary object into IR, 3,111 aliased a definition with
+`--defsym`, and 1,327 excluded an archive while exporting everything else. No
+further Bald finding occurred.
+
+The full gate is green with 201 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all eighteen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips. One fixed regression covers both defects and fails on the previous
+binary.
+
+This round's rows moved where the last two did not: W6 +0.25% and W8 +0.23%,
+with every other row inside ±0.05%. The export classification runs per global,
+so the added test was the obvious suspect and it is not the cause — hoisting
+it out of the closure, which is the version that ships, left both rows
+unchanged. Retraining was the other hypothesis and is not supported either: an
+exact-source retrain on an idle host moved *every* row up instead (W1 +0.65%,
+W6 +0.63%, W8 +0.83%, W10 +0.73%), which is the third retrain this session to
+land uniformly worse than the committed profile. The profile is therefore
+unchanged again, the two rows are accepted at a sixth of the ceiling, and what
+they cost is recorded rather than explained away. The control is commit
+`c481db8`'s shipping binary
+`45616821f43e0c5a158d63025e4addaa64557ec1086f68da3472d375355c3580`;
+this round ships
+`f5005fd5e3c68f8adcb3472ddafaee944d2fe8a68ffc87ad71774a399f1e2adf`
+against the unchanged profile
+`23db1e6b850b6025e74de1d1086195f2e088aa6f34622212888d00e13762cc9c`.
+The deterministic gate is
+`/tmp/bald-root-claim-round318-perf-gate.txt`, the retrained comparison is
+`/tmp/r318-retrained-gate.txt`, and the full-test log is
+`/tmp/bald-root-claim-round318-full-test.txt`.
+
 ## Update - 2026-08-17 (round 317): fuzz LTO resolution across the IR boundary
 
 `fuzz-lto-resolution.py` is the eighteenth subprocess fuzzer in the full gate.

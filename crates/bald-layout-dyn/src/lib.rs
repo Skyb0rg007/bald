@@ -142,11 +142,15 @@ pub fn scan_prepare(
         no_undefined_version,
         bsymbolic,
         exclude_libs,
+        excluded_lto_symbols,
         ..
     } = *opts;
     // An executable given only a dynamic list exports exactly the symbols the
     // list names: a selective --export-dynamic.
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
+    // Settled once: this classification runs per global, and an
+    // export-dynamic Rust executable has hundreds of thousands of them.
+    let has_excluded_lto = !excluded_lto_symbols.is_empty();
     // This used to be the serial prefix of the relocation-scan arm after
     // bin_core. Keep its stages visible now that it overlaps binning.
     let pdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
@@ -194,7 +198,12 @@ pub fn scan_prepare(
                     let obj = &files[r.file as usize];
                     // --exclude-libs: definitions pulled from the named
                     // archives are treated as hidden for export purposes.
-                    if excluded_from_exports(&obj.name, exclude_libs) {
+                    // After LTO the defining file is the plugin's own object,
+                    // so the file-name test cannot see where the symbol came
+                    // from; the names recorded at claim time carry it across.
+                    if excluded_from_exports(&obj.name, exclude_libs)
+                        || (has_excluded_lto && excluded_lto_symbols.contains(g.name))
+                    {
                         return false;
                     }
                     // STV_DEFAULT (0) and STV_PROTECTED (3) are both exported;

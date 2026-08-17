@@ -1283,6 +1283,9 @@ struct PreparedLink {
     merge_pipeline: Option<bald_layout_bin::MergePipeline>,
     gc_pipeline: Option<bald_gc::GcPipeline>,
     lto: Option<bald_lto::LtoPlugin>,
+    /// Symbols an --exclude-libs archive contributed as IR; the plugin's
+    /// objects no longer carry the archive name the ordinary check needs.
+    excluded_lto_symbols: lto::ExcludedLtoSymbols,
     route_record: Option<route::WorkloadRecord>,
     resolve_debug: bool,
     resolve_started: std::time::Instant,
@@ -1361,6 +1364,7 @@ fn prepare_large_raw_archive(
         );
     }
     Ok(PreparedLink {
+        excluded_lto_symbols: Default::default(),
         files,
         file_indices,
         dsos,
@@ -1406,7 +1410,7 @@ fn prepare_link_expanded(
             bald_input::cache::LOOKUP_HIT.load(std::sync::atomic::Ordering::Relaxed)
         );
     }
-    let (raw, lto) = lto::run(raw, args)?;
+    let (raw, lto, excluded_lto_symbols) = lto::run(raw, args)?;
     if lto.is_some() {
         // An external plugin transformed inputs; don't claim its output can
         // be reproduced by a stat sweep.
@@ -1515,6 +1519,7 @@ fn prepare_link_expanded(
         );
     }
     Ok(PreparedLink {
+        excluded_lto_symbols,
         files,
         file_indices,
         dsos,
@@ -1535,6 +1540,7 @@ fn finish_link_expanded(
 ) -> Result<()> {
     let PreparedLink {
         files,
+        excluded_lto_symbols,
         file_indices,
         dsos,
         merge_pipeline,
@@ -1694,6 +1700,7 @@ fn finish_link_expanded(
         incremental: args.incremental && !args.relocatable,
         bsymbolic: args.bsymbolic,
         exclude_libs: &args.exclude_libs,
+        excluded_lto_symbols: &excluded_lto_symbols,
         init: args.init.as_deref(),
         fini: args.fini.as_deref(),
         page_size: args

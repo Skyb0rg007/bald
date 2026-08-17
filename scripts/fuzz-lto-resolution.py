@@ -170,7 +170,7 @@ def entry_unit(entries, regular):
     return "\n".join(lines) + "\n"
 
 
-def compile_ir(case, stem, source):
+def compile_ir(case, stem, source, pie=False):
     write(case / f"{stem}.c", source)
     result = run(
         [
@@ -179,7 +179,7 @@ def compile_ir(case, stem, source):
             "-flto",
             "-fno-fat-lto-objects",
             "-ffreestanding",
-            "-fno-pie",
+            "-fpie" if pie else "-fno-pie",
             "-c",
             "-o",
             f"{stem}.o",
@@ -206,13 +206,13 @@ def linker_dir(case, linker, name):
     return directory
 
 
-def link(linker, name, output, case, inputs, options, *, candidate=False):
+def link(linker, name, output, case, inputs, options, pie, *, candidate=False):
     directory = linker_dir(case, linker, name)
     flags = [
         f"-B{directory}",
         "-O2",
         "-flto",
-        "-no-pie",
+        "-pie" if pie else "-no-pie",
         "-nostdlib",
         "-ffreestanding",
         "-Wl,-e,_start",
@@ -289,6 +289,24 @@ def generate(case, rng):
     gc_sections = rng.random() < 0.5
     export_dynamic = rng.random() < 0.3
     wrapped_names = {wrap["target"] for wrap in wraps}
+    # --defsym aliases a definition nothing else references by that name, and
+    # the alias is resolved long after the plugin has had its say. Alias an
+    # unwrapped symbol: an alias names the definition, so renaming a
+    # *reference* has nothing to do with it, and keeping the two apart keeps
+    # the oracle unambiguous.
+    defsym = None
+    candidates = [s for s in symbols if s["name"] not in wrapped_names]
+    if candidates and rng.random() < 0.4:
+        victim = rng.choice(candidates)
+        defsym = {"alias": f"alias_{victim['index']}", "target": victim["name"],
+                  "index": victim["index"], "value": victim["value"]}
+        entries.append((victim["index"], defsym["alias"]))
+    # --exclude-libs only shows itself when the link exports anything.
+    exclude_libs = export_dynamic and rng.random() < 0.6
+    # These links have no libc and no interpreter, so a dynamic symbol table
+    # exists only in a PIE. Export cases are built as one; the rest stay
+    # static, where the plugin's decisions are just as visible at runtime.
+    pie = export_dynamic
 
     units = {
         home: {"symbols": [], "wraps": [], "calls": []}
@@ -302,9 +320,9 @@ def generate(case, rng):
         units[forwarder["home"]]["calls"].append(forwarder)
 
     for home in ("ir_a", "ir_b"):
-        compile_ir(case, home, ir_unit(**units[home]))
+        compile_ir(case, home, ir_unit(**units[home]), pie)
     assemble(case, "regular", regular_unit(**units["regular"]))
-    compile_ir(case, "member_ir", ir_unit(**units["archive_ir"]))
+    compile_ir(case, "member_ir", ir_unit(**units["archive_ir"]), pie)
     assemble(case, "member_regular", regular_unit(**units["archive_regular"]))
     result = run(
         ["ar", "rcs", "libmembers.a", "member_ir.o", "member_regular.o"], cwd=case
@@ -313,7 +331,7 @@ def generate(case, rng):
     if entry_regular:
         assemble(case, "entry", entry_unit(entries, True))
     else:
-        compile_ir(case, "entry", entry_unit(entries, False))
+        compile_ir(case, "entry", entry_unit(entries, False), pie)
 
     # Every symbol is called, so every archive member that defines one is
     # extracted; --gc-sections cannot collect a reachable definition.
@@ -343,6 +361,9 @@ def generate(case, rng):
         if symbol["wrapped"]:
             value += next(w["bias"] for w in wraps if w["target"] == symbol["name"])
         total += weight(symbol["index"]) * value
+    if defsym:
+        # The alias names the definition, so it is the unwrapped value.
+        total += weight(defsym["index"]) * defsym["value"]
     expected = total & 0xFF
 
     options = [f'--wrap={wrap["target"]}' for wrap in wraps]
@@ -350,14 +371,34 @@ def generate(case, rng):
         options.append("--gc-sections")
     if export_dynamic:
         options.append("--export-dynamic")
+    if defsym:
+        options.append(f'--defsym={defsym["alias"]}={defsym["target"]}')
+    if exclude_libs:
+        options.append("--exclude-libs=libmembers.a")
     # -u names a root nothing references, which the claim has to honour too.
     undefined = []
     if wraps and rng.random() < 0.4:
         undefined = [f'__wrap_{wraps[0]["target"]}']
         options.append(f"--undefined={undefined[0]}")
 
+    # With --export-dynamic every surviving definition is exported;
+    # --exclude-libs takes the archive's back out, and after LTO the plugin's
+    # objects no longer carry the archive name that decision is usually made
+    # from.
+    archive_homes = ("archive_ir", "archive_regular")
+    exports = None
+    if export_dynamic:
+        exports = sorted(
+            symbol["name"]
+            for symbol in symbols
+            if not (exclude_libs and symbol["home"] in archive_homes)
+        )
     manifest = {
         "symbols": symbols,
+        "defsym": defsym,
+        "pie": pie,
+        "exclude_libs": exclude_libs,
+        "exports": exports,
         "forwarders": forwarders,
         "wraps": wraps,
         "entry_regular": entry_regular,
@@ -381,19 +422,40 @@ def generate(case, rng):
             ),
             "gc_sections": gc_sections,
             "undefined_root": bool(undefined),
+            "defsym_alias": bool(defsym),
+            "excluded_archive": exclude_libs,
         },
     }
     write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
-    return options, expected
+    return options, expected, exports, pie
+
+
+def dynamic_exports(path, case, *, candidate=False):
+    result = run(["readelf", "--dyn-syms", "-W", path], cwd=case, candidate=candidate)
+    require_success(result, f"reading {Path(path).name}", candidate=candidate)
+    names = set()
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        fields = line.split()
+        if len(fields) >= 8 and fields[6] != "UND" and fields[7].startswith("sym_"):
+            names.add(fields[7].split("@")[0])
+    return sorted(names)
 
 
 def fuzz_case(case, bald, rng):
-    options, expected = generate(case, rng)
+    options, expected, exports, pie = generate(case, rng)
     inputs = ["entry.o", "ir_a.o", "ir_b.o", "regular.o", "libmembers.a"]
-    link("ld", "gnu", "gnu.out", case, inputs, options)
+    link("ld", "gnu", "gnu.out", case, inputs, options, pie)
     execute("gnu.out", case, expected)
-    link(str(bald), "bald", "bald.out", case, inputs, options, candidate=True)
+    if exports is not None:
+        found = dynamic_exports(case / "gnu.out", case)
+        if found != exports:
+            raise HarnessError(f"GNU exports {found}, model {exports}")
+    link(str(bald), "bald", "bald.out", case, inputs, options, pie, candidate=True)
     execute("bald.out", case, expected, candidate=True)
+    if exports is not None:
+        found = dynamic_exports(case / "bald.out", case, candidate=True)
+        if found != exports:
+            raise Finding(f"exports {found}, model {exports}")
 
 
 def parse_args(argv):

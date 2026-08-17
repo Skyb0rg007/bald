@@ -1022,6 +1022,11 @@ pub struct Options<'a> {
     pub incremental: bool,
     /// -Bsymbolic / -Bsymbolic-functions intra-library binding.
     pub bsymbolic: bald_args::Bsymbolic,
+    /// Symbols an --exclude-libs archive contributed as IR. The ordinary
+    /// check matches the defining file's `archive.a(member.o)` name, which
+    /// the plugin's regenerated objects no longer carry, so these names carry
+    /// the exclusion across LTO.
+    pub excluded_lto_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
     /// --exclude-libs: archives whose symbols stay out of the dynamic
     /// export set ("ALL" matches every archive).
     pub exclude_libs: &'a [String],
