@@ -135,6 +135,18 @@ impl Arch {
             Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
         }
     }
+    /// Bias applied to a DTV-relative TLS offset.
+    ///
+    /// RISC-V stores in-block offsets biased by 0x800 (the psABI's
+    /// TLS_DTV_OFFSET), and its `__tls_get_addr` adds the bias back, so an
+    /// unbiased offset lands 2 KiB past the variable. GNU ld writes -0x800
+    /// for the first variable in a block; x86-64 and aarch64 have no bias.
+    pub fn dtv_bias(self) -> u64 {
+        match self {
+            Arch::X86_64 | Arch::Aarch64 => 0,
+            Arch::Riscv64 => 0x800,
+        }
+    }
     /// Size of PLT0 (the resolver trampoline). Per-entry stubs are 16 bytes on
     /// all three. x86-64's PLT0 is 16 bytes; aarch64's and riscv64's are 32.
     pub fn plt0_size(self) -> u64 {

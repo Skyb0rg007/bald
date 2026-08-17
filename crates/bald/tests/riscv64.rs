@@ -953,3 +953,59 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
         "an address-taken import needs a canonical PLT the library can find:\n{dynsyms}"
     );
 }
+
+#[test]
+fn dynamic_tls_index_carries_the_dtv_bias() {
+    // RISC-V stores in-block TLS offsets biased by 0x800 — the psABI's
+    // TLS_DTV_OFFSET, which __tls_get_addr adds back. Bald keeps the
+    // general-dynamic sequence rather than relaxing it, which is legal, but
+    // it wrote the tls_index offset half unbiased, so every general- and
+    // local-dynamic access landed 2 KiB past its variable and the program
+    // crashed under qemu. GNU ld writes -0x800 for a variable at the start of
+    // the block, and the pair only exists in a dynamic link, so this builds
+    // one through the cross driver with Bald as its ld.
+    let cc = "riscv64-linux-gnu-gcc";
+    if Command::new(cc).arg("--version").output().is_err() {
+        eprintln!("skipping: no riscv64 cross toolchain");
+        return;
+    }
+    let t = R::new();
+    let src = t.path("gd.c");
+    std::fs::write(
+        &src,
+        "#include <pthread.h>\n\
+         __attribute__((tls_model(\"global-dynamic\"))) __thread int v = 7;\n\
+         static void *w(void *p) { v += (long)p; return (void *)(long)v; }\n\
+         int main(void) { pthread_t th; void *r;\n\
+           pthread_create(&th, 0, w, (void *)1L); pthread_join(th, &r);\n\
+           return (long)r == 8 ? 0 : 1; }\n",
+    )
+    .unwrap();
+    let driver = t.path("driver");
+    std::fs::create_dir_all(&driver).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), driver.join("ld")).unwrap();
+    let exe = t.path("gd.elf");
+    let out = Command::new(cc)
+        .arg(format!("-B{}", driver.display()))
+        .args(["-O1", "-no-pie", "-fno-pie", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .arg("-lpthread")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dump = Command::new(readelf())
+        .args(["-x", ".got", "-W"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&dump.stdout);
+    assert!(
+        text.contains("00f8ffff ffffffff") || text.contains("00f8ffffffffffff"),
+        "tls_index offset half is missing the 0x800 DTV bias:\n{text}"
+    );
+}

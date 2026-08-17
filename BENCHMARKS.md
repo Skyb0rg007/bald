@@ -50,6 +50,58 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 324): TLS across the other two architectures
+
+Round 323's TLS fuzzer only ever built x86-64. It now draws an architecture
+per case from x86-64, aarch64 and RISC-V, links the reference arm with that
+target's own GNU `ld`, and runs the result under qemu. The first fifteen cases
+found a crash.
+
+RISC-V stores an in-block TLS offset biased by 0x800 — the psABI's
+TLS_DTV_OFFSET, which `__tls_get_addr` adds back when it resolves an address.
+Bald keeps the general-dynamic sequence rather than relaxing it, which is
+legal, but it wrote the `tls_index` offset half unbiased. GNU ld writes
+`-0x800` for a variable at the start of the block; Bald wrote 0, so every
+general-dynamic and local-dynamic access landed 2 KiB past its variable. A
+four-line program is enough: with `initial-exec` or `local-exec` it runs, with
+`global-dynamic` or `local-dynamic` it segfaults. That is the default model
+for a thread-local a RISC-V executable defines, so the reach is every such
+program. The bias is now a property of the architecture rather than an
+assumption baked into one writer.
+
+The same run turned up a gap rather than a defect. GCC's ordinary aarch64 GOT
+addressing sometimes emits `R_AARCH64_LD64_GOTPAGE_LO15`, which Bald refuses
+with "not yet supported"; it has nothing to do with TLS and simply lands in
+the way. The fuzzer counts those cases, skips them, and prints a loud
+`skipping:` line, which the gate's census now carries — about a fifth of
+aarch64 cases are behind it, and implementing that one relocation would
+unblock them.
+
+Three campaigns against the shipping binary covered 3,656 cases — 1,484
+x86-64, 1,441 RISC-V and 731 aarch64, with 756 built from TLS descriptors,
+2,289 exercising local-dynamic and 2,354 initial-exec — and a further 743 were
+skipped for the relocation above. No further Bald finding occurred. A fixed
+regression builds a dynamic RISC-V executable through the cross driver with
+Bald as its `ld` and checks the bias in the `tls_index` pair; it fails on the
+previous binary.
+
+The full gate is green with 203 integration tests, 21 aarch64 and 12 RISC-V
+checks, every native/cross/scale ELF check, all 38 PE comparisons and Wine
+executions, all twenty subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips.
+
+The gate agrees the change costs nothing: W1 +0.01% and every other load
++0.00%, with musl +0.05% and W6 incremental-null +0.15%. The profile adopted
+last round is unchanged. The control is commit `3c6fa97`'s shipping binary
+`2e5efd9832312ceb57082af0ba0463ea9928baae13420eac3873783ed0a8c96f`;
+this round ships
+`6aabc68d9449bb4817ee9071b052ab672c91468b01052e6b307c4faf4198abf5`
+against profile
+`31d8e2cd077baaba37eee1826712d77fa8f3c2f9636ff76c830d1b7f65c212e9`.
+The deterministic gate is `/tmp/bald-crosstls-round324-perf-gate.txt` and the
+full-test log is `/tmp/bald-crosstls-round324-full-test.txt`.
+
 ## Update - 2026-08-17 (round 323): semantic TLS fuzzing, and a profile that had gone stale
 
 `fuzz-tls-semantic.py` is the twentieth subprocess fuzzer in the full gate and

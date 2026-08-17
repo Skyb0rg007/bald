@@ -39,6 +39,30 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
 SONAME = "libtls.so"
 
+# Each architecture with the compiler that targets it, how to run its output,
+# and the flag that asks for TLS descriptors — spelled `gnu2` on x86-64 and
+# `desc` on aarch64, and absent on RISC-V, whose GCC has no such option.
+ARCHES = {
+    "x86_64": {
+        "cc": "gcc",
+        "ld": "ld",
+        "run": [],
+        "descriptors": "-mtls-dialect=gnu2",
+    },
+    "aarch64": {
+        "cc": "aarch64-linux-gnu-gcc",
+        "ld": "aarch64-linux-gnu-ld",
+        "run": ["qemu-aarch64-static", "-L", "/usr/aarch64-linux-gnu"],
+        "descriptors": "-mtls-dialect=desc",
+    },
+    "riscv64": {
+        "cc": "riscv64-linux-gnu-gcc",
+        "ld": "riscv64-linux-gnu-ld",
+        "run": ["qemu-riscv64-static", "-L", "/usr/riscv64-linux-gnu"],
+        "descriptors": None,
+    },
+}
+
 
 class HarnessError(Exception):
     pass
@@ -46,6 +70,17 @@ class HarnessError(Exception):
 
 class Finding(Exception):
     pass
+
+
+class Unsupported(Exception):
+    """A relocation form Bald declares it does not implement yet.
+
+    GCC picks these by itself — R_AARCH64_LD64_GOTPAGE_LO15 turns up in
+    ordinary aarch64 GOT addressing and has nothing to do with TLS — so a case
+    that hits one says nothing about thread-local storage. Bald refuses it
+    loudly, which is the difference between a gap and a defect; the case is
+    counted and skipped so the rest of the space still runs.
+    """
 
 
 def run(cmd, *, cwd, candidate=False, timeout=60, env=None):
@@ -70,8 +105,10 @@ def run(cmd, *, cwd, candidate=False, timeout=60, env=None):
 def require_success(result, what, *, candidate=False):
     if result.returncode == 0:
         return
-    error = Finding if candidate else HarnessError
     stderr = result.stderr.decode("utf-8", "replace")[-2000:]
+    if "is not yet supported" in stderr:
+        raise Unsupported(stderr.strip().splitlines()[0])
+    error = Finding if candidate else HarnessError
     raise error(f"{what} failed ({result.returncode}):\n{stderr}")
 
 
@@ -177,10 +214,11 @@ def build(case, linker, name, plan, *, candidate=False):
     """Compile and link one library/executable pair with the given linker."""
     directory = linker_dir(case, linker, name)
     (case / name).mkdir(exist_ok=True)
-    dialect = ["-mtls-dialect=gnu2"] if plan["gnu2"] else []
+    arch = ARCHES[plan["arch"]]
+    dialect = [arch["descriptors"]] if plan["gnu2"] and arch["descriptors"] else []
     result = run(
         [
-            "gcc",
+            arch["cc"],
             f"-B{directory}",
             "-O1",
             "-fpic",
@@ -197,7 +235,7 @@ def build(case, linker, name, plan, *, candidate=False):
     require_success(result, f"building {name} library", candidate=candidate)
     result = run(
         [
-            "gcc",
+            arch["cc"],
             f"-B{directory}",
             "-O1",
             "-pie" if plan["pie"] else "-no-pie",
@@ -216,12 +254,12 @@ def build(case, linker, name, plan, *, candidate=False):
     require_success(result, f"building {name} program", candidate=candidate)
 
 
-def execute(case, name, expected, *, candidate=False):
+def execute(case, name, expected, plan, *, candidate=False):
     result = run(
-        [case / f"{name}.out"],
+        [*ARCHES[plan["arch"]]["run"], case / f"{name}.out"],
         cwd=case,
         candidate=candidate,
-        timeout=30,
+        timeout=60,
         env={"LD_LIBRARY_PATH": str(case / name)},
     )
     if result.returncode == expected:
@@ -235,7 +273,20 @@ def execute(case, name, expected, *, candidate=False):
     raise error(f"{name}.out returned {detail}, expected {expected}")
 
 
-def generate(case, rng):
+def available_arches():
+    """Architectures whose compiler and runner are both installed."""
+    found = []
+    for name, spec in ARCHES.items():
+        if not shutil.which(spec["cc"]) or not shutil.which(spec["ld"]):
+            continue
+        if spec["run"] and not shutil.which(spec["run"][0]):
+            continue
+        found.append(name)
+    return found
+
+
+def generate(case, rng, arches):
+    arch = rng.choice(arches)
     count = rng.randint(2, 6)
     threads = rng.randint(2, 4)
     pie = rng.random() < 0.5
@@ -272,7 +323,7 @@ def generate(case, rng):
     for variable in variables:
         variable["hidden"] = False
 
-    plan = {"pie": pie, "gnu2": gnu2, "threads": threads}
+    plan = {"pie": pie, "gnu2": gnu2, "threads": threads, "arch": arch}
     write(case / "lib.c", library_source(variables))
     write(case / "main.c", program_source(variables, threads))
     expected = model_exit(variables, threads)
@@ -284,8 +335,9 @@ def generate(case, rng):
                 "plan": plan,
                 "expected_exit": expected,
                 "coverage": {
+                    "arch_" + arch: True,
                     "pie": pie,
-                    "tlsdesc": gnu2,
+                    "tlsdesc": gnu2 and ARCHES[arch]["descriptors"] is not None,
                     "library_defined": any(v["home"] == "library" for v in variables),
                     "program_defined": any(v["home"] == "program" for v in variables),
                     "initial_exec": any(v["model"] == "initial-exec" for v in variables),
@@ -302,12 +354,13 @@ def generate(case, rng):
     return plan, expected
 
 
-def fuzz_case(case, bald, rng):
-    plan, expected = generate(case, rng)
-    build(case, "ld", "gnu", plan)
-    execute(case, "gnu", expected)
+def fuzz_case(case, bald, rng, arches):
+    plan, expected = generate(case, rng, arches)
+    # Bald links every target itself; GNU needs the ld built for that one.
+    build(case, ARCHES[plan["arch"]]["ld"], "gnu", plan)
+    execute(case, "gnu", expected, plan)
     build(case, str(bald), "bald", plan, candidate=True)
-    execute(case, "bald", expected, candidate=True)
+    execute(case, "bald", expected, plan, candidate=True)
 
 
 def parse_args(argv):
@@ -345,11 +398,17 @@ def main():
         print("skipping semantic TLS fuzzing: x86-64 execution oracle required")
         return 0
 
+    arches = available_arches()
+    if not arches:
+        print("skipping semantic TLS fuzzing: no usable toolchain")
+        return 0
     rng = random.Random(seed)
     work = Path(tempfile.mkdtemp(prefix="bald-tls-semantic-"))
     failures = work / "failures"
     failures.mkdir()
     cases = 0
+    unsupported = 0
+    unsupported_kinds = set()
     covered = {}
     started = time.monotonic()
     try:
@@ -359,7 +418,12 @@ def main():
             case = work / f"case-{cases:06d}"
             case.mkdir()
             try:
-                fuzz_case(case, bald, case_rng)
+                fuzz_case(case, bald, case_rng, arches)
+            except Unsupported as exc:
+                unsupported += 1
+                unsupported_kinds.add(str(exc).split(":")[-1].strip())
+                shutil.rmtree(case)
+                continue
             except HarnessError as exc:
                 target = failures / f"harness-{case_seed}"
                 os.replace(case, target)
@@ -384,6 +448,11 @@ def main():
     finally:
         if failures.exists() and not any(failures.iterdir()):
             shutil.rmtree(work, ignore_errors=True)
+    # Skips first: the gate shows a fuzzer's last line, so the case count has
+    # to be the last thing printed or the summary vanishes behind them.
+    if unsupported:
+        for kind in sorted(unsupported_kinds):
+            print(f"skipping: {unsupported} cases used a form Bald declines — {kind}")
     states = ", ".join(f"{state} {count}" for state, count in sorted(covered.items()))
     print(f"{cases} semantic TLS cases — clean [{states}]")
     return 0

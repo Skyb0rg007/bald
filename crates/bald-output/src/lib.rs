@@ -936,7 +936,9 @@ pub fn write(
                                 (GotTarget::Global(g), Some(d)) if d.preemptible.contains(&g)
                             );
                         if !interposable {
-                            let v = target_value(t).wrapping_sub(tls_base);
+                            let v = target_value(t)
+                                .wrapping_sub(tls_base)
+                                .wrapping_sub(layout.arch.dtv_bias());
                             out[off + 8..off + 16].copy_from_slice(&v.to_le_bytes());
                         }
                     }
