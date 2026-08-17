@@ -50,6 +50,69 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 319): fuzz the incremental patcher
+
+`fuzz-incremental.py` is the nineteenth subprocess fuzzer in the full gate,
+and the first to test the patcher against anything but a fixed script.
+`soak-incremental.py` drives six hand-written target shapes through one kind
+of edit — a function body grows or shrinks. That is the ladder the patch paths
+were built on, and it is 595 cycles of real coverage, but almost every other
+edit a rebuild makes falls outside it.
+
+Each case builds a random program — two to four units, random functions, data
+objects and call graph, `--gc-sections` and `-z now` varying per case — links
+it through the cache, then applies random edits one at a time. Twelve edit
+kinds: body drift, changed constants, data values, data sizes, alignment,
+binding and visibility flips, calls added and dropped, and whole functions
+appearing and disappearing. A third of cycles edit two units before relinking,
+where each drifted file has to pass its own shape check and the combined plan
+still has to land byte-identical.
+
+The oracle is the patcher's entire contract and needs no reference linker:
+after every edit the same inputs are linked from scratch with the cache
+disabled, and the two outputs must be identical byte for byte. Whatever the
+patcher did in place, a full link would have produced. Each output is executed
+as well, so a patch that lands identically but leaves a broken program is
+still caught.
+
+Two things had to be tuned before the fuzzer was worth running. Choosing edits
+uniformly put two thirds of relinks on the full-link path, which tests
+everything except the patcher; weighting the distribution toward edits that
+stay in the patch regime raised patch density from about 30% to 55%. And a
+body edit now drifts by a single op rather than being rewritten wholesale,
+because a large rewrite leaves the patch regime immediately — the same reason
+the soak drifts rather than regenerates.
+
+Three campaigns against the shipping binary and the full gate covered 1,908
+programs and 11,028 relinks, 4,821 of which the patcher handled in place and
+410 of which needed no link at all. Every one was byte-identical to a full
+link of the same inputs. The edits behind them were 2,881 body drifts, 3,046
+changed constants, 1,659 data values, 789 data sizes, 1,121 added functions,
+99 removed ones, 1,570 binding flips, 1,186 visibility flips, 527 alignment
+changes, and 527 calls added or dropped.
+
+No Bald finding occurred. The one failure the fuzzer reported was its own: an
+early `add_call` could make two functions call each other, and the program
+recursed until the stack gave out. The patched and scratch binaries were
+byte-identical, which is exactly how a generator bug reads next to a linker
+bug — the patch was right, the program was not. Calls now only run one way
+through a unit.
+
+The full gate is green with 201 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all nineteen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips.
+
+This round changes only test scripts: no production Rust and no PGO profile
+changed. Rebuilding from the committed profile reproduced the exact shipping
+binary
+`f5005fd5e3c68f8adcb3472ddafaee944d2fe8a68ffc87ad71774a399f1e2adf`
+and profile
+`23db1e6b850b6025e74de1d1086195f2e088aa6f34622212888d00e13762cc9c`,
+so there is no shipping-code performance change to benchmark. The full-test log
+is `/tmp/bald-incremental-fuzz-round319-full-test.txt`.
+
 ## Update - 2026-08-17 (round 318): the rest of the root claim
 
 Rounds 315 through 317 each found the linker's pre-plugin root claim missing
