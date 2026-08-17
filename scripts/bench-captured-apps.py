@@ -436,6 +436,27 @@ def comparison_exclusion(
             "Wild does not implement executable export-dynamic semantics: "
             "it omits dynamic symbol exports emitted by Bald and GNU ld"
         )
+    # A dynamic list names symbols nothing in the link references, so under LTO
+    # they survive only if the linker claims them as roots for the plugin.
+    # Wild does not: GDB linked by Wild publishes none of its nine libthread_db
+    # entry points, where Bald and GNU ld publish all nine. Wild's ordinary
+    # (non-LTO) dynamic-list handling agrees with both, so this stays narrow.
+    lists_dynamic_symbols = any(
+        option.startswith(("--dynamic-list", "--export-dynamic-symbol"))
+        for argument in arguments
+        if isinstance(argument, str) and argument.startswith("-Wl,")
+        for option in argument.removeprefix("-Wl,").split(",")
+    )
+    if (
+        has_wild
+        and lists_dynamic_symbols
+        and classify_lto(workload["capture"])["stratum"] != "non-lto"
+    ):
+        return (
+            "Wild loses dynamic-list symbols under LTO: the plugin "
+            "internalizes them because Wild does not claim them as roots, so "
+            "it omits exports emitted by Bald and GNU ld"
+        )
     return None
 
 

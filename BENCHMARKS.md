@@ -50,6 +50,63 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 315): GDB relinked, and what that found
+
+Round 294 demoted GDB to a scheduler diagnostic because Bald could not link
+it; round 314 implemented the options it needs. Putting the real application
+back through the harness immediately found what the option matrix and the
+fuzzer could not.
+
+Bald linked GDB, and the binary ran and reported its version — while exporting
+none of the nine `ps_*` libthread_db entry points that GNU ld exports. A
+dynamic list names symbols nothing in the link references, which is the whole
+reason GDB uses one: no debugger code calls them, `libthread_db` looks them up
+at runtime. Under LTO the plugin internalizes any prevailing definition the
+linker does not claim as a root, and Bald's claim covered `-shared`,
+`--export-dynamic` and `-r` but not a dynamic list, so the plugin saw nine
+unused functions and removed them. The listed symbols now count as roots.
+Over-preserving is the safe direction here — it only inhibits dead-stripping,
+while the export set is decided later where each symbol's type is known — so
+`--dynamic-list-data` keeps every prevailing definition visible rather than
+guessing from a plugin symbol that carries no ELF type.
+
+The defect was invisible to every check that preceded it. `fuzz-dynamic-semantic.py`
+builds its objects from assembly, so no case it can generate is an LTO link;
+the 32-combination option matrix compares ordinary links; and the program runs
+correctly, since nothing it does itself depends on those exports. It took
+relinking the application that motivated the option in the first place. A
+fixed regression covers it and fails on the previous binary.
+
+Wild has the same defect. Its ordinary dynamic-list handling agrees with Bald
+and GNU ld exactly, but its LTO links export none of the listed symbols, so
+GDB linked by Wild publishes no libthread_db interface at all. A Bald/Wild
+comparison on GDB would therefore time a linker doing strictly less work, and
+`bench-captured-apps.py` now excludes that pairing with its reason recorded,
+narrowly: only Wild, only with a dynamic-list option, and only outside the
+non-LTO stratum. GDB is the second workload after Redis excluded from
+Bald/Wild standings for a semantic difference rather than a measurement one.
+
+GDB is therefore a measured captured-application row again, but against GNU
+ld, where both linkers produce the same exports. Nine paired rounds over the
+complete direct-linker interval — including the plugin and LTRANS work the
+linker orchestrates, with no estimate of unavoidable compiler work subtracted
+— put Bald at `Bald/GNU = 0.886`, 95% CI [0.882, 0.901], in the full-LTO
+stratum: 11.4% lower latency, a `GNU/Bald` factor of 1.13. The report is
+`/tmp/r315-gdb-vs-gnu.json`. The original goal of this round was to restore
+GDB to the Bald/Wild scorecard; that is no longer blocked by anything in Bald,
+but it cannot be done on the merits while Wild's own output differs.
+
+After exact-source PGO retraining, the same-run single-thread Callgrind gate
+against commit `b77e541` changed by W1 -0.37%, W5 +0.19%, W6 -0.70%, W8
+-0.48%, W10 -0.55%, musl +0.38%, and W6 incremental-null +0.14%. Every row is
+inside the +1.50% ceiling. The final PGO profile is
+`23db1e6b850b6025e74de1d1086195f2e088aa6f34622212888d00e13762cc9c`;
+the shipping Bald binary is
+`f43520c69d3b44215429baa8f0b298fac9f35bd73baae9b650061150b8538cfe`.
+The deterministic gate is
+`/tmp/bald-gdb-restore-round315-perf-gate.txt`, and the full-test log
+is `/tmp/bald-gdb-restore-round315-full-test.txt`.
+
 ## Update - 2026-08-17 (round 314): implement the dynamic-list options
 
 Bald now implements `--dynamic-list`, `--dynamic-list-data`,

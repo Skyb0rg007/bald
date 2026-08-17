@@ -284,6 +284,43 @@ def main() -> None:
             linker_b=Path("/tmp/bald-driver"),
         ) is None
 
+        # A dynamic list costs Wild its listed symbols only under LTO, where
+        # the plugin internalizes what the linker does not claim as a root.
+        # A non-LTO dynamic-list link stays comparable.
+        wild_arms = {
+            "name_a": "A",
+            "linker_a": Path("/tmp/wild-pgo-driver"),
+            "name_b": "Bald",
+            "linker_b": Path("/tmp/bald-driver"),
+        }
+        exporting["capture"]["arguments"].append("-Wl,--dynamic-list=/tmp/ps.list")
+        assert BENCHMARK.comparison_exclusion(exporting, **wild_arms) is None
+        exporting["capture"]["arguments"].append("-flto=auto")
+        reason = BENCHMARK.comparison_exclusion(exporting, **wild_arms)
+        assert reason is not None and "dynamic-list" in reason
+        assert (
+            BENCHMARK.comparison_exclusion(
+                exporting,
+                name_a="old Bald",
+                linker_a=Path("/tmp/old-bald"),
+                name_b="new Bald",
+                linker_b=Path("/tmp/new-bald"),
+            )
+            is None
+        )
+        exporting["capture"]["arguments"].remove("-flto=auto")
+        exporting["capture"]["arguments"].remove("-Wl,--dynamic-list=/tmp/ps.list")
+        exporting["capture"]["arguments"].append(
+            "-Wl,--export-dynamic-symbol=ps_getpid"
+        )
+        exporting["capture"]["arguments"].append("-flto")
+        reason = BENCHMARK.comparison_exclusion(exporting, **wild_arms)
+        assert reason is not None and "dynamic-list" in reason
+        exporting["capture"]["arguments"].remove("-flto")
+        exporting["capture"]["arguments"].remove(
+            "-Wl,--export-dynamic-symbol=ps_getpid"
+        )
+
         # Exercise the accounting path end to end: the compiler runs only in
         # the untimed probe, while the measured call reuses the captured ld
         # argv and still produces a valid ELF output.
