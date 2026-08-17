@@ -50,10 +50,15 @@ score() {
 }
 
 printf 'incumbent  '
-BEST=$(score)
-BEST_PROFILE=$INCUMBENT
-echo "worst row ${BEST}%"
+INCUMBENT_SCORE=$(score)
+echo "worst row ${INCUMBENT_SCORE}%"
 
+# Best candidate outright: they are all equally fresh draws, so there is no
+# reason to prefer the earlier one. The margin belongs on the decision to
+# displace the incumbent, not on the choice among candidates — applying it to
+# both kept a 0.65% draw over a 0.47% one on this script's second use.
+BEST=""
+BEST_PROFILE=""
 i=1
 while [ "$i" -le "$CANDIDATES" ]; do
     cp "$INCUMBENT" pgo/bald.profdata
@@ -62,15 +67,21 @@ while [ "$i" -le "$CANDIDATES" ]; do
     printf 'candidate %s  ' "$i"
     THIS=$(score)
     echo "worst row ${THIS}%"
-    # Adopt only on a margin. The first real use returned 1.29% against an
-    # incumbent 1.30%: switching profiles for a hundredth of a point is churn
-    # dressed as a decision, and well inside the spread between two draws.
-    if [ "$(awk -v a="$THIS" -v b="$BEST" 'BEGIN { print (b - a >= 0.25) ? "yes" : "no" }')" = yes ]; then
+    if [ -z "$BEST" ] \
+        || [ "$(awk -v a="$THIS" -v b="$BEST" 'BEGIN { print (a < b) ? "yes" : "no" }')" = yes ]; then
         BEST=$THIS
         BEST_PROFILE="$WORK/candidate-$i.profdata"
     fi
     i=$((i + 1))
 done
+
+# Displace the incumbent only on a margin. An early use returned 1.29% against
+# an incumbent 1.30%: switching profiles for a hundredth of a point is churn
+# dressed as a decision, and well inside the spread between two draws.
+if [ "$(awk -v a="$BEST" -v b="$INCUMBENT_SCORE" 'BEGIN { print (b - a >= 0.25) ? "yes" : "no" }')" != yes ]; then
+    BEST=$INCUMBENT_SCORE
+    BEST_PROFILE=$INCUMBENT
+fi
 
 cp "$BEST_PROFILE" pgo/bald.profdata
 ./scripts/build-pgo.sh >/dev/null 2>&1

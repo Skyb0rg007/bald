@@ -50,6 +50,85 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 323): semantic TLS fuzzing, and a profile that had gone stale
+
+`fuzz-tls-semantic.py` is the twentieth subprocess fuzzer in the full gate and
+the first to test thread-local storage as behaviour rather than encoding. Each
+case builds a shared library and an executable that both define thread-locals
+under an explicitly requested model, starts two to four threads, and has every
+thread write a value derived from its own index into each variable it can
+reach and read them all back. The checksum pins three things at once: every
+access reached the variable it named, each thread saw its own copy and no
+other's, and the initial image was what the definition asked for. Cases vary
+PIE, the TLS dialect, which side owns each variable, alignment and thread
+count. GNU ld must reproduce the model before Bald is judged against it.
+
+Two defects, both hard link failures on GCC's own output, and both the same
+shape: Bald was right about the canonical form and rejected the valid
+variations a real compiler emits.
+
+The TLSDESC call convention does require the descriptor to reach `%rax`, and
+the paired relocation does sit on `call *(%rax)`. But the `lea` that loads it
+may target any register, with a `mov` to `%rax` after it, which GCC emits
+under register pressure — and Bald refused the sequence outright rather than
+relaxing it. GNU ld relaxes it into whichever register it finds; its output
+for one such case is `mov $0xfffffffffffffff8,%r12`. Bald now does the same:
+the initial-exec rewrite changes only the opcode, so the register survives
+untouched, and the local-exec rewrite rebuilds the prefix because the
+destination moves from ModRM.reg to ModRM.rm. The bytes it produces match GNU
+ld's exactly.
+
+The second was simpler and total: a local-dynamic sequence names
+`_TLS_MODULE_BASE_` rather than a variable, reaching each variable by a DTPOFF
+addend from it, and nothing defined that symbol. Every `-mtls-dialect=gnu2`
+local-dynamic link failed on an undefined symbol. It is now linker-defined at
+offset 0 of the module's TLS block.
+
+Three campaigns against the shipping binary and the full gate covered 8,082
+cases: 5,289 with an initial-exec variable, 5,147 local-dynamic, 3,347
+local-exec, 2,803 built with TLS descriptors and 4,130 as PIE. No further Bald
+finding occurred. A fixed regression covers both defects and fails on the
+previous binary.
+
+The full gate is green with 203 integration tests, 21 aarch64 and 11 RISC-V
+checks, every native/cross/scale ELF check, all 38 PE comparisons and Wine
+executions, all twenty subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips.
+
+The gate then failed at W10 +2.82% and W6 +1.75%, which no part of this change
+could explain: the TLSDESC rewrites run only on TLSDESC relocations, and the
+new linker-defined name is one more arm in a match. Bisecting put roughly a
+percentage point on each half, which is the signature of neither half. The
+profile was the answer. It was trained at round 315 and had absorbed eight
+rounds of source drift since, and `pgo-select.sh` settled it on evidence:
+incumbent 2.82%, three fresh candidates at 0.45%, 0.32% and 0.22%. The best
+was adopted — the first profile change in nine rounds — and against round
+322's shipping binary this round now measures W6 -0.92%, W8 -0.87%, W10
+-0.70%, with the worst row musl +0.26%.
+
+That reframes what earlier rounds recorded. Rounds 318 and 321 attributed
+their rows to code layout after retraining failed to recover them, which was
+true of the draws taken then; what those measurements were also carrying was
+an accumulating mismatch between the profile and the source, and it crossed a
+threshold here. A retrain that does not help is evidence about that draw, not
+proof the profile is current.
+
+Using the selector on a real decision corrected it a second time. It had
+applied its anti-churn margin between candidates as well as against the
+incumbent, which kept a 0.65% draw over a 0.47% one. Candidates are equally
+fresh, so the best now wins outright and the margin guards only the decision
+to displace the incumbent.
+
+The control is commit `7901bc3`'s shipping binary
+`4a885a6015e0927700c6f6cb478e59b2310dfe004efe63e039701da4c209d14f`;
+this round ships
+`2e5efd9832312ceb57082af0ba0463ea9928baae13420eac3873783ed0a8c96f`
+against the newly adopted profile
+`31d8e2cd077baaba37eee1826712d77fa8f3c2f9636ff76c830d1b7f65c212e9`.
+The deterministic gate is `/tmp/bald-tls-round323-perf-gate.txt` and the
+full-test log is `/tmp/bald-tls-round323-full-test.txt`.
+
 ## Update - 2026-08-17 (round 322): relocatable LTO through the compiler driver
 
 Two LTO inputs to the root claim were still untested: a relocatable link over

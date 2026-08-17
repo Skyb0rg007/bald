@@ -931,6 +931,9 @@ fn assign_addresses(
                     b"__bss_start" => bss_start,
                     b"_end" | b"end" => image_end,
                     b"_GLOBAL_OFFSET_TABLE_" => got_addr,
+                    // Offset 0 of this module's TLS block, so a local-dynamic
+                    // sequence's DTPOFF addends land on the right variable.
+                    b"_TLS_MODULE_BASE_" => tls_vaddr,
                     // riscv64 GP anchor. GNU ld sets __global_pointer$ to
                     // __SDATA_BEGIN__ + 0x800 so gp+/-2KiB covers it.
                     b"__global_pointer$" => by_name

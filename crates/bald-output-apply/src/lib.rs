@@ -738,10 +738,12 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                             bald_resolve::Definition::Dynamic { .. }
                         ));
                 if use_ie {
-                    // Relax DESC → IE: lea x@tlsdesc(%rip),%rax becomes
-                    // mov x@gottpoff(%rip),%rax; the slot holds the
-                    // loader-supplied TP offset (TPOFF64).
-                    dst[off - 3..off].copy_from_slice(&[0x48, 0x8b, 0x05]);
+                    // Relax DESC → IE: lea x@tlsdesc(%rip),%reg becomes
+                    // mov x@gottpoff(%rip),%reg; the slot holds the
+                    // loader-supplied TP offset (TPOFF64). Only the opcode
+                    // changes, so whichever register the lea named is kept
+                    // without decoding it.
+                    dst[off - 2] = 0x8b;
                     let t = got_target(job.file, obj, resolution, rela.sym())?;
                     let got_entry = layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t));
                     let v = got_entry as i64 + a - p;
@@ -750,8 +752,14 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                     })?;
                     write32_at_off(dst, off, v as u32);
                 } else {
-                    // Relax DESC → LE: mov $x@tpoff, %rax.
-                    dst[off - 3..off].copy_from_slice(&[0x48, 0xc7, 0xc0]);
+                    // Relax DESC → LE: mov $x@tpoff, %reg. The destination
+                    // moves from ModRM.reg (extended by REX.R in the lea) to
+                    // ModRM.rm (extended by REX.B here), so the prefix is
+                    // rebuilt rather than reused.
+                    let reg = bald_reloc::tlsdesc_register(src, rela.r_offset);
+                    dst[off - 3] = 0x48 | ((reg >> 3) & 1);
+                    dst[off - 2] = 0xc7;
+                    dst[off - 1] = 0xc0 | (reg & 7);
                     let v = s - tp;
                     check_i32(v)
                         .map_err(|_| reloc_err(obj, rtype, sym_idx, "TP offset out of range"))?;

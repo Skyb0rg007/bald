@@ -130,13 +130,31 @@ pub fn tlsgd_relaxable(sec: &[u8], r_offset: u64) -> bool {
 }
 
 /// Validate a TLSDESC code sequence (-mtls-dialect=gnu2, small model):
-///   48 8d 05 xx xx xx xx    lea x@tlsdesc(%rip), %rax
-/// (the descriptor call convention mandates %rax). The paired
-/// R_X86_64_TLSDESC_CALL sits on the 2-byte `call *(%rax)` (ff 10), which
-/// relaxes to a nop.
+///   REX.W [+REX.R] 8d /r    lea x@tlsdesc(%rip), %reg
+///
+/// The call convention mandates that the descriptor reach %rax, and the
+/// paired R_X86_64_TLSDESC_CALL does sit on `call *(%rax)` (ff 10), but the
+/// `lea` may land in any register with a `mov` to %rax after it: GCC emits
+/// exactly that under register pressure. Requiring %rax here rejected code
+/// GNU ld relaxes happily, turning a valid `-mtls-dialect=gnu2` link into an
+/// error. Only the addressing form matters — RIP-relative with a 32-bit
+/// displacement — because the rewrite preserves whichever register it finds.
 pub fn tlsdesc_relaxable(sec: &[u8], r_offset: u64) -> bool {
     let off = r_offset as usize;
-    off >= 3 && off + 4 <= sec.len() && sec[off - 3..off] == [0x48, 0x8d, 0x05]
+    if off < 3 || off + 4 > sec.len() {
+        return false;
+    }
+    let (rex, opcode, modrm) = (sec[off - 3], sec[off - 2], sec[off - 1]);
+    // REX.W, optionally REX.R for %r8-%r15; RIP-relative operand (mod 00,
+    // rm 101) is what makes the displacement this relocation's field.
+    (rex == 0x48 || rex == 0x4c) && opcode == 0x8d && modrm & 0xc7 == 0x05
+}
+
+/// The destination register of a validated TLSDESC `lea`, 0-15.
+pub fn tlsdesc_register(sec: &[u8], r_offset: u64) -> u8 {
+    let off = r_offset as usize;
+    let (rex, modrm) = (sec[off - 3], sec[off - 1]);
+    ((rex & 0x04) << 1) | ((modrm >> 3) & 0x07)
 }
 
 /// Validate a TLSLD code sequence (psABI local-dynamic):
