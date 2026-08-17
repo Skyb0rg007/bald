@@ -327,6 +327,12 @@ pub struct DynInfo {
     /// gidx per PLT entry, in slot order (entry i sits after PLT0).
     pub plt_syms: Vec<u32>,
     pub plt_map: FxHashMap<u32, u32>,
+    /// gidx whose PLT entry an executable publishes as the symbol's dynamic
+    /// value (the canonical-PLT protocol). Only imports whose *address* is
+    /// taken qualify: to the loader an undefined symbol carrying a non-zero
+    /// value is a definition, so publishing one for an ordinary call hands
+    /// every other object in the process this executable's stub.
+    pub canonical_plts: GlobalSet,
     /// gidx whose GOT slot holds 0 and gets an R_X86_64_GLOB_DAT.
     pub glob_dat: Vec<u32>,
     /// (gidx, assigned .bss address) per R_X86_64_COPY.

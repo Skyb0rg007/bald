@@ -706,6 +706,7 @@ pub fn build_dynamic_shape(
             dt_flags: 0,
             plt_syms: Vec::new(),
             plt_map: FxHashMap::default(),
+            canonical_plts: GlobalSet::default(),
             glob_dat: Vec::new(),
             copies: Vec::new(),
             exports: Vec::new(),
@@ -746,6 +747,7 @@ pub fn build_dynamic_shape(
             gnu_version_d_sec: None,
             dyn_count: 0,
         };
+        let mut canonical: Vec<u32> = Vec::new();
         for &gidx in &import_order {
             let f = import_flags[&gidx];
             let g = &resolution.globals[gidx as usize];
@@ -804,9 +806,20 @@ pub fn build_dynamic_shape(
                     let i = d.plt_syms.len() as u32;
                     d.plt_map.insert(gidx, i);
                     d.plt_syms.push(gidx);
+                    // On x86-64 only an address-taking reference needs this
+                    // stub to be the symbol's process-wide address; a call
+                    // does not, and publishing it there makes the library's
+                    // own references resolve back into this executable. The
+                    // aarch64 and RISC-V backends publish the stub for any
+                    // non-weak reference, so the narrowing is
+                    // per-architecture exactly as GNU ld's is.
+                    if f.abs_ref || opts.arch != Arch::X86_64 {
+                        canonical.push(gidx);
+                    }
                 }
             }
         }
+        d.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
         smark("import-classify");
         // --version-script: assign a version index to each node. Named nodes
         // get indices 2.. (index 1 is the base "filename" version, defined only
@@ -903,14 +916,25 @@ pub fn build_dynamic_shape(
         // are loader-mediated); their dynsym entry is the DEFINED export at
         // the tail, not an extra UNDEF at the head.
         let export_set = GlobalSet::from_slice(&d.exports, resolution.globals.len());
+        // A canonical PLT is undefined but still has to be *found*: the loader
+        // only searches the hashed region, so leaving one in the import prefix
+        // publishes an address nothing can look up, and every other object
+        // quietly keeps its own definition instead.
+        let tail_import = |g: &u32| {
+            d.canonical_plts.contains(g) && !copy_set.contains(g) && !export_set.contains(g)
+        };
         let undef_imports: Vec<u32> = import_order
             .iter()
             .copied()
-            .filter(|g| !copy_set.contains(g) && !export_set.contains(g))
+            .filter(|g| !copy_set.contains(g) && !export_set.contains(g) && !tail_import(g))
             .collect();
+        let canonical_imports: Vec<u32> =
+            import_order.iter().copied().filter(tail_import).collect();
+        let canonical_dynsyms = canonical_imports.len() as u32;
         let dynsym_order: Vec<u32> = undef_imports
             .iter()
             .copied()
+            .chain(canonical_imports)
             .chain(d.copies.iter().map(|(g, _)| *g))
             .chain(d.exports.iter().copied())
             .collect();
@@ -1207,7 +1231,7 @@ pub fn build_dynamic_shape(
         // Defined exports (copies + aliases for an executable, or the export
         // set for a shared library) occupy the dynsym tail; the preceding
         // entries (null + undefined imports) are not hashed.
-        let defined = (d.copies.len() + d.exports.len()) as u32;
+        let defined = (d.copies.len() + d.exports.len()) as u32 + canonical_dynsyms;
         d.gnu_hash_nexports = defined + d.copy_aliases.len() as u32;
         d.gnu_hash_symoffset = 1 + d.dynsyms.len() as u32 - defined;
         Some(d)

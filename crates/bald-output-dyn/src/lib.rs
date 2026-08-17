@@ -81,8 +81,15 @@ pub fn write_dynamic(
                     // Canonical PLT address: an executable publishes its
                     // PLT entry as the symbol's value so &func compares equal
                     // across the boundary. Executable-only — a shared
-                    // library's UND imports must carry 0.
-                    None if plt && !layout.shared => (SHN_UNDEF, g.value, 0),
+                    // library's UND imports must carry 0 — and only for the
+                    // imports whose address is actually taken. To the loader
+                    // an undefined symbol with a non-zero value *is* a
+                    // definition, so publishing one for an ordinary call
+                    // redirects every other object's reference to that symbol
+                    // into this executable's stub.
+                    None if plt && !layout.shared && d.canonical_plts.contains(&gidx) => {
+                        (SHN_UNDEF, g.value, 0)
+                    }
                     None => (SHN_UNDEF, 0, 0),
                 };
                 // Weakly-referenced imports are STB_WEAK so the loader binds

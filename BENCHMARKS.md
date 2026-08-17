@@ -50,6 +50,84 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 313): model-based dynamic-symbol fuzzing
+
+`fuzz-dynamic-semantic.py` is the seventeenth subprocess fuzzer in the full
+gate, and the first to link a shared library and an executable against each
+other and run the result under the real dynamic loader. Each case generates
+four to nine symbols split between functions and data, each with default,
+protected or hidden visibility, and each either defined by the executable,
+referenced by it, or left to the library alone. The library defines every
+symbol and also reads it back through its own PLT/GOT reference, so what a
+probe returns identifies the definition that reference bound to. Links vary
+`-Bsymbolic`, `-Bsymbolic-functions`, `--export-dynamic` and PIE.
+
+An independent model predicts every observable: the library's export set
+(default and protected are exported, hidden is not), whether each of the
+library's own references is interposable, whether the executable's competing
+definition is dynamic, which non-PIE data references become copy relocations,
+which address-taken functions need a canonical PLT, and therefore the exact
+value behind every reference and the program's exact exit status. GNU ld must
+reproduce that model before its result is accepted as a reference; Bald must
+then match it as the library producer, as the executable producer, and as
+both. `readelf` must expose exactly the modeled dynamic exports, `R_X86_64_COPY`
+set and canonical-PLT set. Each case reports which interesting states it
+reached — interposition performed and blocked, copy relocation created and
+observed by the library, canonical PLT, split pointer identity — because a
+clean run over cases that reached none of them proves nothing.
+
+`--dynamic-list` is out of scope: Bald does not implement it. Export
+comparisons cover generated names only, so linker-provided symbols such as
+`__bss_start` are not compared here.
+
+The fuzzer found two defects behind one field. An undefined symbol carrying a
+non-zero `st_value` is a definition to the loader — the canonical-PLT protocol
+that keeps `&func` comparing equal across an executable/library boundary.
+Bald published its PLT stub there for *every* undefined dynamic function in an
+executable, including symbols nobody takes the address of, which offers this
+executable's stub as the process-wide address of every imported function.
+Publication is now limited to imports whose address is actually taken. That
+distinction did not exist in the relocation classifier — a call and an
+absolute reference were both `Direct` — so an `RK_ABSDIRECT` class now
+separates them. The narrowing is x86-64 only, matching GNU ld: its aarch64 and
+RISC-V backends publish the stub for any non-weak reference, which the RISC-V
+dynamic-link test pins.
+
+The second defect was the mirror image. Even where the canonical address was
+correct, Bald emitted those symbols in the undefined prefix of `.dynsym`,
+outside the region `.gnu.hash` covers, so the loader could never look the
+address up: the library kept its own definition and pointer equality broke
+silently, with nothing in the output to show for it. Canonical-PLT entries now
+sit in the hashed tail and are counted in the symbol offset and export count.
+A fixed regression test covers both halves — a called-only import must carry
+zero, an address-taken import must carry a stub the library actually resolves
+to — and fails on the previous binary.
+
+Four final campaigns against the shipping PGO binary and the full gate covered
+29,565 cases against the final design (14,719 PIE, 14,846 non-PIE),
+representing 118,260 executed final programs. Those cases reached 3,245
+canonical PLTs, 1,939 deliberately split pointer identities, 5,871 copy
+relocations (4,112 of them observed by the library through its own reference)
+and 13,086 performed interpositions against 22,894 blocked ones. No further
+Bald finding occurred.
+
+The full gate is green with 195 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all seventeen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips.
+
+After exact-source PGO retraining, the same-run single-thread Callgrind gate
+against commit `47bd984` changed by W1 -0.75%, W5 -0.35%, W6 -0.27%, W8
+-0.39%, W10 +0.76%, musl -0.15%, and W6 incremental-null +0.02%. Every row is
+inside the +1.50% ceiling. The final PGO profile is
+`b8f52df4978478536943f1754bd90a8ee7652a32e0a193bec635ad3f6df1e104`;
+the shipping Bald binary is
+`1890ef0bebbca68e601990173c32ce2991be1f2b43c250dce15ceafa3a61f0ea`.
+The deterministic gate is
+`/tmp/bald-dynamic-semantic-round313-perf-gate.txt`, and the full-test log
+is `/tmp/bald-dynamic-semantic-round313-full-test.txt`.
+
 ## Update - 2026-08-16 (round 312): model-based ELF resolution fuzzing
 
 `fuzz-resolution-semantic.py` is the sixteenth subprocess fuzzer in the full

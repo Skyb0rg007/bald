@@ -743,6 +743,10 @@ const RK_PLTCALL: u8 = 3;
 const RK_TLSERR: u8 = 4;
 /// DTPOFF in a shared library: fine unless the definition is a DSO's.
 const RK_DTPOFF_SH: u8 = 5;
+/// Direct reference that also takes the symbol's address (an absolute form in
+/// an executable): it needs everything Direct does, plus the canonical PLT
+/// that makes this executable's stub the symbol's process-wide address.
+const RK_ABSDIRECT: u8 = 6;
 
 const fn build_rclass(pie: bool, shared: bool) -> [u8; 256] {
     let mut rclass = [0u8; 256];
@@ -757,7 +761,7 @@ const fn build_rclass(pie: bool, shared: bool) -> [u8; 256] {
     set!(
         R_X86_64_64,
         RC_ABS64,
-        if shared { RK_ABSREF } else { RK_DIRECT }
+        if shared { RK_ABSREF } else { RK_ABSDIRECT }
     );
     set!(R_X86_64_PC32, 0, RK_DIRECT);
     set!(
@@ -777,8 +781,9 @@ const fn build_rclass(pie: bool, shared: bool) -> [u8; 256] {
         if shared { RK_PLTCALL } else { RK_DIRECT }
     );
     let pie_abs = if pie { RC_PIE_ABS } else { 0 };
-    set!(R_X86_64_32, pie_abs, RK_DIRECT);
-    set!(R_X86_64_32S, pie_abs, RK_DIRECT);
+    let abs_direct = if shared { RK_DIRECT } else { RK_ABSDIRECT };
+    set!(R_X86_64_32, pie_abs, abs_direct);
+    set!(R_X86_64_32S, pie_abs, abs_direct);
     set!(R_X86_64_16, pie_abs, RK_DIRECT);
     set!(R_X86_64_8, pie_abs, RK_DIRECT);
     set!(
@@ -914,9 +919,14 @@ pub fn scan_file(
                 };
                 match rela.rtype() {
                     R_X86_64_64 if shared => push_import(gidx, ImportKind::AbsRef),
-                    R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC32 => {
+                    // An absolutely-encoded personality routine is the
+                    // unwinder reading this symbol's address out of data, so
+                    // it needs the canonical PLT the comment above describes.
+                    R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
+                        push_import(gidx, ImportKind::AbsRef);
                         push_import(gidx, ImportKind::Direct);
                     }
+                    R_X86_64_PC32 => push_import(gidx, ImportKind::Direct),
                     _ => {}
                 }
             }
@@ -982,6 +992,10 @@ pub fn scan_file(
                         match cls >> RK_SHIFT {
                             RK_DIRECT => push_import(g, ImportKind::Direct),
                             RK_ABSREF => push_import(g, ImportKind::AbsRef),
+                            RK_ABSDIRECT => {
+                                push_import(g, ImportKind::AbsRef);
+                                push_import(g, ImportKind::Direct);
+                            }
                             RK_PLTCALL => push_import(g, ImportKind::PltCall),
                             RK_DTPOFF_SH => {
                                 if gflags[g as usize] & GF_DYNAMIC != 0 {
@@ -1104,6 +1118,17 @@ pub fn scan_file(
                         push_import(gidx, ImportKind::PltCall)
                     }
                     R_X86_64_64 if shared => push_import(gidx, ImportKind::AbsRef),
+                    // An executable still needs the Direct classification (it
+                    // drives the PLT entry, and COPY for data), but an
+                    // absolute reference is additionally the only form that
+                    // takes the symbol's address, which is the question the
+                    // canonical-PLT protocol answers. A call or a PC-relative
+                    // reference is satisfied by this object's own stub, which
+                    // is how GNU ld resolves it too.
+                    R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => {
+                        push_import(gidx, ImportKind::AbsRef);
+                        push_import(gidx, ImportKind::Direct);
+                    }
                     _ => push_import(gidx, ImportKind::Direct),
                 }
             }
