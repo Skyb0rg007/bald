@@ -373,7 +373,9 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
             // relaxes TLSDESC → IE the slot is a TpOff; a relax → LE needs no
             // slot (the offset is baked into the instruction).
             let got_slot = match rtype {
-                R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
+                R_AARCH64_ADR_GOT_PAGE
+                | R_AARCH64_LD64_GOT_LO12_NC
+                | R_AARCH64_LD64_GOTPAGE_LO15 => {
                     let t = got_target(job.file, obj, resolution, rela.sym())?;
                     Some(layout.got_addr + layout.got.offset_of(GotEntry::Addr(t)))
                 }
@@ -445,6 +447,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                 tp,
                 layout.shared,
                 got_slot,
+                layout.got_addr,
                 &err_ctx,
             )?;
             continue;

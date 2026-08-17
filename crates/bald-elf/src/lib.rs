@@ -426,6 +426,11 @@ pub const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
 // GOT-relative (position-independent code loads addresses from the GOT).
 pub const R_AARCH64_ADR_GOT_PAGE: u32 = 311;
 pub const R_AARCH64_LD64_GOT_LO12_NC: u32 = 312;
+/// GOT slot offset from the GOT's *page*, 15 bits, scaled by 8: the second
+/// half of an `adrp`/`ldr` pair that addresses the GOT itself rather than the
+/// symbol. GCC emits it for ordinary GOT access, so refusing it rejects
+/// perfectly normal aarch64 objects.
+pub const R_AARCH64_LD64_GOTPAGE_LO15: u32 = 313;
 // TLS initial-exec: load the symbol's TP-relative offset from a GOT slot.
 pub const R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21: u32 = 541;
 pub const R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC: u32 = 542;

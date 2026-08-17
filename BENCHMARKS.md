@@ -50,6 +50,67 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 325): the aarch64 relocation that was costing a fifth of a fuzzer
+
+Round 324 recorded `R_AARCH64_LD64_GOTPAGE_LO15` as a declared gap: GCC emits
+it for ordinary GOT access, it has nothing to do with TLS, and Bald refused it
+as "not yet supported". About a fifth of the TLS fuzzer's aarch64 cases — 743
+across that round's campaigns — were being skipped because of it. It is three
+small pieces of work, so this round did them.
+
+The relocation is the second half of an `adrp`/`ldr` pair that addresses the
+GOT off its own page rather than the symbol's, so the field is the slot's
+distance from `Page(GOT)`: fifteen bits, eight-byte aligned, carried in the
+same twelve-bit immediate the other LDST forms use. It needed the constant,
+the same GOT demand its siblings already make during the scan, and an encode
+with a range check.
+
+The effect on coverage is the point. The TLS fuzzer now skips nothing, and
+aarch64 went from 731 cases across three campaigns to 1,483 — from the least
+covered architecture to the most. Three campaigns and the full gate covered
+4,241 cases with no skips and no finding.
+
+Writing the regression exposed two ways the test could have been worthless.
+Asserting that the output contained a materialized `ldr` failed, because Bald
+relaxed the case's TLS access to local-exec and no load remained — the
+assertion was checking something the input never promised. And clang emits
+TLSDESC for that source rather than this relocation at all, so a test built
+the way the rest of the aarch64 suite builds would have exercised nothing. The
+test now compiles with the cross GCC and asserts the relocation is present in
+the object before it asserts the link, skipping loudly when a compiler does
+not produce one. It fails on the previous binary.
+
+The full gate is green with 203 integration tests, 22 aarch64 and 12 RISC-V
+checks, every native/cross/scale ELF check, all 38 PE comparisons and Wine
+executions, all twenty subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips.
+
+The gate then failed at W10 +3.60% and W6 +1.74% against a change that runs
+only when an aarch64 object is being linked — nothing on those workloads
+executes it. `pgo-select.sh` settled it again: incumbent 3.60%, candidates at
+0.23%, 0.78% and 0.40%, best adopted, and the round now measures W1 -0.54%,
+W6 +0.00%, W8 -0.02%, W10 +0.23%.
+
+That is the second profile replacement in three rounds, and it corrects what
+round 323 concluded. That round blamed eight rounds of accumulated drift; this
+profile was two rounds old and had been neutral in round 324. Staleness is not
+a function of age. A source change that perturbs code layout can invalidate a
+profile's placement decisions immediately, and the symptom is a multi-percent
+regression on the largest workloads that no part of the change can explain.
+"The profile is only N rounds old" is not evidence that it is still good —
+the gate failing in a way the source cannot account for is the signal, and
+re-selecting is the answer whenever it appears.
+
+The control is commit `e61c78c`'s shipping binary
+`6aabc68d9449bb4817ee9071b052ab672c91468b01052e6b307c4faf4198abf5`;
+this round ships
+`87a56d60a47ab0953020336eff2aa70f8d014e337bff4809a7da052c50a5de65`
+against the newly adopted profile
+`62aac7bad9263f0827a95f24b9a97a9b91098915731272717d60f962eb3c6e4c`.
+The deterministic gate is `/tmp/bald-gotpage-round325-perf-gate.txt` and the
+full-test log is `/tmp/bald-gotpage-round325-full-test.txt`.
+
 ## Update - 2026-08-17 (round 324): TLS across the other two architectures
 
 Round 323's TLS fuzzer only ever built x86-64. It now draws an architecture

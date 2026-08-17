@@ -363,7 +363,9 @@ fn scan_file_aarch64(
                 // loader fills — so the address can be interposed and stays
                 // consistent process-wide. Keyed on interposable_gidx, not just
                 // DSO imports, or the vtable's GOT slot goes unrelocated.
-                R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC => {
+                R_AARCH64_ADR_GOT_PAGE
+                | R_AARCH64_LD64_GOT_LO12_NC
+                | R_AARCH64_LD64_GOTPAGE_LO15 => {
                     keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
                     if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
                         imports.push((g, ImportKind::Got));
