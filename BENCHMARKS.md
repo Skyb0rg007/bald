@@ -50,6 +50,88 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-17 (round 314): implement the dynamic-list options
+
+Bald now implements `--dynamic-list`, `--dynamic-list-data`,
+`--dynamic-list-cpp-new`, `--dynamic-list-cpp-typeinfo`,
+`--export-dynamic-symbol` and `--export-dynamic-symbol-list`, in both their
+`=value` and separate-argument spellings. Round 294 recorded the gap when GDB
+could not be linked; the flag was stripped from both linkers and GDB became a
+scheduler diagnostic instead of a scorecard row. A dynamic-list file is a
+version script without version nodes, so the existing grammar reads one as it
+stands; list contents are folded into the aux hash like a version script's, so
+editing a list re-links.
+
+The semantics were measured against GNU ld before any of them were written
+down, and three of the rules are not what the documentation suggests.
+
+First, the two families differ in exactly one respect. Both name symbols that
+must stay interposable, but only `--dynamic-list*` also binds every *unlisted*
+export directly — symbolic binding carrying an exception list.
+`--export-dynamic-symbol[-list]` names exceptions without requesting that
+binding, so a library given only those keeps ordinary interposable exports.
+
+Second, `-Bsymbolic-functions` is not a separate mode at all: it is symbolic
+binding whose exception is data. An explicit list *replaces* that implicit
+rule rather than adding to it, so `-Bsymbolic-functions` together with any
+list option — including one that matches nothing — binds data locally too.
+`--dynamic-list-data` is the same rule spelled explicitly, and stays in force
+alongside named lists. Bald's binding predicate now says this once: every form
+is one rule with a different exception set, and the old function-versus-data
+special case is gone.
+
+Third, a library carrying exceptions must not advertise `DF_SYMBOLIC`. The
+loader flag is all-or-nothing, so publishing it would make the loader bind the
+exceptions locally as well — the one thing the list asks not to happen. GNU ld
+drops the flag whenever a list exists, and so does Bald now. A first
+implementation kept the flag and was caught by the option matrix.
+
+The two C++ options are fixed families: `--dynamic-list-cpp-new` covers the
+operator new/delete symbols including their sized and `nothrow_t` spellings,
+and `--dynamic-list-cpp-typeinfo` covers `typeinfo for` and `typeinfo name
+for`. Vtables are deliberately not included, matching GNU. On an executable
+every option in both families is a selective `--export-dynamic`: exactly the
+named symbols join `.dynsym`, and `--dynamic-list-data` names the data ones.
+
+`fuzz-dynamic-semantic.py` gained a list dimension on both links — the library
+side, where a list decides binding, and the program side, where it decides
+exports — spanning all six options. The fuzzer earned its place immediately:
+its first model encoded the plausible reading of `-Bsymbolic-functions` and
+GNU disagreed on the eighth case, which is how the replacement rule above was
+found rather than shipped.
+
+Three campaigns against the shipping PGO binary and the full gate covered
+21,317 cases against the final design (10,668 PIE, 10,649 non-PIE),
+representing 85,268 executed final programs. 13,453 of them gave the library a
+list and 9,742 gave one to the executable; in 7,771 a symbol stayed
+interposable only because the list named it, which is the state the whole
+option exists for. Every option in both families also passed a fixed
+32-combination comparison against GNU ld — twelve function-binding, twelve
+data-binding and eight executable-export cases. No Bald finding occurred after
+the `DF_SYMBOLIC` fix.
+
+The full gate is green with 197 integration tests, every native/cross/scale ELF
+check, all 38 PE comparisons and Wine executions, all seventeen subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and executable
+corpus. The 77 macOS/SDK/lipo omissions and SQLite corpus omissions remain loud
+skips. Two fixed regressions pin the family distinction, the replaced data
+rule, the dropped `DF_SYMBOLIC` and the executable's selective export.
+
+After exact-source PGO retraining, the same-run single-thread Callgrind gate
+against commit `af41dd1` changed by W1 +0.28%, W5 +0.09%, W6 +0.40%, W8
++0.36%, W10 -0.83%, musl -0.25%, and W6 incremental-null +0.22%. Every row is
+inside the +1.50% ceiling. The final PGO profile is
+`402cb39214bd2101298f8fcc1bbd86c7875637785d32b8a722d0144a330ae892`;
+the shipping Bald binary is
+`90b4a29189d0049e81d1a04e0e15ffe2ae2871cf32d2b51ae01e7904cbcba515`.
+The deterministic gate is
+`/tmp/bald-dynamic-list-round314-perf-gate.txt`, and the full-test log
+is `/tmp/bald-dynamic-list-round314-full-test.txt`.
+
+Restoring GDB from diagnostic to scorecard row is now unblocked, but a score
+is comparable only when the complete matrix ran, so that re-run is its own
+round and has not been done here.
+
 ## Update - 2026-08-17 (round 313): model-based dynamic-symbol fuzzing
 
 `fuzz-dynamic-semantic.py` is the seventeenth subprocess fuzzer in the full

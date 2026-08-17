@@ -1680,6 +1680,9 @@ fn finish_link_expanded(
         export_dynamic: args.export_dynamic,
         rpath: rpath_joined.as_deref(),
         version_script: args.version_script.as_ref(),
+        dynamic_list: args.dynamic_list.as_ref(),
+        dynamic_list_symbolic: args.dynamic_list_symbolic,
+        dynamic_data: args.dynamic_data,
         no_undefined_version: args.no_undefined_version,
         output_basename: args
             .output

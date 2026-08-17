@@ -26,9 +26,12 @@ Bald must then match it as the library producer, as the executable producer,
 and as both.  `readelf` must expose exactly the modeled dynamic-symbol exports,
 `R_X86_64_COPY` set and canonical-PLT set.
 
-Export comparisons are restricted to generated names (`sym_*`, `probe_*`), so
-linker-provided symbols such as `__bss_start`/`_edata`/`_end` are out of scope
-here.  `--dynamic-list` is not covered because Bald does not implement it.
+Both dynamic-list families take part: `--dynamic-list`, `--dynamic-list-data`
+and the two C++ variants, which also bind a library's unlisted exports
+directly, and `--export-dynamic-symbol[-list]`, which names the same kind of
+exception without that binding.  Export comparisons are restricted to
+generated names (`sym_*`, `probe_*`), so linker-provided symbols such as
+`__bss_start`/`_edata`/`_end` are out of scope here.
 
 Usage: python3 scripts/fuzz-dynamic-semantic.py [seconds] [seed] [--bald PATH]
 """
@@ -304,20 +307,104 @@ def program_source(symbols, pie):
     return "\n".join(chunks)
 
 
-def binds_locally(symbol, bsymbolic):
+def list_is_symbolic(spec):
+    """Does this option also bind a library's unlisted exports directly?
+
+    Only the --dynamic-list family does. --export-dynamic-symbol names the
+    same kind of exception without switching that binding on, which is the
+    one difference between the two families.
+    """
+    return spec["mode"].startswith("dynamic-list")
+
+
+def list_is_explicit(spec):
+    """Does this option name symbols explicitly?
+
+    Its presence alone — even matching nothing — replaces the implicit "data
+    is listed" rule that -Bsymbolic-functions otherwise carries.
+    """
+    return spec["mode"] not in ("none", "dynamic-list-data")
+
+
+def list_matches(spec, symbol):
+    if spec["mode"] == "dynamic-list-data":
+        return symbol["kind"] == "data"
+    # The C++ families name mangled operator-new and typeinfo symbols, which
+    # no generated name can be: they contribute symbolic binding and no
+    # exceptions at all.
+    if spec["mode"] == "dynamic-list-cpp":
+        return False
+    return symbol["name"] in spec["names"]
+
+
+def list_flags(spec, case, stem):
+    if spec["mode"] == "none":
+        return []
+    if spec["mode"] == "dynamic-list-data":
+        return ["--dynamic-list-data"]
+    if spec["mode"] == "dynamic-list-cpp":
+        return [spec["cpp_flag"]]
+    if spec["mode"] == "export-dynamic-symbol":
+        return [f"--export-dynamic-symbol={name}" for name in spec["names"]]
+    path = f"{stem}.list"
+    write(case / path, "{\n" + "".join(f"  {n};\n" for n in spec["names"]) + "};\n")
+    option = (
+        "--dynamic-list"
+        if spec["mode"] == "dynamic-list"
+        else "--export-dynamic-symbol-list"
+    )
+    return [f"{option}={path}"]
+
+
+def generate_list(rng, symbols, *, for_library):
+    modes = (
+        "none",
+        "dynamic-list",
+        "dynamic-list-data",
+        "dynamic-list-cpp",
+        "export-dynamic-symbol",
+        "export-dynamic-symbol-list",
+    )
+    weights = (8, 4, 2, 2, 3, 3) if for_library else (12, 3, 1, 1, 3, 2)
+    mode = rng.choices(modes, weights=weights)[0]
+    spec = {"mode": mode, "names": []}
+    if mode == "dynamic-list-cpp":
+        spec["cpp_flag"] = rng.choice(
+            ("--dynamic-list-cpp-new", "--dynamic-list-cpp-typeinfo")
+        )
+    elif mode not in ("none", "dynamic-list-data"):
+        pool = [symbol["name"] for symbol in symbols]
+        spec["names"] = sorted(rng.sample(pool, rng.randint(1, len(pool))))
+    return spec
+
+
+def binds_locally(symbol, bsymbolic, library_list):
+    """Every symbolic-binding form is one rule with a different exception set."""
     if symbol["visibility"] in ("protected", "hidden"):
         return True
-    if bsymbolic == "all":
-        return True
-    return bsymbolic == "functions" and symbol["kind"] == "func"
+    # A listed symbol is the exception, whichever option named it — including
+    # one that does not itself request symbolic binding, where being listed is
+    # what exempts it from -Bsymbolic.
+    if list_matches(library_list, symbol):
+        return False
+    # -Bsymbolic-functions is symbolic binding whose exception is data. An
+    # explicit list replaces that rule rather than adding to it, so data loses
+    # the exemption as soon as one appears — even one that matches nothing.
+    if (
+        bsymbolic == "functions"
+        and not list_is_explicit(library_list)
+        and symbol["kind"] == "data"
+    ):
+        return False
+    return bsymbolic != "none" or list_is_symbolic(library_list)
 
 
-def model_case(symbols, bsymbolic, pie, export_dynamic):
+def model_case(symbols, bsymbolic, pie, export_dynamic, library_list, program_list):
     """Predict every observable: exports, copy relocations and exit status."""
     total = 0
     for symbol in symbols:
         index = symbol["index"]
-        local = binds_locally(symbol, bsymbolic)
+        local = binds_locally(symbol, bsymbolic, library_list)
         copy_reloc = (
             symbol["role"] == "reference" and symbol["kind"] == "data" and not pie
         )
@@ -328,8 +415,12 @@ def model_case(symbols, bsymbolic, pie, export_dynamic):
         # the interposition the library's reference is entitled to expect.
         # --export-dynamic only adds the definitions with no exported
         # counterpart — here, those whose library twin is hidden.
+        # A dynamic list on the executable adds exports; it never removes the
+        # shadowing rule's, which stand on their own.
         exe_exports = symbol["role"] == "define" and (
-            export_dynamic or symbol["visibility"] != "hidden"
+            export_dynamic
+            or symbol["visibility"] != "hidden"
+            or list_matches(program_list, symbol)
         )
         symbol["exe_exported"] = exe_exports
 
@@ -445,12 +536,15 @@ def assemble(case, stem, source):
     require_success(result, f"assembling {stem}")
 
 
-def link_library(linker, output, case, bsymbolic, *, candidate=False, bald_linker=False):
+def link_library(
+    linker, output, case, bsymbolic, library_list, *, candidate=False, bald_linker=False
+):
     args = ["-shared", "-soname", SONAME, "--build-id=none"]
     if bsymbolic == "all":
         args.append("-Bsymbolic")
     elif bsymbolic == "functions":
         args.append("-Bsymbolic-functions")
+    args.extend(list_flags(library_list, case, "library"))
     if bald_linker:
         args.append("--no-fork")
     result = run(
@@ -469,6 +563,7 @@ def link_program(
     loader,
     pie,
     export_dynamic,
+    program_list,
     *,
     candidate=False,
     bald_linker=False,
@@ -478,6 +573,7 @@ def link_program(
         args.append("-pie")
     if export_dynamic:
         args.append("--export-dynamic")
+    args.extend(list_flags(program_list, case, "program"))
     if bald_linker:
         args.append("--no-fork")
     result = run(
@@ -544,8 +640,10 @@ def generate(case, rng):
     bsymbolic = rng.choices(("none", "all", "functions"), weights=(4, 3, 3))[0]
     pie = rng.random() < 0.5
     export_dynamic = rng.random() < 0.6
+    library_list = generate_list(rng, symbols, for_library=True)
+    program_list = generate_list(rng, symbols, for_library=False)
     expected, library_exports, program_exports, copies, canonical = model_case(
-        symbols, bsymbolic, pie, export_dynamic
+        symbols, bsymbolic, pie, export_dynamic, library_list, program_list
     )
 
     assemble(case, "provider", library_source(symbols))
@@ -572,6 +670,16 @@ def generate(case, rng):
         "canonical_plt": any(
             symbol["address_taken"] and not pie for symbol in symbols
         ),
+        "library_list": library_list["mode"] != "none",
+        "program_list": program_list["mode"] != "none",
+        # The state the whole option exists for: symbolic binding is on, and a
+        # symbol stays interposable only because the list names it.
+        "list_exception": any(
+            list_matches(library_list, symbol)
+            and symbol["visibility"] == "default"
+            and (bsymbolic != "none" or list_is_symbolic(library_list))
+            for symbol in symbols
+        ),
         "pointer_split": any(
             symbol["address_taken"] and not symbol.get("addresses_equal", True)
             for symbol in symbols
@@ -580,6 +688,8 @@ def generate(case, rng):
     manifest = {
         "symbols": symbols,
         "bsymbolic": bsymbolic,
+        "library_list": library_list,
+        "program_list": program_list,
         "pie": pie,
         "export_dynamic": export_dynamic,
         "expected_exit": expected,
@@ -592,6 +702,8 @@ def generate(case, rng):
     write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
     return {
         "bsymbolic": bsymbolic,
+        "library_list": library_list,
+        "program_list": program_list,
         "pie": pie,
         "export_dynamic": export_dynamic,
         "expected": expected,
@@ -607,7 +719,7 @@ def fuzz_case(case, bald, loader, rng):
     for producer in ("gnu", "bald"):
         (case / producer).mkdir()
 
-    link_library("ld", f"gnu/{SONAME}", case, plan["bsymbolic"])
+    link_library("ld", f"gnu/{SONAME}", case, plan["bsymbolic"], plan["library_list"])
     gnu_exports, _ = dynamic_symbols(case / "gnu" / SONAME, case)
     if gnu_exports != plan["library_exports"]:
         raise HarnessError(
@@ -620,6 +732,7 @@ def fuzz_case(case, bald, loader, rng):
         f"bald/{SONAME}",
         case,
         plan["bsymbolic"],
+        plan["library_list"],
         candidate=True,
         bald_linker=True,
     )
@@ -645,6 +758,7 @@ def fuzz_case(case, bald, loader, rng):
             loader,
             plan["pie"],
             plan["export_dynamic"],
+            plan["program_list"],
             candidate=candidate,
             bald_linker=bald_linker,
         )

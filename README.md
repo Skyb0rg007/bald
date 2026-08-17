@@ -227,6 +227,11 @@ work.
   `-Bsymbolic-functions` (DF_SYMBOLIC) to bind directly, weak imports
   bound to 0, transitive DT_NEEDED, TLS via IE relaxation + TPOFF64
   (DF_STATIC_TLS)
+- Dynamic lists: `--dynamic-list`, `--dynamic-list-data`, the
+  `--dynamic-list-cpp-new`/`--dynamic-list-cpp-typeinfo` families and
+  `--export-dynamic-symbol[-list]`. A library binds its unlisted exports
+  directly and keeps the listed ones interposable; an executable adds
+  exactly the listed symbols to .dynsym
 - Symbol versioning: verneed/.gnu.version imports, **`.symver` versioned
   definitions** (default `@@` and non-default `@` bindings, exported under
   the base name with correct versym/verdef; clients bind the default or

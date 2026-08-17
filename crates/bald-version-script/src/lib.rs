@@ -17,18 +17,98 @@ pub enum Pattern {
 }
 
 impl Pattern {
-    fn parse(s: &str) -> Pattern {
+    pub fn parse(s: &str) -> Pattern {
         if s.bytes().any(|b| matches!(b, b'*' | b'?' | b'[')) {
             Pattern::Glob(s.to_string())
         } else {
             Pattern::Exact(s.to_string())
         }
     }
-    fn matches(&self, name: &[u8]) -> bool {
+    pub fn matches(&self, name: &[u8]) -> bool {
         match self {
             Pattern::Exact(s) => s.as_bytes() == name,
             Pattern::Glob(g) => glob_match(g.as_bytes(), name),
         }
+    }
+}
+
+/// The symbol set named by `--dynamic-list` and `--export-dynamic-symbol` and
+/// their variants.
+///
+/// Both families contribute to one set. They differ only in whether the flag
+/// also puts a shared library into symbolic-with-exceptions binding, which is
+/// the caller's business (`Args::dynamic_list_symbolic`), not this type's.
+/// `--dynamic-list-data` is a predicate rather than a name list, and the two
+/// C++ options are fixed families: GNU spells them as demangled `operator
+/// new*` / `typeinfo for*` patterns, which are exactly these mangled prefixes.
+#[derive(Debug, Clone, Default)]
+pub struct DynamicList {
+    /// Literal names, for an O(1) answer on the common case.
+    exact: FxHashSet<Vec<u8>>,
+    /// Wildcard patterns, scanned in order.
+    globs: Vec<Pattern>,
+    /// `--dynamic-list-data`: every global data symbol is in the set.
+    all_data: bool,
+}
+
+impl DynamicList {
+    /// Parse a dynamic-list file. The grammar is a version script's without
+    /// version nodes — `{ name; name; };` — and an unlabelled body defaults to
+    /// `global:`, so the version-script parser reads one as it stands.
+    pub fn parse_file(text: &str) -> Result<Vec<Pattern>, String> {
+        let script = VersionScript::parse(text)?;
+        Ok(script
+            .nodes
+            .into_iter()
+            .flat_map(|node| node.globals)
+            .collect())
+    }
+
+    pub fn add(&mut self, pattern: Pattern) {
+        match pattern {
+            Pattern::Exact(s) => {
+                self.exact.insert(s.into_bytes());
+            }
+            glob => self.globs.push(glob),
+        }
+    }
+
+    pub fn add_str(&mut self, pattern: &str) {
+        self.add(Pattern::parse(pattern));
+    }
+
+    pub fn add_all_data(&mut self) {
+        self.all_data = true;
+    }
+
+    /// `--dynamic-list-cpp-new`: the global `operator new`/`operator delete`
+    /// family, including the sized and `nothrow_t` spellings.
+    pub fn add_cpp_new(&mut self) {
+        for prefix in ["_Znw*", "_Zna*", "_Zdl*", "_Zda*"] {
+            self.add_str(prefix);
+        }
+    }
+
+    /// `--dynamic-list-cpp-typeinfo`: `typeinfo for X` and `typeinfo name for
+    /// X`. Vtables are deliberately absent — GNU ld does not list them.
+    pub fn add_cpp_typeinfo(&mut self) {
+        for prefix in ["_ZTI*", "_ZTS*"] {
+            self.add_str(prefix);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.exact.is_empty() && self.globs.is_empty() && !self.all_data
+    }
+
+    pub fn matches(&self, name: &[u8], is_data: bool) -> bool {
+        if self.all_data && is_data {
+            return true;
+        }
+        if self.exact.contains(name) {
+            return true;
+        }
+        self.globs.iter().any(|g| g.matches(name))
     }
 }
 

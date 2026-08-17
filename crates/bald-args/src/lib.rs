@@ -253,6 +253,19 @@ pub struct Args {
     /// Parsed --version-script: controls which defined globals are exported and
     /// assigns them symbol versions.
     pub version_script: Option<bald_version_script::VersionScript>,
+    /// Symbols named by --dynamic-list / --export-dynamic-symbol and their
+    /// variants: an executable adds them to .dynsym, and a shared library
+    /// keeps them interposable even under symbolic binding.
+    pub dynamic_list: Option<bald_version_script::DynamicList>,
+    /// Data symbols count as listed: --dynamic-list-data asks for it, and
+    /// -Bsymbolic-functions *is* symbolic binding with that same rule — but
+    /// only while no explicit list option is present, which replaces it.
+    pub dynamic_data: bool,
+    /// A --dynamic-list* option was given, as opposed to only an
+    /// --export-dynamic-symbol* one. In a shared library that means symbolic
+    /// binding with the list as its exception set: every unlisted export
+    /// binds directly, exactly as -Bsymbolic would.
+    pub dynamic_list_symbolic: bool,
     /// --no-undefined-version: exact names in the version script that match
     /// no defined symbol are errors (GNU semantics; rustc passes this).
     pub no_undefined_version: bool,
@@ -363,6 +376,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut exported_symbols: Option<Vec<String>> = None;
     let mut syslibroot: Option<PathBuf> = None;
     let mut version_script: Option<bald_version_script::VersionScript> = None;
+    let mut dynamic_list: Option<bald_version_script::DynamicList> = None;
+    let mut dynamic_list_symbolic = false;
+    let mut dynamic_data = false;
+    // Any option that names symbols explicitly. Its mere presence — matching
+    // nothing is enough — is what displaces -Bsymbolic-functions' implicit
+    // "data is listed" rule, exactly as GNU ld's `dynamic_list == NULL` test
+    // does.
+    let mut dynamic_list_explicit = false;
     let mut no_undefined_version = false;
     let mut aux_hash: u64 = 0;
     let mut wrap: Vec<String> = Vec::new();
@@ -747,6 +768,41 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-fixup_chains" => no_fixup_chains = false,
             "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),
             "--version-script" => version_script = Some(load_version_script(&next(&arg)?, &mut aux_hash)?),
+            // Both families feed one list; only --dynamic-list* also makes a
+            // shared library bind its unlisted exports directly.
+            "--dynamic-list" => {
+                load_dynamic_list(&next(&arg)?, &mut dynamic_list, &mut aux_hash)?;
+                dynamic_list_symbolic = true;
+                dynamic_list_explicit = true;
+            }
+            "--dynamic-list-data" => {
+                dynamic_list.get_or_insert_with(Default::default).add_all_data();
+                dynamic_list_symbolic = true;
+                dynamic_data = true;
+            }
+            "--dynamic-list-cpp-new" => {
+                dynamic_list.get_or_insert_with(Default::default).add_cpp_new();
+                dynamic_list_symbolic = true;
+                dynamic_list_explicit = true;
+            }
+            "--dynamic-list-cpp-typeinfo" => {
+                dynamic_list
+                    .get_or_insert_with(Default::default)
+                    .add_cpp_typeinfo();
+                dynamic_list_symbolic = true;
+                dynamic_list_explicit = true;
+            }
+            "--export-dynamic-symbol" => {
+                let pattern = next(arg)?;
+                dynamic_list
+                    .get_or_insert_with(Default::default)
+                    .add_str(&pattern);
+                dynamic_list_explicit = true;
+            }
+            "--export-dynamic-symbol-list" => {
+                load_dynamic_list(&next(&arg)?, &mut dynamic_list, &mut aux_hash)?;
+                dynamic_list_explicit = true;
+            }
             "--no-undefined-version" => no_undefined_version = true,
             "--undefined-version" => no_undefined_version = false,
             "--wrap" => wrap.push(next(arg)?.to_string()),
@@ -889,6 +945,25 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("--version-script=") => {
                 version_script = Some(load_version_script(&s["--version-script=".len()..], &mut aux_hash)?)
             }
+            s if s.starts_with("--dynamic-list=") => {
+                load_dynamic_list(&s["--dynamic-list=".len()..], &mut dynamic_list, &mut aux_hash)?;
+                dynamic_list_symbolic = true;
+                dynamic_list_explicit = true;
+            }
+            s if s.starts_with("--export-dynamic-symbol-list=") => {
+                load_dynamic_list(
+                    &s["--export-dynamic-symbol-list=".len()..],
+                    &mut dynamic_list,
+                    &mut aux_hash,
+                )?;
+                dynamic_list_explicit = true;
+            }
+            s if s.starts_with("--export-dynamic-symbol=") => {
+                dynamic_list
+                    .get_or_insert_with(Default::default)
+                    .add_str(&s["--export-dynamic-symbol=".len()..]);
+                dynamic_list_explicit = true;
+            }
             s if s.starts_with("--wrap=") => wrap.push(s["--wrap=".len()..].to_string()),
             s if s.starts_with("--undefined=") => {
                 undefined.push(s["--undefined=".len()..].to_string())
@@ -1021,6 +1096,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         syslibroot,
         export_dynamic,
         version_script,
+        dynamic_list,
+        dynamic_list_symbolic,
+        // -Bsymbolic-functions is symbolic binding that keeps data dynamic;
+        // an explicit list takes that rule's place entirely.
+        dynamic_data: dynamic_data
+            || (bsymbolic == Bsymbolic::Functions && !dynamic_list_explicit),
         no_undefined_version,
         aux_hash,
         wrap,
@@ -1193,6 +1274,25 @@ fn load_version_script(
     // must re-link when the script changes even if the command line didn't.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
     bald_version_script::VersionScript::parse(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))
+}
+
+fn load_dynamic_list(
+    path: &str,
+    list: &mut Option<bald_version_script::DynamicList>,
+    aux_hash: &mut u64,
+) -> Result<()> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("cannot read dynamic list {path}: {e}"))?;
+    // Same reasoning as a version script: the null-link fast path has to
+    // re-link when the file's content changes, not only its name.
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    let patterns = bald_version_script::DynamicList::parse_file(&text)
+        .map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    let list = list.get_or_insert_with(Default::default);
+    for pattern in patterns {
+        list.add(pattern);
+    }
+    Ok(())
 }
 
 /// Plain FNV-1a, for aux-input content folded into the args hash.

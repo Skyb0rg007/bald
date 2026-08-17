@@ -136,11 +136,17 @@ pub fn scan_prepare(
         shared,
         export_dynamic,
         version_script,
+        dynamic_list,
+        dynamic_list_symbolic,
+        dynamic_data,
         no_undefined_version,
         bsymbolic,
         exclude_libs,
         ..
     } = *opts;
+    // An executable given only a dynamic list exports exactly the symbols the
+    // list names: a selective --export-dynamic.
+    let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
     // This used to be the serial prefix of the relocation-scan arm after
     // bin_core. Keep its stages visible now that it overlaps binning.
     let pdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
@@ -157,13 +163,32 @@ pub fn scan_prepare(
     // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
     // Their versym comes from this version, not the version-script node.
     let mut explicit_ver: FxHashMap<u32, (Vec<u8>, bool)> = FxHashMap::default();
-    if shared || export_dynamic {
+    if shared || export_dynamic || list_only_exports {
         // Export-dynamic Rust executables can have hundreds of thousands of
         // resolved globals. Classification is independent per global and the
         // indexed parallel collect preserves resolution order, which is also
         // dynsym order. Keep ordinary export tables serial to avoid paying a
         // pool dispatch for a sub-millisecond scan.
         let exported_vis = |g: &bald_resolve::Global| {
+            // A dynamic list on an executable is an export filter, not an
+            // export switch: only the named symbols join .dynsym. In a shared
+            // library, or beside --export-dynamic, it filters nothing — there
+            // it only decides what stays interposable.
+            if list_only_exports
+                && !dynamic_list.is_some_and(|list| {
+                    list.matches(g.name, matches!(g.def, Definition::Common { .. }) || {
+                        match g.def {
+                            Definition::Section(r) => {
+                                files[r.file as usize].symbols[r.sym as usize].sym_type()
+                                    == STT_OBJECT
+                            }
+                            _ => false,
+                        }
+                    })
+                })
+            {
+                return false;
+            }
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
@@ -428,7 +453,21 @@ pub fn scan_prepare(
     // (everything) and -Bsymbolic-functions (functions) opt back into direct
     // binding; IFUNCs always bind directly (their canonical-stub protocol is
     // module-internal).
-    let preemptible = if shared && bsymbolic != bald_args::Bsymbolic::All {
+    // A --dynamic-list* option binds every unlisted export directly, which is
+    // -Bsymbolic carrying an exception list. --export-dynamic-symbol* names
+    // exceptions without switching that binding on, so a library given only
+    // those keeps ordinary interposable exports.
+    // Every form of symbolic binding is the same rule with a different
+    // exception list: -Bsymbolic has none, -Bsymbolic-functions exempts data,
+    // a --dynamic-list* names its own, and the explicit list replaces the
+    // implicit data one rather than adding to it (settled in `dynamic_data`).
+    let symbolic_all = bsymbolic != bald_args::Bsymbolic::Off || dynamic_list_symbolic;
+    let listed = |gidx: u32, is_data: bool| {
+        (dynamic_data && is_data)
+            || dynamic_list
+                .is_some_and(|list| list.matches(resolution.globals[gidx as usize].name, is_data))
+    };
+    let preemptible = if shared && (!symbolic_all || dynamic_list.is_some() || dynamic_data) {
         let classify = |&gidx: &u32| {
             let is_func = match resolution.globals[gidx as usize].def {
                 Definition::Section(r) => matches!(
@@ -445,8 +484,26 @@ pub fn scan_prepare(
                 _ => (false, false),
             };
             // Protected symbols cannot be interposed, so they bind directly
-            // within the module — never preemptible.
-            !is_ifunc && !is_protected && !(bsymbolic == bald_args::Bsymbolic::Functions && is_func)
+            // within the module — never preemptible. A listed symbol is the
+            // exception to symbolic binding, but not to visibility: a
+            // protected or hidden definition stays non-interposable however
+            // the list names it.
+            if is_ifunc || is_protected {
+                return false;
+            }
+            // --dynamic-list-data names data symbols, which is STT_OBJECT and
+            // COMMON — not merely "everything that is not a function".
+            let is_data = match resolution.globals[gidx as usize].def {
+                Definition::Section(r) => {
+                    files[r.file as usize].symbols[r.sym as usize].sym_type() == STT_OBJECT
+                }
+                Definition::Common { .. } => true,
+                _ => false,
+            };
+            if listed(gidx, is_data) {
+                return true;
+            }
+            !symbolic_all
         };
         let indices = if exports.len() >= 4_096 {
             exports.par_iter().copied().filter(classify).collect()
@@ -590,6 +647,7 @@ pub fn build_dynamic_shape(
         soname,
         rpath,
         version_script,
+        dynamic_list,
         output_basename,
         bsymbolic,
         init,
@@ -1542,7 +1600,12 @@ pub fn build_dynamic_shape(
         if now && relro {
             d.dt_flags |= DF_BIND_NOW;
         }
-        if shared && bsymbolic == bald_args::Bsymbolic::All {
+        // DF_SYMBOLIC is all-or-nothing at the loader, so it cannot express
+        // a dynamic list's exceptions: with one present the binding is
+        // settled here at link time and the flag is dropped, as GNU ld drops
+        // it. Emitting it anyway would make the loader bind the exceptions
+        // locally too, which is the whole thing the list asks not to happen.
+        if shared && bsymbolic == bald_args::Bsymbolic::All && dynamic_list.is_none() {
             d.dt_flags |= DF_SYMBOLIC;
         }
         if shared

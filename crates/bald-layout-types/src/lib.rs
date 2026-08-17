@@ -997,6 +997,16 @@ pub struct Options<'a> {
     pub rpath: Option<&'a str>,
     /// --version-script: export filtering + symbol version assignment.
     pub version_script: Option<&'a bald_version_script::VersionScript>,
+    /// --dynamic-list / --export-dynamic-symbol and their variants: the
+    /// symbols an executable adds to .dynsym, and the ones a shared library
+    /// keeps interposable under symbolic binding.
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
+    /// A --dynamic-list* option was given: a shared library binds every
+    /// unlisted export directly, as under -Bsymbolic.
+    pub dynamic_list_symbolic: bool,
+    /// Data symbols count as listed (--dynamic-list-data, or the implicit
+    /// rule -Bsymbolic-functions carries when no explicit list replaces it).
+    pub dynamic_data: bool,
     pub no_undefined_version: bool,
     /// Output file's base name — the base (filename) version's name when a
     /// version script defines versions and no -soname was given.
