@@ -56,15 +56,35 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     // .note.GNU-stack, then one .rela.X per relocated section, then
     // symtab/strtab/shstrtab. shndx_of[i] = header index of output section i.
     let n_content = outsecs.len();
-    let mut shndx_of = Vec::with_capacity(n_content);
-    for i in 0..n_content {
-        shndx_of.push((n_groups + i + 1) as u16);
+    // Either a real output-section index — which may pass SHN_LORESERVE and
+    // then has to be spelled SHN_XINDEX plus a .symtab_shndx entry — or one
+    // of ELF's reserved values, which occupy the same numeric range and are
+    // always written literally. Collapsing the two into one number is what
+    // makes this encoding easy to get wrong.
+    #[derive(Clone, Copy)]
+    enum SecIdx {
+        Real(u32),
+        Reserved(u16),
     }
-    let _stack_note_shndx = (n_groups + n_content + 1) as u16;
+
+    // Real section indices, which are NOT u16: an ET_REL output with one
+    // section per function passes 65535 on a large translation unit, and a
+    // truncating cast silently wrote a corrupt object (70,013 sections came
+    // back as 4,477). Anything at or past SHN_LORESERVE is encoded in a
+    // symbol as SHN_XINDEX plus an entry in .symtab_shndx, which is what
+    // Bald's own reader already expects to find.
+    let mut shndx_of: Vec<u32> = Vec::with_capacity(n_content);
+    for i in 0..n_content {
+        shndx_of.push((n_groups + i + 1) as u32);
+    }
+    let _stack_note_shndx = (n_groups + n_content + 1) as u32;
 
     // --- Symbol table. Order: null, one STT_SECTION per output section,
     // named locals, then globals (sh_info = first global).
     let mut syms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
+    // Parallel to `syms`: what each symbol's section really is, resolved to
+    // st_shndx (and an extended table when needed) once the count is known.
+    let mut sym_sec: Vec<SecIdx> = vec![SecIdx::Reserved(SHN_UNDEF)];
     let mut strtab: Vec<u8> = vec![0];
     let add_name = |strtab: &mut Vec<u8>, name: &[u8]| -> u32 {
         let off = strtab.len() as u32;
@@ -74,11 +94,12 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     };
     // Section symbols (symtab index = 1 + outsec index).
     for (i, _) in outsecs.iter().enumerate() {
+        sym_sec.push(SecIdx::Real(shndx_of[i]));
         syms.push(Sym {
             st_name: 0,
             st_info: STT_SECTION, // STB_LOCAL << 4 | STT_SECTION
             st_other: 0,
-            st_shndx: shndx_of[i],
+            st_shndx: 0, // resolved below
             st_value: 0,
             st_size: 0,
         });
@@ -96,20 +117,24 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                 continue; // section refs remap via section_sym at reloc rewrite
             }
             let (shndx, value) = if sym.is_abs() {
-                (SHN_ABS, sym.st_value)
+                (SecIdx::Reserved(SHN_ABS), sym.st_value)
             } else {
                 let p = &placements[fi][files[fi].sym_shndx(i) as usize];
                 if p.out_sec == DROPPED {
                     continue; // COMDAT loser
                 }
-                (shndx_of[p.out_sec as usize], p.offset + sym.st_value)
+                (
+                    SecIdx::Real(shndx_of[p.out_sec as usize]),
+                    p.offset + sym.st_value,
+                )
             };
             map[i] = syms.len() as u32;
+            sym_sec.push(shndx);
             syms.push(Sym {
                 st_name: add_name(&mut strtab, obj.sym_name(sym)),
                 st_info: sym.st_info,
                 st_other: sym.st_other,
-                st_shndx: shndx,
+                st_shndx: 0, // resolved below
                 st_value: value,
                 st_size: sym.st_size,
             });
@@ -131,19 +156,25 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                     (
                         sym.st_info,
                         sym.st_other,
-                        SHN_ABS,
+                        SecIdx::Reserved(SHN_ABS),
                         sym.st_value,
                         sym.st_size,
                     )
                 } else {
                     let p = &placements[r.file as usize][obj.sym_shndx(r.sym as usize) as usize];
                     if p.out_sec == DROPPED {
-                        ((STB_GLOBAL << 4) | STT_NOTYPE, 0, SHN_UNDEF, 0, 0)
+                        (
+                            (STB_GLOBAL << 4) | STT_NOTYPE,
+                            0,
+                            SecIdx::Reserved(SHN_UNDEF),
+                            0,
+                            0,
+                        )
                     } else {
                         (
                             sym.st_info,
                             sym.st_other,
-                            shndx_of[p.out_sec as usize],
+                            SecIdx::Real(shndx_of[p.out_sec as usize]),
                             p.offset + sym.st_value,
                             sym.st_size,
                         )
@@ -151,29 +182,66 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                 }
             }
             Definition::Common { size, align } => {
-                ((STB_GLOBAL << 4) | STT_OBJECT, 0, SHN_COMMON, align, size)
+                (
+                    (STB_GLOBAL << 4) | STT_OBJECT,
+                    0,
+                    SecIdx::Reserved(SHN_COMMON),
+                    align,
+                    size,
+                )
             }
-            Definition::Absolute(v) => ((STB_GLOBAL << 4) | STT_NOTYPE, 0, SHN_ABS, v, 0),
+            Definition::Absolute(v) => (
+                (STB_GLOBAL << 4) | STT_NOTYPE,
+                0,
+                SecIdx::Reserved(SHN_ABS),
+                v,
+                0,
+            ),
             // Weak references keep weak binding so the final link may leave
             // them undefined; everything else is a plain strong undef.
-            Definition::WeakUndef => ((STB_WEAK << 4) | STT_NOTYPE, 0, SHN_UNDEF, 0, 0),
+            Definition::WeakUndef => (
+                (STB_WEAK << 4) | STT_NOTYPE,
+                0,
+                SecIdx::Reserved(SHN_UNDEF),
+                0,
+                0,
+            ),
             Definition::Dynamic { weak, sym_type, .. } => {
                 let bind = if weak { STB_WEAK } else { STB_GLOBAL };
-                ((bind << 4) | sym_type, 0, SHN_UNDEF, 0, 0)
+                ((bind << 4) | sym_type, 0, SecIdx::Reserved(SHN_UNDEF), 0, 0)
             }
-            Definition::LinkerDefined | Definition::DeferredUndef => {
-                ((STB_GLOBAL << 4) | STT_NOTYPE, 0, SHN_UNDEF, 0, 0)
-            }
+            Definition::LinkerDefined | Definition::DeferredUndef => (
+                (STB_GLOBAL << 4) | STT_NOTYPE,
+                0,
+                SecIdx::Reserved(SHN_UNDEF),
+                0,
+                0,
+            ),
         };
         global_map.push(syms.len() as u32);
+        sym_sec.push(shndx);
         syms.push(Sym {
             st_name: add_name(&mut strtab, g.name),
             st_info,
             st_other,
-            st_shndx: shndx,
+            st_shndx: 0, // resolved below
             st_value: value,
             st_size: size,
         });
+    }
+
+    // Every symbol exists, so the encoding is decidable. A real index at or
+    // past SHN_LORESERVE becomes SHN_XINDEX with the true value in the
+    // parallel .symtab_shndx table; reserved values are written as they are.
+    let needs_xindex = sym_sec
+        .iter()
+        .any(|s| matches!(s, SecIdx::Real(i) if *i >= SHN_LORESERVE as u32));
+    for (sym, sec) in syms.iter_mut().zip(&sym_sec) {
+        sym.st_shndx = match *sec {
+            SecIdx::Reserved(v) => v,
+            SecIdx::Real(i) if i >= SHN_LORESERVE as u32 => SHN_XINDEX,
+            SecIdx::Real(i) => i as u16,
+        };
     }
 
     // --- Group records: signature symbol + member header indices. The
@@ -307,6 +375,10 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     shstrtab.extend_from_slice(b".strtab\0");
     let shstrtab_name = shstrtab.len() as u32;
     shstrtab.extend_from_slice(b".shstrtab\0");
+    let xindex_name = shstrtab.len() as u32;
+    if needs_xindex {
+        shstrtab.extend_from_slice(b".symtab_shndx\0");
+    }
 
     let mut off = EHDR_SIZE;
     let mut sec_off = Vec::with_capacity(n_content);
@@ -357,11 +429,18 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     let symtab_size = (syms.len() * std::mem::size_of::<Sym>()) as u64;
     let strtab_off = symtab_off + symtab_size;
     let shstrtab_off = strtab_off + strtab.len() as u64;
-    let shoff = align_up(shstrtab_off + shstrtab.len() as u64, 8);
+    let xindex_off = align_up(shstrtab_off + shstrtab.len() as u64, 4);
+    let xindex_size = if needs_xindex {
+        (syms.len() * 4) as u64
+    } else {
+        0
+    };
+    let shoff = align_up(xindex_off + xindex_size, 8);
     // null + groups + contents + stack note + rela tables + symtab + strtab
-    // + shstrtab
+    // + shstrtab [+ .symtab_shndx]
     let n_rela_secs = out_relas.iter().filter(|r| !r.is_empty()).count();
-    let shnum = 1 + n_groups + n_content + 1 + n_rela_secs + 3;
+    let shnum = 1 + n_groups + n_content + 1 + n_rela_secs + 3 + needs_xindex as usize;
+    let shstrndx = shnum - 1 - needs_xindex as usize;
     let total = shoff + (shnum as u64) * SHDR_SIZE;
 
     let file = std::fs::OpenOptions::new()
@@ -424,6 +503,17 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     out[symtab_off as usize..symtab_off as usize + sym_bytes.len()].copy_from_slice(sym_bytes);
     out[strtab_off as usize..strtab_off as usize + strtab.len()].copy_from_slice(&strtab);
     out[shstrtab_off as usize..shstrtab_off as usize + shstrtab.len()].copy_from_slice(&shstrtab);
+    if needs_xindex {
+        // One u32 per symbol, zero for everything that fitted in st_shndx.
+        for (i, sec) in sym_sec.iter().enumerate() {
+            let value = match *sec {
+                SecIdx::Real(x) if x >= SHN_LORESERVE as u32 => x,
+                _ => 0,
+            };
+            let o = xindex_off as usize + i * 4;
+            out[o..o + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    }
 
     // ELF header.
     let mut ident = [0u8; 16];
@@ -444,13 +534,24 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         e_phentsize: 0,
         e_phnum: 0,
         e_shentsize: SHDR_SIZE as u16,
-        e_shnum: shnum as u16,
-        e_shstrndx: (shnum - 1) as u16,
+        // Past SHN_LORESERVE both fields escape into section header 0,
+        // filled in below. A plain `as u16` here wrapped 70,013 sections to
+        // 4,477 and produced an object readelf could not name a section in.
+        e_shnum: if shnum >= SHN_LORESERVE as usize {
+            0
+        } else {
+            shnum as u16
+        },
+        e_shstrndx: if shstrndx >= SHN_LORESERVE as usize {
+            SHN_XINDEX
+        } else {
+            shstrndx as u16
+        },
     };
     out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
 
     // Section headers.
-    let symtab_shndx = (shnum - 3) as u32;
+    let symtab_shndx = (shnum - 3 - needs_xindex as usize) as u32;
     let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
     for ((sig_sym, members), &goff) in groups.iter().zip(&group_off) {
         shdrs.push(Shdr {
@@ -546,6 +647,29 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         sh_addralign: 1,
         sh_entsize: 0,
     });
+    if needs_xindex {
+        shdrs.push(Shdr {
+            sh_name: xindex_name,
+            sh_type: SHT_SYMTAB_SHNDX,
+            sh_flags: 0,
+            sh_addr: 0,
+            sh_offset: xindex_off,
+            sh_size: xindex_size,
+            sh_link: symtab_shndx, // the table it extends
+            sh_info: 0,
+            sh_addralign: 4,
+            sh_entsize: 4,
+        });
+    }
+    // Section header 0 carries what the ELF header could not: the real
+    // section count in sh_size, the real .shstrtab index in sh_link.
+    if shnum >= SHN_LORESERVE as usize {
+        shdrs[0].sh_size = shnum as u64;
+    }
+    if shstrndx >= SHN_LORESERVE as usize {
+        shdrs[0].sh_link = shstrndx as u32;
+    }
+    debug_assert_eq!(shdrs.len(), shnum, "section header count");
     let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
     out[shoff as usize..shoff as usize + shdr_bytes.len()].copy_from_slice(shdr_bytes);
     Ok(())

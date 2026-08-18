@@ -50,6 +50,62 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 333): what a -r stage was spending, and a 16-bit field
+
+Round 332 fixed the priority names a relocatable link was collapsing. The same
+collapse applied to every other name, and it cost more than ordering.
+
+Bald's `-r` output merged `.text.dead_alpha` into `.text`. GNU ld merges only
+exactly-equal names, because a relocatable output is an input to a later link
+and each input section is that link's smallest collectable unit. Fusing them
+made the unit the whole blob: after a Bald `-r` stage, `--gc-sections` in the
+final link collected *nothing*. Three dead functions that GNU dropped were
+still in the binary, and the two-stage build that most C projects reach for —
+bundle a subsystem with `ld -r`, then link it — silently paid for every dead
+function it thought it was dropping. Input names are preserved now; the staged
+object carries the same five `.text.*` sections GNU produces, the final link
+collects all three dead functions, and a large staged link is 5x faster than
+GNU ld's at identical section counts.
+
+That fix immediately hit a wall that had been there all along. `e_shnum` and
+`st_shndx` are 16-bit fields, and Bald's writer cast to them. One section per
+function passes 65535 on a large translation unit, so a 70,013-section output
+came back as 4,477: garbage section names, no symbols, an object `readelf`
+could not parse. ELF's answer is to move the count into section header 0 and
+each oversized symbol index into a parallel `.symtab_shndx` table — an encoding
+Bald's *reader* has always understood. The writer emits it now, and section
+indices are `u32` internally, with reserved values (`SHN_ABS`, `SHN_COMMON`)
+kept distinct from real indices rather than sharing a number line with them,
+which is the part of this encoding that invites silent breakage.
+
+One more defect fell out of testing that. `SHT_SYMTAB_SHNDX` was not in the
+list of structurally-consumed section types, so an input object carrying one
+had it copied forward as ordinary content — leaving a stale extended table in
+front of the regenerated one, which Bald's own reader then picked and rejected
+("shorter than the symbol table"). It joins `SHT_SYMTAB`/`SHT_STRTAB`/
+`SHT_RELA`/`SHT_GROUP` on that list.
+
+A 66,000-section object now stages, double-stages and links into a running
+program, with `readelf` reporting the escaped forms (`0 (66009)` for the count,
+`65535 (66007)` for the string-table index) that a truncating writer cannot
+produce. Two regression tests cover the granularity and the encoding; the
+66k-section input is assembled in half a second, so the scale case is cheap
+enough to keep in the suite.
+
+The full gate is green with 211 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-two subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf gate
+passes with every row inside +0.33% — the cost of one more arm in the
+section-type match that classification runs per input section.
+
+The control is round 332's shipping binary
+`7b0156dcb4642ffa7e0f247ebaa3bd0832f9a2795c35d15b0a62d07ffd9a42ab`, rebuilt
+and hash-verified; this round ships
+`ea4854a552683691f975c81b53c01137e6afb6671b84b380fde43894b1c68b80`.
+The deterministic gate is `/tmp/bald-relnames-round333-perf-gate.txt` and the
+full-test log `/tmp/bald-relnames-round333-full-test.txt`.
+
 ## Update - 2026-08-18 (round 332): two-stage builds initialized in the wrong order
 
 A new fuzzer, `scripts/fuzz-init-order.py`, and two real defects behind it.

@@ -1190,7 +1190,17 @@ fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
 fn name_irrelevant_type(sh_type: u32) -> bool {
     matches!(
         sh_type,
-        SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_GROUP | SHT_LLVM_ADDRSIG
+        // SHT_SYMTAB_SHNDX belongs to the symbol table it extends: an object
+        // with more than ~65k sections carries one, and copying it forward as
+        // content left a stale table sitting in front of the one the writer
+        // regenerates — which Bald's own reader then picked up and rejected.
+        SHT_NULL
+            | SHT_SYMTAB
+            | SHT_STRTAB
+            | SHT_RELA
+            | SHT_GROUP
+            | SHT_SYMTAB_SHNDX
+            | SHT_LLVM_ADDRSIG
     )
 }
 
@@ -2779,8 +2789,15 @@ pub fn bin_core(
                 has_eh_frame = true;
                 continue;
             }
-            let mut name = output_name(in_name);
-            if name == b".init_array" || name == b".fini_array" {
+            // A relocatable output is an input to a later link, and every
+            // input section name it collapses is granularity that link can
+            // never get back. GNU ld merges only exactly-equal names in -r,
+            // so `.text.dead_alpha` stays its own section and a later
+            // --gc-sections can still drop it; collapsing it into `.text`
+            // fused the live and dead functions into one indivisible blob and
+            // the final link kept all of them.
+            let mut name = if relocatable { in_name } else { output_name(in_name) };
+            if output_name(in_name) == b".init_array" || output_name(in_name) == b".fini_array" {
                 // A relocatable output is an input to a later link, and the
                 // number in `.init_array.00101` is that link's sort key.
                 // Collapsing the suffix here spends it: the entries keep
@@ -2789,9 +2806,7 @@ pub fn bin_core(
                 // wrong order, still links, and still runs. GNU ld keeps
                 // each priority section distinct in `-r` output for exactly
                 // this reason. Only the final link may collapse them.
-                if relocatable {
-                    name = in_name;
-                } else {
+                if !relocatable {
                     priority_inputs.push((file_idx as u32, shndx as u32));
                 }
             }
