@@ -50,6 +50,58 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 326): dynamic-symbol semantics on the other two architectures
+
+Rounds 313 through 318 built the dynamic-symbol fuzzer and it only ever linked
+x86-64. Round 321 then found four defects on aarch64 and RISC-V — canonical
+PLTs published for call-only imports, address-taken imports with no PLT entry,
+imported data with no copy relocation — by probing those paths **by hand**, and
+left two regressions guarding them. This round puts the fuzzer itself on all
+three targets so those rules are checked continuously rather than at the two
+points a person happened to look.
+
+Cross cases use the C generators, since the assembly ones are x86-64, link
+through the target's own driver and reference `ld`, and run under qemu. They
+stay non-PIE and skip address-taking, whose instruction form is the compiler's
+choice rather than the generator's; IR cases stay native, because the plugin is
+the host compiler's.
+
+The model gained one measured rule. GCC addresses extern data directly under
+`-fpie` on x86-64, so a PIE there still takes a copy relocation, while aarch64
+and RISC-V reach it through the GOT and take none. Canonical PLTs follow the
+per-architecture rule round 321 established: address-taken only on x86-64 and
+aarch64, any non-weak reference on RISC-V.
+
+Three campaigns and the full gate covered 5,320 cases — 1,824 aarch64, 1,762
+RISC-V, 1,734 x86-64 — with 1,842 copy relocations, 2,546 performed
+interpositions and 3,385 given a dynamic list. No Bald finding occurred. That
+is the intended result: the arch-specific behaviour round 321 fixed now holds
+across the whole option space rather than at two hand-picked points.
+
+Four harness defects had to be fixed first, and each would have made the run
+meaningless. The C exit sequence was an x86-64 `syscall`. Cross executables
+were stamped with the host's dynamic linker and could not start. A
+freestanding link gets no interpreter from the driver and `ld`'s built-in
+default exists in no sysroot here, so each target's loader is named
+explicitly. And the copy-relocation parser matched `R_X86_64_COPY` alone, so
+it reported "no copy relocations" for every aarch64 and RISC-V case — a silent
+false negative over two thirds of the run, hiding precisely the class of defect
+round 321 found. It now matches any `_COPY`.
+
+The full gate is green with 203 integration tests, 22 aarch64 and 12 RISC-V
+checks, every native/cross/scale ELF check, all 38 PE comparisons and Wine
+executions, all twenty subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips.
+
+This round changes only a test script: no production Rust and no PGO profile
+changed. The shipping binary is unchanged at
+`87a56d60a47ab0953020336eff2aa70f8d014e337bff4809a7da052c50a5de65`
+against profile
+`62aac7bad9263f0827a95f24b9a97a9b91098915731272717d60f962eb3c6e4c`,
+so there is no shipping-code performance change to benchmark. The full-test log
+is `/tmp/bald-crossdyn-round326-full-test.txt`.
+
 ## Update - 2026-08-17 (round 325): the aarch64 relocation that was costing a fifth of a fuzzer
 
 Round 324 recorded `R_AARCH64_LD64_GOTPAGE_LO15` as a declared gap: GCC emits

@@ -64,6 +64,45 @@ LOADERS = (
 )
 SONAME = "libprovider.so"
 
+# Cross targets reuse the C generators — the assembly ones are x86-64 — and
+# run under qemu. Their data references differ: GCC addresses extern data
+# directly under -fpie on x86-64, so a PIE there still takes a copy
+# relocation, while aarch64 and RISC-V go through the GOT and take none.
+ARCHES = {
+    "x86_64": {
+        "cc": "gcc",
+        "ld": "ld",
+        "run": [],
+        "pie_copies": True,
+        "loader": "/lib64/ld-linux-x86-64.so.2",
+    },
+    "aarch64": {
+        "cc": "aarch64-linux-gnu-gcc",
+        "ld": "aarch64-linux-gnu-ld",
+        "run": ["qemu-aarch64-static", "-L", "/usr/aarch64-linux-gnu"],
+        "pie_copies": False,
+        "loader": "/lib/ld-linux-aarch64.so.1",
+    },
+    "riscv64": {
+        "cc": "riscv64-linux-gnu-gcc",
+        "ld": "riscv64-linux-gnu-ld",
+        "run": ["qemu-riscv64-static", "-L", "/usr/riscv64-linux-gnu"],
+        "pie_copies": False,
+        "loader": "/lib/ld-linux-riscv64-lp64d.so.1",
+    },
+}
+
+
+def available_arches():
+    found = []
+    for name, spec in ARCHES.items():
+        if not shutil.which(spec["cc"]) or not shutil.which(spec["ld"]):
+            continue
+        if spec["run"] and not shutil.which(spec["run"][0]):
+            continue
+        found.append(name)
+    return found
+
 
 class HarnessError(Exception):
     pass
@@ -409,7 +448,9 @@ def binds_locally(symbol, bsymbolic, library_list):
     return bsymbolic != "none" or list_is_symbolic(library_list)
 
 
-def model_case(symbols, bsymbolic, pie, export_dynamic, library_list, program_list, lto):
+def model_case(
+    symbols, bsymbolic, pie, export_dynamic, library_list, program_list, lto, arch
+):
     """Predict every observable: exports, copy relocations and exit status."""
     total = 0
     for symbol in symbols:
@@ -423,7 +464,7 @@ def model_case(symbols, bsymbolic, pie, export_dynamic, library_list, program_li
         copy_reloc = (
             symbol["role"] == "reference"
             and symbol["kind"] == "data"
-            and (lto or not pie)
+            and (not pie or ((lto or arch != "x86_64") and ARCHES[arch]["pie_copies"]))
         )
         symbol["copy_reloc"] = copy_reloc
         symbol["local_binding"] = local
@@ -490,11 +531,27 @@ def model_case(symbols, bsymbolic, pie, export_dynamic, library_list, program_li
     # A canonical PLT is not an ordinary export: the entry stays undefined and
     # carries the stub address in st_value, which is what tells the loader to
     # resolve every other object's reference to the executable's stub.
-    canonical = {
-        symbol["name"]
-        for symbol in symbols
-        if symbol["address_taken"] and not pie
-    }
+    #
+    # Which imports get one is the architecture's business. x86-64 and aarch64
+    # publish for an address-taken function only; RISC-V publishes the stub for
+    # any non-weak reference, so every imported function it calls carries one.
+    # Both rules were measured against the reference linker in round 321.
+    if arch == "riscv64":
+        canonical = {probe_name(symbol) for symbol in symbols} | {
+            symbol["name"]
+            for symbol in symbols
+            if symbol["role"] == "reference" and symbol["kind"] == "func"
+        } | {
+            address_probe_name(symbol)
+            for symbol in symbols
+            if symbol["address_taken"]
+        }
+    else:
+        canonical = {
+            symbol["name"]
+            for symbol in symbols
+            if symbol["address_taken"] and not pie
+        }
     return total & 0xFF, library_exports, program_exports, copies, canonical
 
 
@@ -539,7 +596,10 @@ def copy_relocations(path, case, *, candidate=False):
     )
     names = set()
     for line in result.stdout.decode("utf-8", "replace").splitlines():
-        if "R_X86_64_COPY" not in line:
+        # Each architecture spells it differently — R_X86_64_COPY,
+        # R_AARCH64_COPY, R_RISCV_COPY — and matching only the first quietly
+        # reported "no copy relocations" for every cross case.
+        if "_COPY" not in line:
             continue
         match = re.search(r"\b(sym_\d+)\b", line)
         if match:
@@ -581,15 +641,33 @@ def library_source_c(symbols):
     return "\n".join(lines) + "\n"
 
 
-EXIT_HELPER = """
+EXIT_HELPERS = {
+    "x86_64": """
 static __inline__ void exit_now(int code) {
   __asm__ __volatile__("syscall" :: "a"(60), "D"(code) : "memory");
   __builtin_unreachable();
 }
-"""
+""",
+    "aarch64": """
+static __inline__ void exit_now(int code) {
+  register long x8 __asm__("x8") = 93;
+  register long x0 __asm__("x0") = code;
+  __asm__ __volatile__("svc #0" :: "r"(x8), "r"(x0) : "memory");
+  __builtin_unreachable();
+}
+""",
+    "riscv64": """
+static __inline__ void exit_now(int code) {
+  register long a7 __asm__("a7") = 93;
+  register long a0 __asm__("a0") = code;
+  __asm__ __volatile__("ecall" :: "r"(a7), "r"(a0) : "memory");
+  __builtin_unreachable();
+}
+""",
+}
 
 
-def program_source_c(symbols, pie):
+def program_source_c(symbols, pie, arch="x86_64"):
     lines = []
     for symbol in symbols:
         if symbol["role"] == "define":
@@ -608,7 +686,7 @@ def program_source_c(symbols, pie):
         lines.append(f"extern int {probe_name(symbol)}(void);")
         if symbol["address_taken"]:
             lines.append(f"extern void *{address_probe_name(symbol)}(void);")
-    lines.append(EXIT_HELPER)
+    lines.append(EXIT_HELPERS[arch])
     lines.append("void _start(void) {")
     lines.append("  int total = 0;")
     referenced = [symbol for symbol in symbols if symbol["role"] == "reference"]
@@ -638,12 +716,16 @@ def program_source_c(symbols, pie):
     return "\n".join(lines) + "\n"
 
 
-def compile_lto(case, stem, source, *, pic, pie):
-    """Compile one C source to a slim LTO object (IR, no machine code)."""
+def compile_c(case, stem, source, *, pic, pie, arch="x86_64", lto=True):
+    """Compile one C source, as slim LTO IR when the case asks for it."""
     write(case / f"{stem}.c", source)
-    flags = ["-O2", "-flto", "-fno-fat-lto-objects", "-ffreestanding"]
+    flags = ["-O2", "-ffreestanding"]
+    if lto:
+        flags.extend(("-flto", "-fno-fat-lto-objects"))
     flags.append("-fpic" if pic else ("-fpie" if pie else "-fno-pie"))
-    result = run(["gcc", *flags, "-c", "-o", f"{stem}.o", f"{stem}.c"], cwd=case)
+    result = run(
+        [ARCHES[arch]["cc"], *flags, "-c", "-o", f"{stem}.o", f"{stem}.c"], cwd=case
+    )
     require_success(result, f"compiling {stem}")
 
 
@@ -661,10 +743,15 @@ def linker_dir(case, linker, name):
     return directory
 
 
-def link_lto(linker, name, output, case, inputs, args, shared, pie, *, candidate=False):
+def link_lto(
+    linker, name, output, case, inputs, args, shared, pie, *,
+    candidate=False, arch="x86_64", lto=True,
+):
     """Drive an LTO link through gcc, with `ld` resolved to the linker tested."""
     directory = linker_dir(case, linker, name)
-    flags = [f"-B{directory}", "-O2", "-flto", "-nostdlib", "-ffreestanding"]
+    flags = [f"-B{directory}", "-O2", "-nostdlib", "-ffreestanding"]
+    if lto:
+        flags.append("-flto")
     if shared:
         flags.extend(("-shared", "-fpic"))
     else:
@@ -677,10 +764,10 @@ def link_lto(linker, name, output, case, inputs, args, shared, pie, *, candidate
         if argument not in ("-shared", "-pie")
     )
     result = run(
-        ["gcc", *flags, "-o", output, *inputs],
+        [ARCHES[arch]["cc"], *flags, "-o", output, *inputs],
         cwd=case,
         candidate=candidate,
-        timeout=60,
+        timeout=90,
     )
     require_success(result, f"building {output}", candidate=candidate)
 
@@ -743,11 +830,21 @@ def link_program(
     program_list,
     lto,
     name,
+    arch,
     *,
     candidate=False,
     bald_linker=False,
 ):
-    args = ["--build-id=none", "-e", "_start", "--dynamic-linker", loader]
+    # The loader is the target's, not the host's: a freestanding link gets no
+    # interpreter from the driver, and ld's built-in default (/lib/ld.so.1)
+    # exists in no sysroot here.
+    args = [
+        "--build-id=none",
+        "-e",
+        "_start",
+        "--dynamic-linker",
+        ARCHES[arch]["loader"] if arch != "x86_64" else loader,
+    ]
     if pie:
         args.append("-pie")
     if export_dynamic:
@@ -776,9 +873,9 @@ def link_program(
     require_success(result, f"building {output}", candidate=candidate)
 
 
-def execute(program, library_dir, case, expected, *, candidate=False):
+def execute(program, library_dir, case, expected, arch, *, candidate=False):
     result = run(
-        [case / program],
+        [*ARCHES[arch]["run"], case / program],
         cwd=case,
         candidate=candidate,
         env={"LD_LIBRARY_PATH": str(case / library_dir)},
@@ -793,7 +890,9 @@ def execute(program, library_dir, case, expected, *, candidate=False):
     raise error(f"{program} returned {detail}, expected {expected}")
 
 
-def generate(case, rng):
+def generate(case, rng, arches):
+    arch = rng.choice(arches)
+    native = arch == "x86_64"
     count = rng.randint(4, 9)
     symbols = []
     for index in range(count):
@@ -820,8 +919,15 @@ def generate(case, rng):
                 "kind": kind,
                 "visibility": visibility,
                 "role": role,
+                # Address-taking is modelled from the assembly generator's
+                # exact instruction forms, so it stays on the native target;
+                # elsewhere the compiler picks the form and the canonical-PLT
+                # rule differs per architecture besides.
                 "address_taken": (
-                    kind == "func" and role == "reference" and rng.random() < 0.5
+                    native
+                    and kind == "func"
+                    and role == "reference"
+                    and rng.random() < 0.5
                 ),
                 "dso_value": dso_value,
                 "exe_value": exe_value,
@@ -830,22 +936,31 @@ def generate(case, rng):
         )
 
     bsymbolic = rng.choices(("none", "all", "functions"), weights=(4, 3, 3))[0]
-    pie = rng.random() < 0.5
+    pie = rng.random() < 0.5 if native else False
     export_dynamic = rng.random() < 0.6
     library_list = generate_list(rng, symbols, for_library=True)
     program_list = generate_list(rng, symbols, for_library=False)
-    lto = rng.random() < 0.35
+    # The plugin is the host compiler's, so IR cases stay native.
+    lto = native and rng.random() < 0.35
     expected, library_exports, program_exports, copies, canonical = model_case(
-        symbols, bsymbolic, pie, export_dynamic, library_list, program_list, lto
+        symbols, bsymbolic, pie, export_dynamic, library_list, program_list, lto, arch
     )
 
     # An LTO case feeds the linkers IR instead of machine code, which is the
     # only way to reach the plugin's resolution path: whether the linker
     # claims a definition as a root decides whether it survives at all, and
     # nothing built from assembly can exercise that.
-    if lto:
-        compile_lto(case, "provider", library_source_c(symbols), pic=True, pie=False)
-        compile_lto(case, "main", program_source_c(symbols, pie), pic=False, pie=pie)
+    if lto or not native:
+        # C sources cover both: an IR case on the native target, and every
+        # cross case, whose assembly the x86-64 generators cannot write.
+        compile_c(
+            case, "provider", library_source_c(symbols), pic=True, pie=False,
+            arch=arch, lto=lto,
+        )
+        compile_c(
+            case, "main", program_source_c(symbols, pie, arch), pic=False, pie=pie,
+            arch=arch, lto=lto,
+        )
     else:
         assemble(case, "provider", library_source(symbols))
         assemble(case, "main", program_source(symbols, pie))
@@ -872,6 +987,7 @@ def generate(case, rng):
             symbol["address_taken"] and not pie for symbol in symbols
         ),
         "lto": lto,
+        "arch_" + arch: True,
         # The state both LTO defects hid in: a definition the executable
         # exports while nothing in the link references it. The plugin deletes
         # exactly these unless the linker claims them as roots, and no
@@ -899,6 +1015,7 @@ def generate(case, rng):
     manifest = {
         "symbols": symbols,
         "bsymbolic": bsymbolic,
+        "arch": arch,
         "lto": lto,
         "library_list": library_list,
         "program_list": program_list,
@@ -914,6 +1031,7 @@ def generate(case, rng):
     write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
     return {
         "bsymbolic": bsymbolic,
+        "arch": arch,
         "lto": lto,
         "library_list": library_list,
         "program_list": program_list,
@@ -927,13 +1045,13 @@ def generate(case, rng):
     }
 
 
-def fuzz_case(case, bald, loader, rng):
-    plan = generate(case, rng)
+def fuzz_case(case, bald, loader, rng, arches):
+    plan = generate(case, rng, arches)
     for producer in ("gnu", "bald"):
         (case / producer).mkdir()
 
     link_library(
-        "ld",
+        ARCHES[plan["arch"]]["ld"],
         f"gnu/{SONAME}",
         case,
         plan["bsymbolic"],
@@ -967,9 +1085,9 @@ def fuzz_case(case, bald, loader, rng):
         )
 
     combinations = (
-        ("gnu-gnu", "gnu", "ld", False, False),
+        ("gnu-gnu", "gnu", ARCHES[plan["arch"]]["ld"], False, False),
         ("gnu-bald", "gnu", bald, True, True),
-        ("bald-gnu", "bald", "ld", True, False),
+        ("bald-gnu", "bald", ARCHES[plan["arch"]]["ld"], True, False),
         ("bald-bald", "bald", bald, True, True),
     )
     for output, library_dir, linker, candidate, bald_linker in combinations:
@@ -984,6 +1102,7 @@ def fuzz_case(case, bald, loader, rng):
             plan["program_list"],
             plan["lto"],
             "bald" if bald_linker else "gnu",
+            plan["arch"],
             candidate=candidate,
             bald_linker=bald_linker,
         )
@@ -1005,7 +1124,10 @@ def fuzz_case(case, bald, loader, rng):
                 f"{output} canonical PLTs {sorted(canonical)}, "
                 f"model {sorted(plan['canonical'])}"
             )
-        execute(output, library_dir, case, plan["expected"], candidate=candidate)
+        execute(
+            output, library_dir, case, plan["expected"], plan["arch"],
+            candidate=candidate,
+        )
 
 
 def parse_args(argv):
@@ -1048,6 +1170,7 @@ def main():
         print("skipping semantic dynamic fuzzing: no x86-64 dynamic loader")
         return 0
 
+    arches = available_arches()
     rng = random.Random(seed)
     work = Path(tempfile.mkdtemp(prefix="bald-dynamic-semantic-"))
     failures = work / "failures"
@@ -1063,7 +1186,7 @@ def main():
             case = work / f"case-{cases:06d}"
             case.mkdir()
             try:
-                fuzz_case(case, bald, loader, case_rng)
+                fuzz_case(case, bald, loader, case_rng, arches)
             except HarnessError as exc:
                 target = failures / f"harness-{case_seed}"
                 os.replace(case, target)
