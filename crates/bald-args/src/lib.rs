@@ -308,6 +308,9 @@ pub struct Args {
     pub exclude_libs: Vec<String>,
     /// -z defs / --no-undefined: forbid undefined symbols in -shared links.
     pub no_undefined: bool,
+    /// --spare-dynamic-tags=N: extra DT_NULL slots at the end of .dynamic,
+    /// which post-link tools use to add tags without moving the section.
+    pub spare_dynamic_tags: u64,
     /// --unresolved-symbols=<mode>.
     pub unresolved: Unresolved,
     /// -init/-fini: symbol whose address DT_INIT/DT_FINI carries.
@@ -412,6 +415,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut undefined: Vec<String> = Vec::new();
     let mut exclude_libs: Vec<String> = Vec::new();
     let mut no_undefined = false;
+    // GNU ld reserves five by default, and tools like patchelf rely on
+    // finding room there.
+    let mut spare_dynamic_tags: u64 = 5;
     let mut unresolved = Unresolved::Default;
     let mut init: Option<String> = None;
     let mut fini: Option<String> = None;
@@ -846,6 +852,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-Bsymbolic" => bsymbolic = Bsymbolic::All,
             "-Bsymbolic-functions" => bsymbolic = Bsymbolic::Functions,
             "--no-undefined" | "-no-undefined" => no_undefined = true,
+            s if s.starts_with("--spare-dynamic-tags=") => {
+                let value = &s["--spare-dynamic-tags=".len()..];
+                spare_dynamic_tags = value
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("cannot parse --spare-dynamic-tags={value}"))?;
+            }
             "--build-id" => build_id = Some(BuildId::Hash(20)),
             "-nostdlib"
             | "--start-group" | "--end-group" | "-(" | "-)" | "--eh-frame-hdr"
@@ -1140,6 +1152,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         undefined,
         exclude_libs,
         no_undefined,
+        spare_dynamic_tags,
         unresolved,
         init,
         fini,

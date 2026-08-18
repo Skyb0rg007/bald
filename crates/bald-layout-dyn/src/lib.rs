@@ -1652,7 +1652,10 @@ pub fn build_dynamic_shape(
             + if d.gnu_version_d_sec.is_some() { 2 } else { 0 } // VERDEF VERDEFNUM
             + u64::from(pie) // DT_FLAGS_1 = DF_1_PIE
             + u64::from(d.dt_flags != 0) // DT_FLAGS
-            + 1; // NULL
+            + 1
+            // --spare-dynamic-tags: room past the terminator for a
+            // post-link tool to add entries without moving .dynamic.
+            + opts.spare_dynamic_tags; // NULL
         d.dynamic_sec = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
         let o = &mut outsecs[d.dynamic_sec as usize];
         o.align = 8;

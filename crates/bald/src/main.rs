@@ -1690,6 +1690,7 @@ fn finish_link_expanded(
         dynamic_list_symbolic: args.dynamic_list_symbolic,
         dynamic_data: args.dynamic_data,
         no_undefined_version: args.no_undefined_version,
+        spare_dynamic_tags: args.spare_dynamic_tags,
         output_basename: args
             .output
             .file_name()

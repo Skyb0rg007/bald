@@ -50,6 +50,61 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 329): a sweep, one flag shipped, two measured and put down
+
+Another pass over options never compared against GNU ld. `--push-state` and
+`--pop-state`, `-z separate-code`, `--compress-debug-sections=zlib`,
+`--print-map` and `--sort-section=name` all agree. Seven more are rejected as
+unknown flags, which is a loud gap rather than a wrong answer:
+`--section-start`, `-Ttext`, `--retain-symbols-file`, `--cref`, `-y`,
+`--no-eh-frame-hdr` and `--spare-dynamic-tags`. `--image-base` is refused by
+GNU ld too on ELF, so refusing it is correct.
+
+`--spare-dynamic-tags=N` is implemented. GNU ld reserves five DT_NULL slots
+past the terminator by default so a post-link tool can add tags without moving
+`.dynamic`, and Bald reserved none. Sizing the section for the slots without
+writing them made *every* link fail an internal size check — the default is
+five, so the first build after the change could not link anything — which the
+probe caught at once because it compared against a link that had worked a
+moment earlier. The padding is written now, the section grows by exactly
+sixteen bytes per slot, and a fixed regression asserts that and that the image
+still loads.
+
+Two others were attempted and put back, and what they cost is worth recording
+so the next attempt starts from measurement.
+
+`--section-start=NAME=ADDR` and `-Ttext=ADDR` are one feature: an explicit
+address for an output section. The parsing was easy and the layout is not.
+GNU ld does not pad to the requested address — it starts a **new LOAD
+segment**, so the file offset stays compact while the virtual address jumps,
+and `-Ttext=0x500000` yields a 19 KB image. Bald assigns addresses with a
+single cursor per segment, so the naive implementation would have padded the
+file to more than a megabyte. That is segment restructuring, not an argument,
+and shipping a flag that accepts the input and produces a bloated image would
+be worse than refusing it.
+
+`--no-eh-frame-hdr` looked like two lines: skip building the section, skip the
+segment derived from it. The result was not an ELF file at all — something
+downstream depends on that section existing whenever `.eh_frame` does. Finding
+and fixing every such assumption is its own piece of work, so the change came
+out rather than ship a flag that silently corrupts output.
+
+The full gate is green with 206 integration tests, 22 aarch64 and 12 RISC-V
+checks, every native/cross/scale ELF check, all 38 PE comparisons and Wine
+executions, all twenty-one subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips.
+
+Every load moved inside ±0.05%, so the profile stands. The control is commit
+`9942153`'s shipping binary
+`66d83a1834e9690b752e5b0a7bfb4b410bbdaf96a716ee0c5f7258c6739adf25`;
+this round ships
+`b8d6a71769e470972d3952bcec2d402c82c5197c4d520493f76179f8bf279f07`
+against profile
+`3df63beb8cc12d24a3e5f9f43bb7d90276a4c5193b974de93defd1947d21c1ee`.
+The deterministic gate is `/tmp/bald-sparetags-round329-perf-gate.txt` and the
+full-test log is `/tmp/bald-sparetags-round329-full-test.txt`.
+
 ## Update - 2026-08-18 (round 328): --unresolved-symbols, and a crate edge that cost 7%
 
 A sweep over option combinations that had never been compared against GNU ld —

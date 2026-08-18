@@ -936,6 +936,16 @@ pub fn write_dynamic(
         d_tag: DT_NULL,
         d_val: 0,
     });
+    // --spare-dynamic-tags: the terminator above ends the table; these are
+    // the slots a post-link tool can claim without moving .dynamic. Layout
+    // sized the section for them, so they have to be written or the section
+    // ends short of what the headers promise.
+    while (dyns.len() as u64) < d.dyn_count {
+        dyns.push(Dyn {
+            d_tag: DT_NULL,
+            d_val: 0,
+        });
+    }
     if dyns.len() as u64 != d.dyn_count {
         bail!("internal error: .dynamic size mismatch");
     }
