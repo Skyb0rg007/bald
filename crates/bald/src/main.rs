@@ -1742,6 +1742,7 @@ fn finish_link_expanded(
             &args.defsym_aliases,
             &args.undefined,
             args.no_undefined,
+            args.unresolved,
         )
     };
     // The precompute finished in the pre-resolve join, so the fused gc's

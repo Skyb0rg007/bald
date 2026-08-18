@@ -440,6 +440,7 @@ name = "bald-resolve"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args",
  "bald-dynamic",
  "bald-elf",
  "bald-input",

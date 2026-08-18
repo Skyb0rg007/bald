@@ -101,6 +101,22 @@ fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
     })
 }
 
+/// --unresolved-symbols=<mode>: which undefined references are errors.
+///
+/// Measured against GNU ld on a reference from a regular object: ignore-all
+/// and ignore-in-object-files link, report-all and ignore-in-shared-libs
+/// fail, and report-all fails even for a shared library, where undefined
+/// symbols are otherwise allowed.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Unresolved {
+    #[default]
+    Default,
+    IgnoreAll,
+    ReportAll,
+    IgnoreInObjectFiles,
+    IgnoreInSharedLibs,
+}
+
 /// How a shared library binds references to its own exported symbols.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Bsymbolic {
@@ -292,6 +308,8 @@ pub struct Args {
     pub exclude_libs: Vec<String>,
     /// -z defs / --no-undefined: forbid undefined symbols in -shared links.
     pub no_undefined: bool,
+    /// --unresolved-symbols=<mode>.
+    pub unresolved: Unresolved,
     /// -init/-fini: symbol whose address DT_INIT/DT_FINI carries.
     pub init: Option<String>,
     pub fini: Option<String>,
@@ -394,6 +412,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut undefined: Vec<String> = Vec::new();
     let mut exclude_libs: Vec<String> = Vec::new();
     let mut no_undefined = false;
+    let mut unresolved = Unresolved::Default;
     let mut init: Option<String> = None;
     let mut fini: Option<String> = None;
     let mut incremental = false;
@@ -803,6 +822,15 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 load_dynamic_list(&next(&arg)?, &mut dynamic_list, &mut aux_hash)?;
                 dynamic_list_explicit = true;
             }
+            s if s.starts_with("--unresolved-symbols=") => {
+                unresolved = match &s["--unresolved-symbols=".len()..] {
+                    "ignore-all" => Unresolved::IgnoreAll,
+                    "report-all" => Unresolved::ReportAll,
+                    "ignore-in-object-files" => Unresolved::IgnoreInObjectFiles,
+                    "ignore-in-shared-libs" => Unresolved::IgnoreInSharedLibs,
+                    other => bail!("unknown --unresolved-symbols mode: {other}"),
+                }
+            }
             "--no-undefined-version" => no_undefined_version = true,
             "--undefined-version" => no_undefined_version = false,
             "--wrap" => wrap.push(next(arg)?.to_string()),
@@ -1112,6 +1140,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         undefined,
         exclude_libs,
         no_undefined,
+        unresolved,
         init,
         fini,
         incremental,

@@ -50,6 +50,61 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 328): --unresolved-symbols, and a crate edge that cost 7%
+
+A sweep over option combinations that had never been compared against GNU ld —
+`--wrap` with a weak undefined symbol, `--as-needed`, `-z now`, versioned
+symbol binding, `--defsym` arithmetic, and debug line mapping through
+`--gc-sections` and `--icf=all` — found Bald matching GNU on all of them.
+`addr2line` agrees function for function on collected and folded images, which
+is worth recording as checked rather than assumed.
+
+One option was not implemented at all: `--unresolved-symbols=<mode>` was an
+unknown flag, so a link using it failed outright. Real builds use it, kernel
+modules and plugin links especially. It is implemented now, and two of its
+four modes are not what their names suggest — both measured rather than read.
+`report-all` overrides the allowance a shared library normally has for
+undefined symbols, so a `-shared` link that would otherwise succeed fails.
+And `ignore-in-shared-libs`, which sounds permissive, does the same: it
+ignores references *from* shared libraries, so an object file's undefined
+reference is still an error, in an executable and in a library alike. A first
+implementation treated that mode as a no-op and diverged from GNU ld on
+exactly that case. All eight combinations — four modes, executable and shared
+— now agree, and a fixed regression asserts every one of them.
+
+The perf gate then failed at W6 +7.32%, W8 +6.42% and W10 +7.17%, which one
+enum check cannot cost. What the change also did was add a crate edge:
+`bald-resolve` had no dependency on `bald-args` and now needs its policy type.
+That reshapes the crate graph the profile was trained against, and the gate
+measured the consequence. `pgo-select.sh` settled it: incumbent 7.32%,
+candidates at 0.82%, 1.75% and 0.56%, best adopted, and the round now measures
+W6 +0.04%, W8 -0.66%, W10 -0.25%, with the worst row W1 +0.57%.
+
+That is the third profile replacement in six rounds, and it sharpens what
+round 325 concluded. Staleness is not about age — this profile was three
+rounds old and had been neutral twice — nor only about code layout drifting.
+A structural change to how the crates depend on each other invalidates a
+profile immediately and comprehensively. The rule that keeps holding is the
+procedural one: when the gate fails by more than the change can account for,
+re-select rather than reason about it.
+
+The full gate is green with 205 integration tests, 22 aarch64 and 12 RISC-V
+checks, every native/cross/scale ELF check, all 38 PE comparisons and Wine
+executions, all twenty-one subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips. The unwind fuzzer
+covered a further 1,133 cases and 7,931 images against the adopted binary
+with no finding.
+
+The control is commit `96b0d17`'s shipping binary
+`c200f3a78d48207c78eea2e8408a35af2d94a3bc70d80297a201c288cdfb2bd6`;
+this round ships
+`66d83a1834e9690b752e5b0a7bfb4b410bbdaf96a716ee0c5f7258c6739adf25`
+against the newly adopted profile
+`3df63beb8cc12d24a3e5f9f43bb7d90276a4c5193b974de93defd1947d21c1ee`.
+The deterministic gate is `/tmp/bald-unresolved-round328-perf-gate.txt` and
+the full-test log is `/tmp/bald-unresolved-round328-full-test.txt`.
+
 ## Update - 2026-08-18 (round 327): --gc-sections was breaking C++ exceptions
 
 `fuzz-unwind-semantic.py` is the twenty-first subprocess fuzzer. Each case
