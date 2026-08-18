@@ -6,7 +6,7 @@
 //! feature set grows.
 
 use anyhow::{Result, bail};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A positional input: an object/archive path, or a -l library reference.
 /// Order is preserved — it determines symbol resolution precedence.
@@ -341,6 +341,14 @@ pub struct Args {
     pub max_page_size: Option<u64>,
     /// -Ttext-segment=<addr>: load address of the first segment (non-PIE).
     pub image_base: Option<u64>,
+    /// `-T`/`--script`: the SECTIONS command of a linker script — which
+    /// output section each input section joins, in what order, at what
+    /// address (see `bald_script`), or, with INSERT, a block added to the
+    /// linker's own layout. The rest of the script is applied while parsing
+    /// the arguments: INPUT/GROUP entries join the input list, ENTRY()
+    /// supplies the entry symbol when `-e` did not, SEARCH_DIR() the
+    /// library path.
+    pub script_sections: Option<std::sync::Arc<bald_script::Sections>>,
     /// --subsystem <name>: Windows PE subsystem (console/windows/...).
     pub subsystem: Option<String>,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
@@ -439,6 +447,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut why_load = false;
     let mut max_page_size: Option<u64> = None;
     let mut image_base: Option<u64> = None;
+    let mut script_sections: Option<std::sync::Arc<bald_script::Sections>> = None;
+    let mut script_entry: Option<String> = None;
+    let mut entry_explicit = false;
     let mut subsystem: Option<String> = None;
     let mut relocatable = false;
     let mut plugin: Option<String> = None;
@@ -466,7 +477,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         };
         match arg {
             "-o" | "--output" => output = PathBuf::from(next("-o")?),
-            "-e" | "--entry" => entry = next("-e")?.to_string(),
+            "-e" | "--entry" => {
+                entry = next("-e")?.to_string();
+                entry_explicit = true;
+            }
             "-L" | "--library-path" => lib_dirs.push(PathBuf::from(next("-L")?)),
             "-F" => framework_dirs.push(PathBuf::from(next("-F")?)),
             // -weak_framework differs only in how dyld treats a missing
@@ -1085,6 +1099,45 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     anyhow::anyhow!("invalid address for -Ttext-segment")
                 })?)
             }
+            // -T <script> / --script <script>: a linker script. Everything
+            // it says that bald can honor is applied; anything it cannot is
+            // an error naming the construct, never a silent partial apply.
+            // -dT/--default-script differs only in precedence against the
+            // built-in script, and bald has no built-in script to lose to.
+            "-T" | "--script" | "-dT" | "--default-script" => {
+                let path = next(&arg)?;
+                apply_linker_script(
+                    path,
+                    &mut script_sections,
+                    &mut script_entry,
+                    &mut lib_dirs,
+                    &mut aux_hash,
+                    &mut inputs,
+                    as_needed,
+                    whole_archive,
+                    link_static,
+                )?;
+            }
+            s if s.starts_with("--script=")
+                || s.starts_with("--default-script=")
+                || (s.starts_with("-T") && s.len() > 2) =>
+            {
+                let path = match s.split_once('=') {
+                    Some((_, p)) => p,
+                    None => &s["-T".len()..],
+                };
+                apply_linker_script(
+                    path,
+                    &mut script_sections,
+                    &mut script_entry,
+                    &mut lib_dirs,
+                    &mut aux_hash,
+                    &mut inputs,
+                    as_needed,
+                    whole_archive,
+                    link_static,
+                )?;
+            }
             // --subsystem <name>[:ver] selects the Windows PE subsystem.
             "--subsystem" => subsystem = Some(next("--subsystem")?.to_string()),
             s if s.starts_with("--subsystem=") => {
@@ -1114,6 +1167,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
 
     if inputs.is_empty() {
         bail!("no input files");
+    }
+    // ENTRY() in a script names the entry symbol, but an explicit -e on the
+    // command line outranks it (GNU ld's precedence).
+    if !entry_explicit && let Some(e) = script_entry {
+        entry = e;
     }
     Ok(Args {
         inputs,
@@ -1194,6 +1252,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         why_load,
         max_page_size,
         image_base,
+        script_sections,
         subsystem,
         relocatable,
         plugin,
@@ -1337,6 +1396,121 @@ fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
     Ok((name.trim().to_string(), rhs))
 }
 
+/// Read a `-T` linker script and apply all of it: the SECTIONS command and
+/// ENTRY/SEARCH_DIR here, its INPUT/GROUP entries into the input list at the
+/// position the option appeared.
+#[allow(clippy::too_many_arguments)]
+fn apply_linker_script(
+    path: &'static str,
+    sections: &mut Option<std::sync::Arc<bald_script::Sections>>,
+    entry: &mut Option<String>,
+    lib_dirs: &mut Vec<PathBuf>,
+    aux_hash: &mut u64,
+    inputs: &mut Vec<Input>,
+    as_needed: bool,
+    whole_archive: bool,
+    link_static: bool,
+) -> Result<()> {
+    match load_linker_script(path, sections, entry, lib_dirs, aux_hash)? {
+        ScriptInputs::None => {}
+        // A file list and nothing else: hand the script itself to the input
+        // expansion, which resolves the entries the way GNU ld does (script
+        // directory, then the search path) and keeps AS_NEEDED scoped.
+        ScriptInputs::WholeScript => inputs.push(Input {
+            kind: InputKind::File(path),
+            as_needed,
+            weak: false,
+            whole_archive,
+            link_static,
+        }),
+        ScriptInputs::Entries(entries) => {
+            push_script_inputs(entries, path, inputs, whole_archive, link_static)
+        }
+    }
+    Ok(())
+}
+
+/// What a `-T` script asks of the input list.
+enum ScriptInputs {
+    /// Nothing: no INPUT/GROUP entries.
+    None,
+    /// A file list and nothing else.
+    WholeScript,
+    /// A file list alongside a SECTIONS command. The script cannot be an
+    /// input of its own then — reading it as one would reject it for the
+    /// SECTIONS it carries — so its entries join the list directly.
+    Entries(Vec<bald_script::ScriptInput>),
+}
+
+/// Read and parse a `-T` linker script, applying everything in it that is
+/// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
+fn load_linker_script(
+    path: &str,
+    sections: &mut Option<std::sync::Arc<bald_script::Sections>>,
+    entry: &mut Option<String>,
+    lib_dirs: &mut Vec<PathBuf>,
+    aux_hash: &mut u64,
+) -> Result<ScriptInputs> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("cannot read linker script {path}: {e}"))?;
+    // Like a version script: the null-link fast path must re-link when the
+    // script's CONTENT changes, not only when its name does.
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    let script = bald_script::Script::parse(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    let has_sections = script.sections.is_some();
+    if let Some(new) = script.sections {
+        if sections.is_some() {
+            bail!("{path}: a second linker script with a SECTIONS command");
+        }
+        *sections = Some(std::sync::Arc::new(new));
+    }
+    if let Some(e) = script.entry {
+        entry.get_or_insert(e);
+    }
+    for dir in script.search_dirs {
+        lib_dirs.push(PathBuf::from(dir));
+    }
+    Ok(match (has_sections, script.inputs.is_empty()) {
+        (_, true) => ScriptInputs::None,
+        (false, false) => ScriptInputs::WholeScript,
+        (true, false) => ScriptInputs::Entries(script.inputs),
+    })
+}
+
+/// Turn a script's INPUT/GROUP entries into inputs. A `-lfoo` entry searches
+/// like any other -l; a relative name resolves against the script's own
+/// directory first, as GNU ld resolves it.
+fn push_script_inputs(
+    entries: Vec<bald_script::ScriptInput>,
+    script_path: &str,
+    inputs: &mut Vec<Input>,
+    whole_archive: bool,
+    link_static: bool,
+) {
+    let dir = Path::new(script_path).parent().unwrap_or(Path::new("."));
+    for e in entries {
+        let kind = match e.path.strip_prefix("-l") {
+            Some(lib) => InputKind::Lib(lib.to_string()),
+            None => {
+                let local = dir.join(&e.path);
+                let path = if local.exists() {
+                    local.to_string_lossy().into_owned()
+                } else {
+                    e.path
+                };
+                InputKind::File(String::leak(path))
+            }
+        };
+        inputs.push(Input {
+            kind,
+            as_needed: e.as_needed,
+            weak: false,
+            whole_archive,
+            link_static,
+        });
+    }
+}
+
 fn load_version_script(
     path: &str,
     aux_hash: &mut u64,
@@ -1410,6 +1584,8 @@ OPTIONS:
     -Bstatic/-Bdynamic  Search following -l for .a-only / .so (positional)
     --exclude-libs <libs|ALL>  Do not export symbols from these archives
     --version-script <file>  Filter/version exported symbols (global/local)
+    -T, --script <file>  Linker script: SECTIONS lays the image out
+    --section-start=<name>=<addr>, -Ttext/-Tdata/-Tbss=<addr>  Place one section
     --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
     --defsym <s=v>  Define symbol s (absolute integer, or an alias of another symbol)
     --allow-multiple-definition  Keep the first of duplicated symbols

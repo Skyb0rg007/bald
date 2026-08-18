@@ -15,6 +15,7 @@ use bald_resolve::{Definition, Resolution};
 pub use bald_layout_types::*;
 
 mod relax;
+mod script;
 mod veneer;
 
 /// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
@@ -486,6 +487,8 @@ fn assign_addresses(
         merge_writes,
         many_merge_frags,
         common_offsets,
+        common_sec,
+        script_dots,
         has_eh_frame: _,
         gnu_properties,
         gnu_property_sec,
@@ -515,10 +518,25 @@ fn assign_addresses(
         osec.rank = section_rank(osec.name, osec.flags, osec.sh_type);
     }
     let mut order: Vec<u32> = (0..outsecs.len() as u32).collect();
-    order.sort_by_key(|&i| {
-        let s = &outsecs[i as usize];
-        (s.rank, s.name)
-    });
+    match opts.script {
+        // Script order, with the sections it never named slotted in by their
+        // ordinary rank (see `script::order_keys`).
+        Some(sc) if sc.insert().is_none() => {
+            let keys = script::order_keys(sc, &outsecs);
+            order.sort_by_key(|&i| keys[i as usize]);
+        }
+        // An INSERT script only adds sections: rank the image as usual, then
+        // move the script's own sections to where its INSERT points.
+        script => {
+            order.sort_by_key(|&i| {
+                let s = &outsecs[i as usize];
+                (s.rank, s.name)
+            });
+            if let Some(sc) = script {
+                script::insert_order(sc, &outsecs, &mut order);
+            }
+        }
+    }
 
     // The TLS template image must start aligned to the whole segment's
     // alignment (e.g. .tbss may be more aligned than .tdata), or TP-relative
@@ -538,136 +556,189 @@ fn assign_addresses(
         osec.align = osec.align.max(align);
     }
 
-    let mut segments: Vec<Segment> = Vec::new();
-    for (pos, &i) in order.iter().enumerate() {
-        // Non-alloc sections (a strict suffix, by rank) join no segment.
-        if outsecs[i as usize].flags & SHF_ALLOC == 0 {
-            continue;
-        }
-        let perm = outsecs[i as usize].perm();
-        // A section placed by hand starts its own LOAD segment even when the
-        // permissions would let it share the previous one: that is what keeps
-        // the file offset compact while the address jumps, instead of padding
-        // the file across the gap.
-        let placed = opts
-            .section_start
-            .iter()
-            .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name);
-        match segments.last_mut() {
-            Some(seg) if seg.flags == perm && !placed => seg.last = pos,
-            _ => segments.push(Segment {
-                flags: perm,
-                first: pos,
-                last: pos,
-                vaddr: 0,
-                offset: 0,
-                filesz: 0,
-                memsz: 0,
-            }),
-        }
-    }
     let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
-    // + PT_GNU_STACK [+ PT_TLS] [+ PT_GNU_EH_FRAME]
-    let phnum = segments.len() as u64
-        + 1
+    // RELRO is a page-granular region the linker inserts padding to create.
+    // A script's addresses are the author's, not ours to pad, so a script
+    // link does not build one.
+    let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
+    let relro_enabled = relro && dyn_info.is_some() && replacing_script.is_none();
+    // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
+    // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_RELRO],
+    // and for a dynamic image PT_PHDR + PT_DYNAMIC [+ PT_INTERP].
+    let extra_phdrs = 1
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
-        + build_id_sec.is_some() as u64 // PT_NOTE
-        + gnu_property_sec.is_some() as u64 // PT_GNU_PROPERTY
-        + (relro && dyn_info.is_some()) as u64 // PT_GNU_RELRO
-        // PT_PHDR + PT_DYNAMIC always; PT_INTERP only when a dynamic
-        // loader is actually involved (not for shared libraries or static
-        // PIE).
+        + build_id_sec.is_some() as u64
+        + gnu_property_sec.is_some() as u64
+        + relro_enabled as u64
         + match &dyn_info {
             Some(d) => 2 + d.interp_sec.is_some() as u64,
             None => 0,
         };
+    // A SECTIONS command owns the allocated image: which sections exist, in
+    // what order, at what address, in which segments, and what the symbols
+    // it assigns are worth.
+    let script_plan = match replacing_script {
+        Some(sc) => Some(script::assign(
+            sc,
+            &mut outsecs,
+            &order,
+            &script_dots,
+            base,
+            page,
+            extra_phdrs,
+        )?),
+        None => None,
+    };
+
+    let mut segments: Vec<Segment> = Vec::new();
+    // A replacing script built its own segments from the addresses it chose;
+    // otherwise a run of sections sharing one permission set is one segment.
+    if script_plan.is_none() {
+        for (pos, &i) in order.iter().enumerate() {
+            // Non-alloc sections (a strict suffix, by rank) join no segment.
+            if outsecs[i as usize].flags & SHF_ALLOC == 0 {
+                continue;
+            }
+            let perm = outsecs[i as usize].perm();
+            // A section placed by hand starts its own LOAD segment even when
+            // the permissions would let it share the previous one: that is
+            // what keeps the file offset compact while the address jumps,
+            // instead of padding the file across the gap.
+            let placed = opts
+                .section_start
+                .iter()
+                .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name);
+            match segments.last_mut() {
+                Some(seg) if seg.flags == perm && !placed => seg.last = pos,
+                _ => segments.push(Segment {
+                    flags: perm,
+                    first: pos,
+                    last: pos,
+                    vaddr: 0,
+                    offset: 0,
+                    filesz: 0,
+                    memsz: 0,
+                }),
+            }
+        }
+    }
+    let phnum = match &script_plan {
+        Some(p) => p.phnum,
+        None => segments.len() as u64 + extra_phdrs,
+    };
 
     // --- Assign addresses. The ELF and program headers live at the start of
     // the first segment so the kernel maps them along with the first page.
-    let headers_size = EHDR_SIZE + phnum * PHDR_SIZE;
+    let headers_size = match &script_plan {
+        Some(p) => p.headers_size,
+        None => EHDR_SIZE + phnum * PHDR_SIZE,
+    };
     let mut vaddr = base + headers_size;
     let mut off = headers_size;
 
     // RELRO region: the leading run of RELRO sections in the writable segment,
     // ending on a page boundary so the loader can mprotect whole pages.
-    let relro_enabled = relro && dyn_info.is_some();
     let mut relro_start: Option<u64> = None;
     let mut relro_end: u64 = 0;
 
-    for (seg_idx, seg) in segments.iter_mut().enumerate() {
-        if seg_idx > 0 {
-            vaddr = align_up(vaddr, page);
-            off = align_up(off, page);
-        }
-        // A hand-placed section moves this segment's address without moving
-        // its position in the file: the offset only advances to the next page
-        // and then to the same page offset the address has, which is the
-        // congruence the loader requires. Padding the file across the gap
-        // instead would turn -Ttext=0x500000 into a megabyte of zeros.
-        let placed_addr = opts.section_start.iter().find_map(|(name, addr)| {
-            (name.as_bytes() == outsecs[order[seg.first] as usize].name).then_some(*addr)
-        });
-        if let Some(addr) = placed_addr {
-            if addr < vaddr {
-                bail!(
-                    "--section-start: {} at {addr:#x} would overlap the layout \
-                     already assigned up to {vaddr:#x}",
-                    String::from_utf8_lossy(outsecs[order[seg.first] as usize].name),
-                );
+    // The script path already assigned every allocated address, offset and
+    // segment; the built-in path does it here, packing sections into the
+    // segments built above.
+    let script_syms: rustc_hash::FxHashMap<Vec<u8>, u64> = if let Some(p) = script_plan {
+        segments = p.segments;
+        off = p.file_off;
+        vaddr = p.image_end;
+        p.symbols
+    } else {
+        for (seg_idx, seg) in segments.iter_mut().enumerate() {
+            if seg_idx > 0 {
+                vaddr = align_up(vaddr, page);
+                off = align_up(off, page);
             }
-            off = align_up(off, page) + (addr & (page - 1));
-            vaddr = addr;
-        }
-        let (seg_vaddr, seg_off) = if seg_idx == 0 && placed_addr.is_none() {
-            (base, 0)
-        } else {
-            (vaddr, off)
-        };
-        seg.vaddr = seg_vaddr;
-        seg.offset = seg_off;
-        let mut prev_relro = false;
-        for &sec in &order[seg.first..=seg.last] {
-            let idx = sec as usize;
-            let this_relro = relro_enabled && is_relro(outsecs[idx].name, now);
-            // Leaving the RELRO run: pad to a page so the following writable
-            // sections (.got.plt under lazy binding, .data, .bss) land on
-            // fresh pages the loader leaves writable.
-            if prev_relro && !this_relro {
-                let aligned = align_up(vaddr, page);
-                off += aligned - vaddr;
-                vaddr = aligned;
-                relro_end = vaddr;
+            // A hand-placed section moves this segment's address without moving
+            // its position in the file: the offset only advances to the next page
+            // and then to the same page offset the address has, which is the
+            // congruence the loader requires. Padding the file across the gap
+            // instead would turn -Ttext=0x500000 into a megabyte of zeros.
+            let placed_addr = opts.section_start.iter().find_map(|(name, addr)| {
+                (name.as_bytes() == outsecs[order[seg.first] as usize].name).then_some(*addr)
+            });
+            if let Some(addr) = placed_addr {
+                if addr < vaddr {
+                    bail!(
+                        "--section-start: {} at {addr:#x} would overlap the layout \
+                         already assigned up to {vaddr:#x}",
+                        String::from_utf8_lossy(outsecs[order[seg.first] as usize].name),
+                    );
+                }
+                off = align_up(off, page) + (addr & (page - 1));
+                vaddr = addr;
             }
-            prev_relro = this_relro;
-            let osec = &mut outsecs[idx];
-            // TLS NOBITS (.tbss) occupies no runtime address space: its
-            // "addresses" only define offsets within the PT_TLS template
-            // image, so neither cursor advances and later sections overlap it.
-            if osec.flags & SHF_TLS != 0 && osec.is_nobits() {
-                osec.addr = align_up(vaddr, osec.align);
-                osec.offset = off;
-                continue;
-            }
-            let pad = align_up(vaddr, osec.align) - vaddr;
-            vaddr += pad;
-            osec.addr = vaddr;
-            if osec.is_nobits() {
-                osec.offset = off;
+            let (seg_vaddr, seg_off) = if seg_idx == 0 && placed_addr.is_none() {
+                (base, 0)
             } else {
-                off += pad;
-                osec.offset = off;
-                off += osec.size;
+                (vaddr, off)
+            };
+            seg.vaddr = seg_vaddr;
+            seg.offset = seg_off;
+            let mut prev_relro = false;
+            for &sec in &order[seg.first..=seg.last] {
+                let idx = sec as usize;
+                let this_relro = relro_enabled && is_relro(outsecs[idx].name, now);
+                // Leaving the RELRO run: pad to a page so the following writable
+                // sections (.got.plt under lazy binding, .data, .bss) land on
+                // fresh pages the loader leaves writable.
+                if prev_relro && !this_relro {
+                    let aligned = align_up(vaddr, page);
+                    off += aligned - vaddr;
+                    vaddr = aligned;
+                    relro_end = vaddr;
+                }
+                prev_relro = this_relro;
+                let osec = &mut outsecs[idx];
+                // TLS NOBITS (.tbss) occupies no runtime address space: its
+                // "addresses" only define offsets within the PT_TLS template
+                // image, so neither cursor advances and later sections overlap it.
+                if osec.flags & SHF_TLS != 0 && osec.is_nobits() {
+                    osec.addr = align_up(vaddr, osec.align);
+                    osec.offset = off;
+                    continue;
+                }
+                let pad = align_up(vaddr, osec.align) - vaddr;
+                vaddr += pad;
+                osec.addr = vaddr;
+                if osec.is_nobits() {
+                    osec.offset = off;
+                } else {
+                    off += pad;
+                    osec.offset = off;
+                    off += osec.size;
+                }
+                vaddr += osec.size;
+                if this_relro {
+                    relro_start.get_or_insert(osec.addr);
+                    relro_end = vaddr;
+                }
             }
-            vaddr += osec.size;
-            if this_relro {
-                relro_start.get_or_insert(osec.addr);
-                relro_end = vaddr;
-            }
+            seg.filesz = off - seg_off;
+            seg.memsz = vaddr - seg_vaddr;
         }
-        seg.filesz = off - seg_off;
-        seg.memsz = vaddr - seg_vaddr;
-    }
+        // An INSERT script's sections were laid out by the loop above; its
+        // symbols take their values from where they landed.
+        match opts.script {
+            Some(sc) => script::symbols(
+                sc,
+                &mut outsecs,
+                &order,
+                &script_dots,
+                base,
+                page,
+                headers_size,
+            )?,
+            None => Default::default(),
+        }
+    };
     let (relro_addr, relro_size) = match relro_start {
         Some(start) => (start, align_up(relro_end, page) - start),
         None => (0, 0),
@@ -781,9 +852,12 @@ fn assign_addresses(
         }
     }
 
-    for (gidx, offset) in &common_offsets {
-        let bss_addr = outsecs[*by_name.get(b".bss".as_slice()).unwrap() as usize].addr;
-        resolution.globals[*gidx as usize].value = bss_addr + offset;
+    // Commons live in .bss, or wherever a script's `*(COMMON)` put them.
+    if let Some(csec) = common_sec {
+        let base_addr = outsecs[csec as usize].addr;
+        for (gidx, offset) in &common_offsets {
+            resolution.globals[*gidx as usize].value = base_addr + offset;
+        }
     }
     // Output section index (in the section header table) per outsec. Static
     // symbol records are emitted below while the value-assignment passes
@@ -957,35 +1031,41 @@ fn assign_addresses(
                 None
             }
             Definition::LinkerDefined => {
-                g.value = match g.name {
-                    b"__ehdr_start" | b"__executable_start" => base,
-                    b"_edata" | b"edata" => file_backed_end,
-                    b"etext" | b"_etext" | b"__etext" => exec_end,
-                    b"__bss_start" => bss_start,
-                    b"_end" | b"end" => image_end,
-                    b"_GLOBAL_OFFSET_TABLE_" => got_addr,
-                    // Offset 0 of this module's TLS block, so a local-dynamic
-                    // sequence's DTPOFF addends land on the right variable.
-                    b"_TLS_MODULE_BASE_" => tls_vaddr,
-                    // riscv64 GP anchor. GNU ld sets __global_pointer$ to
-                    // __SDATA_BEGIN__ + 0x800 so gp+/-2KiB covers it.
-                    b"__global_pointer$" => by_name
-                        .get(b".sdata".as_slice())
-                        .or_else(|| by_name.get(b".data".as_slice()))
-                        .map(|&i| outsecs[i as usize].addr)
-                        .unwrap_or(bss_start)
-                        .wrapping_add(0x800),
-                    b"_DYNAMIC" => array_bounds(b".dynamic").0,
-                    b"__init_array_start" => array_bounds(b".init_array").0,
-                    b"__init_array_end" => array_bounds(b".init_array").1,
-                    b"__fini_array_start" => array_bounds(b".fini_array").0,
-                    b"__fini_array_end" => array_bounds(b".fini_array").1,
-                    b"__preinit_array_start" | b"__preinit_array_end" => 0,
-                    b"__rela_iplt_start" => rela_iplt_bounds.0,
-                    b"__rela_iplt_end" => rela_iplt_bounds.1,
-                    n if n.starts_with(b"__start_") => array_bounds(&n[b"__start_".len()..]).0,
-                    n if n.starts_with(b"__stop_") => array_bounds(&n[b"__stop_".len()..]).1,
-                    _ => unreachable!(),
+                // A script assignment outranks the built-in meaning of a
+                // name: a script that says `_end = 0x8000;` means it.
+                g.value = if let Some(&v) = script_syms.get(g.name) {
+                    v
+                } else {
+                    match g.name {
+                        b"__ehdr_start" | b"__executable_start" => base,
+                        b"_edata" | b"edata" => file_backed_end,
+                        b"etext" | b"_etext" | b"__etext" => exec_end,
+                        b"__bss_start" => bss_start,
+                        b"_end" | b"end" => image_end,
+                        b"_GLOBAL_OFFSET_TABLE_" => got_addr,
+                        // Offset 0 of this module's TLS block, so a local-dynamic
+                        // sequence's DTPOFF addends land on the right variable.
+                        b"_TLS_MODULE_BASE_" => tls_vaddr,
+                        // riscv64 GP anchor. GNU ld sets __global_pointer$ to
+                        // __SDATA_BEGIN__ + 0x800 so gp+/-2KiB covers it.
+                        b"__global_pointer$" => by_name
+                            .get(b".sdata".as_slice())
+                            .or_else(|| by_name.get(b".data".as_slice()))
+                            .map(|&i| outsecs[i as usize].addr)
+                            .unwrap_or(bss_start)
+                            .wrapping_add(0x800),
+                        b"_DYNAMIC" => array_bounds(b".dynamic").0,
+                        b"__init_array_start" => array_bounds(b".init_array").0,
+                        b"__init_array_end" => array_bounds(b".init_array").1,
+                        b"__fini_array_start" => array_bounds(b".fini_array").0,
+                        b"__fini_array_end" => array_bounds(b".fini_array").1,
+                        b"__preinit_array_start" | b"__preinit_array_end" => 0,
+                        b"__rela_iplt_start" => rela_iplt_bounds.0,
+                        b"__rela_iplt_end" => rela_iplt_bounds.1,
+                        n if n.starts_with(b"__start_") => array_bounds(&n[b"__start_".len()..]).0,
+                        n if n.starts_with(b"__stop_") => array_bounds(&n[b"__stop_".len()..]).1,
+                        _ => unreachable!(),
+                    }
                 };
                 emit_symtab.then(|| {
                     (

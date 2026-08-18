@@ -65,6 +65,7 @@ name = "bald-args"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-script",
  "bald-version-script",
 ]
 
@@ -115,6 +116,7 @@ dependencies = [
  "bald-elf",
  "bald-input",
  "bald-resolve",
+ "bald-script",
  "rayon",
 ]
 
@@ -139,6 +141,7 @@ dependencies = [
  "bald-args",
  "bald-dynamic",
  "bald-elf",
+ "bald-script",
  "bytemuck",
  "libc",
  "memmap2",
@@ -161,6 +164,7 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-types",
  "bald-resolve",
+ "bald-script",
  "rayon",
  "rustc-hash",
 ]
@@ -174,6 +178,7 @@ dependencies = [
  "bald-input",
  "bald-layout-types",
  "bald-resolve",
+ "bald-script",
  "bytemuck",
  "hashbrown",
  "rayon",
@@ -205,6 +210,7 @@ dependencies = [
  "anyhow",
  "bald-args",
  "bald-elf",
+ "bald-script",
  "bald-version-script",
  "bytemuck",
  "rustc-hash",
@@ -448,6 +454,13 @@ dependencies = [
  "hashbrown",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-script"
+version = "0.1.0"
+dependencies = [
+ "bald-version-script",
 ]
 
 [[package]]

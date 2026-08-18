@@ -1,0 +1,7 @@
+[package]
+name = "bald-script"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-version-script = { path = "../bald-version-script" }

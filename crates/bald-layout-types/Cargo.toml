@@ -10,3 +10,4 @@ rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-args = { path = "../bald-args" }
 bald-version-script = { path = "../bald-version-script" }
+bald-script = { path = "../bald-script" }

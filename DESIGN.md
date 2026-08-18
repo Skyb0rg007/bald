@@ -384,6 +384,67 @@ access. `__global_pointer$` itself *is* defined (at `.sdata`/`.data` +
 instruction-folding relaxation is skipped. Their absence only means
 occasionally-larger output, never incorrect output.
 
+### Linker scripts: SECTIONS (done)
+
+A script (`-T`/`--script`) is the one place where the layout is not the
+linker's to choose. `bald-script` parses the language — expressions with the
+location counter, output section descriptions, input section patterns,
+symbol assignments — and the two consumers apply it: binning (which output
+section an input section joins, and in what order) and layout (what address
+each output section gets, and what the script's symbols are worth).
+
+Two forms, and they mean opposite things:
+
+- **Replacing** (`SECTIONS { ... }` alone) — the script owns the image.
+  `bald-layout::script` walks the commands with a location counter, hands
+  each output section its address, and builds the LOAD segments from the
+  addresses that fall out. Sections the script never names are orphans:
+  they keep the output name bald would have given them and are placed after
+  the last script section of their own permission class, on a fresh page
+  when the class changes, which is where GNU ld puts them too.
+- **Adding** (`SECTIONS { ... } INSERT AFTER .data;`) — the ordinary layout
+  runs untouched and the script's output sections are moved next to the
+  section its INSERT names. Addresses, segments, RELRO and the dynamic
+  machinery stay bald's; the script only routes input sections and defines
+  symbols. This is the form that composes with a real C runtime, and the
+  form `gcc -Wl,-T` scripts in the wild most often take.
+
+The ordering an input spec asks for crosses files: `*(.text.hot) *(.text)`
+puts every hot section, from every object, before every cold one. Binning
+records each placed section's spec rank as it walks the files, then replays
+each script-named output section's body over what it collected — spec by
+spec, with `. = ALIGN(n)` padding and symbol assignments landing between
+them. Ties inside one spec keep input order, or sort by section name under
+`SORT_BY_NAME`. A script link takes binning's serial walk for this reason:
+the parallel path packs per-file chunks whose offsets are final before any
+cross-file order could be applied.
+
+Symbols the script assigns resolve like other linker-defined names —
+resolution binds object references to them before any value exists, layout
+fills the value in from where the walk had got to. A `PROVIDE` only defines
+a name something referenced and nothing else defined. An assignment inside
+a section body records its offset into that section at binning time, so its
+value is the section's address plus that offset however the section moves.
+
+`KEEP` roots its sections against `--gc-sections`, `/DISCARD/` drops
+sections before anything else looks at them (the merged
+`.note.gnu.property` included), and `*(COMMON)` names the section commons
+are allocated in.
+
+Not supported, and rejected by name rather than half-applied: `MEMORY`
+regions and `>REGION`, `PHDRS` and `:phdr`, `AT()`/`AT>` load addresses,
+`OVERLAY`, the `BYTE`/`SHORT`/`LONG`/`QUAD`/`FILL` data commands, section
+fill values, `INCLUDE`, and `DATA_SEGMENT_ALIGN` and friends. A script link
+also concatenates `SHF_MERGE` sections instead of deduplicating their
+fragments — the dedup decides output names deep inside a parallel scan that
+never sees the script — and builds no PT_GNU_RELRO in the replacing form,
+since a RELRO region is padding the linker inserts and the addresses are
+the author's. Two fuzzers keep the semantics honest against GNU ld:
+`scripts/fuzz-script-sections.py` for the INSERT form and
+`scripts/fuzz-script-replace.py` for the replacing one, both modeling spans,
+order and (for the replacing form) absolute addresses independently and
+requiring GNU ld to reproduce the model before bald is judged against it.
+
 ### Deliberate limitations (roadmap order)
 
 1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
@@ -432,7 +493,9 @@ Deliberately **rejected** (with the references' scars as evidence):
 - Preloading/daemon mode — mold abandoned it; cold links are fast enough
 - Incremental linking — cascading-semantics hazard; gold's null-incremental
   took 30s. Revisit only with hard evidence
-- Full linker-script language — pragmatic subset only
+- Full linker-script language — the subset real scripts use
+  (SECTIONS and its expressions; see above), not memory regions, PHDRS,
+  load addresses or generated section contents
 
 ## Testing strategy
 

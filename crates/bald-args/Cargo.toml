@@ -6,3 +6,4 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-version-script = { path = "../bald-version-script" }
+bald-script = { path = "../bald-script" }

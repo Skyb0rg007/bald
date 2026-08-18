@@ -712,6 +712,12 @@ fn link(
     }
     // Mach-O and COFF do not go through the ELF fast-path check below, so a
     // deferred pool has to be installed before handing either one off.
+    // A SECTIONS command is an ELF layout: the Mach-O and PE backends have
+    // no place to apply one, and applying nothing quietly would produce an
+    // image that ignores what the script asked for.
+    if args.script_sections.is_some() && input_format != InputFormat::Elf {
+        anyhow::bail!("a linker script's SECTIONS command is an ELF feature; this link is not ELF");
+    }
     match input_format {
         InputFormat::Macho => {
             if defer_pool {
@@ -1716,6 +1722,7 @@ fn finish_link_expanded(
             .unwrap_or_else(|| arch.default_max_page_size()),
         relocatable: args.relocatable,
         image_base: args.image_base,
+        script: args.script_sections.as_deref(),
     };
 
     // The whole of binning's parallel front half (classify, fold, scatter,
@@ -1738,6 +1745,13 @@ fn finish_link_expanded(
         && !args.relocatable
         && args.defsyms.is_empty()
         && args.defsym_aliases.is_empty();
+    // Names the script assigns: resolution binds object references to them,
+    // and layout gives them their values.
+    let script_syms: Vec<(&str, bool, bool)> = args
+        .script_sections
+        .as_ref()
+        .map(|sc| sc.symbols())
+        .unwrap_or_default();
     let resolve_finish = |mid: resolve::ResolveMid| {
         resolve::resolve_finish(
             mid,
@@ -1751,6 +1765,7 @@ fn finish_link_expanded(
             &args.undefined,
             args.no_undefined,
             args.unresolved,
+            &script_syms,
         )
     };
     // The precompute finished in the pre-resolve join, so the fused gc's
@@ -1814,6 +1829,12 @@ fn finish_link_expanded(
                 return Ok(None);
             }
             let at = std::time::Instant::now();
+            if args.script_sections.is_some() {
+                // A script link bins serially (its input specs order the
+                // sections across files); the parallel pre-pass would be
+                // thrown away.
+                return Ok(None);
+            }
             let strip_debug = args.strip_debug || args.strip_all;
             let Some(pre) = bald_layout_bin::classify_all(&files, &discarded, strip_debug)? else {
                 return Ok(None);
@@ -1886,6 +1907,7 @@ fn finish_link_expanded(
             &args.entry,
             &args.undefined,
             args.shared,
+            args.script_sections.as_deref(),
         );
     } else {
         resolution = resolve_finish(mid.expect("non-fused arm returns mid"))?;
@@ -1899,6 +1921,7 @@ fn finish_link_expanded(
                 &args.undefined,
                 gc_pre.as_ref(),
                 args.shared,
+                args.script_sections.as_deref(),
             )?;
         }
     }

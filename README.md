@@ -246,6 +246,20 @@ work.
   emitted, with SHF_COMPRESSED (`-gz` zlib/zstd, legacy .zdebug) inputs
   decompressed — addr2line/gdb work on the output; `-S`/`-s` strip
 - `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware)
+- **Linker scripts** (`-T`/`--script`): a `SECTIONS` command that lays the
+  whole image out — the load address, which input sections each output
+  section collects and in what order (`*(.text.hot) *(.text)` orders across
+  every object), `.` arithmetic and `ALIGN`, symbols assigned from the
+  location counter, `KEEP` against `--gc-sections`, `SORT_BY_NAME`,
+  `EXCLUDE_FILE`, `*(COMMON)` and `/DISCARD/` — or, with
+  `INSERT AFTER/BEFORE`, a block that only *adds* output sections to bald's
+  own layout. Sections the script does not name are placed by the ordinary
+  rules, next to the sections they resemble, as GNU ld places orphans.
+  `ENTRY`, `INPUT`/`GROUP`, `PROVIDE`/`PROVIDE_HIDDEN`, `ASSERT` and the
+  expression functions (`ALIGN`, `ADDR`, `SIZEOF`, `SIZEOF_HEADERS`,
+  `MAX`/`MIN`, `DEFINED`, `CONSTANT`) come with it. Memory regions,
+  `PHDRS`, `AT()` load addresses and the data commands (`BYTE`, `LONG`, …)
+  are rejected by name rather than quietly ignored
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly

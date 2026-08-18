@@ -13,6 +13,7 @@ miniz_oxide.workspace = true
 ruzstd.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-args = { path = "../bald-args" }
+bald-script = { path = "../bald-script" }
 bald-dynamic = { path = "../bald-dynamic" }
 libc.workspace = true
 allocator-api2.workspace = true

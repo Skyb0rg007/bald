@@ -13,3 +13,4 @@ bald-input = { path = "../bald-input" }
 bytemuck.workspace = true
 bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve = { path = "../bald-resolve" }
+bald-script = { path = "../bald-script" }

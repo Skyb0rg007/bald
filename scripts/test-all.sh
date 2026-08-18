@@ -97,7 +97,7 @@ if [ "$FULL" = 1 ]; then
              fuzz-gc-semantic.py fuzz-icf-semantic.py fuzz-comdat-semantic.py \
              fuzz-resolution-semantic.py fuzz-dynamic-semantic.py \
              fuzz-lto-resolution.py fuzz-incremental.py fuzz-tls-semantic.py \
-             fuzz-script-sections.py fuzz-unwind-semantic.py \
+             fuzz-script-sections.py fuzz-script-replace.py fuzz-unwind-semantic.py \
              fuzz-init-order.py fuzz-version-binding.py \
              fuzz-response.py fuzz-macho.py \
              fuzz-macho-semantic.py fuzz-coff.py; do

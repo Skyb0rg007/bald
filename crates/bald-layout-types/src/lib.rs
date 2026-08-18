@@ -1063,6 +1063,13 @@ pub struct Options<'a> {
     /// -Ttext-segment=<addr>: the load address of the first (text) segment for
     /// a non-PIE link, overriding the default 0x400000. Ignored for PIC output.
     pub image_base: Option<u64>,
+    /// `-T`: the SECTIONS command of a linker script. Where it speaks it is
+    /// authoritative — which output section an input section joins, in what
+    /// order, at what address, and what symbols the script defines — and
+    /// where it is silent bald's own rules still apply (orphan sections keep
+    /// their usual output name and are placed among the script's sections by
+    /// the ordinary ranking).
+    pub script: Option<&'a bald_script::Sections>,
 }
 
 /// Output sections plus the name → index map used to bin into them.
