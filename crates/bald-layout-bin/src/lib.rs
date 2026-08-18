@@ -3516,7 +3516,7 @@ fn finish_bin(
     let mut common_offsets: Vec<(u32, u64)> = Vec::new(); // (global idx, offset in .bss)
     // -r keeps commons tentative (SHN_COMMON in the output symtab); the
     // final link allocates them.
-    let has_commons = !relocatable
+    let has_commons = (!relocatable || opts.force_common)
         && resolution
             .globals
             .iter()

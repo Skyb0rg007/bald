@@ -491,6 +491,14 @@ longest of them, and get the `__load_start_`/`__load_stop_` symbols ld
 provides — which are exactly `LOADADDR` and `LOADADDR + SIZEOF`, so they
 need no machinery of their own.
 
+The commands outside SECTIONS are applied, not skimmed: `ENTRY`,
+`INPUT`/`GROUP`/`AS_NEEDED`, `STARTUP` (an input, and the first of all),
+`SEARCH_DIR`, `OUTPUT` (where to write when `-o` did not say), `EXTERN`
+(undefined references, like `-u`), `FORCE_COMMON_ALLOCATION` (commons
+allocated even under `-r`) and `OUTPUT_FORMAT`, which bald does not obey —
+the format comes from the objects — but does *check*: a script written for
+another machine is refused rather than applied to this one.
+
 `CONSTRUCTORS` is accepted and ignored, which is what ld does for an output
 format with real sections. Refused by name: `NOCROSSREFS`/`NOCROSSREFS_TO`
 (a check bald does not perform, and skipping it silently would answer "no

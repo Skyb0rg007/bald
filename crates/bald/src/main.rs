@@ -1659,6 +1659,22 @@ fn finish_link_expanded(
             arch
         );
     }
+    // A script's OUTPUT_FORMAT names the target it was written for. bald
+    // takes the real one from the objects, so a mismatch means the script
+    // belongs to another link — and applying its addresses anyway would
+    // produce an image nobody asked for.
+    if let Some(want) = &args.script_format {
+        let ok = match arch {
+            bald_elf::Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
+            bald_elf::Arch::Aarch64 => want.contains("aarch64"),
+            bald_elf::Arch::Riscv64 => want.contains("riscv"),
+        };
+        if !ok {
+            anyhow::bail!(
+                "the linker script is written for {want}, but this link is {arch:?}"
+            );
+        }
+    }
     // Processor-specific header flags (riscv64 float-ABI + RVC) come from the
     // objects; take the first matching one. x86-64/aarch64 use 0.
     let e_flags = files
@@ -1723,6 +1739,7 @@ fn finish_link_expanded(
         relocatable: args.relocatable,
         image_base: args.image_base,
         script: args.script_sections.as_deref(),
+        force_common: args.force_common,
     };
 
     // The whole of binning's parallel front half (classify, fold, scatter,

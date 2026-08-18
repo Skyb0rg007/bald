@@ -1089,6 +1089,9 @@ pub struct Options<'a> {
     /// their usual output name and are placed among the script's sections by
     /// the ordinary ranking).
     pub script: Option<&'a bald_script::Sections>,
+    /// `FORCE_COMMON_ALLOCATION` in a script: allocate common symbols even
+    /// in a relocatable link, where they would otherwise stay tentative.
+    pub force_common: bool,
 }
 
 /// A run of bytes a linker script contributes to an output section: the

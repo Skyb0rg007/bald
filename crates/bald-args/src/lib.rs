@@ -349,6 +349,12 @@ pub struct Args {
     /// supplies the entry symbol when `-e` did not, SEARCH_DIR() the
     /// library path.
     pub script_sections: Option<std::sync::Arc<bald_script::Sections>>,
+    /// `OUTPUT_FORMAT(...)` from a `-T` script: the target it was written
+    /// for. Checked against the architecture the objects turn out to be,
+    /// so a script for another machine is refused rather than half-applied.
+    pub script_format: Option<String>,
+    /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
+    pub force_common: bool,
     /// --subsystem <name>: Windows PE subsystem (console/windows/...).
     pub subsystem: Option<String>,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
@@ -448,6 +454,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut max_page_size: Option<u64> = None;
     let mut image_base: Option<u64> = None;
     let mut script_sections: Option<std::sync::Arc<bald_script::Sections>> = None;
+    let mut script_format: Option<String> = None;
+    let mut startup_file: Option<String> = None;
+    let mut force_common = false;
+    let mut output_from_script: Option<String> = None;
     let mut script_entry: Option<String> = None;
     let mut entry_explicit = false;
     let mut subsystem: Option<String> = None;
@@ -1112,6 +1122,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     &mut script_entry,
                     &mut lib_dirs,
                     &mut aux_hash,
+                    &mut script_format,
+                    &mut output_from_script,
+                    &mut startup_file,
+                    &mut undefined,
+                    &mut force_common,
                     &mut inputs,
                     as_needed,
                     whole_archive,
@@ -1132,6 +1147,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     &mut script_entry,
                     &mut lib_dirs,
                     &mut aux_hash,
+                    &mut script_format,
+                    &mut output_from_script,
+                    &mut startup_file,
+                    &mut undefined,
+                    &mut force_common,
                     &mut inputs,
                     as_needed,
                     whole_archive,
@@ -1165,13 +1185,33 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         }
     }
 
-    if inputs.is_empty() {
-        bail!("no input files");
+    // STARTUP(file) in a script is an input, and the first one of all.
+    if let Some(file) = startup_file {
+        inputs.insert(
+            0,
+            Input {
+                kind: InputKind::File(String::leak(file)),
+                as_needed: false,
+                weak: false,
+                whole_archive: false,
+                link_static: false,
+            },
+        );
+    }
+    // OUTPUT("name") in a script says where to write when `-o` did not.
+    if output == PathBuf::from("a.out")
+        && let Some(o) = output_from_script
+    {
+        output = PathBuf::from(o);
     }
     // ENTRY() in a script names the entry symbol, but an explicit -e on the
     // command line outranks it (GNU ld's precedence).
     if !entry_explicit && let Some(e) = script_entry {
         entry = e;
+    }
+    // Last: a script's STARTUP() or INPUT() may be the only inputs there are.
+    if inputs.is_empty() {
+        bail!("no input files");
     }
     Ok(Args {
         inputs,
@@ -1253,6 +1293,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         max_page_size,
         image_base,
         script_sections,
+        script_format,
+        force_common,
         subsystem,
         relocatable,
         plugin,
@@ -1406,12 +1448,28 @@ fn apply_linker_script(
     entry: &mut Option<String>,
     lib_dirs: &mut Vec<PathBuf>,
     aux_hash: &mut u64,
+    format: &mut Option<String>,
+    output: &mut Option<String>,
+    startup: &mut Option<String>,
+    externs: &mut Vec<String>,
+    force_common: &mut bool,
     inputs: &mut Vec<Input>,
     as_needed: bool,
     whole_archive: bool,
     link_static: bool,
 ) -> Result<()> {
-    match load_linker_script(path, sections, entry, lib_dirs, aux_hash)? {
+    match load_linker_script(
+        path,
+        sections,
+        entry,
+        lib_dirs,
+        aux_hash,
+        format,
+        output,
+        startup,
+        externs,
+        force_common,
+    )? {
         ScriptInputs::None => {}
         // A file list and nothing else: hand the script itself to the input
         // expansion, which resolves the entries the way GNU ld does (script
@@ -1444,12 +1502,18 @@ enum ScriptInputs {
 
 /// Read and parse a `-T` linker script, applying everything in it that is
 /// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
+#[allow(clippy::too_many_arguments)]
 fn load_linker_script(
     path: &str,
     sections: &mut Option<std::sync::Arc<bald_script::Sections>>,
     entry: &mut Option<String>,
     lib_dirs: &mut Vec<PathBuf>,
     aux_hash: &mut u64,
+    format: &mut Option<String>,
+    output: &mut Option<String>,
+    startup: &mut Option<String>,
+    externs: &mut Vec<String>,
+    force_common: &mut bool,
 ) -> Result<ScriptInputs> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read linker script {path}: {e}"))?;
@@ -1459,7 +1523,10 @@ fn load_linker_script(
     // `INCLUDE "file"` resolves against the including script's directory,
     // then the -L search path, as GNU ld resolves it. Included content is
     // folded into the aux hash too, so editing one re-links.
-    let dir = Path::new(path).parent().unwrap_or(Path::new(".")).to_path_buf();
+    let dir = Path::new(path)
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
     let dirs = lib_dirs.clone();
     let included = std::cell::RefCell::new(Vec::<u64>::new());
     let load = |name: &str| -> std::result::Result<String, String> {
@@ -1494,6 +1561,17 @@ fn load_linker_script(
     }
     for dir in script.search_dirs {
         lib_dirs.push(PathBuf::from(dir));
+    }
+    if let Some(f) = script.output_format {
+        format.get_or_insert(f);
+    }
+    if let Some(o) = script.output {
+        output.get_or_insert(o);
+    }
+    externs.extend(script.externs);
+    *force_common |= script.force_common;
+    if let Some(file) = script.startup {
+        startup.get_or_insert(file);
     }
     Ok(match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,

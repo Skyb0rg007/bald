@@ -927,6 +927,16 @@ pub struct ScriptInput {
 pub struct Script {
     /// `ENTRY(symbol)`.
     pub entry: Option<String>,
+    /// `OUTPUT_FORMAT(...)`: the format the script was written for.
+    pub output_format: Option<String>,
+    /// `OUTPUT("name")`: where to write, when `-o` did not say.
+    pub output: Option<String>,
+    /// `STARTUP(file)`: an input file, placed before every other.
+    pub startup: Option<String>,
+    /// `EXTERN(sym ...)`: undefined references the link must satisfy.
+    pub externs: Vec<String>,
+    /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
+    pub force_common: bool,
     /// `INPUT`/`GROUP` file lists, in order.
     pub inputs: Vec<ScriptInput>,
     /// `SEARCH_DIR(...)` paths.
@@ -1277,13 +1287,52 @@ impl<'a> Parser<'a> {
                 // Accepted and ignored: they describe an output shape bald
                 // already derives from the inputs, or a host convention that
                 // does not change the image.
-                "OUTPUT_FORMAT"
-                | "OUTPUT_ARCH"
-                | "TARGET"
-                | "OUTPUT"
-                | "STARTUP"
-                | "FORCE_COMMON_ALLOCATION"
-                | "EXTERN" => self.skip_parens()?,
+                // The output format the script expects. bald takes the
+                // real one from the input objects; this is kept so the
+                // caller can refuse a script written for another target
+                // rather than quietly producing one it did not ask for.
+                "OUTPUT_FORMAT" => {
+                    self.expect("(")?;
+                    let first = self.word()?;
+                    acc.script.output_format.get_or_insert(first);
+                    while !self.eat(")") {
+                        if self.eat(",") {
+                            continue;
+                        }
+                        self.word()?;
+                    }
+                }
+                // `OUTPUT("name")`: where to write, when -o did not say.
+                "OUTPUT" => {
+                    self.expect("(")?;
+                    acc.script.output.get_or_insert(self.word()?);
+                    self.expect(")")?;
+                }
+                // `STARTUP(file)`: an input, and the FIRST one.
+                "STARTUP" => {
+                    self.expect("(")?;
+                    acc.script.startup.get_or_insert(self.word()?);
+                    self.expect(")")?;
+                }
+                // `EXTERN(sym ...)`: undefined references the link must
+                // satisfy, exactly like -u.
+                "EXTERN" => {
+                    self.expect("(")?;
+                    while !self.eat(")") {
+                        if self.eat(",") {
+                            continue;
+                        }
+                        acc.script.externs.push(self.word()?);
+                    }
+                }
+                // Allocate common symbols even in a relocatable link.
+                "FORCE_COMMON_ALLOCATION" => {
+                    acc.script.force_common = true;
+                    self.eat(";");
+                }
+                // Informational: the architecture comes from the objects,
+                // and a mismatch shows up there.
+                "OUTPUT_ARCH" | "TARGET" => self.skip_parens()?,
                 // A check bald does not perform. Skipping it silently would
                 // answer "no cross references" without looking.
                 "NOCROSSREFS" | "NOCROSSREFS_TO" => {
