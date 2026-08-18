@@ -317,8 +317,13 @@ pub const DT_VERNEED: i64 = 0x6fff_fffe;
 pub const DT_VERNEEDNUM: i64 = 0x6fff_ffff;
 pub const DT_FLAGS_1: i64 = 0x6fff_fffb;
 pub const DF_SYMBOLIC: u64 = 0x2;
+pub const DT_RELACOUNT: i64 = 0x6fff_fff9;
 pub const DF_BIND_NOW: u64 = 0x8;
 pub const DF_STATIC_TLS: u64 = 0x10;
+/// DF_1_NOW duplicates DF_BIND_NOW in the DT_FLAGS_1 word. glibc honours
+/// either, but hardening scanners read this one, so a binary that resolves
+/// eagerly and says so only in DT_FLAGS reads as lazy-binding to them.
+pub const DF_1_NOW: u64 = 0x0000_0001;
 pub const DF_1_PIE: u64 = 0x0800_0000;
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

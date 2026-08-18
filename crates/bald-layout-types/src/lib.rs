@@ -328,6 +328,14 @@ pub struct DynInfo {
     pub preemptible: GlobalSet,
     /// DT_FLAGS value (DF_BIND_NOW | DF_SYMBOLIC | DF_STATIC_TLS); 0 = omit.
     pub dt_flags: u64,
+    /// DT_FLAGS_1. DF_1_PIE for a main program, DF_1_NOW alongside
+    /// DF_BIND_NOW; zero means the tag is not emitted at all.
+    pub dt_flags_1: u64,
+    /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT). The
+    /// loader trusts this count to run that many entries through a tight
+    /// relative-only loop, so they must be emitted FIRST and the count must
+    /// be exact.
+    pub relacount: u64,
     /// gidx per PLT entry, in slot order (entry i sits after PLT0).
     pub plt_syms: Vec<u32>,
     pub plt_map: FxHashMap<u32, u32>,

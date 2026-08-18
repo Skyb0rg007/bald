@@ -50,6 +50,55 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 337): three tags the loader reads
+
+The partial-link seam came up clean on every structural property, so the same
+differential moved to final links, starting with `.dynamic` — where every tag
+is an instruction to the loader. Comparing a shared library, a PIE executable,
+a `-z now` link and a non-PIE against GNU ld found three.
+
+`DT_RELACOUNT` was missing entirely. It tells the loader how many leading
+entries of `.rela.dyn` are relative, so it can run them through a loop that
+never inspects a type — the startup path every PIE and shared library takes.
+Bald could not publish the count because it did not satisfy the promise
+underneath it: relocations were emitted in discovery order, `GLOB_DAT` and
+`COPY` ahead of `RELATIVE`. The writer now fills the section with two cursors,
+relative entries taking the front, and the tag states the count. A binary with
+2003 relative relocations reports 2003, as GNU ld's does.
+
+`DF_1_NOW` was not set. `DT_FLAGS` already carried `DF_BIND_NOW`, which is what
+glibc honours, so nothing bound lazily — but hardening scanners read the
+`DT_FLAGS_1` word, and an image that resolved eagerly was reporting itself as
+lazy-binding to them. GNU ld sets both bits, for libraries as well.
+
+`DT_DEBUG` was emitted in shared libraries. It is the slot the loader fills
+with its `r_debug` pointer in a *main program*; GNU ld gives a library none.
+Inert, and now absent.
+
+All four link kinds now match GNU ld tag for tag.
+
+One difference is measured and left alone. Under `-z now`, GNU ld serves both
+the address-take and the call of `__cxa_finalize` from a single `GLOB_DAT` GOT
+slot, while Bald adds a PLT entry and a `JUMP_SLOT` for the call — crtbegin
+references that symbol with both `R_X86_64_GOTPCREL` and `R_X86_64_PLT32`, and
+GNU consolidates them. Bald's output is correct and costs one extra relocation,
+GOT slot and PLT entry per such symbol (three JUMP_SLOTs against GNU ld's two
+on a hello-world). Consolidating means GOT-based PLT stubs, which is its own
+piece of work rather than a tag.
+
+The full gate is green with 215 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-two subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf gate
+passes with every row inside +0.27%.
+
+The control is round 336's shipping binary
+`d186875e6605cebfeb019610d4f9d81749e8c9383378d4386b4efc607ff05555`, rebuilt
+and hash-verified; this round ships
+`46b43ed0b459499f4f9921717245d647a61e3ffd63ed83066c516d71ebc00fce`.
+The deterministic gate is `/tmp/bald-relacount-round337-perf-gate.txt` and the
+full-test log `/tmp/bald-relacount-round337-full-test.txt`.
+
 ## Update - 2026-08-18 (round 336): debug info that pointed at nothing
 
 Four rounds of partial-link fidelity fixes made it worth asking whether the

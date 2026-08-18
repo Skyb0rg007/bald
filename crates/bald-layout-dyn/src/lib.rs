@@ -771,6 +771,8 @@ pub fn build_dynamic_shape(
             shared,
             preemptible: preemptible.clone(),
             dt_flags: 0,
+            dt_flags_1: 0,
+            relacount: 0,
             plt_syms: Vec::new(),
             plt_map: FxHashMap::default(),
             canonical_plts: GlobalSet::default(),
@@ -1548,6 +1550,7 @@ pub fn build_dynamic_shape(
             + (relative_count - relr_relative)
             + irelative_count
             + symbolic_count;
+        d.relacount = relative_count - relr_relative;
         if n_rela_dyn > 0 {
             let s = outsecs.get_sec(b".rela.dyn", SHF_ALLOC, SHT_RELA);
             let o = &mut outsecs[s as usize];
@@ -1636,21 +1639,32 @@ pub fn build_dynamic_shape(
             d.dt_flags |= DF_STATIC_TLS;
         }
 
+        // DT_FLAGS_1 carries DF_1_PIE for a main program and repeats
+        // BIND_NOW as DF_1_NOW, which is the bit hardening scanners read:
+        // an image that resolved eagerly and said so only in DT_FLAGS was
+        // reported as lazy-binding. GNU ld sets both, for libraries too.
+        d.dt_flags_1 = u64::from(pie && !shared) * DF_1_PIE
+            | u64::from(d.dt_flags & DF_BIND_NOW != 0) * DF_1_NOW;
+
         // .dynamic entry count: NEEDED×k + fixed tags + optional groups + NULL.
         d.dyn_count = d.needed_off.len() as u64
-            + 5 // SYMTAB SYMENT STRTAB STRSZ DEBUG
+            + 4 // SYMTAB SYMENT STRTAB STRSZ
+            // DT_DEBUG is the loader's slot for the r_debug pointer in a
+            // main program; GNU ld does not give a shared library one.
+            + u64::from(!shared)
             + d.hash_sec.is_some() as u64 // DT_HASH
             + d.gnu_hash_sec.is_some() as u64 // DT_GNU_HASH
             + d.soname_off.is_some() as u64 // DT_SONAME
             + d.runpath_off.is_some() as u64 // DT_RUNPATH
             + init_fini_tags
             + if n_rela_dyn > 0 { 3 } else { 0 }
+            + u64::from(d.relacount > 0) // DT_RELACOUNT
             + if use_relr { 3 } else { 0 } // DT_RELR RELRSZ RELRENT
             + if d.plt_sec.is_some() { 4 } else { 0 }
             + d.gnu_version_sec.is_some() as u64 // DT_VERSYM
             + if d.gnu_version_r_sec.is_some() { 2 } else { 0 } // VERNEED VERNEEDNUM
             + if d.gnu_version_d_sec.is_some() { 2 } else { 0 } // VERDEF VERDEFNUM
-            + u64::from(pie) // DT_FLAGS_1 = DF_1_PIE
+            + u64::from(d.dt_flags_1 != 0) // DT_FLAGS_1
             + u64::from(d.dt_flags != 0) // DT_FLAGS
             + 1
             // --spare-dynamic-tags: room past the terminator for a

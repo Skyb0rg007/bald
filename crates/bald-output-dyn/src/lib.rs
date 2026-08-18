@@ -319,7 +319,12 @@ pub fn write_dynamic(
     // .rela.dyn: GLOB_DAT for loader-filled GOT slots, COPY for .bss copies.
     if let Some(rd_sec) = d.rela_dyn_sec {
         let rd = sec(rd_sec);
-        let mut off = rd.offset as usize;
+        // Two cursors into one section: DT_RELACOUNT promises the loader that
+        // the first N entries are relative, so they get the front of the
+        // table and everything else starts past them. Emitting in discovery
+        // order instead is why the count could not be published at all.
+        let mut rel_off = rd.offset as usize;
+        let mut off = rd.offset as usize + (d.relacount as usize) * 24;
         for &gidx in &d.glob_dat {
             let entry = GotEntry::Addr(GotTarget::Global(gidx));
             let slot = *layout.got.offsets.get(&entry).with_context(|| {
@@ -534,7 +539,7 @@ pub fn write_dynamic(
                                 layout.values[fi][rela.sym() as usize]
                                     .wrapping_add(rela.r_addend as u64)
                             };
-                            emit_relative(&mut off, at, value);
+                            emit_relative(&mut rel_off, at, value);
                         } else if let Some(gidx) = bald_reloc::interposable_gidx(
                             fi as u32,
                             obj,
@@ -560,7 +565,7 @@ pub fn write_dynamic(
                         }
                         if layout.global_flags[gidx as usize] & bald_reloc::GF_BASE_REL != 0 {
                             emit_relative(
-                                &mut off,
+                                &mut rel_off,
                                 slot_at,
                                 resolution.globals[gidx as usize].value,
                             );
@@ -569,7 +574,7 @@ pub fn write_dynamic(
                     GotTarget::Local(f, s) => {
                         let sym = &files[f as usize].symbols[s as usize];
                         if !sym.is_abs() && !sym.is_undef() {
-                            emit_relative(&mut off, slot_at, layout.values[f as usize][s as usize]);
+                            emit_relative(&mut rel_off, slot_at, layout.values[f as usize][s as usize]);
                         }
                     }
                 }
@@ -785,10 +790,18 @@ pub fn write_dynamic(
             d_val: sec(gnu_hash_sec).addr,
         });
     }
-    dyns.push(Dyn {
-        d_tag: DT_DEBUG,
-        d_val: 0,
-    });
+    if !layout.shared {
+        dyns.push(Dyn {
+            d_tag: DT_DEBUG,
+            d_val: 0,
+        });
+    }
+    if d.relacount > 0 {
+        dyns.push(Dyn {
+            d_tag: DT_RELACOUNT,
+            d_val: d.relacount,
+        });
+    }
     // Init/fini: the dynamic loader runs these; DT_INIT_ARRAY is what makes
     // constructors fire in dynamic/PIE executables. A defined -init/-fini
     // symbol overrides the section address.
@@ -923,13 +936,14 @@ pub fn write_dynamic(
             d_val: d.dt_flags,
         });
     }
-    if layout.is_pie_exe {
+    if d.dt_flags_1 != 0 {
         // DF_1_PIE tells glibc this ET_DYN is a main program, not a library
         // (affects argv[0] handling and refusing to be dlopen'd). A shared
-        // library is also ET_DYN but must not carry this flag.
+        // library is also ET_DYN but must not carry this flag. DF_1_NOW
+        // rides in the same word.
         dyns.push(Dyn {
             d_tag: DT_FLAGS_1,
-            d_val: DF_1_PIE,
+            d_val: d.dt_flags_1,
         });
     }
     dyns.push(Dyn {
