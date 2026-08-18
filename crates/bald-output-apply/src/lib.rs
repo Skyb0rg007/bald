@@ -1025,7 +1025,16 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
 
     // .eh_frame_hdr: version 1; eh_frame_ptr as pcrel sdata4; fde_count as
     // udata4; table entries as datarel (hdr-relative) sdata4 pairs.
-    let hdr = &layout.outsecs[layout.eh_hdr_sec.unwrap() as usize];
+    //
+    // There may be no header section: --no-eh-frame-hdr suppresses it while
+    // .eh_frame stays. This used to `unwrap()`, and the state it could not
+    // express was worse than a panic — an unplaced section has offset 0, so
+    // the header bytes went over the ELF magic and the output stopped being
+    // an ELF file at all.
+    let Some(hdr_sec) = layout.eh_hdr_sec else {
+        return Ok(());
+    };
+    let hdr = &layout.outsecs[hdr_sec as usize];
     let h = hdr.offset as usize;
     out[h] = 1;
     out[h + 1] = 0x1b; // DW_EH_PE_pcrel | sdata4

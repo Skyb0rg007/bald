@@ -411,15 +411,21 @@ fn build(
         let osec = &mut bin.outsecs[sec as usize];
         osec.align = osec.align.max(8);
         osec.size = eh.size;
-        let hdr = bin
-            .outsecs
-            .get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
-        let osec = &mut bin.outsecs[hdr as usize];
-        osec.align = 4;
-        // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
-        osec.size = 12 + eh.fde_count as u64 * 8;
         shape.eh_sec = Some(sec);
-        shape.eh_hdr_sec = Some(hdr);
+        // --no-eh-frame-hdr drops the search table and the PT_GNU_EH_FRAME
+        // segment that points at it, leaving .eh_frame itself in place: an
+        // image that supplies its own unwinder does not need the index, and
+        // the phdr count below is keyed on the same Option.
+        if opts.eh_frame_hdr {
+            let hdr = bin
+                .outsecs
+                .get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);
+            let osec = &mut bin.outsecs[hdr as usize];
+            osec.align = 4;
+            // version/enc bytes (4) + eh_frame_ptr (4) + fde_count (4) + table.
+            osec.size = 12 + eh.fde_count as u64 * 8;
+            shape.eh_hdr_sec = Some(hdr);
+        }
     }
     shape.eh = eh;
     mark("shape");

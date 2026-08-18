@@ -1692,6 +1692,7 @@ fn finish_link_expanded(
         no_undefined_version: args.no_undefined_version,
         spare_dynamic_tags: args.spare_dynamic_tags,
         section_start: &args.section_start,
+        eh_frame_hdr: args.eh_frame_hdr,
         output_basename: args
             .output
             .file_name()

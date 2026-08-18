@@ -50,6 +50,50 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 331): --no-eh-frame-hdr, and the write that ate the ELF magic
+
+The second flag round 329 put down. `--no-eh-frame-hdr` had produced a file
+that was not an ELF file at all, and the reason turned out to be worth more
+than the flag. `write_eh_frame` guards on `.eh_frame` existing and then
+unconditionally `unwrap()`s the *header* section index, writing twelve bytes
+plus the FDE table at `hdr.offset`. A section that was never placed reports
+offset 0, so those bytes went over `e_ident` and the output stopped being ELF.
+The state "`.eh_frame` without its index" was unrepresentable, and the code
+expressed that with an unwrap that could not fire — the write ran first.
+
+The header block is now conditional on the same Option the phdr count already
+keys on, so suppressing the index suppresses the write too. With that, the flag
+is three lines: no section, no `PT_GNU_EH_FRAME`, `.eh_frame` untouched.
+
+Bald and GNU ld now agree on the whole observable shape. Both drop the section
+and exactly one program header (13 to 12 for GNU, 12 to 11 for Bald, which
+emits one fewer to begin with), both keep `.eh_frame`, and both produce a
+C++ binary whose throw is no longer caught — `terminate called after throwing
+an instance of 'Boom'` under either linker, because glibc's unwinder finds
+frames through `PT_GNU_EH_FRAME` and there is none. That the flag breaks
+unwinding is the flag working; freestanding images that carry their own
+unwinder are what it is for.
+
+The three other `_sec.unwrap()` sites in the output writers were checked and
+are guarded by construction — a PLT address is only asked for when there is a
+PLT, the `.igot` unwrap sits inside a loop over resolvers that is empty
+without one. The `.eh_frame_hdr` pair was the only one a command-line flag
+could pull apart.
+
+The full gate is green with 208 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-one subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf
+gate passes on the profile adopted last round with every row inside +0.62%,
+so no retraining was needed.
+
+The control is round 330's shipping binary
+`28bbed1bfcc7a02585411e703ee89aaed2ddbd68d540d2ba47f87a20b39f09a3`, rebuilt
+and hash-verified; this round ships
+`d935fcb88db7b0cf16788d6c200fa1a1a105fd24c4646d837d31e2ce5562e05e`.
+The deterministic gate is `/tmp/bald-ehhdr-round331-perf-gate.txt` and the
+full-test log `/tmp/bald-ehhdr-round331-full-test.txt`.
+
 ## Update - 2026-08-18 (round 330): --section-start, the flag round 329 put down
 
 Round 329 measured this one and refused it: `--section-start=NAME=ADDR` and

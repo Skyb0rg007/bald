@@ -186,6 +186,10 @@ pub struct Args {
     /// Place RELRO sections in a PT_GNU_RELRO segment (read-only after
     /// relocation). On by default, like modern distro linkers.
     pub relro: bool,
+    /// Build `.eh_frame_hdr` and the PT_GNU_EH_FRAME segment that points at
+    /// it. On by default; `--no-eh-frame-hdr` drops both, which is what
+    /// freestanding images that supply their own unwinder ask for.
+    pub eh_frame_hdr: bool,
     /// Resolve all relocations at load time (BIND_NOW); makes .got.plt RELRO
     /// too (full RELRO).
     pub now: bool,
@@ -371,6 +375,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut link_static = false;
     let mut build_id: Option<BuildId> = None;
     let mut relro = true;
+    let mut eh_frame_hdr = true;
     let mut now = false;
     let mut pack_relative_relocs = false;
     let mut hash_style = HashStyle::Both;
@@ -881,8 +886,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     .map_err(|_| anyhow::anyhow!("cannot parse --spare-dynamic-tags={value}"))?;
             }
             "--build-id" => build_id = Some(BuildId::Hash(20)),
+            "--eh-frame-hdr" => eh_frame_hdr = true,
+            "--no-eh-frame-hdr" => eh_frame_hdr = false,
             "-nostdlib"
-            | "--start-group" | "--end-group" | "-(" | "-)" | "--eh-frame-hdr"
+            | "--start-group" | "--end-group" | "-(" | "-)"
             // -X/--discard-locals and -x/--discard-all prune compiler-temporary
             // local symbols from the output symtab; accepted, not yet acted on.
             // -X discards the compiler's temporary locals, which bald already
@@ -1127,6 +1134,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         execstack,
         build_id,
         relro,
+        eh_frame_hdr,
         now,
         pack_relative_relocs,
         hash_style,
