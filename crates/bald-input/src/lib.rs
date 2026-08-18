@@ -1272,6 +1272,12 @@ pub struct ObjectFile {
     pub e_machine: u16,
     /// Processor-specific ELF header flags (riscv64: float-ABI + RVC bits).
     pub e_flags: u32,
+    /// This object claims the GNU ABI, which the assembler stamps whenever it
+    /// emits a GNU extension. It has to travel to the output: a reader decodes
+    /// STB_GNU_UNIQUE and STT_GNU_IFUNC only for an object that claims it, so
+    /// an unstamped image showed `<OS specific>: 10` where GNU ld's said
+    /// `UNIQUE`, and reported no IFUNC symbols at all.
+    pub gnu_osabi: bool,
     pub sections: &'static [Shdr],
     pub shstrtab: &'static [u8],
     pub symbols: &'static [Sym],
@@ -1758,6 +1764,7 @@ impl ObjectFile {
             data,
             e_machine: ehdr.e_machine,
             e_flags: ehdr.e_flags,
+            gnu_osabi: ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             sections,
             shstrtab,
             symbols,

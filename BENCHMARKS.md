@@ -50,6 +50,61 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 335): file symbols, and an ABI the output never claimed
+
+Round 334 added an oracle for what a partial link preserves in its *sections*.
+The symbol table was still unchecked, and a hand comparison against GNU ld
+found the gap immediately: Bald's `-r` output dropped every `STT_FILE` symbol.
+That symbol names the source each following local came from, so a staged build
+lost the file association for every static it contained — `rich.cc` was in the
+final symbol table of a direct build and absent from a staged one, permanently.
+It is preserved now; its `st_shndx` is already `SHN_ABS`, so nothing else had
+to change.
+
+The fuzzer gained the matching oracle: whatever named symbols GNU ld's partial
+carries, Bald's must carry, with the same type, binding and visibility. Against
+round 333's binary it fires on the first case with fourteen missing `STT_FILE`
+symbols. Against the current one it found something else.
+
+`shared_data` — a C++17 inline variable, which GCC emits as `STB_GNU_UNIQUE` —
+read back as `<OS specific>: 10` from Bald's output where GNU ld's said
+`UNIQUE`. The binding value was identical; what differed was that Bald never
+set `EI_OSABI`. `STB_GNU_UNIQUE` and `STT_GNU_IFUNC` live in the OS-specific
+ranges, and a reader decodes them only for an object that claims the GNU ABI.
+An IFUNC executable from Bald reported *no* IFUNC symbols to `readelf` at all.
+Both programs ran correctly — glibc resolves IRELATIVE regardless — so this was
+never going to show up in a runtime oracle.
+
+The rule is bfd's: the claim travels from the inputs. The assembler stamps any
+object that uses a GNU extension, so one stamped input stamps the output, which
+costs one byte read per file. A program using neither extension stays SYSV, and
+a regression test asserts that too — over-claiming would be its own divergence.
+
+The first version of the oracle reported this as a *dropped* symbol, which it
+was not: `<OS specific>: 10` occupies three columns where `UNIQUE` occupies
+one, and a left-anchored parse of `readelf -sW` silently read the wrong fields.
+It anchors from the right now. A check that misnames what it found is worth
+less than the bug it caught.
+
+The full gate is green with 213 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-two subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf gate
+passes with five of seven rows moving less than 0.005%.
+
+One measured difference is left unchased: GNU ld emits a `FILE` symbol named
+`Scrt1.o` for an input that contains no `STT_FILE` symbol of its own, and does
+*not* do the same for a hand-assembled object in the same link. Bald emits
+neither. Whatever rule produces that has not been identified, and guessing at
+it would be worse than recording it.
+
+The control is round 334's shipping binary
+`72bffff3d09257197b048d194867ad9a9b84b607a7dcaa7404f79a3271bce068`, rebuilt
+and hash-verified; this round ships
+`20b62f6715bf0d2f6e1f6d966f56ad40e8567df3daf7967c5f3e110736e7d443`.
+The deterministic gate is `/tmp/bald-osabi-round335-perf-gate.txt` and the
+full-test log `/tmp/bald-osabi-round335-full-test.txt`.
+
 ## Update - 2026-08-18 (round 334): an oracle for what a partial link preserves
 
 Round 333's defect had a property no test could see: every program still

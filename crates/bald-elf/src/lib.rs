@@ -219,6 +219,11 @@ pub const STT_FILE: u8 = 4;
 pub const STT_COMMON: u8 = 5;
 pub const STT_TLS: u8 = 6;
 pub const STT_GNU_IFUNC: u8 = 10;
+/// Index of EI_OSABI in e_ident, and the value GNU's tools stamp on any
+/// object that uses a GNU extension (STT_GNU_IFUNC, STB_GNU_UNIQUE). Readers
+/// decode those OS-specific values only when the object claims this ABI.
+pub const EI_OSABI: usize = 7;
+pub const ELFOSABI_GNU: u8 = 3;
 
 // Dynamic section types
 pub const SHT_HASH: u32 = 5;

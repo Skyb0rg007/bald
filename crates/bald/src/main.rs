@@ -1660,10 +1660,15 @@ fn finish_link_expanded(
         .find(|f| f.e_machine == arch.e_machine())
         .map(|f| f.e_flags)
         .unwrap_or(0);
+    // The GNU ABI claim travels from the inputs the way bfd merges it: one
+    // object using a GNU extension makes the output claim it, so a reader can
+    // decode the STB_/STT_ values that extension uses.
+    let gnu_osabi = files.iter().any(|f| f.gnu_osabi);
     let rpath_joined = (!args.rpath.is_empty()).then(|| args.rpath.join(":"));
     let opts = layout::Options {
         arch,
         e_flags,
+        gnu_osabi,
         entry: &args.entry,
         interp: &args.dynamic_linker,
         pie: args.pie,

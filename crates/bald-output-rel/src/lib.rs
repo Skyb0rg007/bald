@@ -113,7 +113,13 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
-            if ty == STT_FILE || ty == STT_SECTION || sym.is_undef() {
+            // STT_FILE stays. It names the source each following local came
+            // from, and dropping it in a partial link spent that association
+            // permanently: a staged build's final symbol table had no record
+            // of which file any static belonged to, where a direct build did.
+            // Its st_shndx is already SHN_ABS, so it takes the branch below
+            // unchanged.
+            if ty == STT_SECTION || sym.is_undef() {
                 continue; // section refs remap via section_sym at reloc rewrite
             }
             let (shndx, value) = if sym.is_abs() {
@@ -521,6 +527,9 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     ident[4] = ELFCLASS64;
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
+    if files.iter().any(|f| f.gnu_osabi) {
+        ident[EI_OSABI] = ELFOSABI_GNU;
+    }
     let ehdr = Ehdr {
         e_ident: ident,
         e_type: ET_REL,

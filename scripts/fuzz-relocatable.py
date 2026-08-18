@@ -168,6 +168,34 @@ def final_link(
         )
 
 
+def partial_symbols(directory: Path, name: str, partial: Path) -> dict[str, tuple[str, ...]]:
+    """Named symbols of a partial object, as name -> (type, bind, visibility).
+
+    Section symbols are excluded: they are an implementation detail of how a
+    linker addresses its own output, and the two linkers legitimately emit
+    different sets. Everything else a partial carries is information the final
+    link cannot reconstruct, so the two producers must agree.
+    """
+    listing = run_checked(
+        ["readelf", "-sW", str(partial)], directory, f"symbols of {name} partial"
+    ).stdout
+    symbols: dict[str, tuple[str, ...]] = {}
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) < 8 or not fields[0].endswith(":"):
+            continue
+        # Anchor from the right. A binding readelf cannot name prints as
+        # "<OS specific>: 10" and occupies three columns, which silently
+        # shifted a left-anchored parse onto the wrong fields and reported a
+        # perfectly present symbol as missing.
+        kind, symbol = fields[3], fields[-1]
+        visibility, bind = fields[-3], " ".join(fields[4:-3])
+        if kind == "SECTION" or not symbol:
+            continue
+        symbols[symbol] = (kind, bind, visibility)
+    return symbols
+
+
 def surviving_dead(
     directory: Path,
     partial_name: str,
@@ -471,6 +499,33 @@ def generate_case(
             picker_by_name[final_name],
             main_obj,
             expected_stdout,
+        )
+
+    # Symbol fidelity: whatever GNU ld's partial carries, Bald's must too.
+    # STT_FILE was the one that went missing — it names the source each
+    # following local came from, and no later link can put it back.
+    gnu_symbols = partial_symbols(directory, "gnu", partials["gnu"])
+    bald_symbols = partial_symbols(directory, "bald", partials["bald"])
+    dropped = sorted(set(gnu_symbols) - set(bald_symbols))
+    if dropped:
+        raise FuzzFailure(
+            f"Bald's partial dropped {len(dropped)} symbol(s) GNU ld's kept: "
+            f"{[(name, gnu_symbols[name]) for name in dropped[:6]]}"
+        )
+    disagreed = sorted(
+        name
+        for name in set(gnu_symbols) & set(bald_symbols)
+        if gnu_symbols[name] != bald_symbols[name]
+    )
+    if disagreed:
+        raise FuzzFailure(
+            "the two partials disagree on symbol attributes: "
+            + str(
+                [
+                    (name, gnu_symbols[name], bald_symbols[name])
+                    for name in disagreed[:6]
+                ]
+            )
         )
 
     # Granularity: one consumer, two producers. GNU ld's own partial sets the

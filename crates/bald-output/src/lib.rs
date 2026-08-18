@@ -1620,6 +1620,9 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
     ident[4] = ELFCLASS64;
     ident[5] = ELFDATA2LSB;
     ident[6] = EV_CURRENT;
+    if layout.gnu_osabi {
+        ident[EI_OSABI] = ELFOSABI_GNU;
+    }
     let ehdr = Ehdr {
         e_ident: ident,
         // PIE executables are ET_DYN so the loader relocates them (and ASLR

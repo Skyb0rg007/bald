@@ -1306,6 +1306,7 @@ fn assign_addresses(
     Ok(Layout {
         arch,
         e_flags: opts.e_flags,
+        gnu_osabi: opts.gnu_osabi,
         icf_folded: folds.iter().map(|&(fs, _)| fs).collect(),
         outsecs,
         order,
