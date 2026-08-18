@@ -481,14 +481,17 @@ fn assign_addresses(
     let page = page_size.max(PAGE);
     let Bin {
         outsecs,
-        placements,
+        mut placements,
         merge,
         merge_inputs,
         merge_writes,
         many_merge_frags,
         common_offsets,
         common_sec,
-        script_dots,
+        script_plans,
+        mut script_dots,
+        mut script_data,
+        mut script_fills,
         has_eh_frame: _,
         gnu_properties,
         gnu_property_sec,
@@ -518,11 +521,13 @@ fn assign_addresses(
         osec.rank = section_rank(osec.name, osec.flags, osec.sh_type);
     }
     let mut order: Vec<u32> = (0..outsecs.len() as u32).collect();
+    let mut script_anchors: Vec<i64> = Vec::new();
     match opts.script {
         // Script order, with the sections it never named slotted in by their
         // ordinary rank (see `script::order_keys`).
         Some(sc) if sc.insert().is_none() => {
             let keys = script::order_keys(sc, &outsecs);
+            script_anchors = script::anchors(&keys);
             order.sort_by_key(|&i| keys[i as usize]);
         }
         // An INSERT script only adds sections: rank the image as usual, then
@@ -561,7 +566,11 @@ fn assign_addresses(
     // A script's addresses are the author's, not ours to pad, so a script
     // link does not build one.
     let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
-    let relro_enabled = relro && dyn_info.is_some() && replacing_script.is_none();
+    // A script owns the addresses, so the linker cannot pad a RELRO region
+    // into existence; `DATA_SEGMENT_RELRO_END` is how a script says where
+    // one ends, and without it there is none.
+    let relro_enabled =
+        relro && dyn_info.is_some() && replacing_script.is_none_or(|sc| sc.marks_relro_end());
     // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
     // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_RELRO],
     // and for a dynamic image PT_PHDR + PT_DYNAMIC [+ PT_INTERP].
@@ -575,6 +584,42 @@ fn assign_addresses(
             Some(d) => 2 + d.interp_sec.is_some() as u64,
             None => 0,
         };
+    // Symbols the script's expressions read that the script does not itself
+    // define — `LONG(_start)` in a vector table, `ASSERT(_end < ...)`. They
+    // are captured as (output section, offset) so every pass of the walk
+    // reads the address that pass assigned, and the values converge with the
+    // layout instead of lagging one iteration behind it.
+    let script_objsyms: FxHashMap<Vec<u8>, script::ObjSym> = match opts.script {
+        None => FxHashMap::default(),
+        Some(sc) => sc
+            .symbol_refs()
+            .into_iter()
+            .filter_map(|name| {
+                let g = resolution.lookup(name.as_bytes())?;
+                let v = match g.def {
+                    Definition::Absolute(v) => script::ObjSym::Abs(v),
+                    Definition::Section(r) => {
+                        let obj = &files[r.file as usize];
+                        let sym = obj.symbols.get(r.sym as usize)?;
+                        if sym.st_shndx == SHN_ABS {
+                            script::ObjSym::Abs(sym.st_value)
+                        } else {
+                            let p = placements[r.file as usize].get(sym.st_shndx as usize)?;
+                            if p.out_sec >= MERGE_SEC {
+                                return None;
+                            }
+                            script::ObjSym::Sec {
+                                sec: p.out_sec,
+                                off: p.offset + sym.st_value,
+                            }
+                        }
+                    }
+                    _ => return None,
+                };
+                Some((name.as_bytes().to_vec(), v))
+            })
+            .collect(),
+    };
     // A SECTIONS command owns the allocated image: which sections exist, in
     // what order, at what address, in which segments, and what the symbols
     // it assigns are worth.
@@ -583,7 +628,11 @@ fn assign_addresses(
             sc,
             &mut outsecs,
             &order,
+            &script_plans,
+            &script_anchors,
+            &mut placements,
             &script_dots,
+            &script_objsyms,
             base,
             page,
             extra_phdrs,
@@ -616,6 +665,7 @@ fn assign_addresses(
                     first: pos,
                     last: pos,
                     vaddr: 0,
+                    paddr: 0,
                     offset: 0,
                     filesz: 0,
                     memsz: 0,
@@ -645,10 +695,25 @@ fn assign_addresses(
     // The script path already assigned every allocated address, offset and
     // segment; the built-in path does it here, packing sections into the
     // segments built above.
+    let mut script_phdrs = None;
+    let mut script_relro: Option<(u64, u64)> = None;
+    let mut common_sec_base: Option<(u32, u64)> = None;
     let script_syms: rustc_hash::FxHashMap<Vec<u8>, u64> = if let Some(p) = script_plan {
         segments = p.segments;
         off = p.file_off;
         vaddr = p.image_end;
+        script_phdrs = p.phdrs;
+        if let Some((addr, size)) = p.relro {
+            script_relro = Some((addr, size));
+        }
+        // The replay at the final addresses replaces binning's provisional
+        // one: same body, real offsets.
+        script_dots = p.replayed.dots;
+        script_data = p.replayed.data;
+        script_fills = p.replayed.fills;
+        if let Some((sec, base)) = p.replayed.commons_base {
+            common_sec_base = Some((sec, base));
+        }
         p.symbols
     } else {
         for (seg_idx, seg) in segments.iter_mut().enumerate() {
@@ -681,6 +746,8 @@ fn assign_addresses(
                 (vaddr, off)
             };
             seg.vaddr = seg_vaddr;
+            // Nothing but a script's AT can separate the two.
+            seg.paddr = seg_vaddr;
             seg.offset = seg_off;
             let mut prev_relro = false;
             for &sec in &order[seg.first..=seg.last] {
@@ -702,12 +769,14 @@ fn assign_addresses(
                 // image, so neither cursor advances and later sections overlap it.
                 if osec.flags & SHF_TLS != 0 && osec.is_nobits() {
                     osec.addr = align_up(vaddr, osec.align);
+                    osec.lma = osec.addr;
                     osec.offset = off;
                     continue;
                 }
                 let pad = align_up(vaddr, osec.align) - vaddr;
                 vaddr += pad;
                 osec.addr = vaddr;
+                osec.lma = vaddr;
                 if osec.is_nobits() {
                     osec.offset = off;
                 } else {
@@ -731,7 +800,9 @@ fn assign_addresses(
                 sc,
                 &mut outsecs,
                 &order,
+                &mut placements,
                 &script_dots,
+                &script_objsyms,
                 base,
                 page,
                 headers_size,
@@ -739,10 +810,38 @@ fn assign_addresses(
             None => Default::default(),
         }
     };
-    let (relro_addr, relro_size) = match relro_start {
-        Some(start) => (start, align_up(relro_end, page) - start),
-        None => (0, 0),
+    // The bytes a script contributes itself: its data commands, evaluated
+    // now that every address exists, plus the padding its fill pattern
+    // covers (whose positions binning already knew).
+    if let Some(sc) = opts.script {
+        script_fills.extend(script::data_writes(
+            sc,
+            &outsecs,
+            &script_syms,
+            &script_objsyms,
+            &script_data,
+            page,
+            headers_size,
+        )?);
+    }
+    let script_writes = script_fills;
+    let (relro_addr, relro_size) = match (script_relro, relro_start) {
+        (Some(r), _) => r,
+        (None, Some(start)) => (start, align_up(relro_end, page) - start),
+        (None, None) => (0, 0),
     };
+    // The file offset the region starts at. Address minus base only holds
+    // when the layout is the linker's own; a script's is not.
+    let relro_offset = outsecs
+        .iter()
+        .find(|o| {
+            o.flags & SHF_ALLOC != 0
+                && !o.is_nobits()
+                && o.addr <= relro_addr
+                && relro_addr < o.addr + o.size
+        })
+        .map(|o| o.offset + (relro_addr - o.addr))
+        .unwrap_or(relro_addr.saturating_sub(base));
     // Non-alloc sections (.debug_*, .comment) occupy file space after the
     // loadable image and get no virtual addresses: debuggers and readers
     // find them via section headers, the loader never maps them.
@@ -853,10 +952,17 @@ fn assign_addresses(
     }
 
     // Commons live in .bss, or wherever a script's `*(COMMON)` put them.
+    // Under a replacing script the block's offset inside that section comes
+    // from the replay at the final address, not from binning's provisional
+    // pass, so the offsets recorded there are rebased onto it.
     if let Some(csec) = common_sec {
         let base_addr = outsecs[csec as usize].addr;
+        let shift = match common_sec_base {
+            Some((sec, base)) if sec == csec => base,
+            _ => 0,
+        };
         for (gidx, offset) in &common_offsets {
-            resolution.globals[*gidx as usize].value = base_addr + offset;
+            resolution.globals[*gidx as usize].value = base_addr + shift + offset;
         }
     }
     // Output section index (in the section header table) per outsec. Static
@@ -1421,6 +1527,8 @@ fn assign_addresses(
         tp_addr,
         file_data_end,
         phnum,
+        script_writes,
+        script_phdrs,
         values,
         symtab,
         merge_sym,
@@ -1432,6 +1540,7 @@ fn assign_addresses(
         gnu_property_sec,
         gnu_properties,
         relro_addr,
+        relro_offset,
         relro_size,
         shared,
         is_pie_exe: pie && !shared,

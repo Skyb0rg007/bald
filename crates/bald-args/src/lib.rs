@@ -1456,7 +1456,32 @@ fn load_linker_script(
     // Like a version script: the null-link fast path must re-link when the
     // script's CONTENT changes, not only when its name does.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    let script = bald_script::Script::parse(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    // `INCLUDE "file"` resolves against the including script's directory,
+    // then the -L search path, as GNU ld resolves it. Included content is
+    // folded into the aux hash too, so editing one re-links.
+    let dir = Path::new(path).parent().unwrap_or(Path::new(".")).to_path_buf();
+    let dirs = lib_dirs.clone();
+    let included = std::cell::RefCell::new(Vec::<u64>::new());
+    let load = |name: &str| -> std::result::Result<String, String> {
+        let direct = dir.join(name);
+        let found = if direct.exists() {
+            direct
+        } else {
+            dirs.iter()
+                .map(|d| d.join(name))
+                .find(|p| p.exists())
+                .unwrap_or_else(|| PathBuf::from(name))
+        };
+        let text = std::fs::read_to_string(&found)
+            .map_err(|e| format!("cannot read INCLUDEd script {}: {e}", found.display()))?;
+        included.borrow_mut().push(fnv1a(text.as_bytes()));
+        Ok(text)
+    };
+    let script = bald_script::Script::parse_with(&text, Some(&load))
+        .map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    for h in included.into_inner() {
+        *aux_hash = aux_hash.rotate_left(9) ^ h;
+    }
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
         if sections.is_some() {

@@ -37,6 +37,12 @@ pub enum Expr {
     Align(Option<Box<Expr>>, Box<Expr>),
     /// `ADDR(section)`.
     Addr(String),
+    /// `LOADADDR(section)`: where the section is *loaded*, which differs
+    /// from where it runs when the script gives it an `AT` address.
+    LoadAddr(String),
+    /// `ORIGIN(region)` / `LENGTH(region)`.
+    Origin(String),
+    Length(String),
     /// `SIZEOF(section)`.
     SizeOf(String),
     /// `ALIGNOF(section)`.
@@ -58,6 +64,15 @@ pub enum Expr {
     /// `ASSERT(cond, "message")` used as an expression; evaluates to the
     /// condition, failing the link when it is zero.
     Assert(Box<Expr>, String),
+    /// `DATA_SEGMENT_ALIGN(maxpagesize, commonpagesize)`: start the data
+    /// segment on a fresh page while keeping its file offset where it was —
+    /// the idiom every script derived from ld's own uses.
+    DataSegmentAlign(Box<Expr>, Box<Expr>),
+    /// `DATA_SEGMENT_RELRO_END(offset, exp)`: where the read-only-after-
+    /// relocation region ends. Rounds up to a page and records the mark.
+    DataSegmentRelroEnd(Box<Expr>, Box<Expr>),
+    /// `DATA_SEGMENT_END(exp)`.
+    DataSegmentEnd(Box<Expr>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +111,31 @@ pub trait Env {
     fn symbol(&self, name: &str) -> Option<u64>;
     /// An output section's address and size, if it has been placed.
     fn section(&self, name: &str) -> Option<(u64, u64)>;
+    /// An output section's load address, if it has been placed.
+    fn section_lma(&self, name: &str) -> Option<u64> {
+        self.section(name).map(|(addr, _)| addr)
+    }
+    /// A memory region's origin and length.
+    fn region(&self, _name: &str) -> Option<(u64, u64)> {
+        None
+    }
+    /// Record where `DATA_SEGMENT_RELRO_END` put the end of the RELRO
+    /// region. Evaluation is otherwise pure; this one command exists to tell
+    /// the linker something.
+    /// `raw` is where the region's contents end, `rounded` where the region
+    /// does after the page round-up. The distinction matters: feeding the
+    /// rounded length back into `DATA_SEGMENT_ALIGN` would preserve the very
+    /// padding the alignment exists to remove.
+    fn note_relro_end(&self, _raw: u64, _rounded: u64) {}
+    /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
+    fn note_data_segment(&self, _addr: u64) {}
+    /// How long the RELRO region turned out to be on the previous pass.
+    /// With it, `DATA_SEGMENT_ALIGN` can start the data segment so the
+    /// region ends exactly on a page boundary, which is the whole point of
+    /// the command and what saves the padding ld's output does not have.
+    fn relro_len(&self) -> Option<u64> {
+        None
+    }
     /// `SIZEOF_HEADERS`.
     fn headers_size(&self) -> u64;
     fn max_page_size(&self) -> u64;
@@ -181,6 +221,19 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
                 .ok_or_else(|| format!("ADDR({name}): no such output section (yet)"))?
                 .0
         }
+        Expr::LoadAddr(name) => env
+            .section_lma(name)
+            .ok_or_else(|| format!("LOADADDR({name}): no such output section (yet)"))?,
+        Expr::Origin(name) => {
+            env.region(name)
+                .ok_or_else(|| format!("ORIGIN({name}): no such memory region"))?
+                .0
+        }
+        Expr::Length(name) => {
+            env.region(name)
+                .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?
+                .1
+        }
         Expr::SizeOf(name) => env.section(name).map(|(_, size)| size).unwrap_or(0),
         Expr::AlignOf(name) => env.section_align(name).unwrap_or(0),
         Expr::SizeOfHeaders => env.headers_size(),
@@ -191,6 +244,32 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
         Expr::Min(a, b) => eval(a, env)?.min(eval(b, env)?),
         Expr::Absolute(a) => eval(a, env)?,
         Expr::SegmentStart(d) => eval(d, env)?,
+        Expr::DataSegmentAlign(max, common) => {
+            let max = eval(max, env)?.max(1);
+            let common = eval(common, env)?.max(1);
+            let dot = env.dot();
+            let base = match env.relro_len() {
+                // The region's length is known from the last pass: start the
+                // data segment on a fresh page, then push it just far enough
+                // that the region ends flush against a page boundary.
+                Some(len) => {
+                    let start = align_up(dot, max);
+                    start + (common - (start.wrapping_add(len) & (common - 1))) % common
+                }
+                // Nothing known yet: ld's plain form keeps the page offset,
+                // so the file offset does not move.
+                None => align_up(dot, max) + (dot & (max - 1)),
+            };
+            env.note_data_segment(base);
+            base
+        }
+        Expr::DataSegmentRelroEnd(off, exp) => {
+            let raw = eval(exp, env)?.wrapping_add(eval(off, env)?);
+            let end = align_up(raw, env.common_page_size().max(1));
+            env.note_relro_end(raw, end);
+            end
+        }
+        Expr::DataSegmentEnd(e) => eval(e, env)?,
         Expr::Assert(cond, msg) => {
             let v = eval(cond, env)?;
             if v == 0 {
@@ -199,6 +278,104 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
             v
         }
     })
+}
+
+impl Expr {
+    /// Does this expression contain a `DATA_SEGMENT_RELRO_END`?
+    pub fn marks_relro_end(&self) -> bool {
+        match self {
+            Expr::DataSegmentRelroEnd(..) => true,
+            Expr::Neg(a)
+            | Expr::Not(a)
+            | Expr::LogicalNot(a)
+            | Expr::Absolute(a)
+            | Expr::SegmentStart(a)
+            | Expr::Assert(a, _)
+            | Expr::DataSegmentEnd(a) => a.marks_relro_end(),
+            Expr::Bin(_, a, b)
+            | Expr::Max(a, b)
+            | Expr::Min(a, b)
+            | Expr::DataSegmentAlign(a, b) => a.marks_relro_end() || b.marks_relro_end(),
+            Expr::Cond(c, a, b) => {
+                c.marks_relro_end() || a.marks_relro_end() || b.marks_relro_end()
+            }
+            Expr::Align(v, a) => {
+                v.as_ref().is_some_and(|v| v.marks_relro_end()) || a.marks_relro_end()
+            }
+            _ => false,
+        }
+    }
+
+    /// Symbol names this expression reads.
+    pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+        match self {
+            Expr::Sym(n) | Expr::Defined(n) => out.push(n),
+            Expr::Neg(a)
+            | Expr::Not(a)
+            | Expr::LogicalNot(a)
+            | Expr::Absolute(a)
+            | Expr::SegmentStart(a)
+            | Expr::Assert(a, _)
+            | Expr::DataSegmentEnd(a) => a.symbol_refs(out),
+            Expr::Bin(_, a, b)
+            | Expr::Max(a, b)
+            | Expr::Min(a, b)
+            | Expr::DataSegmentAlign(a, b)
+            | Expr::DataSegmentRelroEnd(a, b) => {
+                a.symbol_refs(out);
+                b.symbol_refs(out);
+            }
+            Expr::Cond(c, a, b) => {
+                c.symbol_refs(out);
+                a.symbol_refs(out);
+                b.symbol_refs(out);
+            }
+            Expr::Align(v, a) => {
+                if let Some(v) = v {
+                    v.symbol_refs(out);
+                }
+                a.symbol_refs(out);
+            }
+            _ => {}
+        }
+    }
+
+    /// Output section names this expression asks the address of. A typo in
+    /// one cannot be caught while evaluating — the walk answers a section it
+    /// has not reached yet from the previous pass — so callers check the
+    /// names against the real output sections first.
+    pub fn address_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
+        match self {
+            Expr::Addr(n) | Expr::LoadAddr(n) => out.push(n),
+            Expr::Neg(a)
+            | Expr::Not(a)
+            | Expr::LogicalNot(a)
+            | Expr::Absolute(a)
+            | Expr::SegmentStart(a)
+            | Expr::Assert(a, _)
+            | Expr::DataSegmentEnd(a) => a.address_refs(out),
+            Expr::Bin(_, a, b)
+            | Expr::Max(a, b)
+            | Expr::Min(a, b)
+            | Expr::DataSegmentAlign(a, b)
+            | Expr::DataSegmentRelroEnd(a, b) => {
+                a.address_refs(out);
+                b.address_refs(out);
+            }
+            Expr::Cond(c, a, b) => {
+                c.address_refs(out);
+                a.address_refs(out);
+                b.address_refs(out);
+            }
+            Expr::Align(v, a) => {
+                if let Some(v) = v {
+                    v.address_refs(out);
+                }
+                a.address_refs(out);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `symbol = expr;`, `. = expr;`, `PROVIDE(symbol = expr)`.
@@ -277,6 +454,21 @@ impl Env for ConstEnv {
     }
 }
 
+/// How an input spec orders what it matched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortKind {
+    /// Input order (command line, then section index).
+    #[default]
+    None,
+    /// `SORT` / `SORT_BY_NAME`: by input section name.
+    ByName,
+    /// `SORT_BY_ALIGNMENT`: strictest alignment first.
+    ByAlignment,
+    /// `SORT_BY_INIT_PRIORITY`: by the number in `.init_array.NNN`, which is
+    /// not the same as by name once the digits are not zero-padded.
+    ByInitPriority,
+}
+
 /// One `*(...)` input section description.
 #[derive(Debug)]
 pub struct InputSpec {
@@ -293,9 +485,8 @@ pub struct InputSpec {
     pub common: bool,
     /// `KEEP(...)`: the sections it matches survive `--gc-sections`.
     pub keep: bool,
-    /// `SORT_BY_NAME(...)`: matched sections are ordered by input section
-    /// name rather than by input file order.
-    pub sort_by_name: bool,
+    /// `SORT...(...)`: how the matched sections are ordered.
+    pub sort: SortKind,
 }
 
 impl InputSpec {
@@ -344,6 +535,30 @@ fn file_match(pat: &Pattern, file: &str) -> bool {
 pub enum SecCommand {
     Assign(Assign),
     Input(InputSpec),
+    /// `BYTE(e)` / `SHORT(e)` / `LONG(e)` / `QUAD(e)`: bytes the script
+    /// itself contributes, written little-endian at the current `.` and
+    /// aligned to nothing, exactly as GNU ld emits them.
+    Data(DataCommand),
+    /// `FILL(e)`: the pattern padding takes from here on.
+    Fill(Fill),
+}
+
+/// One `BYTE`/`SHORT`/`LONG`/`QUAD` command.
+#[derive(Debug)]
+pub struct DataCommand {
+    /// Position among the script's data commands, in document order:
+    /// binning records where each one lands, layout evaluates it there.
+    pub id: u32,
+    pub size: u8,
+    pub expr: Expr,
+}
+
+/// A fill pattern: the bytes padding is made of. GNU ld takes the width from
+/// how the value was written — `=0x90` is one byte, `=0x90909090` four — and
+/// repeats it, most significant byte first.
+#[derive(Debug, Clone)]
+pub struct Fill {
+    pub bytes: Vec<u8>,
 }
 
 /// `.name ADDR : ALIGN(n) { ... }`
@@ -360,6 +575,21 @@ pub struct OutputSection {
     pub subalign: Option<Expr>,
     /// `(NOLOAD)`: occupies address space, no file contents.
     pub noload: bool,
+    /// `> region`: the memory region the section's addresses come from.
+    pub region: Option<String>,
+    /// `AT > region`: the region its LOAD address comes from.
+    pub lma_region: Option<String>,
+    /// `AT(expr)`: an explicit load address.
+    pub at: Option<Expr>,
+    /// `=fill`: what padding inside this section is made of.
+    pub fill: Option<Fill>,
+    /// `:name`: the declared segments this section belongs to. Empty means
+    /// "the same ones as the section before it", which is ld's rule.
+    pub phdrs: Vec<String>,
+    /// `ONLY_IF_RO` / `ONLY_IF_RW`: the description accepts only read-only
+    /// (false) or only writable (true) input sections. ld's own script
+    /// declares `.eh_frame` twice this way, once in each segment.
+    pub only_if_write: Option<bool>,
     pub body: Vec<SecCommand>,
 }
 
@@ -398,6 +628,34 @@ pub enum Command {
     Assert(Expr, String),
 }
 
+/// One `PHDRS` declaration: a program header the image will carry, named so
+/// output sections can be assigned to it.
+#[derive(Debug, Clone)]
+pub struct PhdrDecl {
+    pub name: String,
+    pub p_type: u32,
+    /// `FILEHDR` / `PHDRS`: the segment covers the ELF header and the
+    /// program header table, which is how a PT_LOAD comes to start at the
+    /// beginning of the file.
+    pub filehdr: bool,
+    pub phdrs: bool,
+    /// `FLAGS(n)`: explicit p_flags, rather than the permissions of the
+    /// sections that land in it.
+    pub flags: Option<Expr>,
+    /// `AT(expr)`: the segment's load address.
+    pub at: Option<Expr>,
+}
+
+/// One `MEMORY` region: a named address range output sections are
+/// allocated from, and whose exhaustion is an error rather than a silent
+/// overlap.
+#[derive(Debug, Clone)]
+pub struct MemoryRegion {
+    pub name: String,
+    pub origin: Expr,
+    pub length: Expr,
+}
+
 /// `INSERT AFTER .data;` — the SECTIONS block adds to the built-in layout
 /// instead of replacing it.
 #[derive(Debug, Clone)]
@@ -412,11 +670,16 @@ pub struct Insert {
 pub struct Sections {
     pub commands: Vec<Command>,
     /// Per-rank flags, indexed by `InputSpec::rank`: (keep, sort_by_name).
-    spec_flags: Vec<(bool, bool)>,
+    spec_flags: Vec<(bool, SortKind)>,
     /// `INSERT AFTER|BEFORE <section>`: with one, the script's output
     /// sections join the linker's own layout at that point; without one, the
     /// script *is* the layout.
     insert: Option<Insert>,
+    /// `MEMORY { ... }` regions, in declaration order.
+    regions: Vec<MemoryRegion>,
+    /// `PHDRS { ... }`: when the script declares the program headers, they
+    /// are exactly what the image carries — order, types and all.
+    phdrs: Vec<PhdrDecl>,
 }
 
 /// Where the script says an input section goes.
@@ -428,7 +691,7 @@ pub enum Place {
     Into {
         name: &'static [u8],
         rank: u32,
-        sort_by_name: bool,
+        sort: SortKind,
         keep: bool,
     },
 }
@@ -437,7 +700,7 @@ impl Sections {
     /// Which output section an input section belongs to, or None when the
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
-    pub fn place(&self, file: &str, section: &[u8]) -> Option<Place> {
+    pub fn place(&self, file: &str, section: &[u8], writable: bool) -> Option<Place> {
         for cmd in &self.commands {
             match cmd {
                 Command::Discard(specs) => {
@@ -449,6 +712,9 @@ impl Sections {
                     }
                 }
                 Command::Output(os) => {
+                    if os.only_if_write.is_some_and(|w| w != writable) {
+                        continue;
+                    }
                     for c in &os.body {
                         if let SecCommand::Input(spec) = c
                             && spec.matches_section(section)
@@ -457,7 +723,7 @@ impl Sections {
                             return Some(Place::Into {
                                 name: os.name_bytes,
                                 rank: spec.rank,
-                                sort_by_name: spec.sort_by_name,
+                                sort: spec.sort,
                                 keep: spec.keep,
                             });
                         }
@@ -480,7 +746,7 @@ impl Sections {
                         return Some(Place::Into {
                             name: os.name_bytes,
                             rank: spec.rank,
-                            sort_by_name: false,
+                            sort: SortKind::None,
                             keep: true,
                         });
                     }
@@ -523,6 +789,57 @@ impl Sections {
         out
     }
 
+    /// Does the script mark where the RELRO region ends? Without the mark
+    /// there is nothing to build a PT_GNU_RELRO from: the linker may not
+    /// round the region up itself when the addresses are the script's.
+    pub fn marks_relro_end(&self) -> bool {
+        self.commands.iter().any(|cmd| match cmd {
+            Command::Assign(a) => a.expr.marks_relro_end(),
+            Command::Assert(e, _) => e.marks_relro_end(),
+            Command::Output(os) => os.body.iter().any(|c| match c {
+                SecCommand::Assign(a) => a.expr.marks_relro_end(),
+                _ => false,
+            }),
+            Command::Discard(_) => false,
+        })
+    }
+
+    /// Every output section name the script takes the address of.
+    pub fn address_refs(&self) -> Vec<&str> {
+        self.refs(Expr::address_refs)
+    }
+
+    /// Every symbol name the script's expressions read. The values come from
+    /// the link — an object's `_start` is as good a name in a script as one
+    /// the script assigned itself.
+    pub fn symbol_refs(&self) -> Vec<&str> {
+        self.refs(Expr::symbol_refs)
+    }
+
+    fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a str>) + Copy) -> Vec<&'a str> {
+        let mut out = Vec::new();
+        for cmd in &self.commands {
+            match cmd {
+                Command::Assign(a) => f(&a.expr, &mut out),
+                Command::Assert(e, _) => f(e, &mut out),
+                Command::Output(os) => {
+                    for e in os.addr.iter().chain(&os.align).chain(&os.at) {
+                        f(e, &mut out);
+                    }
+                    for c in &os.body {
+                        match c {
+                            SecCommand::Assign(a) => f(&a.expr, &mut out),
+                            SecCommand::Data(d) => f(&d.expr, &mut out),
+                            _ => {}
+                        }
+                    }
+                }
+                Command::Discard(_) => {}
+            }
+        }
+        out
+    }
+
     /// Is the section matched by this spec rank kept against `--gc-sections`?
     pub fn keeps(&self, rank: u32) -> bool {
         self.spec_flags
@@ -536,12 +853,23 @@ impl Sections {
         self.insert.as_ref()
     }
 
-    /// Are the sections matched by this spec rank sorted by name?
-    pub fn sorts(&self, rank: u32) -> bool {
+    /// The `MEMORY` regions the script declares.
+    pub fn regions(&self) -> &[MemoryRegion] {
+        &self.regions
+    }
+
+    /// The `PHDRS` declarations, empty when the script leaves the program
+    /// headers to the linker.
+    pub fn phdrs(&self) -> &[PhdrDecl] {
+        &self.phdrs
+    }
+
+    /// How the sections matched by this spec rank are ordered.
+    pub fn sort_kind(&self, rank: u32) -> SortKind {
         self.spec_flags
             .get(rank as usize)
             .map(|f| f.1)
-            .unwrap_or(false)
+            .unwrap_or_default()
     }
 
     /// The output section description of this name, if the script has one.
@@ -578,21 +906,121 @@ pub struct Script {
 }
 
 impl Script {
+    /// Parse a script that includes no other file.
     pub fn parse(text: &str) -> Result<Script, String> {
-        let mut p = Parser {
-            src: text.as_bytes(),
-            pos: 0,
-            rank: 0,
-            next_assign_id: 0,
-            spec_flags: Vec::new(),
-        };
-        p.script()
+        Self::parse_with(text, None)
+    }
+
+    /// Parse a script, resolving `INCLUDE "file"` through `load`.
+    pub fn parse_with(
+        text: &str,
+        load: Option<&dyn Fn(&str) -> Result<String, String>>,
+    ) -> Result<Script, String> {
+        let mut st = State::default();
+        let mut acc = Acc::default();
+        {
+            let mut p = Parser {
+                src: text.as_bytes(),
+                pos: 0,
+                st: &mut st,
+                load,
+                include_eof: false,
+            };
+            p.script_into(&mut acc)?;
+        }
+        acc.finish(st)
+    }
+}
+
+impl Acc {
+    fn finish(mut self, st: State) -> Result<Script, String> {
+        // An INSERT script adds sections to a layout it does not own, so it
+        // cannot give one an address, a region or a load address of its own.
+        if self.insert.is_some() {
+            for cmd in &self.commands {
+                if let Command::Output(os) = cmd
+                    && (os.has_fixed_addr()
+                        || os.region.is_some()
+                        || os.lma_region.is_some()
+                        || os.at.is_some())
+                {
+                    return Err(format!(
+                        "{}: an INSERT script cannot place a section itself — the \
+                         sections around it are placed by the linker",
+                        os.name
+                    ));
+                }
+            }
+        }
+        // A `:name` on a section is only meaningful against a PHDRS command,
+        // and only for a segment that command declares. Both are cheap to
+        // check here, and silently ignoring either would leave a section out
+        // of every segment.
+        for cmd in &self.commands {
+            if let Command::Output(os) = cmd {
+                for name in &os.phdrs {
+                    if self.phdrs.is_empty() {
+                        return Err(format!(
+                            "{}: `:{name}` needs a PHDRS command declaring the segments",
+                            os.name
+                        ));
+                    }
+                    if !self.phdrs.iter().any(|d| &d.name == name) {
+                        return Err(format!("{}: no PHDRS segment `{name}`", os.name));
+                    }
+                }
+            }
+        }
+        if self.saw_sections {
+            self.script.sections = Some(Sections {
+                commands: self.commands,
+                spec_flags: st.spec_flags,
+                insert: self.insert,
+                regions: self.regions,
+                phdrs: self.phdrs,
+            });
+        } else if !self.commands.is_empty() {
+            return Err(
+                "symbol assignments outside a SECTIONS command are not supported".to_string(),
+            );
+        } else if !self.regions.is_empty() || !self.phdrs.is_empty() {
+            return Err(
+                "a MEMORY or PHDRS command without a SECTIONS command places nothing".to_string(),
+            );
+        }
+        Ok(self.script)
     }
 }
 
 // ---------------------------------------------------------------------------
 // Scanner + parser
 // ---------------------------------------------------------------------------
+
+/// The segment types PHDRS can name, plus the `N` and `0xN` numeric forms
+/// the gABI leaves open.
+fn phdr_type(name: &str) -> Option<u32> {
+    Some(match name {
+        "PT_NULL" => 0,
+        "PT_LOAD" => 1,
+        "PT_DYNAMIC" => 2,
+        "PT_INTERP" => 3,
+        "PT_NOTE" => 4,
+        "PT_SHLIB" => 5,
+        "PT_PHDR" => 6,
+        "PT_TLS" => 7,
+        "PT_GNU_EH_FRAME" => 0x6474_e550,
+        "PT_GNU_STACK" => 0x6474_e551,
+        "PT_GNU_RELRO" => 0x6474_e552,
+        "PT_GNU_PROPERTY" => 0x6474_e553,
+        n => {
+            let (text, radix) = match n.strip_prefix("0x").or_else(|| n.strip_prefix("0X")) {
+                Some(hex) => (hex, 16),
+                None => (n, 10),
+            };
+            u32::from_str_radix(text, radix).ok()?
+        }
+    })
+}
 
 /// Characters a *pattern* word may contain: everything a filename or section
 /// glob needs, stopping only at the punctuation the grammar reserves.
@@ -613,9 +1041,35 @@ fn ident_char(b: u8) -> bool {
 struct Parser<'a> {
     src: &'a [u8],
     pos: usize,
+    /// Counters and flags shared with every INCLUDEd sub-parser: input specs
+    /// keep one document order across files, and so do assignments.
+    st: &'a mut State,
+    /// How to read an INCLUDEd file. None refuses INCLUDE, which is what a
+    /// caller with no filesystem to resolve against wants.
+    load: Option<&'a dyn Fn(&str) -> Result<String, String>>,
+    /// This parser is an INCLUDE inside a SECTIONS block: its commands end
+    /// with the file, not with a closing brace.
+    include_eof: bool,
+}
+
+#[derive(Default)]
+struct State {
     rank: u32,
     next_assign_id: u32,
-    spec_flags: Vec<(bool, bool)>,
+    next_data_id: u32,
+    spec_flags: Vec<(bool, SortKind)>,
+}
+
+/// Everything a script accumulates, so an INCLUDEd file adds to the same
+/// accumulators as the file that included it.
+#[derive(Default)]
+struct Acc {
+    script: Script,
+    commands: Vec<Command>,
+    insert: Option<Insert>,
+    regions: Vec<MemoryRegion>,
+    phdrs: Vec<PhdrDecl>,
+    saw_sections: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -734,11 +1188,7 @@ impl<'a> Parser<'a> {
 
     // --- Top level -------------------------------------------------------
 
-    fn script(&mut self) -> Result<Script, String> {
-        let mut out = Script::default();
-        let mut commands: Vec<Command> = Vec::new();
-        let mut saw_sections = false;
-        let mut insert: Option<Insert> = None;
+    fn script_into(&mut self, acc: &mut Acc) -> Result<(), String> {
         while !self.eof() {
             if self.eat(";") {
                 continue;
@@ -748,23 +1198,23 @@ impl<'a> Parser<'a> {
             match w.as_str() {
                 "SECTIONS" => {
                     self.expect("{")?;
-                    saw_sections = true;
-                    self.sections_body(&mut commands)?;
+                    acc.saw_sections = true;
+                    self.sections_body(&mut acc.commands)?;
                 }
                 "ENTRY" => {
                     self.expect("(")?;
-                    out.entry = Some(self.ident()?);
+                    acc.script.entry = Some(self.ident()?);
                     self.expect(")")?;
                 }
-                "INPUT" | "GROUP" => self.file_group(&mut out.inputs, false)?,
-                "AS_NEEDED" => self.file_group(&mut out.inputs, true)?,
+                "INPUT" | "GROUP" => self.file_group(&mut acc.script.inputs, false)?,
+                "AS_NEEDED" => self.file_group(&mut acc.script.inputs, true)?,
                 "SEARCH_DIR" => {
                     self.expect("(")?;
                     while !self.eat(")") {
                         if self.eat(",") {
                             continue;
                         }
-                        out.search_dirs.push(self.word()?);
+                        acc.script.search_dirs.push(self.word()?);
                     }
                 }
                 // Accepted and ignored: they describe an output shape bald
@@ -781,12 +1231,12 @@ impl<'a> Parser<'a> {
                 | "INPUT_SECTION_FLAGS" => self.skip_parens()?,
                 "ASSERT" => {
                     let (e, msg) = self.assert_call()?;
-                    commands.push(Command::Assert(e, msg));
+                    acc.commands.push(Command::Assert(e, msg));
                     self.eat(";");
                 }
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
                     let a = self.provide_call(&w)?;
-                    commands.push(Command::Assign(a));
+                    acc.commands.push(Command::Assign(a));
                     self.eat(";");
                 }
                 // `INSERT AFTER .data;` / `INSERT BEFORE .text;` — the
@@ -801,13 +1251,127 @@ impl<'a> Parser<'a> {
                             return Err(format!("INSERT expects AFTER or BEFORE, got `{other}`"));
                         }
                     };
-                    insert = Some(Insert {
+                    acc.insert = Some(Insert {
                         after,
                         section: self.word()?,
                     });
                     self.eat(";");
                 }
-                "MEMORY" | "PHDRS" | "OVERLAY" | "VERSION" | "INCLUDE" | "REGION_ALIAS" => {
+                // MEMORY { name (attrs) : ORIGIN = expr, LENGTH = expr ... }
+                "MEMORY" => {
+                    self.expect("{")?;
+                    loop {
+                        self.skip_ws();
+                        if self.eat("}") {
+                            break;
+                        }
+                        if self.eat(";") || self.eat(",") {
+                            continue;
+                        }
+                        let name = self.word()?;
+                        // Region attributes (`(rwx)`, `(!x)`) only steer
+                        // orphan sections into regions, which bald places by
+                        // its own rules; read and drop them.
+                        if self.peek() == Some(b'(') {
+                            self.skip_parens()?;
+                        }
+                        self.expect(":")?;
+                        let mut origin = None;
+                        let mut length = None;
+                        loop {
+                            self.skip_ws();
+                            if self.eat(",") {
+                                continue;
+                            }
+                            let save = self.pos;
+                            let Ok(key) = self.ident() else { break };
+                            match key.as_str() {
+                                "ORIGIN" | "org" | "o" => {
+                                    self.expect("=")?;
+                                    origin = Some(self.expr()?);
+                                }
+                                "LENGTH" | "len" | "l" => {
+                                    self.expect("=")?;
+                                    length = Some(self.expr()?);
+                                }
+                                _ => {
+                                    self.pos = save;
+                                    break;
+                                }
+                            }
+                        }
+                        let (Some(origin), Some(length)) = (origin, length) else {
+                            return Err(format!(
+                                "memory region `{name}` needs both ORIGIN and LENGTH"
+                            ));
+                        };
+                        acc.regions.push(MemoryRegion {
+                            name,
+                            origin,
+                            length,
+                        });
+                    }
+                }
+                // PHDRS { name TYPE [FILEHDR] [PHDRS] [AT(e)] [FLAGS(n)] ; ... }
+                "PHDRS" => {
+                    self.expect("{")?;
+                    loop {
+                        self.skip_ws();
+                        if self.eat("}") {
+                            break;
+                        }
+                        if self.eat(";") {
+                            continue;
+                        }
+                        let name = self.word()?;
+                        let type_name = self.word()?;
+                        let p_type = phdr_type(&type_name)
+                            .ok_or_else(|| format!("PHDRS: unknown segment type `{type_name}`"))?;
+                        let mut decl = PhdrDecl {
+                            name,
+                            p_type,
+                            filehdr: false,
+                            phdrs: false,
+                            flags: None,
+                            at: None,
+                        };
+                        loop {
+                            self.skip_ws();
+                            if self.eat(";") {
+                                break;
+                            }
+                            let w = self.word()?;
+                            match w.as_str() {
+                                "FILEHDR" => decl.filehdr = true,
+                                "PHDRS" => decl.phdrs = true,
+                                "AT" => {
+                                    self.expect("(")?;
+                                    decl.at = Some(self.expr()?);
+                                    self.expect(")")?;
+                                }
+                                "FLAGS" => {
+                                    self.expect("(")?;
+                                    decl.flags = Some(self.expr()?);
+                                    self.expect(")")?;
+                                }
+                                other => {
+                                    return Err(format!(
+                                        "PHDRS: unexpected `{other}` in segment `{}`",
+                                        decl.name
+                                    ));
+                                }
+                            }
+                        }
+                        acc.phdrs.push(decl);
+                    }
+                }
+                // INCLUDE "file": parse it here, into the same script.
+                "INCLUDE" => {
+                    let path = self.word()?;
+                    self.eat(";");
+                    self.include(&path, |p, acc| p.script_into(acc), acc)?;
+                }
+                "OVERLAY" | "VERSION" | "REGION_ALIAS" => {
                     return Err(format!("{w} is not supported"));
                 }
                 _ => {
@@ -816,7 +1380,7 @@ impl<'a> Parser<'a> {
                     self.pos = save;
                     let name = self.ident()?;
                     match self.assign_rest(name, false, false)? {
-                        Some(a) => commands.push(Command::Assign(a)),
+                        Some(a) => acc.commands.push(Command::Assign(a)),
                         None => {
                             return Err(format!("unknown script command `{w}` {}", self.here()));
                         }
@@ -824,18 +1388,30 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if saw_sections {
-            out.sections = Some(Sections {
-                commands,
-                spec_flags: std::mem::take(&mut self.spec_flags),
-                insert,
-            });
-        } else if !commands.is_empty() {
-            return Err(
-                "symbol assignments outside a SECTIONS command are not supported".to_string(),
-            );
-        }
-        Ok(out)
+        Ok(())
+    }
+
+    /// Read an INCLUDEd file and parse it with `parse` — sharing this
+    /// parser's counters, so input specs and assignments keep one document
+    /// order across the whole script.
+    fn include(
+        &mut self,
+        path: &str,
+        parse: impl FnOnce(&mut Parser<'_>, &mut Acc) -> Result<(), String>,
+        acc: &mut Acc,
+    ) -> Result<(), String> {
+        let Some(load) = self.load else {
+            return Err(format!("INCLUDE \"{path}\" is not supported here"));
+        };
+        let text = load(path)?;
+        let mut sub = Parser {
+            src: text.as_bytes(),
+            pos: 0,
+            st: self.st,
+            load: self.load,
+            include_eof: false,
+        };
+        parse(&mut sub, acc).map_err(|e| format!("in {path}: {e}"))
     }
 
     fn skip_parens(&mut self) -> Result<(), String> {
@@ -889,9 +1465,19 @@ impl<'a> Parser<'a> {
 
     // --- SECTIONS --------------------------------------------------------
 
+    /// The body of an INCLUDEd file used inside SECTIONS: the same commands,
+    /// ending at the end of the file rather than at a `}`.
+    fn sections_body_until_eof(&mut self, out: &mut Vec<Command>) -> Result<(), String> {
+        self.include_eof = true;
+        self.sections_body(out)
+    }
+
     fn sections_body(&mut self, out: &mut Vec<Command>) -> Result<(), String> {
         loop {
             self.skip_ws();
+            if self.include_eof && self.pos >= self.src.len() {
+                return Ok(());
+            }
             if self.eat("}") {
                 return Ok(());
             }
@@ -933,12 +1519,25 @@ impl<'a> Parser<'a> {
                         }
                         match self.section_body_command()? {
                             SecCommand::Input(s) => specs.push(s),
-                            SecCommand::Assign(_) => {
-                                return Err("assignments inside /DISCARD/ are meaningless".into());
+                            _ => {
+                                return Err(
+                                    "/DISCARD/ takes input section patterns, nothing else".into()
+                                );
                             }
                         }
                     }
                     out.push(Command::Discard(specs));
+                }
+                "INCLUDE" => {
+                    let path = self.word()?;
+                    self.eat(";");
+                    let mut acc = Acc::default();
+                    self.include(
+                        &path,
+                        |p, a| p.sections_body_until_eof(&mut a.commands),
+                        &mut acc,
+                    )?;
+                    out.append(&mut acc.commands);
                 }
                 "OVERLAY" => return Err("OVERLAY is not supported".into()),
                 _ => {
@@ -965,6 +1564,12 @@ impl<'a> Parser<'a> {
             align: None,
             subalign: None,
             noload: false,
+            region: None,
+            lma_region: None,
+            at: None,
+            fill: None,
+            phdrs: Vec::new(),
+            only_if_write: None,
             body: Vec::new(),
         };
         // Between the name and the `:` come an optional address expression
@@ -1013,13 +1618,15 @@ impl<'a> Parser<'a> {
                     sec.subalign = Some(self.expr()?);
                     self.expect(")")?;
                 }
+                // `AT(expr)` is the load address; `AT>region` allocates one
+                // from a memory region (parsed in the trailer below).
                 "AT" => {
-                    return Err(
-                        "AT() load addresses are not supported (every section is loaded \
-                         where it is placed)"
-                            .into(),
-                    );
+                    self.expect("(")?;
+                    sec.at = Some(self.expr()?);
+                    self.expect(")")?;
                 }
+                "ONLY_IF_RO" => sec.only_if_write = Some(false),
+                "ONLY_IF_RW" => sec.only_if_write = Some(true),
                 _ => return Err(format!("unexpected `{w}` before the body of {}", sec.name)),
             }
         }
@@ -1037,21 +1644,29 @@ impl<'a> Parser<'a> {
             sec.body.push(self.section_body_command()?);
         }
         // The trailer: `>region`, `AT>region`, `:phdr`, `=fill`.
-        self.skip_ws();
-        match self.peek() {
-            Some(b'>') => return Err("memory regions (`>REGION`) are not supported".into()),
-            Some(b':') => return Err("PHDRS assignments (`:phdr`) are not supported".into()),
-            Some(b'=') => return Err("section fill values (`=EXPR`) are not supported".into()),
-            _ => {}
-        }
-        let save = self.pos;
-        if let Ok(w) = self.ident()
-            && w == "AT"
-            && self.peek() == Some(b'>')
-        {
-            return Err("AT> load regions are not supported".into());
-        } else {
-            self.pos = save;
+        loop {
+            self.skip_ws();
+            if self.eat(">") {
+                sec.region = Some(self.word()?);
+                continue;
+            }
+            if self.eat("=") {
+                sec.fill = Some(self.fill_value()?);
+                continue;
+            }
+            if self.eat(":") {
+                sec.phdrs.push(self.word()?);
+                continue;
+            }
+            let save = self.pos;
+            match self.ident() {
+                Ok(w) if w == "AT" && self.eat(">") => {
+                    sec.lma_region = Some(self.word()?);
+                    continue;
+                }
+                _ => self.pos = save,
+            }
+            break;
         }
         Ok(sec)
     }
@@ -1066,7 +1681,7 @@ impl<'a> Parser<'a> {
                 let mut spec = self.input_item()?;
                 self.expect(")")?;
                 spec.keep = true;
-                self.spec_flags[spec.rank as usize].0 = true;
+                self.st.spec_flags[spec.rank as usize].0 = true;
                 return Ok(SecCommand::Input(spec));
             }
             "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
@@ -1079,8 +1694,8 @@ impl<'a> Parser<'a> {
                 self.eat(";");
                 // An assertion inside a section body is checked where it
                 // stands; model it as a dot assignment that cannot move `.`.
-                let id = self.next_assign_id;
-                self.next_assign_id += 1;
+                let id = self.st.next_assign_id;
+                self.st.next_assign_id += 1;
                 return Ok(SecCommand::Assign(Assign {
                     id,
                     name: ".".into(),
@@ -1097,11 +1712,27 @@ impl<'a> Parser<'a> {
                     hidden: false,
                 }));
             }
-            "BYTE" | "SHORT" | "LONG" | "QUAD" | "SQUAD" | "FILL" => {
-                return Err(format!(
-                    "the {w}() data command is not supported (bald emits no \
-                     script-generated section contents)"
-                ));
+            "BYTE" | "SHORT" | "LONG" | "QUAD" | "SQUAD" => {
+                self.expect("(")?;
+                let expr = self.expr()?;
+                self.expect(")")?;
+                self.eat(";");
+                let id = self.st.next_data_id;
+                self.st.next_data_id += 1;
+                let size = match w.as_str() {
+                    "BYTE" => 1,
+                    "SHORT" => 2,
+                    "LONG" => 4,
+                    _ => 8,
+                };
+                return Ok(SecCommand::Data(DataCommand { id, size, expr }));
+            }
+            "FILL" => {
+                self.expect("(")?;
+                let fill = self.fill_value()?;
+                self.expect(")")?;
+                self.eat(";");
+                return Ok(SecCommand::Fill(fill));
             }
             "CREATE_OBJECT_SYMBOLS" | "CONSTRUCTORS" => {
                 return Err(format!("{w} is not supported"));
@@ -1120,9 +1751,9 @@ impl<'a> Parser<'a> {
 
     /// `file(sections...)`, `(sections...)` (any file), or a bare `file`.
     fn input_item(&mut self) -> Result<InputSpec, String> {
-        let rank = self.rank;
-        self.rank += 1;
-        self.spec_flags.push((false, false));
+        let rank = self.st.rank;
+        self.st.rank += 1;
+        self.st.spec_flags.push((false, SortKind::None));
         let mut spec = InputSpec {
             rank,
             file: Pattern::parse("*"),
@@ -1130,7 +1761,7 @@ impl<'a> Parser<'a> {
             sections: Vec::new(),
             common: false,
             keep: false,
-            sort_by_name: false,
+            sort: SortKind::None,
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
@@ -1180,9 +1811,15 @@ impl<'a> Parser<'a> {
                 | "SORT_NONE"
                     if self.peek() == Some(b'(') =>
                 {
-                    if w != "SORT_NONE" {
-                        spec.sort_by_name = true;
-                        self.spec_flags[rank as usize].1 = true;
+                    let kind = match w.as_str() {
+                        "SORT_BY_ALIGNMENT" => SortKind::ByAlignment,
+                        "SORT_BY_INIT_PRIORITY" => SortKind::ByInitPriority,
+                        "SORT_NONE" => SortKind::None,
+                        _ => SortKind::ByName,
+                    };
+                    if kind != SortKind::None {
+                        spec.sort = kind;
+                        self.st.spec_flags[rank as usize].1 = kind;
                     }
                     self.expect("(")?;
                     let mut depth = 1usize;
@@ -1272,8 +1909,8 @@ impl<'a> Parser<'a> {
                 Expr::Bin(op, Box::new(lhs), Box::new(rhs))
             }
         };
-        let id = self.next_assign_id;
-        self.next_assign_id += 1;
+        let id = self.st.next_assign_id;
+        self.st.next_assign_id += 1;
         Ok(Some(Assign {
             id,
             name,
@@ -1291,6 +1928,30 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| format!("{kind} needs an assignment {}", self.here()))?;
         self.expect(")")?;
         Ok(a)
+    }
+
+    /// A fill pattern. GNU ld takes its width from the literal: `=0x90` is
+    /// one byte of padding, `=0x9090` two, and anything computed is four.
+    fn fill_value(&mut self) -> Result<Fill, String> {
+        self.skip_ws();
+        let start = self.pos;
+        let e = self.expr()?;
+        let text = String::from_utf8_lossy(&self.src[start..self.pos]);
+        let text = text.trim();
+        let width = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+            Some(hex) if hex.bytes().all(|b| b.is_ascii_hexdigit()) => hex.len().div_ceil(2).max(1),
+            _ => 4,
+        };
+        let value = eval(
+            &e,
+            &ConstEnv {
+                max_page_size: 0x1000,
+                common_page_size: 0x1000,
+            },
+        )
+        .map_err(|m| format!("fill value: {m}"))?;
+        let bytes = value.to_be_bytes()[8 - width.min(8)..].to_vec();
+        Ok(Fill { bytes })
     }
 
     fn assert_call(&mut self) -> Result<(Expr, String), String> {
@@ -1432,14 +2093,18 @@ impl<'a> Parser<'a> {
                 self.expect(")")?;
                 Ok(e)
             }
-            "ADDR" | "LOADADDR" | "SIZEOF" | "ALIGNOF" | "DEFINED" => {
+            "ADDR" | "LOADADDR" | "SIZEOF" | "ALIGNOF" | "DEFINED" | "ORIGIN" | "LENGTH"
+            | "org" | "len" => {
                 self.expect("(")?;
                 let arg = self.ident()?;
                 self.expect(")")?;
                 Ok(match name.as_str() {
-                    "ADDR" | "LOADADDR" => Expr::Addr(arg),
+                    "ADDR" => Expr::Addr(arg),
+                    "LOADADDR" => Expr::LoadAddr(arg),
                     "SIZEOF" => Expr::SizeOf(arg),
                     "ALIGNOF" => Expr::AlignOf(arg),
+                    "ORIGIN" | "org" => Expr::Origin(arg),
+                    "LENGTH" | "len" => Expr::Length(arg),
                     _ => Expr::Defined(arg),
                 })
             }
@@ -1483,10 +2148,24 @@ impl<'a> Parser<'a> {
                 let (e, msg) = self.assert_call()?;
                 Ok(Expr::Assert(Box::new(e), msg))
             }
-            "DATA_SEGMENT_ALIGN" | "DATA_SEGMENT_RELRO_END" | "DATA_SEGMENT_END" => Err(format!(
-                "{name}() is not supported (bald places the data segment and \
-                 RELRO region itself)"
-            )),
+            "DATA_SEGMENT_ALIGN" | "DATA_SEGMENT_RELRO_END" => {
+                self.expect("(")?;
+                let a = self.expr()?;
+                self.expect(",")?;
+                let b = self.expr()?;
+                self.expect(")")?;
+                Ok(if name == "DATA_SEGMENT_ALIGN" {
+                    Expr::DataSegmentAlign(Box::new(a), Box::new(b))
+                } else {
+                    Expr::DataSegmentRelroEnd(Box::new(a), Box::new(b))
+                })
+            }
+            "DATA_SEGMENT_END" => {
+                self.expect("(")?;
+                let e = self.expr()?;
+                self.expect(")")?;
+                Ok(Expr::DataSegmentEnd(Box::new(e)))
+            }
             _ => Err(format!(
                 "unknown function `{name}()` in a script expression"
             )),
@@ -1575,12 +2254,13 @@ mod tests {
     }
 
     fn ev(src: &str) -> u64 {
+        let mut st = State::default();
         let mut p = Parser {
             src: src.as_bytes(),
             pos: 0,
-            rank: 0,
-            next_assign_id: 0,
-            spec_flags: Vec::new(),
+            st: &mut st,
+            load: None,
+            include_eof: false,
         };
         let e = p.expr().unwrap_or_else(|e| panic!("{src}: {e}"));
         eval(&e, &TestEnv { dot: 0x1234 }).unwrap_or_else(|e| panic!("{src}: {e}"))
@@ -1621,12 +2301,13 @@ mod tests {
 
     #[test]
     fn undefined_symbols_and_zero_division_are_errors() {
+        let mut st = State::default();
         let mut p = Parser {
             src: b"nope + 1",
             pos: 0,
-            rank: 0,
-            next_assign_id: 0,
-            spec_flags: Vec::new(),
+            st: &mut st,
+            load: None,
+            include_eof: false,
         };
         let e = p.expr().unwrap();
         assert!(eval(&e, &TestEnv { dot: 0 }).unwrap_err().contains("nope"));
@@ -1659,16 +2340,16 @@ mod tests {
             .collect();
         assert_eq!(names, [".text", ".rodata", ".data", ".bss"]);
         assert_eq!(
-            sec.place("a.o", b".text.hot"),
+            sec.place("a.o", b".text.hot", false),
             Some(Place::Into {
                 name: b".text",
                 rank: 0,
-                sort_by_name: false,
+                sort: SortKind::None,
                 keep: false
             })
         );
-        assert_eq!(sec.place("a.o", b".comment"), Some(Place::Discard));
-        assert_eq!(sec.place("a.o", b".debug_info"), None);
+        assert_eq!(sec.place("a.o", b".comment", false), Some(Place::Discard));
+        assert_eq!(sec.place("a.o", b".debug_info", false), None);
         assert!(matches!(sec.common_place(), Some(Place::Into { name, .. }) if name == b".bss"));
         let syms: Vec<_> = sec.symbols().iter().map(|s| s.0).collect();
         assert_eq!(syms, ["_data_start", "_end"]);
@@ -1678,8 +2359,8 @@ mod tests {
     fn input_specs_rank_in_document_order() {
         let s = parse("SECTIONS { .text : { *(.text.hot) *(.text .text.*) } }");
         let sec = s.sections.unwrap();
-        let hot = sec.place("a.o", b".text.hot").unwrap();
-        let cold = sec.place("a.o", b".text.cold").unwrap();
+        let hot = sec.place("a.o", b".text.hot", false).unwrap();
+        let cold = sec.place("a.o", b".text.cold", false).unwrap();
         match (hot, cold) {
             (Place::Into { rank: h, .. }, Place::Into { rank: c, .. }) => assert!(h < c),
             _ => panic!("both should be placed"),
@@ -1698,27 +2379,30 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        let p = sec.place("a.o", b".init_array.00100").unwrap();
+        let p = sec.place("a.o", b".init_array.00100", false).unwrap();
         assert!(matches!(
             p,
             Place::Into {
-                sort_by_name: true,
+                sort: SortKind::ByName,
                 keep: true,
                 ..
             }
         ));
         assert!(sec.has_keep());
-        assert!(sec.place("/usr/lib/crtend.o", b".text").is_none());
-        assert!(sec.place("/usr/lib/crtbegin.o", b".text").is_some());
+        assert!(sec.place("/usr/lib/crtend.o", b".text", false).is_none());
+        assert!(sec.place("/usr/lib/crtbegin.o", b".text", false).is_some());
     }
 
     #[test]
     fn archive_members_match_by_either_half() {
         let s = parse("SECTIONS { .text : { libfoo.a(.text) } .data : { bar.o(.data) } }");
         let sec = s.sections.unwrap();
-        assert!(sec.place("/usr/lib/libfoo.a(x.o)", b".text").is_some());
-        assert!(sec.place("/tmp/build/bar.o", b".data").is_some());
-        assert!(sec.place("/tmp/build/baz.o", b".data").is_none());
+        assert!(
+            sec.place("/usr/lib/libfoo.a(x.o)", b".text", false)
+                .is_some()
+        );
+        assert!(sec.place("/tmp/build/bar.o", b".data", false).is_some());
+        assert!(sec.place("/tmp/build/baz.o", b".data", false).is_none());
     }
 
     #[test]
@@ -1770,21 +2454,124 @@ mod tests {
     #[test]
     fn unsupported_constructs_say_so() {
         for (src, needle) in [
-            ("MEMORY { ram : ORIGIN = 0, LENGTH = 4K }", "MEMORY"),
-            ("PHDRS { text PT_LOAD; }", "PHDRS"),
-            ("SECTIONS { .t : AT(0x100) { *(.text) } }", "AT()"),
-            ("SECTIONS { .t : { *(.text) } > ram }", "regions"),
-            ("SECTIONS { .t : { LONG(0x1234) } }", "LONG()"),
-            ("SECTIONS { .t : { *(.text) } :text }", "PHDRS"),
-            ("SECTIONS { .t : { *(.text) } = 0x90 }", "fill"),
             (
-                "SECTIONS { . = DATA_SEGMENT_ALIGN(1, 1); }",
-                "DATA_SEGMENT_ALIGN",
+                "SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";",
+                "INCLUDE",
             ),
+            ("SECTIONS { OVERLAY 0x10 : { .a { *(.a) } } }", "OVERLAY"),
+            ("REGION_ALIAS(\"a\", \"b\")", "REGION_ALIAS"),
+            ("SECTIONS { .t : { CONSTRUCTORS } }", "CONSTRUCTORS"),
+            ("SECTIONS { .t : { *(.text) } :nodecl }", "PHDRS"),
+            (
+                "SECTIONS { .t 0x100 : { *(.text) } } INSERT AFTER .data;",
+                "INSERT",
+            ),
+            ("MEMORY { ram : ORIGIN = 0 }", "LENGTH"),
         ] {
             let e = Script::parse(src).unwrap_err();
             assert!(e.contains(needle), "{src}\n-> {e}");
         }
+    }
+
+    #[test]
+    fn memory_regions_and_load_addresses_parse() {
+        let s = parse(
+            "MEMORY {
+               flash (rx) : ORIGIN = 0x08000000, LENGTH = 512K
+               ram  (rwx) : org = 0x20000000, len = 128K
+             }
+             SECTIONS {
+               .text : { *(.text*) } > flash
+               .data : { *(.data*) } > ram AT> flash
+               .fixed : AT(0x1000) { *(.fixed) }
+               .bss (NOLOAD) : { *(.bss*) } > ram
+             }",
+        );
+        let sec = s.sections.unwrap();
+        assert_eq!(sec.regions().len(), 2);
+        assert_eq!(sec.regions()[1].name, "ram");
+        let data = sec.output(b".data").unwrap();
+        assert_eq!(data.region.as_deref(), Some("ram"));
+        assert_eq!(data.lma_region.as_deref(), Some("flash"));
+        assert_eq!(sec.output(b".fixed").unwrap().at, Some(Expr::Num(0x1000)));
+        assert!(sec.output(b".bss").unwrap().noload);
+    }
+
+    #[test]
+    fn data_commands_and_fill_parse() {
+        let s = parse(
+            "SECTIONS {
+               .vectors : { LONG(_stack) BYTE(1) SHORT(2) QUAD(3) } =0x90
+               .other : { *(.o) } =0xdeadbeef
+             }",
+        );
+        let sec = s.sections.unwrap();
+        let v = sec.output(b".vectors").unwrap();
+        let sizes: Vec<u8> = v
+            .body
+            .iter()
+            .filter_map(|c| match c {
+                SecCommand::Data(d) => Some(d.size),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sizes, [4, 1, 2, 8]);
+        // The fill width comes from how the value was written.
+        assert_eq!(v.fill.as_ref().unwrap().bytes, [0x90]);
+        assert_eq!(
+            sec.output(b".other").unwrap().fill.as_ref().unwrap().bytes,
+            [0xde, 0xad, 0xbe, 0xef]
+        );
+    }
+
+    #[test]
+    fn phdrs_and_constraints_parse() {
+        let s = parse(
+            "PHDRS {
+               text PT_LOAD FILEHDR PHDRS FLAGS(5);
+               data PT_LOAD;
+               note PT_NOTE;
+             }
+             SECTIONS {
+               .text : { *(.text) } :text
+               .eh_frame : ONLY_IF_RO { *(.eh_frame) } :text
+               .eh_frame_rw : ONLY_IF_RW { *(.eh_frame) } :data
+             }",
+        );
+        let sec = s.sections.unwrap();
+        assert_eq!(sec.phdrs().len(), 3);
+        assert!(sec.phdrs()[0].filehdr && sec.phdrs()[0].phdrs);
+        assert_eq!(sec.phdrs()[2].p_type, 4);
+        assert_eq!(sec.output(b".text").unwrap().phdrs, ["text"]);
+        // A read-only .eh_frame goes to the first description, a writable
+        // one to the second.
+        assert!(matches!(
+            sec.place("a.o", b".eh_frame", false),
+            Some(Place::Into { name, .. }) if name == b".eh_frame"
+        ));
+        assert!(matches!(
+            sec.place("a.o", b".eh_frame", true),
+            Some(Place::Into { name, .. }) if name == b".eh_frame_rw"
+        ));
+    }
+
+    #[test]
+    fn data_segment_commands_evaluate_like_ld() {
+        // Unoptimized (nothing known yet): next page plus the page offset.
+        let s = parse(
+            "SECTIONS {
+               . = DATA_SEGMENT_ALIGN(CONSTANT(MAXPAGESIZE), CONSTANT(COMMONPAGESIZE));
+               .data : { *(.data) }
+               . = DATA_SEGMENT_RELRO_END(24, .);
+               . = DATA_SEGMENT_END(.);
+             }",
+        );
+        let sec = s.sections.unwrap();
+        assert!(sec.marks_relro_end());
+        let Command::Assign(a) = &sec.commands[0] else {
+            panic!()
+        };
+        assert_eq!(eval(&a.expr, &TestEnv { dot: 0x4020a8 }).unwrap(), 0x4030a8);
     }
 
     #[test]

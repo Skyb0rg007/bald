@@ -1512,6 +1512,28 @@ pub fn write(
     }
     mark("copy+reloc+tail");
 
+    // Bytes a linker script contributes itself: `LONG(_start)` values, and
+    // the fill pattern over the padding it left between input sections. Both
+    // land in ranges no copy job owns, so they follow the content phase.
+    for w in &layout.script_writes {
+        let osec = &layout.outsecs[w.out_sec as usize];
+        if osec.is_nobits() || w.plen == 0 {
+            continue;
+        }
+        let start = (osec.offset + w.offset) as usize;
+        let end = start + w.len as usize;
+        if end > out.len() {
+            continue;
+        }
+        let pattern = &w.pattern[..w.plen as usize];
+        for (i, byte) in out[start..end].iter_mut().enumerate() {
+            *byte = pattern[i % pattern.len()];
+        }
+    }
+    if !layout.script_writes.is_empty() {
+        mark("script_writes");
+    }
+
     if !hash_id {
         write_elf_headers(out, layout, shoff, shnum);
     }
@@ -1643,6 +1665,14 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
     };
     out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
 
+    // A script's PHDRS command replaces the whole table: it named the
+    // segments, their types, their order and what goes in them.
+    if let Some(script) = &layout.script_phdrs {
+        let phdr_bytes: &[u8] = bytemuck::cast_slice(script);
+        out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()]
+            .copy_from_slice(phdr_bytes);
+        return;
+    }
     // PT_PHDR and PT_INTERP must precede the LOADs.
     let mut phdrs: Vec<Phdr> = Vec::with_capacity(layout.phnum as usize);
     if let Some(d) = &layout.dynamic {
@@ -1675,7 +1705,9 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
         p_flags: seg.flags,
         p_offset: seg.offset,
         p_vaddr: seg.vaddr,
-        p_paddr: seg.vaddr,
+        // Only a script's AT separates the two: firmware runs .data from RAM
+        // and is flashed with it sitting in ROM.
+        p_paddr: seg.paddr,
         p_filesz: seg.filesz,
         p_memsz: seg.memsz,
         p_align: layout.page,
@@ -1684,7 +1716,7 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
         phdrs.push(Phdr {
             p_type: PT_GNU_RELRO,
             p_flags: PF_R,
-            p_offset: layout.relro_addr - layout.base,
+            p_offset: layout.relro_offset,
             p_vaddr: layout.relro_addr,
             p_paddr: layout.relro_addr,
             p_filesz: layout.relro_size,

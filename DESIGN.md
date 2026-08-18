@@ -384,24 +384,33 @@ access. `__global_pointer$` itself *is* defined (at `.sdata`/`.data` +
 instruction-folding relaxation is skipped. Their absence only means
 occasionally-larger output, never incorrect output.
 
-### Linker scripts: SECTIONS (done)
+### Linker scripts (done)
 
 A script (`-T`/`--script`) is the one place where the layout is not the
 linker's to choose. `bald-script` parses the language — expressions with the
 location counter, output section descriptions, input section patterns,
-symbol assignments — and the two consumers apply it: binning (which output
-section an input section joins, and in what order) and layout (what address
-each output section gets, and what the script's symbols are worth).
+memory regions, program header declarations, symbol assignments — and the
+two consumers apply it: binning (which output section an input section
+joins, and in what order) and layout (what address each output section gets,
+where it is loaded, and what the script's symbols are worth).
 
-Two forms, and they mean opposite things:
+The bar for this feature is GNU ld's own default script. `ld --verbose`
+prints 250 lines using `SEGMENT_START`, `DATA_SEGMENT_ALIGN`,
+`DATA_SEGMENT_RELRO_END`, `ONLY_IF_RO`, `EXCLUDE_FILE`,
+`SORT_BY_INIT_PRIORITY`, `PROVIDE_HIDDEN` and a hundred output sections;
+bald links a dynamic C program with it, and the result runs and carries the
+PT_GNU_RELRO the script asked for. That is an integration test.
+
+Two forms of SECTIONS, and they mean opposite things:
 
 - **Replacing** (`SECTIONS { ... }` alone) — the script owns the image.
   `bald-layout::script` walks the commands with a location counter, hands
-  each output section its address, and builds the LOAD segments from the
-  addresses that fall out. Sections the script never names are orphans:
-  they keep the output name bald would have given them and are placed after
-  the last script section of their own permission class, on a fresh page
-  when the class changes, which is where GNU ld puts them too.
+  each output section an address, and builds the LOAD segments from the
+  addresses that fall out. Sections the script never names are orphans: they
+  keep the output name bald would have given them and follow the last
+  section of their own permission class in the script's *text* — including
+  the descriptions that collected nothing, since an empty `.rodata :` still
+  says where read-only orphans belong, which is how ld reads it too.
 - **Adding** (`SECTIONS { ... } INSERT AFTER .data;`) — the ordinary layout
   runs untouched and the script's output sections are moved next to the
   section its INSERT names. Addresses, segments, RELRO and the dynamic
@@ -409,43 +418,87 @@ Two forms, and they mean opposite things:
   symbols. This is the form that composes with a real C runtime, and the
   form `gcc -Wl,-T` scripts in the wild most often take.
 
-The ordering an input spec asks for crosses files: `*(.text.hot) *(.text)`
-puts every hot section, from every object, before every cold one. Binning
-records each placed section's spec rank as it walks the files, then replays
-each script-named output section's body over what it collected — spec by
-spec, with `. = ALIGN(n)` padding and symbol assignments landing between
-them. Ties inside one spec keep input order, or sort by section name under
-`SORT_BY_NAME`. A script link takes binning's serial walk for this reason:
-the parallel path packs per-file chunks whose offsets are final before any
-cross-file order could be applied.
+**Order.** An input spec's order crosses files: `*(.text.hot) *(.text)` puts
+every hot section, from every object, before every cold one. Binning records
+each placed section's spec rank as it walks the files, then emits one
+`ScriptSecPlan` per output section — the body's items in script order, with
+the matched input sections spliced in where their spec asked. Ties inside a
+spec keep input order, or sort by name, by alignment (strictest first) or by
+constructor priority, which is a *number*: `SORT_BY_INIT_PRIORITY` puts
+`.init_array.5` before `.init_array.10`, where sorting by name would not. A
+script link takes binning's serial walk for this reason — the parallel path
+packs per-file chunks whose offsets are final before any cross-file order
+could apply.
 
-Symbols the script assigns resolve like other linker-defined names —
-resolution binds object references to them before any value exists, layout
-fills the value in from where the walk had got to. A `PROVIDE` only defines
-a name something referenced and nothing else defined. An assignment inside
-a section body records its offset into that section at binning time, so its
-value is the section's address plus that offset however the section moves.
+**Addresses decide contents.** `. = ALIGN(n)` inside a body aligns an
+*address*, so a section's contents depend on where the section lands, and
+the section's size depends on its contents. Binning therefore decides only
+membership and order; the offsets come from replaying the plan
+(`replay_script_section`) against the address layout hands out, and layout
+iterates the whole walk to a fixed point — which it needs anyway, because
+the program header count decides `SIZEOF_HEADERS`, and an expression may
+name a section the walk has not reached yet (`_data_load = LOADADDR(.data);`
+above the `.data` description is the standard firmware idiom).
+
+**Load addresses.** `MEMORY` regions are cursors: `> ram` takes a section's
+address from one, `AT> flash` takes its *load* address from another, and
+`AT(expr)` sets one outright. The VMA-to-LMA difference carries to the next
+section within a region and resets across regions, so `.data` runs from RAM
+while being stored in flash after `.text`, and the section after it does not
+follow it into flash. Each segment carries one `p_paddr`, so a change in
+that difference starts a new one. Overflowing a region is an error naming
+the section and the region, not an overlap discovered when the image is
+flashed. `scripts/fuzz-script-lma.py` checks this against GNU ld directly —
+section addresses, every segment's p_paddr, the script's symbols, and the
+`objcopy -O binary` image byte for byte.
+
+**Bytes of its own.** `BYTE`/`SHORT`/`LONG`/`QUAD` write little-endian
+values wherever `.` stands, aligned to nothing, exactly as ld emits them —
+a vector table is nothing else. `=fill` and `FILL()` decide what the padding
+between input sections is made of, with the pattern's width taken from how
+the value was written (`=0x90` is one byte, `=0x90909090` four), as ld takes
+it. Both are evaluated after the addresses are final, since `LONG(_start)`
+cannot be known before.
+
+**Program headers.** A `PHDRS` command replaces the table outright: bald
+emits the segments it declares, in that order, with the sections `:name`
+assigned to them, `FILEHDR`/`PHDRS` pulling a segment down over the ELF
+header, and `FLAGS()`/`AT()` where given. Without one, the segments are
+inferred as usual.
+
+**Symbols.** Names the script assigns resolve like other linker-defined
+ones — resolution binds object references to them before any value exists,
+layout fills the value in from where the walk had got to. A `PROVIDE` only
+defines a name something referenced and nothing else defined. An assignment
+inside a section body takes the address of the point it sits at. Expressions
+read the link's own symbols too (`LONG(_start)`, `ASSERT(_end < 0x8000)`),
+captured as (output section, offset) so each pass of the fixed point sees
+that pass's addresses.
 
 `KEEP` roots its sections against `--gc-sections`, `/DISCARD/` drops
 sections before anything else looks at them (the merged
-`.note.gnu.property` included), and `*(COMMON)` names the section commons
-are allocated in.
+`.note.gnu.property` included), `*(COMMON)` names the section commons are
+allocated in, `(NOLOAD)` makes a section SHT_NOBITS, `ONLY_IF_RO`/
+`ONLY_IF_RW` pick a description by the flags of what matched it, and
+`INCLUDE` splices another script in where it stands (resolved next to the
+including script first, then along the `-L` path).
 
-Not supported, and rejected by name rather than half-applied: `MEMORY`
-regions and `>REGION`, `PHDRS` and `:phdr`, `AT()`/`AT>` load addresses,
-`OVERLAY`, the `BYTE`/`SHORT`/`LONG`/`QUAD`/`FILL` data commands, section
-fill values, `INCLUDE`, and `DATA_SEGMENT_ALIGN` and friends. A script link
-also concatenates `SHF_MERGE` sections instead of deduplicating their
-fragments — the dedup decides output names deep inside a parallel scan that
-never sees the script — and builds no PT_GNU_RELRO in the replacing form,
-since a RELRO region is padding the linker inserts and the addresses are
-the author's. Two fuzzers keep the semantics honest against GNU ld:
-`scripts/fuzz-script-sections.py` for the INSERT form and
-`scripts/fuzz-script-replace.py` for the replacing one, both modeling spans,
-order and (for the replacing form) absolute addresses independently and
-requiring GNU ld to reproduce the model before bald is judged against it.
+Not supported, and rejected by name rather than half-applied: `OVERLAY`,
+`REGION_ALIAS`, `CONSTRUCTORS`/`CREATE_OBJECT_SYMBOLS`,
+`INPUT_SECTION_FLAGS`, and a `VERSION` command inside a script
+(`--version-script` covers it).
 
-### Deliberate limitations (roadmap order)
+Two deliberate differences from ld, both documented rather than papered
+over: an input section a script's spec claims is placed whole instead of
+being deduplicated as `SHF_MERGE` (the dedup names output sections deep
+inside a parallel scan that never sees the script, and its fragments would
+land after the specs that asked for them — everything the script does *not*
+name still deduplicates, which is what keeps an INSERT script's `.rodata`
+from growing); and where a script packs sections of different permissions
+into one page, bald emits one LOAD segment carrying both and warns, as ld
+warns, rather than moving addresses the script chose.
+
+### Deliberate limitations (roadmap order)### Deliberate limitations (roadmap order)
 
 1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
    dominant case — every function call) works; the marginal GP-relative

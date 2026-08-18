@@ -246,20 +246,27 @@ work.
   emitted, with SHF_COMPRESSED (`-gz` zlib/zstd, legacy .zdebug) inputs
   decompressed — addr2line/gdb work on the output; `-S`/`-s` strip
 - `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware)
-- **Linker scripts** (`-T`/`--script`): a `SECTIONS` command that lays the
-  whole image out — the load address, which input sections each output
-  section collects and in what order (`*(.text.hot) *(.text)` orders across
-  every object), `.` arithmetic and `ALIGN`, symbols assigned from the
-  location counter, `KEEP` against `--gc-sections`, `SORT_BY_NAME`,
-  `EXCLUDE_FILE`, `*(COMMON)` and `/DISCARD/` — or, with
-  `INSERT AFTER/BEFORE`, a block that only *adds* output sections to bald's
-  own layout. Sections the script does not name are placed by the ordinary
-  rules, next to the sections they resemble, as GNU ld places orphans.
-  `ENTRY`, `INPUT`/`GROUP`, `PROVIDE`/`PROVIDE_HIDDEN`, `ASSERT` and the
-  expression functions (`ALIGN`, `ADDR`, `SIZEOF`, `SIZEOF_HEADERS`,
-  `MAX`/`MIN`, `DEFINED`, `CONSTANT`) come with it. Memory regions,
-  `PHDRS`, `AT()` load addresses and the data commands (`BYTE`, `LONG`, …)
-  are rejected by name rather than quietly ignored
+- **Linker scripts** (`-T`/`--script`), to the standard GNU ld reads: bald
+  links a program with **ld's own default script** (`ld --verbose`, 250
+  lines) and the result runs. `SECTIONS` lays the image out — the load
+  address, which input sections each output section collects and in what
+  order (`*(.text.hot) *(.text)` orders across every object; `SORT_BY_NAME`,
+  `SORT_BY_ALIGNMENT`, `SORT_BY_INIT_PRIORITY`), `.` arithmetic and `ALIGN`,
+  symbols assigned from the location counter, `KEEP` against
+  `--gc-sections`, `EXCLUDE_FILE`, `*(COMMON)`, `(NOLOAD)`, `ONLY_IF_RO/RW`
+  and `/DISCARD/` — or, with `INSERT AFTER/BEFORE`, only *adds* output
+  sections to bald's own layout. **`MEMORY` regions and load addresses**
+  (`> ram`, `AT> flash`, `AT(...)`, `LOADADDR`, `ORIGIN`/`LENGTH`) give
+  firmware the shape it needs: `.data` runs from RAM and is stored in flash,
+  and the `objcopy -O binary` image is byte-identical to GNU ld's — checked
+  by a fuzzer against ld on every run. **`PHDRS`** declares the program
+  header table outright (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`), the
+  **data commands** (`BYTE`/`SHORT`/`LONG`/`QUAD`) and `=fill` write the
+  script's own bytes, `DATA_SEGMENT_ALIGN`/`RELRO_END`/`END` build the
+  PT_GNU_RELRO region the GNU idiom asks for, and `INCLUDE`, `ENTRY`,
+  `INPUT`/`GROUP`, `SEARCH_DIR`, `PROVIDE[_HIDDEN]` and `ASSERT` come with
+  it. What bald cannot honor — `OVERLAY`, `REGION_ALIAS`, `CONSTRUCTORS` —
+  is refused by name rather than quietly ignored
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly

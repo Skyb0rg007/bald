@@ -169,6 +169,12 @@ pub struct OutputSection {
     pub entsize: u64,
     /// Assigned virtual address.
     pub addr: u64,
+    /// Assigned LOAD address — where the image is loaded, as opposed to
+    /// where it runs. The two differ only when a linker script gives the
+    /// section an `AT` address: firmware runs `.data` from RAM but is
+    /// flashed with it sitting after `.text` in ROM. Equal to `addr`
+    /// everywhere else.
+    pub lma: u64,
     /// Assigned file offset (for NOBITS: position where it would start).
     pub offset: u64,
     pub rank: u32,
@@ -196,6 +202,9 @@ pub struct Segment {
     pub first: usize,
     pub last: usize,
     pub vaddr: u64,
+    /// p_paddr: the load address of the segment's first section. Equal to
+    /// `vaddr` unless a script's `AT` moved it.
+    pub paddr: u64,
     pub offset: u64,
     pub filesz: u64,
     pub memsz: u64,
@@ -582,6 +591,13 @@ pub struct SymtabPlan {
 pub struct Layout {
     /// Target architecture (drives relocation application and e_machine).
     pub arch: Arch,
+    /// Bytes a linker script contributes directly: its data commands and the
+    /// padding its fill pattern covers. Empty for every ordinary link.
+    pub script_writes: Vec<ScriptWrite>,
+    /// The program header table a script's PHDRS command declared. When it
+    /// is present the writer emits exactly this — the script decided the
+    /// segments, their types and their order.
+    pub script_phdrs: Option<Vec<Phdr>>,
     /// Processor-specific ELF header flags to emit (riscv64 float-ABI/RVC).
     pub e_flags: u32,
     /// The output claims the GNU ABI (some input did).
@@ -675,6 +691,9 @@ pub struct Layout {
     pub gnu_properties: Vec<(u32, u32)>,
     /// PT_GNU_RELRO region (0 size if RELRO is off or inapplicable).
     pub relro_addr: u64,
+    /// File offset of `relro_addr`. Not derivable from the address: a script
+    /// decides both, and only the section it lands in relates them.
+    pub relro_offset: u64,
     pub relro_size: u64,
     /// Building a shared library (no PT_INTERP; DT_SONAME; no DF_1_PIE).
     pub shared: bool,
@@ -1072,6 +1091,72 @@ pub struct Options<'a> {
     pub script: Option<&'a bald_script::Sections>,
 }
 
+/// A run of bytes a linker script contributes to an output section: the
+/// value of a `BYTE`/`LONG`/`QUAD` command, or the fill pattern padding is
+/// made of. Everything else in an output section comes from an input file.
+#[derive(Clone, Debug)]
+pub struct ScriptWrite {
+    pub out_sec: u32,
+    /// Offset within the output section.
+    pub offset: u64,
+    /// Total bytes to write; `pattern[..plen]` repeats to cover it.
+    pub len: u64,
+    pub pattern: [u8; 8],
+    pub plen: u8,
+}
+
+/// One step of a script output section's body, in the order the script
+/// wrote it. Binning decides the order and the membership; the offsets come
+/// out of replaying this against the address the section is given, because
+/// `. = ALIGN(n)` inside a body aligns an ADDRESS, and the address is not
+/// known until layout hands one out.
+#[derive(Clone, Debug)]
+pub enum ScriptItem {
+    /// An input section: `advance` is its size plus any --incremental slack.
+    Input {
+        file: u32,
+        shndx: u32,
+        align: u64,
+        advance: u64,
+    },
+    /// `. = ALIGN(n)`.
+    Align(u64),
+    /// `. += n`.
+    Advance(u64),
+    /// `BYTE`/`SHORT`/`LONG`/`QUAD`, by its id in the script.
+    Data { id: u32, size: u8 },
+    /// A symbol assignment, by its id in the script.
+    Symbol { id: u32 },
+    /// `FILL(...)`: what padding is made of from here on.
+    Fill { pattern: [u8; 8], plen: u8 },
+    /// The common symbols allocated in this section (`*(COMMON)`).
+    Commons { align: u64, size: u64 },
+}
+
+/// The body of one script output section, ready to replay.
+#[derive(Clone, Debug)]
+pub struct ScriptSecPlan {
+    pub out_sec: u32,
+    /// `SUBALIGN(n)`: the alignment forced on every input section in it.
+    pub subalign: Option<u64>,
+    pub items: Vec<ScriptItem>,
+}
+
+/// What replaying a section's body produced.
+#[derive(Default)]
+pub struct ReplayOut {
+    /// (assignment id, output section, offset).
+    pub dots: Vec<(u32, u32, u64)>,
+    /// (data command id, output section, offset, size).
+    pub data: Vec<(u32, u32, u64, u8)>,
+    /// Padding the section's fill pattern covers.
+    pub fills: Vec<ScriptWrite>,
+    /// Where the common symbols' block starts in the section.
+    pub commons_base: Option<u64>,
+    /// The section's size.
+    pub size: u64,
+}
+
 /// Output sections plus the name → index map used to bin into them.
 #[derive(Default)]
 pub struct OutSecs {
@@ -1091,6 +1176,7 @@ impl OutSecs {
             size: 0,
             entsize: 0,
             addr: 0,
+            lma: 0,
             offset: 0,
             rank: 0,
         });
@@ -1107,6 +1193,7 @@ impl OutSecs {
                 size: 0,
                 entsize: 0,
                 addr: 0,
+                lma: 0,
                 offset: 0,
                 rank: 0,
             });
