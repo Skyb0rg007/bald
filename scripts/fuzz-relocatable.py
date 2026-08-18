@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import random
 import shutil
 import subprocess
@@ -194,6 +195,51 @@ def partial_symbols(directory: Path, name: str, partial: Path) -> dict[str, tupl
             continue
         symbols[symbol] = (kind, bind, visibility)
     return symbols
+
+
+SECTION_LINE = re.compile(
+    r"\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+[0-9a-f]+\s+[0-9a-f]+\s+[0-9a-f]+\s+"
+    r"([0-9a-f]+)\s+(\S*)\s+\d+\s+\d+\s+(\d+)"
+)
+
+
+def partial_sections(directory: Path, name: str, partial: Path) -> dict[str, tuple[str, ...]]:
+    """Section shape of a partial: name -> (type, entsize, flags, alignment).
+
+    Sizes are deliberately not compared. Two linkers may pad or order content
+    differently and still preserve everything the next link needs; what must
+    match is how each section is DESCRIBED, because that is what the next link
+    reads.
+    """
+    listing = run_checked(
+        ["readelf", "-SW", str(partial)], directory, f"sections of {name} partial"
+    ).stdout
+    shape: dict[str, tuple[str, ...]] = {}
+    for line in listing.splitlines():
+        matched = SECTION_LINE.match(line)
+        if matched and matched.group(1).startswith("."):
+            section, kind, entsize, flags, align = matched.groups()
+            shape[section] = (kind, entsize, flags, align)
+    return shape
+
+
+def partial_relocations(directory: Path, name: str, partial: Path) -> dict[str, dict[str, int]]:
+    """Per-section relocation type histograms."""
+    listing = run_checked(
+        ["readelf", "-rW", str(partial)], directory, f"relocations of {name} partial"
+    ).stdout
+    histogram: dict[str, dict[str, int]] = {}
+    section = None
+    for line in listing.splitlines():
+        header = re.match(r"Relocation section '(\S+)'", line)
+        if header:
+            section = header.group(1)
+            histogram.setdefault(section, {})
+            continue
+        fields = line.split()
+        if section and len(fields) > 2 and fields[2].startswith("R_"):
+            histogram[section][fields[2]] = histogram[section].get(fields[2], 0) + 1
+    return histogram
 
 
 def surviving_dead(
@@ -499,6 +545,42 @@ def generate_case(
             picker_by_name[final_name],
             main_obj,
             expected_stdout,
+        )
+
+    # Structural fidelity: how the partial DESCRIBES itself is what the next
+    # link reads. Section flags said whether strings may be merged and whether
+    # a section belongs to a COMDAT group; relocation histograms say the
+    # partial neither invented nor relaxed away a relocation the final link
+    # still needs.
+    gnu_shape = partial_sections(directory, "gnu", partials["gnu"])
+    bald_shape = partial_sections(directory, "bald", partials["bald"])
+    # .llvm_addrsig is exempt: GNU ld copies the (empty) address-significance
+    # table forward, Bald consumes it, and an empty table carries nothing the
+    # next link can act on either way.
+    for shape in (gnu_shape, bald_shape):
+        shape.pop(".llvm_addrsig", None)
+    section_issues = [
+        f"{section}: gnu={gnu_shape.get(section)} bald={bald_shape.get(section)}"
+        for section in sorted(set(gnu_shape) | set(bald_shape))
+        if gnu_shape.get(section) != bald_shape.get(section)
+    ]
+    if section_issues:
+        raise FuzzFailure(
+            f"the two partials describe {len(section_issues)} section(s) "
+            f"differently: {section_issues[:6]}"
+        )
+
+    gnu_relocs = partial_relocations(directory, "gnu", partials["gnu"])
+    bald_relocs = partial_relocations(directory, "bald", partials["bald"])
+    reloc_issues = [
+        f"{section}: gnu={gnu_relocs.get(section)} bald={bald_relocs.get(section)}"
+        for section in sorted(set(gnu_relocs) | set(bald_relocs))
+        if gnu_relocs.get(section) != bald_relocs.get(section)
+    ]
+    if reloc_issues:
+        raise FuzzFailure(
+            f"the two partials disagree on {len(reloc_issues)} relocation "
+            f"table(s): {reloc_issues[:4]}"
         )
 
     # Symbol fidelity: whatever GNU ld's partial carries, Bald's must too.

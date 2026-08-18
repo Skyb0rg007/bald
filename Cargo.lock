@@ -410,6 +410,7 @@ dependencies = [
  "bald-resolve",
  "bytemuck",
  "memmap2",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -50,6 +50,65 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 336): debug info that pointed at nothing
+
+Four rounds of partial-link fidelity fixes made it worth asking whether the
+seam was exhausted. A sweep comparing *every* structural property of a staged
+object against GNU ld's — section types, flags, entsizes, alignments,
+per-section relocation histograms, COMDAT group counts, symbols — across mixed
+C/C++, IFUNC, STL, constructor priorities and clang-produced inputs found two
+things left.
+
+The small one: relocation sections belonging to a COMDAT group did not carry
+`SHF_GROUP`. Bald listed them as group members, which is what a consumer acts
+on, and left the flag ELF requires off. GNU ld sets it; Bald does now.
+
+The real one came from folding that sweep into `fuzz-relocatable.py`, which
+found it on the first case. In `.rela.debug_addr` and `.rela.debug_line`, Bald
+emitted five `R_X86_64_NONE` where GNU ld emitted real relocations. Each
+pointed into a COMDAT copy that had lost its election — an inline function
+whose twin survived elsewhere. Neutralizing such a reference is a *final*
+link's rule; in a partial the debug info holding it is still in the output and
+still needs a target, and the winning copy is right there. The cost was
+concrete: `.debug_addr` in the final executable came out with five zero entries
+where inline functions' addresses belonged, so a debugger reading them got
+address 0. Bald now points them at the copy that won.
+
+The first attempt at that fix broke every C++ link. `.eh_frame` is the opposite
+case: the surviving copy carries its own FDE, so redirecting produced two FDEs
+for one function and GNU ld refused the image outright — "`.eh_frame_hdr`
+refers to overlapping FDEs". The rule is not "redirect" but "redirect from a
+section that is not allocated": debug tables follow the winner, `.eh_frame`
+stays neutralized. Both halves are now asserted by one test, and Bald's partial
+carries exactly the relocations GNU ld's does — the same single neutralized
+`.eh_frame` entry, and no zero addresses.
+
+The fuzzer now compares how the two partials *describe* themselves — section
+shape and per-table relocation histograms — alongside the symbol and
+`--gc-sections` oracles from the last two rounds. Sizes are deliberately not
+compared: two linkers may pad or order content differently and still preserve
+everything the next link needs. Four seeds run clean, 408 cases.
+
+One difference is exempted rather than fixed: GNU ld copies a clang input's
+`.llvm_addrsig` section forward while Bald consumes it. Every table this host's
+clang produces is empty — with `-faddrsig` too — so neither behaviour carries
+information the next link could act on.
+
+The full gate is green with 214 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-two subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf gate
+passes: six rows inside +0.05%, and w6null at +1.24% — the smallest load in the
+matrix, where the lazily-built survivor map's allocation is a measurable share
+of a 1.7M-instruction link and nothing else is.
+
+The control is round 335's shipping binary
+`20b62f6715bf0d2f6e1f6d966f56ad40e8567df3daf7967c5f3e110736e7d443`, rebuilt
+and hash-verified; this round ships
+`2a7f0d898e2eb79958279ace000082b5c786d96310116ab8d943d5f789ee638e`.
+The deterministic gate is `/tmp/bald-comdatdebug-round336-perf-gate.txt` and
+the full-test log `/tmp/bald-comdatdebug-round336-full-test.txt`.
+
 ## Update - 2026-08-18 (round 335): file symbols, and an ABI the output never claimed
 
 Round 334 added an oracle for what a partial link preserves in its *sections*.

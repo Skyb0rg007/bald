@@ -10,6 +10,7 @@
 
 use anyhow::{Context, Result, bail};
 use bald_elf::*;
+use rustc_hash::FxHashMap;
 use bald_input::FileRef;
 use bald_layout_bin::Bin;
 use bald_layout_types::{DROPPED, EHDR_SIZE, SHDR_SIZE};
@@ -291,6 +292,34 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     }
 
     // --- Rewrite relocations into per-output-section tables.
+    //
+    // A reference into a COMDAT copy that lost its election still has a
+    // surviving twin, and in a relocatable link that twin is where the
+    // reference belongs: the debug info holding it is still in the output,
+    // only its target moved. Neutralizing instead is a FINAL link's rule, and
+    // applying it here spent the addresses — `.debug_addr` in the executable
+    // came out with zero entries where an inline function's address belonged.
+    // Built on the first miss only, since most links discard nothing.
+    let mut kept_by_name: Option<FxHashMap<&'static [u8], (u32, u64)>> = None;
+    let mut survivor = |kept: &mut Option<FxHashMap<&'static [u8], (u32, u64)>>,
+                        name: &'static [u8]|
+     -> Option<(u32, u64)> {
+        let map = kept.get_or_insert_with(|| {
+            let mut map: FxHashMap<&'static [u8], (u32, u64)> = FxHashMap::default();
+            for (fi, obj) in files.iter().enumerate() {
+                for (shndx, p) in placements[fi].iter().enumerate() {
+                    if p.out_sec == DROPPED {
+                        continue;
+                    }
+                    // First file wins, which is the COMDAT election order.
+                    map.entry(obj.section_name(&obj.sections[shndx]))
+                        .or_insert((p.out_sec, p.offset));
+                }
+            }
+            map
+        });
+        map.get(name).copied()
+    };
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
     for (fi, obj) in files.iter().enumerate() {
         for (shndx, p) in placements[fi].iter().enumerate() {
@@ -315,17 +344,35 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                         };
                         let tp = &placements[fi][teff as usize];
                         if tp.out_sec == DROPPED {
-                            // Reference into a discarded COMDAT copy (its
-                            // .eh_frame FDE, debug info): neutralize, as GNU
-                            // ld does — the surviving copy carries its own.
-                            out_relas[p.out_sec as usize].push(Rela {
-                                r_offset: p.offset + rela.r_offset,
-                                r_info: R_X86_64_NONE as u64,
-                                r_addend: 0,
-                            });
-                            continue;
+                            // Point at the copy that won the election — but
+                            // only from a non-allocated section. `.eh_frame`
+                            // is allocated and the surviving copy carries its
+                            // own FDE, so redirecting there produces two FDEs
+                            // for one function and the next link refuses the
+                            // image outright ("overlapping FDEs"). Debug
+                            // sections are the opposite: their reference is
+                            // still in the output and still needs a target.
+                            let holder_alloc =
+                                obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
+                            let name = obj.section_name(&obj.sections[teff as usize]);
+                            let redirect =
+                                (!holder_alloc).then(|| survivor(&mut kept_by_name, name)).flatten();
+                            match redirect {
+                                Some((out_sec, offset)) => {
+                                    (section_sym(out_sec), offset as i64)
+                                }
+                                None => {
+                                    out_relas[p.out_sec as usize].push(Rela {
+                                        r_offset: p.offset + rela.r_offset,
+                                        r_info: R_X86_64_NONE as u64,
+                                        r_addend: 0,
+                                    });
+                                    continue;
+                                }
+                            }
+                        } else {
+                            (section_sym(tp.out_sec), tp.offset as i64)
                         }
-                        (section_sym(tp.out_sec), tp.offset as i64)
                     } else {
                         let mapped = local_map[fi][si];
                         if mapped == 0 {
@@ -610,7 +657,11 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         shdrs.push(Shdr {
             sh_name: rela_name_off[i],
             sh_type: SHT_RELA,
-            sh_flags: SHF_INFO_LINK,
+            // A relocation section belongs to the same COMDAT group its
+            // target does — it is listed as a member of that group — and ELF
+            // requires every member to carry SHF_GROUP. Bald listed them and
+            // left the flag off, which GNU ld sets.
+            sh_flags: SHF_INFO_LINK | (outsecs[i].flags & SHF_GROUP),
             sh_addr: 0,
             sh_offset: rela_off[i],
             sh_size: (relas.len() * std::mem::size_of::<Rela>()) as u64,
