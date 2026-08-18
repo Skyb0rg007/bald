@@ -168,6 +168,46 @@ def final_link(
         )
 
 
+def surviving_dead(
+    directory: Path,
+    partial_name: str,
+    partial: Path,
+    picker: list[str],
+    main_obj: Path,
+    dead_names: list[str],
+) -> set[str]:
+    """Which never-referenced functions survive --gc-sections in a final link.
+
+    The consumer is the same linker for every producer, so a difference in
+    this set is a difference in what the PARTIAL preserved — the collectable
+    unit is the input section, and a partial that merged them away leaves the
+    final link nothing to collect.
+    """
+    executable = directory / f"gc.{partial_name}"
+    run_checked(
+        [
+            "g++",
+            "-no-pie",
+            "-Wl,--gc-sections",
+            "-o",
+            str(executable),
+            str(main_obj),
+            str(partial),
+            *picker,
+        ],
+        directory,
+        f"{partial_name} partial -> gc final link",
+    )
+    result = run_checked([str(executable)], directory, f"run {partial_name} gc final")
+    if result.returncode != 0:
+        raise FuzzFailure(f"{partial_name} partial -> gc final exited {result.returncode}")
+    symbols = run_checked(
+        ["nm", str(executable)], directory, f"symbols of {partial_name} gc final"
+    ).stdout
+    present = {line.split()[-1] for line in symbols.splitlines() if line.split()}
+    return {name for name in dead_names if name in present}
+
+
 def generate_case(
     directory: Path,
     case_seed: int,
@@ -213,6 +253,7 @@ def generate_case(
     )
 
     objects: list[Path] = []
+    dead_names: list[str] = []
     expected = common_value + tls_value
     unit_declarations: list[str] = []
     for index in range(unit_count):
@@ -231,6 +272,7 @@ def generate_case(
             + ord(literal[0])
         )
         unit_declarations.append(f'extern "C" int partial_unit_{index}(int);')
+        dead_names.extend(f"dead_{index}_{k}" for k in range(2))
         objects.append(
             compile_source(
                 directory,
@@ -247,6 +289,17 @@ def generate_case(
                 f"  return shared_inline(x) + shared_template<{specialization}>(x)\n"
                 "       + common_value + tls_value + selected_value()\n"
                 f"       + (unsigned char)unit_message_{index}()[0];\n"
+                "}\n"
+                # Nothing references these. With -ffunction-sections each one
+                # is its own section, so --gc-sections in the FINAL link must
+                # collect it — unless the partial link fused the sections and
+                # spent the granularity, which is invisible in any output the
+                # program produces.
+                f'extern "C" __attribute__((noinline)) int dead_{index}_0(int x) {{\n'
+                f"  return x * {specialization} + 11;\n"
+                "}\n"
+                f'extern "C" __attribute__((noinline)) int dead_{index}_1(int x) {{\n'
+                f"  return x + {specialization} * 13;\n"
                 "}\n",
                 cxx_flags,
             )
@@ -419,7 +472,28 @@ def generate_case(
             main_obj,
             expected_stdout,
         )
-    return 4
+
+    # Granularity: one consumer, two producers. GNU ld's own partial sets the
+    # bar for how much of the dead code the final link can still collect, and
+    # Bald's must let it collect exactly the same set.
+    try:
+        gnu_survivors = surviving_dead(
+            directory, "gnu", partials["gnu"], picker_by_name["gnu"], main_obj, dead_names
+        )
+    except FuzzFailure as error:
+        raise HarnessFailure(str(error)) from error
+    bald_survivors = surviving_dead(
+        directory, "bald", partials["bald"], picker_by_name["gnu"], main_obj, dead_names
+    )
+    if bald_survivors != gnu_survivors:
+        extra = sorted(bald_survivors - gnu_survivors)
+        missing = sorted(gnu_survivors - bald_survivors)
+        raise FuzzFailure(
+            "--gc-sections collected a different set through the two partials: "
+            f"{len(extra)} uncollectable via Bald's ({extra[:6]}), "
+            f"{len(missing)} collected only via Bald's ({missing[:6]})"
+        )
+    return 6
 
 
 def host_supported(bald: Path) -> bool:

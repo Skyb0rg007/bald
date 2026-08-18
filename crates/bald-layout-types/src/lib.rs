@@ -163,6 +163,10 @@ pub struct OutputSection {
     pub sh_type: u32,
     pub align: u64,
     pub size: u64,
+    /// Fixed record size for SHF_MERGE inputs. Only a relocatable output
+    /// carries it forward: a final link has already done the merging, so it
+    /// emits zero the way GNU ld does.
+    pub entsize: u64,
     /// Assigned virtual address.
     pub addr: u64,
     /// Assigned file offset (for NOBITS: position where it would start).
@@ -1066,6 +1070,7 @@ impl OutSecs {
             sh_type,
             align: 1,
             size: 0,
+            entsize: 0,
             addr: 0,
             offset: 0,
             rank: 0,
@@ -1081,6 +1086,7 @@ impl OutSecs {
                 sh_type,
                 align: 1,
                 size: 0,
+                entsize: 0,
                 addr: 0,
                 offset: 0,
                 rank: 0,

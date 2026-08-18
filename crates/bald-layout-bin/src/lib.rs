@@ -2819,6 +2819,16 @@ pub fn bin_core(
             // Merge flags; a NOBITS output section becomes PROGBITS if any
             // contributor has file contents.
             osec.flags |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+            if relocatable {
+                // Everything else a contributor declared travels too. Dropping
+                // SHF_MERGE|SHF_STRINGS and the entsize left `.rodata.str1.8`
+                // looking like plain data, so the final link could no longer
+                // merge the strings a staged bundle had duplicated — 90 bytes
+                // of `.rodata` where GNU ld's partial yielded 53, and no way
+                // to recover it downstream.
+                osec.flags |= shdr.sh_flags;
+                osec.entsize = osec.entsize.max(shdr.sh_entsize);
+            }
             if osec.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
                 osec.sh_type = shdr.sh_type;
             }

@@ -578,7 +578,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             sh_link: 0,
             sh_info: 0,
             sh_addralign: osec.align,
-            sh_entsize: 0,
+            sh_entsize: osec.entsize,
         });
     }
     // .note.GNU-stack: empty marker; executable flag mirrors the inputs.

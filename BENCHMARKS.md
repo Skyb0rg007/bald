@@ -50,6 +50,53 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 334): an oracle for what a partial link preserves
+
+Round 333's defect had a property no test could see: every program still
+printed the right answer, and the binary was simply larger than it should have
+been. `fuzz-relocatable.py` had been cross-linking four executables per case
+and checking all of them against a runtime oracle, which is exactly why it
+missed it.
+
+It now checks what the partial *preserved*. Every generated unit gains two
+never-referenced functions, and each producer's `-r` object is final-linked by
+the same consumer with `--gc-sections`. The set of dead functions that survive
+must be identical through both partials — one consumer, two producers, so any
+difference is a difference in what the partial kept. Pointed at round 332's
+shipping binary the check fires on the first case (ten dead functions
+uncollectable through Bald's partial, none through GNU ld's); against the
+current binary it is clean.
+
+Probing the neighbouring properties by hand then found another instance of the
+same class. Bald's partial dropped `SHF_MERGE|SHF_STRINGS` and the entsize:
+`.rodata.str1.8` came out flagged as plain data, so nothing downstream could
+merge the strings a staged bundle had duplicated. Two objects sharing one
+literal produced 90 bytes of `.rodata` through Bald's partial against 53
+through GNU ld's, and no later link could recover it. A relocatable output
+section now takes the union of its contributors' flags and their entsize —
+they all share a name, which is the whole reason they merged — and the same
+case yields 58 bytes. A direct link of the same objects is 50 under both
+linkers, so staging still costs a few bytes on either side; Bald's residue is
+five bytes larger than GNU's, which is a size question rather than a
+correctness one.
+
+With that, a staged object's section table matches GNU ld's exactly on all 27
+shared sections: same types, same flags, same entsizes, with neither linker
+emitting a section the other omits.
+
+The full gate is green with 212 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-two subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf gate
+passes with six of seven rows inside +0.14%.
+
+The control is round 333's shipping binary
+`ea4854a552683691f975c81b53c01137e6afb6671b84b380fde43894b1c68b80`, rebuilt
+and hash-verified; this round ships
+`72bffff3d09257197b048d194867ad9a9b84b607a7dcaa7404f79a3271bce068`.
+The deterministic gate is `/tmp/bald-relflags-round334-perf-gate.txt` and the
+full-test log `/tmp/bald-relflags-round334-full-test.txt`.
+
 ## Update - 2026-08-18 (round 333): what a -r stage was spending, and a 16-bit field
 
 Round 332 fixed the priority names a relocatable link was collapsing. The same
