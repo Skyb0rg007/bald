@@ -1691,6 +1691,7 @@ fn finish_link_expanded(
         dynamic_data: args.dynamic_data,
         no_undefined_version: args.no_undefined_version,
         spare_dynamic_tags: args.spare_dynamic_tags,
+        section_start: &args.section_start,
         output_basename: args
             .output
             .file_name()

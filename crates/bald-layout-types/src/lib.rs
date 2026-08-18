@@ -1010,6 +1010,8 @@ pub struct Options<'a> {
     pub no_undefined_version: bool,
     /// --spare-dynamic-tags=N: DT_NULL slots reserved past the terminator.
     pub spare_dynamic_tags: u64,
+    /// --section-start / -Ttext: explicit addresses, by output section name.
+    pub section_start: &'a [(String, u64)],
     /// Output file's base name — the base (filename) version's name when a
     /// version script defines versions and no -soname was given.
     pub output_basename: &'a str,

@@ -308,6 +308,11 @@ pub struct Args {
     pub exclude_libs: Vec<String>,
     /// -z defs / --no-undefined: forbid undefined symbols in -shared links.
     pub no_undefined: bool,
+    /// --section-start=NAME=ADDR, and the -Ttext/-Tdata/-Tbss spellings: an
+    /// explicit virtual address for one output section. GNU ld gives such a
+    /// section a LOAD segment of its own so the file offset stays compact
+    /// while the address jumps, and Bald does the same.
+    pub section_start: Vec<(String, u64)>,
     /// --spare-dynamic-tags=N: extra DT_NULL slots at the end of .dynamic,
     /// which post-link tools use to add tags without moving the section.
     pub spare_dynamic_tags: u64,
@@ -418,6 +423,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     // GNU ld reserves five by default, and tools like patchelf rely on
     // finding room there.
     let mut spare_dynamic_tags: u64 = 5;
+    let mut section_start: Vec<(String, u64)> = Vec::new();
     let mut unresolved = Unresolved::Default;
     let mut init: Option<String> = None;
     let mut fini: Option<String> = None;
@@ -852,6 +858,22 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-Bsymbolic" => bsymbolic = Bsymbolic::All,
             "-Bsymbolic-functions" => bsymbolic = Bsymbolic::Functions,
             "--no-undefined" | "-no-undefined" => no_undefined = true,
+            s if s.starts_with("--section-start=") => {
+                let spec = &s["--section-start=".len()..];
+                let Some((name, addr)) = spec.split_once('=') else {
+                    bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
+                };
+                section_start.push((name.to_string(), parse_address(addr)?));
+            }
+            // -Ttext/-Tdata/-Tbss name the same request for the three
+            // sections a bare-metal link usually places by hand.
+            s if s.starts_with("-Ttext=")
+                || s.starts_with("-Tdata=")
+                || s.starts_with("-Tbss=") =>
+            {
+                let (which, addr) = s.split_once('=').unwrap();
+                section_start.push((format!(".{}", &which[2..]), parse_address(addr)?));
+            }
             s if s.starts_with("--spare-dynamic-tags=") => {
                 let value = &s["--spare-dynamic-tags=".len()..];
                 spare_dynamic_tags = value
@@ -1153,6 +1175,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         exclude_libs,
         no_undefined,
         spare_dynamic_tags,
+        section_start,
         unresolved,
         init,
         fini,
@@ -1335,6 +1358,16 @@ fn load_dynamic_list(
         list.add(pattern);
     }
     Ok(())
+}
+
+/// A linker-script style address: hexadecimal with an 0x prefix, or decimal.
+fn parse_address(text: &str) -> Result<u64> {
+    let trimmed = text.trim();
+    let parsed = match trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => trimmed.parse::<u64>(),
+    };
+    parsed.map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))
 }
 
 /// Plain FNV-1a, for aux-input content folded into the args hash.

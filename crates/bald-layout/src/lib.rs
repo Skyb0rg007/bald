@@ -539,8 +539,16 @@ fn assign_addresses(
             continue;
         }
         let perm = outsecs[i as usize].perm();
+        // A section placed by hand starts its own LOAD segment even when the
+        // permissions would let it share the previous one: that is what keeps
+        // the file offset compact while the address jumps, instead of padding
+        // the file across the gap.
+        let placed = opts
+            .section_start
+            .iter()
+            .any(|(name, _)| name.as_bytes() == outsecs[i as usize].name);
         match segments.last_mut() {
-            Some(seg) if seg.flags == perm => seg.last = pos,
+            Some(seg) if seg.flags == perm && !placed => seg.last = pos,
             _ => segments.push(Segment {
                 flags: perm,
                 first: pos,
@@ -586,7 +594,26 @@ fn assign_addresses(
             vaddr = align_up(vaddr, page);
             off = align_up(off, page);
         }
-        let (seg_vaddr, seg_off) = if seg_idx == 0 {
+        // A hand-placed section moves this segment's address without moving
+        // its position in the file: the offset only advances to the next page
+        // and then to the same page offset the address has, which is the
+        // congruence the loader requires. Padding the file across the gap
+        // instead would turn -Ttext=0x500000 into a megabyte of zeros.
+        let placed_addr = opts.section_start.iter().find_map(|(name, addr)| {
+            (name.as_bytes() == outsecs[order[seg.first] as usize].name).then_some(*addr)
+        });
+        if let Some(addr) = placed_addr {
+            if addr < vaddr {
+                bail!(
+                    "--section-start: {} at {addr:#x} would overlap the layout \
+                     already assigned up to {vaddr:#x}",
+                    String::from_utf8_lossy(outsecs[order[seg.first] as usize].name),
+                );
+            }
+            off = align_up(off, page) + (addr & (page - 1));
+            vaddr = addr;
+        }
+        let (seg_vaddr, seg_off) = if seg_idx == 0 && placed_addr.is_none() {
             (base, 0)
         } else {
             (vaddr, off)

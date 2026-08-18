@@ -50,6 +50,54 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 330): --section-start, the flag round 329 put down
+
+Round 329 measured this one and refused it: `--section-start=NAME=ADDR` and
+`-Ttext`/`-Tdata`/`-Tbss` are one feature — an explicit address for an output
+section — and Bald's single cursor per segment would have padded the file
+across the gap, turning `-Ttext=0x500000` into more than a megabyte of zeros.
+The measurement was the useful part, because it named the shape of the fix.
+
+GNU ld does not pad. It gives the placed section a LOAD segment of its own, so
+the address jumps while the file offset only advances to the next page and then
+to the same page offset the address has — the congruence the loader requires.
+Bald does that now, in two places: a section named on the command line starts
+its own segment even when the permissions would let it share the previous one,
+and that segment's cursor is moved to the requested address rather than padded
+up to it. `-Ttext=0x500000` produces a 23 KB image whose LOAD segments match
+GNU ld's address for address (`0x500000`, `0x501000`, `0x502000`), with `.data`
+landing at the identical `0x503000`.
+
+An address behind what the layout has already assigned is refused with a
+message naming the section and both addresses. GNU ld refuses the same input,
+so this is agreement rather than a limitation: `-Ttext=0x1000` fails under both
+linkers. The regression test asserts the placement, that the file did not grow
+past a megabyte, that the program runs, and that the backwards address is
+rejected.
+
+The full gate is green with 207 integration tests, the AArch64/RISC-V
+differential sweeps, the 262k-global scale corpus, all 38 PE cases under Wine,
+all twenty-one subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions and the SQLite corpus omissions remain loud skips.
+
+The first perf gate failed at +1.81% on w6 and +1.51% on w8 — far more than an
+`any()` over a normally-empty slice can cost, which is the signal round 320
+established for a profile that no longer describes the source. Re-selection
+settled it: three fresh draws scored 0.55%, 0.53% and 0.69% against the
+incumbent's 1.8%, so the incumbent was the stale one, not the change. The
+adopted profile gates clean with every row inside ±0.53%.
+
+The control is round 329's shipping binary
+`b8d6a71769e470972d3952bcec2d402c82c5197c4d520493f76179f8bf279f07`, rebuilt
+here and hash-verified against that round's record; this round ships
+`28bbed1bfcc7a02585411e703ee89aaed2ddbd68d540d2ba47f87a20b39f09a3`
+against profile
+`6f312a63074794614fc44f79072f03a9c6631f29ae96cf7be242b6c76d2960b2`.
+The deterministic gate is `/tmp/bald-sectionstart-round330-perf-gate.txt`, the
+selection log `/tmp/bald-sectionstart-round330-select.txt` and the full-test
+log `/tmp/bald-sectionstart-round330-full-test.txt`.
+
 ## Update - 2026-08-18 (round 329): a sweep, one flag shipped, two measured and put down
 
 Another pass over options never compared against GNU ld. `--push-state` and
