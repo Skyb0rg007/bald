@@ -263,10 +263,13 @@ work.
   header table outright (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`), the
   **data commands** (`BYTE`/`SHORT`/`LONG`/`QUAD`) and `=fill` write the
   script's own bytes, `DATA_SEGMENT_ALIGN`/`RELRO_END`/`END` build the
-  PT_GNU_RELRO region the GNU idiom asks for, and `INCLUDE`, `ENTRY`,
-  `INPUT`/`GROUP`, `SEARCH_DIR`, `PROVIDE[_HIDDEN]` and `ASSERT` come with
-  it. What bald cannot honor — `OVERLAY`, `REGION_ALIAS`, `CONSTRUCTORS` —
-  is refused by name rather than quietly ignored
+  PT_GNU_RELRO region the GNU idiom asks for. `OVERLAY` runs several
+  sections at one address and stores them at consecutive ones (with the
+  `__load_start_*`/`__load_stop_*` symbols that copy them in), and
+  `REGION_ALIAS`, `INPUT_SECTION_FLAGS`, `INCLUDE`, `ENTRY`, `INPUT`/`GROUP`,
+  `SEARCH_DIR`, `PROVIDE[_HIDDEN]` and `ASSERT` come with it. What bald
+  cannot honor — `NOCROSSREFS`, `CREATE_OBJECT_SYMBOLS` — is refused by
+  name rather than quietly ignored
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly

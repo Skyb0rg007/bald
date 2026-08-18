@@ -2794,8 +2794,7 @@ pub fn bin_core(
             // too. `/DISCARD/` outranks every special case in between — a
             // script that discards `.note.*` means the merged property note
             // as well.
-            let script_place =
-                script.and_then(|sc| sc.place(obj.name, in_name, shdr.sh_flags & SHF_WRITE != 0));
+            let script_place = script.and_then(|sc| sc.place(obj.name, in_name, shdr.sh_flags));
             if script_place == Some(bald_script::Place::Discard) {
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,

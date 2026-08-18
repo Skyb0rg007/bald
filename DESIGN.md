@@ -479,14 +479,23 @@ that pass's addresses.
 sections before anything else looks at them (the merged
 `.note.gnu.property` included), `*(COMMON)` names the section commons are
 allocated in, `(NOLOAD)` makes a section SHT_NOBITS, `ONLY_IF_RO`/
-`ONLY_IF_RW` pick a description by the flags of what matched it, and
-`INCLUDE` splices another script in where it stands (resolved next to the
-including script first, then along the `-L` path).
+`ONLY_IF_RW` pick a description by the flags of what matched it,
+`INPUT_SECTION_FLAGS` filters by them directly, `REGION_ALIAS` gives a
+region a second name (the same cursor, not a copy), and `INCLUDE` splices
+another script in where it stands (resolved next to the including script
+first, then along the `-L` path — ld searches only the latter).
 
-Not supported, and rejected by name rather than half-applied: `OVERLAY`,
-`REGION_ALIAS`, `CONSTRUCTORS`/`CREATE_OBJECT_SYMBOLS`,
-`INPUT_SECTION_FLAGS`, and a `VERSION` command inside a script
-(`--version-script` covers it).
+`OVERLAY` desugars into one output section per member: they share a virtual
+address, take consecutive load addresses, leave the counter past the
+longest of them, and get the `__load_start_`/`__load_stop_` symbols ld
+provides — which are exactly `LOADADDR` and `LOADADDR + SIZEOF`, so they
+need no machinery of their own.
+
+`CONSTRUCTORS` is accepted and ignored, which is what ld does for an output
+format with real sections. Refused by name: `NOCROSSREFS`/`NOCROSSREFS_TO`
+(a check bald does not perform, and skipping it silently would answer "no
+cross references" without looking), `CREATE_OBJECT_SYMBOLS`, and a
+`VERSION` command inside a script (`--version-script` covers it).
 
 Two deliberate differences from ld, both documented rather than papered
 over: an input section a script's spec claims is placed whole instead of

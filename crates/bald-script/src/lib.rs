@@ -487,6 +487,10 @@ pub struct InputSpec {
     pub keep: bool,
     /// `SORT...(...)`: how the matched sections are ordered.
     pub sort: SortKind,
+    /// `INPUT_SECTION_FLAGS(...)`: flags an input section must have, and
+    /// flags it must not (the `!` forms).
+    pub want_flags: u64,
+    pub reject_flags: u64,
 }
 
 impl InputSpec {
@@ -495,6 +499,10 @@ impl InputSpec {
             return false;
         }
         file_match(&self.file, file)
+    }
+
+    fn matches_flags(&self, flags: u64) -> bool {
+        flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
     }
 
     fn matches_section(&self, sec: &[u8]) -> bool {
@@ -590,6 +598,10 @@ pub struct OutputSection {
     /// (false) or only writable (true) input sections. ld's own script
     /// declares `.eh_frame` twice this way, once in each segment.
     pub only_if_write: Option<bool>,
+    /// Membership in an `OVERLAY` group: every section in one group runs at
+    /// the same address and is stored at a different one, so a program can
+    /// swap them in and out of the same memory.
+    pub overlay: Option<u32>,
     pub body: Vec<SecCommand>,
 }
 
@@ -677,6 +689,9 @@ pub struct Sections {
     insert: Option<Insert>,
     /// `MEMORY { ... }` regions, in declaration order.
     regions: Vec<MemoryRegion>,
+    /// `REGION_ALIAS("alias", "region")`: another name for one of them —
+    /// the same region, not a copy, so both names spend one cursor.
+    aliases: Vec<(String, String)>,
     /// `PHDRS { ... }`: when the script declares the program headers, they
     /// are exactly what the image carries — order, types and all.
     phdrs: Vec<PhdrDecl>,
@@ -700,14 +715,14 @@ impl Sections {
     /// Which output section an input section belongs to, or None when the
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
-    pub fn place(&self, file: &str, section: &[u8], writable: bool) -> Option<Place> {
+    pub fn place(&self, file: &str, section: &[u8], flags: u64) -> Option<Place> {
+        let writable = flags & 0x1 != 0;
         for cmd in &self.commands {
             match cmd {
                 Command::Discard(specs) => {
-                    if specs
-                        .iter()
-                        .any(|s| s.matches_section(section) && s.matches_file(file))
-                    {
+                    if specs.iter().any(|s| {
+                        s.matches_flags(flags) && s.matches_section(section) && s.matches_file(file)
+                    }) {
                         return Some(Place::Discard);
                     }
                 }
@@ -717,6 +732,7 @@ impl Sections {
                     }
                     for c in &os.body {
                         if let SecCommand::Input(spec) = c
+                            && spec.matches_flags(flags)
                             && spec.matches_section(section)
                             && spec.matches_file(file)
                         {
@@ -858,6 +874,19 @@ impl Sections {
         &self.regions
     }
 
+    /// The region a name refers to, following `REGION_ALIAS`.
+    pub fn region_of<'a>(&'a self, name: &'a str) -> &'a str {
+        let mut name = name;
+        // Aliases of aliases are legal; the chain is a handful long at most.
+        for _ in 0..8 {
+            match self.aliases.iter().find(|(a, _)| a == name) {
+                Some((_, target)) => name = target,
+                None => break,
+            }
+        }
+        name
+    }
+
     /// The `PHDRS` declarations, empty when the script leaves the program
     /// headers to the linker.
     pub fn phdrs(&self) -> &[PhdrDecl] {
@@ -971,12 +1000,18 @@ impl Acc {
                 }
             }
         }
+        for (_, target) in &self.aliases {
+            if !self.regions.iter().any(|r| &r.name == target) {
+                return Err(format!("REGION_ALIAS: no memory region `{target}`"));
+            }
+        }
         if self.saw_sections {
             self.script.sections = Some(Sections {
                 commands: self.commands,
                 spec_flags: st.spec_flags,
                 insert: self.insert,
                 regions: self.regions,
+                aliases: self.aliases,
                 phdrs: self.phdrs,
             });
         } else if !self.commands.is_empty() {
@@ -995,6 +1030,25 @@ impl Acc {
 // ---------------------------------------------------------------------------
 // Scanner + parser
 // ---------------------------------------------------------------------------
+
+/// The `SHF_` names `INPUT_SECTION_FLAGS` can test.
+fn section_flag(name: &str) -> Option<u64> {
+    Some(match name {
+        "SHF_WRITE" => 0x1,
+        "SHF_ALLOC" => 0x2,
+        "SHF_EXECINSTR" => 0x4,
+        "SHF_MERGE" => 0x10,
+        "SHF_STRINGS" => 0x20,
+        "SHF_INFO_LINK" => 0x40,
+        "SHF_LINK_ORDER" => 0x80,
+        "SHF_OS_NONCONFORMING" => 0x100,
+        "SHF_GROUP" => 0x200,
+        "SHF_TLS" => 0x400,
+        "SHF_COMPRESSED" => 0x800,
+        "SHF_EXCLUDE" => 0x8000_0000,
+        _ => return None,
+    })
+}
 
 /// The segment types PHDRS can name, plus the `N` and `0xN` numeric forms
 /// the gABI leaves open.
@@ -1057,6 +1111,7 @@ struct State {
     rank: u32,
     next_assign_id: u32,
     next_data_id: u32,
+    next_overlay_id: u32,
     spec_flags: Vec<(bool, SortKind)>,
 }
 
@@ -1069,6 +1124,8 @@ struct Acc {
     insert: Option<Insert>,
     regions: Vec<MemoryRegion>,
     phdrs: Vec<PhdrDecl>,
+    /// `REGION_ALIAS("alias", "region")` pairs.
+    aliases: Vec<(String, String)>,
     saw_sections: bool,
 }
 
@@ -1226,9 +1283,12 @@ impl<'a> Parser<'a> {
                 | "OUTPUT"
                 | "STARTUP"
                 | "FORCE_COMMON_ALLOCATION"
-                | "NOCROSSREFS"
-                | "EXTERN"
-                | "INPUT_SECTION_FLAGS" => self.skip_parens()?,
+                | "EXTERN" => self.skip_parens()?,
+                // A check bald does not perform. Skipping it silently would
+                // answer "no cross references" without looking.
+                "NOCROSSREFS" | "NOCROSSREFS_TO" => {
+                    return Err(format!("{w} is not supported"));
+                }
                 "ASSERT" => {
                     let (e, msg) = self.assert_call()?;
                     acc.commands.push(Command::Assert(e, msg));
@@ -1371,7 +1431,19 @@ impl<'a> Parser<'a> {
                     self.eat(";");
                     self.include(&path, |p, acc| p.script_into(acc), acc)?;
                 }
-                "OVERLAY" | "VERSION" | "REGION_ALIAS" => {
+                // REGION_ALIAS("alias", "region"): another name for a
+                // region, so one script can serve boards whose memory is
+                // laid out differently.
+                "REGION_ALIAS" => {
+                    self.expect("(")?;
+                    let alias = self.word()?;
+                    self.expect(",")?;
+                    let target = self.word()?;
+                    self.expect(")")?;
+                    self.eat(";");
+                    acc.aliases.push((alias, target));
+                }
+                "OVERLAY" | "VERSION" => {
                     return Err(format!("{w} is not supported"));
                 }
                 _ => {
@@ -1539,7 +1611,13 @@ impl<'a> Parser<'a> {
                     )?;
                     out.append(&mut acc.commands);
                 }
-                "OVERLAY" => return Err("OVERLAY is not supported".into()),
+                // OVERLAY [addr] : [AT(lma)] { name { ... } ... } [>region]
+                // Desugars into one output section per member, marked as a
+                // group, plus the __load_start_/__load_stop_ symbols ld
+                // provides — which are just LOADADDR and SIZEOF of each.
+                "OVERLAY" => {
+                    self.overlay_command(out)?;
+                }
                 _ => {
                     // Either `symbol = expr;` or an output section.
                     self.pos = save;
@@ -1556,6 +1634,157 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `OVERLAY`: several sections that run at one address and are stored
+    /// at consecutive ones.
+    fn overlay_command(&mut self, out: &mut Vec<Command>) -> Result<(), String> {
+        let group = self.st.next_overlay_id;
+        self.st.next_overlay_id += 1;
+        self.skip_ws();
+        let addr = if self.peek() == Some(b':') {
+            None
+        } else {
+            Some(self.expr()?)
+        };
+        self.expect(":")?;
+        let mut at = None;
+        loop {
+            self.skip_ws();
+            if self.eat("{") {
+                break;
+            }
+            let w = self.ident()?;
+            match w.as_str() {
+                "AT" => {
+                    self.expect("(")?;
+                    at = Some(self.expr()?);
+                    self.expect(")")?;
+                }
+                "NOCROSSREFS" => return Err("NOCROSSREFS is not supported".into()),
+                other => return Err(format!("OVERLAY: unexpected `{other}`")),
+            }
+        }
+        let mut members: Vec<OutputSection> = Vec::new();
+        loop {
+            self.skip_ws();
+            if self.eat("}") {
+                break;
+            }
+            if self.eat(";") {
+                continue;
+            }
+            if self.pos >= self.src.len() {
+                return Err("unterminated OVERLAY".into());
+            }
+            let name = self.word()?;
+            let mut sec = self.output_section_body(name)?;
+            sec.overlay = Some(group);
+            members.push(sec);
+        }
+        if members.is_empty() {
+            return Err("an OVERLAY with no sections in it".into());
+        }
+        // The group's address and load address belong to its first section;
+        // the rest follow it.
+        members[0].addr = addr;
+        members[0].at = at;
+        // A trailing `>region` applies to every member, as it does in ld.
+        self.skip_ws();
+        if self.eat(">") {
+            let region = self.word()?;
+            for m in members.iter_mut() {
+                m.region = Some(region.clone());
+            }
+        }
+        let names: Vec<String> = members.iter().map(|m| m.name.clone()).collect();
+        for m in members {
+            out.push(Command::Output(m));
+        }
+        // The symbols ld provides for copying an overlay into place.
+        for name in names {
+            let ident: String = name
+                .trim_start_matches('.')
+                .chars()
+                .map(|c| if c.is_alphanumeric() { c } else { '_' })
+                .collect();
+            for (prefix, expr) in [
+                ("__load_start_", Expr::LoadAddr(name.clone())),
+                (
+                    "__load_stop_",
+                    Expr::Bin(
+                        BinOp::Add,
+                        Box::new(Expr::LoadAddr(name.clone())),
+                        Box::new(Expr::SizeOf(name.clone())),
+                    ),
+                ),
+            ] {
+                let id = self.st.next_assign_id;
+                self.st.next_assign_id += 1;
+                out.push(Command::Assign(Assign {
+                    id,
+                    name: format!("{prefix}{ident}"),
+                    expr,
+                    provide: true,
+                    hidden: false,
+                }));
+            }
+        }
+        Ok(())
+    }
+
+    /// The `{ ... }` of an output section description.
+    fn section_contents(&mut self, sec: &mut OutputSection) -> Result<(), String> {
+        loop {
+            self.skip_ws();
+            if self.eat("}") {
+                return Ok(());
+            }
+            if self.eat(";") {
+                continue;
+            }
+            if self.pos >= self.src.len() {
+                return Err(format!("unterminated body of section {}", sec.name));
+            }
+            sec.body.push(self.section_body_command()?);
+        }
+    }
+
+    /// One member of an `OVERLAY`: `name { contents } [:phdr] [=fill]` —
+    /// no address and no colon, since the group decides both.
+    fn output_section_body(&mut self, name: String) -> Result<OutputSection, String> {
+        let mut sec = OutputSection {
+            name_bytes: Box::leak(name.clone().into_bytes().into_boxed_slice()),
+            name,
+            addr: None,
+            align: None,
+            subalign: None,
+            noload: false,
+            region: None,
+            lma_region: None,
+            at: None,
+            fill: None,
+            phdrs: Vec::new(),
+            only_if_write: None,
+            overlay: None,
+            body: Vec::new(),
+        };
+        self.expect("{")?;
+        self.section_contents(&mut sec)?;
+        loop {
+            self.skip_ws();
+            if self.eat("=") {
+                sec.fill = Some(self.fill_value()?);
+                continue;
+            }
+            if self.peek() == Some(b':') {
+                self.pos += 1;
+                sec.phdrs.push(self.word()?);
+                continue;
+            }
+            break;
+        }
+        Ok(sec)
+    }
+
     fn output_section(&mut self, name: String) -> Result<OutputSection, String> {
         let mut sec = OutputSection {
             name_bytes: Box::leak(name.clone().into_bytes().into_boxed_slice()),
@@ -1570,6 +1799,7 @@ impl<'a> Parser<'a> {
             fill: None,
             phdrs: Vec::new(),
             only_if_write: None,
+            overlay: None,
             body: Vec::new(),
         };
         // Between the name and the `:` come an optional address expression
@@ -1630,19 +1860,7 @@ impl<'a> Parser<'a> {
                 _ => return Err(format!("unexpected `{w}` before the body of {}", sec.name)),
             }
         }
-        loop {
-            self.skip_ws();
-            if self.eat("}") {
-                break;
-            }
-            if self.eat(";") {
-                continue;
-            }
-            if self.pos >= self.src.len() {
-                return Err(format!("unterminated body of section {}", sec.name));
-            }
-            sec.body.push(self.section_body_command()?);
-        }
+        self.section_contents(&mut sec)?;
         // The trailer: `>region`, `AT>region`, `:phdr`, `=fill`.
         loop {
             self.skip_ws();
@@ -1734,7 +1952,14 @@ impl<'a> Parser<'a> {
                 self.eat(";");
                 return Ok(SecCommand::Fill(fill));
             }
-            "CREATE_OBJECT_SYMBOLS" | "CONSTRUCTORS" => {
+            // ld ignores CONSTRUCTORS when the output format has real
+            // sections, which ELF does: `.init_array` is where constructors
+            // live. Refusing it would reject scripts ld accepts.
+            "CONSTRUCTORS" => {
+                self.eat(";");
+                return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
+            }
+            "CREATE_OBJECT_SYMBOLS" => {
                 return Err(format!("{w} is not supported"));
             }
             _ => {}
@@ -1762,6 +1987,8 @@ impl<'a> Parser<'a> {
             common: false,
             keep: false,
             sort: SortKind::None,
+            want_flags: 0,
+            reject_flags: 0,
         };
         self.skip_ws();
         if self.peek() != Some(b'(') {
@@ -1852,8 +2079,28 @@ impl<'a> Parser<'a> {
                     }
                 }
                 "COMMON" => spec.common = true,
+                // INPUT_SECTION_FLAGS(SHF_MERGE & !SHF_STRINGS): the
+                // patterns after it match only sections with those flags.
                 "INPUT_SECTION_FLAGS" => {
-                    return Err("INPUT_SECTION_FLAGS is not supported".into());
+                    self.expect("(")?;
+                    loop {
+                        self.skip_ws();
+                        if self.eat(")") {
+                            break;
+                        }
+                        if self.eat("&") {
+                            continue;
+                        }
+                        let negated = self.eat("!");
+                        let name = self.word()?;
+                        let bit = section_flag(&name)
+                            .ok_or_else(|| format!("INPUT_SECTION_FLAGS: unknown flag `{name}`"))?;
+                        if negated {
+                            spec.reject_flags |= bit;
+                        } else {
+                            spec.want_flags |= bit;
+                        }
+                    }
                 }
                 _ => spec.sections.push(Pattern::parse(&w)),
             }
@@ -2340,7 +2587,7 @@ mod tests {
             .collect();
         assert_eq!(names, [".text", ".rodata", ".data", ".bss"]);
         assert_eq!(
-            sec.place("a.o", b".text.hot", false),
+            sec.place("a.o", b".text.hot", 0x2),
             Some(Place::Into {
                 name: b".text",
                 rank: 0,
@@ -2348,8 +2595,8 @@ mod tests {
                 keep: false
             })
         );
-        assert_eq!(sec.place("a.o", b".comment", false), Some(Place::Discard));
-        assert_eq!(sec.place("a.o", b".debug_info", false), None);
+        assert_eq!(sec.place("a.o", b".comment", 0x2), Some(Place::Discard));
+        assert_eq!(sec.place("a.o", b".debug_info", 0x2), None);
         assert!(matches!(sec.common_place(), Some(Place::Into { name, .. }) if name == b".bss"));
         let syms: Vec<_> = sec.symbols().iter().map(|s| s.0).collect();
         assert_eq!(syms, ["_data_start", "_end"]);
@@ -2359,8 +2606,8 @@ mod tests {
     fn input_specs_rank_in_document_order() {
         let s = parse("SECTIONS { .text : { *(.text.hot) *(.text .text.*) } }");
         let sec = s.sections.unwrap();
-        let hot = sec.place("a.o", b".text.hot", false).unwrap();
-        let cold = sec.place("a.o", b".text.cold", false).unwrap();
+        let hot = sec.place("a.o", b".text.hot", 0x2).unwrap();
+        let cold = sec.place("a.o", b".text.cold", 0x2).unwrap();
         match (hot, cold) {
             (Place::Into { rank: h, .. }, Place::Into { rank: c, .. }) => assert!(h < c),
             _ => panic!("both should be placed"),
@@ -2379,7 +2626,7 @@ mod tests {
              }",
         );
         let sec = s.sections.unwrap();
-        let p = sec.place("a.o", b".init_array.00100", false).unwrap();
+        let p = sec.place("a.o", b".init_array.00100", 0x2).unwrap();
         assert!(matches!(
             p,
             Place::Into {
@@ -2389,20 +2636,17 @@ mod tests {
             }
         ));
         assert!(sec.has_keep());
-        assert!(sec.place("/usr/lib/crtend.o", b".text", false).is_none());
-        assert!(sec.place("/usr/lib/crtbegin.o", b".text", false).is_some());
+        assert!(sec.place("/usr/lib/crtend.o", b".text", 0x2).is_none());
+        assert!(sec.place("/usr/lib/crtbegin.o", b".text", 0x2).is_some());
     }
 
     #[test]
     fn archive_members_match_by_either_half() {
         let s = parse("SECTIONS { .text : { libfoo.a(.text) } .data : { bar.o(.data) } }");
         let sec = s.sections.unwrap();
-        assert!(
-            sec.place("/usr/lib/libfoo.a(x.o)", b".text", false)
-                .is_some()
-        );
-        assert!(sec.place("/tmp/build/bar.o", b".data", false).is_some());
-        assert!(sec.place("/tmp/build/baz.o", b".data", false).is_none());
+        assert!(sec.place("/usr/lib/libfoo.a(x.o)", b".text", 0x2).is_some());
+        assert!(sec.place("/tmp/build/bar.o", b".data", 0x2).is_some());
+        assert!(sec.place("/tmp/build/baz.o", b".data", 0x2).is_none());
     }
 
     #[test]
@@ -2458,9 +2702,17 @@ mod tests {
                 "SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";",
                 "INCLUDE",
             ),
-            ("SECTIONS { OVERLAY 0x10 : { .a { *(.a) } } }", "OVERLAY"),
+            (
+                "SECTIONS { OVERLAY 0x10 : NOCROSSREFS { .a { *(.a) } } }",
+                "NOCROSSREFS",
+            ),
+            ("VERSION { { global: foo; }; }", "VERSION"),
             ("REGION_ALIAS(\"a\", \"b\")", "REGION_ALIAS"),
-            ("SECTIONS { .t : { CONSTRUCTORS } }", "CONSTRUCTORS"),
+            (
+                "SECTIONS { .t : { CREATE_OBJECT_SYMBOLS } }",
+                "CREATE_OBJECT_SYMBOLS",
+            ),
+            ("NOCROSSREFS(.a .b)", "NOCROSSREFS"),
             ("SECTIONS { .t : { *(.text) } :nodecl }", "PHDRS"),
             (
                 "SECTIONS { .t 0x100 : { *(.text) } } INSERT AFTER .data;",
@@ -2471,6 +2723,83 @@ mod tests {
             let e = Script::parse(src).unwrap_err();
             assert!(e.contains(needle), "{src}\n-> {e}");
         }
+    }
+
+    #[test]
+    fn overlay_desugars_into_sections_and_load_symbols() {
+        let s = parse(
+            "SECTIONS {
+               OVERLAY 0x1000 : AT ( 0x8000 )
+               {
+                 .over0 { *(.ov0) }
+                 .over1 { *(.ov1) }
+               } > ram
+             }",
+        );
+        let sec = s.sections.unwrap();
+        let names: Vec<_> = sec
+            .names()
+            .map(|n| String::from_utf8_lossy(n).into_owned())
+            .collect();
+        assert_eq!(names, [".over0", ".over1"]);
+        let a = sec.output(b".over0").unwrap();
+        let b = sec.output(b".over1").unwrap();
+        // One group; the first member carries the group's addresses, and
+        // both are allocated from the region the group named.
+        assert_eq!(a.overlay, b.overlay);
+        assert_eq!(a.addr, Some(Expr::Num(0x1000)));
+        assert_eq!(a.at, Some(Expr::Num(0x8000)));
+        assert_eq!(b.addr, None);
+        assert_eq!(b.at, None);
+        assert_eq!(a.region.as_deref(), Some("ram"));
+        assert_eq!(b.region.as_deref(), Some("ram"));
+        // And the symbols ld provides for copying one into place.
+        let syms: Vec<_> = sec.symbols().iter().map(|s| s.0.to_string()).collect();
+        assert_eq!(
+            syms,
+            [
+                "__load_start_over0",
+                "__load_stop_over0",
+                "__load_start_over1",
+                "__load_stop_over1"
+            ]
+        );
+        assert!(sec.symbols().iter().all(|s| s.1), "they are PROVIDEd");
+    }
+
+    #[test]
+    fn constructors_is_ignored_as_ld_ignores_it_for_elf() {
+        // ld's manual: CONSTRUCTORS does nothing for an output format with
+        // real sections. Rejecting it would refuse scripts ld accepts.
+        let s = parse("SECTIONS { .init_array : { CONSTRUCTORS KEEP(*(.init_array)) } }");
+        assert!(s.sections.unwrap().output(b".init_array").is_some());
+    }
+
+    #[test]
+    fn region_alias_and_input_section_flags_parse() {
+        let s = parse(
+            "MEMORY { flash : ORIGIN = 0x100, LENGTH = 4K }
+             REGION_ALIAS(\"CODE\", \"flash\");
+             SECTIONS {
+               .text : { *(.text*) } > CODE
+               .strings : { *(INPUT_SECTION_FLAGS(SHF_MERGE & SHF_STRINGS) .rodata*) }
+               .rodata : { *(.rodata*) }
+             }",
+        );
+        let sec = s.sections.unwrap();
+        assert_eq!(sec.region_of("CODE"), "flash");
+        assert_eq!(sec.region_of("flash"), "flash");
+        // A mergeable string section goes to .strings, a plain one does not.
+        const ALLOC: u64 = 0x2;
+        const MERGE_STRINGS: u64 = 0x10 | 0x20;
+        assert!(matches!(
+            sec.place("a.o", b".rodata.str1.1", ALLOC | MERGE_STRINGS),
+            Some(Place::Into { name, .. }) if name == b".strings"
+        ));
+        assert!(matches!(
+            sec.place("a.o", b".rodata.cst", ALLOC),
+            Some(Place::Into { name, .. }) if name == b".rodata"
+        ));
     }
 
     #[test]
@@ -2546,11 +2875,11 @@ mod tests {
         // A read-only .eh_frame goes to the first description, a writable
         // one to the second.
         assert!(matches!(
-            sec.place("a.o", b".eh_frame", false),
+            sec.place("a.o", b".eh_frame", 0x2),
             Some(Place::Into { name, .. }) if name == b".eh_frame"
         ));
         assert!(matches!(
-            sec.place("a.o", b".eh_frame", true),
+            sec.place("a.o", b".eh_frame", 0x3),
             Some(Place::Into { name, .. }) if name == b".eh_frame_rw"
         ));
     }
