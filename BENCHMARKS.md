@@ -50,6 +50,61 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 332): two-stage builds initialized in the wrong order
+
+A new fuzzer, `scripts/fuzz-init-order.py`, and two real defects behind it.
+
+Static initialization order is checkable only against a model. The linker sorts
+`.init_array.00101` ahead of `.init_array.00500` ahead of the plain
+`.init_array`, keeps input order inside each priority, builds `.fini_array` the
+same way for the runtime to walk backwards, and has to do all of it through
+archive extraction, partial links and `--gc-sections`. Every way of getting it
+wrong still links and still runs. The fuzzer generates units whose constructors
+and destructors announce themselves, links them in a shuffled order through a
+random combination of those paths, and compares the program's output against a
+model of the exact expected sequence. GNU ld validates the model first.
+
+It found a defect on the second case. Bald's relocatable output collapsed
+`.init_array.00101`, `.init_array.00150` and `.init_array.00500` into a single
+`.init_array` — the final-link rule, applied one stage too early. The number in
+the section name *is* the next link's sort key, so a `-r` stage spent it: the
+entries kept their order among themselves and lost it against every other
+object. A two-stage build ran a `constructor(500)` before an unprioritized one
+from another unit, linked cleanly, and exited 0. GNU ld keeps each priority
+section distinct in `-r` output for exactly this reason.
+
+Keeping the names uncovered a second defect underneath. The priority-sorting
+pass ends by *assigning* each array section's size from the contributions it
+recorded, and with the names preserved it now recorded none — so it zeroed a
+`.init_array` whose relocations were still being emitted. The observable was
+worse than the first bug: the program called a constructor at exit, where a
+destructor belonged. The pass is now skipped in relocatable links rather than
+run with nothing to do.
+
+The model needed one correction of its own, which GNU caught rather than Bald:
+`constructor(65535)` compiles to the plain `.init_array`, because 65535 is
+GCC's `DEFAULT_INIT_PRIORITY`. That spelling stays in the generated sources —
+it is now a coverage dimension asserting the linker agrees — and the model
+treats it as unprioritized.
+
+About 3,000 cases across four seeds are clean after the fixes, covering
+archives, unreferenced archive members, `--whole-archive`, partial links and
+section GC. The fuzzer joins the gate as the twenty-second.
+
+The full gate is green with 209 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-two subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf gate
+is flat — five of seven rows move by less than 0.005% — because the change
+touches only the serial walk a relocatable link takes.
+
+The control is round 331's shipping binary
+`d935fcb88db7b0cf16788d6c200fa1a1a105fd24c4646d837d31e2ce5562e05e`, rebuilt
+and hash-verified; this round ships
+`7b0156dcb4642ffa7e0f247ebaa3bd0832f9a2795c35d15b0a62d07ffd9a42ab`.
+The deterministic gate is `/tmp/bald-initorder-round332-perf-gate.txt` and the
+full-test log `/tmp/bald-initorder-round332-full-test.txt`.
+
 ## Update - 2026-08-18 (round 331): --no-eh-frame-hdr, and the write that ate the ELF magic
 
 The second flag round 329 put down. `--no-eh-frame-hdr` had produced a file

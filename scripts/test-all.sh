@@ -98,6 +98,7 @@ if [ "$FULL" = 1 ]; then
              fuzz-resolution-semantic.py fuzz-dynamic-semantic.py \
              fuzz-lto-resolution.py fuzz-incremental.py fuzz-tls-semantic.py \
              fuzz-script-sections.py fuzz-unwind-semantic.py \
+             fuzz-init-order.py \
              fuzz-response.py fuzz-macho.py \
              fuzz-macho-semantic.py fuzz-coff.py; do
         printf '  %-24s ' "$f"

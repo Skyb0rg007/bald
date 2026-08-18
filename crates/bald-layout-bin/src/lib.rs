@@ -2779,9 +2779,21 @@ pub fn bin_core(
                 has_eh_frame = true;
                 continue;
             }
-            let name = output_name(in_name);
+            let mut name = output_name(in_name);
             if name == b".init_array" || name == b".fini_array" {
-                priority_inputs.push((file_idx as u32, shndx as u32));
+                // A relocatable output is an input to a later link, and the
+                // number in `.init_array.00101` is that link's sort key.
+                // Collapsing the suffix here spends it: the entries keep
+                // their order among themselves and lose it against every
+                // other object, so a two-stage build initializes in the
+                // wrong order, still links, and still runs. GNU ld keeps
+                // each priority section distinct in `-r` output for exactly
+                // this reason. Only the final link may collapse them.
+                if relocatable {
+                    name = in_name;
+                } else {
+                    priority_inputs.push((file_idx as u32, shndx as u32));
+                }
             }
             let idx = if group_member[shndx] {
                 outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
@@ -3030,10 +3042,16 @@ fn finish_bin(
     // neither. Classification records their few contributors while it already
     // has each input name hot; do not rediscover them here by walking all 245k
     // placements in a mold self-link.
+    // Not in a relocatable link: there the priority sections keep their own
+    // names for the final link to sort, so nothing was recorded here — and
+    // this pass ends by ASSIGNING the section size from what it recorded, so
+    // running it with an empty contribution list zeroed a `.init_array` whose
+    // relocations were still emitted, and the runtime called a destructor
+    // where a constructor belonged.
     let targets: Vec<u32> = (0..outsecs.len() as u32)
         .filter(|&i| {
             let n = outsecs[i as usize].name;
-            n == b".init_array" || n == b".fini_array"
+            !relocatable && (n == b".init_array" || n == b".fini_array")
         })
         .collect();
     if !targets.is_empty() {
