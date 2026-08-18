@@ -97,15 +97,30 @@ information the next link could act on.
 The full gate is green with 214 integration tests, the AArch64/RISC-V
 differential sweeps, all 38 PE cases under Wine, all twenty-two subprocess
 fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
-executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf gate
-passes: six rows inside +0.05%, and w6null at +1.24% — the smallest load in the
-matrix, where the lazily-built survivor map's allocation is a measurable share
-of a 1.7M-instruction link and nothing else is.
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips.
+
+The perf gate passed with six rows inside +0.05% and w6null at +1.24%, and the
+first version of this entry blamed that row on the survivor map allocated by
+the fix above. That was wrong, and worth recording as wrong: w6null is a
+*cached relink* of mold, the survivor map lives in the relocatable writer, and
+the only shipped-code change this round is in that writer — the code cannot
+execute on that load at all. Re-running reproduced the row (+1.39%), so it was
+not noise either.
+
+What it was is the case round 320 documented: adding a dependency to a crate
+invalidates part of the profile, and the smallest load in the matrix resolves
+that at 1.7M instructions where the larger ones cannot. Re-selection settled
+it — the incumbent scored 1.45% worst-row against 0% for a fresh draw, and the
+adopted profile makes *every* row faster than the control, from -0.32% on w10
+to -1.46% on w1. A row that no code path can explain is a profile question, not
+a code question, and checking which one it is costs a single re-selection.
 
 The control is round 335's shipping binary
 `20b62f6715bf0d2f6e1f6d966f56ad40e8567df3daf7967c5f3e110736e7d443`, rebuilt
 and hash-verified; this round ships
-`2a7f0d898e2eb79958279ace000082b5c786d96310116ab8d943d5f789ee638e`.
+`d186875e6605cebfeb019610d4f9d81749e8c9383378d4386b4efc607ff05555`
+against profile
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
 The deterministic gate is `/tmp/bald-comdatdebug-round336-perf-gate.txt` and
 the full-test log `/tmp/bald-comdatdebug-round336-full-test.txt`.
 
