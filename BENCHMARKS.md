@@ -50,6 +50,69 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 327): --gc-sections was breaking C++ exceptions
+
+`fuzz-unwind-semantic.py` is the twenty-first subprocess fuzzer. Each case
+builds a call chain across translation units where a leaf throws and every
+frame either catches the thrown type, catches a different one, or has no
+handler; the program reports which frame caught, and an independent model of
+the chain predicts that exactly. Every case is then linked seven ways — plain,
+`--gc-sections` and through a relocatable partial link under both GNU ld and
+Bald, plus `--icf=all`, which is Bald's alone because GNU ld has no
+identical-code folding. Folding, collecting and merging must not change which
+handler runs.
+
+The first case found a crash, and it is the plainest defect this branch has
+had. A personality routine is reached through a `DW.ref.*` pointer that sits
+in a section of its own, named by nothing except a CIE. Bald's collector
+walked `.eh_frame` records and handled only FDEs — a CIE, which is the record
+with a zero CIE pointer, produced no edges at all — so that section was
+collected while the CIE pointing at it survived. The first `throw` then walked
+into a dead address: the crash lands inside `_Unwind_RaiseException` jumping
+to `0x00010102464c457f`, which is the ELF magic read as an address. Four lines
+of ordinary C++ compiled with `-ffunction-sections -fdata-sections` and linked
+with `--gc-sections` reproduce it, and GNU ld links the same inputs fine.
+
+The fix took two attempts, and the first is worth recording. Pinning the CIE's
+relocation target only when the symbol is local left the crash in place,
+because `DW.ref.__gxx_personality_v0` is a weak global: marking a symbol
+referenced records a *use*, not a *root*, and the section was still collected.
+The edge now pins the section holding the target whatever the symbol's
+binding.
+
+Three campaigns and the full gate covered 2,526 cases and 17,682 images, with
+1,476 handlers found mid-chain, 442 at the top of the chain, 608 exceptions
+escaping to `main` and 1,285 chains four frames or deeper. No further Bald
+finding occurred. A fixed regression links four lines of C++ with
+`--gc-sections` and checks both that the personality reference survives and
+that the throw finds its handler; it fails on the previous binary.
+
+Two model defects surfaced first, both caught by GNU ld disagreeing with the
+prediction rather than by inspection. The model had the outermost matching
+frame winning instead of the innermost, and it excluded the throwing frame
+from catching its own throw, which `try { throw E{}; } catch (const E &)`
+plainly does.
+
+The full gate is green with 204 integration tests, 22 aarch64 and 12 RISC-V
+checks, every native/cross/scale ELF check, all 38 PE comparisons and Wine
+executions, all twenty-one subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and executable corpus. The 77 macOS/SDK/lipo
+omissions and SQLite corpus omissions remain loud skips.
+
+W8 +0.93% and W10 +0.34%, every other row inside ±0.02%. Unlike rounds 323 and
+325, this one the source explains: keeping the personality reference alive
+leaves more sections live in a C++ link, which is what correctness requires
+and what GNU ld's own collected output contains. The profile is therefore not
+re-selected — a regression a change can account for is a cost, not a signal
+about the profile. The control is commit `690ac74`'s shipping binary
+`87a56d60a47ab0953020336eff2aa70f8d014e337bff4809a7da052c50a5de65`;
+this round ships
+`c200f3a78d48207c78eea2e8408a35af2d94a3bc70d80297a201c288cdfb2bd6`
+against profile
+`62aac7bad9263f0827a95f24b9a97a9b91098915731272717d60f962eb3c6e4c`.
+The deterministic gate is `/tmp/bald-unwind-round327-perf-gate.txt` and the
+full-test log is `/tmp/bald-unwind-round327-full-test.txt`.
+
 ## Update - 2026-08-18 (round 326): dynamic-symbol semantics on the other two architectures
 
 Rounds 313 through 318 built the dynamic-symbol fuzzer and it only ever linked
