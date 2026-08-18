@@ -50,6 +50,58 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 339): four seams checked, one fuzzer built
+
+The final-link differential ran out of findings this round, which is worth
+recording as an outcome rather than a gap. `.note.gnu.property` merges CET
+exactly as GNU ld does, including the AND rule that drops IBT and SHSTK when
+one input was built without them. Build-id notes agree. `.gnu.hash` resolves
+all 4,000 exported symbols of a generated library through `dlsym` with none
+missing or wrong. Symbol versioning agreed on every hand probe: default `@@`
+binding, an explicit `.symver` request for an older version, `dlvsym` per
+version, hidden symbols unreachable, and the VERDEF parent chain.
+
+The deferred `-z now` PLT consolidation from round 337 was measured before
+being built, and will not be built. GNU ld serves a symbol referenced by both
+a call and an address-take from one GOT slot where Bald adds a PLT entry and a
+`JUMP_SLOT`; on a hello-world that is one extra relocation, and Bald's own
+1.7 MB binary contains two `JUMP_SLOT`s in total. GOT-based PLT stubs are real
+work for a saving that rounds to nothing at this scale.
+
+What the hand probes cannot do is combine. `scripts/fuzz-version-binding.py`
+generates a library whose versions form an inheritance chain, spreads symbols
+across them — some in one version, some in several with exactly one default,
+some withheld from the version script entirely — and gives every
+implementation a distinct return value. The model then states exactly what each
+caller must observe: the executable's ordinary calls take the default, its
+`.symver` requests take the version named, `dlsym` follows the default,
+`dlvsym` names its own, and a hidden symbol answers nobody. The library's
+VERDEF chain and the executable's VERNEED are checked against the model too,
+because a correct runtime answer can still come from a table that says the
+wrong thing.
+
+It found nothing across 1,279 cases on four seeds, so the more useful thing to
+report is that its assertions are load-bearing. Perturbing the model to expect
+one more than the right value fails on GNU ld's own output at case 0; inverting
+the `dlvsym` comparison fails the same way with the probe's bit flag. A fuzzer
+that has never failed has not yet been shown to be capable of failing.
+
+Two harness bugs came first, both caught by GNU ld rejecting the input or
+disagreeing with the model: a version whose symbols are all hidden generates an
+empty `global:` list, which is a syntax error, and an executable's VERNEED
+names glibc's versions alongside the library's, which the model does not
+describe.
+
+The full gate is green with 216 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-three subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips.
+
+No shipped code changed this round — the additions are a fuzzer and its gate
+registration — so the binary is byte-identical to round 338's
+`0d638613c7c9e56007897d6f825d2d3fc7d7823d389ccf0c0ea550e2eadefcca`, verified by
+rebuilding it, and there is no perf gate to run.
+
 ## Update - 2026-08-18 (round 338): a hook nothing could ever bind
 
 The final-link differential moved from `.dynamic` to `.dynsym`, versioning and
