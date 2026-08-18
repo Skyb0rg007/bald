@@ -50,6 +50,59 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-18 (round 338): a hook nothing could ever bind
+
+The final-link differential moved from `.dynamic` to `.dynsym`, versioning and
+program headers. Versioning matched everywhere. The symbol tables did not:
+GNU ld's executables carry `__gmon_start__`, `_ITM_registerTMCloneTable` and
+`_ITM_deregisterTMCloneTable` as weak undefined entries, and Bald's carried
+none of them.
+
+Those three are weak undefined references in crtbegin — nothing defines them at
+link time, and the startup code asks at *runtime* whether anything did. That is
+how profiling and the GCC transactional-memory runtime attach themselves. Bald
+resolved each to zero at link time and dropped it, so the question was answered
+"no" forever. The demonstration is one command: with a preloaded library
+defining `__gmon_start__`, a GNU-linked program calls it and a Bald-linked one
+does not.
+
+A referenced weak undefined symbol now stays dynamic when a loader is in the
+picture — a shared library, or an executable linked against one. It gets the
+`WEAK`/`UND` dynsym entry the writer already knew how to emit, and a `GLOB_DAT`
+slot for the loader to fill. Bald now produces the same three entries and the
+same three relocations as GNU ld, and the preloaded hook runs. A static link
+has nobody to ask and is deliberately excluded, as is a static PIE, which
+relocates itself; a regression test covers both halves.
+
+Calls to weak undefined symbols are deliberately left resolving to zero. A
+canonical PLT for one would publish an address in `.dynsym` for a symbol with
+no definition, which is the one thing that turns "unbound" into "wrongly
+bound", and no observed case needs it.
+
+`PT_PHDR` in shared libraries was the other difference, and it is not a defect.
+GNU ld omits it there; gold, lld and Bald all emit it. With the consensus
+against BFD and nothing behavioural at stake, it stays.
+
+Two of the differences this sweep first reported were artifacts of reading
+`readelf` output, not of the linker: a versioned symbol prints as
+`printf@GLIBC_2.2.5 (2)`, so the last field is a version index rather than the
+name. That is the second parser of this kind to get caught out by a trailing
+column — the same lesson as round 335's binding column, and the check is worth
+no more than its parse.
+
+The full gate is green with 216 integration tests, the AArch64/RISC-V
+differential sweeps, all 38 PE cases under Wine, all twenty-two subprocess
+fuzzers, the 595-cycle incremental soak, byte-identical self-host and the
+executable corpus; 77 macOS/SDK/lipo omissions remain loud skips. The perf gate
+passes with every row inside +0.14%.
+
+The control is round 337's shipping binary
+`46b43ed0b459499f4f9921717245d647a61e3ffd63ed83066c516d71ebc00fce`, rebuilt
+and hash-verified; this round ships
+`0d638613c7c9e56007897d6f825d2d3fc7d7823d389ccf0c0ea550e2eadefcca`.
+The deterministic gate is `/tmp/bald-weakundef-round338-perf-gate.txt` and the
+full-test log `/tmp/bald-weakundef-round338-full-test.txt`.
+
 ## Update - 2026-08-18 (round 337): three tags the loader reads
 
 The partial-link seam came up clean on every structural property, so the same

@@ -574,6 +574,11 @@ pub fn build_global_flags(
     files: &[FileRef],
     resolution: &Resolution,
     preemptible: &GlobalSet,
+    // Is there a runtime loader that could still bind an undefined symbol?
+    // True for a shared library and for an executable linked against one;
+    // false for a static link and a static PIE, which relocate themselves
+    // and have nobody to ask.
+    loader_present: bool,
 ) -> Vec<u8> {
     use rayon::prelude::*;
     resolution
@@ -603,6 +608,13 @@ pub fn build_global_flags(
                         f |= GF_RELAXABLE;
                     }
                 }
+                // A weak undefined symbol is not nothing: with a loader in
+                // the picture some other object may define it, which is how
+                // `__gmon_start__` and the `_ITM_*` hooks work. Resolving it
+                // to zero at link time and dropping it from .dynsym made
+                // those hooks permanently unbindable — a preloaded definition
+                // was ignored where GNU ld's output called it.
+                Definition::WeakUndef if loader_present => f |= GF_INTERPOSABLE,
                 Definition::Absolute(_) | Definition::WeakUndef | Definition::DeferredUndef => {}
             }
             if f & GF_DYNAMIC != 0 || preempt {

@@ -534,7 +534,8 @@ pub fn scan_prepare(
     // below — the scan's hottest loads were the three-deep resolution
     // chains this replaces.
     pmark("preempt+ifunc");
-    let gflags = bald_reloc::build_global_flags(files, resolution, &preemptible);
+    let loader_present = shared || !dsos.is_empty();
+    let gflags = bald_reloc::build_global_flags(files, resolution, &preemptible, loader_present);
     pmark("gflags");
     // A fully static link has no interposable symbol anywhere; the scan's
     // fast path skips import collection wholesale on that basis.
@@ -822,6 +823,18 @@ pub fn build_dynamic_shape(
             let g = &resolution.globals[gidx as usize];
             // A gidx lands here either as a DSO import or as a preemptible
             // export of this shared library (interposable_gidx).
+            // A referenced weak undefined symbol earns its dynsym entry (the
+            // writer emits WEAK/NOTYPE/UND) and, for a GOT reference, a
+            // GLOB_DAT slot the loader fills if anything defines it. Calls
+            // are left alone: they resolve to zero as before, which is the
+            // one case a canonical PLT would turn into a published address
+            // for a symbol that has no definition.
+            if matches!(g.def, bald_resolve::Definition::WeakUndef) {
+                if f.got {
+                    d.glob_dat.push(gidx);
+                }
+                continue;
+            }
             let (sym_type, size, is_import) = match g.def {
                 bald_resolve::Definition::Dynamic { sym_type, size, .. } => (sym_type, size, true),
                 bald_resolve::Definition::Section(r) => {
