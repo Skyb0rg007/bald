@@ -500,10 +500,13 @@ the format comes from the objects — but does *check*: a script written for
 another machine is refused rather than applied to this one.
 
 `CONSTRUCTORS` is accepted and ignored, which is what ld does for an output
-format with real sections. Refused by name: `NOCROSSREFS`/`NOCROSSREFS_TO`
-(a check bald does not perform, and skipping it silently would answer "no
-cross references" without looking), `CREATE_OBJECT_SYMBOLS`, and a
-`VERSION` command inside a script (`--version-script` covers it).
+format with real sections. A script with no SECTIONS at all — only symbol
+assignments — defines those symbols against bald's own layout, where ld
+would replace its default script with the empty one and produce an image
+with no segments. Refused by name: `NOCROSSREFS`/`NOCROSSREFS_TO` (a check
+bald does not perform, and skipping it silently would answer "no cross
+references" without looking), `CREATE_OBJECT_SYMBOLS`, and a `VERSION`
+command inside a script (`--version-script` covers it).
 
 Two deliberate differences from ld, both documented rather than papered
 over: an input section a script's spec claims is placed whole instead of

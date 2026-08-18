@@ -1025,9 +1025,21 @@ impl Acc {
                 phdrs: self.phdrs,
             });
         } else if !self.commands.is_empty() {
-            return Err(
-                "symbol assignments outside a SECTIONS command are not supported".to_string(),
-            );
+            // Assignments and nothing else: a script that only defines
+            // symbols. Nothing is placed, so it behaves like an INSERT with
+            // no anchor — the layout is the linker's, and the values come
+            // from the walk over it.
+            self.script.sections = Some(Sections {
+                commands: self.commands,
+                spec_flags: st.spec_flags,
+                insert: Some(Insert {
+                    after: true,
+                    section: String::new(),
+                }),
+                regions: self.regions,
+                aliases: self.aliases,
+                phdrs: self.phdrs,
+            });
         } else if !self.regions.is_empty() || !self.phdrs.is_empty() {
             return Err(
                 "a MEMORY or PHDRS command without a SECTIONS command places nothing".to_string(),
@@ -1492,8 +1504,13 @@ impl<'a> Parser<'a> {
                     self.eat(";");
                     acc.aliases.push((alias, target));
                 }
-                "OVERLAY" | "VERSION" => {
-                    return Err(format!("{w} is not supported"));
+                "OVERLAY" => {
+                    return Err("OVERLAY belongs inside a SECTIONS command".into());
+                }
+                "VERSION" => {
+                    return Err("a VERSION command inside a script is not supported (use \
+                         --version-script)"
+                        .into());
                 }
                 _ => {
                     // The only other thing a top-level statement can be is a
