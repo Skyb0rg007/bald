@@ -1320,6 +1320,12 @@ pub struct ObjectFile {
     /// an unstamped image showed `<OS specific>: 10` where GNU ld's said
     /// `UNIQUE`, and reported no IFUNC symbols at all.
     pub gnu_osabi: bool,
+    /// This object has at least one `.gnu.linkonce.*` section — vague
+    /// linkage from before section groups. Answered while parse is already
+    /// looking at each section's name for `.gnu.lto_`, so the dedup pass
+    /// can skip every object (which is all of them, in practice) that has
+    /// none.
+    pub has_linkonce: bool,
     pub sections: &'static [Shdr],
     pub shstrtab: &'static [u8],
     pub symbols: &'static [Sym],
@@ -1447,6 +1453,7 @@ impl ObjectFile {
         let mut any_rela = false;
         let mut any_compressed = false;
         let mut any_lto_name = false;
+        let mut has_linkonce = false;
         for (i, shdr) in sections.iter().enumerate() {
             // `.gnu.lto_*` marks LTO intermediate representation. When the
             // caller asked for the probe (the expansion path, where a plugin
@@ -1458,11 +1465,16 @@ impl ObjectFile {
             // proved the member has no `.gnu.lto_*` section (members that do
             // are routed to the plugin instead), so do not repeat the prefix
             // probe over every section during their full materialization.
-            if prehashed_globals.is_none() && nm.starts_with(b".gnu.lto_") {
-                if probe_lto {
-                    return Ok(None);
+            // `.gnu.lto_` and `.gnu.linkonce.` share their first six bytes,
+            // so the common case pays one comparison for both.
+            if nm.starts_with(b".gnu.l") {
+                if prehashed_globals.is_none() && nm.starts_with(b".gnu.lto_") {
+                    if probe_lto {
+                        return Ok(None);
+                    }
+                    any_lto_name = true;
                 }
-                any_lto_name = true;
+                has_linkonce |= nm.starts_with(b".gnu.linkonce.");
             }
             if shdr.sh_flags & SHF_COMPRESSED != 0 || nm.starts_with(b".zdebug_") {
                 any_compressed = true;
@@ -1810,6 +1822,7 @@ impl ObjectFile {
             e_machine: ehdr.e_machine,
             e_flags: ehdr.e_flags,
             gnu_osabi: ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
+            has_linkonce,
             sections,
             shstrtab,
             symbols,

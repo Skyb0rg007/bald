@@ -642,10 +642,14 @@ groups: one section per definition, named after it, first one wins. bald had
 no rule for it, so a second copy of an inline function was a duplicate-symbol
 error — an object from an older toolchain simply did not link. Dedup runs
 next to the COMDAT pass, before resolution, where the error would otherwise
-be raised. The gate is a substring search for `.gnu.linkonce.` in each
-object's section-name table (a few hundred bytes, negative for everything a
-current compiler emits), so a link without such a section pays that and
-nothing else; only the objects that pass it have their section names walked.
+be raised. The gate costs nothing: parse already looks at every section's
+name — it has to, for `.gnu.lto_`, which shares the first six bytes — so it
+answers "does this object have one" there, and the pass skips every object
+that does not. The two shapes tried first were not free: a substring search
+over each object's name table cost 1.3 ms on the 245k-section mold self-link,
+and one 8-byte comparison per section still cost 0.4 ms, because the names
+are scattered and touching them at all is the expense. A paired A/B against
+the pre-session binary caught it as a 6% regression before it shipped.
 The surviving section is then collected into the ordinary output section for
 its kind — `.gnu.linkonce.t.*` into `.text`, and so on — as ld's default
 script does, instead of standing as a one-function output section.
