@@ -325,6 +325,10 @@ work.
   `.note.package` in a core dump and how anything reads a note in an image
   with no section headers — so notes that sit together and agree on
   alignment share one, exactly as ld groups them
+- **`.gnu.linkonce.*`** — COMDAT before section groups — deduplicates by
+  name (first one wins, symbols and all) and lands in the ordinary section
+  for its kind, so an object from an older toolchain links instead of
+  failing with a duplicate symbol
 - **What an object says about its own sections is acted on**: SHF_EXCLUDE
   keeps a section out of the final image (and in a `-r` output, where it
   still has a reader), and `.gnu.warning.SYM` is delivered as the warning it

@@ -1153,6 +1153,26 @@ fn output_name(name: &'static [u8]) -> &'static [u8] {
             return p;
         }
     }
+    // `.gnu.linkonce.t.foo` is a vague-linkage definition from before section
+    // groups, and the letter after the prefix says what kind it is. ld's
+    // default script collects each into the ordinary section for its kind,
+    // and a `.gnu.linkonce.t.*` left standing on its own would be a separate
+    // one-function output section per definition.
+    if let Some(rest) = name.strip_prefix(b".gnu.linkonce.".as_slice())
+        && let Some(kind) = rest.split(|&b| b == b'.').next()
+    {
+        return match kind {
+            b"t" => b".text",
+            b"r" => b".rodata",
+            b"d" | b"s" => b".data",
+            b"b" | b"sb" => b".bss",
+            b"l" => b".ldata",
+            b"lr" => b".lrodata",
+            b"lb" => b".lbss",
+            b"wi" => b".debug_info",
+            _ => name,
+        };
+    }
     name
 }
 

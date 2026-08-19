@@ -626,6 +626,19 @@ removes the output. That last one only works if every warning goes through
 one counter, so they do — `bald_args::warn`, including the ones the parallel
 phases raise.
 
+**`.gnu.linkonce.*`.** The vague-linkage mechanism that predates section
+groups: one section per definition, named after it, first one wins. bald had
+no rule for it, so a second copy of an inline function was a duplicate-symbol
+error — an object from an older toolchain simply did not link. Dedup runs
+next to the COMDAT pass, before resolution, where the error would otherwise
+be raised. The gate is a substring search for `.gnu.linkonce.` in each
+object's section-name table (a few hundred bytes, negative for everything a
+current compiler emits), so a link without such a section pays that and
+nothing else; only the objects that pass it have their section names walked.
+The surviving section is then collected into the ordinary output section for
+its kind — `.gnu.linkonce.t.*` into `.text`, and so on — as ld's default
+script does, instead of standing as a one-function output section.
+
 **SHF_EXCLUDE and `.gnu.warning.SYM`.** Both are an object telling the
 linker something about a section, and bald was copying both into the output
 instead: an `SHF_EXCLUDE` section says "not in the final link" (it exists for
