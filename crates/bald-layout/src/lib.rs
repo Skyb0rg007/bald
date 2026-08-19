@@ -163,7 +163,10 @@ fn compute_inner(
         files, dsos, resolution, discarded, opts, None, &empty, pre, folds,
     )?;
     if opts.arch == Arch::Riscv64 {
-        return relax_layout(files, dsos, resolution, discarded, opts, layout);
+        return match opts.relax {
+            true => relax_layout(files, dsos, resolution, discarded, opts, layout),
+            false => Ok(layout),
+        };
     }
     if opts.arch != Arch::Aarch64 {
         return Ok(layout);
@@ -537,7 +540,14 @@ fn assign_addresses(
                 if p.out_sec >= MERGE_SEC {
                     continue;
                 }
-                let n = obj.relas_for(shndx)?.len();
+                let relas = obj.relas_for(shndx)?;
+                // A relocation whose instruction relaxation deleted has
+                // nothing left to describe, and is not emitted; the section
+                // is sized without it (see the entry loop below).
+                let n = match deletions.section(fi as u32, shndx as u32) {
+                    None => relas.len(),
+                    Some(sd) => relas.iter().filter(|r| !sd.erased(r.r_offset)).count(),
+                };
                 if n != 0 {
                     *counts.entry(p.out_sec).or_default() += n;
                 }
@@ -1173,6 +1183,34 @@ fn assign_addresses(
         .map(|s| s.addr + s.size)
         .max()
         .unwrap_or(base);
+    // riscv64's GP anchor, shared by the two places that need it: the value
+    // of `__global_pointer$` itself, and the relaxation pass, which may only
+    // turn an absolute access into a gp-relative one when the link really
+    // does define the register's contents.
+    let gp_anchor = || {
+        by_name
+            .get(b".sdata".as_slice())
+            .or_else(|| by_name.get(b".data".as_slice()))
+            .map(|&i| outsecs[i as usize].addr)
+            .unwrap_or(bss_start)
+            .wrapping_add(0x800)
+    };
+    // Only when something referenced the name, because that reference is
+    // what puts the value in `gp` at runtime: the startup code's
+    // `la gp, __global_pointer$`. Nothing referencing it means nothing sets
+    // it, and a gp-relative instruction would read from a garbage register.
+    // Not in a shared library: `gp` is loaded once by the executable's
+    // startup code and points at *its* small-data window, so an access
+    // inside a library that named gp would read the wrong module's data.
+    // (A PIE is fine — its own startup sets gp, and the library's data and
+    // gp move together.)
+    let gp_addr = (arch == Arch::Riscv64
+        && opts.relax_gp
+        && !opts.shared
+        && resolution
+            .lookup(b"__global_pointer$")
+            .is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
+    .then(gp_anchor);
     let array_bounds = |name: &[u8]| -> (u64, u64) {
         by_name
             .get(name)
@@ -1452,8 +1490,7 @@ fn assign_addresses(
                         (
                             Sym {
                                 st_name: 0,
-                                st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4)
-                                    | sym_type,
+                                st_info: (if weak { STB_WEAK } else { STB_GLOBAL } << 4) | sym_type,
                                 st_other: 0,
                                 st_shndx: SHN_UNDEF,
                                 st_value: 0,
@@ -1483,12 +1520,7 @@ fn assign_addresses(
                         b"_TLS_MODULE_BASE_" => tls_vaddr,
                         // riscv64 GP anchor. GNU ld sets __global_pointer$ to
                         // __SDATA_BEGIN__ + 0x800 so gp+/-2KiB covers it.
-                        b"__global_pointer$" => by_name
-                            .get(b".sdata".as_slice())
-                            .or_else(|| by_name.get(b".data".as_slice()))
-                            .map(|&i| outsecs[i as usize].addr)
-                            .unwrap_or(bss_start)
-                            .wrapping_add(0x800),
+                        b"__global_pointer$" => gp_anchor(),
                         b"_DYNAMIC" => array_bounds(b".dynamic").0,
                         b"__init_array_start" => array_bounds(b".init_array").0,
                         b"__init_array_end" => array_bounds(b".init_array").1,
@@ -1620,9 +1652,7 @@ fn assign_addresses(
             // An undefined symbol names something this link did not define;
             // dropping it would leave the reference unattributable, and ld
             // keeps those too.
-            sym.is_undef()
-                || retain.contains(name)
-                || needed.get(gidx).copied().unwrap_or(false)
+            sym.is_undef() || retain.contains(name) || needed.get(gidx).copied().unwrap_or(false)
         };
         match &mut global_records {
             GlobalRecords::General(records) => {
@@ -1927,7 +1957,31 @@ fn assign_addresses(
                         continue;
                     };
                     let sec_addr = outsecs[p.out_sec as usize].addr;
+                    // Relaxation moved this section's bytes about: a
+                    // surviving record points at where its instruction ended
+                    // up, and a record whose instruction is gone is dropped.
+                    let sec_dels = deletions.section(fi as u32, shndx as u32);
                     for rela in obj.relas_for(shndx)? {
+                        if sec_dels.is_some_and(|sd| sd.erased(rela.r_offset)) {
+                            continue;
+                        }
+                        let r_offset = match sec_dels {
+                            Some(sd) => sd.remap(rela.r_offset),
+                            None => rela.r_offset,
+                        };
+                        // A call whose `jalr` relaxation removed is a `jal`
+                        // now, and that is what the record has to say: a
+                        // consumer applying a CALL_PLT to a single
+                        // instruction would write over what follows it.
+                        let rtype = match rela.rtype() {
+                            t @ (R_RISCV_CALL | R_RISCV_CALL_PLT)
+                                if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 4)) =>
+                            {
+                                let _ = t;
+                                R_RISCV_JAL
+                            }
+                            t => t,
+                        };
                         let si = rela.sym() as usize;
                         let (sym, extra) = if si == 0 {
                             (0, 0)
@@ -1995,8 +2049,8 @@ fn assign_addresses(
                             (global_sym[gidx as usize], 0)
                         };
                         buckets[slot].push(Rela {
-                            r_offset: sec_addr + p.offset + rela.r_offset,
-                            r_info: ((sym as u64) << 32) | rela.rtype() as u64,
+                            r_offset: sec_addr + p.offset + r_offset,
+                            r_info: ((sym as u64) << 32) | rtype as u64,
                             r_addend: rela.r_addend + extra,
                         });
                     }
@@ -2116,6 +2170,7 @@ fn assign_addresses(
         pie: pic,
         tls,
         tp_addr,
+        gp_addr,
         file_data_end,
         phnum,
         script_writes,
@@ -2166,8 +2221,8 @@ fn relocation_globals(
     placements: &[&'static mut [Placement]],
     resolution: &bald_resolve::Resolution,
 ) -> Result<Vec<bool>> {
-    let per_file: Vec<Vec<u32>> = bald_input::par_collect_ok(
-        files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
+    let per_file: Vec<Vec<u32>> =
+        bald_input::par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
             let mut named = Vec::new();
             for (shndx, p) in placements[fi].iter().enumerate() {
                 if p.out_sec >= DROPPED {
@@ -2181,8 +2236,7 @@ fn relocation_globals(
                 }
             }
             Ok(named)
-        }),
-    )?;
+        }))?;
     let mut needed = vec![false; resolution.globals.len()];
     for file in &per_file {
         for &gidx in file {
@@ -2199,10 +2253,7 @@ fn relocation_globals(
 /// which is the difference between reading a script that says
 /// `PROVIDE(__ref_stack_chk_guard = __stack_chk_guard)` in a configuration
 /// with neither symbol, and failing on it.
-fn provided_syms(
-    sc: &bald_script::Sections,
-    resolution: &Resolution,
-) -> FxHashSet<Vec<u8>> {
+fn provided_syms(sc: &bald_script::Sections, resolution: &Resolution) -> FxHashSet<Vec<u8>> {
     sc.symbols()
         .iter()
         .filter(|(_, provide, _)| *provide)

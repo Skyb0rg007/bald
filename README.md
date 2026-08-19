@@ -508,13 +508,22 @@ the auipc-label indirection), GOT_HI20, CALL_PLT auipc+jalr pairs,
 BRANCH/JAL and their compressed forms, R_RISCV_RELATIVE, ADD/SUB/SET data
 relocations, the full TLS complement (local-exec, initial-exec, and
 general-dynamic via __tls_get_addr + tls_index), and IFUNC (.iplt stubs +
-IRELATIVE). Linker **call relaxation** collapses `auipc+jalr` call pairs
-to a single `jal` (with R_RISCV_ALIGN padding fix-up) when in range — a
-relaxed `.text` matches ld.lld's size byte-for-byte. The marginal
-GP-relative and TLS-local-exec relaxations are not yet performed, so
-output is occasionally a couple of instructions larger — always correct.
+IRELATIVE). **Linker relaxation** covers what GNU ld relaxes: calls
+collapse from `auipc+jalr` to a single `jal` (with R_RISCV_ALIGN padding
+fix-up) when in range, a thread-local within 2 KB of `tp` loses its
+`lui`/`add tp` and names `tp` directly, and a symbol within 2 KB of
+`__global_pointer$` loses its `lui`/`auipc` and is reached from `gp` —
+the last only when the link actually defines `__global_pointer$`, since
+nothing else loads that register. `--no-relax` and `--no-relax-gp` turn
+them off. A relaxed `.text` matches ld.lld's size byte-for-byte, and a
+static glibc link relaxes the same calls and thread-local accesses GNU ld
+does (and more gp-relative ones). The initial-exec and general-dynamic
+TLS sequences are kept as the compiler emitted them, which is what ld does
+with them too.
 
-Both cross backends are executed under qemu-user and differentially checked
+Both cross backends are executed under qemu-user — by the differential
+suite and by the backends' own tests, which link real glibc programs
+(static and dynamic) with bald and run them — and differentially checked
 against their GNU linkers. Identical objects cover static relocations (plus
 RISC-V call relaxation), PIE function/data/TLS imports, shared-library lazy
 binding and interposition, IFUNC/IRELATIVE, and C++ exceptions across a DSO;

@@ -66,11 +66,20 @@ pub struct Placement {
 #[derive(Clone, PartialEq, Eq)]
 pub struct SectionDels {
     pub dels: Vec<(u32, u32)>,
+    /// Input offsets of the low-part instructions whose high part was
+    /// deleted, each with the base register it now reads from: `gp` (x3) for
+    /// a small-data access, `tp` (x4) for a thread-local one. Sorted by
+    /// offset. Empty unless riscv64 relaxation rewrote such an access.
+    pub rebase: Vec<(u32, u8)>,
     cum: Vec<u32>,
 }
 
 impl SectionDels {
     pub fn new(dels: Vec<(u32, u32)>) -> Self {
+        Self::with_rebase(dels, Vec::new())
+    }
+
+    pub fn with_rebase(dels: Vec<(u32, u32)>, rebase: Vec<(u32, u8)>) -> Self {
         let mut cum = Vec::with_capacity(dels.len() + 1);
         let mut acc = 0u32;
         cum.push(0);
@@ -78,7 +87,39 @@ impl SectionDels {
             acc += c;
             cum.push(acc);
         }
-        SectionDels { dels, cum }
+        SectionDels { dels, rebase, cum }
+    }
+
+    /// Whether a deletion begins exactly at `off` — i.e. whether the
+    /// instruction that was there is gone.
+    #[inline]
+    pub fn deleted_at(&self, off: u64) -> bool {
+        self.dels
+            .binary_search_by_key(&(off as u32), |&(o, _)| o)
+            .is_ok()
+    }
+
+    /// Whether relaxation left this relocation site with nothing an emitted
+    /// record could describe: the instruction was deleted, or it now reads
+    /// from `gp`/`tp` and no relocation type spells that. GNU ld writes
+    /// R_RISCV_NONE over such records; bald leaves them out, so every record
+    /// it emits describes the image.
+    #[inline]
+    pub fn erased(&self, off: u64) -> bool {
+        self.deleted_at(off) || self.rebased(off).is_some()
+    }
+
+    /// The base register the low part at input offset `off` now reads from,
+    /// if relaxation rebased it.
+    #[inline]
+    pub fn rebased(&self, off: u64) -> Option<u8> {
+        if self.rebase.is_empty() {
+            return None;
+        }
+        self.rebase
+            .binary_search_by_key(&(off as u32), |&(o, _)| o)
+            .ok()
+            .map(|i| self.rebase[i].1)
     }
 
     /// Output offset of the input byte at `off` within this section. Binary
@@ -710,6 +751,10 @@ pub struct Layout {
     /// past the (aligned) end of the block; variables sit at negative
     /// offsets. 0 when there is no TLS.
     pub tp_addr: u64,
+    /// riscv64's `__global_pointer$`, when the link defines it: the anchor a
+    /// gp-relative access is measured from. `None` on every other target,
+    /// and on a riscv link where nothing set the register up.
+    pub gp_addr: Option<u64>,
     /// Image base address (0 for PIE).
     pub base: u64,
     /// Loadable-segment alignment (-z max-page-size; default PAGE).
@@ -1227,6 +1272,11 @@ pub struct Options<'a> {
     /// Bare `--unique`: every orphan input section gets its own output
     /// section.
     pub unique_orphans: bool,
+    /// riscv64 linker relaxation, and its gp-relative half (`--no-relax`,
+    /// `--no-relax-gp`). Both on by default; neither means anything on a
+    /// target that does not relax.
+    pub relax: bool,
+    pub relax_gp: bool,
     /// `--check-sections`: refuse an image whose allocated sections overlap.
     pub check_sections: bool,
     /// `--emit-relocs`: keep the input relocations in the output.

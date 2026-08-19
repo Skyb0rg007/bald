@@ -851,6 +851,13 @@ pub struct Args {
     /// Bare `--unique`: every ORPHAN input section — one no linker script
     /// names — gets an output section of its own.
     pub unique_orphans: bool,
+    /// riscv64 linker relaxation (`--no-relax` turns it off), and its
+    /// gp-relative half on its own (`--no-relax-gp`). Both on by default, as
+    /// in GNU ld. ld splits the gp form out because an access rewritten to
+    /// read from `gp` is only correct if the program really does load that
+    /// register. Neither means anything on a target that does not relax.
+    pub relax: bool,
+    pub relax_gp: bool,
     /// `--no-define-common` / `INHIBIT_COMMON_ALLOCATION`: do not give common
     /// symbols addresses. Only meaningful for a shared library, where they
     /// become imports the loader binds to whoever does define them — which is
@@ -1150,6 +1157,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut inhibit_common = false;
     let mut default_symver = false;
     let mut unique_orphans = false;
+    let mut relax = true;
+    let mut relax_gp = true;
     let mut remap_inputs: Vec<(String, String)> = Vec::new();
     let mut why_live: Vec<String> = Vec::new();
     let mut dependent_libraries = true;
@@ -1997,6 +2006,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 next(&arg)?;
             }
             "-dynamic-linker" | "--dynamic-linker" => dynamic_linker = next(arg)?.to_string(),
+            // Relaxation, on by default on riscv64 and off everywhere else
+            // because nothing else relaxes.
+            "--relax" => relax = true,
+            "--no-relax" => relax = false,
+            "--relax-gp" => relax_gp = true,
+            "--no-relax-gp" => relax_gp = false,
             "--as-needed" => as_needed = true,
             "--no-as-needed" => as_needed = false,
             "--whole-archive" => whole_archive = true,
@@ -2007,7 +2022,6 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // correctness of bald's output, only diagnostics or micro-layout.
             "--warn-common" | "--no-warn-common" | "--warn-once"
             | "--no-warn-mismatch" | "--sort-common"
-            | "--relax" | "--no-relax"
             | "--no-add-needed" | "--no-copy-dt-needed-entries"
             | "--no-ld-generated-unwind-info"
             // Advisory too: these ask the linker to trade memory for speed,
@@ -2313,18 +2327,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--fortran-common"
             | "--ignore-function-address-equality"
             | "--no-optimize-bb-jumps"
-            | "--no-relax-gp"
             | "--mmap-output-file"
             | "--fat-lto-objects"
             | "--no-warn-ifunc-textrel"
             | "--warn-ifunc-textrel" => {}
             s if s.starts_with("--warn-backrefs-exclude") || s.starts_with("--rsp-quoting=posix") => {}
             // ---- refused by name, with the reason
-            "--relax-gp" => bail!(
-                "--relax-gp is not implemented: bald does not do riscv GP-relative \
-                 relaxation, so its output is occasionally a couple of instructions \
-                 larger, never wrong"
-            ),
             "--optimize-bb-jumps" => bail!(
                 "--optimize-bb-jumps is not implemented: it rewrites jumps between \
                  basic-block sections, which changes the instructions in the output"
@@ -2368,7 +2376,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // than saying no.
             "--be8" | "--fix-cortex-a8" | "--merge-exidx-entries"
             | "--no-merge-exidx-entries" | "--target1-abs" | "--target1-rel"
-            | "--pic-veneer" | "--cmse-implib" | "--in-implib" | "--fix-cortex-a53-843419"
+            | "--pic-veneer" | "--cmse-implib" | "--in-implib"
             | "--fix-cortex-a53-835769" => bail!(
                 "{arg} is not implemented: it is an ARM 32-bit option, and bald \
                  targets x86-64, aarch64 and riscv64"
@@ -2908,6 +2916,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         script_format,
         force_common,
         unique_orphans,
+        relax,
+        relax_gp,
         remap_inputs,
         why_live,
         dependent_libraries,

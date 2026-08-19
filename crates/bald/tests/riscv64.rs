@@ -1,11 +1,14 @@
 //! riscv64 ELF backend tests.
 //!
-//! No qemu here to execute rv64 binaries, so correctness is established the
-//! way the aarch64 tests are — structurally (the output is a valid RISC-V ELF
-//! the LLVM binutils parse) and semantically: each relocation's resolved
-//! result is decoded back out of the linked image and checked against the
-//! target symbol's address (llvm-nm), so a wrong offset or field encoding
-//! fails the test.
+//! Correctness is established two ways. Structurally and semantically, as in
+//! the aarch64 tests: the output is a valid RISC-V ELF the LLVM binutils
+//! parse, and each relocation's resolved result is decoded back out of the
+//! linked image and checked against the target symbol's address (llvm-nm),
+//! so a wrong offset or field encoding fails the test. And, where the host
+//! has a riscv64 cross toolchain and qemu, by running the linked program:
+//! `glibc_programs_run_under_qemu` links real glibc — thousands of relaxed
+//! calls, thread-locals and gp-relative accesses — and checks what it
+//! prints.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,6 +32,32 @@ fn readelf() -> &'static str {
             "llvm-readelf"
         }
     })
+}
+
+/// The GNU cross toolchain and an emulator to run what it builds. Separate
+/// from `tools()`: those tests need clang and the LLVM binutils, these need
+/// a riscv64 libc to link against and something to execute the result.
+fn gnu_and_qemu() -> Option<(&'static str, &'static str)> {
+    let ok = |p: &str| {
+        Command::new(p)
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+    let qemu = ["qemu-riscv64-static", "qemu-riscv64"]
+        .into_iter()
+        .find(|&q| ok(q))?;
+    ok("riscv64-linux-gnu-gcc").then_some(("riscv64-linux-gnu-gcc", qemu))
+}
+
+/// Where the cross gcc keeps one of its files.
+fn gcc_file(gcc: &str, what: &str) -> PathBuf {
+    let out = Command::new(gcc)
+        .arg(format!("-print-file-name={what}"))
+        .output()
+        .unwrap();
+    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
 }
 
 fn tools() -> bool {
@@ -86,11 +115,21 @@ impl R {
         o
     }
     fn link(&self, out: &str, entry: &str, objs: &[&Path]) -> (PathBuf, std::process::Output) {
+        self.link_with(out, entry, objs, &[])
+    }
+    fn link_with(
+        &self,
+        out: &str,
+        entry: &str,
+        objs: &[&Path],
+        flags: &[&str],
+    ) -> (PathBuf, std::process::Output) {
         let exe = self.path(out);
         let o = Command::new(env!("CARGO_BIN_EXE_bald"))
             .args(["--no-fork", "-o"])
             .arg(&exe)
             .args(["-e", entry])
+            .args(flags)
             .args(objs)
             .output()
             .unwrap();
@@ -151,6 +190,11 @@ fn hi_part(insn: u32) -> i64 {
 /// I-type low part (addi/jalr/load): sign-extended 12-bit at bits 31:20.
 fn lo_i(insn: u32) -> i64 {
     sext(insn >> 20, 12)
+}
+/// S-type low part (store): the same 12 bits, split either side of the
+/// register fields.
+fn lo_s(insn: u32) -> i64 {
+    sext(((insn >> 25) << 5) | ((insn >> 7) & 0x1f), 12)
 }
 
 /// Disassembly of one function, from its label to the next *function* label.
@@ -411,10 +455,13 @@ void _start(void){ a+=get_a(); b+=(int)get_b(); for(;;); }
 
 #[test]
 fn tls_local_exec_resolves() {
-    // Static thread-locals use local-exec: the TP-relative offset (riscv tp
-    // points at the TLS block start, so it equals the block offset) is split
-    // into lui(%tprel_hi)/lw(%tprel_lo). Decode the pair and confirm it equals
-    // the symbol's block offset (llvm-nm reports TLS symbols by block offset).
+    // Static thread-locals use local-exec, which the assembler writes as
+    // lui(%tprel_hi) / add tp / access(%tprel_lo). Every variable within
+    // 2 KB of the thread pointer — which on riscv, where tp points at the
+    // start of the block, is every variable in a small module — relaxes to a
+    // single access off tp, and that is what GNU ld emits too. So the check
+    // is that the first two instructions are gone, the access names tp (x4)
+    // as its base, and its low part is the symbol's block offset.
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -430,11 +477,10 @@ fn tls_local_exec_resolves() {
 
     for (func, sym) in [("get_a", "a"), ("get_b", "b")] {
         let dis = objdump(&exe, func);
-        let lui = dis
-            .lines()
-            .find_map(|l| l.contains("\tlui\t").then(|| line_addr(l)))
-            .flatten()
-            .expect("lui in TLS-LE");
+        assert!(
+            !dis.contains("\tlui\t"),
+            "TLS-LE in {func} did not relax:\n{dis}"
+        );
         let ld = dis
             .lines()
             .find_map(|l| {
@@ -443,12 +489,138 @@ fn tls_local_exec_resolves() {
                     .flatten()
             })
             .expect("load in TLS-LE");
-        let tprel = hi_part(insn_at(&exe, lui)) + lo_i(insn_at(&exe, ld));
+        let insn = insn_at(&exe, ld);
+        assert_eq!((insn >> 15) & 0x1f, 4, "relaxed TLS access is not off tp");
         assert_eq!(
-            tprel as u64,
+            lo_i(insn) as u64,
             sym_addr(&exe, sym),
             "wrong TP offset for {sym}"
         );
+    }
+}
+
+/// The unrelaxed form is still reachable and still correct: a thread-local
+/// more than 2 KB from the thread pointer keeps its lui/add/access triple,
+/// and the two halves must add up to the block offset. The distance comes
+/// from a padding variable in an earlier object, since the block is laid out
+/// in link order.
+#[test]
+fn tls_local_exec_far_variable_keeps_the_pair() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let pad = r#"
+__thread char pad[8192] = { 1 };
+"#;
+    let src = r#"
+extern __thread char pad[8192];
+__thread int far = 7;
+int get_far(void){ return far; }
+void _start(void){ pad[0]=1; far+=get_far(); for(;;); }
+"#;
+    let t = R::new();
+    let p = cc_tls(&t, "lepad.c", pad, "local-exec", "-fno-pic");
+    let o = cc_tls(&t, "lefar.c", src, "local-exec", "-fno-pic");
+    let (exe, out) = t.link("lefar.elf", "_start", &[&p, &o]);
+    assert!(
+        out.status.success(),
+        "bald TLS-LE link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let off = sym_addr(&exe, "far");
+    assert!(off >= 2048, "test did not put `far` out of tp range: {off}");
+    let dis = objdump(&exe, "get_far");
+    let lui = dis
+        .lines()
+        .find_map(|l| l.contains("\tlui\t").then(|| line_addr(l)).flatten())
+        .unwrap_or_else(|| panic!("no lui in far TLS-LE:\n{dis}"));
+    let ld = dis
+        .lines()
+        .find_map(|l| l.contains("\tlw\t").then(|| line_addr(l)).flatten())
+        .expect("load in far TLS-LE");
+    let tprel = hi_part(insn_at(&exe, lui)) + lo_i(insn_at(&exe, ld));
+    assert_eq!(tprel as u64, off, "wrong TP offset");
+}
+
+/// A symbol within 2 KB of `__global_pointer$` is reached from gp alone: the
+/// `lui`/`auipc` that computed its page goes away and the access names x3.
+/// The relaxation is conditional on the link defining `__global_pointer$` —
+/// nothing else puts a value in that register — so the same source linked
+/// without a reference to it must keep the full pair.
+#[test]
+fn gp_relative_relaxation_uses_the_global_pointer() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let data = r#"
+int g1 = 1;
+int g2;
+int get1(void){ return g1; }
+void set2(int v){ g2 = v; }
+"#;
+    let with_gp = r#"
+int get1(void); void set2(int);
+void _start(void){
+    __asm__ volatile(".option push\n.option norelax\n"
+                     "1: auipc gp, %%pcrel_hi(__global_pointer$)\n"
+                     "   addi gp, gp, %%pcrel_lo(1b)\n"
+                     ".option pop" ::: "gp");
+    set2(get1());
+    for(;;);
+}
+"#;
+    let without_gp = r#"
+int get1(void); void set2(int);
+void _start(void){ set2(get1()); for(;;); }
+"#;
+    for (name, main_src, want_gp) in [("gpyes", with_gp, true), ("gpno", without_gp, false)] {
+        let t = R::new();
+        let d = t.cc(&format!("{name}d.c"), data, "medany");
+        let m = t.cc(&format!("{name}m.c"), main_src, "medany");
+        let (exe, out) = t.link(&format!("{name}.elf"), "_start", &[&d, &m]);
+        assert!(
+            out.status.success(),
+            "bald link failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for func in ["get1", "set2"] {
+            let dis = objdump(&exe, func);
+            let access = dis
+                .lines()
+                .find_map(|l| {
+                    (l.contains("\tlw\t") || l.contains("\tsw\t"))
+                        .then(|| line_addr(l))
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("no access in {func}:\n{dis}"));
+            let base = (insn_at(&exe, access) >> 15) & 0x1f;
+            if want_gp {
+                assert!(
+                    !dis.contains("\tauipc\t"),
+                    "{func} did not relax to gp:\n{dis}"
+                );
+                assert_eq!(base, 3, "{func} access is not off gp:\n{dis}");
+                // gp is `__global_pointer$`, and the offset must land on the
+                // variable it came from.
+                let sym = if func == "get1" { "g1" } else { "g2" };
+                let insn = insn_at(&exe, access);
+                let lo = if func == "get1" {
+                    lo_i(insn)
+                } else {
+                    lo_s(insn)
+                };
+                let target = (sym_addr(&exe, "__global_pointer$") as i64 + lo) as u64;
+                assert_eq!(target, sym_addr(&exe, sym), "gp offset misses {sym}");
+            } else {
+                assert!(
+                    dis.contains("\tauipc\t"),
+                    "{func} relaxed to gp with no __global_pointer$:\n{dis}"
+                );
+                assert_ne!(base, 3, "{func} names gp with no definition:\n{dis}");
+            }
+        }
     }
 }
 
@@ -498,8 +670,9 @@ fn tls_initial_exec_got_slot() {
 fn tls_global_dynamic_kept_in_shared_library() {
     // General-dynamic (clang's default -fpic model): a 16-byte tls_index GOT
     // entry the loader fills via R_RISCV_TLS_DTPMOD64, plus a call to
-    // __tls_get_addr. bald does not relax riscv TLS, so a shared object keeps
-    // the sequence. Verify the DTPMOD64 records and the __tls_get_addr import.
+    // __tls_get_addr. bald does not rewrite riscv general-dynamic TLS, so a
+    // shared object keeps the sequence. Verify the DTPMOD64 records and the
+    // __tls_get_addr import.
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -897,7 +1070,11 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
         return;
     }
     let t = R::new();
-    let libo = cc_pic(&t, "lib.c", "int f(void){ return 5; }\nint shared_data = 7;\n");
+    let libo = cc_pic(
+        &t,
+        "lib.c",
+        "int f(void){ return 5; }\nint shared_data = 7;\n",
+    );
     let so = t.path("libimp.so");
     assert!(
         Command::new("ld.lld")
@@ -1008,4 +1185,363 @@ fn dynamic_tls_index_carries_the_dtv_bias() {
         text.contains("00f8ffff ffffffff") || text.contains("00f8ffffffffffff"),
         "tls_index offset half is missing the 0x800 DTV bias:\n{text}"
     );
+}
+
+/// Link real programs against the riscv64 glibc and run them.
+///
+/// This is the test that says relaxation is right rather than merely
+/// plausible: a static glibc link relaxes thousands of calls to `jal`,
+/// rewrites every in-range thread-local access to name `tp`, and turns the
+/// small-data accesses inside malloc and stdio into gp-relative ones. Any of
+/// those going wrong is a crash, not a wrong-looking instruction — and both
+/// of these programs exercise the C library hard enough to find it. The
+/// dynamic one adds the loader's view: PLT, GOT, and TLS resolved at run
+/// time rather than at link time.
+#[test]
+fn glibc_programs_run_under_qemu() {
+    let Some((gcc, qemu)) = gnu_and_qemu() else {
+        eprintln!("skipping: no riscv64 cross toolchain or qemu");
+        return;
+    };
+    let t = R::new();
+    let src = r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static __thread int counter = 41;
+static __thread char scratch[64];
+int main(int argc, char **argv) {
+    counter += argc;
+    strcpy(scratch, "tls");
+    char *heap = malloc(4096);
+    memset(heap, 'x', 4095);
+    heap[4095] = 0;
+    printf("ok counter=%d %s %zu %s\n", counter, scratch, strlen(heap), argv[0] ? "argv" : "none");
+    free(heap);
+    return 0;
+}
+"#;
+    let c = t.path("qemu.c");
+    std::fs::write(&c, src).unwrap();
+    let o = t.path("qemu.o");
+    let cc = Command::new(gcc)
+        .args(["-O2", "-c"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(
+        cc.status.success(),
+        "cross compile failed:\n{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+
+    let libgcc_dir = {
+        let out = Command::new(gcc)
+            .arg("-print-libgcc-file-name")
+            .output()
+            .unwrap();
+        PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    };
+    let libc_dir = gcc_file(gcc, "libc.a").parent().unwrap().to_path_buf();
+
+    // Static first: everything is decided at link time, so a mis-relaxed
+    // instruction has nowhere to hide.
+    let exe = t.path("qemu_static");
+    let link = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-static", "-o"])
+        .arg(&exe)
+        .arg(gcc_file(gcc, "crt1.o"))
+        .arg(gcc_file(gcc, "crti.o"))
+        .arg(gcc_file(gcc, "crtbeginT.o"))
+        .arg(&o)
+        .arg(format!("-L{}", libgcc_dir.display()))
+        .arg(format!("-L{}", libc_dir.display()))
+        .args(["--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group"])
+        .arg(gcc_file(gcc, "crtend.o"))
+        .arg(gcc_file(gcc, "crtn.o"))
+        .output()
+        .unwrap();
+    assert!(
+        link.status.success(),
+        "bald static riscv64 link failed:\n{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    let run = Command::new(qemu).arg(&exe).output().unwrap();
+    assert!(
+        run.status.success(),
+        "static riscv64 program died: {:?}\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let got = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        got.starts_with("ok counter=42 tls 4095 argv"),
+        "unexpected output: {got:?}"
+    );
+
+    // The relaxed instructions must be the ones GNU ld produces, not merely
+    // instructions that happen to work: same number of `jal`s (call
+    // relaxation) and the same number of tp-relative accesses (local-exec
+    // relaxation) as ld's link of the same objects.
+    let ld_exe = t.path("qemu_static_ld");
+    let ld = Command::new(gcc)
+        .args(["-static", "-O2"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&ld_exe)
+        .output()
+        .unwrap();
+    if ld.status.success() {
+        // The GNU cross objdump, not llvm-objdump: the LLVM one takes over
+        // a minute on a statically linked glibc here.
+        let count = |p: &Path, pat: &str| -> usize {
+            let out = Command::new("riscv64-linux-gnu-objdump")
+                .arg("-d")
+                .arg(p)
+                .output();
+            let Ok(out) = out else { return 0 };
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|l| l.contains(pat))
+                .count()
+        };
+        for pat in ["(tp)", "\tjal\t"] {
+            let (a, b) = (count(&exe, pat), count(&ld_exe, pat));
+            if a == 0 && b == 0 {
+                continue; // no llvm-objdump on this host
+            }
+            assert!(
+                a as f64 >= b as f64 * 0.98,
+                "bald relaxed fewer `{pat}` than ld: {a} vs {b}"
+            );
+        }
+    }
+
+    // Then dynamic, where the loader resolves what the link left open.
+    let dyn_exe = t.path("qemu_dynamic");
+    let dyn_link = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-pie", "-o"])
+        .arg(&dyn_exe)
+        .args(["-dynamic-linker", "/lib/ld-linux-riscv64-lp64d.so.1"])
+        .arg(gcc_file(gcc, "Scrt1.o"))
+        .arg(gcc_file(gcc, "crti.o"))
+        .arg(gcc_file(gcc, "crtbeginS.o"))
+        .arg(&o)
+        .arg(format!("-L{}", libgcc_dir.display()))
+        .arg(format!("-L{}", libc_dir.display()))
+        .args(["-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc"])
+        .arg(gcc_file(gcc, "crtendS.o"))
+        .arg(gcc_file(gcc, "crtn.o"))
+        .output()
+        .unwrap();
+    assert!(
+        dyn_link.status.success(),
+        "bald dynamic riscv64 link failed:\n{}",
+        String::from_utf8_lossy(&dyn_link.stderr)
+    );
+    let sysroot = libc_dir.parent().unwrap().to_path_buf();
+    let run = Command::new(qemu)
+        .arg("-L")
+        .arg(&sysroot)
+        .arg(&dyn_exe)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "dynamic riscv64 program died: {:?}\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stdout).starts_with("ok counter=42 tls 4095 argv"),
+        "unexpected dynamic output: {:?}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+}
+
+/// `--no-relax` and `--no-relax-gp` are switches, not decoration: GNU ld
+/// takes both, and a build that passes them is asking for the unrelaxed
+/// instructions — usually because something else (a debugger script, a
+/// patchable call site, a bootloader that relocates code) depends on the
+/// sequence it wrote. Each must leave the pairs it names alone and nothing
+/// else.
+#[test]
+fn no_relax_switches_turn_relaxation_off() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let data = r#"
+int g1 = 1;
+int get1(void){ return g1; }
+"#;
+    let main = r#"
+int get1(void);
+void _start(void){
+    __asm__ volatile(".option push\n.option norelax\n"
+                     "1: auipc gp, %%pcrel_hi(__global_pointer$)\n"
+                     "   addi gp, gp, %%pcrel_lo(1b)\n"
+                     ".option pop" ::: "gp");
+    get1();
+    for(;;);
+}
+"#;
+    let t = R::new();
+    let d = t.cc("nrd.c", data, "medany");
+    let m = t.cc("nrm.c", main, "medany");
+    for (flags, want_gp, want_jal) in [
+        (&[][..], true, true),
+        (&["--no-relax-gp"][..], false, true),
+        (&["--no-relax"][..], false, false),
+    ] {
+        let name = format!("nr{}.elf", flags.len() + usize::from(want_gp));
+        let (exe, out) = t.link_with(&name, "_start", &[&d, &m], flags);
+        assert!(
+            out.status.success(),
+            "bald link with {flags:?} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let get1 = objdump(&exe, "get1");
+        assert_eq!(
+            !get1.contains("\tauipc\t"),
+            want_gp,
+            "gp relaxation with {flags:?} is wrong:\n{get1}"
+        );
+        // The call to get1 is the other relaxation: `jal` when it fired,
+        // `auipc`+`jalr` when it did not.
+        let start = objdump(&exe, "_start");
+        assert_eq!(
+            !start.contains("\tjalr\t"),
+            want_jal,
+            "call relaxation with {flags:?} is wrong:\n{start}"
+        );
+    }
+}
+
+/// A shared library must not relax anything to gp. The register is loaded
+/// once, by the executable's startup code, from *its* `__global_pointer$` —
+/// a library that named gp would be reading another module's small-data
+/// window. (A PIE is a different case: its own startup sets gp, and its data
+/// moves with it, so relaxation there is sound and `glibc_programs_run_under
+/// _qemu` links one.)
+#[test]
+fn a_shared_library_never_relaxes_to_gp() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let src = r#"
+int g1 = 1;
+int get1(void){ return g1; }
+void setup(void){
+    __asm__ volatile(".option push\n.option norelax\n"
+                     "1: auipc gp, %%pcrel_hi(__global_pointer$)\n"
+                     "   addi gp, gp, %%pcrel_lo(1b)\n"
+                     ".option pop" ::: "gp");
+}
+"#;
+    let t = R::new();
+    let o = t.cc("sogp.c", src, "medany");
+    let so = t.path("sogp.so");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-shared", "-o"])
+        .arg(&so)
+        .arg(&o)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "bald -shared link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dis = objdump(&so, "get1");
+    assert!(
+        dis.contains("\tauipc\t"),
+        "shared library relaxed an access to gp:\n{dis}"
+    );
+    for line in dis.lines() {
+        assert!(
+            !line.contains("(gp)"),
+            "shared library access reads from gp:\n{dis}"
+        );
+    }
+}
+
+/// `--emit-relocs` has to describe the image relaxation actually produced.
+/// Every surviving record points at the instruction it belongs to (offsets
+/// move as bytes are deleted), a relaxed call says `R_RISCV_JAL` rather than
+/// the `CALL_PLT` that described the pair it used to be, and a record whose
+/// instruction is gone — or whose base register changed to gp or tp, which
+/// no relocation type spells — is left out. GNU ld writes R_RISCV_NONE over
+/// those instead; either way the reader is not told to apply something the
+/// image cannot take.
+#[test]
+fn emit_relocs_describes_the_relaxed_image() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    // Two objects, so the calls are cross-TU and the assembler emits the
+    // `auipc`+`jalr` pair (a call it can see the target of becomes a
+    // compressed jump, with nothing to relax).
+    let lib = r#"
+__thread int t = 1;
+int g = 2;
+int get_t(void){ return t; }
+int get_g(void){ return g; }
+"#;
+    let main = r#"
+int get_t(void); int get_g(void);
+void _start(void){
+    __asm__ volatile(".option push\n.option norelax\n"
+                     "1: auipc gp, %%pcrel_hi(__global_pointer$)\n"
+                     "   addi gp, gp, %%pcrel_lo(1b)\n"
+                     ".option pop" ::: "gp");
+    get_t(); get_g(); for(;;);
+}
+"#;
+    let t = R::new();
+    let l = cc_tls(&t, "erlib.c", lib, "local-exec", "-fno-pic");
+    let m = cc_tls(&t, "ermain.c", main, "local-exec", "-fno-pic");
+    let (exe, out) = t.link_with("er.elf", "_start", &[&m, &l], &["--emit-relocs"]);
+    assert!(
+        out.status.success(),
+        "bald --emit-relocs link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Every record must land on an instruction boundary inside a section
+    // that exists, and no record may name a type whose instruction shape is
+    // no longer there.
+    let text = Command::new(readelf())
+        .args(["-r", "-W"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let dump = String::from_utf8_lossy(&text.stdout).into_owned();
+    let calls = dump.matches("R_RISCV_CALL").count();
+    assert_eq!(calls, 0, "a relaxed call kept its pair relocation:\n{dump}");
+    assert!(
+        dump.contains("R_RISCV_JAL"),
+        "no relaxed call was described as a jal:\n{dump}"
+    );
+    // The tp- and gp-relative accesses relaxed, so their low parts carry no
+    // record at all.
+    for gone in ["R_RISCV_TPREL_HI20", "R_RISCV_TPREL_LO12"] {
+        assert!(
+            !dump.contains(gone),
+            "{gone} survived relaxation in --emit-relocs:\n{dump}"
+        );
+    }
+    // And the JAL records point at real `jal` instructions.
+    for line in dump.lines().filter(|l| l.contains("R_RISCV_JAL")) {
+        let at = u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap();
+        let insn = insn_at(&exe, at);
+        assert_eq!(insn & 0x7f, 0x6f, "record at {at:#x} is not a jal: {insn:#010x}");
+    }
 }

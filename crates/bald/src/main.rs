@@ -2262,6 +2262,8 @@ fn finish_link_expanded(
         script: args.script_sections.as_deref(),
         force_common: args.force_common,
         unique_orphans: args.unique_orphans,
+        relax: args.relax,
+        relax_gp: args.relax_gp,
         check_sections: args.check_sections,
         emit_relocs: args.emit_relocs,
     };

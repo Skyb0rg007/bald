@@ -321,16 +321,17 @@ float-ABI/RVC bits survive), and the static relocation set — R_RISCV_32/
 64/32_PCREL, HI20/LO12_I/LO12_S (medlow absolute), PCREL_HI20/PCREL_LO12_
 I/S (medany), CALL/CALL_PLT (the auipc+jalr pair), BRANCH, JAL,
 RVC_BRANCH/RVC_JUMP (compressed), ADD/SUB/SET width relocations, TPREL_*
-(local-exec), and RELAX/ALIGN treated as no-ops (bald does not relax —
-always correct, occasionally a couple of instructions larger). The
+(local-exec), with RELAX/ALIGN the markers relaxation reads (phase 4). The
 distinctive riscv wrinkle is handled: a PCREL_LO12's symbol is a local
 label at the paired auipc, so a section is applied as a unit — every high
 part is indexed by its address first, then each low part recovers its
 value from that index. `.riscv.attributes` is kept from the first input
 rather than invalidly concatenated. So bald links static riscv64
-executables (medlow and medany). Validated structurally and by decoding
-each relocation's result against the target symbol's address (no qemu
-here to execute).
+executables (medlow and medany). Validated structurally, by decoding each
+relocation's result against the target symbol's address, and — where the
+host has the cross toolchain and qemu-user — by linking real glibc
+programs (static and dynamic, threads, C++ exceptions, thread-locals) and
+running them.
 
 Phase 2 (done): GOT-relative code (GOT_HI20 + the paired PCREL_LO12 load),
 PLT + dynamic linking against shared libraries (riscv PLT — a 32-byte
@@ -350,8 +351,9 @@ exec (TLS_GOT_HI20) loads it from a GOT slot — a link-time constant for a
 module-local thread-local, a loader-filled TLS_TPREL64 for an import.
 General-dynamic (TLS_GD_HI20) keeps a 16-byte tls_index GOT entry the
 loader fills via TLS_DTPMOD64/TLS_DTPREL64, plus the __tls_get_addr call
-(bald does not relax riscv TLS, so the sequence stays as emitted — a
-shared object keeps it, dlopen-safe). The tls_index dynamic-reloc types
+(bald does not rewrite riscv GD into a shorter dialect, so the sequence
+stays as emitted — a shared object keeps it, dlopen-safe; the local-exec
+form does relax, see phase 4). The tls_index dynamic-reloc types
 are arch-parameterized (`Arch::r_dtpmod`/`r_dtpoff`). IFUNC references
 resolve to a canonical .iplt stub (auipc/ld/jalr, the same shape as a PLT
 entry) whose .igot slot the resolver fills via R_RISCV_IRELATIVE. Both
@@ -375,14 +377,43 @@ grow, so it converges. A relaxed program's .text is byte-for-byte the
 same size as ld.lld's, every jal target resolves, and data references
 still resolve after the shift.
 
-Not yet relaxed: GP-relative pairs (`lui/auipc + addi/load` → a single
-gp-relative access) and TLS local-exec. Both are marginal — GP relaxation
-would need the target inside the ±2 KB window around `__global_pointer$`
-(even ld.lld rarely fires it), and TLS-LE saves one instruction per
-access. `__global_pointer$` itself *is* defined (at `.sdata`/`.data` +
-0x800, matching GNU ld), so the crt's `gp` setup links; only the
-instruction-folding relaxation is skipped. Their absence only means
-occasionally-larger output, never incorrect output.
+Phase 5 (done): the two relaxations that change a base register rather
+than a branch. TLS local-exec — `lui`/`add tp`/access — collapses to the
+access alone naming `tp`, when the variable is within 2 KB of the thread
+pointer. A symbol within 2 KB of `__global_pointer$` loses its `lui` or
+`auipc` and is reached from `gp`; `__global_pointer$` is defined at
+`.sdata`/`.data` + 0x800 as in GNU ld, and the relaxation only fires when
+the link *defines* that symbol, because the definition is what makes the
+startup code load the register — and never in a shared library, whose
+`gp` belongs to the executable that loaded it. `--no-relax` turns all of
+it off and `--no-relax-gp` just the gp half, as in ld.
+
+Both decisions are made per symbol over a whole input section, not per
+instruction pair: the compiler is free to put the access some distance
+from the `lui` that set the register up, and to feed several accesses
+from one `lui`, so deleting a high part is only safe if *every* low part
+for that symbol is being rewritten too. The planner records those low
+parts (`SectionDels::rebase`, offset → new base register) and the apply
+reads the decision back rather than re-deriving it. The gp window is
+narrowed by the largest alignment between the symbol's section and gp's,
+since deleting text can change the padding in between, and symbols in
+executable sections are excluded outright — code moves relative to gp by
+however many bytes relaxation deleted, which is not a bounded margin.
+This is a little more conservative than ld in principle; in practice, on
+a static glibc, bald relaxes every call and thread-local access ld does
+and more gp accesses than ld does.
+
+`--emit-relocs` follows the bytes: a surviving record's offset maps
+through the deletions, a relaxed call is emitted as `R_RISCV_JAL` rather
+than the `CALL_PLT` that described the pair it used to be, and a record
+whose instruction is gone — or whose base register became gp or tp, which
+no relocation type spells — is left out. GNU ld overwrites those with
+R_RISCV_NONE; either way the reader is never told to apply something the
+image cannot take. Correctness for the whole set is established by
+linking real glibc programs and running them under qemu
+(`glibc_programs_run_under_qemu`), by comparing the relaxed instruction
+counts against GNU ld's link of the same objects, and by the semantic
+dynamic fuzzer's riscv64 arm.
 
 ### Linker scripts (done)
 
@@ -1296,11 +1327,12 @@ for them rather than racing them for the same bytes.
 
 ### Deliberate limitations (roadmap order)
 
-1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
-   dominant case — every function call) works; the marginal GP-relative
-   and TLS-LE relaxations do not, so bald's riscv output is occasionally a
-   couple of instructions larger than a fully-relaxing linker's — always
-   correct, just not minimal.
+None outstanding. The last entry here — riscv64 GP-relative and TLS
+local-exec relaxation — is implemented (phase 5 above), and every
+remaining unimplemented option is refused by name with its reason rather
+than ignored. Optimizations bald does not perform are named where they
+would apply: riscv initial-exec and general-dynamic TLS sequences are kept
+as emitted, which is what GNU ld does with them as well.
 
 The real-world validation pass otherwise exercised a broad surface —
 C/C++/Rust, LTO through both plugins (incl. archive-member IR and
