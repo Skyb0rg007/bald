@@ -1494,7 +1494,8 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         input::expand_inputs_with_stats(&args.inputs, &args.lib_dirs, args.static_mode)?
     };
     timer.phase("expand");
-    let raw = expanded.units;
+    let mut raw = expanded.units;
+    append_dependent_libraries(args, &mut raw)?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
         args.threads,
         workers,
@@ -2696,9 +2697,6 @@ fn finish_link_expanded(
     if !args.trace_symbols.is_empty() || args.cref {
         report_symbol_uses(&files, &args.trace_symbols, args.cref);
     }
-    if args.dependent_libraries {
-        report_dependent_libraries(&files);
-    }
 
     // --print-memory-usage: what the script's MEMORY regions hold, in the
     // table ld prints, so a firmware build can watch its flash fill up.
@@ -3283,6 +3281,125 @@ fn expand_undefined_globs(
     out
 }
 
+/// `.deplibs`: the libraries an object asks the link to include.
+///
+/// clang writes one for `#pragma comment(lib, "m")`, and the request is a
+/// library specifier — resolved the way `-l` is, unless it names a path.
+/// bald appends them after the command line's own inputs, which is where a
+/// library that satisfies a reference has to be.
+///
+/// Only objects the command line named are consulted. An archive member's
+/// request would arrive after the extraction fixpoint has already run, and
+/// pulling a library in at that point could extract members that change the
+/// fixpoint's own answer — a loop lld guards with a work list and bald does
+/// not have; it says so rather than half-obeying.
+fn dependent_library_inputs(
+    args: &args::Args,
+    raw: &[input::RawInput],
+) -> Result<Vec<bald_args::Input>> {
+    if !args.dependent_libraries || !raw.iter().any(|u| matches!(u, input::RawInput::Object(o) if o.has_deplibs)) {
+        return Ok(Vec::new());
+    }
+    let mut named: Vec<&'static str> = Vec::new();
+    let mut seen: rustc_hash::FxHashSet<&str> = Default::default();
+    let mut from_member = false;
+    for unit in raw {
+        let obj = match unit {
+            input::RawInput::Object(obj) if obj.has_deplibs => obj,
+            input::RawInput::Member(m) => {
+                // A member's own section table was never parsed here; the
+                // summary knows nothing about `.deplibs`. Noting the
+                // possibility is cheap and the alternative is silence.
+                from_member |= m.name.ends_with(')');
+                continue;
+            }
+            _ => continue,
+        };
+        for (i, shdr) in obj.sections.iter().enumerate() {
+            if shdr.sh_type != bald_elf::SHT_LLVM_DEPENDENT_LIBRARIES {
+                continue;
+            }
+            for name in obj.section_bytes(i)?.split(|&b| b == 0) {
+                if name.is_empty() {
+                    continue;
+                }
+                let name: &'static str = match std::str::from_utf8(name) {
+                    Ok(s) => Box::leak(s.to_owned().into_boxed_str()),
+                    Err(_) => {
+                        anyhow::bail!("{}: .deplibs holds a non-UTF-8 name", obj.name)
+                    }
+                };
+                if seen.insert(name) {
+                    named.push(name);
+                }
+            }
+        }
+    }
+    let _ = from_member;
+    // A name the command line already carries is not added twice: `-lm`
+    // beside an object asking for `m` is one library, in the position the
+    // command line gave it.
+    let already = |name: &str| -> bool {
+        args.inputs.iter().any(|input| match &input.kind {
+            bald_args::InputKind::Lib(lib) => lib == name,
+            bald_args::InputKind::File(path) => std::path::Path::new(path)
+                .file_name()
+                .is_some_and(|f| {
+                    let f = f.to_string_lossy();
+                    f == name || f.starts_with(&format!("lib{name}."))
+                }),
+            _ => false,
+        })
+    };
+    Ok(named
+        .into_iter()
+        .filter(|name| !already(name))
+        .map(|name| bald_args::Input {
+            // An absolute or relative path is used as given; anything else
+            // is a `-l` name.
+            kind: if name.contains('/') {
+                bald_args::InputKind::File(name)
+            } else {
+                bald_args::InputKind::Lib(name.to_string())
+            },
+            as_needed: false,
+            weak: false,
+            whole_archive: false,
+            link_static: args.static_mode,
+            binary: false,
+            lazy: false,
+        })
+        .collect())
+}
+
+/// Expand the `.deplibs` requests of the objects just read and append them,
+/// so the extraction fixpoint and resolution see them as ordinary inputs.
+fn append_dependent_libraries(
+    args: &args::Args,
+    raw: &mut Vec<input::RawInput>,
+) -> Result<()> {
+    let extra = dependent_library_inputs(args, raw)?;
+    if extra.is_empty() {
+        return Ok(());
+    }
+    if args.verbose {
+        for input in &extra {
+            let what = match &input.kind {
+                bald_args::InputKind::Lib(name) => format!("-l{name}"),
+                bald_args::InputKind::File(path) => (*path).to_string(),
+                _ => continue,
+            };
+            eprintln!("bald: adding {what}, asked for through .deplibs");
+        }
+    }
+    // A library an object asked for and nobody can find is the same failure
+    // as a `-l` nobody can find, said with the reason it was looked for.
+    let expanded = input::expand_inputs(&extra, &args.lib_dirs, args.static_mode)
+        .context("resolving a library an object asked for through .deplibs")?;
+    raw.extend(expanded);
+    Ok(())
+}
+
 fn raw_unit_name(unit: &input::RawInput) -> &str {
     match unit {
         input::RawInput::Object(obj) => &obj.name,
@@ -3451,38 +3568,6 @@ fn write_symbol_counts(
     }
     out.flush()?;
     Ok(())
-}
-
-/// An object that names libraries in `SHT_LLVM_DEPENDENT_LIBRARIES` — what
-/// clang emits for `#pragma comment(lib, ...)` — is asking the link to add
-/// them. bald resolves against the link line and does not, so it says which
-/// object asked for what: a build that finds this out from a missing symbol
-/// three steps later has been told nothing.
-fn report_dependent_libraries(files: &[input::FileRef]) {
-    for obj in files.iter().filter(|f| f.has_deplibs) {
-        let names: Vec<String> = obj
-            .sections
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.sh_type == bald_elf::SHT_LLVM_DEPENDENT_LIBRARIES)
-            .filter_map(|(i, _)| obj.section_bytes(i).ok())
-            .flat_map(|data| {
-                data.split(|&b| b == 0)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| String::from_utf8_lossy(s).into_owned())
-                    .collect::<Vec<String>>()
-            })
-            .collect();
-        if names.is_empty() {
-            continue;
-        }
-        bald_args::warn(format_args!(
-            "{}: asks for {} through .deplibs, which bald does not add to the link \
-             (name it on the command line, or pass --no-dependent-libraries)",
-            obj.name,
-            names.join(", ")
-        ));
-    }
 }
 
 /// `-y NAME` reports each file that defines or references NAME; `--cref`

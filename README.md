@@ -379,9 +379,9 @@ work.
   backwards from the sections that survived, so the mark — the hot loop of
   collection — pays nothing for it
 - **An object that asks for a library** through `.deplibs`
-  (`#pragma comment(lib, ...)`) is reported by name rather than ignored:
-  bald resolves against the link line, and a build should hear that from the
-  linker rather than from a missing symbol three steps later
+  (`#pragma comment(lib, ...)`) gets it: the names resolve like `-l`, are
+  appended before extraction runs, and are skipped when the command line
+  already carries them. `--no-dependent-libraries` turns it off
 - **`--execute-only`** (aarch64) leaves the text segment executable and not
   readable, with the ELF headers kept in a readable segment of their own —
   and refuses on targets where nothing enforces it, as lld does

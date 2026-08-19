@@ -809,9 +809,8 @@ pub struct Args {
     /// `--why-live=<glob>`: for each matching symbol that survived
     /// `--gc-sections`, the chain of references that kept it.
     pub why_live: Vec<String>,
-    /// `--dependent-libraries`: bald does not add the libraries an object
-    /// names in its `.deplibs` section, and reports one that tries —
-    /// `--no-dependent-libraries` says the build knows and silences it.
+    /// `--dependent-libraries` (the default): add the libraries an object
+    /// asks for in its `.deplibs` section, the way lld does.
     pub dependent_libraries: bool,
     /// `--no-gnu-unique`: write STB_GNU_UNIQUE symbols as ordinary globals,
     /// for a loader (or a `dlclose`-heavy program) that does not want the
@@ -2156,6 +2155,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // ---- semantics bald can carry out
             "--no-allow-multiple-definition" => allow_multiple_def = false,
             "--no-nmagic" => magic = Magic::Normal,
+            "--dependent-libraries" => dependent_libraries = true,
             "--no-dependent-libraries" => dependent_libraries = false,
             "--gnu-unique" => gnu_unique = true,
             "--no-gnu-unique" => gnu_unique = false,
@@ -2343,11 +2343,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                  object's IR, and linking its machine code instead would be a \
                  different program"
             ),
-            "--dependent-libraries" => bail!(
-                "--dependent-libraries is not implemented: bald resolves against the \
-                 link line, so it reports an object that asks for a library rather \
-                 than adding one (--no-dependent-libraries silences the report)"
-            ),
+
             "--vs-diagnostics" => bail!(
                 "--vs-diagnostics is not implemented: bald has one diagnostic format"
             ),

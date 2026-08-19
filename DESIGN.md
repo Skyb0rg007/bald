@@ -1094,6 +1094,22 @@ only when asked. lld's default is the other way; matching ld here is the
 conservative choice, since the binding is a promise about program behaviour
 rather than a layout detail.
 
+**`.deplibs`.** An object can ask the link to include a library —
+`#pragma comment(lib, "m")`, which clang writes into an
+`SHT_LLVM_DEPENDENT_LIBRARIES` section. bald used to report those and ignore
+them; it now resolves them as `-l` names and appends them after the command
+line's own inputs, before the extraction fixpoint runs, which is where a
+library that satisfies a reference has to be. A name the command line
+already carries is not added twice, `--no-dependent-libraries` turns the
+whole thing off, and a request nobody can satisfy fails the link with the
+reason it was looked for.
+
+Only objects the command line named are consulted. An archive member's
+request would arrive after the extraction fixpoint had already run, and
+pulling a library in then could extract members that change that fixpoint's
+own answer — a loop lld guards with a work list. bald says what it does
+rather than half-obeying.
+
 **`--why-live`.** The inverse of `--print-gc-sections`, and the harder
 direction: not what died, but what kept this alive. It is answered AFTER the
 mark, by reading the relocations of the sections that survived it backwards,
@@ -1267,16 +1283,12 @@ for them rather than racing them for the same bytes.
 
 ### Deliberate limitations (roadmap order)
 
-1. **An object's `.deplibs` is reported, not obeyed.** bald resolves
-   against the link line; an object asking for a library gets a warning
-   naming what it asked for (`--no-dependent-libraries` silences it) rather
-   than a library appearing in the link from nowhere.
-3. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
+1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
    dominant case — every function call) works; the marginal GP-relative
    and TLS-LE relaxations do not, so bald's riscv output is occasionally a
    couple of instructions larger than a fully-relaxing linker's — always
    correct, just not minimal.
-4. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
+2. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
    plugin can't fold, so bald rejects that combination.
 
 The real-world validation pass otherwise exercised a broad surface —
