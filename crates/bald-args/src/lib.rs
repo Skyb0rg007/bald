@@ -426,6 +426,9 @@ pub struct Args {
     /// nothing could reach them without one, none of the tables it would
     /// have described).
     pub no_section_headers: bool,
+    /// `--unique=PATTERN`: input sections matching the pattern each get an
+    /// output section of their own instead of being merged by name.
+    pub unique: Option<String>,
     /// `--symbol-ordering-file=FILE`: the sections defining these symbols go
     /// first in their output section, in this order — how a profile-driven
     /// build puts the hot code together.
@@ -740,6 +743,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut binary_format = false;
     let mut magic = Magic::default();
     let mut lazy_objects = false;
+    let mut unique: Option<String> = None;
     let mut symbol_order: Vec<Vec<u8>> = Vec::new();
     let mut warn_symbol_ordering = false;
     let mut print_icf_sections = false;
@@ -1660,14 +1664,19 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // the link produces or which files it reads, and doing nothing
             // about it would be the wrong answer rather than a smaller one.
             "-c" | "--mri-script" | "-EB" | "--embedded-relocs" | "--no-define-common"
-            | "--force-group-allocation" | "--task-link" | "-Ur" | "--unique"
+            | "--force-group-allocation" | "--task-link" | "-Ur"
             | "--default-symver" | "--default-imported-symver" | "--out-implib"
             | "--output-def" | "--version-exports-section" | "--enable-non-contiguous-regions"
             | "--split-by-file" | "--split-by-reloc" => {
                 bail!("{arg} is not implemented")
             }
-            s if s.starts_with("--unique=")
-                || s.starts_with("--remap-inputs")
+            // --unique=PATTERN: every input section matching the pattern
+            // gets an output section of its own. (The bare form is about
+            // orphan sections, which mean something else without a default
+            // script — refused above rather than guessed at.)
+            s if s.starts_with("--unique=") => unique = Some(s["--unique=".len()..].to_string()),
+            "--unique" => bail!("--unique without a pattern is not implemented"),
+            s if s.starts_with("--remap-inputs")
                 || s.starts_with("--split-by-file=")
                 || s.starts_with("--split-by-reloc=") =>
             {
@@ -1981,6 +1990,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         orphan_handling,
         dependency_file,
         magic,
+        unique,
         symbol_order,
         warn_symbol_ordering,
         print_icf_sections,

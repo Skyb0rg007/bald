@@ -296,100 +296,80 @@ work.
   allocated sections, with `OVERLAY` members exempt), `-y`/`--trace-symbol`
   and `--cref` (who defined and who referenced a symbol), `--oformat binary`
   (the raw image, no ELF wrapper — what `objcopy -O binary` would produce)
-- **`--start-lib`/`--end-lib`**: objects that join the link only if they
-  resolve something, exactly as archive members do — how rustc hands rlib
-  objects to lld, and outranked by `--whole-archive` as it should be
-- **`--symbol-ordering-file`** puts the sections defining the listed symbols
-  first in their output section, in that order — the layout control a
-  profile-driven build uses to pack the hot functions together (bald's order
-  matches lld's on the same file), with `--warn-symbol-ordering` reporting a
-  name nothing defines
-- **The lld/mold side of the command line too**: `--print-icf-sections`
-  (what folded into what, in lld's shape) and `--keep-unique` (a section
-  that must keep its own address), `--no-rosegment` (read-only data shares
-  the executable segment — two LOAD segments instead of four),
-  `--spare-program-headers=N` (PT_NULL entries a post-link tool can fill),
-  and the LTO/diagnostic spellings accepted because they describe what bald
-  already does. What it cannot do — `--time-trace`, `--reproduce`,
-  `--why-extract`, `--shuffle-sections`, `--separate-debug-file` — is
-  refused by name
-- **No ld option is met with "unknown flag" and no explanation.** Every
-  option GNU ld documents is either implemented, accepted because it
-  describes what bald already does (and named in the source where it is),
-  or refused by name with the reason — `--unique`, `--no-define-common`,
-  `--split-by-*`, `--remap-inputs`, an MRI script, a big-endian output.
-  `--copy-dt-needed-entries` warns rather than pretending: bald resolves
-  against the link line
-- **The shape of the symbol table and the notes is under the build's
-  control**: `--retain-symbols-file` keeps only the names a file lists (ld's
-  table, symbol for symbol), `--just-symbols`/`-R` takes another program's
-  symbols as absolute addresses without linking a byte of it (how the kernel
-  builds against `vmlinux`) without displacing this link's own definitions,
-  `--package-metadata` writes the `.note.package` a distribution's crash
-  handler reads (JSON validated, not shipped broken), and `-z
-  nosectionheader` writes an image that ends with its last section
-- **Every allocated note is inside a PT_NOTE.** A note is only reachable
-  through the program headers — that is how a crash handler finds
-  `.note.package` in a core dump and how anything reads a note in an image
-  with no section headers — so notes that sit together and agree on
-  alignment share one, exactly as ld groups them
-- **Legacy `.ctors`/`.dtors` run.** They fold into
-  `.init_array`/`.fini_array` (with the crt files' list terminators excluded,
-  as ld's script excludes them, and `.ctors.NNNNN` counted backwards the way
-  that numbering means) — a linker that leaves `.ctors` standing produces a
-  program whose constructor is silently never called, because the C runtime
-  only walks the arrays
-- **`.gnu.linkonce.*`** — COMDAT before section groups — deduplicates by
-  name (first one wins, symbols and all) and lands in the ordinary section
-  for its kind, so an object from an older toolchain links instead of
-  failing with a duplicate symbol
-- **What an object says about its own sections is acted on**: SHF_EXCLUDE
-  keeps a section out of the final image (and in a `-r` output, where it
-  still has a reader), and `.gnu.warning.SYM` is delivered as the warning it
-  is — the mechanism glibc uses to say a function is dangerous — instead of
-  being copied into the output as data
-- **SHF_LINK_ORDER is honored**: a section whose order must follow the
-  sections it points at — the contract `-fpatchable-function-entry` relies
-  on, where entry *i* of the table belongs to function *i* of the text — is
-  ordered that way even when a script's `SORT_BY_NAME` moves the functions,
-  and the output keeps the flag and an `sh_link` naming the section it
-  describes
-- **`-b binary`** embeds a data file: its bytes become a section with the
-  `_binary_<name>_start`/`_end`/`_size` symbols around them, at the same
-  addresses ld gives them, in the direct form and in the `-r` form a build
-  uses to turn a blob into an object once. The wrapper object carries no
+- **What an object asks for is acted on, not copied through.**
+  SHF_LINK_ORDER orders a section after the sections it points at — the
+  contract `-fpatchable-function-entry` relies on, where entry *i* of the
+  table belongs to function *i* of the text — and the output keeps the flag
+  and an `sh_link` naming what it describes. SHF_EXCLUDE keeps a section out
+  of the image; `.gnu.warning.SYM` is delivered as the warning it is (glibc's
+  way of saying a function is dangerous) rather than written into the output
+  as data; `.gnu.linkonce.*` — COMDAT before section groups — deduplicates by
+  name, so an object from an older toolchain links instead of failing with a
+  duplicate symbol; legacy `.ctors`/`.dtors` fold into the arrays, because
+  the C runtime walks nothing else and a `.ctors` left standing is a
+  constructor that silently never runs. A `-r` output keeps what a later
+  link still has to see
+- **Every allocated note is inside a PT_NOTE**, grouped as ld groups them: a
+  note is only reachable through the program headers, which is how a crash
+  handler finds `.note.package` in a core dump and how anything reads a note
+  in an image with no section headers
+- **Image shape under the build's control**: `-N`/`-n`
+  (`--omagic`/`--nmagic`) collapse it into one LOAD segment the way a boot
+  image wants — `-n` still starts data on a page, `-N` packs it behind the
+  text — `--no-rosegment` lets read-only data share the executable segment
+  (four LOAD segments become two), `-z nosectionheader` ends the file at its
+  last section, and `--spare-program-headers=N` leaves PT_NULL entries a
+  post-link tool can fill
+- **Layout control**: `--symbol-ordering-file` puts the sections defining the
+  listed symbols first in their output section, in that order — how a
+  profile-driven build packs the hot functions together, matching lld's
+  order on the same file — with `--warn-symbol-ordering` reporting a name
+  nothing defines; `--print-icf-sections` says what folded into what and
+  `--keep-unique` holds a section out of it
+- **`--unique=PATTERN`** gives every matching input section an output
+  section of its own instead of merging them by name
+- **Inputs that are not object files**: `--start-lib`/`--end-lib` take
+  objects only if they resolve something, as archive members are (how rustc
+  hands rlib objects to lld, and outranked by `--whole-archive`), and
+  `-b binary` embeds a data file with the
+  `_binary_<name>_start`/`_end`/`_size` symbols around it, at ld's
+  addresses, in the direct and the `-r` form. The wrapper object carries no
   machine, so a blob is not an architecture mismatch in a cross link
-- **`-N`/`-n`** (`--omagic`/`--nmagic`) collapse the image into one LOAD
-  segment the way a boot image or a standalone binary wants it — `-n` still
-  starts data on a page, `-N` packs it right behind the text, and neither
-  claims a page alignment the file does not have
-- **Loader requests carried through**: `--audit`/`--depaudit` (DT_AUDIT,
-  DT_DEPAUDIT) and `--filter`/`--auxiliary` (DT_FILTER, DT_AUXILIARY)
-- **Diagnostics that are on by default, as in ld**: an executable stack
-  (`--warn-execstack`, `--error-execstack`, `--no-warn-execstack`) and an
-  RWX LOAD segment (`--warn-rwx-segments`, `--error-rwx-segments`), with
-  `-w` silencing every warning and `--verbose` reporting each file the link
-  opened and each path it tried and did not find. `--gc-keep-exported`,
-  `--ignore-unresolved-symbol`, `--print-output-format` and `-R`/`-I`/`-d`
-  are there too
-- **What the loader is told, and what the build is told**: the `-z` requests
-  that carry meaning reach the output — `nodelete`, `nodlopen`, `interpose`,
-  `initfirst`, `global`, `nodefaultlib`, `nodump`, `loadfltr` and `origin`
-  as DT_FLAGS_1 bits (with DF_ORIGIN alongside, as ld sets it), and
-  `stack-size=N` as PT_GNU_STACK's size — and a `-z` keyword nobody acts on
-  is reported instead of swallowed. `--print-gc-sections` names what
-  `--gc-sections` removed, `--orphan-handling=warn|error` reports a section
-  a linker script never named (the check a kernel-style build runs), and
-  `--dependency-file` writes the make rule listing every input the link
-  opened, the `-l` resolutions included
+- **The symbol table and the notes**: `--retain-symbols-file` keeps only the
+  names a file lists (ld's table, symbol for symbol), `--just-symbols`/`-R`
+  takes another program's symbols as absolute addresses without linking a
+  byte of it — how the kernel builds against `vmlinux` — without displacing
+  this link's own definitions, and `--package-metadata` writes the
+  `.note.package` a distribution's crash handler reads, with the JSON
+  validated rather than shipped broken
+- **What the loader is told**: the `-z` requests that carry meaning reach the
+  output — `nodelete`, `nodlopen`, `interpose`, `initfirst`, `global`,
+  `nodefaultlib`, `nodump`, `loadfltr`, `origin` (DF_ORIGIN alongside
+  DF_1_ORIGIN, as ld sets it) and `stack-size=N` — with
+  `--audit`/`--depaudit` and `--filter`/`--auxiliary` beside them, and a
+  `-z` keyword nobody acts on is reported instead of swallowed
+- **What the build is told**: an executable stack and an RWX LOAD segment are
+  reported by default as in ld (`--no-warn-`/`--error-` forms for both),
+  `--print-gc-sections` names what was removed, `--orphan-handling=warn|error`
+  reports a section a linker script never named (the check a kernel-style
+  build runs), `--dependency-file` writes the make rule listing every input
+  the link opened including the `-l` resolutions, `--verbose` reports every
+  path tried and every file opened, and `-w` silences all of it
 - **Undefined references answer to the flags**: a hard error by default, a
   warning under `--warn-unresolved-symbols`, reported-but-written under
   `--noinhibit-exec`, and `--fatal-warnings` turns any warning into a failed
-  link (with no output file left behind). A shared library on the line whose
-  own references nobody can satisfy fails the link, as it does with ld —
+  link with no output left behind. A shared library on the line whose own
+  references nobody can satisfy fails the link, as it does with ld —
   `--no-allow-shlib-undefined` is the default for an executable — and the
   check follows the DT_NEEDED chain, `$ORIGIN` and all, so a library that
   names its own dependency is not reported
+- **No option is met with "unknown flag" and no explanation.** Every option
+  GNU ld documents, and the lld/mold spellings a build reaches for, is
+  either implemented, accepted because it describes what bald already does,
+  or refused by name with the reason — `--gdb-index`,
+  `--no-define-common`, `--time-trace`, `--reproduce`, `--separate-debug-file`,
+  an MRI script, a big-endian output. `--copy-dt-needed-entries` warns
+  rather than pretending: bald resolves against the link line
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly

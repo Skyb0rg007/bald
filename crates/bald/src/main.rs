@@ -1742,6 +1742,10 @@ fn finish_link_expanded(
         depaudit: (!args.depaudit.is_empty()).then(|| args.depaudit.join(":")),
         filter: &args.filter,
         auxiliary: &args.auxiliary,
+        unique: args
+            .unique
+            .as_deref()
+            .map(bald_version_script::Pattern::parse),
         symbol_order: args.symbol_order.clone(),
         warn_symbol_ordering: args.warn_symbol_ordering,
         magic: args.magic,

@@ -2632,7 +2632,10 @@ pub fn bin_core(
         Some("parallel") => true,
         _ => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
     };
-    if !relocatable && parallel {
+    // --unique gives matching sections an output section each, which the
+    // chunked parallel walk (one chunk per output name) cannot express; the
+    // serial walk can, and a link asking for this is not asking for speed.
+    if !relocatable && parallel && opts.unique.is_none() {
         // --- Parallel binning. Pass A classifies every file independently,
         // packing placed sections into per-file, per-output-name chunks with
         // relative offsets. Pass B is a cheap serial fold in command-line
@@ -3208,7 +3211,9 @@ pub fn bin_core(
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
                 link_order_inputs.push((file_idx as u32, shndx as u32));
             }
-            let idx = if group_member[shndx] {
+            let idx = if group_member[shndx]
+                || opts.unique.as_ref().is_some_and(|p| p.matches(in_name))
+            {
                 outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
             } else {
                 outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type)

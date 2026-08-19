@@ -660,6 +660,17 @@ since the object carrying the message usually defines the symbol too. A `-r`
 output keeps both, because the link that consumes it is the one that has to
 see them.
 
+**`--unique=PATTERN`.** Matching input sections get an output section each
+rather than being merged by name — the machinery COMDAT group members in a
+`-r` link already use. It forces the serial binning walk, because the
+parallel one keys chunks by output name and cannot express one section per
+input; a link that asks for this is not asking for speed. The bare
+`--unique` is refused: it is defined in terms of orphan sections, and
+without a built-in default script that word does not mean in bald what it
+means in ld. One difference worth naming: bald orders same-rank output
+sections by name, so the split sections come out name-ordered where ld keeps
+input order.
+
 **`--start-lib`/`--end-lib`.** An object between them is an archive member
 in everything but where it lives: taken only if it resolves something.
 rustc's lld invocations bracket rlib objects this way rather than building

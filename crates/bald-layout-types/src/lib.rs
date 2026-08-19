@@ -1056,6 +1056,9 @@ pub struct Options<'a> {
     /// `--spare-program-headers=N`: unused PT_NULL entries left at the end
     /// of the program header table.
     pub spare_program_headers: u64,
+    /// `--unique=PATTERN`: input sections matching this get an output
+    /// section each, rather than being merged by name.
+    pub unique: Option<bald_version_script::Pattern>,
     /// `--symbol-ordering-file`: sections defining these symbols go first in
     /// their output section, in this order.
     pub symbol_order: Vec<Vec<u8>>,
