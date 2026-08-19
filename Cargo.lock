@@ -65,6 +65,7 @@ name = "bald-args"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf",
  "bald-script",
  "bald-version-script",
 ]

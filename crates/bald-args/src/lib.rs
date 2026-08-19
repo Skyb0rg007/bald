@@ -6,6 +6,10 @@
 //! feature set grows.
 
 use anyhow::{Context, Result, bail};
+use bald_elf::{
+    DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
+    DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -24,6 +28,20 @@ pub fn warn(what: std::fmt::Arguments) {
 /// How many warnings the link has issued.
 pub fn warnings() -> u64 {
     WARNINGS.load(Ordering::Relaxed)
+}
+
+/// `--orphan-handling`: what to do about an output section a linker script
+/// never named.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum OrphanHandling {
+    /// Place it by the ordinary rules, silently. ld's default and bald's.
+    #[default]
+    Place,
+    /// Place it, but say so — how a kernel build notices a section its
+    /// script does not account for.
+    Warn,
+    /// Refuse the link.
+    Error,
 }
 
 /// What an undefined reference does to the link.
@@ -114,6 +132,18 @@ impl BuildId {
 }
 
 /// Parse the argument of `--build-id=<style>`.
+fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
+    Ok(match mode {
+        "place" => OrphanHandling::Place,
+        "warn" => OrphanHandling::Warn,
+        "error" => OrphanHandling::Error,
+        // `discard` would have to delete the sections, and bald does not:
+        // saying so beats producing an image that still carries them.
+        "discard" => bail!("--orphan-handling=discard is not implemented"),
+        other => bail!("unknown --orphan-handling mode: {other}"),
+    })
+}
+
 /// The symbol names in a `--retain-symbols-file`, one per line.
 fn read_symbol_list(path: &str) -> Result<Vec<Vec<u8>>> {
     let text = std::fs::read(path)
@@ -347,6 +377,16 @@ pub struct Args {
     /// nothing could reach them without one, none of the tables it would
     /// have described).
     pub no_section_headers: bool,
+    /// `--dependency-file=FILE`: write the make rule listing every input the
+    /// link read, so a build system can re-run it when one changes.
+    pub dependency_file: Option<PathBuf>,
+    /// `--orphan-handling`: what a section the script never named does.
+    pub orphan_handling: OrphanHandling,
+    /// `--print-gc-sections`: report each section `--gc-sections` removed.
+    pub print_gc_sections: bool,
+    /// The `-z` requests that carry a value: loader flag bits and the stack
+    /// size.
+    pub z_flags: ZFlags,
     /// `--just-symbols=FILE` (also `-R FILE`): take the symbols of another
     /// program as absolute addresses, without linking any of its content.
     pub just_symbols: Vec<String>,
@@ -602,6 +642,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut no_section_headers = false;
     let mut allow_shlib_undefined = false;
     let mut just_symbols: Vec<String> = Vec::new();
+    let mut z_flags = ZFlags::default();
+    let mut print_gc_sections = false;
+    let mut orphan_handling = OrphanHandling::default();
+    let mut dependency_file: Option<PathBuf> = None;
     let mut relro = true;
     let mut eh_frame_hdr = true;
     let mut now = false;
@@ -1159,6 +1203,16 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--noinhibit-exec" => undef_action = UndefAction::ReportOnly,
             "--allow-shlib-undefined" => allow_shlib_undefined = true,
             "--no-allow-shlib-undefined" => allow_shlib_undefined = false,
+            s if s.starts_with("--orphan-handling=") => {
+                orphan_handling = parse_orphan_handling(&s["--orphan-handling=".len()..])?
+            }
+            "--orphan-handling" => orphan_handling = parse_orphan_handling(&next(&arg)?)?,
+            s if s.starts_with("--dependency-file=") => {
+                dependency_file = Some(PathBuf::from(&s["--dependency-file=".len()..]))
+            }
+            "--dependency-file" => dependency_file = Some(PathBuf::from(next(&arg)?.to_string())),
+            "--print-gc-sections" => print_gc_sections = true,
+            "--no-print-gc-sections" => print_gc_sections = false,
             "--fatal-warnings" => fatal_warnings = true,
             "--no-fatal-warnings" => fatal_warnings = false,
             "--retain-symbols-file" => retain_symbols = Some(read_symbol_list(&next(&arg)?)?),
@@ -1203,6 +1257,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 &mut allow_multiple_def,
                 &mut max_page_size,
                 &mut no_section_headers,
+                &mut z_flags,
             )?,
             // Glued -z form (`-znoexecstack`) some drivers emit.
             s if s.starts_with("-z") && s.len() > 2 => handle_z(
@@ -1215,6 +1270,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 &mut allow_multiple_def,
                 &mut max_page_size,
                 &mut no_section_headers,
+                &mut z_flags,
             )?,
             "--pack-dyn-relocs" => match &*next(arg)? {
                 "relr" => pack_relative_relocs = true,
@@ -1264,8 +1320,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // correctness of bald's output, only diagnostics or micro-layout.
             "--warn-common" | "--no-warn-common" | "--warn-once"
             | "--no-warn-mismatch" | "--no-warn-execstack" | "--sort-common"
-            | "--relax" | "--no-relax" | "--no-print-gc-sections"
-            | "--print-gc-sections" | "--no-add-needed" | "--no-copy-dt-needed-entries"
+            | "--relax" | "--no-relax"
+            | "--no-add-needed" | "--no-copy-dt-needed-entries"
             | "--no-ld-generated-unwind-info"
             // Advisory too: these ask the linker to trade memory for speed,
             // to size a hash table, or to keep doing what bald already does.
@@ -1550,6 +1606,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         no_section_headers,
         allow_shlib_undefined,
         just_symbols,
+        z_flags,
+        print_gc_sections,
+        orphan_handling,
+        dependency_file,
         relro,
         eh_frame_hdr,
         now,
@@ -1629,6 +1689,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
 }
 
 /// One -z keyword (spaced or glued form).
+/// The `-z` requests that are not simple booleans: bits for the loader and
+/// the stack size, gathered so `handle_z` keeps one parameter instead of
+/// three more.
+#[derive(Default)]
+pub struct ZFlags {
+    /// DT_FLAGS_1 bits asked for by name (`-z nodelete`, `-z interpose`, ...).
+    pub dt_flags_1: u64,
+    /// DT_FLAGS bits that come with them (`-z origin` sets DF_ORIGIN too).
+    pub dt_flags: u64,
+    /// `-z stack-size=N`: PT_GNU_STACK's p_memsz, the stack the loader
+    /// should give this program.
+    pub stack_size: Option<u64>,
+}
+
 fn handle_z(
     kw: &str,
     execstack: &mut Option<bool>,
@@ -1639,6 +1713,7 @@ fn handle_z(
     allow_multiple_def: &mut bool,
     max_page_size: &mut Option<u64>,
     no_section_headers: &mut bool,
+    z: &mut ZFlags,
 ) -> Result<()> {
     match kw {
         "execstack" => *execstack = Some(true),
@@ -1663,7 +1738,41 @@ fn handle_z(
             }
             *max_page_size = Some(v);
         }
-        _ => {} // other -z keywords: not yet meaningful, ignore
+        // Bits the loader reads, and nothing for the linker to decide: the
+        // link line is asking for a promise about this object's lifetime,
+        // binding or search behaviour, and the tag carries it.
+        "global" => z.dt_flags_1 |= DF_1_GLOBAL,
+        "initfirst" => z.dt_flags_1 |= DF_1_INITFIRST,
+        "interpose" => z.dt_flags_1 |= DF_1_INTERPOSE,
+        "loadfltr" => z.dt_flags_1 |= DF_1_LOADFLTR,
+        "nodefaultlib" => z.dt_flags_1 |= DF_1_NODEFLIB,
+        "nodelete" => z.dt_flags_1 |= DF_1_NODELETE,
+        "nodlopen" => z.dt_flags_1 |= DF_1_NOOPEN,
+        "nodump" => z.dt_flags_1 |= DF_1_NODUMP,
+        // ld sets the old flag as well: a loader that predates DT_FLAGS_1
+        // still has to know it must expand $ORIGIN.
+        "origin" => {
+            z.dt_flags_1 |= DF_1_ORIGIN;
+            z.dt_flags |= DF_ORIGIN;
+        }
+        s if s.starts_with("stack-size=") => {
+            z.stack_size = Some(
+                parse_u64(&s["stack-size=".len()..])
+                    .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?,
+            );
+        }
+        // Known, and nothing to do about them here: bald already lays code
+        // out in its own segment, refuses the relocations `-z text` is about,
+        // sizes pages from max-page-size alone, and takes the CET properties
+        // from the objects that carry them.
+        "separate-code" | "noseparate-code" | "text" | "notext" | "textoff" | "ibt" | "shstk"
+        | "execute-only" | "rodynamic" | "keep-text-section-prefix"
+        | "nokeep-text-section-prefix" | "start-stop-gc" | "nostart-stop-gc"
+        | "dynamic-undefined-weak" | "nodynamic-undefined-weak" | "norelro-nonalloc" => {}
+        s if s.starts_with("common-page-size=") || s.starts_with("cet-report=") => {}
+        // Anything else is a request nobody is acting on. ld says so rather
+        // than swallowing it, and a typo in a build script deserves the same.
+        other => warn(format_args!("-z {other} ignored")),
     }
     Ok(())
 }

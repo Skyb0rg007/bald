@@ -588,12 +588,43 @@ fn mmap_input_meta_mode(path: &Path, prefer_known_len: bool) -> Result<(&'static
     Ok((data, mtime_ns))
 }
 
+/// `--dependency-file`: the paths this link opened, in the order it opened
+/// them.
+///
+/// A build system re-runs the link when an input changed, and to do that it
+/// has to be told what the inputs were — including the ones only the linker
+/// knows, the archives and shared objects a `-l` resolved to. Recording is
+/// off unless the flag asked for it, so an ordinary link never takes the
+/// lock.
+static DEPS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static RECORD_DEPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn record_dependencies() {
+    RECORD_DEPS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Every path opened since recording began, first occurrence only.
+pub fn dependencies() -> Vec<PathBuf> {
+    let mut seen = rustc_hash::FxHashSet::default();
+    DEPS.lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .filter(|p| seen.insert((*p).clone()))
+        .cloned()
+        .collect()
+}
+
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     mmap_opened(path, file, None)
 }
 
 fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'static [u8]> {
+    if RECORD_DEPS.load(std::sync::atomic::Ordering::Relaxed) {
+        DEPS.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(path.to_path_buf());
+    }
     let staged = match known_len {
         // Passing a known length to MmapOptions below suppresses its fstat;
         // below the cutoff it also turns the old probe+EOF read into one

@@ -56,6 +56,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // --dependency-file: the linker is the only one who knows which archive
+    // a -l resolved to, so the recording starts before any input is opened.
+    if parsed.dependency_file.is_some() {
+        bald_input::record_dependencies();
+    }
     let args_hash = {
         let mut h = 0xCBF2_9CE4_8422_2325u64;
         let mut byte = |b: u8| h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
@@ -199,6 +204,15 @@ fn main() {
         automatic_route,
     ) {
         Ok(()) => {
+            // --dependency-file: the make rule, written before the caller is
+            // released so the build system finds it the moment the link is
+            // reported done.
+            if let Some(path) = &parsed.dependency_file
+                && let Err(e) = write_dependency_file(path, &parsed.output)
+            {
+                eprintln!("bald: {e:#}");
+                std::process::exit(1);
+            }
             // --fatal-warnings: the link ran, but a link that warned did not
             // succeed. Remove the output rather than leave a file behind that
             // a build would happily use.
@@ -1709,6 +1723,10 @@ fn finish_link_expanded(
         package_metadata: args.package_metadata.clone(),
         retain_symbols: args.retain_symbols.clone(),
         no_section_headers: args.no_section_headers,
+        orphan_handling: args.orphan_handling,
+        dt_flags_1: args.z_flags.dt_flags_1,
+        dt_flags: args.z_flags.dt_flags,
+        stack_size: args.z_flags.stack_size,
         relro: args.relro,
         now: args.now,
         pack_relative_relocs: args.pack_relative_relocs,
@@ -1934,6 +1952,14 @@ fn finish_link_expanded(
             rt.elapsed().as_secs_f64() * 1e3
         );
     }
+    // --print-gc-sections: what garbage collection removes is the diff
+    // against the masks going in, since those already carry the COMDAT
+    // losers, which gc did not remove and ld does not report. Snapshotted
+    // only when the flag asked for it.
+    let pre_gc_masks: Option<Vec<Option<Vec<bool>>>> = (args.print_gc_sections
+        && args.gc_sections
+        && !args.relocatable)
+        .then(|| discarded.clone());
     let mut resolution;
     if fused_gc {
         resolution = resolution_done.expect("fused arm returns a resolution");
@@ -1963,6 +1989,23 @@ fn finish_link_expanded(
                 args.shared,
                 args.script_sections.as_deref(),
             )?;
+        }
+    }
+    if let Some(before) = pre_gc_masks {
+        for (fi, obj) in files.iter().enumerate() {
+            // A file with no COMDAT groups has no mask at all going in; gc
+            // gives it one, and everything in it is gc's doing.
+            let Some(now) = &discarded[fi] else { continue };
+            let was = before[fi].as_deref().unwrap_or(&[]);
+            for (shndx, shdr) in obj.sections.iter().enumerate() {
+                if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) {
+                    println!(
+                        "bald: removing unused section '{}' in file '{}'",
+                        String::from_utf8_lossy(obj.section_name(shdr)),
+                        obj.name
+                    );
+                }
+            }
         }
     }
     timer.phase("gc");
@@ -2359,6 +2402,35 @@ fn load_just_symbols(paths: &[String]) -> Result<Vec<(String, u64)>> {
         }
     }
     Ok(out)
+}
+
+/// Write the `--dependency-file` make rule: the output depends on every
+/// input, and every input depends on nothing — the empty rules are what
+/// keep `make` from failing when a header, object or library is deleted.
+fn write_dependency_file(path: &std::path::Path, output: &std::path::Path) -> Result<()> {
+    use std::fmt::Write as _;
+    use std::path::Path;
+    // Make's escaping: a space or a `#` in a path has to be escaped, and a
+    // `$` doubled, or the rule silently means something else.
+    let escape = |p: &Path| -> String {
+        p.to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('$', "$$")
+            .replace(' ', "\\ ")
+            .replace('#', "\\#")
+    };
+    let deps = bald_input::dependencies();
+    let mut text = String::with_capacity(64 * (deps.len() + 1));
+    let _ = write!(text, "{}:", escape(output));
+    for dep in &deps {
+        let _ = write!(text, " \\\n  {}", escape(dep));
+    }
+    text.push('\n');
+    for dep in &deps {
+        let _ = write!(text, "\n{}:\n", escape(dep));
+    }
+    std::fs::write(path, text)
+        .with_context(|| format!("writing --dependency-file {}", path.display()))
 }
 
 /// Report symbols a shared library on the link line needs and nobody

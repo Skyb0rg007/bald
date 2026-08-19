@@ -1657,7 +1657,11 @@ pub fn build_dynamic_shape(
         // an image that resolved eagerly and said so only in DT_FLAGS was
         // reported as lazy-binding. GNU ld sets both, for libraries too.
         d.dt_flags_1 = u64::from(pie && !shared) * DF_1_PIE
-            | u64::from(d.dt_flags & DF_BIND_NOW != 0) * DF_1_NOW;
+            | u64::from(d.dt_flags & DF_BIND_NOW != 0) * DF_1_NOW
+            // Bits the link line asked for by name (-z nodelete and the
+            // rest): promises to the loader, carried through verbatim.
+            | opts.dt_flags_1;
+        d.dt_flags |= opts.dt_flags;
 
         // .dynamic entry count: NEEDED×k + fixed tags + optional groups + NULL.
         d.dyn_count = d.needed_off.len() as u64

@@ -626,6 +626,37 @@ removes the output. That last one only works if every warning goes through
 one counter, so they do — `bald_args::warn`, including the ones the parallel
 phases raise.
 
+**`-z` that means something.** `nodelete`, `nodlopen`, `interpose`,
+`initfirst`, `global`, `nodefaultlib`, `nodump`, `loadfltr` and `origin` are
+promises to the loader; the linker's whole job is to carry them into
+DT_FLAGS_1 (and DF_ORIGIN into DT_FLAGS, which ld sets too, for a loader
+that predates the newer word). `-z stack-size=N` is PT_GNU_STACK's `p_memsz`
+and nothing else. What changed beyond those is the default for the rest: a
+`-z` keyword nobody acts on is now reported rather than swallowed, with the
+ones that are deliberately inert — `separate-code` (bald already gives code
+its own segment), `text` (bald refuses the relocations it is about),
+`common-page-size` — named so they stay quiet.
+
+**`--print-gc-sections`** was accepted and ignored, which is the worst of
+both: the build asked what was removed and heard nothing. The answer is the
+difference between the discard masks before and after gc, snapshotted only
+when the flag is present — the masks going in already carry the COMDAT
+losers, which gc did not remove and ld does not report.
+
+**`--orphan-handling=warn|error`** reports an output section the script
+never named. That is what a kernel-style build watches for: a script that
+accounts for the image has to hear about a section it does not account for,
+rather than have it placed somewhere plausible. `error` lists all of them
+before failing — a script being brought up to date wants the whole list, not
+whichever section sorts first. `discard` is refused by name: honoring it
+means deleting those sections, and bald does not.
+
+**`--dependency-file`** writes the make rule. The recording sits at the one
+place every input is opened, is switched on only when the flag asks, and
+lists the paths the *linker* resolved — which is the point of the flag, since
+the command line said `-lfoo` and only the linker knows which archive that
+became.
+
 **`--no-allow-shlib-undefined`**, the default for an executable, is the one
 with teeth. A library on the line binds its own references at load time, so
 the link has to be able to satisfy them; bald linked such a program silently

@@ -1908,7 +1908,9 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
         p_vaddr: 0,
         p_paddr: 0,
         p_filesz: 0,
-        p_memsz: 0,
+        // `-z stack-size=N` asks the loader for a stack of N bytes, and this
+        // header field is the whole of how that is said.
+        p_memsz: layout.stack_size,
         p_align: 0,
     });
     let phdr_bytes: &[u8] = bytemuck::cast_slice(&phdrs);

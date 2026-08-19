@@ -578,6 +578,32 @@ fn assign_addresses(
         // Script order, with the sections it never named slotted in by their
         // ordinary rank (see `script::order_keys`).
         Some(sc) if sc.insert().is_none() => {
+            // --orphan-handling: a section this script never named. Silent by
+            // default, as in ld; a build that wants its script to account for
+            // the whole image asks to hear about it.
+            if opts.orphan_handling != bald_args::OrphanHandling::Place {
+                let orphans = script::orphans(sc, &outsecs);
+                let fatal = opts.orphan_handling == bald_args::OrphanHandling::Error;
+                for name in &orphans {
+                    let name = String::from_utf8_lossy(name);
+                    // Every one of them, then the verdict: a script being
+                    // brought up to date wants the whole list, not the first
+                    // section that happens to sort early.
+                    if fatal {
+                        eprintln!("bald: error: orphan section `{name}' is not named by the script");
+                    } else {
+                        bald_args::warn(format_args!(
+                            "orphan section `{name}' is not named by the script"
+                        ));
+                    }
+                }
+                if fatal && !orphans.is_empty() {
+                    anyhow::bail!(
+                        "{} orphan section(s) the script does not name (--orphan-handling=error)",
+                        orphans.len()
+                    );
+                }
+            }
             let keys = script::order_keys(sc, &outsecs);
             script_anchors = script::anchors(&keys);
             order.sort_by_key(|&i| keys[i as usize]);
@@ -1931,6 +1957,7 @@ fn assign_addresses(
         stack_exec,
         note_segs,
         no_section_headers: opts.no_section_headers,
+        stack_size: opts.stack_size.unwrap_or(0),
         build_id_sec,
         build_id: opts.build_id.clone(),
         package_note_sec,

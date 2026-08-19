@@ -326,6 +326,20 @@ pub const DF_STATIC_TLS: u64 = 0x10;
 /// eagerly and says so only in DT_FLAGS reads as lazy-binding to them.
 pub const DF_1_NOW: u64 = 0x0000_0001;
 pub const DF_1_PIE: u64 = 0x0800_0000;
+/// The DT_FLAGS_1 bits a link line can ask for by name (`-z nodelete` and
+/// friends). Each is a promise to the loader about this object's lifetime or
+/// binding, so the linker's only job is to carry the request through.
+pub const DF_1_GLOBAL: u64 = 0x0000_0002;
+pub const DF_1_NODELETE: u64 = 0x0000_0008;
+pub const DF_1_LOADFLTR: u64 = 0x0000_0010;
+pub const DF_1_INITFIRST: u64 = 0x0000_0020;
+pub const DF_1_NOOPEN: u64 = 0x0000_0040;
+pub const DF_1_ORIGIN: u64 = 0x0000_0080;
+pub const DF_1_INTERPOSE: u64 = 0x0000_0400;
+pub const DF_1_NODEFLIB: u64 = 0x0000_0800;
+pub const DF_1_NODUMP: u64 = 0x0000_1000;
+/// DT_FLAGS: `$ORIGIN` processing is required for this object.
+pub const DF_ORIGIN: u64 = 0x0000_0001;
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]

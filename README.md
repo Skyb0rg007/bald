@@ -309,6 +309,16 @@ work.
   `.note.package` in a core dump and how anything reads a note in an image
   with no section headers — so notes that sit together and agree on
   alignment share one, exactly as ld groups them
+- **What the loader is told, and what the build is told**: the `-z` requests
+  that carry meaning reach the output — `nodelete`, `nodlopen`, `interpose`,
+  `initfirst`, `global`, `nodefaultlib`, `nodump`, `loadfltr` and `origin`
+  as DT_FLAGS_1 bits (with DF_ORIGIN alongside, as ld sets it), and
+  `stack-size=N` as PT_GNU_STACK's size — and a `-z` keyword nobody acts on
+  is reported instead of swallowed. `--print-gc-sections` names what
+  `--gc-sections` removed, `--orphan-handling=warn|error` reports a section
+  a linker script never named (the check a kernel-style build runs), and
+  `--dependency-file` writes the make rule listing every input the link
+  opened, the `-l` resolutions included
 - **Undefined references answer to the flags**: a hard error by default, a
   warning under `--warn-unresolved-symbols`, reported-but-written under
   `--noinhibit-exec`, and `--fatal-warnings` turns any warning into a failed

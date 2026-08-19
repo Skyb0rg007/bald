@@ -695,6 +695,8 @@ pub struct Layout {
     pub note_segs: Vec<(u64, u64, u64, u64)>,
     /// -z nosectionheader: the output carries no section header table.
     pub no_section_headers: bool,
+    /// `-z stack-size=N`: PT_GNU_STACK's p_memsz.
+    pub stack_size: u64,
     pub build_id_sec: Option<u32>,
     /// .note.package section, if --package-metadata was given, and the JSON
     /// it carries.
@@ -1034,6 +1036,12 @@ pub struct Options<'a> {
     pub retain_symbols: Option<Vec<Vec<u8>>>,
     /// -z nosectionheader: emit no section header table.
     pub no_section_headers: bool,
+    /// `--orphan-handling`: what a section the script never named does.
+    pub orphan_handling: bald_args::OrphanHandling,
+    /// DT_FLAGS_1/DT_FLAGS bits and the stack size requested by `-z`.
+    pub dt_flags_1: u64,
+    pub dt_flags: u64,
+    pub stack_size: Option<u64>,
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,
