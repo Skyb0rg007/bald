@@ -350,11 +350,21 @@ work.
   `-z` keyword nobody acts on is reported instead of swallowed
 - **What the build is told**: an executable stack and an RWX LOAD segment are
   reported by default as in ld (`--no-warn-`/`--error-` forms for both),
-  `--print-gc-sections` names what was removed, `--orphan-handling=warn|error`
-  reports a section a linker script never named (the check a kernel-style
-  build runs), `--dependency-file` writes the make rule listing every input
-  the link opened including the `-l` resolutions, `--verbose` reports every
-  path tried and every file opened, and `-w` silences all of it
+  `--print-gc-sections` names what was removed,
+  `--orphan-handling=warn|error|discard` reports — or drops, to ld's set — a
+  section a linker script never named (the check a kernel-style build runs),
+  `--dependency-file` writes the make rule listing every input the link
+  opened including the `-l` resolutions, `--verbose` reports every path
+  tried and every file opened, and `-w` silences all of it
+- **Shake the layout to find what depends on it**: `--reverse-sections` and
+  `--shuffle-sections[=SEED]` disturb the order of input sections inside
+  their output section, leaving alone the orders that are contracts (the
+  constructor arrays, `.eh_frame`, and `.init`/`.fini`, which are one
+  function split across the crt files). The same seed relinks identically,
+  so a program that misbehaves under one shuffle can be reproduced
+- **`--compress-sections=<glob>=<zlib|zstd|none>`** is the general form of
+  `--compress-debug-sections`, for any non-allocated section, last matching
+  rule winning — so a build can compress everything but one section
 - **Undefined references answer to the flags**: a hard error by default, a
   warning under `--warn-unresolved-symbols`, reported-but-written under
   `--noinhibit-exec`, and `--fatal-warnings` turns any warning into a failed

@@ -3379,6 +3379,15 @@ pub fn replay_script_section(
 /// padding, data commands and symbol assignments between them. Ties inside
 /// one spec keep input order — or sort by name, alignment or constructor
 /// priority, as the spec asked.
+/// One round of splitmix64: a mixing function good enough to shuffle with
+/// and stateless, so each swap is a pure function of the seed and the index.
+fn splitmix64(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 fn apply_script_order(
     sc: &bald_script::Sections,
     outsecs: &mut OutSecs,
@@ -4000,6 +4009,81 @@ fn finish_bin(
                         shndx,
                     )
                 });
+                let mut size = 0u64;
+                for &(_, fi, shndx) in &list {
+                    let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
+                    let sec_size = sec_size - deletions.total(fi, shndx);
+                    size = align_up(size, a);
+                    placements[fi as usize][shndx as usize].offset = size;
+                    size += sec_size;
+                }
+                outsecs[out_idx as usize].size = size;
+            }
+        }
+    }
+
+    // --- `--reverse-sections` / `--shuffle-sections`: deliberately disturb
+    // the order of input sections inside their output section, which is how
+    // a build finds code that depends on an order nothing promised. Runs
+    // before the link-order pass, whose sections have an order that IS
+    // promised and is re-derived after this; the constructor arrays are left
+    // alone for the same reason — their order is a contract, not an
+    // accident.
+    if opts.section_order != bald_args::SectionOrder::Input && !relocatable {
+        if opts.script.is_some() {
+            bald_args::warn(format_args!(
+                "--reverse-sections/--shuffle-sections: the script's order governs, leaving it alone"
+            ));
+        } else {
+            // Sections whose order is a contract, not an accident: the
+            // constructor arrays, the unwind table, and — the one that turns
+            // a shuffle into a crash rather than a finding — `.init` and
+            // `.fini`, which are not lists but a single function split across
+            // the crt files, prologue in one and epilogue in another.
+            let fixed = |name: &[u8]| {
+                matches!(
+                    name,
+                    b".init_array"
+                        | b".fini_array"
+                        | b".preinit_array"
+                        | b".eh_frame"
+                        | b".init"
+                        | b".fini"
+                )
+            };
+            let mut members: FxHashMap<u32, Vec<(u64, u32, u32)>> = FxHashMap::default();
+            for (fi, file) in placements.iter().enumerate() {
+                for (shndx, p) in file.iter().enumerate() {
+                    if p.out_sec < MERGE_SEC && !fixed(outsecs[p.out_sec as usize].name) {
+                        members
+                            .entry(p.out_sec)
+                            .or_default()
+                            .push((p.offset, fi as u32, shndx as u32));
+                    }
+                }
+            }
+            let mut secs: Vec<u32> = members.keys().copied().collect();
+            secs.sort_unstable();
+            for out_idx in secs {
+                let mut list = members.remove(&out_idx).unwrap();
+                list.sort_unstable();
+                match opts.section_order {
+                    bald_args::SectionOrder::Reverse => list.reverse(),
+                    // A seeded shuffle: the same seed gives the same link, so
+                    // a program that misbehaves under one can be relinked
+                    // exactly. splitmix64 over (seed, section, position) —
+                    // no state to thread, and deterministic per element.
+                    bald_args::SectionOrder::Shuffle(seed) => {
+                        let n = list.len();
+                        for i in (1..n).rev() {
+                            let j = (splitmix64(
+                                seed ^ ((out_idx as u64) << 32) ^ (i as u64).wrapping_mul(0x9E37),
+                            ) % (i as u64 + 1)) as usize;
+                            list.swap(i, j);
+                        }
+                    }
+                    bald_args::SectionOrder::Input => {}
+                }
                 let mut size = 0u64;
                 for &(_, fi, shndx) in &list {
                     let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);

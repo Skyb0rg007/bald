@@ -2599,16 +2599,29 @@ const DEBUG_COMPRESS_LEVEL: u8 = 6;
 /// Returns the blobs keyed by output-section index for the writer to emit. On
 /// ANY assembly error a section is left raw: compression is an opt-in size
 /// optimization, never a correctness dependency.
-pub fn compress_debug_sections(
+pub fn compress_sections(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &mut Layout,
-    zstd: bool,
+    debug: bald_args::DebugCompress,
+    rules: &[(bald_version_script::Pattern, bald_args::DebugCompress)],
 ) -> Vec<(u32, Vec<u8>)> {
-    let ch_type = if zstd {
-        ELFCOMPRESS_ZSTD
-    } else {
-        ELFCOMPRESS_ZLIB
+    // What to do with one output section: `--compress-debug-sections` speaks
+    // for `.debug*`, and a later `--compress-sections` rule overrides it —
+    // including with `none`, which is how a build compresses everything but
+    // one section.
+    let scheme_of = |name: &[u8]| {
+        let mut scheme = if name.starts_with(b".debug") {
+            debug
+        } else {
+            bald_args::DebugCompress::None
+        };
+        for (pat, s) in rules {
+            if pat.matches(name) {
+                scheme = *s;
+            }
+        }
+        scheme
     };
     let (all_jobs, spans) = build_jobs(files, layout, false, false);
     // Index the spans by output section so each candidate can find its jobs.
@@ -2625,9 +2638,20 @@ pub fn compress_debug_sections(
     // Phase 1: assemble each candidate's relocated content and deflate it.
     // Purely an immutable read of `layout`.
     for (idx, osec) in layout.outsecs.iter().enumerate() {
-        if osec.flags & SHF_ALLOC != 0 || osec.is_nobits() || !osec.name.starts_with(b".debug") {
+        // Allocated sections are out: a loader reads them as they are, and
+        // compressing one would be a section the program cannot use.
+        if osec.flags & SHF_ALLOC != 0 || osec.is_nobits() {
             continue;
         }
+        let scheme = scheme_of(osec.name);
+        if scheme == bald_args::DebugCompress::None {
+            continue;
+        }
+        let ch_type = if scheme == bald_args::DebugCompress::Zstd {
+            ELFCOMPRESS_ZSTD
+        } else {
+            ELFCOMPRESS_ZLIB
+        };
         let (jstart, jlen) = span_of[idx];
         let jobs = &all_jobs[jstart as usize..(jstart + jlen) as usize];
         let is_merge = merge_targets.contains(&(idx as u32));
@@ -2680,7 +2704,7 @@ pub fn compress_debug_sections(
         }
         // A fixed level/algorithm keeps the deflate/zstd stream deterministic,
         // so the whole link stays byte-identical across runs.
-        let stream = if zstd {
+        let stream = if scheme == bald_args::DebugCompress::Zstd {
             ruzstd::encoding::compress_to_vec(
                 &scratch[..],
                 ruzstd::encoding::CompressionLevel::Fastest,

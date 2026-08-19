@@ -664,6 +664,36 @@ since the object carrying the message usually defines the symbol too. A `-r`
 output keeps both, because the link that consumes it is the one that has to
 see them.
 
+**`--orphan-handling=discard`.** The other three modes report; this one
+drops. Which sections count is the SECTIONS command's answer, so the mode
+lives with the script: `place()` returns `/DISCARD/` for anything no
+description claims, and the three binning walks that already ask it need no
+second question. Checked against ld — same script, same object, same
+surviving section list. Without a script it does nothing and says so: bald's
+built-in layout names everything it creates, so nothing is an orphan, and a
+flag that cannot act is worth a sentence rather than silence.
+
+**`--reverse-sections` / `--shuffle-sections[=SEED]`.** Deliberately disturb
+the order of input sections inside their output section — the way a build
+finds code that depends on an order nothing promised. Some orders *are*
+promised and are left alone: the constructor arrays, `.eh_frame`, and — the
+one that turned the first attempt into a segfault rather than a finding —
+`.init` and `.fini`, which are not lists but one function split across the
+crt files, prologue in one object and epilogue in another. The shuffle is a
+seeded splitmix64 Fisher-Yates, so the same seed relinks identically and a
+program that misbehaves under one shuffle can be reproduced exactly; bare
+`--shuffle-sections` uses seed 0 rather than a random one, because a link
+that cannot be repeated is not much of a bug report.
+
+**`--compress-sections=<glob>=<scheme>`.** The general form of
+`--compress-debug-sections`: any non-allocated output section, `zlib`,
+`zstd` or `none`, last matching rule winning — which is how a build
+compresses everything but one section. Allocated sections are never
+compressed (the loader reads them as they are), and a section that would
+grow stays raw, as before. lld's `:level` suffix is accepted with a warning:
+bald compresses at one level, chosen so the stream is byte-identical across
+runs.
+
 **`--unique=PATTERN`.** Matching input sections get an output section each
 rather than being merged by name — the machinery COMDAT group members in a
 `-r` link already use. It forces the serial binning walk, because the

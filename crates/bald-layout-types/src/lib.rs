@@ -1056,6 +1056,9 @@ pub struct Options<'a> {
     /// `--spare-program-headers=N`: unused PT_NULL entries left at the end
     /// of the program header table.
     pub spare_program_headers: u64,
+    /// `--reverse-sections`/`--shuffle-sections`: disturb the order of input
+    /// sections within their output section.
+    pub section_order: bald_args::SectionOrder,
     /// `--unique=PATTERN`: input sections matching this get an output
     /// section each, rather than being merged by name.
     pub unique: Option<bald_version_script::Pattern>,
@@ -1081,6 +1084,10 @@ pub struct Options<'a> {
     pub relr_hint: std::sync::atomic::AtomicU64,
     /// Compress output `.debug_*` sections (SHF_COMPRESSED zlib/zstd).
     pub compress_debug: bald_args::DebugCompress,
+    /// `--compress-sections=<glob>=<scheme>`: the general form, for any
+    /// non-allocated output section. Later rules win over earlier ones, and
+    /// over `--compress-debug-sections`.
+    pub compress_sections: Vec<(bald_version_script::Pattern, bald_args::DebugCompress)>,
     pub shared: bool,
     pub soname: Option<&'a str>,
     /// Export all defined globals from an executable's dynsym (-E).

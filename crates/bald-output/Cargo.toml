@@ -13,6 +13,7 @@ ruzstd.workspace = true
 rayon.workspace = true
 bald-args = { path = "../bald-args" }
 bald-elf = { path = "../bald-elf" }
+bald-version-script = { path = "../bald-version-script" }
 bald-input = { path = "../bald-input" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }

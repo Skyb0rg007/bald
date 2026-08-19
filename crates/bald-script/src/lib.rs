@@ -876,6 +876,11 @@ pub struct Sections {
     /// `PHDRS { ... }`: when the script declares the program headers, they
     /// are exactly what the image carries — order, types and all.
     phdrs: Vec<PhdrDecl>,
+    /// `--orphan-handling=discard`: a section no description claims is
+    /// dropped rather than placed. Set from the command line, not the
+    /// script, and answered here so the walks that ask `place` need no
+    /// second question.
+    discard_orphans: bool,
     /// What any spec in the script could match, so `place` can reject a
     /// section against the whole script with one AND.
     bloom: u64,
@@ -904,7 +909,7 @@ impl Sections {
     pub fn place(&self, file: &str, section: &[u8], flags: u64) -> Option<Place> {
         // Nothing in the script names anything like this section.
         if self.bloom & name_bit(section) == 0 {
-            return None;
+            return self.unclaimed();
         }
         let writable = flags & 0x1 != 0;
         for at in self.index.candidates(section) {
@@ -937,7 +942,19 @@ impl Sections {
                 return Some(place);
             }
         }
-        None
+        self.unclaimed()
+    }
+
+    /// What happens to a section no description named: nothing, or — under
+    /// `--orphan-handling=discard` — the same as `/DISCARD/`.
+    #[inline]
+    fn unclaimed(&self) -> Option<Place> {
+        self.discard_orphans.then_some(Place::Discard)
+    }
+
+    /// `--orphan-handling=discard`: drop what no description claims.
+    pub fn set_discard_orphans(&mut self) {
+        self.discard_orphans = true;
     }
 
     /// Where `*(COMMON)` puts allocated common symbols, if the script says.
@@ -1228,6 +1245,7 @@ impl Acc {
         }
         if self.saw_sections {
             self.script.sections = Some(Sections {
+                discard_orphans: false,
                 bloom: self
                     .commands
                     .iter()
@@ -1247,6 +1265,7 @@ impl Acc {
             // no anchor — the layout is the linker's, and the values come
             // from the walk over it.
             self.script.sections = Some(Sections {
+                discard_orphans: false,
                 bloom: self
                     .commands
                     .iter()

@@ -582,7 +582,13 @@ fn assign_addresses(
             // --orphan-handling: a section this script never named. Silent by
             // default, as in ld; a build that wants its script to account for
             // the whole image asks to hear about it.
-            if opts.orphan_handling != bald_args::OrphanHandling::Place {
+            // Under `discard` there is nothing left to report: the script
+            // dropped those sections at binning, before an output section
+            // could exist for them.
+            if !matches!(
+                opts.orphan_handling,
+                bald_args::OrphanHandling::Place | bald_args::OrphanHandling::Discard
+            ) {
                 let orphans = script::orphans(sc, &outsecs);
                 let fatal = opts.orphan_handling == bald_args::OrphanHandling::Error;
                 for name in &orphans {

@@ -1742,6 +1742,7 @@ fn finish_link_expanded(
         depaudit: (!args.depaudit.is_empty()).then(|| args.depaudit.join(":")),
         filter: &args.filter,
         auxiliary: &args.auxiliary,
+        section_order: args.section_order,
         unique: args
             .unique
             .as_deref()
@@ -1766,6 +1767,14 @@ fn finish_link_expanded(
             args::DebugCompress::None
         } else {
             args.compress_debug
+        },
+        compress_sections: if args.relocatable || args.incremental {
+            Vec::new()
+        } else {
+            args.compress_rules
+                .iter()
+                .map(|(glob, scheme)| (bald_version_script::Pattern::parse(glob), *scheme))
+                .collect()
         },
         shared: args.shared,
         soname: args.soname.as_deref(),
@@ -2295,14 +2304,18 @@ fn finish_link_expanded(
     // --compress-debug-sections=zlib: deflate the .debug_* sections into the
     // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
     // write. Empty (no-op) otherwise.
-    let debug_blobs = match opts.compress_debug {
-        args::DebugCompress::None => Vec::new(),
-        m => output::compress_debug_sections(
+    let debug_blobs = if opts.compress_debug == args::DebugCompress::None
+        && opts.compress_sections.is_empty()
+    {
+        Vec::new()
+    } else {
+        output::compress_sections(
             &files,
             &resolution,
             &mut layout,
-            m == args::DebugCompress::Zstd,
-        ),
+            opts.compress_debug,
+            &opts.compress_sections,
+        )
     };
     timer.phase("compress-debug");
 

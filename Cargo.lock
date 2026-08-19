@@ -370,6 +370,7 @@ dependencies = [
  "bald-output-apply",
  "bald-output-dyn",
  "bald-resolve",
+ "bald-version-script",
  "bytemuck",
  "libc",
  "memmap2",

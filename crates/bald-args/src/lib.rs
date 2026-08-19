@@ -43,6 +43,49 @@ pub fn warnings() -> u64 {
     WARNINGS.load(Ordering::Relaxed)
 }
 
+/// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
+/// order of input sections inside their output section. A debugging aid —
+/// code that depends on an order nothing promised shows up as a program that
+/// behaves differently when the order changes.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum SectionOrder {
+    /// The order the inputs were given in. The default, and the only one
+    /// that is reproducible by construction.
+    #[default]
+    Input,
+    Reverse,
+    /// Shuffled deterministically from this seed, so a link that misbehaves
+    /// under one shuffle can be run again exactly.
+    Shuffle(u64),
+}
+
+/// One `--compress-sections` rule: the glob and what to do with what it
+/// matches.
+fn parse_compress_rule(text: &str) -> Result<(String, DebugCompress)> {
+    let (glob, scheme) = text
+        .rsplit_once('=')
+        .with_context(|| format!("--compress-sections={text}: expected <glob>=<scheme>"))?;
+    // lld takes a `:level` suffix; bald compresses at one level, chosen so
+    // the stream is deterministic, and says so rather than pretending to
+    // honour a number.
+    let (scheme, level) = match scheme.split_once(':') {
+        Some((s, l)) => (s, Some(l)),
+        None => (scheme, None),
+    };
+    if let Some(l) = level {
+        warn(format_args!(
+            "--compress-sections: level {l} ignored, bald compresses at one level"
+        ));
+    }
+    let scheme = match scheme {
+        "zlib" => DebugCompress::Zlib,
+        "zstd" => DebugCompress::Zstd,
+        "none" => DebugCompress::None,
+        other => bail!("--compress-sections: unknown scheme `{other}`"),
+    };
+    Ok((glob.to_string(), scheme))
+}
+
 /// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
 /// standalone binary asks for one compact segment instead of page-separated
 /// text and data.
@@ -69,6 +112,8 @@ pub enum OrphanHandling {
     Warn,
     /// Refuse the link.
     Error,
+    /// `discard`: drop it, as `/DISCARD/` would.
+    Discard,
 }
 
 /// What an undefined reference does to the link.
@@ -183,9 +228,7 @@ fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
         "place" => OrphanHandling::Place,
         "warn" => OrphanHandling::Warn,
         "error" => OrphanHandling::Error,
-        // `discard` would have to delete the sections, and bald does not:
-        // saying so beats producing an image that still carries them.
-        "discard" => bail!("--orphan-handling=discard is not implemented"),
+        "discard" => OrphanHandling::Discard,
         other => bail!("unknown --orphan-handling mode: {other}"),
     })
 }
@@ -426,6 +469,12 @@ pub struct Args {
     /// nothing could reach them without one, none of the tables it would
     /// have described).
     pub no_section_headers: bool,
+    /// `--reverse-sections` / `--shuffle-sections[=SEED]`: disturb the order
+    /// of input sections within their output section.
+    pub section_order: SectionOrder,
+    /// `--compress-sections=<glob>=<scheme>`: which non-allocated output
+    /// sections to compress, and how. Later rules win over earlier ones.
+    pub compress_rules: Vec<(String, DebugCompress)>,
     /// `--unique=PATTERN`: input sections matching the pattern each get an
     /// output section of their own instead of being merged by name.
     pub unique: Option<String>,
@@ -744,6 +793,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut magic = Magic::default();
     let mut lazy_objects = false;
     let mut unique: Option<String> = None;
+    let mut section_order = SectionOrder::Input;
+    let mut compress_rules: Vec<(String, DebugCompress)> = Vec::new();
     let mut symbol_order: Vec<Vec<u8>> = Vec::new();
     let mut warn_symbol_ordering = false;
     let mut print_icf_sections = false;
@@ -1414,6 +1465,26 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 || s.starts_with("--lto=")
                 || s.starts_with("--lto-partitions=")
                 || s.starts_with("--thinlto-") => {}
+            // Deliberately disturb the order of input sections within their
+            // output section: what a build does to find code that depends on
+            // a layout nothing promised.
+            "--reverse-sections" => section_order = SectionOrder::Reverse,
+            "--shuffle-sections" => section_order = SectionOrder::Shuffle(0),
+            s if s.starts_with("--shuffle-sections=") => {
+                section_order = SectionOrder::Shuffle(
+                    parse_u64(&s["--shuffle-sections=".len()..])
+                        .map_err(|_| anyhow::anyhow!("{s}: bad seed"))?,
+                )
+            }
+            // --compress-sections=<glob>=<zlib|zstd|none>: the general form
+            // of --compress-debug-sections. Last matching rule wins, as in
+            // lld.
+            s if s.starts_with("--compress-sections=") => {
+                compress_rules.push(parse_compress_rule(&s["--compress-sections=".len()..])?)
+            }
+            "--compress-sections" => {
+                compress_rules.push(parse_compress_rule(&next(&arg)?)?)
+            }
             // Refused by name: each writes a file or changes the layout, and
             // silence would be a wrong answer rather than a smaller one.
             s if s.starts_with("--time-trace")
@@ -1421,13 +1492,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 || s.starts_with("--why-extract")
                 || s.starts_with("--print-archive-stats")
                 || s.starts_with("--print-symbol-counts")
-                || s.starts_with("--shuffle-sections")
-                || s.starts_with("--separate-debug-file")
-                || s.starts_with("--compress-sections") =>
+                || s.starts_with("--separate-debug-file") =>
             {
                 bail!("{s} is not implemented")
             }
-            "--reverse-sections" | "--relocatable-merge-sections" | "--detect-odr-violations"
+            "--relocatable-merge-sections" | "--detect-odr-violations"
             // A .gdb_index has to be built out of the DWARF, and building a
             // wrong one is worse than leaving gdb to read the debug info the
             // slow way. GNU ld does not have this either.
@@ -1940,6 +2009,24 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     {
         output = PathBuf::from(o);
     }
+    // --orphan-handling: it is the SECTIONS command that decides what an
+    // orphan is, so the mode lives with the script. Without one bald has no
+    // orphans — its built-in layout names everything it creates — and a
+    // link that asked for the check deserves to hear that rather than have
+    // the flag quietly do nothing.
+    match (orphan_handling, script_sections.as_mut()) {
+        (OrphanHandling::Place, _) => {}
+        (mode, Some(sc)) if sc.insert().is_none() => {
+            if mode == OrphanHandling::Discard {
+                std::sync::Arc::get_mut(sc)
+                    .expect("the script is not shared yet")
+                    .set_discard_orphans();
+            }
+        }
+        _ => warn(format_args!(
+            "--orphan-handling has nothing to act on without a SECTIONS script"
+        )),
+    }
     // ENTRY() in a script names the entry symbol, but an explicit -e on the
     // command line outranks it (GNU ld's precedence).
     if !entry_explicit && let Some(e) = script_entry {
@@ -1991,6 +2078,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         dependency_file,
         magic,
         unique,
+        section_order,
+        compress_rules,
         symbol_order,
         warn_symbol_ordering,
         print_icf_sections,
