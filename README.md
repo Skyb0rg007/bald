@@ -296,6 +296,9 @@ work.
   allocated sections, with `OVERLAY` members exempt), `-y`/`--trace-symbol`
   and `--cref` (who defined and who referenced a symbol), `--oformat binary`
   (the raw image, no ELF wrapper — what `objcopy -O binary` would produce)
+- **`--start-lib`/`--end-lib`**: objects that join the link only if they
+  resolve something, exactly as archive members do — how rustc hands rlib
+  objects to lld, and outranked by `--whole-archive` as it should be
 - **`--symbol-ordering-file`** puts the sections defining the listed symbols
   first in their output section, in that order — the layout control a
   profile-driven build uses to pack the hot functions together (bald's order

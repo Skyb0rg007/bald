@@ -660,6 +660,14 @@ since the object carrying the message usually defines the symbol too. A `-r`
 output keeps both, because the link that consumes it is the one that has to
 see them.
 
+**`--start-lib`/`--end-lib`.** An object between them is an archive member
+in everything but where it lives: taken only if it resolves something.
+rustc's lld invocations bracket rlib objects this way rather than building
+archives, so a build that switches linkers hits it immediately. The
+implementation is one branch at input expansion — the file becomes a
+`MemberUnit` (or a lazy LTO unit) instead of an `Object` — and the
+extraction fixpoint that already speaks in members does the rest.
+
 **`--symbol-ordering-file`.** The sections defining the listed symbols move
 to the front of their output section, in the file's order; everything else
 keeps the order it had, behind them. It is one more pass of the same shape as

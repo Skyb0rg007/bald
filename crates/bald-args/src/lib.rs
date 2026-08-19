@@ -113,6 +113,9 @@ pub struct Input {
     /// missing at runtime, so it is recorded as LC_LOAD_WEAK_DYLIB and every
     /// symbol taken from it is a weak import.
     pub weak: bool,
+    /// `--start-lib` was in effect: this object is linked in only if it
+    /// resolves something, exactly as an archive member would be.
+    pub lazy: bool,
     /// `-b binary` was in effect: this input is a data file to embed, not
     /// an object to link — its bytes become a `.data` section with the
     /// `_binary_*_start`/`_end`/`_size` symbols around them.
@@ -736,6 +739,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut dependency_file: Option<PathBuf> = None;
     let mut binary_format = false;
     let mut magic = Magic::default();
+    let mut lazy_objects = false;
     let mut symbol_order: Vec<Vec<u8>> = Vec::new();
     let mut warn_symbol_ordering = false;
     let mut print_icf_sections = false;
@@ -853,6 +857,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive,
                 link_static,
                 binary: binary_format,
+                lazy: lazy_objects,
             });
             continue;
         }
@@ -878,6 +883,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive,
                 link_static,
                 binary: binary_format,
+                lazy: lazy_objects,
             }),
             // -b/--format: how the inputs that follow are read. `binary`
             // embeds the file; every other name is the ELF this linker
@@ -897,6 +903,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive,
                 link_static,
                 binary: binary_format,
+                lazy: lazy_objects,
             }),
             "--stats" => stats = true,
             "-s" | "--strip-all" => strip_all = true,
@@ -950,6 +957,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive,
                 link_static,
                 binary: binary_format,
+                lazy: lazy_objects,
             }),
             s2 if s2.starts_with("-weak-l") => inputs.push(Input {
                 kind: InputKind::Lib(s2["-weak-l".len()..].to_string()),
@@ -958,6 +966,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive,
                 link_static,
                 binary: binary_format,
+                lazy: lazy_objects,
             }),
             // ld64's -ObjC: pull every archive member that defines an
             // Objective-C class or category, even if nothing references it.
@@ -975,6 +984,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     whole_archive: true,
                     link_static,
                     binary: binary_format,
+                lazy: lazy_objects,
                 });
             }
             // Mach-O flags beginning with `-m` MUST be claimed here, ahead of
@@ -1413,9 +1423,18 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             {
                 bail!("{s} is not implemented")
             }
-            "--reverse-sections" | "--relocatable-merge-sections" | "--detect-odr-violations" => {
+            "--reverse-sections" | "--relocatable-merge-sections" | "--detect-odr-violations"
+            // A .gdb_index has to be built out of the DWARF, and building a
+            // wrong one is worse than leaving gdb to read the debug info the
+            // slow way. GNU ld does not have this either.
+            | "--gdb-index" | "--why-live" => {
                 bail!("{arg} is not implemented")
             }
+            // --start-lib/--end-lib: the objects between them join the link
+            // the way archive members do — only if they resolve something.
+            // rustc's lld invocations bracket rlib objects this way.
+            "--start-lib" => lazy_objects = true,
+            "--end-lib" => lazy_objects = false,
             "-N" | "--omagic" => magic = Magic::OMagic,
             "-n" | "--nmagic" => magic = Magic::NMagic,
             "--no-omagic" => magic = Magic::Normal,
@@ -1861,6 +1880,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive,
                 link_static,
                 binary: binary_format,
+                lazy: lazy_objects,
             }),
             // POSIX end of options: everything after it is a file, whatever
             // it looks like.
@@ -1873,6 +1893,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                         whole_archive,
                         link_static,
                         binary: binary_format,
+                lazy: lazy_objects,
                     });
                 }
             }
@@ -1884,6 +1905,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive,
                 link_static,
                 binary: binary_format,
+                lazy: lazy_objects,
             }),
         }
     }
@@ -1899,6 +1921,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive: false,
                 link_static: false,
                 binary: false,
+            lazy: false,
             },
         );
     }
@@ -2289,6 +2312,7 @@ fn apply_linker_script(
             whole_archive,
             link_static,
             binary: false,
+            lazy: false,
         }),
         ScriptInputs::Entries(entries) => {
             push_script_inputs(entries, path, inputs, whole_archive, link_static)
@@ -2434,6 +2458,7 @@ fn push_script_inputs(
             whole_archive,
             link_static,
             binary: false,
+            lazy: false,
         });
     }
 }

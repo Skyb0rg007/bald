@@ -2524,7 +2524,7 @@ fn expand_inputs_mode(
     prefer_known_len: bool,
     collect_stats: bool,
 ) -> Result<ExpandedInputs> {
-    let paths: Vec<(&'static str, bool, bool, bool)> = inputs
+    let paths: Vec<(&'static str, bool, bool, bool, bool)> = inputs
         .iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
@@ -2544,7 +2544,15 @@ fn expand_inputs_mode(
                     anyhow::bail!("-framework {name} is a Mach-O option, but this is an ELF link")
                 }
             };
-            Ok((p, input.as_needed, input.whole_archive, input.binary))
+            Ok((
+                p,
+                input.as_needed,
+                input.whole_archive,
+                input.binary,
+                // --whole-archive over --start-lib: an object the link line
+                // says to take unconditionally is not a candidate.
+                input.lazy && !input.whole_archive,
+            ))
         })
         .collect::<Result<_>>()?;
 
@@ -2556,9 +2564,12 @@ fn expand_inputs_mode(
     // serial flatten below.
     let groups: Vec<Result<RawGroup>> = paths
         .par_iter()
-        .map(|&(path, as_needed, whole_archive, binary)| {
+        .map(|&(path, as_needed, whole_archive, binary, lazy)| {
             if binary {
                 return binary_input(path);
+            }
+            if lazy {
+                return lazy_object_input(path, prefer_known_len);
             }
             expand_path(
                 path,
@@ -2967,6 +2978,36 @@ fn leak_path(p: PathBuf) -> &'static str {
         Ok(s) => String::leak(s),
         Err(os) => String::leak(os.to_string_lossy().into_owned()),
     }
+}
+
+/// One object between `--start-lib` and `--end-lib`: an archive member in
+/// everything but where it lives.
+///
+/// The object joins the link only if it defines something the link still
+/// needs, which is what an archive member does — and is why rustc's lld
+/// invocations bracket rlib objects this way instead of building archives.
+/// Nothing downstream has to know: the extraction fixpoint already speaks in
+/// members.
+fn lazy_object_input(path: &'static str, prefer_known_len: bool) -> Result<RawGroup> {
+    let (data, _) = mmap_input_meta_mode(Path::new(path), prefer_known_len)?;
+    let (syms, meta, lto, summary_known) = scan_member(path, data)?;
+    let unit = if lto {
+        RawInput::Lto(arena_box(LtoUnit {
+            name: path,
+            data,
+            syms: summary_known.then(|| retain_lazy_symbols(syms)),
+            meta,
+            lazy: true,
+        }))
+    } else {
+        RawInput::Member(arena_box(MemberUnit {
+            name: path,
+            data,
+            syms: retain_lazy_symbols(syms),
+            meta,
+        }))
+    };
+    Ok(RawGroup::One(unit, data.len() as u64))
 }
 
 /// One `-b binary` input: the file's bytes, wrapped in an object.
