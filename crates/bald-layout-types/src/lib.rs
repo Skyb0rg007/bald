@@ -689,7 +689,17 @@ pub struct Layout {
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,
     /// .note.gnu.build-id section, if --build-id was requested.
+    /// PT_NOTE segments: (file offset, address, size, alignment). One per
+    /// run of allocated note sections that sit together and agree on
+    /// alignment — a note is only reachable through one of these.
+    pub note_segs: Vec<(u64, u64, u64, u64)>,
+    /// -z nosectionheader: the output carries no section header table.
+    pub no_section_headers: bool,
     pub build_id_sec: Option<u32>,
+    /// .note.package section, if --package-metadata was given, and the JSON
+    /// it carries.
+    pub package_note_sec: Option<u32>,
+    pub package_metadata: Option<String>,
     /// The build-id descriptor to write into that section (kind + length).
     pub build_id: Option<bald_args::BuildId>,
     /// Merged .note.gnu.property section and its (pr_type, value) contents.
@@ -1018,6 +1028,12 @@ pub struct Options<'a> {
     pub pie: bool,
     pub execstack: Option<bool>,
     pub build_id: Option<bald_args::BuildId>,
+    /// --package-metadata=JSON: the .note.package payload.
+    pub package_metadata: Option<String>,
+    /// --retain-symbols-file: the only names `.symtab` keeps.
+    pub retain_symbols: Option<Vec<Vec<u8>>>,
+    /// -z nosectionheader: emit no section header table.
+    pub no_section_headers: bool,
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,

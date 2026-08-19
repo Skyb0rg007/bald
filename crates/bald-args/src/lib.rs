@@ -5,8 +5,41 @@
 //! `cc -fuse-ld=bald`-style invocations have a chance of working as the
 //! feature set grows.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Warnings issued so far. `--fatal-warnings` turns a non-zero count into a
+/// failed link, which only works if every warning goes through one place —
+/// so they do, including the ones the parallel phases raise.
+static WARNINGS: AtomicU64 = AtomicU64::new(0);
+
+/// Report something the link survived. Prefer this over `eprintln!`: a
+/// warning nobody counted cannot be made fatal.
+pub fn warn(what: std::fmt::Arguments) {
+    WARNINGS.fetch_add(1, Ordering::Relaxed);
+    eprintln!("bald: warning: {what}");
+}
+
+/// How many warnings the link has issued.
+pub fn warnings() -> u64 {
+    WARNINGS.load(Ordering::Relaxed)
+}
+
+/// What an undefined reference does to the link.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum UndefAction {
+    /// The link fails and writes nothing, which is the default.
+    #[default]
+    Fail,
+    /// `--warn-unresolved-symbols`: a warning, and the output is written
+    /// with the reference left at zero.
+    Warn,
+    /// `--noinhibit-exec`: reported as the error it is, but the output is
+    /// kept and the link succeeds — for the case where a partly-wrong
+    /// executable is more use than none.
+    ReportOnly,
+}
 
 /// A positional input: an object/archive path, or a -l library reference.
 /// Order is preserved — it determines symbol resolution precedence.
@@ -81,6 +114,133 @@ impl BuildId {
 }
 
 /// Parse the argument of `--build-id=<style>`.
+/// The symbol names in a `--retain-symbols-file`, one per line.
+fn read_symbol_list(path: &str) -> Result<Vec<Vec<u8>>> {
+    let text = std::fs::read(path)
+        .with_context(|| format!("reading --retain-symbols-file {path}"))?;
+    Ok(text
+        .split(|&b| b == b'\n')
+        .map(|line| {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            line.iter()
+                .position(|b| !b.is_ascii_whitespace())
+                .map_or(&line[..0], |start| {
+                    let end = line.iter().rposition(|b| !b.is_ascii_whitespace()).unwrap();
+                    &line[start..=end]
+                })
+                .to_vec()
+        })
+        .filter(|name| !name.is_empty())
+        .collect())
+}
+
+/// Reject a `--package-metadata` payload that is not JSON.
+///
+/// The note is read by a crash handler that expects to parse it; a shell
+/// quoting mistake that turns the object into a fragment would otherwise be
+/// discovered by whoever collects the crash, not by the build. ld checks
+/// this too when it was built against libjansson.
+fn check_package_metadata(text: &str) -> Result<()> {
+    let bytes = text.as_bytes();
+    let mut at = 0usize;
+    if json_value(bytes, &mut at, 0).is_none() || {
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        at != bytes.len()
+    } {
+        bail!("--package-metadata is not valid JSON: {text}");
+    }
+    Ok(())
+}
+
+/// One JSON value at `at`, advancing past it. `None` on anything malformed.
+fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
+    // A deeply nested payload is a mistake either way, and the recursion is
+    // the parser's own stack.
+    if depth > 64 {
+        return None;
+    }
+    while *at < b.len() && b[*at].is_ascii_whitespace() {
+        *at += 1;
+    }
+    let byte = *b.get(*at)?;
+    match byte {
+        b'{' | b'[' => {
+            let (close, is_object) = if byte == b'{' { (b'}', true) } else { (b']', false) };
+            *at += 1;
+            loop {
+                while *at < b.len() && b[*at].is_ascii_whitespace() {
+                    *at += 1;
+                }
+                if *b.get(*at)? == close {
+                    *at += 1;
+                    return Some(());
+                }
+                if is_object {
+                    while *at < b.len() && b[*at].is_ascii_whitespace() {
+                        *at += 1;
+                    }
+                    if *b.get(*at)? != b'"' {
+                        return None;
+                    }
+                    json_value(b, at, depth + 1)?;
+                    while *at < b.len() && b[*at].is_ascii_whitespace() {
+                        *at += 1;
+                    }
+                    if *b.get(*at)? != b':' {
+                        return None;
+                    }
+                    *at += 1;
+                }
+                json_value(b, at, depth + 1)?;
+                while *at < b.len() && b[*at].is_ascii_whitespace() {
+                    *at += 1;
+                }
+                match *b.get(*at)? {
+                    b',' => *at += 1,
+                    c if c == close => {
+                        *at += 1;
+                        return Some(());
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        b'"' => {
+            *at += 1;
+            loop {
+                match *b.get(*at)? {
+                    b'"' => {
+                        *at += 1;
+                        return Some(());
+                    }
+                    b'\\' => *at += 2,
+                    _ => *at += 1,
+                }
+            }
+        }
+        b't' | b'f' | b'n' => {
+            for word in [&b"true"[..], b"false", b"null"] {
+                if b[*at..].starts_with(word) {
+                    *at += word.len();
+                    return Some(());
+                }
+            }
+            None
+        }
+        b'-' | b'0'..=b'9' => {
+            let start = *at;
+            *at += 1;
+            while *at < b.len() && matches!(b[*at], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-') {
+                *at += 1;
+            }
+            (*at > start + usize::from(byte == b'-')).then_some(())
+        }
+        _ => None,
+    }
+}
+
 fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
     Ok(match style {
         "none" => None,
@@ -180,6 +340,30 @@ pub struct Args {
     /// Executable stack: Some(true/false) forces it; None auto-detects from
     /// input .note.GNU-stack sections (default non-executable).
     pub execstack: Option<bool>,
+    /// What an undefined reference does: fail (the default),
+    /// `--warn-unresolved-symbols`, or `--noinhibit-exec`.
+    pub undef_action: UndefAction,
+    /// `-z nosectionheader`: write no section header table (and, since
+    /// nothing could reach them without one, none of the tables it would
+    /// have described).
+    pub no_section_headers: bool,
+    /// `--just-symbols=FILE` (also `-R FILE`): take the symbols of another
+    /// program as absolute addresses, without linking any of its content.
+    pub just_symbols: Vec<String>,
+    /// `--allow-shlib-undefined`: do not check that the shared libraries on
+    /// the line can bind their own references. ld's default is to check for
+    /// an executable and to skip it for a shared library, and so is this.
+    pub allow_shlib_undefined: bool,
+    /// `--fatal-warnings`: a link that warned did not succeed.
+    pub fatal_warnings: bool,
+    /// `--retain-symbols-file=FILE`: the only names `.symtab` keeps. The
+    /// file is read at parse time so a missing one fails the command line,
+    /// not the link.
+    pub retain_symbols: Option<Vec<Vec<u8>>>,
+    /// `--package-metadata=JSON`: emit a `.note.package` note carrying the
+    /// distribution's description of what built this binary. A crash handler
+    /// reads it out of the core dump to name the package to report against.
+    pub package_metadata: Option<String>,
     /// Emit a .note.gnu.build-id note. `None` disables it; the style selects
     /// the descriptor (a content hash of N bytes, or an explicit value).
     pub build_id: Option<BuildId>,
@@ -411,6 +595,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut whole_archive = false;
     let mut link_static = false;
     let mut build_id: Option<BuildId> = None;
+    let mut package_metadata: Option<String> = None;
+    let mut retain_symbols: Option<Vec<Vec<u8>>> = None;
+    let mut undef_action = UndefAction::default();
+    let mut fatal_warnings = false;
+    let mut no_section_headers = false;
+    let mut allow_shlib_undefined = false;
+    let mut just_symbols: Vec<String> = Vec::new();
     let mut relro = true;
     let mut eh_frame_hdr = true;
     let mut now = false;
@@ -857,7 +1048,24 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "-no_fixup_chains" => no_fixup_chains = true,
             "-fixup_chains" => no_fixup_chains = false,
-            "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),
+            "-rpath" | "--rpath" => rpath.push(next(arg)?.to_string()),
+            // -R is two flags wearing one name: an existing file is
+            // --just-symbols, anything else (a directory, or a path that is
+            // not there yet) is an rpath. That is ld's own rule, decided by
+            // one stat.
+            "-R" => {
+                let v = next(&arg)?.to_string();
+                let path = Path::new(&v);
+                if path.is_file() {
+                    just_symbols.push(v);
+                } else {
+                    rpath.push(v);
+                }
+            }
+            "--just-symbols" => just_symbols.push(next(&arg)?.to_string()),
+            s if s.starts_with("--just-symbols=") => {
+                just_symbols.push(s["--just-symbols=".len()..].to_string())
+            }
             "--version-script" => {
                 load_version_script(&next(&arg)?, &mut version_text, &mut aux_hash)?
             }
@@ -943,6 +1151,30 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     .map_err(|_| anyhow::anyhow!("cannot parse --spare-dynamic-tags={value}"))?;
             }
             "--build-id" => build_id = Some(BuildId::Hash(20)),
+            "--warn-unresolved-symbols" => undef_action = UndefAction::Warn,
+            "--error-unresolved-symbols" => undef_action = UndefAction::Fail,
+            // Keeping the output takes precedence over downgrading the
+            // report: both keep linking, and this one says the error text
+            // stands.
+            "--noinhibit-exec" => undef_action = UndefAction::ReportOnly,
+            "--allow-shlib-undefined" => allow_shlib_undefined = true,
+            "--no-allow-shlib-undefined" => allow_shlib_undefined = false,
+            "--fatal-warnings" => fatal_warnings = true,
+            "--no-fatal-warnings" => fatal_warnings = false,
+            "--retain-symbols-file" => retain_symbols = Some(read_symbol_list(&next(&arg)?)?),
+            s if s.starts_with("--retain-symbols-file=") => {
+                retain_symbols = Some(read_symbol_list(&s["--retain-symbols-file=".len()..])?)
+            }
+            s if s.starts_with("--package-metadata=") => {
+                let json = &s["--package-metadata=".len()..];
+                check_package_metadata(json)?;
+                package_metadata = Some(json.to_string());
+            }
+            "--package-metadata" => {
+                let json = next("--package-metadata")?.to_string();
+                check_package_metadata(&json)?;
+                package_metadata = Some(json);
+            }
             "--eh-frame-hdr" => eh_frame_hdr = true,
             "--no-eh-frame-hdr" => eh_frame_hdr = false,
             "-nostdlib"
@@ -970,6 +1202,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 &mut no_undefined,
                 &mut allow_multiple_def,
                 &mut max_page_size,
+                &mut no_section_headers,
             )?,
             // Glued -z form (`-znoexecstack`) some drivers emit.
             s if s.starts_with("-z") && s.len() > 2 => handle_z(
@@ -981,6 +1214,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 &mut no_undefined,
                 &mut allow_multiple_def,
                 &mut max_page_size,
+                &mut no_section_headers,
             )?,
             "--pack-dyn-relocs" => match &*next(arg)? {
                 "relr" => pack_relative_relocs = true,
@@ -1032,7 +1266,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             | "--no-warn-mismatch" | "--no-warn-execstack" | "--sort-common"
             | "--relax" | "--no-relax" | "--no-print-gc-sections"
             | "--print-gc-sections" | "--no-add-needed" | "--no-copy-dt-needed-entries"
-            | "--warn-unresolved-symbols" | "--no-ld-generated-unwind-info"
+            | "--no-ld-generated-unwind-info"
             // Advisory too: these ask the linker to trade memory for speed,
             // to size a hash table, or to keep doing what bald already does.
             // None of them changes the output, and refusing one fails a
@@ -1294,7 +1528,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         framework_dirs,
         output,
         entry,
-        strip_all,
+        // A section header table is the only way to reach `.symtab` and the
+        // rest; without one they are bytes nothing can name, so ld drops
+        // them and so does this.
+        strip_all: strip_all || no_section_headers,
         strip_debug,
         stats,
         fork,
@@ -1306,6 +1543,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         pie,
         execstack,
         build_id,
+        package_metadata,
+        retain_symbols,
+        undef_action,
+        fatal_warnings,
+        no_section_headers,
+        allow_shlib_undefined,
+        just_symbols,
         relro,
         eh_frame_hdr,
         now,
@@ -1394,6 +1638,7 @@ fn handle_z(
     no_undefined: &mut bool,
     allow_multiple_def: &mut bool,
     max_page_size: &mut Option<u64>,
+    no_section_headers: &mut bool,
 ) -> Result<()> {
     match kw {
         "execstack" => *execstack = Some(true),
@@ -1406,6 +1651,8 @@ fn handle_z(
         "defs" => *no_undefined = true,
         "undefs" => *no_undefined = false,
         "muldefs" => *allow_multiple_def = true,
+        "nosectionheader" => *no_section_headers = true,
+        "sectionheader" => *no_section_headers = false,
         s if s.starts_with("max-page-size=") => {
             let v = parse_u64(&s["max-page-size=".len()..])
                 .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;

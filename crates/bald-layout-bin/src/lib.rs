@@ -44,6 +44,7 @@ pub struct Bin {
     pub gnu_properties: Vec<(u32, u32)>,
     pub gnu_property_sec: Option<u32>,
     pub build_id_sec: Option<u32>,
+    pub package_note_sec: Option<u32>,
     pub stack_exec: bool,
     /// Any input section bound for the rebuilt .eh_frame? Lets the dynamic-
     /// shape pass skip the whole-link placement scan when there is none.
@@ -3834,6 +3835,17 @@ fn finish_bin(
         None
     };
 
+    // --- Package metadata: the distribution's JSON, verbatim, in the note
+    // a crash handler reads out of the core dump.
+    let package_note_sec = opts.package_metadata.as_ref().map(|json| {
+        let s = outsecs.get_sec(b".note.package", SHF_ALLOC, SHT_NOTE);
+        let osec = &mut outsecs[s as usize];
+        osec.align = 4;
+        // namesz/descsz/type + "FDO\0" + the JSON with its terminator.
+        osec.size = 16 + align_up(json.len() as u64 + 1, 4);
+        s
+    });
+
     // Replay every script section once here, at offset zero: an INSERT
     // script keeps exactly these offsets (the ordinary layout aligns the
     // section itself), and a replacing script re-runs the same replay
@@ -3874,6 +3886,7 @@ fn finish_bin(
         gnu_properties,
         gnu_property_sec,
         build_id_sec,
+        package_note_sec,
         stack_exec,
         has_eh_frame,
     })

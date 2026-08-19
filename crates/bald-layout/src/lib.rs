@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
 use bald_input::{FileRef, ObjectFile};
@@ -496,6 +496,7 @@ fn assign_addresses(
         gnu_properties,
         gnu_property_sec,
         build_id_sec,
+        package_note_sec,
         stack_exec,
     } = bin;
     let OutSecs {
@@ -625,10 +626,14 @@ fn assign_addresses(
     // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
     // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_RELRO],
     // and for a dynamic image PT_PHDR + PT_DYNAMIC [+ PT_INTERP].
+    // Allocated notes are only reachable through a PT_NOTE: that is how a
+    // crash handler finds `.note.package`, how the loader reads the ABI tag,
+    // and how anything reads a note without a section header table.
+    let note_groups = note_groups(&outsecs, &order);
     let extra_phdrs = 1
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
-        + build_id_sec.is_some() as u64
+        + note_groups.len() as u64
         + gnu_property_sec.is_some() as u64
         + relro_enabled as u64
         + match &dyn_info {
@@ -1361,7 +1366,15 @@ fn assign_addresses(
             resolve_global(gidx, g).map(|out| out.map(|(sym, name, _)| (sym, name)))
         };
 
-    let global_records = if emit_symtab {
+    // --retain-symbols-file: the file lists the only names `.symtab` keeps.
+    // A link that asks for it is trimming a symbol table it will ship, so the
+    // set is built once and consulted from the per-file walks below.
+    let retain_set: Option<FxHashSet<&[u8]>> = opts
+        .retain_symbols
+        .as_ref()
+        .map(|names| names.iter().map(|n| n.as_slice()).collect());
+
+    let mut global_records = if emit_symtab {
         if fast_regular_globals {
             GlobalRecords::Fast(collect_global_records(
                 &mut resolution.globals,
@@ -1393,6 +1406,44 @@ fn assign_addresses(
         }
         GlobalRecords::General(Vec::new())
     };
+
+    if let Some(retain) = &retain_set {
+        // A global that a kept relocation names stays whichever way the file
+        // votes: the record has to point at a symbol, and ld keeps the ones
+        // relocations need for the same reason. Locals need no rescue — a
+        // dropped local's relocation is described by its section and an
+        // offset within it, exactly as a compiler temporary's already is.
+        let needed = if opts.emit_relocs {
+            relocation_globals(files, &placements, resolution)?
+        } else {
+            Vec::new()
+        };
+        let keep = |gidx: usize, sym: &Sym, name: &[u8]| {
+            // An undefined symbol names something this link did not define;
+            // dropping it would leave the reference unattributable, and ld
+            // keeps those too.
+            sym.is_undef()
+                || retain.contains(name)
+                || needed.get(gidx).copied().unwrap_or(false)
+        };
+        match &mut global_records {
+            GlobalRecords::General(records) => {
+                for (gidx, record) in records.iter_mut().enumerate() {
+                    if record.as_ref().is_some_and(|(s, n, _)| !keep(gidx, s, n)) {
+                        *record = None;
+                    }
+                }
+            }
+            GlobalRecords::Fast(records) => {
+                for (gidx, record) in records.iter_mut().enumerate() {
+                    if record.as_ref().is_some_and(|(s, n)| !keep(gidx, s, n)) {
+                        *record = None;
+                    }
+                }
+            }
+        }
+    }
+    let global_records = global_records;
 
     // --- Precompute every symbol's value per file (parallel). The relocation
     // loop then never touches a hash map: locals are computed from placements,
@@ -1488,6 +1539,12 @@ fn assign_addresses(
                         let name_tail = obj.sym_name_tail(sym);
                         if name_tail.first().copied().unwrap_or(0) == 0
                             || name_tail.starts_with(b".L")
+                        {
+                            continue;
+                        }
+                        if retain_set
+                            .as_ref()
+                            .is_some_and(|retain| !retain.contains(name_tail))
                         {
                             continue;
                         }
@@ -1591,9 +1648,16 @@ fn assign_addresses(
     let mut emit_relocs: Vec<(u32, u32, Vec<Rela>)> = Vec::new();
     if !emit_reloc_secs.is_empty() && emit_symtab {
         let n_file_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
-        // One STT_SECTION local per output section, in section-header order.
+        // One STT_SECTION local per output section, in section-header order —
+        // minus the relocation sections this flag is creating, which ld does
+        // not name either and no record points at.
+        let named_sec = |i: u32| {
+            let osec = &outsecs[i as usize];
+            osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0
+        };
         let section_syms: Vec<(Sym, &'static [u8])> = order
             .iter()
+            .filter(|&&i| named_sec(i))
             .map(|&i| {
                 (
                     Sym {
@@ -1612,7 +1676,7 @@ fn assign_addresses(
             .collect();
         // outsec index -> its section symbol's index in the output table.
         let mut section_sym: Vec<u32> = vec![0; outsecs.len()];
-        for (k, &i) in order.iter().enumerate() {
+        for (k, &i) in order.iter().filter(|&&i| named_sec(i)).enumerate() {
             section_sym[i as usize] = (1 + n_file_locals + k) as u32;
         }
         // gidx -> its slot among the globals, which follow every local.
@@ -1802,6 +1866,21 @@ fn assign_addresses(
     // load rather than re-hashing a `GotEntry` per relocation.
     let got_addr_off_global = got.global_addr_offsets(resolution.globals.len());
 
+    // Now that every section has an address, each run of notes becomes the
+    // segment that makes it reachable.
+    let note_segs: Vec<(u64, u64, u64, u64)> = note_groups
+        .iter()
+        .map(|&(first, last)| {
+            let start = &outsecs[order[first] as usize];
+            let end = &outsecs[order[last] as usize];
+            (
+                start.offset,
+                start.addr,
+                end.addr + end.size - start.addr,
+                start.align.max(1),
+            )
+        })
+        .collect();
     Ok(Layout {
         arch,
         e_flags: opts.e_flags,
@@ -1850,8 +1929,12 @@ fn assign_addresses(
         many_merge_frags,
         entry_addr,
         stack_exec,
+        note_segs,
+        no_section_headers: opts.no_section_headers,
         build_id_sec,
         build_id: opts.build_id.clone(),
+        package_note_sec,
+        package_metadata: opts.package_metadata.clone(),
         gnu_property_sec,
         gnu_properties,
         relro_addr,
@@ -1863,6 +1946,73 @@ fn assign_addresses(
         veneers: Vec::new(),
         veneer_route: FxHashMap::default(),
     })
+}
+
+/// Which globals a relocation names, by resolution index.
+///
+/// Only `--retain-symbols-file` under `--emit-relocs` asks: the trimmed
+/// symbol table still has to be able to describe every record it keeps.
+fn relocation_globals(
+    files: &[FileRef],
+    placements: &[&'static mut [Placement]],
+    resolution: &bald_resolve::Resolution,
+) -> Result<Vec<bool>> {
+    let per_file: Vec<Vec<u32>> = bald_input::par_collect_ok(
+        files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
+            let mut named = Vec::new();
+            for (shndx, p) in placements[fi].iter().enumerate() {
+                if p.out_sec >= DROPPED {
+                    continue;
+                }
+                for rela in obj.relas_for(shndx)? {
+                    let si = rela.sym() as usize;
+                    if si >= obj.first_global {
+                        named.push(resolution.file_globals[fi][si - obj.first_global]);
+                    }
+                }
+            }
+            Ok(named)
+        }),
+    )?;
+    let mut needed = vec![false; resolution.globals.len()];
+    for file in &per_file {
+        for &gidx in file {
+            needed[gidx as usize] = true;
+        }
+    }
+    Ok(needed)
+}
+
+/// Runs of allocated notes that share one PT_NOTE, as index ranges into the
+/// section order.
+///
+/// A note nobody can find is not a note: `.note.package` is read by a crash
+/// handler walking the program headers of a core dump, the ABI tag by the
+/// loader, and a stripped image has no section headers to look through at
+/// all. ld covers them with PT_NOTE segments and so does bald. Notes that
+/// disagree on alignment go in separate segments — a consumer walks a
+/// segment at its `p_align`, so a run at 8 cannot be read as one at 4 —
+/// which is why a glibc link comes out with two of them.
+fn note_groups(outsecs: &[OutputSection], order: &[u32]) -> Vec<(usize, usize)> {
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    for (pos, &i) in order.iter().enumerate() {
+        let osec = &outsecs[i as usize];
+        if osec.sh_type != SHT_NOTE || osec.flags & SHF_ALLOC == 0 || osec.size == 0 {
+            continue;
+        }
+        match groups.last_mut() {
+            // Adjacent in the order and equally aligned: one segment. The
+            // gap between them is the alignment padding, which the note
+            // walker skips the same way it skips a note's own padding.
+            Some(last)
+                if last.1 + 1 == pos && outsecs[order[last.1] as usize].align == osec.align =>
+            {
+                last.1 = pos
+            }
+            _ => groups.push((pos, pos)),
+        }
+    }
+    groups
 }
 
 /// Resolve globals in parallel while keeping the rare malformed-input error

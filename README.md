@@ -296,6 +296,27 @@ work.
   allocated sections, with `OVERLAY` members exempt), `-y`/`--trace-symbol`
   and `--cref` (who defined and who referenced a symbol), `--oformat binary`
   (the raw image, no ELF wrapper — what `objcopy -O binary` would produce)
+- **The shape of the symbol table and the notes is under the build's
+  control**: `--retain-symbols-file` keeps only the names a file lists (ld's
+  table, symbol for symbol), `--just-symbols`/`-R` takes another program's
+  symbols as absolute addresses without linking a byte of it (how the kernel
+  builds against `vmlinux`) without displacing this link's own definitions,
+  `--package-metadata` writes the `.note.package` a distribution's crash
+  handler reads (JSON validated, not shipped broken), and `-z
+  nosectionheader` writes an image that ends with its last section
+- **Every allocated note is inside a PT_NOTE.** A note is only reachable
+  through the program headers — that is how a crash handler finds
+  `.note.package` in a core dump and how anything reads a note in an image
+  with no section headers — so notes that sit together and agree on
+  alignment share one, exactly as ld groups them
+- **Undefined references answer to the flags**: a hard error by default, a
+  warning under `--warn-unresolved-symbols`, reported-but-written under
+  `--noinhibit-exec`, and `--fatal-warnings` turns any warning into a failed
+  link (with no output file left behind). A shared library on the line whose
+  own references nobody can satisfy fails the link, as it does with ld —
+  `--no-allow-shlib-undefined` is the default for an executable — and the
+  check follows the DT_NEEDED chain, `$ORIGIN` and all, so a library that
+  names its own dependency is not reported
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly

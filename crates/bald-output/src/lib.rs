@@ -328,9 +328,24 @@ pub fn write(
     }
     let strtab_off = symtab_off + symtab_size;
     let shstrtab_off = strtab_off + strtab_size;
-    let shoff = align_up(shstrtab_off + shstrtab.len() as u64, 8);
-    let shnum = layout.order.len() as u64 + 4;
-    let total_size = shoff + shnum * SHDR_SIZE;
+    // -z nosectionheader asked for an image with nothing after its last
+    // section: no header table, and (since nothing could name them without
+    // one) no `.shstrtab` either. `strip` is implied with it, so the symbol
+    // tables are already gone and the file ends where the data does.
+    let no_shdrs = layout.no_section_headers;
+    let (shoff, shnum) = if no_shdrs {
+        (0, 0)
+    } else {
+        (
+            align_up(shstrtab_off + shstrtab.len() as u64, 8),
+            layout.order.len() as u64 + 4,
+        )
+    };
+    let total_size = if no_shdrs {
+        symtab_off
+    } else {
+        shoff + shnum * SHDR_SIZE
+    };
 
     file.set_len(total_size)?;
     mark("set_len");
@@ -1223,6 +1238,22 @@ pub fn write(
             }
         }
 
+        // --- Package metadata note: "FDO" plus the distribution's JSON,
+        // NUL-terminated, which is the whole of what the note is.
+        if let Some(pn) = layout.package_note_sec
+            && let Some(json) = &layout.package_metadata
+        {
+            let o = layout.outsecs[pn as usize].offset as usize;
+            write32(out, o, 4); // namesz "FDO\0"
+            // ld rounds the descriptor size up to the note's 4-byte padding
+            // rather than reporting the string's own length; readers take
+            // either, and matching ld keeps a byte comparison meaningful.
+            write32(out, o + 4, align_up(json.len() as u64 + 1, 4) as u32);
+            write32(out, o + 8, NT_FDO_PACKAGING_METADATA);
+            out[o + 12..o + 16].copy_from_slice(b"FDO\0");
+            out[o + 16..o + 16 + json.len()].copy_from_slice(json.as_bytes());
+        }
+
         // --- Build-ID note header (descriptor filled after the file is complete).
         if let Some(bi) = layout.build_id_sec {
             let o = layout.outsecs[bi as usize].offset as usize;
@@ -1319,146 +1350,151 @@ pub fn write(
                 }
             });
         }
-        tail[(shstrtab_off - symtab_off) as usize
-            ..(shstrtab_off - symtab_off) as usize + shstrtab.len()]
-            .copy_from_slice(&shstrtab);
-        // Alignment pad up to the section header table (<= 7 bytes).
-        tail[(shstrtab_off - symtab_off) as usize + shstrtab.len()..(shoff - symtab_off) as usize]
-            .fill(0);
+        // -z nosectionheader: the file ends with the last section. No
+        // header table, and none of the name and symbol tables that only
+        // a header table could have pointed at.
+        if !no_shdrs {
+            tail[(shstrtab_off - symtab_off) as usize
+                ..(shstrtab_off - symtab_off) as usize + shstrtab.len()]
+                .copy_from_slice(&shstrtab);
+            // Alignment pad up to the section header table (<= 7 bytes).
+            tail[(shstrtab_off - symtab_off) as usize + shstrtab.len()..(shoff - symtab_off) as usize]
+                .fill(0);
 
-        // Section metadata readers (readelf, gdb) expect: dynsym/rela link
-        // to their string/symbol tables with the right entry sizes.
-        let shdr_index = |name: &[u8]| -> u32 {
-            layout
-                .order
+            // Section metadata readers (readelf, gdb) expect: dynsym/rela link
+            // to their string/symbol tables with the right entry sizes.
+            let shdr_index = |name: &[u8]| -> u32 {
+                layout
+                    .order
+                    .iter()
+                    .position(|&i| layout.outsecs[i as usize].name == name)
+                    .map(|p| (p + 1) as u32)
+                    .unwrap_or(0)
+            };
+            let dynsym_shndx = shdr_index(b".dynsym");
+            let dynstr_shndx = shdr_index(b".dynstr");
+
+            // --emit-relocs sections point at the static symbol table and at the
+            // section they describe, not at .dynsym like the loader's own.
+            let symtab_shndx = layout.order.len() as u32 + 1;
+            let shndx_of = |outsec: u32| -> u32 {
+                layout
+                    .order
+                    .iter()
+                    .position(|&i| i == outsec)
+                    .map(|p| (p + 1) as u32)
+                    .unwrap_or(0)
+            };
+            let emit_target: std::collections::BTreeMap<u32, u32> = layout
+                .emit_relocs
                 .iter()
-                .position(|&i| layout.outsecs[i as usize].name == name)
-                .map(|p| (p + 1) as u32)
-                .unwrap_or(0)
-        };
-        let dynsym_shndx = shdr_index(b".dynsym");
-        let dynstr_shndx = shdr_index(b".dynstr");
+                .map(|&(rela_sec, target, _)| (rela_sec, shndx_of(target)))
+                .collect();
 
-        // --emit-relocs sections point at the static symbol table and at the
-        // section they describe, not at .dynsym like the loader's own.
-        let symtab_shndx = layout.order.len() as u32 + 1;
-        let shndx_of = |outsec: u32| -> u32 {
-            layout
-                .order
-                .iter()
-                .position(|&i| i == outsec)
-                .map(|p| (p + 1) as u32)
-                .unwrap_or(0)
-        };
-        let emit_target: std::collections::BTreeMap<u32, u32> = layout
-            .emit_relocs
-            .iter()
-            .map(|&(rela_sec, target, _)| (rela_sec, shndx_of(target)))
-            .collect();
-
-        let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
-        for (k, &i) in layout.order.iter().enumerate() {
-            let osec = &layout.outsecs[i as usize];
-            if let Some(&target) = emit_target.get(&i) {
+            let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
+            for (k, &i) in layout.order.iter().enumerate() {
+                let osec = &layout.outsecs[i as usize];
+                if let Some(&target) = emit_target.get(&i) {
+                    shdrs.push(Shdr {
+                        sh_name: name_offsets[k],
+                        sh_type: SHT_RELA,
+                        sh_flags: osec.flags,
+                        sh_addr: 0,
+                        sh_offset: osec.offset,
+                        sh_size: osec.size,
+                        sh_link: symtab_shndx,
+                        sh_info: target,
+                        sh_addralign: osec.align,
+                        sh_entsize: size_of::<Rela>() as u64,
+                    });
+                    continue;
+                }
+                let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
+                    SHT_DYNSYM => (dynstr_shndx, 1, 24),
+                    SHT_RELA => (dynsym_shndx, 0, 24),
+                    // .relr.dyn: 8-byte entries, no symbol table (relative only).
+                    // sh_entsize MUST be 8 — bfd (gdb/objdump/strip) rejects the
+                    // whole file as "not recognized" if a SHT_RELR section has
+                    // entsize 0, even though the kernel loads it fine.
+                    SHT_RELR => (0, 0, 8),
+                    SHT_HASH => (dynsym_shndx, 0, 4),
+                    SHT_GNU_HASH => (dynsym_shndx, 0, 0),
+                    SHT_DYNAMIC => (dynstr_shndx, 0, 16),
+                    SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
+                    // sh_info = number of Verneed entries.
+                    SHT_GNU_VERNEED => (
+                        dynstr_shndx,
+                        layout
+                            .dynamic
+                            .as_ref()
+                            .map_or(0, |d| d.verneeds.len() as u32),
+                        0,
+                    ),
+                    // sh_info = number of Verdef entries.
+                    SHT_GNU_VERDEF => (
+                        dynstr_shndx,
+                        layout
+                            .dynamic
+                            .as_ref()
+                            .map_or(0, |d| d.verdefs.len() as u32),
+                        0,
+                    ),
+                    _ => (0, 0, 0),
+                };
                 shdrs.push(Shdr {
                     sh_name: name_offsets[k],
-                    sh_type: SHT_RELA,
+                    sh_type: osec.sh_type,
                     sh_flags: osec.flags,
-                    sh_addr: 0,
+                    sh_addr: osec.addr,
                     sh_offset: osec.offset,
                     sh_size: osec.size,
-                    sh_link: symtab_shndx,
-                    sh_info: target,
+                    sh_link,
+                    sh_info,
                     sh_addralign: osec.align,
-                    sh_entsize: size_of::<Rela>() as u64,
+                    sh_entsize,
                 });
-                continue;
             }
-            let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
-                SHT_DYNSYM => (dynstr_shndx, 1, 24),
-                SHT_RELA => (dynsym_shndx, 0, 24),
-                // .relr.dyn: 8-byte entries, no symbol table (relative only).
-                // sh_entsize MUST be 8 — bfd (gdb/objdump/strip) rejects the
-                // whole file as "not recognized" if a SHT_RELR section has
-                // entsize 0, even though the kernel loads it fine.
-                SHT_RELR => (0, 0, 8),
-                SHT_HASH => (dynsym_shndx, 0, 4),
-                SHT_GNU_HASH => (dynsym_shndx, 0, 0),
-                SHT_DYNAMIC => (dynstr_shndx, 0, 16),
-                SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
-                // sh_info = number of Verneed entries.
-                SHT_GNU_VERNEED => (
-                    dynstr_shndx,
-                    layout
-                        .dynamic
-                        .as_ref()
-                        .map_or(0, |d| d.verneeds.len() as u32),
-                    0,
-                ),
-                // sh_info = number of Verdef entries.
-                SHT_GNU_VERDEF => (
-                    dynstr_shndx,
-                    layout
-                        .dynamic
-                        .as_ref()
-                        .map_or(0, |d| d.verdefs.len() as u32),
-                    0,
-                ),
-                _ => (0, 0, 0),
-            };
+            let strtab_shndx = layout.order.len() as u32 + 2;
             shdrs.push(Shdr {
-                sh_name: name_offsets[k],
-                sh_type: osec.sh_type,
-                sh_flags: osec.flags,
-                sh_addr: osec.addr,
-                sh_offset: osec.offset,
-                sh_size: osec.size,
-                sh_link,
-                sh_info,
-                sh_addralign: osec.align,
-                sh_entsize,
+                sh_name: symtab_name,
+                sh_type: SHT_SYMTAB,
+                sh_flags: 0,
+                sh_addr: 0,
+                sh_offset: symtab_off,
+                sh_size: symtab_size,
+                sh_link: strtab_shndx,
+                sh_info: first_global,
+                sh_addralign: 8,
+                sh_entsize: std::mem::size_of::<Sym>() as u64,
             });
+            shdrs.push(Shdr {
+                sh_name: strtab_name,
+                sh_type: SHT_STRTAB,
+                sh_flags: 0,
+                sh_addr: 0,
+                sh_offset: strtab_off,
+                sh_size: strtab_size,
+                sh_link: 0,
+                sh_info: 0,
+                sh_addralign: 1,
+                sh_entsize: 0,
+            });
+            shdrs.push(Shdr {
+                sh_name: shstrtab_name,
+                sh_type: SHT_STRTAB,
+                sh_flags: 0,
+                sh_addr: 0,
+                sh_offset: shstrtab_off,
+                sh_size: shstrtab.len() as u64,
+                sh_link: 0,
+                sh_info: 0,
+                sh_addralign: 1,
+                sh_entsize: 0,
+            });
+            let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
+            tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
+                .copy_from_slice(shdr_bytes);
         }
-        let strtab_shndx = layout.order.len() as u32 + 2;
-        shdrs.push(Shdr {
-            sh_name: symtab_name,
-            sh_type: SHT_SYMTAB,
-            sh_flags: 0,
-            sh_addr: 0,
-            sh_offset: symtab_off,
-            sh_size: symtab_size,
-            sh_link: strtab_shndx,
-            sh_info: first_global,
-            sh_addralign: 8,
-            sh_entsize: std::mem::size_of::<Sym>() as u64,
-        });
-        shdrs.push(Shdr {
-            sh_name: strtab_name,
-            sh_type: SHT_STRTAB,
-            sh_flags: 0,
-            sh_addr: 0,
-            sh_offset: strtab_off,
-            sh_size: strtab_size,
-            sh_link: 0,
-            sh_info: 0,
-            sh_addralign: 1,
-            sh_entsize: 0,
-        });
-        shdrs.push(Shdr {
-            sh_name: shstrtab_name,
-            sh_type: SHT_STRTAB,
-            sh_flags: 0,
-            sh_addr: 0,
-            sh_offset: shstrtab_off,
-            sh_size: shstrtab.len() as u64,
-            sh_link: 0,
-            sh_info: 0,
-            sh_addralign: 1,
-            sh_entsize: 0,
-        });
-        let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
-        tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
-            .copy_from_slice(shdr_bytes);
         if dbg {
             eprintln!(
                 "write.tail_side: {:.3} ms",
@@ -1734,9 +1770,12 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
         e_ehsize: EHDR_SIZE as u16,
         e_phentsize: PHDR_SIZE as u16,
         e_phnum: layout.phnum as u16,
-        e_shentsize: SHDR_SIZE as u16,
+        // With no section header table there is nothing to describe: the
+        // entry size and the name-table index are zero too, as ld leaves
+        // them under -z nosectionheader.
+        e_shentsize: if shnum == 0 { 0 } else { SHDR_SIZE as u16 },
         e_shnum: shnum as u16,
-        e_shstrndx: (shnum - 1) as u16,
+        e_shstrndx: shnum.saturating_sub(1) as u16,
     };
     out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
 
@@ -1825,17 +1864,16 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
             p_align: 8,
         });
     }
-    if let Some(bi) = layout.build_id_sec {
-        let note = &layout.outsecs[bi as usize];
+    for &(offset, addr, size, align) in &layout.note_segs {
         phdrs.push(Phdr {
             p_type: PT_NOTE,
             p_flags: PF_R,
-            p_offset: note.offset,
-            p_vaddr: note.addr,
-            p_paddr: note.addr,
-            p_filesz: note.size,
-            p_memsz: note.size,
-            p_align: 4,
+            p_offset: offset,
+            p_vaddr: addr,
+            p_paddr: addr,
+            p_filesz: size,
+            p_memsz: size,
+            p_align: align,
         });
     }
     if let Some(hdr_sec) = layout.eh_hdr_sec {

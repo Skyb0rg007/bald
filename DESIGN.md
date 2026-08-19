@@ -581,6 +581,63 @@ PLT-routed calls and `--gc-sections`. GNU ld's output goes through the same
 check first, so a disagreement about the contract shows up as the oracle
 failing instead of as a finding against bald.
 
+### The rest of the surface a build expects (done)
+
+A linker is judged by the flag it does not have. These are the ones a real
+build reaches for, and what each cost:
+
+**`--retain-symbols-file`** filters the output symbol table down to a list.
+The filter goes in where the records are built — the per-file local walk and
+the resolved-globals table — not in a pass afterwards, so it costs one
+`Option::is_some` on a path that already tests three other predicates. Under
+`--emit-relocs` a symbol some record names is kept regardless of the list
+(ld's rule too): a record has to point at something, and a dropped *local*
+already falls back to its section plus an offset, so only globals need the
+rescue, from a relocation walk that runs when both flags are present.
+
+**`--just-symbols=FILE`/`-R FILE`** reads another program's symbol table and
+defines those names at the addresses that program gave them, linking none of
+its content. They enter where `--defsym` does, with one difference that
+matters: a `--defsym` is an instruction and outranks an object's definition,
+while `--just-symbols` is a reference — so a name this link defines for
+itself keeps its own definition, which is what stops a borrowed `main` from
+becoming the entry point.
+
+**`--package-metadata=JSON`** writes `.note.package`. The payload is
+validated as JSON before it is written, because the reader on the other end
+is a parser and a shell quoting mistake would otherwise be discovered by
+whoever collects the crash.
+
+**`-z nosectionheader`** ends the file at its last section: no header table,
+and none of the tables only a header table could have named.
+
+**PT_NOTE for every allocated note.** bald covered only the build-id note,
+which left `.note.ABI-tag` and `.note.gnu.property` reachable through
+section headers and nothing else — and `.note.package` is read out of a core
+dump, where section headers are not what a reader has. Notes that sit
+together and agree on alignment share a segment; a stricter note gets its
+own, because a consumer walks a segment at its `p_align`.
+
+**Undefined references** follow the flags: an error by default,
+`--warn-unresolved-symbols` makes them warnings, `--noinhibit-exec` reports
+them as errors but keeps the output ("still usable" in ld's phrase, and no
+more than that), and `--fatal-warnings` makes any warning fail the link and
+removes the output. That last one only works if every warning goes through
+one counter, so they do — `bald_args::warn`, including the ones the parallel
+phases raise.
+
+**`--no-allow-shlib-undefined`**, the default for an executable, is the one
+with teeth. A library on the line binds its own references at load time, so
+the link has to be able to satisfy them; bald linked such a program silently
+before. The check is lazy in the shape that matters: it first asks whether
+another library on the line or this link itself defines the name, which
+answers everything on an ordinary link and opens no files. Only what is left
+over makes it walk the DT_NEEDED chain — expanding `$ORIGIN` against the
+naming library's directory, searching its runpath, the `-L` directories, the
+interpreter's own directory and the loader's defaults — and it stops the
+moment nothing is outstanding. A dependency it cannot find is a warning, as
+in ld, and whatever that leaves unresolved is reported on its own.
+
 ### Deliberate limitations (roadmap order)
 
 1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the

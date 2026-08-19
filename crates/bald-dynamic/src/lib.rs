@@ -32,6 +32,14 @@ pub struct SharedObject {
     /// definitions of these names, or the runtime linker can't bind the
     /// library's references to the executable's copy.
     pub undefs: Vec<&'static [u8]>,
+    /// The subset of `undefs` this library needs someone to define: a weak
+    /// reference is allowed to stay unbound, a strong one is what
+    /// `--no-allow-shlib-undefined` reports.
+    pub strong_undefs: Vec<&'static [u8]>,
+    /// This library's own DT_NEEDED entries and DT_RUNPATH/DT_RPATH, used to
+    /// follow the dependency chain when checking it for undefined symbols.
+    pub needed: Vec<&'static [u8]>,
+    pub runpath: Vec<&'static [u8]>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
     /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
@@ -81,6 +89,9 @@ impl SharedObject {
 
         let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
         let mut undefs: Vec<&'static [u8]> = Vec::new();
+        let mut strong_undefs: Vec<&'static [u8]> = Vec::new();
+        let mut needed: Vec<&'static [u8]> = Vec::new();
+        let mut runpath: Vec<&'static [u8]> = Vec::new();
         let mut soname: Option<String> = None;
 
         // Locate the version sections first so dynsym parsing can attach the
@@ -126,6 +137,9 @@ impl SharedObject {
                             let nm = c_str(strtab, sym.st_name);
                             if !nm.is_empty() {
                                 undefs.push(nm);
+                                if sym.binding() != STB_WEAK {
+                                    strong_undefs.push(nm);
+                                }
                             }
                             continue;
                         }
@@ -209,10 +223,20 @@ impl SharedObject {
                         .and_then(|e| data.get(ds..e))
                         .with_context(|| format!("{name}: .dynamic strtab out of range"))?;
                     for d in dyns {
-                        if d.d_tag == DT_SONAME {
-                            soname = Some(
-                                String::from_utf8_lossy(c_str(strtab, d.d_val as u32)).into_owned(),
-                            );
+                        match d.d_tag {
+                            DT_SONAME => {
+                                soname = Some(
+                                    String::from_utf8_lossy(c_str(strtab, d.d_val as u32))
+                                        .into_owned(),
+                                )
+                            }
+                            DT_NEEDED => needed.push(c_str(strtab, d.d_val as u32)),
+                            // Either spelling names directories to look in;
+                            // the difference between them is a runtime search
+                            // order that does not apply to a link-time check.
+                            DT_RUNPATH | DT_RPATH => runpath
+                                .extend(c_str(strtab, d.d_val as u32).split(|&b| b == b':')),
+                            _ => {}
                         }
                     }
                 }
@@ -231,6 +255,9 @@ impl SharedObject {
             provides_relr_ver,
             defs,
             undefs,
+            strong_undefs,
+            needed,
+            runpath,
             as_needed,
         })
     }

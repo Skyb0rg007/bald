@@ -303,6 +303,7 @@ pub const DT_INIT: i64 = 12;
 pub const DT_FINI: i64 = 13;
 pub const DT_SONAME: i64 = 14;
 pub const DT_RUNPATH: i64 = 29;
+pub const DT_RPATH: i64 = 15;
 pub const DT_INIT_ARRAY: i64 = 25;
 pub const DT_FINI_ARRAY: i64 = 26;
 pub const DT_INIT_ARRAYSZ: i64 = 27;
@@ -341,6 +342,9 @@ pub const PT_PHDR: u32 = 6;
 pub const PT_TLS: u32 = 7;
 pub const PT_NOTE: u32 = 4;
 pub const NT_GNU_BUILD_ID: u32 = 3;
+/// `.note.package`, the freedesktop.org packaging-metadata note: owner
+/// "FDO", descriptor the distribution's JSON.
+pub const NT_FDO_PACKAGING_METADATA: u32 = 0xcafe_1a7e;
 pub const PT_GNU_EH_FRAME: u32 = 0x6474_e550;
 pub const PT_GNU_STACK: u32 = 0x6474_e551;
 pub const PT_GNU_RELRO: u32 = 0x6474_e552;

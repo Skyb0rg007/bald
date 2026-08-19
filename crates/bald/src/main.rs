@@ -199,6 +199,18 @@ fn main() {
         automatic_route,
     ) {
         Ok(()) => {
+            // --fatal-warnings: the link ran, but a link that warned did not
+            // succeed. Remove the output rather than leave a file behind that
+            // a build would happily use.
+            if parsed.fatal_warnings && bald_args::warnings() > 0 {
+                let n = bald_args::warnings();
+                eprintln!("bald: error: {n} warning(s) treated as errors (--fatal-warnings)");
+                let _ = std::fs::remove_file(&parsed.output);
+                for p in output::take_deferred_unlinks() {
+                    let _ = std::fs::remove_file(p);
+                }
+                std::process::exit(1);
+            }
             if let Some(fd) = done_fd {
                 // When the output became complete — the moment the caller is
                 // released. `BALD_FORK_STATS` stamps it in CLOCK_MONOTONIC so
@@ -1694,6 +1706,9 @@ fn finish_link_expanded(
         pie: args.pie,
         execstack: args.execstack,
         build_id: args.build_id.clone(),
+        package_metadata: args.package_metadata.clone(),
+        retain_symbols: args.retain_symbols.clone(),
+        no_section_headers: args.no_section_headers,
         relro: args.relro,
         now: args.now,
         pack_relative_relocs: args.pack_relative_relocs,
@@ -1761,7 +1776,13 @@ fn finish_link_expanded(
     let fused_gc = args.gc_sections
         && !args.relocatable
         && args.defsyms.is_empty()
-        && args.defsym_aliases.is_empty();
+        && args.defsym_aliases.is_empty()
+        && args.just_symbols.is_empty();
+    // --just-symbols: another program's symbols, at the addresses it gave
+    // them, without a byte of its content. They enter the link the way
+    // --defsym does — as absolute definitions — because that is exactly what
+    // they are.
+    let just_symbols = load_just_symbols(&args.just_symbols)?;
     // Names the script assigns: resolution binds object references to them,
     // and layout gives them their values.
     let script_syms: Vec<(&str, bool, bool)> = args
@@ -1782,6 +1803,8 @@ fn finish_link_expanded(
             &args.undefined,
             args.no_undefined,
             args.unresolved,
+            args.undef_action,
+            &just_symbols,
             &script_syms,
         )
     };
@@ -2065,6 +2088,13 @@ fn finish_link_expanded(
         }
     }
 
+    // --no-allow-shlib-undefined (the default for an executable): a library
+    // on the line that needs a symbol nobody defines would fail to bind at
+    // load time, so it fails here instead.
+    if !args.allow_shlib_undefined && !args.shared && !args.relocatable && !dsos.is_empty() {
+        check_shlib_undefined(args, &dsos, &resolution)?;
+    }
+
     // A script's NOCROSSREFS: check it now that every section has an output
     // section, and before a byte is written. Only a script that asked for
     // the check pays for it.
@@ -2270,6 +2300,198 @@ fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
         return Some(InputFormat::Coff);
     }
     None
+}
+
+/// The defined symbols of the files named by `--just-symbols`, as absolute
+/// (name, address) pairs.
+///
+/// The point of the flag is to refer to another program's memory by name:
+/// the kernel's decompressor and its vDSO builds read `vmlinux` this way.
+/// Nothing of the file is linked — not a section, not a relocation — so the
+/// symbols are absolute definitions and nothing more.
+fn load_just_symbols(paths: &[String]) -> Result<Vec<(String, u64)>> {
+    use bald_elf::*;
+    use std::path::Path;
+    let mut out = Vec::new();
+    for path in paths {
+        let p = Path::new(path);
+        let data = input::mmap_input(p).with_context(|| format!("--just-symbols {path}"))?;
+        let ehdr: &Ehdr = bytemuck::from_bytes(
+            data.get(..std::mem::size_of::<Ehdr>())
+                .with_context(|| format!("--just-symbols {path}: not an ELF file"))?,
+        );
+        if data.get(..4) != Some(&[0x7f, b'E', b'L', b'F']) {
+            anyhow::bail!("--just-symbols {path}: not an ELF file");
+        }
+        let start = ehdr.e_shoff as usize;
+        let count = ehdr.e_shnum as usize;
+        let sections: &[Shdr] = data
+            .get(start..start + count * std::mem::size_of::<Shdr>())
+            .map(bytemuck::cast_slice)
+            .with_context(|| format!("--just-symbols {path}: bad section headers"))?;
+        // A stripped executable still names its exports through .dynsym,
+        // which is the only table it has left to offer.
+        let table = sections
+            .iter()
+            .find(|s| s.sh_type == SHT_SYMTAB)
+            .or_else(|| sections.iter().find(|s| s.sh_type == SHT_DYNSYM))
+            .with_context(|| format!("--just-symbols {path}: no symbol table"))?;
+        let strtab = sections
+            .get(table.sh_link as usize)
+            .and_then(|h| data.get(h.sh_offset as usize..(h.sh_offset + h.sh_size) as usize))
+            .with_context(|| format!("--just-symbols {path}: bad symbol string table"))?;
+        let syms: &[Sym] = data
+            .get(table.sh_offset as usize..(table.sh_offset + table.sh_size) as usize)
+            .map(bytemuck::cast_slice)
+            .with_context(|| format!("--just-symbols {path}: bad symbol table"))?;
+        for sym in syms {
+            if sym.is_undef() || sym.binding() == STB_LOCAL {
+                continue;
+            }
+            let name = strtab
+                .get(sym.st_name as usize..)
+                .and_then(|tail| tail.split(|&b| b == 0).next())
+                .unwrap_or_default();
+            if name.is_empty() {
+                continue;
+            }
+            out.push((String::from_utf8_lossy(name).into_owned(), sym.st_value));
+        }
+    }
+    Ok(out)
+}
+
+/// Report symbols a shared library on the link line needs and nobody
+/// defines: `--no-allow-shlib-undefined`, which is the default when the
+/// output is an executable.
+///
+/// A library's own references are bound at load time, so an executable that
+/// links against one has to be able to satisfy them — from its own
+/// definitions, from another library on the line, or from the libraries
+/// those pull in by DT_NEEDED. That last group is why this is more than a
+/// set difference: glibc references the dynamic loader's private symbols,
+/// and one library commonly leans on another it names itself. Following the
+/// chain is what keeps the check from reporting things that are perfectly
+/// resolvable, and it is walked only when the check runs.
+fn check_shlib_undefined(
+    args: &args::Args,
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &resolve::Resolution,
+) -> Result<()> {
+    use std::path::{Path, PathBuf};
+
+    // What is still unaccounted for after the cheap answers: a name another
+    // library on the line defines, or one this link defines itself. Almost
+    // every link ends here with nothing left, and then no dependency is
+    // opened at all.
+    let mut open: Vec<(&'static [u8], &str)> = Vec::new();
+    for dso in dsos {
+        for &name in &dso.strong_undefs {
+            let satisfied = dsos.iter().any(|d| d.defs.contains_key(name))
+                || resolution
+                    .lookup(name)
+                    .is_some_and(|g| !matches!(g.def, resolve::Definition::WeakUndef));
+            if !satisfied {
+                open.push((name, &dso.name));
+            }
+        }
+    }
+    if open.is_empty() {
+        return Ok(());
+    }
+
+    // Something is missing, so the DT_NEEDED chain has to be walked: a
+    // library commonly leans on one it names itself rather than one the
+    // command line mentions, and those definitions count.
+    let mut dirs: Vec<PathBuf> = args.lib_dirs.clone();
+    if let Some(parent) = Path::new(&args.dynamic_linker).parent() {
+        dirs.push(parent.to_path_buf());
+    }
+    dirs.extend(
+        ["/lib64", "/usr/lib64", "/lib", "/usr/lib"]
+            .iter()
+            .map(PathBuf::from),
+    );
+    let mut seen: rustc_hash::FxHashSet<Vec<u8>> = dsos
+        .iter()
+        .map(|d| d.soname.as_bytes().to_vec())
+        .collect();
+    let mut queue: Vec<(Vec<u8>, Vec<PathBuf>, String)> = Vec::new();
+    let enqueue = |queue: &mut Vec<(Vec<u8>, Vec<PathBuf>, String)>,
+                   dso: &bald_dynamic::SharedObject,
+                   from: &str| {
+        // `$ORIGIN` in a runpath means the directory of the library that
+        // carries it, which is the whole reason a sibling layout resolves.
+        let origin = Path::new(from)
+            .parent()
+            .unwrap_or(Path::new("."))
+            .to_string_lossy()
+            .into_owned();
+        let search: Vec<PathBuf> = dso
+            .runpath
+            .iter()
+            .map(|entry| {
+                PathBuf::from(
+                    String::from_utf8_lossy(entry)
+                        .replace("$ORIGIN", &origin)
+                        .replace("${ORIGIN}", &origin),
+                )
+            })
+            .collect();
+        for name in &dso.needed {
+            queue.push((name.to_vec(), search.clone(), from.to_string()));
+        }
+    };
+    for dso in dsos {
+        enqueue(&mut queue, dso, &dso.name);
+    }
+    while let Some((name, search, from)) = queue.pop() {
+        if open.is_empty() {
+            break; // everything accounted for; the rest of the chain is moot
+        }
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&name).into_owned();
+        let found = search
+            .iter()
+            .chain(dirs.iter())
+            .map(|dir| dir.join(&text))
+            .find(|path| path.exists());
+        let Some(path) = found else {
+            // ld warns and carries on; whatever it could not rule out is
+            // reported below on its own.
+            bald_args::warn(format_args!(
+                "{text}, needed by {from}, not found (try -rpath)"
+            ));
+            continue;
+        };
+        let Ok(data) = input::mmap_input(&path) else {
+            continue;
+        };
+        let name = path.display().to_string();
+        let Ok(dep) = bald_dynamic::SharedObject::parse(name.clone(), &path, data, true) else {
+            continue;
+        };
+        open.retain(|(sym, _)| !dep.defs.contains_key(sym));
+        enqueue(&mut queue, &dep, &name);
+    }
+
+    if open.is_empty() {
+        return Ok(());
+    }
+    let mut missing: Vec<String> = open
+        .iter()
+        .map(|(name, from)| {
+            format!(
+                "{from}: undefined reference to `{}'",
+                String::from_utf8_lossy(name)
+            )
+        })
+        .collect();
+    missing.sort();
+    missing.dedup();
+    anyhow::bail!("{}", missing.join("\n"));
 }
 
 /// `-y NAME` reports each file that defines or references NAME; `--cref`
@@ -3289,7 +3511,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         if explicit_dylibs > 0 {
             // What ld64 does, and worth saying: naming a dylib in a partial
             // link is almost always a command line meant for a final one.
-            eprintln!("bald: warning: -r ignores dynamic libraries on the command line");
+            bald_args::warn(format_args!(
+                "-r ignores dynamic libraries on the command line"
+            ));
         }
         bald_macho_rel::write(&args.output, &mut objects)?;
         timer.phase("write");
