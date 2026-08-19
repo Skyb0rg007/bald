@@ -828,6 +828,35 @@ relocation scan refuses, by name, every type the writer does not carry out;
 that refusal is the design, not a gap in it. Non-PIE images load at
 `0x08048000`, as ld's do.
 
+The dynamic half followed the same shape. Every table shrinks — a symbol to
+16 bytes, a dynamic tag to 8, a GOT slot to 4, the `.gnu.hash` bloom filter
+to one 32-bit word with the shift that implies — and the relocations become
+REL, which has no addend field, so `put_reloc` writes what a RELA would have
+carried into the slot the loader will add to. `DT_REL`/`RELSZ`/`RELENT` and
+`DT_RELCOUNT` replace their RELA spellings, and `DT_PLTREL` says which form
+the PLT's table is in.
+
+Two things about i386 dynamic linking have no 64-bit counterpart and had to
+be got exactly right:
+
+- **The PLT comes in two forms.** An executable's stub jumps through an
+  absolute address; a shared library's reaches its slot through `%ebx`,
+  which every PIC caller has already loaded with the GOT base. Writing the
+  absolute form into a library produces stubs that jump through a fixed
+  address that is not there at run time.
+- **`_GLOBAL_OFFSET_TABLE_` is `.got.plt`, not `.got`.** The psABI reserves
+  the first three words of the table the PLT reads, so PIC code's base is
+  `.got.plt` and `.got`'s own entries are reached at negative offsets from
+  it. bald pointed the symbol at `.got`, and the first call through the PLT
+  read a GLOB_DAT slot instead of its JUMP_SLOT — a jump to address zero,
+  three instructions into `_start`.
+
+The proof is the host: an x86-64 Linux box runs 32-bit binaries, so these
+tests link against the real 32-bit glibc and RUN — a dynamic PIE and a
+non-PIE, a bald-built shared library loaded by a gcc-linked program and by a
+bald-linked one, TLS in all three models, and a backtrace that walks six
+frames through bald's `.eh_frame_hdr`.
+
 The tests RUN what they link: an x86-64 host executes 32-bit binaries, so
 every case here is a program that either prints the right thing and exits 42
 or does not.
@@ -862,6 +891,13 @@ the real value — the convergence check compares the symbol values, so the
 walk cannot stop while one is still moving. A name the script never assigns
 is still an error, which is what keeps a misspelling from quietly becoming
 zero.
+
+**The whole kernel.** With the 32-bit target finished, every link in an
+x86-64 `defconfig` build is bald's: `vmlinux.o`, `vmlinux`, the decompressor,
+the 64-bit vDSO, the real-mode trampoline, `setup.elf` and the 32-bit vDSO.
+The image boots under QEMU to userspace, and the trampoline's relocation
+table — read by `arch/x86/tools/relocs`, which is picky about which symbols
+are absolute — is byte-identical to the one ld produces.
 
 **Call-graph ordering.** A profiled build's objects carry the measured call
 counts, and putting the two ends of a hot call on the same page is the
@@ -1218,13 +1254,10 @@ for them rather than racing them for the same bytes.
 
 ### Deliberate limitations (roadmap order)
 
-1. **The 32-bit target links static images only.** i386 arrived as a real
-   target (see below) but without the dynamic half: no PLT, no loader-filled
-   GOT, no `.rel.dyn`. `-shared`, `-pie` and a shared library on the link
-   line are refused by name, because a linker that writes a dynamic image it
-   cannot fill in produces a program that starts and then jumps into
-   nothing. The kernel's 32-bit vDSO is the one link in that build still
-   handed to `ld`.
+1. **i386 IFUNCs.** The 32-bit target does everything else — static and
+   dynamic, executables and shared libraries — but an IFUNC's `.iplt` stub
+   and its `IRELATIVE` record are still 64-bit shapes here, so an i386
+   object that defines one is refused by name rather than mis-linked.
 2. **An object's `.deplibs` is reported, not obeyed.** bald resolves
    against the link line; an object asking for a library gets a warning
    naming what it asked for (`--no-dependent-libraries` silences it) rather

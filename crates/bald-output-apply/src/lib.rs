@@ -36,10 +36,17 @@ pub struct Job {
 #[cold]
 #[inline(never)]
 fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
+    // The two x86 targets share their relocation NUMBERS and share none of
+    // their meanings, so the name comes from the object's own machine.
+    let name = if obj.e_machine == EM_386 {
+        rtype_name_i386(rtype)
+    } else {
+        rtype_name(rtype)
+    };
     anyhow::anyhow!(
         "{}: relocation {} against `{}` {}",
         obj.name,
-        rtype_name(rtype),
+        name,
         String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx])),
         what
     )
@@ -477,6 +484,16 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
                     let t = got_target(job.file, obj, resolution, rela.sym())?;
                     Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
                 }
+                // General dynamic: the two-word tls_index the loader fills
+                // and `___tls_get_addr` reads.
+                R_386_TLS_GD | R_386_TLS_GD_32 => {
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsIndex(t)))
+                }
+                // Local dynamic: one tls_index for the whole module.
+                R_386_TLS_LDM | R_386_TLS_LDM_32 => {
+                    Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex))
+                }
                 _ => None,
             };
             i386::apply(
@@ -487,7 +504,10 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
                 a,
                 p,
                 tp,
-                layout.got_addr as i64,
+                // The base PIC code holds in %ebx: `.got.plt` when there is
+                // a PLT, `.got` otherwise — the same address
+                // `_GLOBAL_OFFSET_TABLE_` has.
+                layout.got_base as i64,
                 got_slot,
                 &err_ctx,
             )?;

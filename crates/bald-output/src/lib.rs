@@ -1612,7 +1612,8 @@ pub fn write(
                     SHT_DYNSYM => (dynstr_shndx, 1, sym_size(layout.arch)),
                     // A 32-bit image's dynamic relocations are REL: eight
                     // bytes, addend in the content.
-                    SHT_RELA => (dynsym_shndx, 0, if word == 4 { 8 } else { 24 }),
+                    SHT_RELA => (dynsym_shndx, 0, 24),
+                    SHT_REL => (dynsym_shndx, 0, 8),
                     // .relr.dyn: 8-byte entries, no symbol table (relative only).
                     // sh_entsize MUST be 8 — bfd (gdb/objdump/strip) rejects the
                     // whole file as "not recognized" if a SHT_RELR section has

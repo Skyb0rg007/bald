@@ -2123,24 +2123,6 @@ fn finish_link_expanded(
     // PLT, no GOT filled by a loader, no .rel.dyn — and a linker that wrote
     // one anyway would produce a program that starts and then jumps into
     // nothing. Say so here rather than at the first relocation that needs it.
-    if arch == bald_elf::Arch::X86 {
-        let reason = if args.shared {
-            Some("-shared")
-        } else if args.pie {
-            Some("-pie")
-        } else if !dsos.is_empty() {
-            Some("a shared library on the link line")
-        } else {
-            None
-        };
-        if let Some(reason) = reason {
-            anyhow::bail!(
-                "i386 dynamic linking is not implemented ({reason}); bald's 32-bit \
-                 target links static images"
-            );
-        }
-
-    }
 
     if let Some(bad) = files
         .iter()

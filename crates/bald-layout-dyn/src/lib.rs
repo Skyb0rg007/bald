@@ -1500,16 +1500,26 @@ pub fn build_dynamic_shape(
             d.interp_sec = Some(outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS));
             outsecs[d.interp_sec.unwrap() as usize].size = interp.len() as u64 + 1;
         }
+        // Every table below is a different size at 32 bits: a symbol is 16
+        // bytes, a dynamic tag 8, a relocation 8 (REL, addend in the
+        // content), a GOT slot 4.
+        let word = opts.arch.word_size();
+        let sym_bytes = bald_layout_types::sym_size(opts.arch);
+        let rel_bytes = if opts.arch.is_32bit() {
+            bald_elf::REL32_SIZE
+        } else {
+            24
+        };
         d.dynsym_sec = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
         let o = &mut outsecs[d.dynsym_sec as usize];
-        o.align = 8;
-        o.size = nsym * 24;
+        o.align = word;
+        o.size = nsym * sym_bytes;
         d.dynstr_sec = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
         outsecs[d.dynstr_sec as usize].size = d.dynstr.len() as u64;
         if hash_style != bald_args::HashStyle::Gnu {
             let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
             let o = &mut outsecs[hash as usize];
-            o.align = 8;
+            o.align = word;
             o.size = 8 + 4 * (nsym.max(1) + nsym); // nbucket = nsym
             d.hash_sec = Some(hash);
         }
@@ -1519,8 +1529,10 @@ pub fn build_dynamic_shape(
         if hash_style != bald_args::HashStyle::Sysv {
             let gh = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
             let o = &mut outsecs[gh as usize];
-            o.align = 8;
-            o.size = 16 + 8 + 4 + d.gnu_hash_nexports as u64 * 4;
+            o.align = word;
+            // The bloom filter is one WORD wide, which is what the loader
+            // reads it as: 8 bytes at 64 bits, 4 at 32.
+            o.size = 16 + word + 4 + d.gnu_hash_nexports as u64 * 4;
             d.gnu_hash_sec = Some(gh);
         }
         // Symbol version tables. .gnu.version (versym) is needed whenever we
@@ -1541,7 +1553,7 @@ pub fn build_dynamic_shape(
                 .map(|v| 16 + v.auxes.len() as u64 * 16)
                 .sum();
             let o = &mut outsecs[vr as usize];
-            o.align = 8;
+            o.align = word;
             o.size = sz;
             d.gnu_version_r_sec = Some(vr);
         }
@@ -1597,10 +1609,19 @@ pub fn build_dynamic_shape(
             + symbolic_count;
         d.relacount = relative_count - relr_relative;
         if n_rela_dyn > 0 {
-            let s = outsecs.get_sec(b".rela.dyn", SHF_ALLOC, SHT_RELA);
+            // i386's dynamic relocations are REL, and the section is named
+            // for the form it holds — the loader finds it through DT_REL
+            // either way, but every reader of the section table would be
+            // lied to by the other name.
+            let (name, sh_type) = if opts.arch.is_32bit() {
+                (b".rel.dyn".as_slice(), SHT_REL)
+            } else {
+                (b".rela.dyn".as_slice(), SHT_RELA)
+            };
+            let s = outsecs.get_sec(name, SHF_ALLOC, sh_type);
             let o = &mut outsecs[s as usize];
-            o.align = 8;
-            o.size = n_rela_dyn * 24;
+            o.align = word;
+            o.size = n_rela_dyn * rel_bytes;
             d.rela_dyn_sec = Some(s);
         }
         if use_relr {
@@ -1620,10 +1641,15 @@ pub fn build_dynamic_shape(
         }
         if !d.plt_syms.is_empty() {
             let n = d.plt_syms.len() as u64;
-            let s = outsecs.get_sec(b".rela.plt", SHF_ALLOC, SHT_RELA);
+            let (name, sh_type) = if opts.arch.is_32bit() {
+                (b".rel.plt".as_slice(), SHT_REL)
+            } else {
+                (b".rela.plt".as_slice(), SHT_RELA)
+            };
+            let s = outsecs.get_sec(name, SHF_ALLOC, sh_type);
             let o = &mut outsecs[s as usize];
-            o.align = 8;
-            o.size = n * 24;
+            o.align = word;
+            o.size = n * rel_bytes;
             d.rela_plt_sec = Some(s);
             let s = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
             let o = &mut outsecs[s as usize];
@@ -1632,8 +1658,8 @@ pub fn build_dynamic_shape(
             d.plt_sec = Some(s);
             let s = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
             let o = &mut outsecs[s as usize];
-            o.align = 8;
-            o.size = (opts.arch.got_plt_reserved() + n) * 8;
+            o.align = word;
+            o.size = (opts.arch.got_plt_reserved() + n) * word;
             d.got_plt_sec = Some(s);
         }
         // Locate init/fini sections so the loader can run
@@ -1734,7 +1760,7 @@ pub fn build_dynamic_shape(
         d.dynamic_sec = outsecs.get_sec(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_DYNAMIC);
         let o = &mut outsecs[d.dynamic_sec as usize];
         o.align = 8;
-        o.size = d.dyn_count * 16;
+        o.size = d.dyn_count * word * 2;
     }
 
     // --- IFUNC machinery: .iplt stubs and writable .igot slots. In a static
@@ -1745,18 +1771,29 @@ pub fn build_dynamic_shape(
         (None, None, None)
     } else {
         let n = iplt.keys.len() as u64;
+        let word = opts.arch.word_size();
+        let rel_bytes = if opts.arch.is_32bit() {
+            bald_elf::REL32_SIZE
+        } else {
+            24
+        };
         let i = outsecs.get_sec(b".iplt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
         outsecs[i as usize].align = 16;
         outsecs[i as usize].size = n * IPLT_ENTRY_SIZE;
         let g = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-        outsecs[g as usize].align = 8;
-        outsecs[g as usize].size = n * 8;
+        outsecs[g as usize].align = word;
+        outsecs[g as usize].size = n * word;
         let rela = if ifunc_in_rela_dyn {
             None
         } else {
-            let r = outsecs.get_sec(b".rela.iplt", SHF_ALLOC, SHT_RELA);
-            outsecs[r as usize].align = 8;
-            outsecs[r as usize].size = n * 24;
+            let (name, sh_type) = if opts.arch.is_32bit() {
+                (b".rel.iplt".as_slice(), SHT_REL)
+            } else {
+                (b".rela.iplt".as_slice(), SHT_RELA)
+            };
+            let r = outsecs.get_sec(name, SHF_ALLOC, sh_type);
+            outsecs[r as usize].align = word;
+            outsecs[r as usize].size = n * rel_bytes;
             Some(r)
         };
         (Some(i), Some(g), rela)

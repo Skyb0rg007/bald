@@ -659,6 +659,14 @@ pub struct Layout {
     pub got: GotTable,
     pub got_sec: Option<u32>,
     pub got_addr: u64,
+    /// The address code means by `_GLOBAL_OFFSET_TABLE_`.
+    ///
+    /// On i386 that is `.got.plt`, not `.got`: the psABI reserves the first
+    /// three words of the table the PLT reads for the loader, and every PIC
+    /// stub addresses its slot as an offset from there — so `.got` sits
+    /// immediately below it and its entries are reached at NEGATIVE offsets.
+    /// Everywhere else it is `.got` itself.
+    pub got_base: u64,
     /// Per-global byte offset of each global's `Addr` GOT slot (or `u32::MAX`
     /// when it has none), indexed by global index. Lets the apply pass resolve
     /// the common GOTPCREL-slot case with a single indexed load instead of

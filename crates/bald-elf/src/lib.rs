@@ -14,6 +14,7 @@ pub const ELFDATA2LSB: u8 = 1;
 pub const EV_CURRENT: u8 = 1;
 
 pub const ET_REL: u16 = 1;
+pub const ET_DYN: u16 = 3;
 pub const ET_EXEC: u16 = 2;
 
 pub const EM_386: u16 = 3;
@@ -344,6 +345,12 @@ pub const DT_STRTAB: i64 = 5;
 pub const DT_SYMTAB: i64 = 6;
 pub const DT_RELA: i64 = 7;
 // RELR compact relative relocations (DT_RELR / .relr.dyn).
+/// The REL family, which is what a 32-bit image's dynamic relocations are.
+pub const DT_REL: i64 = 17;
+pub const DT_RELSZ: i64 = 18;
+pub const DT_RELENT: i64 = 19;
+pub const DT_RELCOUNT: i64 = 0x6fff_fffa;
+
 pub const DT_RELR: i64 = 0x24;
 pub const DT_RELRSZ: i64 = 0x23;
 pub const DT_RELRENT: i64 = 0x25;
@@ -1014,6 +1021,52 @@ pub fn gnu_hash(name: &[u8]) -> u32 {
         h = h.wrapping_mul(33).wrapping_add(b as u32);
     }
     h
+}
+
+/// An i386 relocation's name. The numbers overlap x86-64's — `R_386_32` is
+/// 1, which is `R_X86_64_64` — so a diagnostic that used the wrong table
+/// named a relocation the object does not contain.
+pub fn rtype_name_i386(rtype: u32) -> String {
+    match rtype {
+        R_386_NONE => "R_386_NONE",
+        R_386_32 => "R_386_32",
+        R_386_PC32 => "R_386_PC32",
+        R_386_GOT32 => "R_386_GOT32",
+        R_386_PLT32 => "R_386_PLT32",
+        R_386_COPY => "R_386_COPY",
+        R_386_GLOB_DAT => "R_386_GLOB_DAT",
+        R_386_JMP_SLOT => "R_386_JMP_SLOT",
+        R_386_RELATIVE => "R_386_RELATIVE",
+        R_386_GOTOFF => "R_386_GOTOFF",
+        R_386_GOTPC => "R_386_GOTPC",
+        R_386_32PLT => "R_386_32PLT",
+        R_386_TLS_TPOFF => "R_386_TLS_TPOFF",
+        R_386_TLS_IE => "R_386_TLS_IE",
+        R_386_TLS_GOTIE => "R_386_TLS_GOTIE",
+        R_386_TLS_LE => "R_386_TLS_LE",
+        R_386_TLS_GD => "R_386_TLS_GD",
+        R_386_TLS_LDM => "R_386_TLS_LDM",
+        R_386_16 => "R_386_16",
+        R_386_PC16 => "R_386_PC16",
+        R_386_8 => "R_386_8",
+        R_386_PC8 => "R_386_PC8",
+        R_386_TLS_GD_32 => "R_386_TLS_GD_32",
+        R_386_TLS_LDM_32 => "R_386_TLS_LDM_32",
+        R_386_TLS_LDO_32 => "R_386_TLS_LDO_32",
+        R_386_TLS_IE_32 => "R_386_TLS_IE_32",
+        R_386_TLS_LE_32 => "R_386_TLS_LE_32",
+        R_386_TLS_DTPMOD32 => "R_386_TLS_DTPMOD32",
+        R_386_TLS_DTPOFF32 => "R_386_TLS_DTPOFF32",
+        R_386_TLS_TPOFF32 => "R_386_TLS_TPOFF32",
+        R_386_SIZE32 => "R_386_SIZE32",
+        R_386_TLS_GOTDESC => "R_386_TLS_GOTDESC",
+        R_386_TLS_DESC_CALL => "R_386_TLS_DESC_CALL",
+        R_386_TLS_DESC => "R_386_TLS_DESC",
+        R_386_IRELATIVE => "R_386_IRELATIVE",
+        R_386_GOT32X => "R_386_GOT32X",
+        other => return format!("relocation type {other}"),
+    }
+    .into()
 }
 
 pub fn rtype_name(rtype: u32) -> String {

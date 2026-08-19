@@ -3396,6 +3396,13 @@ fn expand_path(
             if static_mode {
                 bail!("{path}: cannot link a shared object with -static");
             }
+            // A 32-bit library is widened like a 32-bit object: the reader
+            // below wants a symbol table and a `.dynamic`, not a width.
+            let data = if elf32::is_elf32(data) {
+                elf32::widen(path, data)?
+            } else {
+                data
+            };
             Ok(RawGroup::One(
                 RawInput::Dso(bald_dynamic::SharedObject::parse(
                     path.to_string(),

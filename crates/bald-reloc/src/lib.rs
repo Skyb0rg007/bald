@@ -408,8 +408,9 @@ fn scan_file_aarch64(
 
 /// riscv64 relocation scan: collect GOT slots and imports, and validate that
 /// every relocation type is one bald implements. Mirrors scan_file_aarch64.
-/// i386 relocation scan: allocate the GOT slots the code will read, and
-/// refuse — by name — every type bald's 32-bit target does not yet carry out.
+/// i386 relocation scan: what each relocation needs from the link — a GOT
+/// slot, a PLT entry, a dynamic relocation — and a refusal, by name, for
+/// every type bald's 32-bit target does not carry out.
 ///
 /// The refusal is the point. A relocation type this pass lets through is a
 /// relocation the writer has to get right, and an i386 image with a
@@ -417,16 +418,18 @@ fn scan_file_aarch64(
 fn scan_file_i386(
     file_idx: u32,
     obj: &ObjectFile,
+    files: &[FileRef],
     resolution: &Resolution,
     placements: &[Placement],
     sec_flags: &[u64],
     gflags: &[u8],
     shared: bool,
+    has_ifuncs: bool,
 ) -> Result<ScanResult> {
     let mut keys = Vec::new();
-    let itargets = Vec::new();
+    let mut itargets = Vec::new();
     let mut imports = Vec::new();
-    let abs64 = Vec::new();
+    let mut abs64 = Vec::new();
     for (shndx, placement) in placements.iter().enumerate() {
         if placement.out_sec == DROPPED
             || placement.out_sec == MERGE_SEC
@@ -435,45 +438,88 @@ fn scan_file_i386(
             continue;
         }
         let alloc = sec_flags[placement.out_sec as usize] & SHF_ALLOC != 0;
-        for rela in obj.relas_for(shndx)? {
+        for (ri, rela) in obj.relas_for(shndx)?.iter().enumerate() {
+            let rtype = rela.rtype();
+            // An absolute address baked into allocated data: base-relative in
+            // a PIC image (R_386_RELATIVE), symbolic when it names an import.
+            if alloc && rtype == R_386_32 {
+                abs64.push((shndx as u32, ri as u32));
+            }
             let si = rela.sym() as usize;
             let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
                 .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
             let dso = gidx.filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0);
-            let rtype = rela.rtype();
-            // Anything a loader would have to finish is a link bald cannot
-            // yet write for this target, and saying so is better than
-            // writing an image whose imports resolve to nothing.
-            if alloc && (dso.is_some() || shared) {
+            let interposable = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0);
+            if has_ifuncs
+                && alloc
+                && ifunc_target(file_idx, obj, files, resolution, rela.sym()).is_some()
+            {
                 bail!(
-                    "{}: i386 dynamic linking is not implemented (relocation type {rtype} \
-                     against {})",
-                    obj.name,
-                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[si.min(obj.symbols.len() - 1)]))
+                    "{}: i386 IFUNC relocations are not implemented (the .iplt stub \
+                     and its IRELATIVE record are 64-bit shapes here)",
+                    obj.name
                 );
             }
+            let _ = &mut itargets;
             match rtype {
-                R_386_NONE | R_386_32 | R_386_PC32 | R_386_PLT32 | R_386_16 | R_386_PC16
-                | R_386_8 | R_386_PC8 | R_386_GOTOFF | R_386_SIZE32 | R_386_TLS_LE
+                R_386_NONE | R_386_GOTPC | R_386_GOTOFF | R_386_SIZE32 | R_386_TLS_LE
                 | R_386_TLS_LE_32 | R_386_TLS_LDO_32 => {}
-                // The GOT's base address: the section has to exist even when
-                // nothing else put an entry in it, which referencing
-                // `_GLOBAL_OFFSET_TABLE_` arranges.
-                R_386_GOTPC => {}
+                // A direct absolute or PC-relative reference to an import
+                // from an executable: the linker supplies the address out of
+                // its own image — a canonical PLT for a function, a copy
+                // relocation for data — exactly as it does on x86-64.
+                R_386_32 | R_386_16 | R_386_8 | R_386_PC32 | R_386_PC16 | R_386_PC8 => {
+                    if let Some(g) = dso.filter(|_| !shared) {
+                        imports.push((g, ImportKind::Direct));
+                        if rtype == R_386_32 {
+                            imports.push((g, ImportKind::AbsRef));
+                        }
+                    } else if shared
+                        && rtype == R_386_32
+                        && let Some(g) = interposable
+                    {
+                        imports.push((g, ImportKind::AbsRef));
+                    }
+                }
+                // A call through the PLT: an import, or an export of this
+                // library that the loader may interpose.
+                R_386_PLT32 | R_386_32PLT => {
+                    if let Some(g) = interposable {
+                        imports.push((g, ImportKind::PltCall));
+                    }
+                }
                 R_386_GOT32 | R_386_GOT32X => {
                     keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
-                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
+                    if let Some(g) = interposable {
                         imports.push((g, ImportKind::Got));
                     }
                 }
+                // Initial-exec: a GOT slot holding the TP-relative offset,
+                // filled by the loader for an imported thread-local.
                 R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
                     keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
+                    if let Some(g) = interposable {
+                        imports.push((g, ImportKind::Tls));
+                    }
                 }
+                // General dynamic: a two-word tls_index the loader fills,
+                // read by __tls_get_addr.
+                R_386_TLS_GD | R_386_TLS_GD_32 => {
+                    keys.push(GotEntry::TlsIndex(target_of(gidx, file_idx, rela.sym())));
+                    if let Some(g) = interposable {
+                        imports.push((g, ImportKind::Tls));
+                    }
+                }
+                // Local dynamic: one tls_index for the module.
+                R_386_TLS_LDM | R_386_TLS_LDM_32 => keys.push(GotEntry::TlsLdIndex),
+                // The pieces of the GD/LD call sequences that carry no value
+                // of their own.
+                R_386_TLS_GD_PUSH | R_386_TLS_GD_CALL | R_386_TLS_GD_POP
+                | R_386_TLS_LDM_PUSH | R_386_TLS_LDM_CALL | R_386_TLS_LDM_POP => {}
                 other => bail!(
-                    "{}: i386 relocation type {other} is not implemented (the 32-bit target \
-                     covers static links; general dynamic TLS and the dynamic forms do not \
-                     arrive with it)",
-                    obj.name
+                    "{}: {} is not implemented for i386",
+                    obj.name,
+                    bald_elf::rtype_name_i386(other)
                 ),
             }
         }
@@ -1097,7 +1143,7 @@ pub fn scan_file(
     }
     if arch == Arch::X86 {
         return scan_file_i386(
-            file_idx, obj, resolution, placements, sec_flags, gflags, shared,
+            file_idx, obj, files, resolution, placements, sec_flags, gflags, shared, has_ifuncs,
         );
     }
     if arch == Arch::Riscv64 {

@@ -394,16 +394,18 @@ work.
   globals; the default keeps them, as GNU ld does
 - **`--undefined-glob=<pattern>`**, `-u` over a glob, and `--error-limit=N`
   for the length of an error list
-- **32-bit x86 (`-m elf_i386`)**: ELFCLASS32 objects in, an ELFCLASS32 image
-  out, i386 relocations applied — static executables, `-r` output with the
-  REL relocations i386 uses, `--emit-relocs`, linker scripts, and the GOT
-  that position-independent 32-bit code addresses everything through. The
-  tests run what they link, on the host. What it does not do is the dynamic
-  half (no PLT, no loader-filled GOT), and that is refused by name rather
-  than half-written. The kernel's real-mode trampoline and `setup.elf` —
-  both `-m elf_i386` — are bald's now, and the relocation table its
-  `arch/x86/tools/relocs` reads out of the trampoline is byte-identical to
-  the one ld produces
+- **32-bit x86 (`-m elf_i386`)** is a full target: ELFCLASS32 in, ELFCLASS32
+  out, i386 relocations applied. Static and dynamic executables (PIE and
+  not), shared libraries, the i386 PLT in both its PIC and absolute forms,
+  `.rel.dyn`/`.rel.plt` with the addends where REL keeps them, TLS through
+  local-exec, initial-exec and general-dynamic, `-r`, `--emit-relocs`, and
+  linker scripts. The tests run what they link against the host's real
+  32-bit glibc: a program prints and exits 42, a bald-built shared library
+  is loaded by a gcc-linked program and by a bald-linked one, and the
+  unwinder walks a bald-linked stack. i386 IFUNCs are the one thing refused
+  by name. **The Linux kernel is now linked end to end by bald** — every
+  64-bit link, the 32-bit real-mode trampoline, `setup.elf` and the 32-bit
+  vDSO — and boots
 - **Call-graph ordering** (`--call-graph-profile-sort`, on by default as in
   lld, and `--call-graph-ordering-file`): the measured call counts a profiled
   build leaves in `.llvm.call-graph-profile` cluster hot callers with their

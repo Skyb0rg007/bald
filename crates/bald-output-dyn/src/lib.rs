@@ -174,7 +174,17 @@ pub fn write_dynamic(
         });
     }
     let dynsym = sec(d.dynsym_sec);
-    let bytes: &[u8] = bytemuck::cast_slice(&dynsyms);
+    // Narrowed at the point the table becomes bytes, like every other
+    // structure the 32-bit target writes.
+    let class32 = layout.arch.is_32bit();
+    let word = layout.arch.word_size();
+    let narrowed_dynsyms: Vec<Sym32>;
+    let bytes: &[u8] = if class32 {
+        narrowed_dynsyms = dynsyms.iter().map(Sym32::from).collect();
+        bytemuck::cast_slice(&narrowed_dynsyms)
+    } else {
+        bytemuck::cast_slice(&dynsyms)
+    };
     out[dynsym.offset as usize..dynsym.offset as usize + bytes.len()].copy_from_slice(bytes);
     if recording {
         bald_input::cache::record_dynsym_base(dynsym.offset);
@@ -227,9 +237,13 @@ pub fn write_dynamic(
         write32(out, g0, 1); // nbuckets
         write32(out, g0 + 4, symoffset); // symbol offset
         write32(out, g0 + 8, 1); // bloom_size (words)
-        write32(out, g0 + 12, BLOOM_SHIFT);
+        // The shift the loader applies for the second bloom bit: log2 of the
+        // word's bit count, so 5 at 32 bits and 6 at 64.
+        write32(out, g0 + 12, if class32 { 5 } else { BLOOM_SHIFT });
         let bloom_off = g0 + 16;
-        let bucket_off = bloom_off + 8;
+        // One bloom WORD: eight bytes at 64 bits, four at 32, which is the
+        // width the loader reads and the width the header just declared.
+        let bucket_off = bloom_off + word as usize;
         let chain_off = bucket_off + 4;
         let mut bloom: u64 = 0;
         for k in 0..nexp {
@@ -239,13 +253,16 @@ pub fn write_dynamic(
             } else {
                 d.dynsym_hashes[(symoffset + k - 1) as usize].1
             };
-            bloom |= 1u64 << (h % 64);
-            bloom |= 1u64 << ((h >> BLOOM_SHIFT) % 64);
+            let bits = word * 8;
+            let shift = if class32 { 5 } else { BLOOM_SHIFT };
+            bloom |= 1u64 << (h as u64 % bits);
+            bloom |= 1u64 << ((h >> shift) as u64 % bits);
             // chain[k]: hash with low bit as the end-of-chain marker.
             let last = k + 1 == nexp;
             write32(out, chain_off + k as usize * 4, (h & !1) | last as u32);
         }
-        out[bloom_off..bloom_off + 8].copy_from_slice(&bloom.to_le_bytes());
+        out[bloom_off..bloom_off + word as usize]
+            .copy_from_slice(&bloom.to_le_bytes()[..word as usize]);
         // bucket[0] points at the first exported symbol (0 if none).
         write32(out, bucket_off, if nexp > 0 { symoffset } else { 0 });
     }
@@ -264,6 +281,11 @@ pub fn write_dynamic(
             // .got.plt[0] = &.dynamic (loader convention); [1], [2] filled.
             write64(out, gp.offset as usize, sec(d.dynamic_sec).addr);
             write_plt_aarch64(out, d, plt, gp, rp, layout);
+        } else if layout.arch == Arch::X86 {
+            // .got.plt[0] = &.dynamic, as on x86-64; [1] and [2] are the
+            // loader's.
+            write_word(out, layout, gp.offset as usize, sec(d.dynamic_sec).addr);
+            write_plt_i386(out, d, plt, gp, rp, layout);
         } else {
             write64(out, gp.offset as usize, sec(d.dynamic_sec).addr);
             // PLT0: push .got.plt[1]; jmp *.got.plt[2]; pad
@@ -328,8 +350,11 @@ pub fn write_dynamic(
         // the first N entries are relative, so they get the front of the
         // table and everything else starts past them. Emitting in discovery
         // order instead is why the count could not be published at all.
+        // One relocation's width in the file: 24 with an addend field, 8
+        // without.
+        let rel_stride = if class32 { 8 } else { 24 };
         let mut rel_off = rd.offset as usize;
-        let mut off = rd.offset as usize + (d.relacount as usize) * 24;
+        let mut off = rd.offset as usize + d.relacount as usize * rel_stride;
         for &gidx in &d.glob_dat {
             let entry = GotEntry::Addr(GotTarget::Global(gidx));
             let slot = *layout.got.offsets.get(&entry).with_context(|| {
@@ -343,8 +368,7 @@ pub fn write_dynamic(
                 r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_glob_dat() as u64,
                 r_addend: 0,
             };
-            out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-            off += 24;
+            put_reloc(out, layout, &mut off, r);
         }
         for &(gidx, addr) in &d.copies {
             let r = Rela {
@@ -352,8 +376,7 @@ pub fn write_dynamic(
                 r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_copy() as u64,
                 r_addend: 0,
             };
-            out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-            off += 24;
+            put_reloc(out, layout, &mut off, r);
         }
         // TLS records derived from the GOT entries; predicates mirror the
         // sizing pass in bald-layout-dyn exactly. TpOff slots against
@@ -378,10 +401,7 @@ pub fn write_dynamic(
                     GotTarget::Local(f, sy) => layout.values[f as usize][sy as usize],
                 }
             };
-            let mut emit = |off: &mut usize, r: Rela| {
-                out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-                *off += 24;
-            };
+            let mut emit = |off: &mut usize, r: Rela| put_reloc(out, layout, off, r);
             for &(entry, goff) in &layout.got.entries {
                 let at = layout.got_addr + goff;
                 match entry {
@@ -496,8 +516,7 @@ pub fn write_dynamic(
                     r_info: layout.arch.r_relative() as u64,
                     r_addend: value as i64,
                 };
-                out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-                *off += 24;
+                put_reloc(out, layout, off, r);
             };
             // Absolute 64-bit data relocations: the scan already collected
             // every abs64 site under exactly this pass's section filter, so
@@ -594,8 +613,7 @@ pub fn write_dynamic(
                 r_info: layout.arch.r_irelative() as u64,
                 r_addend: resolver as i64,
             };
-            out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-            off += 24;
+            put_reloc(out, layout, &mut off, r);
         }
         // Symbolic R_X86_64_64: a 64-bit data pointer to an imported (or
         // preemptible) symbol. The loader resolves the symbol and writes S+A;
@@ -646,8 +664,7 @@ pub fn write_dynamic(
                         | layout.arch.r_abs64() as u64,
                     r_addend: addend,
                 };
-                out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-                off += 24;
+                put_reloc(out, layout, &mut off, r);
             }
         }
     }
@@ -798,7 +815,7 @@ pub fn write_dynamic(
     });
     dyns.push(Dyn {
         d_tag: DT_SYMENT,
-        d_val: 24,
+        d_val: bald_layout_types::sym_size(layout.arch),
     });
     dyns.push(Dyn {
         d_tag: DT_STRTAB,
@@ -828,7 +845,9 @@ pub fn write_dynamic(
     }
     if d.relacount > 0 {
         dyns.push(Dyn {
-            d_tag: DT_RELACOUNT,
+            // The count has its own tag per form, and a loader reads only
+            // the one that matches the table it was given.
+            d_tag: if class32 { DT_RELCOUNT } else { DT_RELACOUNT },
             d_val: d.relacount,
         });
     }
@@ -884,17 +903,22 @@ pub fn write_dynamic(
         });
     }
     if let Some(rd) = d.rela_dyn_sec {
+        let (tag, size_tag, ent_tag, ent) = if class32 {
+            (DT_REL, DT_RELSZ, DT_RELENT, 8)
+        } else {
+            (DT_RELA, DT_RELASZ, DT_RELAENT, 24)
+        };
         dyns.push(Dyn {
-            d_tag: DT_RELA,
+            d_tag: tag,
             d_val: sec(rd).addr,
         });
         dyns.push(Dyn {
-            d_tag: DT_RELASZ,
+            d_tag: size_tag,
             d_val: sec(rd).size,
         });
         dyns.push(Dyn {
-            d_tag: DT_RELAENT,
-            d_val: 24,
+            d_tag: ent_tag,
+            d_val: ent,
         });
     }
     // DT_RELR: the compact relative-reloc bitmap. The loader applies these
@@ -931,9 +955,11 @@ pub fn write_dynamic(
             d_val: sec(rp).size,
         });
         dyns.push(Dyn {
+            // Which form the PLT relocations are in: DT_REL (17) at 32
+            // bits, DT_RELA (7) at 64.
             d_tag: DT_PLTREL,
-            d_val: 7,
-        }); // DT_RELA
+            d_val: if class32 { 17 } else { 7 },
+        });
         dyns.push(Dyn {
             d_tag: DT_PLTGOT,
             d_val: sec(gp).addr,
@@ -1002,9 +1028,96 @@ pub fn write_dynamic(
         bail!("internal error: .dynamic size mismatch");
     }
     let dynsec = sec(d.dynamic_sec);
-    let bytes: &[u8] = bytemuck::cast_slice(&dyns);
+    let narrowed_dyns: Vec<Dyn32>;
+    let bytes: &[u8] = if class32 {
+        narrowed_dyns = dyns.iter().map(Dyn32::from).collect();
+        bytemuck::cast_slice(&narrowed_dyns)
+    } else {
+        bytemuck::cast_slice(&dyns)
+    };
     out[dynsec.offset as usize..dynsec.offset as usize + bytes.len()].copy_from_slice(bytes);
     Ok(())
+}
+
+/// Write the i386 PLT.
+///
+/// Two forms, because 32-bit x86 has no PC-relative addressing: an
+/// executable's stubs name the GOT slot absolutely, while a shared library's
+/// reach it through %ebx, which every PIC caller has already loaded with the
+/// GOT base. Getting that wrong produces a library that jumps through a
+/// pointer read from a fixed address that is not there at run time.
+///
+/// PLT0 pushes the loader's bookkeeping word and jumps to the resolver;
+/// each entry jumps through its own slot, and — until the loader has filled
+/// that slot — lands back in its own second instruction, which pushes the
+/// relocation index and falls into PLT0.
+fn write_plt_i386(
+    out: &mut [u8],
+    d: &bald_layout_types::DynInfo,
+    plt: &bald_layout_types::OutputSection,
+    gp: &bald_layout_types::OutputSection,
+    rp: &bald_layout_types::OutputSection,
+    layout: &Layout,
+) {
+    let pic = layout.shared || layout.pie;
+    let p0 = plt.offset as usize;
+    if pic {
+        // ff b3 04 00 00 00   push 4(%ebx)
+        // ff a3 08 00 00 00   jmp  *8(%ebx)
+        out[p0..p0 + 2].copy_from_slice(&[0xff, 0xb3]);
+        write32(out, p0 + 2, 4);
+        out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, 0xa3]);
+        write32(out, p0 + 8, 8);
+    } else {
+        // ff 35 <got+4>       push .got.plt[1]
+        // ff 25 <got+8>       jmp  *.got.plt[2]
+        out[p0..p0 + 2].copy_from_slice(&[0xff, 0x35]);
+        write32(out, p0 + 2, (gp.addr + 4) as u32);
+        out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, 0x25]);
+        write32(out, p0 + 8, (gp.addr + 8) as u32);
+    }
+    out[p0 + 12..p0 + 16].fill(0x90);
+    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+        let entry_addr = plt.addr + (1 + i as u64) * 16;
+        let slot_off = (3 + i as u64) * 4;
+        let slot_addr = gp.addr + slot_off;
+        let e = (plt.offset + (1 + i as u64) * 16) as usize;
+        if pic {
+            // ff a3 <slot-GOT>    jmp *slot(%ebx)
+            out[e..e + 2].copy_from_slice(&[0xff, 0xa3]);
+            write32(out, e + 2, slot_off as u32);
+        } else {
+            // ff 25 <slot>        jmp *slot
+            out[e..e + 2].copy_from_slice(&[0xff, 0x25]);
+            write32(out, e + 2, slot_addr as u32);
+        }
+        // 68 <index>            push $reloc_index
+        out[e + 6] = 0x68;
+        // The index is a BYTE OFFSET into .rel.plt on i386, not an entry
+        // number: the loader reads the relocation at that offset.
+        write32(out, e + 7, (i as u64 * 8) as u32);
+        // e9 <rel>              jmp PLT0
+        out[e + 11] = 0xe9;
+        write32(
+            out,
+            e + 12,
+            (plt.addr as i64 - (entry_addr as i64 + 16)) as u32,
+        );
+        // The lazy slot points at the push, so the first call resolves.
+        write_word(
+            out,
+            layout,
+            (gp.offset + slot_off) as usize,
+            entry_addr + 6,
+        );
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let mut at = (rp.offset + i as u64 * 8) as usize;
+        put_reloc(out, layout, &mut at, r);
+    }
 }
 
 /// Write the aarch64 PLT: a 32-byte PLT0 resolver trampoline plus a 16-byte
@@ -1122,4 +1235,50 @@ fn write_plt_riscv64(
         let off = (rp.offset + i as u64 * 24) as usize;
         out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
     }
+}
+
+/// The file offset an allocated address lands at, for the one thing a REL
+/// relocation cannot say: its addend.
+///
+/// i386's dynamic relocations have no addend field, so what a RELA would
+/// have carried has to be in the bytes the loader will add to. Every such
+/// target is an allocated, file-backed slot — a GOT entry, a pointer in
+/// `.data` — so the address maps back to a place in the image.
+fn addr_to_offset(layout: &Layout, addr: u64) -> Option<usize> {
+    layout
+        .outsecs
+        .iter()
+        .find(|o| {
+            o.flags & SHF_ALLOC != 0
+                && !o.is_nobits()
+                && addr >= o.addr
+                && addr < o.addr + o.size
+        })
+        .map(|o| (o.offset + (addr - o.addr)) as usize)
+}
+
+/// Write one dynamic relocation at the target's width, and — at 32 bits —
+/// put the addend where REL keeps it: in the slot itself.
+fn put_reloc(out: &mut [u8], layout: &Layout, off: &mut usize, r: Rela) {
+    if layout.arch.is_32bit() {
+        let rel = Rel32::from(&r);
+        out[*off..*off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
+        *off += 8;
+        if r.r_addend != 0
+            && let Some(at) = addr_to_offset(layout, r.r_offset)
+            && at + 4 <= out.len()
+        {
+            out[at..at + 4].copy_from_slice(&(r.r_addend as u32).to_le_bytes());
+        }
+    } else {
+        out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+        *off += 24;
+    }
+}
+
+/// A pointer-sized store: what a GOT slot or a `.got.plt` reserved entry
+/// holds.
+fn write_word(out: &mut [u8], layout: &Layout, off: usize, v: u64) {
+    let w = layout.arch.word_size() as usize;
+    out[off..off + w].copy_from_slice(&v.to_le_bytes()[..w]);
 }

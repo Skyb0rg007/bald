@@ -1090,6 +1090,17 @@ fn assign_addresses(
         }
     }
     let got_addr = got_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
+    // What `_GLOBAL_OFFSET_TABLE_` names: `.got.plt` on i386 when there is
+    // one, `.got` otherwise.
+    let got_base = if arch == Arch::X86 {
+        dyn_info
+            .as_ref()
+            .and_then(|d| d.got_plt_sec)
+            .map(|i| outsecs[i as usize].addr)
+            .unwrap_or(got_addr)
+    } else {
+        got_addr
+    };
     let iplt_addr = iplt_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
     let igot_addr = igot_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
     let rela_iplt_bounds = rela_iplt_sec
@@ -1466,7 +1477,7 @@ fn assign_addresses(
                         b"etext" | b"_etext" | b"__etext" => exec_end,
                         b"__bss_start" => bss_start,
                         b"_end" | b"end" => image_end,
-                        b"_GLOBAL_OFFSET_TABLE_" => got_addr,
+                        b"_GLOBAL_OFFSET_TABLE_" => got_base,
                         // Offset 0 of this module's TLS block, so a local-dynamic
                         // sequence's DTPOFF addends land on the right variable.
                         b"_TLS_MODULE_BASE_" => tls_vaddr,
@@ -2080,6 +2091,7 @@ fn assign_addresses(
         got,
         got_sec,
         got_addr,
+        got_base,
         got_addr_off_global,
         eh,
         eh_sec,
