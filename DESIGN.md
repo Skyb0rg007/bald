@@ -660,6 +660,14 @@ since the object carrying the message usually defines the symbol too. A `-r`
 output keeps both, because the link that consumes it is the one that has to
 see them.
 
+**`--symbol-ordering-file`.** The sections defining the listed symbols move
+to the front of their output section, in the file's order; everything else
+keeps the order it had, behind them. It is one more pass of the same shape as
+the constructor-priority sort — collect the affected output sections'
+contributions, sort, re-lay them out — and it runs only when the flag is
+present, which is one `is_empty` for every other link. Under a linker script
+the script's own order is the answer and this stays out of the way.
+
 **SHF_LINK_ORDER.** The flag says a section's place in the output must
 follow the place of the section its `sh_link` names — how
 `-fpatchable-function-entry` keeps its table parallel to the functions it

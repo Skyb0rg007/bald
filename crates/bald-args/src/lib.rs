@@ -193,6 +193,9 @@ fn read_symbol_list(path: &str) -> Result<Vec<Vec<u8>>> {
         .with_context(|| format!("reading --retain-symbols-file {path}"))?;
     Ok(text
         .split(|&b| b == b'\n')
+        // A `#` comment is lld's convention for the ordering file, and a
+        // symbol name never starts with one.
+        .filter(|line| !line.trim_ascii_start().starts_with(b"#"))
         .map(|line| {
             let line = line.strip_suffix(b"\r").unwrap_or(line);
             line.iter()
@@ -420,6 +423,12 @@ pub struct Args {
     /// nothing could reach them without one, none of the tables it would
     /// have described).
     pub no_section_headers: bool,
+    /// `--symbol-ordering-file=FILE`: the sections defining these symbols go
+    /// first in their output section, in this order — how a profile-driven
+    /// build puts the hot code together.
+    pub symbol_order: Vec<Vec<u8>>,
+    /// `--warn-symbol-ordering`: say when a name in that file went unused.
+    pub warn_symbol_ordering: bool,
     /// `--print-icf-sections`: report each section folded into another.
     pub print_icf_sections: bool,
     /// `--keep-unique=SYM`: the section defining SYM is not folded.
@@ -727,6 +736,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut dependency_file: Option<PathBuf> = None;
     let mut binary_format = false;
     let mut magic = Magic::default();
+    let mut symbol_order: Vec<Vec<u8>> = Vec::new();
+    let mut warn_symbol_ordering = false;
     let mut print_icf_sections = false;
     let mut keep_unique: Vec<String> = Vec::new();
     let mut spare_program_headers = 0u64;
@@ -1377,7 +1388,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // place, and ICF never folds data (so being allowed to is moot).
             "--color-diagnostics" | "--no-color-diagnostics"
             | "--apply-dynamic-relocs" | "--no-apply-dynamic-relocs"
-            | "--ignore-data-address-equality" | "--warn-symbol-ordering" => {}
+            | "--ignore-data-address-equality" => {}
+            "--warn-symbol-ordering" => warn_symbol_ordering = true,
+            "--no-warn-symbol-ordering" => warn_symbol_ordering = false,
+            "--symbol-ordering-file" => symbol_order = read_symbol_list(&next(&arg)?)?,
+            s if s.starts_with("--symbol-ordering-file=") => {
+                symbol_order = read_symbol_list(&s["--symbol-ordering-file=".len()..])?
+            }
             s if s.starts_with("--color-diagnostics=")
                 || s.starts_with("--lto-O")
                 || s.starts_with("--lto=")
@@ -1941,6 +1958,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         orphan_handling,
         dependency_file,
         magic,
+        symbol_order,
+        warn_symbol_ordering,
         print_icf_sections,
         keep_unique,
         spare_program_headers,

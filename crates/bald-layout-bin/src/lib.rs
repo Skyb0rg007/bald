@@ -3924,6 +3924,90 @@ fn finish_bin(
         }
     }
 
+    // --- `--symbol-ordering-file`: the sections defining the named symbols
+    // go first in their output section, in the order the file lists them.
+    // That is how a profile-driven build puts the hot functions next to each
+    // other; everything else keeps the order it had, behind them. A link
+    // without the flag tests one `is_empty` and moves on.
+    if !opts.symbol_order.is_empty() && !relocatable && opts.script.is_none() {
+        // Symbol -> the section that defines it, in the file's order.
+        let mut wanted: Vec<(u32, u32)> = Vec::with_capacity(opts.symbol_order.len());
+        let mut missing = 0usize;
+        for name in &opts.symbol_order {
+            let placed = resolution.lookup(name).and_then(|g| match g.def {
+                bald_resolve::Definition::Section(r) => {
+                    let shndx = files[r.file as usize].sym_real_shndx(r.sym as usize)?;
+                    Some((r.file, shndx))
+                }
+                _ => None,
+            });
+            match placed {
+                Some(p) if !wanted.contains(&p) => wanted.push(p),
+                Some(_) => {}
+                None => {
+                    missing += 1;
+                    if opts.warn_symbol_ordering {
+                        bald_args::warn(format_args!(
+                            "symbol ordering file: no section defines `{}`",
+                            String::from_utf8_lossy(name)
+                        ));
+                    }
+                }
+            }
+        }
+        let _ = missing;
+        // Which output sections are affected, and where each wanted section
+        // sits in the requested order.
+        let mut rank: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+        let mut touched: Vec<u32> = Vec::new();
+        for (i, &(fi, shndx)) in wanted.iter().enumerate() {
+            let p = &placements[fi as usize][shndx as usize];
+            if p.out_sec >= MERGE_SEC {
+                continue;
+            }
+            rank.insert((fi, shndx), i);
+            if !touched.contains(&p.out_sec) {
+                touched.push(p.out_sec);
+            }
+        }
+        if !touched.is_empty() {
+            // Every contribution to those sections, in the order they have
+            // now: one pass over the placements, taken only for a link that
+            // asked for this.
+            let mut members: FxHashMap<u32, Vec<(u64, u32, u32)>> =
+                touched.iter().map(|&s| (s, Vec::new())).collect();
+            for (fi, file) in placements.iter().enumerate() {
+                for (shndx, p) in file.iter().enumerate() {
+                    if let Some(list) = members.get_mut(&p.out_sec) {
+                        list.push((p.offset, fi as u32, shndx as u32));
+                    }
+                }
+            }
+            for out_idx in touched {
+                let mut list = members.remove(&out_idx).unwrap();
+                // Named sections first in the file's order, then everything
+                // else exactly as it was.
+                list.sort_by_key(|&(off, fi, shndx)| {
+                    (
+                        rank.get(&(fi, shndx)).copied().unwrap_or(usize::MAX),
+                        off,
+                        fi,
+                        shndx,
+                    )
+                });
+                let mut size = 0u64;
+                for &(_, fi, shndx) in &list {
+                    let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
+                    let sec_size = sec_size - deletions.total(fi, shndx);
+                    size = align_up(size, a);
+                    placements[fi as usize][shndx as usize].offset = size;
+                    size += sec_size;
+                }
+                outsecs[out_idx as usize].size = size;
+            }
+        }
+    }
+
     // --- SHF_LINK_ORDER: the flag says this section's place in the output
     // must follow the place of the section its sh_link names. That is how
     // `-fpatchable-function-entry` keeps its table parallel to the functions

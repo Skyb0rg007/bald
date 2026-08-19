@@ -296,6 +296,11 @@ work.
   allocated sections, with `OVERLAY` members exempt), `-y`/`--trace-symbol`
   and `--cref` (who defined and who referenced a symbol), `--oformat binary`
   (the raw image, no ELF wrapper — what `objcopy -O binary` would produce)
+- **`--symbol-ordering-file`** puts the sections defining the listed symbols
+  first in their output section, in that order — the layout control a
+  profile-driven build uses to pack the hot functions together (bald's order
+  matches lld's on the same file), with `--warn-symbol-ordering` reporting a
+  name nothing defines
 - **The lld/mold side of the command line too**: `--print-icf-sections`
   (what folded into what, in lld's shape) and `--keep-unique` (a section
   that must keep its own address), `--no-rosegment` (read-only data shares

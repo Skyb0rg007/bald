@@ -1742,6 +1742,8 @@ fn finish_link_expanded(
         depaudit: (!args.depaudit.is_empty()).then(|| args.depaudit.join(":")),
         filter: &args.filter,
         auxiliary: &args.auxiliary,
+        symbol_order: args.symbol_order.clone(),
+        warn_symbol_ordering: args.warn_symbol_ordering,
         magic: args.magic,
         rosegment: args.rosegment,
         spare_program_headers: args.spare_program_headers,

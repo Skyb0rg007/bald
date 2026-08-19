@@ -1056,6 +1056,10 @@ pub struct Options<'a> {
     /// `--spare-program-headers=N`: unused PT_NULL entries left at the end
     /// of the program header table.
     pub spare_program_headers: u64,
+    /// `--symbol-ordering-file`: sections defining these symbols go first in
+    /// their output section, in this order.
+    pub symbol_order: Vec<Vec<u8>>,
+    pub warn_symbol_ordering: bool,
     /// `--orphan-handling`: what a section the script never named does.
     pub orphan_handling: bald_args::OrphanHandling,
     /// DT_FLAGS_1/DT_FLAGS bits and the stack size requested by `-z`.
