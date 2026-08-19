@@ -696,6 +696,7 @@ fn assign_addresses(
     // segment; the built-in path does it here, packing sections into the
     // segments built above.
     let mut script_phdrs = None;
+    let mut script_regions: Vec<(String, u64, u64, u64)> = Vec::new();
     let mut script_relro: Option<(u64, u64)> = None;
     let mut common_sec_base: Option<(u32, u64)> = None;
     let script_syms: rustc_hash::FxHashMap<Vec<u8>, u64> = if let Some(p) = script_plan {
@@ -703,6 +704,7 @@ fn assign_addresses(
         off = p.file_off;
         vaddr = p.image_end;
         script_phdrs = p.phdrs;
+        script_regions = p.regions;
         if let Some((addr, size)) = p.relro {
             script_relro = Some((addr, size));
         }
@@ -859,6 +861,51 @@ fn assign_addresses(
         off += osec.size;
     }
     let file_data_end = off;
+    // Two allocated sections on the same bytes is a mistake — nearly always
+    // a script placing one by hand — and the writer would otherwise catch it
+    // as an internal error about overlapping output ranges, which names
+    // neither section. GNU ld makes this check by default and so does this;
+    // --no-check-sections turns it off.
+    if opts.check_sections {
+        let mut placed: Vec<u32> = order
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let o = &outsecs[i as usize];
+                // A TLS NOBITS section is an image of a thread's block, not
+                // a range of the address space, so it shares addresses with
+                // whatever follows it by design.
+                o.flags & SHF_ALLOC != 0
+                    && o.size != 0
+                    && !(o.flags & SHF_TLS != 0 && o.is_nobits())
+            })
+            .collect();
+        placed.sort_by_key(|&i| outsecs[i as usize].addr);
+        // Members of one OVERLAY share an address on purpose: that is what
+        // an overlay is.
+        let overlay_of = |i: u32| -> Option<u32> {
+            opts.script
+                .and_then(|sc| sc.output(outsecs[i as usize].name))
+                .and_then(|os| os.overlay)
+        };
+        for w in placed.windows(2) {
+            let (a, b) = (&outsecs[w[0] as usize], &outsecs[w[1] as usize]);
+            if overlay_of(w[0]).is_some() && overlay_of(w[0]) == overlay_of(w[1]) {
+                continue;
+            }
+            if a.addr + a.size > b.addr {
+                bail!(
+                    "section {} VMA [{:016x},{:016x}] overlaps section {} VMA [{:016x},{:016x}]",
+                    String::from_utf8_lossy(a.name),
+                    a.addr,
+                    a.addr + a.size - 1,
+                    String::from_utf8_lossy(b.name),
+                    b.addr,
+                    b.addr + b.size - 1,
+                );
+            }
+        }
+    }
     let got_addr = got_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
     let iplt_addr = iplt_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
     let igot_addr = igot_sec.map(|i| outsecs[i as usize].addr).unwrap_or(0);
@@ -1529,6 +1576,7 @@ fn assign_addresses(
         phnum,
         script_writes,
         script_phdrs,
+        script_regions,
         values,
         symtab,
         merge_sym,

@@ -594,6 +594,9 @@ pub struct Layout {
     /// Bytes a linker script contributes directly: its data commands and the
     /// padding its fill pattern covers. Empty for every ordinary link.
     pub script_writes: Vec<ScriptWrite>,
+    /// Each MEMORY region a script declared and how much of it the link
+    /// spent: (name, origin, length, used). For `--print-memory-usage`.
+    pub script_regions: Vec<(String, u64, u64, u64)>,
     /// The program header table a script's PHDRS command declared. When it
     /// is present the writer emits exactly this — the script decided the
     /// segments, their types and their order.
@@ -1092,6 +1095,8 @@ pub struct Options<'a> {
     /// `FORCE_COMMON_ALLOCATION` in a script: allocate common symbols even
     /// in a relocatable link, where they would otherwise stay tentative.
     pub force_common: bool,
+    /// `--check-sections`: refuse an image whose allocated sections overlap.
+    pub check_sections: bool,
 }
 
 /// A run of bytes a linker script contributes to an output section: the

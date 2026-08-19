@@ -79,6 +79,38 @@ fn populate_write(_addr: *mut libc::c_void, _len: usize) {
     }
 }
 
+/// Rewrite the finished ELF as the raw loadable image: every allocated
+/// section with contents, at its LOAD address, from the lowest to the
+/// highest — the bytes a flash programmer takes, and what `objcopy -O
+/// binary` extracts from the ELF. NOBITS sections leave holes of zero, as
+/// they do in memory.
+pub fn write_binary_image(path: &Path, layout: &Layout) -> Result<()> {
+    let mut parts: Vec<(u64, u64, u64)> = layout
+        .outsecs
+        .iter()
+        .filter(|o| o.flags & SHF_ALLOC != 0 && !o.is_nobits() && o.size > 0)
+        .map(|o| (o.lma, o.offset, o.size))
+        .collect();
+    if parts.is_empty() {
+        std::fs::write(path, [])?;
+        return Ok(());
+    }
+    parts.sort_unstable();
+    let base = parts[0].0;
+    let end = parts.iter().map(|&(lma, _, size)| lma + size).max().unwrap();
+    let elf = std::fs::read(path).with_context(|| format!("re-reading {}", path.display()))?;
+    let mut image = vec![0u8; (end - base) as usize];
+    for (lma, offset, size) in parts {
+        let (from, to) = (offset as usize, (offset + size) as usize);
+        let at = (lma - base) as usize;
+        if to <= elf.len() {
+            image[at..at + size as usize].copy_from_slice(&elf[from..to]);
+        }
+    }
+    std::fs::write(path, &image).with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
+}
+
 pub fn write(
     path: &Path,
     files: &[FileRef],

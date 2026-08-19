@@ -357,6 +357,22 @@ pub struct Args {
     pub force_common: bool,
     /// `NOCROSSREFS` groups from a script: (to_only, output section names).
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
+    /// `--oformat binary`: write the loadable image itself — no ELF headers,
+    /// sections laid out by load address — which is what a flash programmer
+    /// takes and what `objcopy -O binary` produces from an ELF.
+    pub oformat_binary: bool,
+    /// `--print-memory-usage`: report how much of each MEMORY region the
+    /// link spent.
+    pub print_memory_usage: bool,
+    /// `-y`/`--trace-symbol`: report every file that defines or references
+    /// these names.
+    pub trace_symbols: Vec<String>,
+    /// `--cref`: print the cross-reference table.
+    pub cref: bool,
+    /// `--check-sections`: refuse an image whose allocated sections overlap.
+    /// On by default, as in GNU ld — a script places sections by hand, and
+    /// two of them landing on the same bytes is a mistake worth a name.
+    pub check_sections: bool,
     /// --subsystem <name>: Windows PE subsystem (console/windows/...).
     pub subsystem: Option<String>,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
@@ -461,6 +477,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut startup_file: Option<String> = None;
     let mut force_common = false;
     let mut no_cross_refs: Vec<(bool, Vec<Vec<u8>>)> = Vec::new();
+    let mut oformat_binary = false;
+    let mut print_memory_usage = false;
+    let mut check_sections = true;
+    let mut trace_symbols: Vec<String> = Vec::new();
+    let mut cref = false;
     let mut output_from_script: Option<String> = None;
     let mut script_entry: Option<String> = None;
     let mut entry_explicit = false;
@@ -1005,7 +1026,32 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             | "--no-warn-mismatch" | "--no-warn-execstack" | "--sort-common"
             | "--relax" | "--no-relax" | "--no-print-gc-sections"
             | "--print-gc-sections" | "--no-add-needed" | "--no-copy-dt-needed-entries"
-            | "--warn-unresolved-symbols" | "--no-ld-generated-unwind-info" => {}
+            | "--warn-unresolved-symbols" | "--no-ld-generated-unwind-info"
+            // Advisory too: these ask the linker to trade memory for speed,
+            // to size a hash table, or to keep doing what bald already does.
+            // None of them changes the output, and refusing one fails a
+            // build for nothing.
+            | "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
+            | "--strip-discarded" | "--no-strip-discarded" | "-Bno-symbolic"
+            | "--warn-backrefs" | "--no-warn-backrefs"
+            | "--no-warn-search-mismatch" => {}
+            s if s.starts_with("--hash-size=") => {}
+            // --oformat binary writes the image instead of an ELF around it;
+            // every other format name is the ELF bald already writes, and a
+            // name for another target is an error rather than a surprise.
+            "--oformat" => oformat_binary = check_oformat(next("--oformat")?)?,
+            s if s.starts_with("--oformat=") => {
+                oformat_binary = check_oformat(&s["--oformat=".len()..])?
+            }
+            "--print-memory-usage" => print_memory_usage = true,
+            "-y" | "--trace-symbol" => trace_symbols.push(next(&arg)?.to_string()),
+            s if s.starts_with("--trace-symbol=") => {
+                trace_symbols.push(s["--trace-symbol=".len()..].to_string())
+            }
+            s if s.starts_with("-y") && s.len() > 2 => trace_symbols.push(s[2..].to_string()),
+            "--cref" => cref = true,
+            "--check-sections" => check_sections = true,
+            "--no-check-sections" => check_sections = false,
             "--gc-sections" => gc_sections = true,
             "--icf=all" => icf = IcfArg::All,
             "--icf=safe" => icf = IcfArg::Safe,
@@ -1318,6 +1364,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         script_format,
         force_common,
         no_cross_refs,
+        oformat_binary,
+        print_memory_usage,
+        check_sections,
+        trace_symbols,
+        cref,
         subsystem,
         relocatable,
         plugin,
@@ -1689,6 +1740,18 @@ fn load_dynamic_list(
         list.add(pattern);
     }
     Ok(())
+}
+
+/// `--oformat NAME`: is it the raw-image format? Anything else has to be an
+/// ELF the link could actually produce.
+fn check_oformat(name: &str) -> Result<bool> {
+    if name == "binary" {
+        return Ok(true);
+    }
+    if name.starts_with("elf64") || name.starts_with("elf32") || name == "default" {
+        return Ok(false);
+    }
+    bail!("--oformat {name} is not a format bald writes (try `binary` or an elf64-* name)")
 }
 
 /// A linker-script style address: hexadecimal with an 0x prefix, or decimal.

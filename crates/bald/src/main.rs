@@ -1670,9 +1670,7 @@ fn finish_link_expanded(
             bald_elf::Arch::Riscv64 => want.contains("riscv"),
         };
         if !ok {
-            anyhow::bail!(
-                "the linker script is written for {want}, but this link is {arch:?}"
-            );
+            anyhow::bail!("the linker script is written for {want}, but this link is {arch:?}");
         }
     }
     // Processor-specific header flags (riscv64 float-ABI + RVC) come from the
@@ -1740,6 +1738,7 @@ fn finish_link_expanded(
         image_base: args.image_base,
         script: args.script_sections.as_deref(),
         force_common: args.force_common,
+        check_sections: args.check_sections,
     };
 
     // The whole of binning's parallel front half (classify, fold, scatter,
@@ -2028,6 +2027,43 @@ fn finish_link_expanded(
     )?;
     timer.phase("layout");
 
+    // -y/--trace-symbol and --cref: who defines a name and who reaches for
+    // it. Both are one walk over the input symbol tables, taken only when
+    // asked for, so a link that wants neither pays nothing.
+    if !args.trace_symbols.is_empty() || args.cref {
+        report_symbol_uses(&files, &args.trace_symbols, args.cref);
+    }
+
+    // --print-memory-usage: what the script's MEMORY regions hold, in the
+    // table ld prints, so a firmware build can watch its flash fill up.
+    if args.print_memory_usage && !layout.script_regions.is_empty() {
+        println!("Memory region         Used Size  Region Size  %age Used");
+        for (name, _, length, used) in &layout.script_regions {
+            let human = |n: u64| -> String {
+                for (unit, scale) in [("GB", 1u64 << 30), ("MB", 1 << 20), ("KB", 1 << 10)] {
+                    if n >= scale && n % scale == 0 {
+                        return format!("{} {unit}", n / scale);
+                    }
+                }
+                format!("{n} B")
+            };
+            let pct = if *length == 0 {
+                0.0
+            } else {
+                *used as f64 * 100.0 / *length as f64
+            };
+            // ld's exact columns, so a build script that greps this table
+            // does not care which linker printed it.
+            println!(
+                "{:>17} {:>13} {:>12} {:>9.2}%",
+                format!("{name}:"),
+                human(*used),
+                human(*length),
+                pct
+            );
+        }
+    }
+
     // A script's NOCROSSREFS: check it now that every section has an output
     // section, and before a byte is written. Only a script that asked for
     // the check pays for it.
@@ -2094,6 +2130,11 @@ fn finish_link_expanded(
         std::mem::forget(pool);
     } else {
         write()?;
+    }
+    // --oformat binary: the ELF that was just written is the source of the
+    // image, not the deliverable.
+    if args.oformat_binary {
+        output::write_binary_image(&args.output, &layout)?;
     }
     report_mem("post-write");
     timer.phase("write");
@@ -2228,6 +2269,61 @@ fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
         return Some(InputFormat::Coff);
     }
     None
+}
+
+/// `-y NAME` reports each file that defines or references NAME; `--cref`
+/// reports the same for every global symbol, as a table. Both read the
+/// input symbol tables directly: resolution has already decided which
+/// definition wins, but these answer who *asked*, which only the inputs
+/// know.
+fn report_symbol_uses(files: &[input::FileRef], trace: &[String], cref: bool) {
+    let traced: rustc_hash::FxHashSet<&[u8]> = trace.iter().map(|s| s.as_bytes()).collect();
+    // name -> (definers, referencers), in file order.
+    let mut table: std::collections::BTreeMap<&[u8], (Vec<&str>, Vec<&str>)> =
+        std::collections::BTreeMap::new();
+    for obj in files {
+        for sym in &obj.symbols[obj.first_global..] {
+            let name = obj.sym_name(sym);
+            if name.is_empty() {
+                continue;
+            }
+            let defines = sym.st_shndx != bald_elf::SHN_UNDEF;
+            if traced.contains(name) {
+                let what = if defines {
+                    "definition of"
+                } else {
+                    "reference to"
+                };
+                eprintln!(
+                    "bald: {}: {what} {}",
+                    obj.name,
+                    String::from_utf8_lossy(name)
+                );
+            }
+            if cref {
+                let e = table.entry(name).or_default();
+                let side = if defines { &mut e.0 } else { &mut e.1 };
+                if side.last() != Some(&obj.name) {
+                    side.push(obj.name);
+                }
+            }
+        }
+    }
+    if cref {
+        println!("\nCross Reference Table\n");
+        println!("{:<50}{}", "Symbol", "File");
+        for (name, (defs, refs)) in table {
+            let mut first = true;
+            for file in defs.iter().chain(refs.iter()) {
+                if first {
+                    println!("{:<50}{file}", String::from_utf8_lossy(name));
+                    first = false;
+                } else {
+                    println!("{:<50}{file}", "");
+                }
+            }
+        }
+    }
 }
 
 /// Determine the backend once. Archives are skipped while looking for an
