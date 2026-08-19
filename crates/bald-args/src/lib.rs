@@ -806,6 +806,13 @@ pub struct Args {
     pub script_format: Option<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
+    /// `--why-live=<glob>`: for each matching symbol that survived
+    /// `--gc-sections`, the chain of references that kept it.
+    pub why_live: Vec<String>,
+    /// `--dependent-libraries`: bald does not add the libraries an object
+    /// names in its `.deplibs` section, and reports one that tries —
+    /// `--no-dependent-libraries` says the build knows and silences it.
+    pub dependent_libraries: bool,
     /// `--no-gnu-unique`: write STB_GNU_UNIQUE symbols as ordinary globals,
     /// for a loader (or a `dlclose`-heavy program) that does not want the
     /// once-only semantics.
@@ -1145,6 +1152,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut default_symver = false;
     let mut unique_orphans = false;
     let mut remap_inputs: Vec<(String, String)> = Vec::new();
+    let mut why_live: Vec<String> = Vec::new();
+    let mut dependent_libraries = true;
     let mut gnu_unique = true;
     let mut android_relr_tags = false;
     let mut memtag_mode: Option<MemtagMode> = None;
@@ -1809,9 +1818,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "--gdb-index" => gdb_index = true,
             "--no-gdb-index" => gdb_index = false,
-            "--relocatable-merge-sections" | "--detect-odr-violations" | "--why-live" => {
-                bail!("{arg} is not implemented")
+            "--why-live" => why_live.push(next(&arg)?.to_string()),
+            s if s.starts_with("--why-live=") => {
+                why_live.push(s["--why-live=".len()..].to_string())
             }
+            "--relocatable-merge-sections" => bail!(
+                "--relocatable-merge-sections is not implemented: it would merge \
+                 SHF_MERGE sections in a -r output, which spends granularity the \
+                 final link cannot get back"
+            ),
+            "--detect-odr-violations" => bail!(
+                "--detect-odr-violations is not implemented: it compares the debug \
+                 info of duplicate definitions, which is a check on the compiler's \
+                 output rather than on the link"
+            ),
             // --start-lib/--end-lib: the objects between them join the link
             // the way archive members do — only if they resolve something.
             // rustc's lld invocations bracket rlib objects this way.
@@ -2136,6 +2156,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // ---- semantics bald can carry out
             "--no-allow-multiple-definition" => allow_multiple_def = false,
             "--no-nmagic" => magic = Magic::Normal,
+            "--no-dependent-libraries" => dependent_libraries = false,
             "--gnu-unique" => gnu_unique = true,
             "--no-gnu-unique" => gnu_unique = false,
             "--use-android-relr-tags" => android_relr_tags = true,
@@ -2295,7 +2316,6 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             | "--no-relax-gp"
             | "--mmap-output-file"
             | "--fat-lto-objects"
-            | "--no-dependent-libraries"
             | "--no-warn-ifunc-textrel"
             | "--warn-ifunc-textrel" => {}
             s if s.starts_with("--warn-backrefs-exclude") || s.starts_with("--rsp-quoting=posix") => {}
@@ -2324,9 +2344,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                  different program"
             ),
             "--dependent-libraries" => bail!(
-                "--dependent-libraries is not implemented: bald does not add the \
-                 libraries an object's .deplibs section names (it says so when it \
-                 sees one)"
+                "--dependent-libraries is not implemented: bald resolves against the \
+                 link line, so it reports an object that asks for a library rather \
+                 than adding one (--no-dependent-libraries silences the report)"
             ),
             "--vs-diagnostics" => bail!(
                 "--vs-diagnostics is not implemented: bald has one diagnostic format"
@@ -2893,6 +2913,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         force_common,
         unique_orphans,
         remap_inputs,
+        why_live,
+        dependent_libraries,
         gnu_unique,
         android_relr_tags,
         memtag_mode,

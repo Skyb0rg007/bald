@@ -373,6 +373,15 @@ work.
   `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
   the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
   and speedscope all read (`--time-trace-granularity` drops the short ones)
+- **`--why-live=<glob>`** answers the question `--print-gc-sections` does not:
+  for a symbol that survived garbage collection, the chain of references that
+  kept it, ending at the entry point or whatever root it hangs from. Read
+  backwards from the sections that survived, so the mark — the hot loop of
+  collection — pays nothing for it
+- **An object that asks for a library** through `.deplibs`
+  (`#pragma comment(lib, ...)`) is reported by name rather than ignored:
+  bald resolves against the link line, and a build should hear that from the
+  linker rather than from a missing symbol three steps later
 - **`--execute-only`** (aarch64) leaves the text segment executable and not
   readable, with the ELF headers kept in a readable segment of their own —
   and refuses on targets where nothing enforces it, as lld does

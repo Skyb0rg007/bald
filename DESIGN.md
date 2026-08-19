@@ -978,6 +978,18 @@ only when asked. lld's default is the other way; matching ld here is the
 conservative choice, since the binding is a promise about program behaviour
 rather than a layout detail.
 
+**`--why-live`.** The inverse of `--print-gc-sections`, and the harder
+direction: not what died, but what kept this alive. It is answered AFTER the
+mark, by reading the relocations of the sections that survived it backwards,
+rather than by recording a predecessor while marking. The mark is garbage
+collection's hot loop — a work-stealing traversal whose per-node cost is one
+atomic test-and-set — and a link that never asks this question should not
+carry a branch through it. The backwards walk costs one pass over the live
+relocations and happens only when the flag is given. A chain ends where
+nothing live references a section, which is what being a root means, and the
+report names the reason when bald can: the entry point, a retained section,
+one collection never removes.
+
 **`--undefined-glob`.** `-u` over a pattern. The extraction fixpoint works in
 hashes and has no names to match, so the patterns are expanded against the
 archive member summaries first and the matches enter as ordinary `-u` names —

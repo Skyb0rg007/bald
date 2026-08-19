@@ -1361,6 +1361,10 @@ pub struct ObjectFile {
     /// must be able to skip the pass without walking every section header a
     /// second time — the same reason `has_linkonce` is answered here.
     pub has_cg_profile: bool,
+    /// Whether this object carries `SHT_LLVM_DEPENDENT_LIBRARIES` — a list
+    /// of libraries it asks the link to add. bald does not add them, and
+    /// says so; finding out costs one more section type in the header walk.
+    pub has_deplibs: bool,
     pub sections: &'static [Shdr],
     pub shstrtab: &'static [u8],
     pub symbols: &'static [Sym],
@@ -1490,6 +1494,7 @@ impl ObjectFile {
         let mut any_lto_name = false;
         let mut has_linkonce = false;
         let mut has_cg_profile = false;
+        let mut has_deplibs = false;
         for (i, shdr) in sections.iter().enumerate() {
             // `.gnu.lto_*` marks LTO intermediate representation. When the
             // caller asked for the probe (the expansion path, where a plugin
@@ -1521,6 +1526,7 @@ impl ObjectFile {
                 SHT_SYMTAB_SHNDX => shndx_ext_hdr = shndx_ext_hdr.or(Some(shdr)),
                 SHT_RELA => any_rela = true,
                 SHT_LLVM_CALL_GRAPH_PROFILE => has_cg_profile = true,
+                SHT_LLVM_DEPENDENT_LIBRARIES => has_deplibs = true,
                 SHT_GROUP => group_sections.push(i as u32),
                 _ => {}
             }
@@ -1861,6 +1867,7 @@ impl ObjectFile {
             gnu_osabi: ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             has_linkonce,
             has_cg_profile,
+            has_deplibs,
             sections,
             shstrtab,
             symbols,

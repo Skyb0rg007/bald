@@ -118,7 +118,9 @@ dependencies = [
  "bald-input",
  "bald-resolve",
  "bald-script",
+ "bald-version-script",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

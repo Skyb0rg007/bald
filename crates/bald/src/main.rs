@@ -2509,6 +2509,43 @@ fn finish_link_expanded(
             }
         }
     }
+    // --why-live: read the surviving graph backwards and say what kept each
+    // matching symbol. After the sweep, so the answer is about the sections
+    // that are actually in the output.
+    if !args.why_live.is_empty() {
+        if !args.gc_sections {
+            bald_args::warn(format_args!(
+                "--why-live: nothing was collected, so everything is live (--gc-sections)"
+            ));
+        }
+        for chain in bald_gc::why_live(
+            &files,
+            &resolution,
+            &discarded,
+            &args.entry,
+            &args.why_live,
+        )? {
+            let place = |&(f, s): &(u32, u32)| {
+                let obj = &files[f as usize];
+                format!(
+                    "{}:({})",
+                    obj.name,
+                    String::from_utf8_lossy(obj.section_name(&obj.sections[s as usize]))
+                )
+            };
+            let mut steps = chain.steps.iter();
+            let first = steps.next().expect("a chain starts with its symbol");
+            println!(
+                "bald: live symbol: {} in {}",
+                String::from_utf8_lossy(&chain.symbol),
+                place(first)
+            );
+            for step in steps {
+                println!(">>> referenced by {}", place(step));
+            }
+            println!(">>> which is {}", chain.root_reason);
+        }
+    }
     timer.phase("gc");
     if let Some(path) = &args.print_symbol_counts {
         timer.exclude(|| write_symbol_counts(path, &files, &dsos, &resolution, &archive_counts))?;
@@ -2650,6 +2687,9 @@ fn finish_link_expanded(
     // asked for, so a link that wants neither pays nothing.
     if !args.trace_symbols.is_empty() || args.cref {
         report_symbol_uses(&files, &args.trace_symbols, args.cref);
+    }
+    if args.dependent_libraries {
+        report_dependent_libraries(&files);
     }
 
     // --print-memory-usage: what the script's MEMORY regions hold, in the
@@ -3403,6 +3443,38 @@ fn write_symbol_counts(
     }
     out.flush()?;
     Ok(())
+}
+
+/// An object that names libraries in `SHT_LLVM_DEPENDENT_LIBRARIES` — what
+/// clang emits for `#pragma comment(lib, ...)` — is asking the link to add
+/// them. bald resolves against the link line and does not, so it says which
+/// object asked for what: a build that finds this out from a missing symbol
+/// three steps later has been told nothing.
+fn report_dependent_libraries(files: &[input::FileRef]) {
+    for obj in files.iter().filter(|f| f.has_deplibs) {
+        let names: Vec<String> = obj
+            .sections
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.sh_type == bald_elf::SHT_LLVM_DEPENDENT_LIBRARIES)
+            .filter_map(|(i, _)| obj.section_bytes(i).ok())
+            .flat_map(|data| {
+                data.split(|&b| b == 0)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| String::from_utf8_lossy(s).into_owned())
+                    .collect::<Vec<String>>()
+            })
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        bald_args::warn(format_args!(
+            "{}: asks for {} through .deplibs, which bald does not add to the link \
+             (name it on the command line, or pass --no-dependent-libraries)",
+            obj.name,
+            names.join(", ")
+        ));
+    }
 }
 
 /// `-y NAME` reports each file that defines or references NAME; `--cref`

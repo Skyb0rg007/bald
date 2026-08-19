@@ -186,6 +186,10 @@ pub const SHT_PREINIT_ARRAY: u32 = 16;
 /// symbol's st_shndx is SHN_XINDEX (objects with more than ~65k sections).
 pub const SHT_SYMTAB_SHNDX: u32 = 18;
 pub const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
+/// A list of libraries the object asks the link to include, from
+/// `#pragma comment(lib, ...)`. bald resolves against the link line, so it
+/// reports these rather than obeying them.
+pub const SHT_LLVM_DEPENDENT_LIBRARIES: u32 = 0x6fff_4c04;
 
 // Section flags
 pub const SHF_WRITE: u64 = 1 << 0;
