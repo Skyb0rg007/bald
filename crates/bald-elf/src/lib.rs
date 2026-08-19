@@ -189,6 +189,10 @@ pub const SHF_STRINGS: u64 = 1 << 5;
 pub const SHF_INFO_LINK: u64 = 1 << 6;
 pub const SHF_GROUP: u64 = 1 << 9;
 pub const SHF_TLS: u64 = 1 << 10;
+/// The section's output order must follow the order of the sections its
+/// `sh_link` points at — how `-fpatchable-function-entry` keeps its table
+/// parallel to the functions it describes.
+pub const SHF_LINK_ORDER: u64 = 1 << 7;
 pub const SHF_COMPRESSED: u64 = 1 << 11;
 
 // Compression header (Elf64_Chdr) ch_type values.

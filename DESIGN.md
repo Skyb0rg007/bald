@@ -626,6 +626,21 @@ removes the output. That last one only works if every warning goes through
 one counter, so they do — `bald_args::warn`, including the ones the parallel
 phases raise.
 
+**SHF_LINK_ORDER.** The flag says a section's place in the output must
+follow the place of the section its `sh_link` names — how
+`-fpatchable-function-entry` keeps its table parallel to the functions it
+describes. bald's natural order (file, then section index) already agrees
+with the text in a plain link, which is why nothing was visibly broken; a
+script that sorts `.text` by name, though, moved the functions and not the
+table, and entry *i* stopped belonging to function *i*. Both paths now order
+these explicitly: the plain path re-lays the section out in target order
+(and refuses to, with a warning, if the output section also holds ordinary
+sections — the single `sh_link` would be a lie), and the script path
+reorders only the link-order items among the positions they already occupy,
+so a symbol assignment the script interleaved with them stays where it was.
+The output keeps the flag and the `sh_link`. The whole pass is skipped for a
+link with no such section, which is nearly all of them.
+
 **`-N`/`-n`.** The a.out magic layouts are still how a boot image asks for
 one compact segment: everything allocated in a single LOAD with the union of
 the permissions, `p_align` 1, and — under `-N` — no page between text and

@@ -695,6 +695,9 @@ pub struct Layout {
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,
     /// .note.gnu.build-id section, if --build-id was requested.
+    /// Output sections that carry SHF_LINK_ORDER, with the output section
+    /// their `sh_link` names: (section, target).
+    pub link_order_targets: Vec<(u32, u32)>,
     /// PT_NOTE segments: (file offset, address, size, alignment). One per
     /// run of allocated note sections that sit together and agree on
     /// alignment — a note is only reachable through one of these.

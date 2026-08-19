@@ -1441,10 +1441,21 @@ pub fn write(
                     ),
                     _ => (0, 0, 0),
                 };
+                // SHF_LINK_ORDER survives into the output, pointing at the
+                // output section this one describes — the header a reader
+                // needs to know the two run in parallel.
+                let (sh_flags, sh_link) = match layout
+                    .link_order_targets
+                    .iter()
+                    .find(|&&(sec, _)| sec == i)
+                {
+                    Some(&(_, target)) => (osec.flags | SHF_LINK_ORDER, shndx_of(target)),
+                    None => (osec.flags, sh_link),
+                };
                 shdrs.push(Shdr {
                     sh_name: name_offsets[k],
                     sh_type: osec.sh_type,
-                    sh_flags: osec.flags,
+                    sh_flags,
                     sh_addr: osec.addr,
                     sh_offset: osec.offset,
                     sh_size: osec.size,

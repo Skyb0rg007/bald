@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Result, bail};
 use hashbrown::HashTable;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHasher, FxHashSet};
 
 use bald_elf::*;
 use bald_input::{FileRef, ObjectFile};
@@ -41,6 +41,9 @@ pub struct Bin {
     pub script_dots: Vec<(u32, u32, u64)>,
     pub script_data: Vec<(u32, u32, u64, u8)>,
     pub script_fills: Vec<ScriptWrite>,
+    /// Output sections built from SHF_LINK_ORDER inputs, and the output
+    /// section their sh_link points at: the header says so, as ld's does.
+    pub link_order_targets: Vec<(u32, u32)>,
     pub gnu_properties: Vec<(u32, u32)>,
     pub gnu_property_sec: Option<u32>,
     pub build_id_sec: Option<u32>,
@@ -1346,6 +1349,8 @@ struct PreFile {
     /// Init/fini-array contributors. GC pins these sections by name, so a
     /// list built before the mark remains valid afterwards.
     priority_secs: &'static [u32],
+    /// SHF_LINK_ORDER sections (see `FileBin::link_order_secs`).
+    link_order_secs: &'static [u32],
 }
 
 /// What main managed to precompute concurrently with resolution, for the
@@ -1919,6 +1924,7 @@ fn prepass_file(
     let mut active_n = 0usize;
     let mut stack_exec = false;
     let mut priority_secs: Vec<u32> = Vec::new();
+    let mut link_order_secs: Vec<u32> = Vec::new();
     // Distinct output names of this file, in first-use order; Place
     // entries index it. A file rarely has more than a dozen.
     let mut onames: Vec<(&'static [u8], u32)> = Vec::new();
@@ -1994,6 +2000,9 @@ fn prepass_file(
             if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
                 priority_secs.push(shndx as u32);
             }
+            if shdr.sh_flags & SHF_LINK_ORDER != 0 {
+                link_order_secs.push(shndx as u32);
+            }
             let ni = match onames
                 .iter()
                 .position(|n| (std::ptr::eq(n.0, oname) || n.0 == oname) && n.1 == rank)
@@ -2023,6 +2032,11 @@ fn prepass_file(
         m.copy_from_slice(&onames);
         &*m
     };
+    let link_order_secs: &'static [u32] = {
+        let m = bald_input::arena_slice_zeroed(link_order_secs.len());
+        m.copy_from_slice(&link_order_secs);
+        m
+    };
     let priority_secs: &'static [u32] = {
         let m = bald_input::arena_slice_zeroed(priority_secs.len());
         m.copy_from_slice(&priority_secs);
@@ -2043,6 +2057,7 @@ fn prepass_file(
         stack_exec,
         names,
         priority_secs,
+        link_order_secs,
     })
 }
 
@@ -2060,6 +2075,7 @@ fn pack_file(
     names: &[(&'static [u8], u32)],
     stack_exec: bool,
     priority_secs: &'static [u32],
+    link_order_secs: &'static [u32],
     comdat_mask: Option<&[bool]>,
     deletions: &Deletions,
     incremental: bool,
@@ -2073,6 +2089,7 @@ fn pack_file(
         merge_secs: &[],
         special_secs: &[],
         priority_secs,
+        link_order_secs,
         has_eh_frame: false,
     });
     let merge_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
@@ -2189,6 +2206,10 @@ struct FileBin {
     special_secs: &'static [u32],
     /// Init/fini-array contributors compacted during classification.
     priority_secs: &'static [u32],
+    /// Sections with SHF_LINK_ORDER: their output order has to follow the
+    /// order of the sections they point at, so layout needs to know which
+    /// they are.
+    link_order_secs: &'static [u32],
     has_eh_frame: bool,
 }
 
@@ -2218,6 +2239,7 @@ fn classify_file(
         merge_secs: &[],
         special_secs: &[],
         priority_secs: &[],
+        link_order_secs: &[],
         has_eh_frame: false,
     });
     // Arena-backed at full section capacity (a few dozen bytes of slack per
@@ -2230,6 +2252,7 @@ fn classify_file(
     let special_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
     let mut special_n = 0usize;
     let mut priority_secs: Vec<u32> = Vec::new();
+    let mut link_order_secs: Vec<u32> = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         if name_irrelevant_type(shdr.sh_type) {
             continue;
@@ -2307,6 +2330,9 @@ fn classify_file(
         if script.is_none() && (name == b".init_array" || name == b".fini_array") {
             priority_secs.push(shndx as u32);
         }
+        if shdr.sh_flags & SHF_LINK_ORDER != 0 {
+            link_order_secs.push(shndx as u32);
+        }
         let (sec_size, align) = obj.section_geometry(shndx);
         let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
         if !align.is_power_of_two() {
@@ -2369,6 +2395,9 @@ fn classify_file(
     let priority_buf = bald_input::arena_slice_zeroed(priority_secs.len());
     priority_buf.copy_from_slice(&priority_secs);
     fb.priority_secs = priority_buf;
+    let link_order_buf = bald_input::arena_slice_zeroed(link_order_secs.len());
+    link_order_buf.copy_from_slice(&link_order_secs);
+    fb.link_order_secs = link_order_buf;
     Ok(fb)
 }
 
@@ -2421,6 +2450,9 @@ pub struct BinCore {
     merge_inputs: Vec<(u32, u32)>,
     property_inputs: Vec<(u32, u32)>,
     priority_inputs: Vec<(u32, u32)>,
+    /// SHF_LINK_ORDER inputs, as (file, section). Empty for almost every
+    /// link; when it is not, layout has ordering to honor.
+    pub link_order_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
     has_eh_frame: bool,
     prescanned: Option<PreDedup>,
@@ -2463,6 +2495,7 @@ pub fn bin_core(
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     let mut property_inputs: Vec<(u32, u32)> = Vec::new();
     let mut priority_inputs: Vec<(u32, u32)> = Vec::new();
+    let mut link_order_inputs: Vec<(u32, u32)> = Vec::new();
     let stack_exec;
     // Parallel binning pays for itself once there is enough classification
     // work; below the cutoff the single serial walk is cheaper than three
@@ -2517,6 +2550,7 @@ pub fn bin_core(
                         pf.names,
                         pf.stack_exec,
                         pf.priority_secs,
+                        pf.link_order_secs,
                         discarded[fi].as_deref(),
                         deletions,
                         opts.incremental,
@@ -2548,6 +2582,7 @@ pub fn bin_core(
                 merge_inputs.push((fi as u32, shndx));
             }
             priority_inputs.extend(fb.priority_secs.iter().map(|&shndx| (fi as u32, shndx)));
+            link_order_inputs.extend(fb.link_order_secs.iter().map(|&shndx| (fi as u32, shndx)));
         }
 
         // Serial fold: chunk bases, in file order. Chunk names are the
@@ -2832,7 +2867,7 @@ pub fn bin_core(
                 for v in &per_file {
                     contribs.extend_from_slice(v);
                 }
-                apply_script_order(sc, &mut outsecs, contribs, opts)?
+                apply_script_order(sc, &mut outsecs, contribs, opts, files, &link_order_inputs)?
             }
         };
         mark("script_plans");
@@ -2843,6 +2878,7 @@ pub fn bin_core(
             merge_inputs,
             property_inputs,
             priority_inputs,
+            link_order_inputs,
             stack_exec,
             has_eh_frame,
             prescanned,
@@ -3043,6 +3079,9 @@ pub fn bin_core(
                     priority_inputs.push((file_idx as u32, shndx as u32));
                 }
             }
+            if shdr.sh_flags & SHF_LINK_ORDER != 0 {
+                link_order_inputs.push((file_idx as u32, shndx as u32));
+            }
             let idx = if group_member[shndx] {
                 outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)
             } else {
@@ -3108,7 +3147,14 @@ pub fn bin_core(
     // named the section, its input specs decide the order instead: replay
     // the section's body over the contributions it collected.
     let script_plans = match script {
-        Some(sc) => apply_script_order(sc, &mut outsecs, contribs, opts)?,
+        Some(sc) => apply_script_order(
+            sc,
+            &mut outsecs,
+            contribs,
+            opts,
+            files,
+            &link_order_inputs,
+        )?,
         None => Vec::new(),
     };
     Ok(BinCore {
@@ -3118,6 +3164,7 @@ pub fn bin_core(
         merge_inputs,
         property_inputs,
         priority_inputs,
+        link_order_inputs,
         stack_exec,
         has_eh_frame,
         prescanned: None,
@@ -3206,6 +3253,8 @@ fn apply_script_order(
     outsecs: &mut OutSecs,
     contribs: Vec<Contrib>,
     opts: &Options,
+    files: &[FileRef],
+    link_order_inputs: &[(u32, u32)],
 ) -> Result<Vec<ScriptSecPlan>> {
     use bald_script::SecCommand;
     let cenv = bald_script::ConstEnv {
@@ -3405,7 +3454,70 @@ fn apply_script_order(
             osec.align = osec.align.max(subalign.unwrap_or(c.align).max(1));
         }
     }
+    order_link_order_items(files, link_order_inputs, &mut plans);
     Ok(plans)
+}
+
+/// Put a script section's SHF_LINK_ORDER inputs in the order of the sections
+/// they point at.
+///
+/// The script's wildcards collect in file order, which is usually already
+/// the order of the text — but a `SORT_BY_NAME(.text.*)` in the same script
+/// moves the functions and not the table that describes them, and then entry
+/// i no longer belongs to function i. Only the link-order items move, and
+/// only among the positions they already occupy, so anything the script
+/// interleaved with them (a symbol assignment, a data command) stays where
+/// the script put it.
+fn order_link_order_items(
+    files: &[FileRef],
+    link_order_inputs: &[(u32, u32)],
+    plans: &mut [ScriptSecPlan],
+) {
+    if link_order_inputs.is_empty() {
+        return;
+    }
+    let marked: FxHashSet<(u32, u32)> = link_order_inputs.iter().copied().collect();
+    // Where every input section sits in the plans: the target's position is
+    // its place in this order, which is what SHF_LINK_ORDER is about.
+    let mut pos: FxHashMap<(u32, u32), (usize, usize)> = FxHashMap::default();
+    for (pi, plan) in plans.iter().enumerate() {
+        for (ii, item) in plan.items.iter().enumerate() {
+            if let ScriptItem::Input { file, shndx, .. } = item {
+                pos.insert((*file, *shndx), (pi, ii));
+            }
+        }
+    }
+    for pi in 0..plans.len() {
+        let slots: Vec<usize> = plans[pi]
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                matches!(item, ScriptItem::Input { file, shndx, .. } if marked.contains(&(*file, *shndx)))
+            })
+            .map(|(ii, _)| ii)
+            .collect();
+        if slots.len() < 2 {
+            continue;
+        }
+        let mut moved: Vec<ScriptItem> =
+            slots.iter().map(|&ii| plans[pi].items[ii].clone()).collect();
+        moved.sort_by_key(|item| {
+            let ScriptItem::Input { file, shndx, .. } = item else {
+                return ((usize::MAX, usize::MAX), 0, 0);
+            };
+            let obj = &files[*file as usize];
+            let link = obj.sections[*shndx as usize].sh_link;
+            (
+                pos.get(&(*file, link)).copied().unwrap_or((usize::MAX, usize::MAX)),
+                *file,
+                *shndx,
+            )
+        });
+        for (&ii, item) in slots.iter().zip(moved) {
+            plans[pi].items[ii] = item;
+        }
+    }
 }
 
 fn fill_item(bytes: &[u8]) -> ScriptItem {
@@ -3437,6 +3549,7 @@ pub fn bin_finish(
         merge_inputs,
         property_inputs,
         priority_inputs,
+        link_order_inputs,
         stack_exec,
         has_eh_frame,
         prescanned,
@@ -3452,6 +3565,7 @@ pub fn bin_finish(
         merge_inputs,
         property_inputs,
         priority_inputs,
+        link_order_inputs,
         stack_exec,
         has_eh_frame,
         prescanned,
@@ -3594,6 +3708,7 @@ fn finish_bin(
     merge_inputs: Vec<(u32, u32)>,
     property_inputs: Vec<(u32, u32)>,
     priority_inputs: Vec<(u32, u32)>,
+    link_order_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
     has_eh_frame: bool,
     prescanned: Option<PreDedup>,
@@ -3673,6 +3788,98 @@ fn finish_bin(
             contribs.sort_by_key(|&(fi, shndx, prio)| (prio, fi, shndx));
             let mut size = 0u64;
             for &(fi, shndx, _) in &contribs {
+                let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
+                let sec_size = sec_size - deletions.total(fi, shndx);
+                size = align_up(size, a);
+                placements[fi as usize][shndx as usize].offset = size;
+                size += sec_size;
+            }
+            outsecs[out_idx as usize].size = size;
+        }
+    }
+
+    // --- SHF_LINK_ORDER: the flag says this section's place in the output
+    // must follow the place of the section its sh_link names. That is how
+    // `-fpatchable-function-entry` keeps its table parallel to the functions
+    // it describes: entry i of the table belongs to function i of the text,
+    // and a consumer walks them together. bald's natural order — by file,
+    // then by section index — already agrees with the text in a plain link,
+    // but ICF, a script's SORT_BY_*, or anything else that moves text apart
+    // would break the correspondence silently, so the order is made explicit
+    // here. Every link without such a section skips the whole pass.
+    let mut link_order_targets: Vec<(u32, u32)> = Vec::new();
+    if !link_order_inputs.is_empty() && !relocatable {
+        let mut by_out: FxHashMap<u32, Vec<(u32, u32)>> = FxHashMap::default();
+        for &(fi, shndx) in &link_order_inputs {
+            let p = &placements[fi as usize][shndx as usize];
+            if p.out_sec >= MERGE_SEC {
+                continue; // dropped, or folded into another section
+            }
+            by_out.entry(p.out_sec).or_default().push((fi, shndx));
+        }
+        // How many sections landed in each of those output sections in
+        // total: reordering is only safe if the link-order inputs are all of
+        // them, which is how a compiler emits these but not something to
+        // assume. One pass over the placements, and only for a link that has
+        // such a section at all.
+        let mut total: FxHashMap<u32, usize> = by_out.keys().map(|&k| (k, 0usize)).collect();
+        for file in placements.iter() {
+            for p in file.iter() {
+                if let Some(n) = total.get_mut(&p.out_sec) {
+                    *n += 1;
+                }
+            }
+        }
+        let mut outs: Vec<u32> = by_out.keys().copied().collect();
+        outs.sort_unstable();
+        for out_idx in outs {
+            let mut contribs = by_out.remove(&out_idx).unwrap();
+            let name = String::from_utf8_lossy(outsecs[out_idx as usize].name).into_owned();
+            if total[&out_idx] != contribs.len() {
+                bald_args::warn(format_args!(
+                    "{name}: mixes SHF_LINK_ORDER sections with ordinary ones; \
+                     leaving the input order alone"
+                ));
+                continue;
+            }
+            // Where the section this one describes ended up. A target that
+            // was dropped sorts last, as ld leaves such an entry at the end
+            // rather than dropping the description with it.
+            let target_of = |fi: u32, shndx: u32| -> Option<(u32, u64)> {
+                let obj = &files[fi as usize];
+                let link = obj.sections[shndx as usize].sh_link as usize;
+                let p = placements[fi as usize].get(link)?;
+                (p.out_sec < MERGE_SEC).then_some((p.out_sec, p.offset))
+            };
+            // All of them must describe sections in ONE output section, or
+            // the single sh_link the header carries would be a lie.
+            let mut target_sec = None;
+            let mut mixed = false;
+            for &(fi, shndx) in &contribs {
+                if let Some((t, _)) = target_of(fi, shndx) {
+                    match target_sec {
+                        None => target_sec = Some(t),
+                        Some(prev) if prev != t => mixed = true,
+                        _ => {}
+                    }
+                }
+            }
+            if mixed {
+                bald_args::warn(format_args!(
+                    "{name}: its SHF_LINK_ORDER sections point into several output sections"
+                ));
+            } else if let Some(t) = target_sec {
+                link_order_targets.push((out_idx, t));
+            }
+            contribs.sort_by_key(|&(fi, shndx)| {
+                (
+                    target_of(fi, shndx).unwrap_or((u32::MAX, u64::MAX)),
+                    fi,
+                    shndx,
+                )
+            });
+            let mut size = 0u64;
+            for &(fi, shndx) in &contribs {
                 let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
                 let sec_size = sec_size - deletions.total(fi, shndx);
                 size = align_up(size, a);
@@ -3880,6 +4087,7 @@ fn finish_bin(
         many_merge_frags,
         common_offsets,
         common_sec,
+        link_order_targets,
         script_dots,
         script_data,
         script_fills,

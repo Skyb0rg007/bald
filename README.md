@@ -325,6 +325,12 @@ work.
   `.note.package` in a core dump and how anything reads a note in an image
   with no section headers — so notes that sit together and agree on
   alignment share one, exactly as ld groups them
+- **SHF_LINK_ORDER is honored**: a section whose order must follow the
+  sections it points at — the contract `-fpatchable-function-entry` relies
+  on, where entry *i* of the table belongs to function *i* of the text — is
+  ordered that way even when a script's `SORT_BY_NAME` moves the functions,
+  and the output keeps the flag and an `sh_link` naming the section it
+  describes
 - **`-b binary`** embeds a data file: its bytes become a section with the
   `_binary_<name>_start`/`_end`/`_size` symbols around them, at the same
   addresses ld gives them, in the direct form and in the `-r` form a build

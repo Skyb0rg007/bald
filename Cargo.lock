@@ -176,6 +176,7 @@ name = "bald-layout-bin"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args",
  "bald-elf",
  "bald-input",
  "bald-layout-types",
