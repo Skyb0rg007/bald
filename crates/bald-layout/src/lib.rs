@@ -2018,89 +2018,6 @@ fn assign_addresses(
     // load rather than re-hashing a `GotEntry` per relocation.
     let got_addr_off_global = got.global_addr_offsets(resolution.globals.len());
 
-    // Padding between the contributions of an executable section: filled
-    // with no-ops, not left zero, because a reader that decodes the section
-    // (objtool, a disassembler) desynchronises on a run of zeroes. The
-    // offsets inside one output section are handed out in increasing order,
-    // so this is a cursor per section rather than a sort.
-    let code_fills: Vec<(u32, u64, u64)> = {
-        let exec: Vec<bool> = outsecs
-            .iter()
-            .map(|o| o.flags & SHF_EXECINSTR != 0 && !o.is_nobits() && o.size > 0)
-            .collect();
-        let size_of = |fi: usize, shndx: usize| {
-            files[fi].section_geometry(shndx).0 - deletions.total(fi as u32, shndx as u32)
-        };
-        let mut cursor = vec![0u64; outsecs.len()];
-        // A section whose contributions did NOT come out in ascending order
-        // — `--symbol-ordering-file`, `--reverse-sections`, the constructor
-        // sort — cannot be read with a cursor, and reading it wrong would
-        // fill over real code. Those few are collected and sorted below.
-        let mut jumbled = vec![false; outsecs.len()];
-        let mut fills = Vec::new();
-        for (fi, file) in placements.iter().enumerate() {
-            for (shndx, p) in file.iter().enumerate() {
-                if p.out_sec >= MERGE_SEC || !exec[p.out_sec as usize] {
-                    continue;
-                }
-                let size = size_of(fi, shndx);
-                if size == 0 {
-                    continue;
-                }
-                let at = &mut cursor[p.out_sec as usize];
-                if p.offset < *at {
-                    jumbled[p.out_sec as usize] = true;
-                } else if p.offset > *at {
-                    fills.push((p.out_sec, *at, p.offset - *at));
-                }
-                *at = (*at).max(p.offset + size);
-            }
-        }
-        // And the tail — the slack `--incremental` leaves after the last
-        // contribution is padding too. Only for sections that received a
-        // contribution: the linker's own executable sections (`.plt`,
-        // `.iplt`) have none, and their bytes are written by the code that
-        // knows what they are.
-        for (i, at) in cursor.iter().enumerate() {
-            if exec[i] && *at > 0 && outsecs[i].size > *at && !jumbled[i] {
-                fills.push((i as u32, *at, outsecs[i].size - *at));
-            }
-        }
-        if jumbled.iter().any(|&j| j) {
-            fills.retain(|&(sec, _, _)| !jumbled[sec as usize]);
-            let mut pieces: Vec<(u32, u64, u64)> = Vec::new();
-            for (fi, file) in placements.iter().enumerate() {
-                for (shndx, p) in file.iter().enumerate() {
-                    if p.out_sec < MERGE_SEC && jumbled[p.out_sec as usize] {
-                        let size = size_of(fi, shndx);
-                        if size > 0 {
-                            pieces.push((p.out_sec, p.offset, size));
-                        }
-                    }
-                }
-            }
-            pieces.sort_unstable();
-            let mut at = 0u64;
-            let mut sec = u32::MAX;
-            for (s, off, size) in pieces {
-                if s != sec {
-                    if sec != u32::MAX && outsecs[sec as usize].size > at {
-                        fills.push((sec, at, outsecs[sec as usize].size - at));
-                    }
-                    (sec, at) = (s, 0);
-                }
-                if off > at {
-                    fills.push((s, at, off - at));
-                }
-                at = at.max(off + size);
-            }
-            if sec != u32::MAX && outsecs[sec as usize].size > at {
-                fills.push((sec, at, outsecs[sec as usize].size - at));
-            }
-        }
-        fills
-    };
-
     // Now that every section has an address, each run of notes becomes the
     // segment that makes it reachable.
     let note_segs: Vec<(u64, u64, u64, u64)> = note_groups
@@ -2164,7 +2081,6 @@ fn assign_addresses(
         many_merge_frags,
         entry_addr,
         stack_exec,
-        code_fills,
         link_order_targets,
         note_segs,
         load_align: if one_segment { 1 } else { page },

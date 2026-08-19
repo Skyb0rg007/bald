@@ -856,7 +856,7 @@ What it turned up, roughly in the order the build hit them:
    their value falls in: `_text` is a `T`, `__bss_stop` a `B`. kallsyms
    refuses an image where a symbol inside `.text` claims to be absolute, and
    said so. `ABSOLUTE()` in the assignment still means absolute.
-8. **Code padding was zeroes.** objtool decodes `.text` linearly; a run of
+8. **Code padding was zeroes.** [The cost of fixing it is measured below.] objtool decodes `.text` linearly; a run of
    zeroes that is not a multiple of the instruction they decode to walks it
    off the end and it loses the next function ("can't find starting
    instruction"). Both writers now fill executable padding with the
@@ -876,6 +876,19 @@ What it turned up, roughly in the order the build hit them:
     contents never anchors after a NOBITS section of its class, and
     `--orphan-handling` only reports sections an input actually landed in
     (the `--emit-relocs` tables are the linker's, not the script's).
+
+**What the no-op padding costs.** The gaps have to be found before they can
+be filled, and finding them means knowing where each contribution ends —
+41,497 gaps totalling 342 KB on the 100 MB mold self-link. Three shapes were
+measured: computing them serially in layout cost 1.9 ms; walking the files in
+parallel and keeping only the cursor serial cost 0.9 ms; computing and
+writing them beside the copy jobs — the ranges are disjoint from every job's,
+so the work overlaps instead of adding to the phase — costs 2-5% on the two
+largest workloads (w6 1.023 [1.008,1.097], w8 1.050 [1.013,1.105] against the
+pre-session binary) and nothing measurable on smaller ones. That is the price
+of an image a disassembler can read from end to end, and ld pays it too. On a
+reused inode the copy jobs re-zero their own padding, so there the fill waits
+for them rather than racing them for the same bytes.
 
 ### Deliberate limitations (roadmap order)
 

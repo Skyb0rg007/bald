@@ -695,9 +695,6 @@ pub struct Layout {
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,
     /// .note.gnu.build-id section, if --build-id was requested.
-    /// Padding inside executable output sections: (section, offset, length).
-    /// Filled with no-ops rather than left zero — see `bald_elf::code_fill`.
-    pub code_fills: Vec<(u32, u64, u64)>,
     /// Output sections that carry SHF_LINK_ORDER, with the output section
     /// their `sh_link` names: (section, target).
     pub link_order_targets: Vec<(u32, u32)>,
