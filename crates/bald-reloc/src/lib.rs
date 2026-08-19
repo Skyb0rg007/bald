@@ -919,6 +919,82 @@ fn mapped_global(file_globals: &[u32], first_global: usize, sym_idx: usize) -> O
     }
 }
 
+/// `NOCROSSREFS(.a .b)`: none of these output sections may reference
+/// another; `NOCROSSREFS_TO(.to .from...)`: none of the `from` sections may
+/// reference `.to`. An overlay is the reason the command exists — only one
+/// member is resident, so a call into another lands on whatever is loaded
+/// there instead. The check is a walk over the relocations of the sections
+/// named, and runs only for a link whose script asked for it.
+pub fn check_no_cross_refs(
+    files: &[FileRef],
+    resolution: &Resolution,
+    placements: &[&'static mut [Placement]],
+    outsec_name: &dyn Fn(u32) -> &'static [u8],
+    groups: &[(bool, Vec<Vec<u8>>)],
+) -> Result<()> {
+    for (to_only, sections) in groups {
+        // Output section indices in this group, by their position in it.
+        let member = |osec: u32| -> Option<usize> {
+            let name = outsec_name(osec);
+            sections.iter().position(|s| s.as_slice() == name)
+        };
+        for (fi, obj) in files.iter().enumerate() {
+            let file_globals = &resolution.file_globals[fi];
+            for (shndx, placement) in placements[fi].iter().enumerate() {
+                if placement.out_sec >= MERGE_SEC {
+                    continue;
+                }
+                let Some(from) = member(placement.out_sec) else {
+                    continue;
+                };
+                // Under NOCROSSREFS_TO only the sections after the first may
+                // not reference it, and only it.
+                if *to_only && from == 0 {
+                    continue;
+                }
+                for rela in obj.relas_for(shndx)? {
+                    let si = rela.sym() as usize;
+                    // Where the target lives: a global's definition, or the
+                    // local symbol's own section.
+                    let target = match mapped_global(file_globals, obj.first_global, si) {
+                        Some(g) => match resolution.globals[g as usize].def {
+                            Definition::Section(r) => files[r.file as usize]
+                                .sym_real_shndx(r.sym as usize)
+                                .and_then(|s| placements[r.file as usize].get(s as usize)),
+                            _ => None,
+                        },
+                        None => obj
+                            .sym_real_shndx(si)
+                            .and_then(|s| placements[fi].get(s as usize)),
+                    };
+                    let Some(target) = target.filter(|p| p.out_sec < MERGE_SEC) else {
+                        continue;
+                    };
+                    let Some(to) = member(target.out_sec) else {
+                        continue;
+                    };
+                    if to == from || (*to_only && to != 0) {
+                        continue;
+                    }
+                    let sym = obj
+                        .symbols
+                        .get(si)
+                        .map(|s| String::from_utf8_lossy(obj.sym_name(s)).into_owned())
+                        .unwrap_or_default();
+                    bail!(
+                        "{}: NOCROSSREFS: `{}` in section {} references `{sym}` in section {}",
+                        obj.name,
+                        String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
+                        String::from_utf8_lossy(outsec_name(placement.out_sec)),
+                        String::from_utf8_lossy(outsec_name(target.out_sec)),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn scan_file(
     arch: Arch,
     file_idx: u32,

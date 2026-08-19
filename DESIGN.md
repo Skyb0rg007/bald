@@ -499,14 +499,22 @@ allocated even under `-r`) and `OUTPUT_FORMAT`, which bald does not obey —
 the format comes from the objects — but does *check*: a script written for
 another machine is refused rather than applied to this one.
 
+`NOCROSSREFS(.a .b)` and `NOCROSSREFS_TO(.to .from...)` are checked, and so
+is the `NOCROSSREFS` an `OVERLAY` declares — a walk over the relocations of
+the sections named, run only for a link whose script asked for it. It is
+the check an overlay needs: only one member is resident, so a call into
+another lands on whatever is loaded there instead. `VERSION { ... }` inside
+a script is the same grammar `--version-script` reads, and merges with one.
+
 `CONSTRUCTORS` is accepted and ignored, which is what ld does for an output
 format with real sections. A script with no SECTIONS at all — only symbol
 assignments — defines those symbols against bald's own layout, where ld
 would replace its default script with the empty one and produce an image
-with no segments. Refused by name: `NOCROSSREFS`/`NOCROSSREFS_TO` (a check
-bald does not perform, and skipping it silently would answer "no cross
-references" without looking), `CREATE_OBJECT_SYMBOLS`, and a `VERSION`
-command inside a script (`--version-script` covers it).
+with no segments.
+
+One construct is refused for good: `CREATE_OBJECT_SYMBOLS`, an a.out
+device for marking source-file boundaries. ELF objects carry the
+assembler's `STT_FILE` symbols for that, and bald keeps them.
 
 Two deliberate differences from ld, both documented rather than papered
 over: an input section a script's spec claims is placed whole instead of

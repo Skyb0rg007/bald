@@ -270,7 +270,9 @@ work.
   `STARTUP`, `SEARCH_DIR`, `OUTPUT`, `EXTERN`, `PROVIDE[_HIDDEN]` and
   `ASSERT` come with it — a script can supply the inputs, the output name
   and the entry point on its own, and an `OUTPUT_FORMAT` for another
-  machine is refused rather than ignored. What bald
+  machine is refused rather than ignored. `VERSION { ... }` in a script
+  feeds the same machinery as `--version-script`, and `NOCROSSREFS` is
+  actually checked, including the one an `OVERLAY` implies. What bald
   cannot honor — `NOCROSSREFS`, `CREATE_OBJECT_SYMBOLS` — is refused by
   name rather than quietly ignored
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with

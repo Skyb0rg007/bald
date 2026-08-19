@@ -922,6 +922,17 @@ pub struct ScriptInput {
     pub as_needed: bool,
 }
 
+/// One `NOCROSSREFS` / `NOCROSSREFS_TO` command: output sections that must
+/// not reference each other, which is how an OVERLAY says that only one of
+/// its members is resident at a time.
+#[derive(Debug, Clone)]
+pub struct NoCrossRefs {
+    /// `NOCROSSREFS_TO`: only references *to* the first section are an
+    /// error, and only from the rest.
+    pub to_only: bool,
+    pub sections: Vec<String>,
+}
+
 /// A parsed linker script.
 #[derive(Debug, Default)]
 pub struct Script {
@@ -937,6 +948,11 @@ pub struct Script {
     pub externs: Vec<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
     pub force_common: bool,
+    /// The body of each `VERSION { ... }` command, verbatim: it is the
+    /// version-script grammar, which `bald_version_script` already reads.
+    pub version: Vec<String>,
+    /// `NOCROSSREFS` groups the link must check.
+    pub no_cross_refs: Vec<NoCrossRefs>,
     /// `INPUT`/`GROUP` file lists, in order.
     pub inputs: Vec<ScriptInput>,
     /// `SEARCH_DIR(...)` paths.
@@ -972,7 +988,8 @@ impl Script {
 }
 
 impl Acc {
-    fn finish(mut self, st: State) -> Result<Script, String> {
+    fn finish(mut self, mut st: State) -> Result<Script, String> {
+        self.script.no_cross_refs.append(&mut st.no_cross_refs);
         // An INSERT script adds sections to a layout it does not own, so it
         // cannot give one an address, a region or a load address of its own.
         if self.insert.is_some() {
@@ -1130,6 +1147,9 @@ struct Parser<'a> {
 
 #[derive(Default)]
 struct State {
+    /// `NOCROSSREFS` groups an OVERLAY asked for, collected where the
+    /// overlay is parsed and merged into the script at the end.
+    no_cross_refs: Vec<NoCrossRefs>,
     rank: u32,
     next_assign_id: u32,
     next_data_id: u32,
@@ -1345,10 +1365,23 @@ impl<'a> Parser<'a> {
                 // Informational: the architecture comes from the objects,
                 // and a mismatch shows up there.
                 "OUTPUT_ARCH" | "TARGET" => self.skip_parens()?,
-                // A check bald does not perform. Skipping it silently would
-                // answer "no cross references" without looking.
+                // NOCROSSREFS(.a .b): none of these output sections may
+                // reference another. NOCROSSREFS_TO(.to .from...): none of
+                // the `from` sections may reference `.to`.
                 "NOCROSSREFS" | "NOCROSSREFS_TO" => {
-                    return Err(format!("{w} is not supported"));
+                    self.expect("(")?;
+                    let mut sections = Vec::new();
+                    while !self.eat(")") {
+                        if self.eat(",") {
+                            continue;
+                        }
+                        sections.push(self.word()?);
+                    }
+                    self.eat(";");
+                    acc.script.no_cross_refs.push(NoCrossRefs {
+                        to_only: w == "NOCROSSREFS_TO",
+                        sections,
+                    });
                 }
                 "ASSERT" => {
                     let (e, msg) = self.assert_call()?;
@@ -1507,10 +1540,11 @@ impl<'a> Parser<'a> {
                 "OVERLAY" => {
                     return Err("OVERLAY belongs inside a SECTIONS command".into());
                 }
+                // `VERSION { ... }`: the same grammar `--version-script`
+                // takes, so the text goes straight to that parser.
                 "VERSION" => {
-                    return Err("a VERSION command inside a script is not supported (use \
-                         --version-script)"
-                        .into());
+                    let text = self.braced_text()?;
+                    acc.script.version.push(text);
                 }
                 _ => {
                     // The only other thing a top-level statement can be is a
@@ -1550,6 +1584,33 @@ impl<'a> Parser<'a> {
             include_eof: false,
         };
         parse(&mut sub, acc).map_err(|e| format!("in {path}: {e}"))
+    }
+
+    /// The text between a matching pair of braces, brace-counted, for the
+    /// commands whose bodies another parser reads.
+    fn braced_text(&mut self) -> Result<String, String> {
+        self.expect("{")?;
+        let start = self.pos;
+        let mut depth = 1usize;
+        while depth > 0 {
+            self.skip_ws();
+            match self.src.get(self.pos) {
+                None => return Err("unterminated `{` in script".into()),
+                Some(b'{') => {
+                    depth += 1;
+                    self.pos += 1;
+                }
+                Some(b'}') => {
+                    depth -= 1;
+                    self.pos += 1;
+                }
+                Some(b'"') => {
+                    self.string()?;
+                }
+                Some(_) => self.pos += 1,
+            }
+        }
+        Ok(String::from_utf8_lossy(&self.src[start..self.pos - 1]).into_owned())
     }
 
     fn skip_parens(&mut self) -> Result<(), String> {
@@ -1713,6 +1774,7 @@ impl<'a> Parser<'a> {
         };
         self.expect(":")?;
         let mut at = None;
+        let mut nocrossrefs = false;
         loop {
             self.skip_ws();
             if self.eat("{") {
@@ -1725,7 +1787,7 @@ impl<'a> Parser<'a> {
                     at = Some(self.expr()?);
                     self.expect(")")?;
                 }
-                "NOCROSSREFS" => return Err("NOCROSSREFS is not supported".into()),
+                "NOCROSSREFS" => nocrossrefs = true,
                 other => return Err(format!("OVERLAY: unexpected `{other}`")),
             }
         }
@@ -1762,6 +1824,14 @@ impl<'a> Parser<'a> {
             }
         }
         let names: Vec<String> = members.iter().map(|m| m.name.clone()).collect();
+        // `OVERLAY : NOCROSSREFS` says what an overlay always means: only
+        // one member is resident, so none may reference another.
+        if nocrossrefs {
+            self.st.no_cross_refs.push(NoCrossRefs {
+                to_only: false,
+                sections: names.clone(),
+            });
+        }
         for m in members {
             out.push(Command::Output(m));
         }
@@ -2025,8 +2095,15 @@ impl<'a> Parser<'a> {
                 self.eat(";");
                 return Ok(SecCommand::Fill(Fill { bytes: Vec::new() }));
             }
+            // An a.out construct: it synthesizes the per-source-file local
+            // symbols that format needs. ELF objects carry STT_FILE symbols
+            // from the assembler already, and bald keeps them.
             "CREATE_OBJECT_SYMBOLS" => {
-                return Err(format!("{w} is not supported"));
+                return Err(
+                    "CREATE_OBJECT_SYMBOLS is an a.out construct with no ELF meaning \
+                     (the assembler's STT_FILE symbols are kept instead)"
+                        .into(),
+                );
             }
             _ => {}
         }
@@ -2764,31 +2841,53 @@ mod tests {
     #[test]
     fn unsupported_constructs_say_so() {
         for (src, needle) in [
-            (
-                "SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";",
-                "INCLUDE",
-            ),
-            (
-                "SECTIONS { OVERLAY 0x10 : NOCROSSREFS { .a { *(.a) } } }",
-                "NOCROSSREFS",
-            ),
-            ("VERSION { { global: foo; }; }", "VERSION"),
-            ("REGION_ALIAS(\"a\", \"b\")", "REGION_ALIAS"),
+            // An a.out construct with no ELF meaning.
             (
                 "SECTIONS { .t : { CREATE_OBJECT_SYMBOLS } }",
                 "CREATE_OBJECT_SYMBOLS",
             ),
-            ("NOCROSSREFS(.a .b)", "NOCROSSREFS"),
+            // Misplaced rather than unsupported, and the message says which.
+            ("OVERLAY 0x10 : { .a { *(.a) } }", "SECTIONS"),
+            // A `:phdr` with no PHDRS command to name, and an INSERT script
+            // trying to place a section itself.
             ("SECTIONS { .t : { *(.text) } :nodecl }", "PHDRS"),
             (
                 "SECTIONS { .t 0x100 : { *(.text) } } INSERT AFTER .data;",
                 "INSERT",
             ),
             ("MEMORY { ram : ORIGIN = 0 }", "LENGTH"),
+            ("SECTIONS { .t : { *(.text) }", "unterminated"),
+            ("frobnicate { }", "unknown script command"),
         ] {
             let e = Script::parse(src).unwrap_err();
             assert!(e.contains(needle), "{src}\n-> {e}");
         }
+        // INCLUDE needs somewhere to read from; `-T` always provides one.
+        let e = Script::parse("SECTIONS { .t : { *(.text) } } INCLUDE \"other.ld\";").unwrap_err();
+        assert!(e.contains("INCLUDE"), "{e}");
+    }
+
+    #[test]
+    fn version_and_nocrossrefs_are_collected() {
+        let s = parse(
+            "VERSION { MYLIB_1.0 { global: pub_*; local: *; }; }
+             NOCROSSREFS(.a .b)
+             SECTIONS {
+               .a : { *(.a) }
+               .b : { *(.b) }
+               OVERLAY 0x100 : NOCROSSREFS { .c { *(.c) } .d { *(.d) } }
+             }",
+        );
+        // The VERSION body is handed on verbatim — it is the same grammar
+        // --version-script reads.
+        assert_eq!(s.version.len(), 1);
+        assert!(s.version[0].contains("MYLIB_1.0"));
+        assert!(bald_version_script::VersionScript::parse(&s.version[0]).is_ok());
+        // Both the standalone command and the one an OVERLAY implies.
+        assert_eq!(s.no_cross_refs.len(), 2);
+        assert_eq!(s.no_cross_refs[0].sections, [".a", ".b"]);
+        assert!(!s.no_cross_refs[0].to_only);
+        assert_eq!(s.no_cross_refs[1].sections, [".c", ".d"]);
     }
 
     #[test]

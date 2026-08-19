@@ -2028,6 +2028,20 @@ fn finish_link_expanded(
     )?;
     timer.phase("layout");
 
+    // A script's NOCROSSREFS: check it now that every section has an output
+    // section, and before a byte is written. Only a script that asked for
+    // the check pays for it.
+    if !args.no_cross_refs.is_empty() {
+        let outsecs = &layout.outsecs;
+        bald_reloc::check_no_cross_refs(
+            &files,
+            &resolution,
+            &layout.placements,
+            &|osec: u32| outsecs[osec as usize].name,
+            &args.no_cross_refs,
+        )?;
+    }
+
     // --compress-debug-sections=zlib: deflate the .debug_* sections into the
     // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
     // write. Empty (no-op) otherwise.

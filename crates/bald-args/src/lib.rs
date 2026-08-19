@@ -355,6 +355,8 @@ pub struct Args {
     pub script_format: Option<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
+    /// `NOCROSSREFS` groups from a script: (to_only, output section names).
+    pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     /// --subsystem <name>: Windows PE subsystem (console/windows/...).
     pub subsystem: Option<String>,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
@@ -421,6 +423,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut exported_symbols: Option<Vec<String>> = None;
     let mut syslibroot: Option<PathBuf> = None;
     let mut version_script: Option<bald_version_script::VersionScript> = None;
+    let mut version_text: Vec<String> = Vec::new();
     let mut dynamic_list: Option<bald_version_script::DynamicList> = None;
     let mut dynamic_list_symbolic = false;
     let mut dynamic_data = false;
@@ -457,6 +460,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut script_format: Option<String> = None;
     let mut startup_file: Option<String> = None;
     let mut force_common = false;
+    let mut no_cross_refs: Vec<(bool, Vec<Vec<u8>>)> = Vec::new();
     let mut output_from_script: Option<String> = None;
     let mut script_entry: Option<String> = None;
     let mut entry_explicit = false;
@@ -827,7 +831,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-no_fixup_chains" => no_fixup_chains = true,
             "-fixup_chains" => no_fixup_chains = false,
             "-rpath" | "--rpath" | "-R" => rpath.push(next(arg)?.to_string()),
-            "--version-script" => version_script = Some(load_version_script(&next(&arg)?, &mut aux_hash)?),
+            "--version-script" => {
+                load_version_script(&next(&arg)?, &mut version_text, &mut aux_hash)?
+            }
             // Both families feed one list; only --dynamic-list* also makes a
             // shared library bind its unlisted exports directly.
             "--dynamic-list" => {
@@ -1036,7 +1042,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             s if s.starts_with("--entry=") => entry = s["--entry=".len()..].to_string(),
             s if s.starts_with("--version-script=") => {
-                version_script = Some(load_version_script(&s["--version-script=".len()..], &mut aux_hash)?)
+                load_version_script(
+                    &s["--version-script=".len()..],
+                    &mut version_text,
+                    &mut aux_hash,
+                )?
             }
             s if s.starts_with("--dynamic-list=") => {
                 load_dynamic_list(&s["--dynamic-list=".len()..], &mut dynamic_list, &mut aux_hash)?;
@@ -1127,6 +1137,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     &mut startup_file,
                     &mut undefined,
                     &mut force_common,
+                    &mut version_text,
+                    &mut no_cross_refs,
                     &mut inputs,
                     as_needed,
                     whole_archive,
@@ -1152,6 +1164,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     &mut startup_file,
                     &mut undefined,
                     &mut force_common,
+                    &mut version_text,
+                    &mut no_cross_refs,
                     &mut inputs,
                     as_needed,
                     whole_archive,
@@ -1208,6 +1222,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     // command line outranks it (GNU ld's precedence).
     if !entry_explicit && let Some(e) = script_entry {
         entry = e;
+    }
+    // Every version script the link was given, as one: the grammar is a
+    // list of version nodes, so they concatenate.
+    if !version_text.is_empty() {
+        version_script = Some(
+            bald_version_script::VersionScript::parse(&version_text.join("\n"))
+                .map_err(|e| anyhow::anyhow!("version script: {e}"))?,
+        );
     }
     // Last: a script's STARTUP() or INPUT() may be the only inputs there are.
     if inputs.is_empty() {
@@ -1295,6 +1317,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         script_sections,
         script_format,
         force_common,
+        no_cross_refs,
         subsystem,
         relocatable,
         plugin,
@@ -1453,6 +1476,8 @@ fn apply_linker_script(
     startup: &mut Option<String>,
     externs: &mut Vec<String>,
     force_common: &mut bool,
+    version_text: &mut Vec<String>,
+    no_cross_refs: &mut Vec<(bool, Vec<Vec<u8>>)>,
     inputs: &mut Vec<Input>,
     as_needed: bool,
     whole_archive: bool,
@@ -1469,6 +1494,8 @@ fn apply_linker_script(
         startup,
         externs,
         force_common,
+        version_text,
+        no_cross_refs,
     )? {
         ScriptInputs::None => {}
         // A file list and nothing else: hand the script itself to the input
@@ -1514,6 +1541,8 @@ fn load_linker_script(
     startup: &mut Option<String>,
     externs: &mut Vec<String>,
     force_common: &mut bool,
+    version_text: &mut Vec<String>,
+    no_cross_refs: &mut Vec<(bool, Vec<Vec<u8>>)>,
 ) -> Result<ScriptInputs> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read linker script {path}: {e}"))?;
@@ -1570,6 +1599,18 @@ fn load_linker_script(
     }
     externs.extend(script.externs);
     *force_common |= script.force_common;
+    for group in script.no_cross_refs {
+        no_cross_refs.push((
+            group.to_only,
+            group.sections.into_iter().map(|s| s.into_bytes()).collect(),
+        ));
+    }
+    for text in script.version {
+        // Same grammar as --version-script, and it merges with one.
+        bald_version_script::VersionScript::parse(&text)
+            .map_err(|e| anyhow::anyhow!("{path}: VERSION: {e}"))?;
+        version_text.push(text);
+    }
     if let Some(file) = script.startup {
         startup.get_or_insert(file);
     }
@@ -1614,16 +1655,21 @@ fn push_script_inputs(
     }
 }
 
-fn load_version_script(
-    path: &str,
-    aux_hash: &mut u64,
-) -> Result<bald_version_script::VersionScript> {
+/// Read a version script and add it to the link's version text. Several of
+/// them accumulate — `--version-script` twice, or once beside a `VERSION`
+/// command in a linker script — because the grammar is a list of version
+/// nodes and ld merges them the same way.
+fn load_version_script(path: &str, text_out: &mut Vec<String>, aux_hash: &mut u64) -> Result<()> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read version script {path}: {e}"))?;
     // Fold the script's CONTENT into the aux hash: the null-link fast path
     // must re-link when the script changes even if the command line didn't.
     *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
-    bald_version_script::VersionScript::parse(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))
+    // Parsed here only to report the error against the file it came from;
+    // the accumulated text is parsed as one script below.
+    bald_version_script::VersionScript::parse(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    text_out.push(text);
+    Ok(())
 }
 
 fn load_dynamic_list(
