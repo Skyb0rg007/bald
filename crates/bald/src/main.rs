@@ -68,8 +68,13 @@ fn main() {
     }
     // --dependency-file: the linker is the only one who knows which archive
     // a -l resolved to, so the recording starts before any input is opened.
-    if parsed.dependency_file.is_some() {
+    // --reproduce needs the same list, for the same reason.
+    if parsed.dependency_file.is_some() || parsed.reproduce.is_some() {
         bald_input::record_dependencies();
+    }
+    // --time-trace: arm the phase recorder before any Timer is built.
+    if parsed.time_trace.is_some() {
+        TRACING.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let args_hash = {
         let mut h = 0xCBF2_9CE4_8422_2325u64;
@@ -214,6 +219,10 @@ fn main() {
         automatic_route,
     ) {
         Ok(()) => {
+            if let Err(e) = write_side_reports(&parsed, &argv) {
+                eprintln!("bald: {e:#}");
+                std::process::exit(1);
+            }
             // --dependency-file: the make rule, written before the caller is
             // released so the build system finds it the moment the link is
             // reported done.
@@ -289,12 +298,263 @@ fn main() {
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
+            // A link that failed is exactly the one worth reproducing
+            // elsewhere, so the tar and the trace are written before the
+            // error takes the process down.
+            if let Err(side) = write_side_reports(&parsed, &argv) {
+                eprintln!("bald: {side:#}");
+            }
             for p in output::take_deferred_unlinks() {
                 let _ = std::fs::remove_file(p);
             }
             std::process::exit(1);
         }
     }
+}
+
+/// `--reproduce=FILE`: a tar holding every file the link read and a response
+/// file that re-runs it. lld's layout, because the tooling around it (and
+/// the habit of attaching one to a bug report) already assumes that shape:
+/// one directory named for the tarball, `response.txt` and `version.txt`
+/// beside the inputs, and every absolute path stored relative to that
+/// directory. Unpack it, `cd` in, and `bald @response.txt` is the same link.
+fn write_reproduce_tar(
+    path: &std::path::Path,
+    args: &args::Args,
+    argv: &[&'static str],
+) -> Result<()> {
+    let stem = path
+        .file_name()
+        .map(|n| {
+            let n = n.to_string_lossy();
+            n.strip_suffix(".tar").unwrap_or(&n).to_string()
+        })
+        .unwrap_or_else(|| "repro".to_string());
+    // Everything the link opened, plus the files the argument parser read
+    // itself (linker scripts, version scripts, symbol lists): those never
+    // reach the input layer's recorder.
+    let mut files: Vec<std::path::PathBuf> = args.aux_files.clone();
+    files.extend(bald_input::dependencies());
+    let mut seen = rustc_hash::FxHashSet::default();
+    files.retain(|f| f != &args.output && seen.insert(f.clone()));
+
+    // In-tar path for a file: absolute paths lose their leading slash, and a
+    // relative path stays as it is. `..` would escape the directory, so it is
+    // canonicalized away first.
+    let stored = |f: &std::path::Path| -> String {
+        let f = if f.components().any(|c| c == std::path::Component::ParentDir) {
+            std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf())
+        } else {
+            f.to_path_buf()
+        };
+        let text = f.to_string_lossy().into_owned();
+        text.trim_start_matches('/').to_string()
+    };
+    let rewritten: rustc_hash::FxHashMap<String, String> = files
+        .iter()
+        .map(|f| (f.to_string_lossy().into_owned(), stored(f)))
+        .collect();
+
+    // The command line, with every path that names one of those files
+    // pointed at the copy in the tar. A `-L` directory is rewritten the same
+    // way, so a `-l` still finds what the link found.
+    let mut response = String::new();
+    let mut skip_value = false;
+    for arg in argv {
+        if skip_value {
+            skip_value = false;
+            response.push_str(arg);
+            response.push('\n');
+            continue;
+        }
+        // Options whose value is a name in the output, a directory to
+        // search at RUNTIME, or another report's path — never a file this
+        // link read. Some of them (the dynamic linker especially) ARE opened
+        // by the link, so matching the recorded path alone would rewrite
+        // `-dynamic-linker /lib64/ld-linux-x86-64.so.2` into a relative path
+        // and produce a program the loader cannot start.
+        const KEEPS_ITS_VALUE: &[&str] = &[
+            "-o",
+            "--output",
+            "-dynamic-linker",
+            "--dynamic-linker",
+            "-I",
+            "-soname",
+            "-h",
+            "--soname",
+            "-rpath",
+            "--rpath",
+            "-R",
+            "-rpath-link",
+            "--rpath-link",
+            "-Map",
+            "--Map",
+            "--dependency-file",
+            "--why-extract",
+            "--print-archive-stats",
+            "--print-symbol-counts",
+            "--time-trace",
+            "--separate-debug-file",
+            "--package-metadata",
+            "-e",
+            "--entry",
+            "-init",
+            "-fini",
+        ];
+        if KEEPS_ITS_VALUE.contains(arg) {
+            skip_value = true;
+            response.push_str(arg);
+            response.push('\n');
+            continue;
+        }
+        if arg.starts_with("--reproduce") {
+            if *arg == "--reproduce" {
+                skip_value = true;
+            }
+            continue;
+        }
+        let out = if let Some(dir) = arg.strip_prefix("-L") .filter(|d| !d.is_empty()) {
+            format!("-L{}", stored(std::path::Path::new(dir)))
+        } else if let Some(dir) = arg.strip_prefix("--library-path=") {
+            format!("--library-path={}", stored(std::path::Path::new(dir)))
+        } else if let Some(replacement) = rewritten.get(*arg) {
+            replacement.clone()
+        } else if let Some((flag, value)) = arg.split_once('=')
+            && !KEEPS_ITS_VALUE.contains(&flag)
+            && let Some(replacement) = rewritten.get(value)
+        {
+            format!("{flag}={replacement}")
+        } else {
+            (*arg).to_string()
+        };
+        response.push_str(&out);
+        response.push('\n');
+    }
+    // A bare `-L dir` (value in the next argument) has to follow the same
+    // rewrite; walk once more with that one-argument lookahead.
+    let mut fixed = String::new();
+    let mut lines = response.lines().peekable();
+    while let Some(line) = lines.next() {
+        fixed.push_str(line);
+        fixed.push('\n');
+        if (line == "-L" || line == "--library-path")
+            && let Some(dir) = lines.next()
+        {
+            fixed.push_str(&stored(std::path::Path::new(dir)));
+            fixed.push('\n');
+        }
+    }
+
+    let mut tar = Vec::new();
+    tar_append(
+        &mut tar,
+        &format!("{stem}/response.txt"),
+        fixed.as_bytes(),
+    )?;
+    tar_append(
+        &mut tar,
+        &format!("{stem}/version.txt"),
+        format!("bald {}\n", env!("CARGO_PKG_VERSION")).as_bytes(),
+    )?;
+    for file in &files {
+        let data = match std::fs::read(file) {
+            Ok(data) => data,
+            // A file that vanished between the link and the report is worth
+            // a note, not a failed link: the output is already written.
+            Err(e) => {
+                bald_args::warn(format_args!(
+                    "--reproduce: cannot read {}: {e}",
+                    file.display()
+                ));
+                continue;
+            }
+        };
+        tar_append(&mut tar, &format!("{stem}/{}", stored(file)), &data)?;
+    }
+    // Two zero blocks end a tar archive.
+    tar.extend_from_slice(&[0u8; 1024]);
+    std::fs::write(path, &tar)
+        .with_context(|| format!("cannot write --reproduce {}", path.display()))?;
+    Ok(())
+}
+
+/// One ustar member. Names too long for the 100-byte field use the ustar
+/// prefix split first and a GNU long-name record only when even that is not
+/// enough — a 155/100 split covers nearly every real path, and GNU's
+/// extension covers the rest without inventing a third convention.
+fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) -> Result<()> {
+    fn header(tar: &mut Vec<u8>, name: &str, prefix: &str, size: usize, kind: u8) {
+        let start = tar.len();
+        tar.resize(start + 512, 0);
+        let block = &mut tar[start..start + 512];
+        block[..name.len()].copy_from_slice(name.as_bytes());
+        // Mode 0644, uid/gid 0, mtime 0: a reproduction is about content, and
+        // a fixed stamp makes two tars of the same link compare equal.
+        block[100..108].copy_from_slice(b"0000644\0");
+        block[108..116].copy_from_slice(b"0000000\0");
+        block[116..124].copy_from_slice(b"0000000\0");
+        let size_field = format!("{size:011o}\0");
+        block[124..136].copy_from_slice(size_field.as_bytes());
+        block[136..148].copy_from_slice(b"00000000000\0");
+        block[148..156].copy_from_slice(b"        ");
+        block[156] = kind;
+        block[257..263].copy_from_slice(b"ustar\0");
+        block[263..265].copy_from_slice(b"00");
+        block[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
+        let sum: u32 = block.iter().map(|&b| b as u32).sum();
+        let chksum = format!("{sum:06o}\0 ");
+        block[148..156].copy_from_slice(chksum.as_bytes());
+    }
+    fn body(tar: &mut Vec<u8>, data: &[u8]) {
+        tar.extend_from_slice(data);
+        let pad = (512 - data.len() % 512) % 512;
+        tar.resize(tar.len() + pad, 0);
+    }
+    if name.len() <= 100 {
+        header(tar, name, "", data.len(), b'0');
+    } else if let Some((prefix, rest)) = split_tar_name(name) {
+        header(tar, rest, prefix, data.len(), b'0');
+    } else {
+        // GNU long name: the name is the payload of an 'L' record, and the
+        // real header follows with a truncated stand-in.
+        let mut long = name.as_bytes().to_vec();
+        long.push(0);
+        header(tar, "././@LongLink", "", long.len(), b'L');
+        body(tar, &long);
+        header(tar, &name[..100], "", data.len(), b'0');
+    }
+    body(tar, data);
+    Ok(())
+}
+
+/// ustar splits a path at a `/` so that the tail fits in 100 bytes and the
+/// head in 155.
+fn split_tar_name(name: &str) -> Option<(&str, &str)> {
+    let bytes = name.as_bytes();
+    let mut best = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'/' {
+            continue;
+        }
+        let (prefix, rest) = (&name[..i], &name[i + 1..]);
+        if prefix.len() <= 155 && !rest.is_empty() && rest.len() <= 100 {
+            best = Some((prefix, rest));
+        }
+    }
+    best
+}
+
+/// The reports that describe the link rather than change it: the phase trace
+/// and the reproduction tar. Both are written after the link, wherever it
+/// ended.
+fn write_side_reports(args: &args::Args, argv: &[&'static str]) -> Result<()> {
+    if let Some(path) = &args.time_trace {
+        write_time_trace(path, args.time_trace_granularity)?;
+    }
+    if let Some(path) = &args.reproduce {
+        write_reproduce_tar(path, args, argv)?;
+    }
+    Ok(())
 }
 
 fn report_mem(tag: &str) {
@@ -1319,6 +1579,9 @@ fn link_full_two_stage(
 }
 
 struct PreparedLink {
+    /// `(archive, members, extracted)` — kept only for
+    /// `--print-symbol-counts`, which needs it after resolution.
+    archive_counts: Vec<(String, usize, usize)>,
     files: Vec<input::FileRef>,
     file_indices: Vec<usize>,
     dsos: Vec<bald_dynamic::SharedObject>,
@@ -1367,7 +1630,15 @@ fn prepare_large_raw_archive(
             gp.fill(idx, obj);
         }
     };
-    let select = || {
+    let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
+    let mut why = args
+        .why_extract
+        .is_some()
+        .then_some(&mut why_records as &mut Vec<resolve::WhyExtract>);
+    // `take` so the closure captures a mutable slot rather than the borrow
+    // itself: the pipelines beside it are borrowed by the same closure and a
+    // `move` would swallow them too.
+    let mut select = || {
         resolve::select_live_raw_pipelined(
             &raw,
             &args.undefined,
@@ -1375,6 +1646,7 @@ fn prepare_large_raw_archive(
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
                 .then_some(&analyze as &(dyn Fn(usize, &'static input::ObjectFile) + Sync)),
+            why.take(),
         )
     };
     let live = if let Some(gp) = gc_pipeline.as_ref() {
@@ -1392,6 +1664,10 @@ fn prepare_large_raw_archive(
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_raw_extraction(&raw, &live));
     }
+    let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
+        let name_of = |i: u32| raw_unit_name(&raw[i as usize]);
+        write_extraction_reports(args, &live, &why_records, raw.len(), &name_of)
+    })?;
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
@@ -1406,6 +1682,7 @@ fn prepare_large_raw_archive(
         );
     }
     Ok(PreparedLink {
+        archive_counts,
         excluded_lto_symbols: Default::default(),
         files,
         file_indices,
@@ -1519,7 +1796,15 @@ fn prepare_link_expanded(
             gp.fill(idx, obj);
         }
     };
-    let select = || {
+    let mut why_records: Vec<resolve::WhyExtract> = Vec::new();
+    let mut why = args
+        .why_extract
+        .is_some()
+        .then_some(&mut why_records as &mut Vec<resolve::WhyExtract>);
+    // `take` so the closure captures a mutable slot rather than the borrow
+    // itself: the pipelines beside it are borrowed by the same closure and a
+    // `move` would swallow them too.
+    let mut select = || {
         resolve::select_live_pipelined(
             &loaded,
             &args.undefined,
@@ -1527,6 +1812,7 @@ fn prepare_link_expanded(
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
                 .then_some(&analyze as &(dyn Fn(usize, &'static input::ObjectFile) + Sync)),
+            why.take(),
         )
     };
     // Eager objects are already parsed. Their edge scan can share the same
@@ -1547,6 +1833,10 @@ fn prepare_link_expanded(
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_extraction(&loaded, &live));
     }
+    let archive_counts = timer.exclude(|| -> Result<Vec<(String, usize, usize)>> {
+        let name_of = |i: u32| loaded_unit_name(&loaded[i as usize]);
+        write_extraction_reports(args, &live, &why_records, loaded.len(), &name_of)
+    })?;
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
@@ -1561,6 +1851,7 @@ fn prepare_link_expanded(
         );
     }
     Ok(PreparedLink {
+        archive_counts,
         excluded_lto_symbols,
         files,
         file_indices,
@@ -1581,6 +1872,7 @@ fn finish_link_expanded(
     prepared: PreparedLink,
 ) -> Result<()> {
     let PreparedLink {
+        archive_counts,
         files,
         excluded_lto_symbols,
         file_indices,
@@ -2047,6 +2339,9 @@ fn finish_link_expanded(
         }
     }
     timer.phase("gc");
+    if let Some(path) = &args.print_symbol_counts {
+        timer.exclude(|| write_symbol_counts(path, &files, &dsos, &resolution, &archive_counts))?;
+    }
     // --icf: fold identical executable sections. Runs on the post-gc masks
     // (dead sections can't be representatives) and marks every folded
     // section discarded — binning, the relocation scan, and eh_frame then
@@ -2717,6 +3012,176 @@ fn check_shlib_undefined(
     missing.sort();
     missing.dedup();
     anyhow::bail!("{}", missing.join("\n"));
+}
+
+fn raw_unit_name(unit: &input::RawInput) -> &str {
+    match unit {
+        input::RawInput::Object(obj) => &obj.name,
+        input::RawInput::Lto(u) => u.name,
+        input::RawInput::Member(u) => u.name,
+        input::RawInput::Dso(dso) => &dso.name,
+    }
+}
+
+fn loaded_unit_name(file: &input::LoadedFile) -> &str {
+    match file {
+        input::LoadedFile::Eager(obj) => &obj.name,
+        input::LoadedFile::Lazy { name, .. } => name,
+        input::LoadedFile::Dso(dso) => &dso.name,
+    }
+}
+
+/// `--why-extract` and `--print-archive-stats`, both answered from the
+/// extraction fixpoint's result: which units are live, and for each extracted
+/// member, the reference that reached it.
+///
+/// An archive member's name is `archive(member)` throughout the linker, which
+/// is what lets the archive report be a fold over the same list — a
+/// `--start-lib` object, lazy in exactly the same way, has no parentheses and
+/// belongs to no archive, so it is correctly left out.
+fn write_extraction_reports<'a>(
+    args: &args::Args,
+    live: &[bool],
+    why: &[resolve::WhyExtract],
+    units: usize,
+    name_of: &dyn Fn(u32) -> &'a str,
+) -> Result<Vec<(String, usize, usize)>> {
+    use std::io::Write as _;
+    if let Some(path) = &args.why_extract {
+        let mut out = std::io::BufWriter::new(
+            std::fs::File::create(path)
+                .with_context(|| format!("cannot write --why-extract {}", path.display()))?,
+        );
+        writeln!(out, "reference\textracted\tsymbol")?;
+        for record in why {
+            let reference = if record.referrer == resolve::WHY_COMMAND_LINE {
+                "<internal>"
+            } else {
+                name_of(record.referrer)
+            };
+            writeln!(
+                out,
+                "{reference}\t{}\t{}",
+                name_of(record.member),
+                String::from_utf8_lossy(record.symbol)
+            )?;
+        }
+        out.flush()?;
+    }
+    if args.print_archive_stats.is_some() || args.print_symbol_counts.is_some() {
+        let counts = archive_extraction_counts(live, units, name_of);
+        if let Some(path) = &args.print_archive_stats {
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path).with_context(
+                || format!("cannot write --print-archive-stats {}", path.display()),
+            )?);
+            writeln!(out, "members\textracted\tarchive")?;
+            for (archive, members, extracted) in &counts {
+                writeln!(out, "{members}\t{extracted}\t{archive}")?;
+            }
+            out.flush()?;
+        }
+        return Ok(counts);
+    }
+    Ok(Vec::new())
+}
+
+/// Fold the live mask over the archives the members came from, in the order
+/// the archives first appear on the command line.
+fn archive_extraction_counts<'a>(
+    live: &[bool],
+    units: usize,
+    name_of: &dyn Fn(u32) -> &'a str,
+) -> Vec<(String, usize, usize)> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut counts: rustc_hash::FxHashMap<&str, (usize, usize)> = Default::default();
+    for i in 0..units {
+        let name = name_of(i as u32);
+        let Some(open) = name.rfind('(') else { continue };
+        if !name.ends_with(')') {
+            continue;
+        }
+        let archive = &name[..open];
+        let entry = counts.entry(archive).or_insert_with(|| {
+            order.push(archive);
+            (0, 0)
+        });
+        entry.0 += 1;
+        entry.1 += usize::from(live[i]);
+    }
+    order
+        .into_iter()
+        .map(|a| {
+            let (members, extracted) = counts[a];
+            (a.to_string(), members, extracted)
+        })
+        .collect()
+}
+
+/// `--print-symbol-counts=FILE`, in gold's format: one `symbols` line per
+/// input naming how many symbols it brought and how many the link took from
+/// it, and one `archive` line per archive.
+///
+/// gold counts a relocatable object's DEFINED globals as what it "read", and
+/// the definitions that won as what was "used"; bald's numbers agree there.
+/// For a shared object gold reports its whole dynamic symbol table twice
+/// over, which says nothing about the link — bald reports how many of its
+/// definitions this link actually bound, which is the question the flag is
+/// asked for.
+fn write_symbol_counts(
+    path: &std::path::Path,
+    files: &[input::FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &resolve::Resolution,
+    archives: &[(String, usize, usize)],
+) -> Result<()> {
+    use std::io::Write as _;
+    let mut won_by_file = vec![0usize; files.len()];
+    let mut won_by_dso = vec![0usize; dsos.len()];
+    for global in &resolution.globals {
+        match global.def {
+            resolve::Definition::Section(r) => {
+                if let Some(slot) = won_by_file.get_mut(r.file as usize) {
+                    *slot += 1;
+                }
+            }
+            resolve::Definition::Dynamic { dso, .. } => {
+                if let Some(slot) = won_by_dso.get_mut(dso as usize) {
+                    *slot += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = std::io::BufWriter::new(
+        std::fs::File::create(path)
+            .with_context(|| format!("cannot write --print-symbol-counts {}", path.display()))?,
+    );
+    for (fi, obj) in files.iter().enumerate() {
+        let defined = obj.symbols[obj.first_global..]
+            .iter()
+            .filter(|sym| sym.st_shndx != bald_elf::SHN_UNDEF && !obj.sym_name(sym).is_empty())
+            .count();
+        writeln!(out, "symbols {} {defined} {}", obj.name, won_by_file[fi])?;
+    }
+    for (di, dso) in dsos.iter().enumerate() {
+        // A versioned definition is interned twice, under `name@@VERSION`
+        // and (when it is the default version) under the plain `name`, so
+        // the versioned spellings are the count of definitions. A library
+        // with no version definitions at all has only plain ones.
+        let plain = dso
+            .defs
+            .keys()
+            .filter(|name| !name.contains(&b'@'))
+            .count();
+        let versioned = dso.defs.len() - plain;
+        let defined = if versioned > 0 { versioned } else { plain };
+        writeln!(out, "symbols {} {defined} {}", dso.name, won_by_dso[di])?;
+    }
+    for (archive, members, extracted) in archives {
+        writeln!(out, "archive {archive} {members} {extracted}")?;
+    }
+    out.flush()?;
+    Ok(())
 }
 
 /// `-y NAME` reports each file that defines or references NAME; `--cref`
@@ -4129,6 +4594,7 @@ fn expand_response(
 struct Timer {
     print: bool,
     capture: bool,
+    trace: bool,
     start: Instant,
     last: Instant,
     last_usage: ResourceUsage,
@@ -4183,6 +4649,7 @@ impl Timer {
     fn new(enabled: bool, capture_elf_route: bool) -> Self {
         let now = START.get().copied().unwrap_or_else(Instant::now);
         let capture = capture_elf_route && route::enabled();
+        let trace = TRACING.load(std::sync::atomic::Ordering::Relaxed);
         // Kernel resource counters start at exec (and therefore include the
         // loader/pre-main work that START's wall clock cannot observe). In a
         // forked link they restart in the child, so a negative baseline adds
@@ -4191,7 +4658,7 @@ impl Timer {
         // that snapshot; recovering those few instructions would require a
         // second parent-to-child accounting pipe on a diagnostic-only path.
         let mut last_usage = ResourceUsage::default();
-        if enabled || capture {
+        if enabled || capture || trace {
             if let Some(startup) = PRE_FORK_USAGE.get() {
                 last_usage.own.cpu_secs = -startup.cpu_secs;
                 last_usage.own.minor_faults = -startup.minor_faults;
@@ -4200,6 +4667,7 @@ impl Timer {
         Timer {
             print: enabled,
             capture,
+            trace,
             start: now,
             last: now,
             last_usage,
@@ -4209,7 +4677,7 @@ impl Timer {
     }
 
     fn phase(&mut self, name: &str) {
-        if self.print || self.capture {
+        if self.print || self.capture || self.trace {
             let now = Instant::now();
             let usage = resource_usage();
             let wall = now.duration_since(self.last).as_secs_f64();
@@ -4244,6 +4712,18 @@ impl Timer {
                     );
                 }
             }
+            if self.trace {
+                trace_record(route::PhaseSample {
+                    name: name.to_owned(),
+                    wall_ns: wall_duration_ns(now.duration_since(self.last)),
+                    cpu_ns: (cpu * 1e9) as u64,
+                    child_cpu_ns: (child_cpu * 1e9) as u64,
+                    minor_faults: faults as u64,
+                    child_minor_faults: child_faults as u64,
+                    arena_bytes: arena.saturating_sub(self.last_arena) as u64,
+                    total_wall_ns: wall_duration_ns(total),
+                });
+            }
             if self.capture {
                 self.samples.push(route::PhaseSample {
                     name: name.to_owned(),
@@ -4266,7 +4746,7 @@ impl Timer {
     /// phase or cumulative link time. Strategy labels must compare the linker,
     /// not a serial feature scan that will eventually be fused into parsing.
     fn exclude<T>(&mut self, observe: impl FnOnce() -> T) -> T {
-        if !self.print && !self.capture {
+        if !self.print && !self.capture && !self.trace {
             return observe();
         }
         let before_wall = Instant::now();
@@ -4291,6 +4771,102 @@ impl Timer {
             .saturating_add(arena_after.saturating_sub(before_arena));
         result
     }
+}
+
+/// `--time-trace`. The phases a `--stats` run prints are exactly the spans a
+/// trace viewer wants; recording them in a process-global keeps every exit
+/// path (relocatable, Mach-O, the fast relinks) covered by one writer in
+/// `main` instead of one per return.
+static TRACING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TRACE: std::sync::Mutex<Vec<route::PhaseSample>> = std::sync::Mutex::new(Vec::new());
+
+fn trace_record(sample: route::PhaseSample) {
+    TRACE.lock().unwrap_or_else(|p| p.into_inner()).push(sample);
+}
+
+/// Chrome's Trace Event format, the one `--time-trace` produces in lld and
+/// `chrome://tracing`, Perfetto and speedscope all read. Complete ("X")
+/// events on a single thread, because bald's phases are a sequence: the
+/// parallelism inside one is reported as the CPU it used, not as more
+/// tracks.
+fn write_time_trace(path: &std::path::Path, granularity_us: u64) -> Result<()> {
+    use std::io::Write as _;
+    let samples = std::mem::take(&mut *TRACE.lock().unwrap_or_else(|p| p.into_inner()));
+    let pid = std::process::id();
+    let epoch_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_micros() as u64)
+        .unwrap_or(0);
+    let mut out = std::io::BufWriter::new(
+        std::fs::File::create(path)
+            .with_context(|| format!("cannot write --time-trace {}", path.display()))?,
+    );
+    write!(out, "{{\"traceEvents\":[")?;
+    let mut first = true;
+    let mut event = |out: &mut std::io::BufWriter<std::fs::File>,
+                     first: &mut bool,
+                     body: std::fmt::Arguments|
+     -> Result<()> {
+        if !*first {
+            write!(out, ",")?;
+        }
+        *first = false;
+        write!(out, "{body}")?;
+        Ok(())
+    };
+    let total_us = samples.last().map_or(0, |s| s.total_wall_ns / 1000);
+    event(
+        &mut out,
+        &mut first,
+        format_args!(
+            "{{\"pid\":{pid},\"tid\":{pid},\"ph\":\"X\",\"ts\":0,\"dur\":{total_us},\"name\":\"link\"}}"
+        ),
+    )?;
+    for s in &samples {
+        let dur_us = s.wall_ns / 1000;
+        if dur_us < granularity_us {
+            continue;
+        }
+        let ts_us = (s.total_wall_ns.saturating_sub(s.wall_ns)) / 1000;
+        event(
+            &mut out,
+            &mut first,
+            format_args!(
+                "{{\"pid\":{pid},\"tid\":{pid},\"ph\":\"X\",\"ts\":{ts_us},\"dur\":{dur_us},\"name\":\"{}\",\"args\":{{\"cpu ms\":{:.3},\"minor faults\":{},\"arena MB\":{:.1}}}}}",
+                json_escape(&s.name),
+                s.cpu_ns as f64 / 1e6,
+                s.minor_faults,
+                s.arena_bytes as f64 / 1e6,
+            ),
+        )?;
+    }
+    for (name, value) in [("process_name", "bald"), ("thread_name", "bald")] {
+        event(
+            &mut out,
+            &mut first,
+            format_args!(
+                "{{\"cat\":\"\",\"pid\":{pid},\"tid\":{pid},\"ts\":0,\"ph\":\"M\",\"name\":\"{name}\",\"args\":{{\"name\":\"{value}\"}}}}"
+            ),
+        )?;
+    }
+    writeln!(out, "],\"beginningOfTime\":{epoch_us}}}")?;
+    out.flush()?;
+    Ok(())
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn wall_duration_ns(duration: std::time::Duration) -> u64 {

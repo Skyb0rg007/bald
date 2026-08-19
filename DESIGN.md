@@ -742,6 +742,60 @@ the permissions, `p_align` 1, and — under `-N` — no page between text and
 data. `-n` keeps the page before the first writable section, so its image is
 about 4 KB larger, which is exactly the difference ld's two modes produce.
 
+**Reports about the link, rather than the link.** Four of these write a file
+and change nothing: `--why-extract`, `--print-archive-stats`,
+`--print-symbol-counts` and `--time-trace`. Each answers a question that
+stops being answerable once the link is over.
+
+`--why-extract` is the interesting one. The extraction fixpoint is a
+hash-only worklist — a queue entry is two hashes and a length, deliberately,
+because carrying names through it cost real time. So the report is built from
+a second vector kept exactly parallel to that queue, holding the symbol and
+the file that referenced it, and pushed only when the flag is on. The drain
+reads it at the index it just popped, which is how a member extracted by
+another member's reference names that member rather than whatever started the
+chain. lld's three-column TSV, to the byte, so the two can be diffed;
+`<internal>` for a `-u` on the command line, as lld spells it. The rows come
+out in bald's own extraction order, which is a breadth-first drain rather
+than lld's depth-first one — the same set, differently sorted.
+
+`--print-archive-stats` folds the same live mask over the archive each member
+came from. Nothing new has to be recorded: a member's name is
+`archive(member)` everywhere in the linker, so the archive is a prefix, and a
+`--start-lib` object — lazy in exactly the same way, but belonging to no
+archive — has no parentheses and is correctly left out.
+
+`--print-symbol-counts` is gold's, and matches gold exactly for relocatable
+objects and archives: definitions offered, definitions taken. For a shared
+library gold prints its whole dynamic symbol table in both columns, which
+says nothing about the link; bald prints how many of its definitions this
+link actually bound. The offered count still matches gold's — a versioned
+definition is interned under both `name` and `name@@VERSION`, so counting the
+versioned spellings recovers exactly the defined-dynsym count (3,136 for this
+machine's libc, which is what gold reports).
+
+`--time-trace` reuses the phase timer that `--stats` prints, so the spans in
+the trace are the spans the linker already measures, with the per-phase CPU,
+fault and arena numbers attached as event arguments. Recording into a
+process-global keeps every exit path — relocatable, Mach-O, the two fast
+relinks — covered by one writer in `main` rather than one per return.
+
+**`--reproduce=FILE`.** The input layer already records every path it opens,
+for `--dependency-file`; the argument parser now records the files IT reads,
+which the input layer never sees — linker scripts, version scripts, symbol
+lists — and both lists go into a ustar tar under one directory named for the
+tarball, beside a `response.txt` whose paths point into it. The test is the
+only one worth having: unpack it, run `bald @response.txt`, compare the
+bytes.
+
+Two details are load-bearing. Absolute paths are stored without their leading
+slash and `-L` directories are rewritten the same way, so a `-l` in the
+response finds the same library the link found. And options whose value is
+opened by the link but is not an input to it keep their value verbatim —
+`-dynamic-linker /lib64/ld-linux-x86-64.so.2` names a path in the OUTPUT, and
+rewriting it (the link does open that file, to check the DT_NEEDED chain)
+produces a program the loader cannot start.
+
 **The rest of ld's option surface.** Every option `ld --help` lists was tried
 against bald and put in one of three states: implemented, accepted because it
 describes what bald already does, or refused by name with the reason. The

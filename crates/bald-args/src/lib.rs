@@ -234,7 +234,26 @@ fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
 }
 
 /// The symbol names in a `--retain-symbols-file`, one per line.
+/// Every non-object file the command line made the linker read. `--reproduce`
+/// has to put them in the tar and `--dependency-file` has to name them, and
+/// they are opened here rather than by the input layer that records the rest.
+static AUX_FILES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn note_aux_file(path: impl Into<PathBuf>) {
+    AUX_FILES
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(path.into());
+}
+
+/// Take what has accumulated. Draining keeps a second `parse` in the same
+/// process (the tests do this) from inheriting the first one's files.
+fn take_aux_files() -> Vec<PathBuf> {
+    std::mem::take(&mut *AUX_FILES.lock().unwrap_or_else(|p| p.into_inner()))
+}
+
 fn read_symbol_list(path: &str) -> Result<Vec<Vec<u8>>> {
+    note_aux_file(path);
     let text = std::fs::read(path)
         .with_context(|| format!("reading --retain-symbols-file {path}"))?;
     Ok(text
@@ -523,6 +542,27 @@ pub struct Args {
     /// `--dependency-file=FILE`: write the make rule listing every input the
     /// link read, so a build system can re-run it when one changes.
     pub dependency_file: Option<PathBuf>,
+    /// `--time-trace[=FILE]`: write a Chrome trace of the link's phases.
+    /// `None` when off; the path defaults to `<output>.time-trace`.
+    pub time_trace: Option<PathBuf>,
+    /// `--time-trace-granularity=US`: drop trace events shorter than this.
+    pub time_trace_granularity: u64,
+    /// `--print-archive-stats=FILE`: how many members each archive holds and
+    /// how many the link extracted.
+    pub print_archive_stats: Option<PathBuf>,
+    /// `--why-extract=FILE`: for each extracted archive member, the
+    /// reference and the symbol that pulled it in.
+    pub why_extract: Option<PathBuf>,
+    /// `--print-symbol-counts=FILE`: gold's per-file symbol accounting.
+    pub print_symbol_counts: Option<PathBuf>,
+    /// `--reproduce=FILE`: write a tar holding every input and a response
+    /// file, so the link can be re-run somewhere else.
+    pub reproduce: Option<PathBuf>,
+    /// Files read at parse time that are inputs to the link without being
+    /// objects: linker scripts, version scripts, `--dynamic-list`,
+    /// `--symbol-ordering-file`, `--retain-symbols-file`. `--reproduce` and
+    /// `--dependency-file` both have to name them.
+    pub aux_files: Vec<PathBuf>,
     /// `--orphan-handling`: what a section the script never named does.
     pub orphan_handling: OrphanHandling,
     /// `--print-gc-sections`: report each section `--gc-sections` removed.
@@ -758,6 +798,9 @@ pub struct Args {
 }
 
 pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
+    // A parse that failed leaves its files behind; the next one in the same
+    // process (the tests parse many times) must not inherit them.
+    let _ = take_aux_files();
     let mut inputs = Vec::new();
     let mut lib_dirs = Vec::new();
     let mut framework_dirs: Vec<PathBuf> = Vec::new();
@@ -857,6 +900,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut dynamic_list_explicit = false;
     let mut no_undefined_version = false;
     let mut aux_hash: u64 = 0;
+
+    let mut time_trace: Option<PathBuf> = None;
+    let mut time_trace_on = false;
+    let mut time_trace_granularity: u64 = 500;
+    let mut print_archive_stats: Option<PathBuf> = None;
+    let mut why_extract: Option<PathBuf> = None;
+    let mut print_symbol_counts: Option<PathBuf> = None;
+    let mut reproduce: Option<PathBuf> = None;
     let mut wrap: Vec<String> = Vec::new();
     let mut allow_multiple_def = false;
     let mut defsyms: Vec<(String, u64)> = Vec::new();
@@ -1228,6 +1279,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // (searched 0 directories)".
             "-exported_symbols_list" => {
                 let path = next(arg)?.to_string();
+                note_aux_file(&path);
                 let text = std::fs::read_to_string(&path).map_err(|e| {
                     anyhow::anyhow!("cannot read -exported_symbols_list {path}: {e}")
                 })?;
@@ -1247,6 +1299,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // the caller asked to hide.
             "-unexported_symbols_list" => {
                 let path = next(arg)?.to_string();
+                note_aux_file(&path);
                 let text = std::fs::read_to_string(&path).map_err(|e| {
                     anyhow::anyhow!("cannot read -unexported_symbols_list {path}: {e}")
                 })?;
@@ -1268,6 +1321,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // names that do not exist in this link are simply not found.
             "-order_file" => {
                 let path = next(arg)?.to_string();
+                note_aux_file(&path);
                 let text = std::fs::read_to_string(&path)
                     .map_err(|e| anyhow::anyhow!("cannot read -order_file {path}: {e}"))?;
                 aux_hash = aux_hash.rotate_left(13) ^ fnv1a(text.as_bytes());
@@ -1485,16 +1539,49 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--compress-sections" => {
                 compress_rules.push(parse_compress_rule(&next(&arg)?)?)
             }
-            // Refused by name: each writes a file or changes the layout, and
-            // silence would be a wrong answer rather than a smaller one.
-            s if s.starts_with("--time-trace")
-                || s.starts_with("--reproduce")
-                || s.starts_with("--why-extract")
-                || s.starts_with("--print-archive-stats")
-                || s.starts_with("--print-symbol-counts")
-                || s.starts_with("--separate-debug-file") =>
-            {
-                bail!("{s} is not implemented")
+            // Diagnostics that write a file of their own. None of them
+            // changes the output; all of them answer a question about the
+            // link that only the linker can answer.
+            "--time-trace" => time_trace_on = true,
+            s if s.starts_with("--time-trace=") => {
+                time_trace_on = true;
+                time_trace = Some(PathBuf::from(&s["--time-trace=".len()..]));
+            }
+            "--time-trace-file" => {
+                time_trace_on = true;
+                time_trace = Some(PathBuf::from(next(&arg)?.to_string()));
+            }
+            s if s.starts_with("--time-trace-file=") => {
+                time_trace_on = true;
+                time_trace = Some(PathBuf::from(&s["--time-trace-file=".len()..]));
+            }
+            "--time-trace-granularity" => {
+                time_trace_granularity = parse_u64(&next(&arg)?)
+                    .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
+            }
+            s if s.starts_with("--time-trace-granularity=") => {
+                time_trace_granularity = parse_u64(&s["--time-trace-granularity=".len()..])
+                    .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
+            }
+            "--print-archive-stats" => {
+                print_archive_stats = Some(PathBuf::from(next(&arg)?.to_string()))
+            }
+            s if s.starts_with("--print-archive-stats=") => {
+                print_archive_stats = Some(PathBuf::from(&s["--print-archive-stats=".len()..]))
+            }
+            "--why-extract" => why_extract = Some(PathBuf::from(next(&arg)?.to_string())),
+            s if s.starts_with("--why-extract=") => {
+                why_extract = Some(PathBuf::from(&s["--why-extract=".len()..]))
+            }
+            "--print-symbol-counts" => {
+                print_symbol_counts = Some(PathBuf::from(next(&arg)?.to_string()))
+            }
+            s if s.starts_with("--print-symbol-counts=") => {
+                print_symbol_counts = Some(PathBuf::from(&s["--print-symbol-counts=".len()..]))
+            }
+            "--reproduce" => reproduce = Some(PathBuf::from(next(&arg)?.to_string())),
+            s if s.starts_with("--reproduce=") => {
+                reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))
             }
             "--relocatable-merge-sections" | "--detect-odr-violations"
             // A .gdb_index has to be built out of the DWARF, and building a
@@ -2044,6 +2131,15 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     if inputs.is_empty() {
         bail!("no input files");
     }
+    let aux_files = take_aux_files();
+    // --time-trace with no path writes beside the output, as lld does.
+    let time_trace = time_trace_on.then(|| {
+        time_trace.unwrap_or_else(|| {
+            let mut p = output.clone().into_os_string();
+            p.push(".time-trace");
+            PathBuf::from(p)
+        })
+    });
     Ok(Args {
         inputs,
         lib_dirs,
@@ -2076,6 +2172,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         print_gc_sections,
         orphan_handling,
         dependency_file,
+        time_trace,
+        time_trace_granularity,
+        print_archive_stats,
+        why_extract,
+        print_symbol_counts,
+        reproduce,
+        aux_files,
         magic,
         unique,
         section_order,
@@ -2449,6 +2552,7 @@ fn load_linker_script(
     version_text: &mut Vec<String>,
     no_cross_refs: &mut Vec<(bool, Vec<Vec<u8>>)>,
 ) -> Result<ScriptInputs> {
+    note_aux_file(path);
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read linker script {path}: {e}"))?;
     // Like a version script: the null-link fast path must re-link when the
@@ -2473,6 +2577,7 @@ fn load_linker_script(
                 .find(|p| p.exists())
                 .unwrap_or_else(|| PathBuf::from(name))
         };
+        note_aux_file(&found);
         let text = std::fs::read_to_string(&found)
             .map_err(|e| format!("cannot read INCLUDEd script {}: {e}", found.display()))?;
         included.borrow_mut().push(fnv1a(text.as_bytes()));
@@ -2567,6 +2672,7 @@ fn push_script_inputs(
 /// command in a linker script — because the grammar is a list of version
 /// nodes and ld merges them the same way.
 fn load_version_script(path: &str, text_out: &mut Vec<String>, aux_hash: &mut u64) -> Result<()> {
+    note_aux_file(path);
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read version script {path}: {e}"))?;
     // Fold the script's CONTENT into the aux hash: the null-link fast path
@@ -2584,6 +2690,7 @@ fn load_dynamic_list(
     list: &mut Option<bald_version_script::DynamicList>,
     aux_hash: &mut u64,
 ) -> Result<()> {
+    note_aux_file(path);
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read dynamic list {path}: {e}"))?;
     // Same reasoning as a version script: the null-link fast path has to

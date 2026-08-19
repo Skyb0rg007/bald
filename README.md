@@ -365,6 +365,19 @@ work.
   `--dependency-file` writes the make rule listing every input the link
   opened including the `-l` resolutions, `--verbose` reports every path
   tried and every file opened, and `-w` silences all of it
+- **Why is this in my binary, and where did the time go**: `--why-extract`
+  writes the reference and the symbol that pulled in each archive member —
+  including the member-pulls-member chains, which nothing else can
+  reconstruct after the link — `--print-archive-stats` gives the
+  members-against-extractions view of the same fixpoint,
+  `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
+  the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
+  and speedscope all read (`--time-trace-granularity` drops the short ones)
+- **`--reproduce=FILE`** writes a tar of every file the link read — archives,
+  shared libraries, linker scripts, the `-l` resolutions — beside a
+  `response.txt` that re-runs it: unpack it anywhere and `bald @response.txt`
+  is the same link, byte for byte. Written for a failed link too, which is
+  the one worth sending to someone else
 - **Shake the layout to find what depends on it**: `--reverse-sections` and
   `--shuffle-sections[=SEED]` disturb the order of input sections inside
   their output section, leaving alone the orders that are contracts (the
@@ -386,8 +399,8 @@ work.
   option GNU ld documents for an ELF link, and the lld/mold spellings a build
   reaches for, is either implemented, accepted because it describes what bald
   already does, or refused by name with the reason — `--gdb-index`,
-  `--no-define-common`, `--time-trace`, `--reproduce`, `--separate-debug-file`,
-  an MRI script, a big-endian output. `--copy-dt-needed-entries` warns rather
+  `--no-define-common`, `--separate-debug-file`, an MRI script, a big-endian
+  output. `--copy-dt-needed-entries` warns rather
   than pretending: bald resolves against the link line. The 42 PE/COFF-only
   options in ld's help (`--image-base`, `--heap`, `--kill-at`, the
   `--enable-*`/`--disable-*` mingw pairs) are the exception — they still
