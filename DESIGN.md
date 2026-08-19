@@ -796,6 +796,30 @@ opened by the link but is not an input to it keep their value verbatim —
 rewriting it (the link does open that file, to check the DT_NEEDED chain)
 produces a program the loader cannot start.
 
+**`--separate-debug-file`.** Two files out of one written image, not two
+layouts: the debug file's section addresses have to be the program's, and
+deriving both from the same bytes makes that true by construction. One
+rewriter produces each, differing only in the verdict per section — the debug
+file keeps the notes, the symbol table and everything non-allocated, and turns
+the rest into `SHT_NOBITS` with address and size intact; the program keeps
+everything but the DWARF, plus a `.gnu_debuglink` naming its partner and
+carrying the CRC-32 gdb checks before trusting it.
+
+The rewriter's one rule is that allocated content never moves. That is what
+lets the program headers survive verbatim — a segment's file range still
+holds what it held — and it means the split never has to reason about page
+congruence or about which section a PT_LOAD covers. Only non-allocated
+sections are repacked, and no segment maps those; the file shrinks by exactly
+the DWARF that left. The debug file's PT_LOADs are the one thing recomputed,
+because their content became NOBITS: what survives is the headers plus any
+allocated section still carrying bytes, which is how objcopy's debug files
+look too.
+
+A dropped section takes its relocations with it. A `-r` link that leaves
+`.rela.debug_info` behind with an `sh_info` pointing at nothing is a file
+readelf complains about and a further link has to guess about — found by
+running exactly that case.
+
 **The rest of ld's option surface.** Every option `ld --help` lists was tried
 against bald and put in one of three states: implemented, accepted because it
 describes what bald already does, or refused by name with the reason. The

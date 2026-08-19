@@ -24,6 +24,8 @@ use bald_output_apply::{Job, apply_relocations, write_eh_frame, write32, write64
 use bald_output_dyn::write_dynamic;
 use bald_resolve::Resolution;
 
+pub mod debug_split;
+
 /// Whether this OS can pre-fault a shared mapping for writing at all.
 ///
 /// Linux does it with `MADV_POPULATE_WRITE`. Darwin has no equivalent —

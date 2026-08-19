@@ -312,6 +312,34 @@ fn main() {
     }
 }
 
+/// `--separate-debug-file`: rewrite the image just written into a stripped
+/// program and a debug file, joined by a `.gnu_debuglink`.
+///
+/// Two files out of one written image rather than two layouts: the debug
+/// file's section addresses have to be the program's, and deriving both from
+/// the same bytes is the only way that is true by construction rather than by
+/// argument.
+fn split_debug_file(output: &std::path::Path, debug: &std::path::Path) -> Result<()> {
+    let image = std::fs::read(output)
+        .with_context(|| format!("cannot re-read {} to split it", output.display()))?;
+    // gdb looks for the debug file by its BASE name, next to the program and
+    // in the well-known debug directories, so the link stores the name and
+    // not the path it happened to be written to.
+    let name = debug
+        .file_name()
+        .map(|n| n.as_encoded_bytes().to_vec())
+        .unwrap_or_default();
+    let (debug_bytes, program) = output::debug_split::split(&image, &name)?;
+    std::fs::write(debug, &debug_bytes)
+        .with_context(|| format!("cannot write {}", debug.display()))?;
+    // Rewrite in place: the file already has the mode the link gave it, and
+    // anything holding it open (a build system watching for the output) sees
+    // one file throughout.
+    std::fs::write(output, &program)
+        .with_context(|| format!("cannot rewrite {}", output.display()))?;
+    Ok(())
+}
+
 /// `--reproduce=FILE`: a tar holding every file the link read and a response
 /// file that re-runs it. lld's layout, because the tooling around it (and
 /// the habit of attaching one to a bug report) already assumes that shape:
@@ -1052,7 +1080,7 @@ fn link(
 
     // Side outputs make an invocation the null path can't reproduce by
     // doing nothing; a link that produces them never stores a null key.
-    if args.map_file.is_some() || args.print_map {
+    if args.map_file.is_some() || args.print_map || args.separate_debug_file.is_some() {
         input::cache::veto_null();
     }
 
@@ -2446,6 +2474,10 @@ fn finish_link_expanded(
         timer.phase("layout");
         bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
         timer.phase("write");
+        if let Some(debug) = &args.separate_debug_file {
+            split_debug_file(&args.output, debug)?;
+            timer.phase("debug-split");
+        }
         if let Some(plugin) = &mut lto {
             plugin.cleanup();
             timer.phase("lto-cleanup");
@@ -2660,6 +2692,10 @@ fn finish_link_expanded(
     }
     report_mem("post-write");
     timer.phase("write");
+    if let Some(debug) = &args.separate_debug_file {
+        split_debug_file(&args.output, debug)?;
+        timer.phase("debug-split");
+    }
 
     // Let the plugin delete its temporary object files now the output exists.
     if let Some(plugin) = &mut lto {

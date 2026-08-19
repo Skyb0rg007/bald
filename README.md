@@ -373,6 +373,11 @@ work.
   `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
   the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
   and speedscope all read (`--time-trace-granularity` drops the short ones)
+- **`--separate-debug-file[=FILE]`** ships the program without its DWARF and
+  puts the DWARF in a file of its own, joined by a `.gnu_debuglink` gdb
+  follows — `objcopy --only-keep-debug` + `--strip-debug` +
+  `--add-gnu-debuglink` in one pass, and both files come out of the same
+  written image, so their addresses agree by construction
 - **`--reproduce=FILE`** writes a tar of every file the link read — archives,
   shared libraries, linker scripts, the `-l` resolutions — beside a
   `response.txt` that re-runs it: unpack it anywhere and `bald @response.txt`
@@ -399,8 +404,7 @@ work.
   option GNU ld documents for an ELF link, and the lld/mold spellings a build
   reaches for, is either implemented, accepted because it describes what bald
   already does, or refused by name with the reason — `--gdb-index`,
-  `--no-define-common`, `--separate-debug-file`, an MRI script, a big-endian
-  output. `--copy-dt-needed-entries` warns rather
+  `--no-define-common`, an MRI script, a big-endian output. `--copy-dt-needed-entries` warns rather
   than pretending: bald resolves against the link line. The 42 PE/COFF-only
   options in ld's help (`--image-base`, `--heap`, `--kill-at`, the
   `--enable-*`/`--disable-*` mingw pairs) are the exception — they still

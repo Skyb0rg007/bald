@@ -555,6 +555,10 @@ pub struct Args {
     pub why_extract: Option<PathBuf>,
     /// `--print-symbol-counts=FILE`: gold's per-file symbol accounting.
     pub print_symbol_counts: Option<PathBuf>,
+    /// `--separate-debug-file[=FILE]`: move the debug sections into a file
+    /// of their own and leave a `.gnu_debuglink` behind. `None` when off;
+    /// the path defaults to `<output>.dbg`.
+    pub separate_debug_file: Option<PathBuf>,
     /// `--reproduce=FILE`: write a tar holding every input and a response
     /// file, so the link can be re-run somewhere else.
     pub reproduce: Option<PathBuf>,
@@ -908,6 +912,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut why_extract: Option<PathBuf> = None;
     let mut print_symbol_counts: Option<PathBuf> = None;
     let mut reproduce: Option<PathBuf> = None;
+    let mut separate_debug_file: Option<PathBuf> = None;
+    let mut separate_debug_on = false;
     let mut wrap: Vec<String> = Vec::new();
     let mut allow_multiple_def = false;
     let mut defsyms: Vec<(String, u64)> = Vec::new();
@@ -1579,6 +1585,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("--print-symbol-counts=") => {
                 print_symbol_counts = Some(PathBuf::from(&s["--print-symbol-counts=".len()..]))
             }
+            "--separate-debug-file" => separate_debug_on = true,
+            s if s.starts_with("--separate-debug-file=") => {
+                separate_debug_on = true;
+                separate_debug_file = Some(PathBuf::from(&s["--separate-debug-file=".len()..]));
+            }
             "--reproduce" => reproduce = Some(PathBuf::from(next(&arg)?.to_string())),
             s if s.starts_with("--reproduce=") => {
                 reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))
@@ -2132,6 +2143,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         bail!("no input files");
     }
     let aux_files = take_aux_files();
+    // Both of these write beside the output when given no path of their own.
+    let separate_debug_file = separate_debug_on.then(|| {
+        separate_debug_file.unwrap_or_else(|| {
+            let mut p = output.clone().into_os_string();
+            p.push(".dbg");
+            PathBuf::from(p)
+        })
+    });
     // --time-trace with no path writes beside the output, as lld does.
     let time_trace = time_trace_on.then(|| {
         time_trace.unwrap_or_else(|| {
@@ -2178,6 +2197,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         why_extract,
         print_symbol_counts,
         reproduce,
+        separate_debug_file,
         aux_files,
         magic,
         unique,
