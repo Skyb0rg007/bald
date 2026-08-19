@@ -142,6 +142,20 @@ pub trait Env {
     fn note_assert(&self, _msg: &str) -> bool {
         true
     }
+    /// Whether a name the script itself assigns LATER may read as zero for
+    /// now.
+    ///
+    /// A script may use a symbol above the assignment that defines it — the
+    /// kernel's `setup.ld` computes `pecompat_fsize` from a `setup_size`
+    /// defined three descriptions further down — and ld resolves that, since
+    /// it finishes the whole script before anyone reads a value. bald walks
+    /// the script to a fixed point instead, so an early pass answers zero
+    /// and a later one sees the real value. Only for names the script does
+    /// assign somewhere: a misspelling has to stay an error rather than
+    /// quietly becoming zero.
+    fn defers(&self, _name: &str) -> bool {
+        false
+    }
     /// `SIZEOF_HEADERS`.
     fn headers_size(&self) -> u64;
     fn max_page_size(&self) -> u64;
@@ -167,6 +181,7 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
         Expr::Dot => env.dot(),
         Expr::Sym(name) => env
             .symbol(name)
+            .or_else(|| env.defers(name).then_some(0))
             .ok_or_else(|| format!("undefined symbol `{name}` in a script expression"))?,
         Expr::Neg(a) => (eval(a, env)? as i64).wrapping_neg() as u64,
         Expr::Not(a) => !eval(a, env)?,
@@ -325,6 +340,47 @@ impl Expr {
     /// one is absolute, whatever its value happens to fall inside — that is
     /// what the function is for, and it is how the kernel's
     /// `init_per_cpu__x = ABSOLUTE(x) + __per_cpu_load` stays absolute.
+    /// Whether this expression's value is tied to a place in the image: the
+    /// location counter, another symbol, or a section's address or size.
+    ///
+    /// GNU ld gives an assigned symbol the section its EXPRESSION belongs
+    /// to, not the section its value happens to land in. `_text = .` is
+    /// relative to the section the dot is in; `real_mode_seg = 0` is
+    /// absolute even though zero is also the address of the first section —
+    /// and the kernel's real-mode relocation tool reads that difference,
+    /// emitting a segment fixup only for the absolute one.
+    pub fn is_place_relative(&self) -> bool {
+        match self {
+            Expr::Dot
+            | Expr::Sym(_)
+            | Expr::Addr(_)
+            | Expr::LoadAddr(_)
+            | Expr::Defined(_)
+            | Expr::SizeOfHeaders => true,
+            // ABSOLUTE() is exactly the instruction to stop being relative.
+            Expr::Absolute(_) => false,
+            Expr::Neg(a)
+            | Expr::Not(a)
+            | Expr::LogicalNot(a)
+            | Expr::SegmentStart(a)
+            | Expr::Assert(a, _)
+            | Expr::DataSegmentEnd(a) => a.is_place_relative(),
+            Expr::Bin(_, a, b)
+            | Expr::Max(a, b)
+            | Expr::Min(a, b)
+            | Expr::DataSegmentAlign(a, b)
+            | Expr::DataSegmentRelroEnd(a, b) => a.is_place_relative() || b.is_place_relative(),
+            Expr::Cond(c, a, b) => {
+                c.is_place_relative() || a.is_place_relative() || b.is_place_relative()
+            }
+            Expr::Align(v, a) => {
+                // `ALIGN(n)` with no value aligns the location counter.
+                v.as_ref().is_none_or(|v| v.is_place_relative()) || a.is_place_relative()
+            }
+            _ => false,
+        }
+    }
+
     pub fn has_absolute(&self) -> bool {
         match self {
             Expr::Absolute(_) => true,
@@ -1032,12 +1088,15 @@ impl Sections {
     /// value exists, so references from objects bind to them.
     /// The names this script assigns with an `ABSOLUTE(...)` in them, which
     /// stay absolute symbols however the image is laid out.
+    /// Symbols whose value is not tied to a place: an `ABSOLUTE()` the
+    /// script asked for, and an assignment whose expression names no
+    /// section, symbol or location counter. Both come out `SHN_ABS`.
     pub fn absolute_symbols(&self) -> Vec<&str> {
         let mut out = Vec::new();
         for cmd in &self.commands {
             let body: &[SecCommand] = match cmd {
                 Command::Assign(a) => {
-                    if !a.is_dot() && a.expr.has_absolute() {
+                    if !a.is_dot() && (a.expr.has_absolute() || !a.expr.is_place_relative()) {
                         out.push(a.name.as_str());
                     }
                     &[]
@@ -1048,7 +1107,7 @@ impl Sections {
             for c in body {
                 if let SecCommand::Assign(a) = c
                     && !a.is_dot()
-                    && a.expr.has_absolute()
+                    && (a.expr.has_absolute() || !a.expr.is_place_relative())
                 {
                     out.push(a.name.as_str());
                 }

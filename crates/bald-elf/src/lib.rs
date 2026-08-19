@@ -8,6 +8,7 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
+pub const ELFCLASS32: u8 = 1;
 pub const ELFCLASS64: u8 = 2;
 pub const ELFDATA2LSB: u8 = 1;
 pub const EV_CURRENT: u8 = 1;
@@ -15,6 +16,7 @@ pub const EV_CURRENT: u8 = 1;
 pub const ET_REL: u16 = 1;
 pub const ET_EXEC: u16 = 2;
 
+pub const EM_386: u16 = 3;
 pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 pub const EM_RISCV: u16 = 243;
@@ -25,6 +27,9 @@ pub enum Arch {
     X86_64,
     Aarch64,
     Riscv64,
+    /// 32-bit x86 (EM_386): the only ELFCLASS32 target, which is why so many
+    /// of the answers below are asked of the architecture at all.
+    X86,
 }
 
 impl Arch {
@@ -33,6 +38,7 @@ impl Arch {
             EM_X86_64 => Some(Arch::X86_64),
             EM_AARCH64 => Some(Arch::Aarch64),
             EM_RISCV => Some(Arch::Riscv64),
+            EM_386 => Some(Arch::X86),
             _ => None,
         }
     }
@@ -41,6 +47,25 @@ impl Arch {
             Arch::X86_64 => EM_X86_64,
             Arch::Aarch64 => EM_AARCH64,
             Arch::Riscv64 => EM_RISCV,
+            Arch::X86 => EM_386,
+        }
+    }
+    /// Whether the target's ELF is ELFCLASS32: half-width addresses, and a
+    /// different size for every structure the linker writes.
+    pub const fn is_32bit(self) -> bool {
+        matches!(self, Arch::X86)
+    }
+    /// The width of a machine word in the output: what a GOT slot holds, and
+    /// what an absolute relocation writes.
+    pub const fn word_size(self) -> u64 {
+        if self.is_32bit() { 4 } else { 8 }
+    }
+    /// Where a non-PIE executable is loaded when nothing says otherwise.
+    /// i386 has its own historical base, and ld still uses it.
+    pub fn default_image_base(self) -> u64 {
+        match self {
+            Arch::X86 => 0x0804_8000,
+            _ => 0x40_0000,
         }
     }
     /// Default maximum page size (segment alignment). aarch64 images use
@@ -48,7 +73,7 @@ impl Arch {
     /// riscv64 uses 4 KiB like x86-64.
     pub fn default_max_page_size(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Riscv64 => 0x1000,
+            Arch::X86_64 | Arch::Riscv64 | Arch::X86 => 0x1000,
             Arch::Aarch64 => 0x1_0000,
         }
     }
@@ -60,6 +85,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_RELATIVE,
             Arch::Aarch64 => R_AARCH64_RELATIVE,
             Arch::Riscv64 => R_RISCV_RELATIVE,
+            Arch::X86 => R_386_RELATIVE,
         }
     }
     pub fn r_glob_dat(self) -> u32 {
@@ -69,6 +95,7 @@ impl Arch {
             // riscv64 has no GLOB_DAT: a GOT entry for an imported symbol is
             // filled by a symbolic R_RISCV_64 dynamic relocation.
             Arch::Riscv64 => R_RISCV_64,
+            Arch::X86 => R_386_GLOB_DAT,
         }
     }
     pub fn r_jump_slot(self) -> u32 {
@@ -76,6 +103,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_JUMP_SLOT,
             Arch::Aarch64 => R_AARCH64_JUMP_SLOT,
             Arch::Riscv64 => R_RISCV_JUMP_SLOT,
+            Arch::X86 => R_386_JMP_SLOT,
         }
     }
     pub fn r_abs64(self) -> u32 {
@@ -83,6 +111,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_64,
             Arch::Aarch64 => R_AARCH64_ABS64,
             Arch::Riscv64 => R_RISCV_64,
+            Arch::X86 => R_386_32,
         }
     }
     pub fn r_copy(self) -> u32 {
@@ -90,6 +119,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_COPY,
             Arch::Aarch64 => R_AARCH64_COPY,
             Arch::Riscv64 => R_RISCV_COPY,
+            Arch::X86 => R_386_COPY,
         }
     }
     pub fn r_irelative(self) -> u32 {
@@ -97,6 +127,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_IRELATIVE,
             Arch::Aarch64 => R_AARCH64_IRELATIVE,
             Arch::Riscv64 => R_RISCV_IRELATIVE,
+            Arch::X86 => R_386_IRELATIVE,
         }
     }
     /// Dynamic relocation writing a symbol's thread-pointer-relative offset
@@ -106,6 +137,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_TPOFF64,
             Arch::Aarch64 => R_AARCH64_TLS_TPREL64,
             Arch::Riscv64 => R_RISCV_TLS_TPREL64,
+            Arch::X86 => R_386_TLS_TPOFF,
         }
     }
     /// Dynamic relocation that resolves a 16-byte TLS descriptor (the loader
@@ -116,6 +148,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_TLSDESC,
             Arch::Aarch64 => R_AARCH64_TLSDESC,
             Arch::Riscv64 => R_RISCV_TLSDESC,
+            Arch::X86 => R_386_TLS_DESC,
         }
     }
     /// Dynamic relocation writing the module id half of a general-dynamic
@@ -125,6 +158,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_DTPMOD64,
             Arch::Aarch64 => R_AARCH64_TLS_DTPMOD64,
             Arch::Riscv64 => R_RISCV_TLS_DTPMOD64,
+            Arch::X86 => R_386_TLS_DTPMOD32,
         }
     }
     /// Dynamic relocation writing the in-block-offset half of a tls_index.
@@ -133,6 +167,7 @@ impl Arch {
             Arch::X86_64 => R_X86_64_DTPOFF64,
             Arch::Aarch64 => R_AARCH64_TLS_DTPREL64,
             Arch::Riscv64 => R_RISCV_TLS_DTPREL64,
+            Arch::X86 => R_386_TLS_DTPOFF32,
         }
     }
     /// Bias applied to a DTV-relative TLS offset.
@@ -143,7 +178,7 @@ impl Arch {
     /// for the first variable in a block; x86-64 and aarch64 have no bias.
     pub fn dtv_bias(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 => 0,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 0,
             Arch::Riscv64 => 0x800,
         }
     }
@@ -151,7 +186,7 @@ impl Arch {
     /// all three. x86-64's PLT0 is 16 bytes; aarch64's and riscv64's are 32.
     pub fn plt0_size(self) -> u64 {
         match self {
-            Arch::X86_64 => 16,
+            Arch::X86_64 | Arch::X86 => 16,
             Arch::Aarch64 | Arch::Riscv64 => 32,
         }
     }
@@ -160,7 +195,7 @@ impl Arch {
     /// link_map — both loader-filled, so its .got.plt[0] is not &_DYNAMIC).
     pub fn got_plt_reserved(self) -> u64 {
         match self {
-            Arch::X86_64 | Arch::Aarch64 => 3,
+            Arch::X86_64 | Arch::Aarch64 | Arch::X86 => 3,
             Arch::Riscv64 => 2,
         }
     }
@@ -468,6 +503,52 @@ pub const R_X86_64_PC16: u32 = 13;
 pub const R_X86_64_8: u32 = 14;
 pub const R_X86_64_PC8: u32 = 15;
 pub const R_X86_64_PC64: u32 = 24;
+// i386 relocations (the psABI's numbering). The 32-bit target uses REL —
+// relocations with the addend in the section content — so every one of these
+// reads its addend from the bytes it is about to overwrite.
+pub const R_386_NONE: u32 = 0;
+pub const R_386_32: u32 = 1;
+pub const R_386_PC32: u32 = 2;
+pub const R_386_GOT32: u32 = 3;
+pub const R_386_PLT32: u32 = 4;
+pub const R_386_COPY: u32 = 5;
+pub const R_386_GLOB_DAT: u32 = 6;
+pub const R_386_JMP_SLOT: u32 = 7;
+pub const R_386_RELATIVE: u32 = 8;
+pub const R_386_GOTOFF: u32 = 9;
+pub const R_386_GOTPC: u32 = 10;
+pub const R_386_32PLT: u32 = 11;
+pub const R_386_TLS_TPOFF: u32 = 14;
+pub const R_386_TLS_IE: u32 = 15;
+pub const R_386_TLS_GOTIE: u32 = 16;
+pub const R_386_TLS_LE: u32 = 17;
+pub const R_386_TLS_GD: u32 = 18;
+pub const R_386_TLS_LDM: u32 = 19;
+pub const R_386_16: u32 = 20;
+pub const R_386_PC16: u32 = 21;
+pub const R_386_8: u32 = 22;
+pub const R_386_PC8: u32 = 23;
+pub const R_386_TLS_GD_32: u32 = 24;
+pub const R_386_TLS_GD_PUSH: u32 = 25;
+pub const R_386_TLS_GD_CALL: u32 = 26;
+pub const R_386_TLS_GD_POP: u32 = 27;
+pub const R_386_TLS_LDM_32: u32 = 28;
+pub const R_386_TLS_LDM_PUSH: u32 = 29;
+pub const R_386_TLS_LDM_CALL: u32 = 30;
+pub const R_386_TLS_LDM_POP: u32 = 31;
+pub const R_386_TLS_LDO_32: u32 = 32;
+pub const R_386_TLS_IE_32: u32 = 33;
+pub const R_386_TLS_LE_32: u32 = 34;
+pub const R_386_TLS_DTPMOD32: u32 = 35;
+pub const R_386_TLS_DTPOFF32: u32 = 36;
+pub const R_386_TLS_TPOFF32: u32 = 37;
+pub const R_386_SIZE32: u32 = 38;
+pub const R_386_TLS_GOTDESC: u32 = 39;
+pub const R_386_TLS_DESC_CALL: u32 = 40;
+pub const R_386_TLS_DESC: u32 = 41;
+pub const R_386_IRELATIVE: u32 = 42;
+pub const R_386_GOT32X: u32 = 43;
+
 pub const R_X86_64_RELATIVE: u32 = 8;
 pub const R_X86_64_IRELATIVE: u32 = 37;
 pub const R_X86_64_GOTPC32: u32 = 26;
@@ -608,6 +689,216 @@ pub struct Ehdr {
     pub e_shentsize: u16,
     pub e_shnum: u16,
     pub e_shstrndx: u16,
+}
+
+/// The ELF32 header structures. bald computes in 64-bit throughout — one
+/// layout, one set of writers — and converts at the single point where the
+/// bytes go out, which is what these are for.
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C, packed)]
+pub struct Ehdr32 {
+    pub e_ident: [u8; 16],
+    pub e_type: u16,
+    pub e_machine: u16,
+    pub e_version: u32,
+    pub e_entry: u32,
+    pub e_phoff: u32,
+    pub e_shoff: u32,
+    pub e_flags: u32,
+    pub e_ehsize: u16,
+    pub e_phentsize: u16,
+    pub e_phnum: u16,
+    pub e_shentsize: u16,
+    pub e_shnum: u16,
+    pub e_shstrndx: u16,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C, packed)]
+pub struct Shdr32 {
+    pub sh_name: u32,
+    pub sh_type: u32,
+    pub sh_flags: u32,
+    pub sh_addr: u32,
+    pub sh_offset: u32,
+    pub sh_size: u32,
+    pub sh_link: u32,
+    pub sh_info: u32,
+    pub sh_addralign: u32,
+    pub sh_entsize: u32,
+}
+
+/// Note the field order: ELF32's program header puts the sizes before the
+/// flags, where ELF64 puts the flags right after the type. Getting this
+/// wrong produces a header every tool reads as garbage.
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C, packed)]
+pub struct Phdr32 {
+    pub p_type: u32,
+    pub p_offset: u32,
+    pub p_vaddr: u32,
+    pub p_paddr: u32,
+    pub p_filesz: u32,
+    pub p_memsz: u32,
+    pub p_flags: u32,
+    pub p_align: u32,
+}
+
+/// And the symbol's, which puts value and size before info/other/shndx.
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C, packed)]
+pub struct Sym32 {
+    pub st_name: u32,
+    pub st_value: u32,
+    pub st_size: u32,
+    pub st_info: u8,
+    pub st_other: u8,
+    pub st_shndx: u16,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C, packed)]
+pub struct Rel32 {
+    pub r_offset: u32,
+    pub r_info: u32,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C, packed)]
+pub struct Rela32 {
+    pub r_offset: u32,
+    pub r_info: u32,
+    pub r_addend: i32,
+}
+
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[repr(C, packed)]
+pub struct Dyn32 {
+    pub d_tag: i32,
+    pub d_val: u32,
+}
+
+pub const EHDR32_SIZE: u64 = 52;
+pub const PHDR32_SIZE: u64 = 32;
+pub const SHDR32_SIZE: u64 = 40;
+pub const SYM32_SIZE: u64 = 16;
+pub const REL32_SIZE: u64 = 8;
+pub const RELA32_SIZE: u64 = 12;
+pub const DYN32_SIZE: u64 = 8;
+
+/// The narrowing conversions, in one place. Every one of them is a
+/// truncation the layout has already made safe: a 32-bit link's addresses,
+/// offsets and sizes are all below 4 GiB because its address space is.
+impl From<&Ehdr> for Ehdr32 {
+    fn from(e: &Ehdr) -> Ehdr32 {
+        let mut ident = e.e_ident;
+        ident[4] = ELFCLASS32;
+        Ehdr32 {
+            e_ident: ident,
+            e_type: e.e_type,
+            e_machine: e.e_machine,
+            e_version: e.e_version,
+            e_entry: e.e_entry as u32,
+            e_phoff: e.e_phoff as u32,
+            e_shoff: e.e_shoff as u32,
+            e_flags: e.e_flags,
+            e_ehsize: EHDR32_SIZE as u16,
+            e_phentsize: if e.e_phnum == 0 {
+                0
+            } else {
+                PHDR32_SIZE as u16
+            },
+            e_phnum: e.e_phnum,
+            e_shentsize: if e.e_shentsize == 0 {
+                0
+            } else {
+                SHDR32_SIZE as u16
+            },
+            e_shnum: e.e_shnum,
+            e_shstrndx: e.e_shstrndx,
+        }
+    }
+}
+
+impl From<&Shdr> for Shdr32 {
+    fn from(s: &Shdr) -> Shdr32 {
+        Shdr32 {
+            sh_name: s.sh_name,
+            sh_type: s.sh_type,
+            sh_flags: s.sh_flags as u32,
+            sh_addr: s.sh_addr as u32,
+            sh_offset: s.sh_offset as u32,
+            sh_size: s.sh_size as u32,
+            sh_link: s.sh_link,
+            sh_info: s.sh_info,
+            sh_addralign: s.sh_addralign as u32,
+            sh_entsize: s.sh_entsize as u32,
+        }
+    }
+}
+
+impl From<&Phdr> for Phdr32 {
+    fn from(p: &Phdr) -> Phdr32 {
+        Phdr32 {
+            p_type: p.p_type,
+            p_offset: p.p_offset as u32,
+            p_vaddr: p.p_vaddr as u32,
+            p_paddr: p.p_paddr as u32,
+            p_filesz: p.p_filesz as u32,
+            p_memsz: p.p_memsz as u32,
+            p_flags: p.p_flags,
+            p_align: p.p_align as u32,
+        }
+    }
+}
+
+impl From<&Sym> for Sym32 {
+    fn from(s: &Sym) -> Sym32 {
+        Sym32 {
+            st_name: s.st_name,
+            st_value: s.st_value as u32,
+            st_size: s.st_size as u32,
+            st_info: s.st_info,
+            st_other: s.st_other,
+            st_shndx: s.st_shndx,
+        }
+    }
+}
+
+impl From<&Dyn> for Dyn32 {
+    fn from(d: &Dyn) -> Dyn32 {
+        Dyn32 {
+            d_tag: d.d_tag as i32,
+            d_val: d.d_val as u32,
+        }
+    }
+}
+
+/// A 64-bit RELA becomes a 32-bit REL: i386's relocations carry their addend
+/// in the section content, which is where it came from when the input was
+/// widened and where it still is.
+impl From<&Rela> for Rel32 {
+    fn from(r: &Rela) -> Rel32 {
+        Rel32 {
+            r_offset: r.r_offset as u32,
+            r_info: (r.sym() << 8) | (r.rtype() & 0xff),
+        }
+    }
+}
+
+impl Rel32 {
+    pub fn new(offset: u64, sym: u32, ty: u32) -> Rel32 {
+        Rel32 {
+            r_offset: offset as u32,
+            r_info: (sym << 8) | (ty & 0xff),
+        }
+    }
+    pub fn sym(&self) -> u32 {
+        self.r_info >> 8
+    }
+    pub fn rel_type(&self) -> u32 {
+        self.r_info & 0xff
+    }
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -958,7 +1249,7 @@ pub fn code_fill(arch: Arch, dst: &mut [u8]) {
         // The multi-byte no-ops binutils emits, longest first. Ten is the
         // longest form it uses, and a 13-byte gap comes out as 10 + 3 —
         // which is what ld writes.
-        Arch::X86_64 => {
+        Arch::X86_64 | Arch::X86 => {
             const NOPS: [&[u8]; 10] = [
                 &[0x90],
                 &[0x66, 0x90],

@@ -3081,8 +3081,8 @@ fn parse_dylib_version(v: &str) -> Result<u32> {
 /// Accept a linker emulation name for one of bald's supported targets.
 fn check_emulation(emu: &str) -> Result<()> {
     match emu {
-        "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" => Ok(()),
-        other => bail!("unsupported emulation {other} (x86-64, aarch64, riscv64)"),
+        "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386" => Ok(()),
+        other => bail!("unsupported emulation {other} (x86-64, aarch64, riscv64, i386)"),
     }
 }
 
@@ -3734,7 +3734,10 @@ mod tests {
     #[test]
     fn emulation_and_unknown_flags() {
         assert!(p(&["-m", "elf_x86_64", "o.o"]).is_ok());
-        assert!(p(&["-m", "elf_i386", "o.o"]).is_err()); // unsupported target
+        // The 32-bit target is real now; what it does not do (dynamic
+        // linking) is refused later, where the link knows it is dynamic.
+        assert!(p(&["-m", "elf_i386", "o.o"]).is_ok());
+        assert!(p(&["-m", "elf32_x86_64", "o.o"]).is_err()); // x32, which bald has not
         assert!(p(&["--totally-unknown-flag", "o.o"]).is_err());
         // Cross-target emulations the GCC driver passes, in the joined `-m<emu>`
         // spelling it uses — aarch64 and riscv64 must be accepted, not just x86.

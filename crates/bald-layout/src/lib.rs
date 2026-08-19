@@ -466,13 +466,14 @@ fn assign_addresses(
         ..
     } = *opts;
     let pic = pie || shared;
-    // Default load address for a fixed-position (non-PIC) image. GNU ld uses a
-    // per-target default; riscv64 links non-PIE executables at 0x10000, not the
-    // 0x400000 used by x86-64/aarch64. An explicit -Ttext-segment overrides.
-    let default_base = if opts.arch == Arch::Riscv64 {
-        0x1_0000
-    } else {
-        BASE_ADDR
+    // An explicit -Ttext-segment overrides.
+    // Default load address for a fixed-position (non-PIC) image. GNU ld uses
+    // a per-target default: riscv64 links non-PIE executables at 0x10000 and
+    // i386 at 0x08048000, not the 0x400000 x86-64 and aarch64 use.
+    let default_base = match opts.arch {
+        Arch::Riscv64 => 0x1_0000,
+        Arch::X86 => Arch::X86.default_image_base(),
+        _ => BASE_ADDR,
     };
     let base: u64 = if pic {
         0
@@ -547,18 +548,27 @@ fn assign_addresses(
         targets
             .into_iter()
             .map(|(target, n)| {
+                // i386 emits REL, and the name has to say so: a reader that
+                // finds `.rela.text` holding eight-byte entries is being
+                // lied to, and `arch/x86/tools/relocs` is exactly such a
+                // reader.
+                let (prefix, entsize, sh_type) = if arch.is_32bit() {
+                    (b".rel".as_slice(), bald_elf::REL32_SIZE, SHT_REL)
+                } else {
+                    (b".rela".as_slice(), size_of::<Rela>() as u64, SHT_RELA)
+                };
                 let name: &'static [u8] = Box::leak(
-                    [b".rela", outsecs[target as usize].name].concat().into_boxed_slice(),
+                    [prefix, outsecs[target as usize].name].concat().into_boxed_slice(),
                 );
                 let idx = outsecs.len() as u32;
                 outsecs.push(OutputSection {
                     name,
                     // SHF_INFO_LINK: sh_info names the section these relocate.
                     flags: SHF_INFO_LINK,
-                    sh_type: SHT_RELA,
-                    align: 8,
-                    size: (n * size_of::<Rela>()) as u64,
-                    entsize: size_of::<Rela>() as u64,
+                    sh_type,
+                    align: arch.word_size(),
+                    size: n as u64 * entsize,
+                    entsize,
                     addr: 0,
                     lma: 0,
                     offset: 0,
@@ -743,6 +753,7 @@ fn assign_addresses(
             base,
             page,
             extra_phdrs,
+            arch,
         )?),
         None => None,
     };
@@ -839,7 +850,7 @@ fn assign_addresses(
     // the first segment so the kernel maps them along with the first page.
     let headers_size = match &script_plan {
         Some(p) => p.headers_size,
-        None => EHDR_SIZE + phnum * PHDR_SIZE,
+        None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
     let mut vaddr = base + headers_size;
     let mut off = headers_size;
@@ -1126,7 +1137,8 @@ fn assign_addresses(
     let tp_addr = tls
         .map(|t| match arch {
             Arch::Aarch64 => t.vaddr - align_up(TCB_SIZE_AARCH64, t.align),
-            Arch::X86_64 => align_up(t.vaddr + t.memsz, t.align),
+            // i386 is variant 2 as well: TP at the end of the block.
+            Arch::X86_64 | Arch::X86 => align_up(t.vaddr + t.memsz, t.align),
             Arch::Riscv64 => t.vaddr,
         })
         .unwrap_or(0);

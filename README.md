@@ -394,6 +394,16 @@ work.
   globals; the default keeps them, as GNU ld does
 - **`--undefined-glob=<pattern>`**, `-u` over a glob, and `--error-limit=N`
   for the length of an error list
+- **32-bit x86 (`-m elf_i386`)**: ELFCLASS32 objects in, an ELFCLASS32 image
+  out, i386 relocations applied — static executables, `-r` output with the
+  REL relocations i386 uses, `--emit-relocs`, linker scripts, and the GOT
+  that position-independent 32-bit code addresses everything through. The
+  tests run what they link, on the host. What it does not do is the dynamic
+  half (no PLT, no loader-filled GOT), and that is refused by name rather
+  than half-written. The kernel's real-mode trampoline and `setup.elf` —
+  both `-m elf_i386` — are bald's now, and the relocation table its
+  `arch/x86/tools/relocs` reads out of the trampoline is byte-identical to
+  the one ld produces
 - **Call-graph ordering** (`--call-graph-profile-sort`, on by default as in
   lld, and `--call-graph-ordering-file`): the measured call counts a profiled
   build leaves in `.llvm.call-graph-profile` cluster hot callers with their

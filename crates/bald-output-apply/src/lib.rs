@@ -3,6 +3,8 @@
 //! copied and fixed up here too. Byte-level write helpers live here so the
 //! dynamic-table writer shares one definition.
 
+pub mod i386;
+
 use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
@@ -89,15 +91,24 @@ pub fn apply_relocations(
     // link), and the compile-time split also drops the entire aarch64
     // block out of the x86-64 instantiation's hot loop.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<true, false, false>(job, dst, obj, resolution, layout, src)
+    } else if layout.arch == Arch::X86 {
+        // i386 shares this loop's prologue — symbol values, merge fragments,
+        // deferred-value checks are all class-independent — and differs only
+        // in the arithmetic at the end.
+        if layout.many_merge_frags {
+            apply_relocations_arch::<false, true, true>(job, dst, obj, resolution, layout, src)
+        } else {
+            apply_relocations_arch::<false, false, true>(job, dst, obj, resolution, layout, src)
+        }
     } else if layout.many_merge_frags {
-        apply_relocations_arch::<false, true>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, true, false>(job, dst, obj, resolution, layout, src)
     } else {
-        apply_relocations_arch::<false, false>(job, dst, obj, resolution, layout, src)
+        apply_relocations_arch::<false, false, false>(job, dst, obj, resolution, layout, src)
     }
 }
 
-fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
+fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: bool>(
     job: &Job,
     dst: &mut [u8],
     obj: &ObjectFile,
@@ -210,6 +221,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
         i += 1;
         let off = rela.r_offset as usize;
         let rtype = rela.rtype();
+        // R_X86_64_NONE and R_386_NONE are both zero.
         if rtype == R_X86_64_NONE {
             continue;
         }
@@ -448,6 +460,35 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool>(
                 layout.shared,
                 got_slot,
                 layout.got_addr,
+                &err_ctx,
+            )?;
+            continue;
+        }
+
+        if X86 {
+            let err_ctx = |what: &str| reloc_err(obj, rtype, sym_idx, what);
+            // The GOT-relative forms name a slot allocated during the scan.
+            let got_slot = match rtype {
+                R_386_GOT32 | R_386_GOT32X => {
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    Some(layout.got_addr + layout.got.offset_of(GotEntry::Addr(t)))
+                }
+                R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
+                    let t = got_target(job.file, obj, resolution, rela.sym())?;
+                    Some(layout.got_addr + layout.got.offset_of(GotEntry::TpOff(t)))
+                }
+                _ => None,
+            };
+            i386::apply(
+                dst,
+                off,
+                rtype,
+                s,
+                a,
+                p,
+                tp,
+                layout.got_addr as i64,
+                got_slot,
                 &err_ctx,
             )?;
             continue;
@@ -878,6 +919,13 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_X86_64_PC32 | R_X86_64_PLT32 => EhReloc::Pc32,
             R_X86_64_32 => EhReloc::Abs32,
             R_X86_64_32S => EhReloc::Abs32S,
+            _ => return None,
+        },
+        // i386's .eh_frame is PC-relative 32-bit throughout, and an absolute
+        // pointer where the CIE says so.
+        Arch::X86 => match rt {
+            R_386_32 => EhReloc::Abs32,
+            R_386_PC32 | R_386_PLT32 => EhReloc::Pc32,
             _ => return None,
         },
         Arch::Aarch64 => match rt {

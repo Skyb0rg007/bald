@@ -2118,6 +2118,29 @@ fn finish_link_expanded(
     if args.execute_only && arch != bald_elf::Arch::Aarch64 {
         anyhow::bail!("--execute-only is only supported on aarch64 targets");
     }
+    // The 32-bit target links static images: ELF32 in, ELF32 out, i386
+    // relocations applied. What it does not have is the dynamic half — no
+    // PLT, no GOT filled by a loader, no .rel.dyn — and a linker that wrote
+    // one anyway would produce a program that starts and then jumps into
+    // nothing. Say so here rather than at the first relocation that needs it.
+    if arch == bald_elf::Arch::X86 {
+        let reason = if args.shared {
+            Some("-shared")
+        } else if args.pie {
+            Some("-pie")
+        } else if !dsos.is_empty() {
+            Some("a shared library on the link line")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            anyhow::bail!(
+                "i386 dynamic linking is not implemented ({reason}); bald's 32-bit \
+                 target links static images"
+            );
+        }
+
+    }
 
     if let Some(bad) = files
         .iter()
@@ -2142,6 +2165,9 @@ fn finish_link_expanded(
             bald_elf::Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
             bald_elf::Arch::Aarch64 => want.contains("aarch64"),
             bald_elf::Arch::Riscv64 => want.contains("riscv"),
+            // ld's name for the 32-bit target is "elf32-i386"; a script
+            // written for x86-64 says "x86-64" and must not be applied here.
+            bald_elf::Arch::X86 => want.contains("i386") || want.contains("i386"),
         };
         if !ok {
             anyhow::bail!("the linker script is written for {want}, but this link is {arch:?}");

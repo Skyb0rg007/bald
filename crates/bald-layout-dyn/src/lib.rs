@@ -720,7 +720,7 @@ pub fn build_dynamic_shape(
         per_file_got,
     } = pre;
     smark("exports+preempt+scan");
-    let mut got = GotTable::default();
+    let mut got = GotTable::new(opts.arch);
     let mut iplt = IpltTable::default();
     // Per-import reference flags: (direct, got, tls, plt_call, abs_ref).
     #[derive(Default, Clone, Copy)]

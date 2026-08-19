@@ -13,7 +13,7 @@ use bald_elf::*;
 use rustc_hash::FxHashMap;
 use bald_input::FileRef;
 use bald_layout_bin::Bin;
-use bald_layout_types::{DROPPED, EHDR_SIZE, SHDR_SIZE};
+use bald_layout_types::{DROPPED, EHDR_SIZE, ehdr_size, shdr_size, sym_size};
 use bald_resolve::{Definition, Resolution};
 use std::path::Path;
 
@@ -407,6 +407,20 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         shstrtab.extend_from_slice(osec.name);
         shstrtab.push(0);
     }
+    // The machine the inputs are for, settled before any offset is computed:
+    // a 32-bit output's every table is a different size.
+    let arch = files
+        .iter()
+        .find_map(|f| Arch::from_machine(f.e_machine))
+        .unwrap_or(Arch::X86_64);
+    let class32 = arch.is_32bit();
+    // i386 relocations are REL: eight bytes, and the addend stays in the
+    // section content where it has been since the input was widened.
+    let rel_entsize = if class32 {
+        REL32_SIZE
+    } else {
+        std::mem::size_of::<Rela>() as u64
+    };
     let stack_note_name = shstrtab.len() as u32;
     shstrtab.extend_from_slice(b".note.GNU-stack\0");
     let group_name = shstrtab.len() as u32;
@@ -417,7 +431,9 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             rela_name_off.push(0);
         } else {
             rela_name_off.push(shstrtab.len() as u32);
-            shstrtab.extend_from_slice(b".rela");
+            // The name says which form the table is in, and a reader that
+            // finds `.rela.text` holding REL entries has been lied to.
+            shstrtab.extend_from_slice(if class32 { b".rel".as_slice() } else { b".rela" });
             shstrtab.extend_from_slice(osec.name);
             shstrtab.push(0);
         }
@@ -433,7 +449,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         shstrtab.extend_from_slice(b".symtab_shndx\0");
     }
 
-    let mut off = EHDR_SIZE;
+    let mut off = ehdr_size(arch);
     let mut sec_off = Vec::with_capacity(n_content);
     for osec in outsecs.iter() {
         if osec.is_nobits() {
@@ -448,7 +464,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     off = align_up(off, 8);
     for relas in &out_relas {
         rela_off.push(off);
-        off += (relas.len() * std::mem::size_of::<Rela>()) as u64;
+        off += relas.len() as u64 * rel_entsize;
     }
     // Assign header indices to the non-empty rela tables, then complete
     // each group's member list with its sections' rela headers.
@@ -479,7 +495,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         off += 4 + members.len() as u64 * 4;
     }
     let symtab_off = align_up(off, 8);
-    let symtab_size = (syms.len() * std::mem::size_of::<Sym>()) as u64;
+    let symtab_size = syms.len() as u64 * sym_size(arch);
     let strtab_off = symtab_off + symtab_size;
     let shstrtab_off = strtab_off + strtab.len() as u64;
     let xindex_off = align_up(shstrtab_off + shstrtab.len() as u64, 4);
@@ -494,7 +510,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     let n_rela_secs = out_relas.iter().filter(|r| !r.is_empty()).count();
     let shnum = 1 + n_groups + n_content + 1 + n_rela_secs + 3 + needs_xindex as usize;
     let shstrndx = shnum - 1 - needs_xindex as usize;
-    let total = shoff + (shnum as u64) * SHDR_SIZE;
+    let total = shoff + (shnum as u64) * shdr_size(arch);
 
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -508,12 +524,6 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         .with_context(|| format!("cannot mmap output file {}", path.display()))?;
     let out: &mut [u8] = &mut map;
 
-    // The machine the inputs are for. A relocatable output is an input to a
-    // later link, and one that names the wrong machine is refused by it.
-    let arch = files
-        .iter()
-        .find_map(|f| Arch::from_machine(f.e_machine))
-        .unwrap_or(Arch::X86_64);
 
     // Section contents. Padding between contributions of an executable
     // section is filled with no-ops rather than left zero: a reader that
@@ -561,9 +571,19 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     }
     // Relocation tables, symtab, string tables.
     for (i, relas) in out_relas.iter().enumerate() {
-        let bytes: &[u8] = bytemuck::cast_slice(relas);
         let o = rela_off[i] as usize;
-        out[o..o + bytes.len()].copy_from_slice(bytes);
+        if class32 {
+            // Back to REL. The addend was read out of the section content
+            // when the input was widened, and the content still holds it —
+            // untouched, because a relocatable link copies rather than
+            // applies — so dropping the field here loses nothing.
+            let narrowed: Vec<Rel32> = relas.iter().map(Rel32::from).collect();
+            let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
+            out[o..o + bytes.len()].copy_from_slice(bytes);
+        } else {
+            let bytes: &[u8] = bytemuck::cast_slice(relas);
+            out[o..o + bytes.len()].copy_from_slice(bytes);
+        }
     }
     for ((_, members), &goff) in groups.iter().zip(&group_off) {
         let mut o = goff as usize;
@@ -574,7 +594,13 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             o += 4;
         }
     }
-    let sym_bytes: &[u8] = bytemuck::cast_slice(&syms);
+    let narrowed_syms: Vec<Sym32>;
+    let sym_bytes: &[u8] = if class32 {
+        narrowed_syms = syms.iter().map(Sym32::from).collect();
+        bytemuck::cast_slice(&narrowed_syms)
+    } else {
+        bytemuck::cast_slice(&syms)
+    };
     out[symtab_off as usize..symtab_off as usize + sym_bytes.len()].copy_from_slice(sym_bytes);
     out[strtab_off as usize..strtab_off as usize + strtab.len()].copy_from_slice(&strtab);
     out[shstrtab_off as usize..shstrtab_off as usize + shstrtab.len()].copy_from_slice(&shstrtab);
@@ -608,10 +634,10 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         e_phoff: 0,
         e_shoff: shoff,
         e_flags: 0,
-        e_ehsize: EHDR_SIZE as u16,
+        e_ehsize: ehdr_size(arch) as u16,
         e_phentsize: 0,
         e_phnum: 0,
-        e_shentsize: SHDR_SIZE as u16,
+        e_shentsize: shdr_size(arch) as u16,
         // Past SHN_LORESERVE both fields escape into section header 0,
         // filled in below. A plain `as u16` here wrapped 70,013 sections to
         // 4,477 and produced an object readelf could not name a section in.
@@ -626,7 +652,12 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             shstrndx as u16
         },
     };
-    out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
+    if class32 {
+        let narrow = Ehdr32::from(&ehdr);
+        out[..ehdr_size(arch) as usize].copy_from_slice(bytemuck::bytes_of(&narrow));
+    } else {
+        out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
+    }
 
     // Section headers.
     let symtab_shndx = (shnum - 3 - needs_xindex as usize) as u32;
@@ -678,7 +709,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         }
         shdrs.push(Shdr {
             sh_name: rela_name_off[i],
-            sh_type: SHT_RELA,
+            sh_type: if class32 { SHT_REL } else { SHT_RELA },
             // A relocation section belongs to the same COMDAT group its
             // target does — it is listed as a member of that group — and ELF
             // requires every member to carry SHF_GROUP. Bald listed them and
@@ -686,11 +717,11 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             sh_flags: SHF_INFO_LINK | (outsecs[i].flags & SHF_GROUP),
             sh_addr: 0,
             sh_offset: rela_off[i],
-            sh_size: (relas.len() * std::mem::size_of::<Rela>()) as u64,
+            sh_size: relas.len() as u64 * rel_entsize,
             sh_link: symtab_shndx,
             sh_info: shndx_of[i] as u32,
-            sh_addralign: 8,
-            sh_entsize: std::mem::size_of::<Rela>() as u64,
+            sh_addralign: arch.word_size(),
+            sh_entsize: rel_entsize,
         });
     }
     shdrs.push(Shdr {
@@ -702,8 +733,8 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         sh_size: symtab_size,
         sh_link: symtab_shndx + 1, // .strtab follows
         sh_info: first_global,
-        sh_addralign: 8,
-        sh_entsize: std::mem::size_of::<Sym>() as u64,
+        sh_addralign: arch.word_size(),
+        sh_entsize: sym_size(arch),
     });
     shdrs.push(Shdr {
         sh_name: strtab_name,
@@ -752,7 +783,13 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         shdrs[0].sh_link = shstrndx as u32;
     }
     debug_assert_eq!(shdrs.len(), shnum, "section header count");
-    let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
+    let narrowed_shdrs: Vec<Shdr32>;
+    let shdr_bytes: &[u8] = if class32 {
+        narrowed_shdrs = shdrs.iter().map(Shdr32::from).collect();
+        bytemuck::cast_slice(&narrowed_shdrs)
+    } else {
+        bytemuck::cast_slice(&shdrs)
+    };
     out[shoff as usize..shoff as usize + shdr_bytes.len()].copy_from_slice(shdr_bytes);
     Ok(())
 }

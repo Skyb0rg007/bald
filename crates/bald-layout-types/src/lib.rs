@@ -16,6 +16,26 @@ pub const EHDR_SIZE: u64 = 64;
 pub const PHDR_SIZE: u64 = 56;
 pub const SHDR_SIZE: u64 = 64;
 
+/// The same three, and the symbol entry, at the width the target writes.
+///
+/// bald lays out and computes in 64 bits whatever the target is; these are
+/// the sizes of what actually reaches the file, which is where the two
+/// classes differ. Keeping them as functions of the architecture — rather
+/// than a second set of constants — means a 32-bit link cannot silently use
+/// a 64-bit size somewhere the compiler would not notice.
+pub const fn ehdr_size(arch: bald_elf::Arch) -> u64 {
+    if arch.is_32bit() { 52 } else { EHDR_SIZE }
+}
+pub const fn phdr_size(arch: bald_elf::Arch) -> u64 {
+    if arch.is_32bit() { 32 } else { PHDR_SIZE }
+}
+pub const fn shdr_size(arch: bald_elf::Arch) -> u64 {
+    if arch.is_32bit() { 40 } else { SHDR_SIZE }
+}
+pub const fn sym_size(arch: bald_elf::Arch) -> u64 {
+    if arch.is_32bit() { 16 } else { 24 }
+}
+
 pub const DROPPED: u32 = u32::MAX;
 /// Placement marker for input .eh_frame sections: they are not copied
 /// wholesale but rebuilt fragment by fragment (see eh_frame.rs).
@@ -235,10 +255,12 @@ pub enum GotEntry {
 }
 
 impl GotEntry {
-    pub fn size(self) -> u64 {
+    /// How many bytes this entry occupies, at the target's word size: one
+    /// word for an address or a TP offset, two for the pairs.
+    pub fn size(self, word: u64) -> u64 {
         match self {
-            GotEntry::Addr(_) | GotEntry::TpOff(_) => 8,
-            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => 16,
+            GotEntry::Addr(_) | GotEntry::TpOff(_) => word,
+            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => word * 2,
         }
     }
 }
@@ -251,14 +273,23 @@ pub struct GotTable {
     pub entries: Vec<(GotEntry, u64)>,
     /// Total .got size in bytes.
     pub size: u64,
+    /// The target's word size: 4 on i386, 8 elsewhere. A GOT of the wrong
+    /// stride is a table the code indexes past.
+    pub word: u64,
 }
 
 impl GotTable {
+    pub fn new(arch: bald_elf::Arch) -> GotTable {
+        GotTable {
+            word: arch.word_size(),
+            ..Default::default()
+        }
+    }
     pub fn add(&mut self, entry: GotEntry) {
         if let std::collections::hash_map::Entry::Vacant(e) = self.offsets.entry(entry) {
             e.insert(self.size);
             self.entries.push((entry, self.size));
-            self.size += entry.size();
+            self.size += entry.size(self.word);
         }
     }
     /// Byte offset of an entry recorded during the scan. Panics on a missing

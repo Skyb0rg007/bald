@@ -19,6 +19,7 @@ use bald_elf::*;
 use bald_input::FileRef;
 use bald_layout_types::{
     DROPPED, EH_FRAME_SEC, EHDR_SIZE, FragMap, GotTarget, Layout, MERGE_SEC, PHDR_SIZE, SHDR_SIZE,
+    ehdr_size, phdr_size, shdr_size, sym_size,
 };
 use bald_output_apply::{Job, apply_relocations, write_eh_frame, write32, write64};
 use bald_output_dyn::write_dynamic;
@@ -298,7 +299,7 @@ pub fn write(
     } else {
         let names: usize = local_meta.iter().sum::<usize>() + global_meta.iter().sum::<usize>();
         (
-            ((1 + n_locals + global_syms.len()) * size_of::<Sym>()) as u64,
+            (1 + n_locals as u64 + global_syms.len() as u64) * sym_size(layout.arch),
             (1 + names) as u64,
             (1 + n_locals) as u32,
         )
@@ -347,7 +348,7 @@ pub fn write(
     let total_size = if no_shdrs {
         symtab_off
     } else {
-        shoff + shnum * SHDR_SIZE
+        shoff + shnum * shdr_size(layout.arch)
     };
 
     file.set_len(total_size)?;
@@ -1116,11 +1117,18 @@ pub fn write(
                         bald_resolve::Definition::Dynamic { .. }
                     ))
                 };
+                // A slot is one target word wide, and the value is written
+                // at that width: an i386 GOT of 8-byte entries would be a
+                // table the code indexes straight past.
+                let word = layout.arch.word_size() as usize;
+                let put = |out: &mut [u8], at: usize, v: u64| {
+                    out[at..at + word].copy_from_slice(&v.to_le_bytes()[..word]);
+                };
                 for &(entry, goff) in &layout.got.entries {
                     let off = (osec.offset + goff) as usize;
                     match entry {
                         bald_layout_types::GotEntry::Addr(t) => {
-                            out[off..off + 8].copy_from_slice(&target_value(t).to_le_bytes());
+                            put(out, off, target_value(t));
                         }
                         // Loader-filled TP offsets stay zero: every one in a shared
                         // library (the module's TP offset is a load-time fact) and
@@ -1128,7 +1136,7 @@ pub fn write(
                         bald_layout_types::GotEntry::TpOff(t) => {
                             if !(layout.shared || dynamic_target(t)) {
                                 let v = target_value(t).wrapping_sub(layout.tp_addr);
-                                out[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                                put(out, off, v);
                             }
                         }
                         // tls_index: the module id is always loader-filled
@@ -1144,7 +1152,7 @@ pub fn write(
                                 let v = target_value(t)
                                     .wrapping_sub(tls_base)
                                     .wrapping_sub(layout.arch.dtv_bias());
-                                out[off + 8..off + 16].copy_from_slice(&v.to_le_bytes());
+                                put(out, off + word, v);
                             }
                         }
                         bald_layout_types::GotEntry::TlsLdIndex => {}
@@ -1454,20 +1462,24 @@ pub fn write(
             // append put them (same file-then-global order).
             let (sym_region, str_region) =
                 tail[..(shstrtab_off - symtab_off) as usize].split_at_mut(symtab_size as usize);
-            let sym_dst: &mut [Sym] = bytemuck::cast_slice_mut(sym_region);
+            // One entry's width in the FILE, which is the only place the two
+            // ELF classes differ here: the table is built out of 64-bit
+            // symbols either way and narrowed as each is stored.
+            let stride = sym_size(layout.arch) as usize;
+            let class32 = layout.arch.is_32bit();
             // On a reused mapping nothing is pre-zeroed: the null symbol,
             // the strtab's leading NUL, and every terminator are written
             // explicitly (free on a fresh mapping, required on reuse).
-            sym_dst[0] = bytemuck::Zeroable::zeroed();
+            sym_region[..stride].fill(0);
             str_region[0] = 0;
-            struct TailView(*mut Sym, *mut u8);
+            struct TailView(*mut u8, *mut u8);
             unsafe impl Sync for TailView {}
             impl TailView {
-                fn ptrs(&self) -> (*mut Sym, *mut u8) {
+                fn ptrs(&self) -> (*mut u8, *mut u8) {
                     (self.0, self.1)
                 }
             }
-            let view = TailView(sym_dst.as_mut_ptr(), str_region.as_mut_ptr());
+            let view = TailView(sym_region.as_mut_ptr(), str_region.as_mut_ptr());
             let mut units: Vec<(&[(Sym, &'static [u8])], usize, usize)> =
                 Vec::with_capacity(local_chunks.len() + global_meta.len());
             let (mut si, mut so) = (1usize, 1usize);
@@ -1515,7 +1527,12 @@ pub fn write(
                             }
                         }
                         strp.add(so + n).write(0);
-                        symp.add(si).write(sym);
+                        let slot = symp.add(si * stride);
+                        if class32 {
+                            slot.cast::<Sym32>().write_unaligned(Sym32::from(&sym));
+                        } else {
+                            slot.cast::<Sym>().write_unaligned(sym);
+                        }
                     }
                     so += name.len() + 1;
                     si += 1;
@@ -1569,7 +1586,11 @@ pub fn write(
                 if let Some(&target) = emit_target.get(&i) {
                     shdrs.push(Shdr {
                         sh_name: name_offsets[k],
-                        sh_type: SHT_RELA,
+                        sh_type: if layout.arch.is_32bit() {
+                            SHT_REL
+                        } else {
+                            SHT_RELA
+                        },
                         sh_flags: osec.flags,
                         sh_addr: 0,
                         sh_offset: osec.offset,
@@ -1577,13 +1598,21 @@ pub fn write(
                         sh_link: symtab_shndx,
                         sh_info: target,
                         sh_addralign: osec.align,
-                        sh_entsize: size_of::<Rela>() as u64,
+                        // i386 emits REL here, eight bytes an entry.
+                        sh_entsize: if layout.arch.is_32bit() {
+                            REL32_SIZE
+                        } else {
+                            size_of::<Rela>() as u64
+                        },
                     });
                     continue;
                 }
+                let word = layout.arch.word_size();
                 let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
-                    SHT_DYNSYM => (dynstr_shndx, 1, 24),
-                    SHT_RELA => (dynsym_shndx, 0, 24),
+                    SHT_DYNSYM => (dynstr_shndx, 1, sym_size(layout.arch)),
+                    // A 32-bit image's dynamic relocations are REL: eight
+                    // bytes, addend in the content.
+                    SHT_RELA => (dynsym_shndx, 0, if word == 4 { 8 } else { 24 }),
                     // .relr.dyn: 8-byte entries, no symbol table (relative only).
                     // sh_entsize MUST be 8 — bfd (gdb/objdump/strip) rejects the
                     // whole file as "not recognized" if a SHT_RELR section has
@@ -1591,7 +1620,7 @@ pub fn write(
                     SHT_RELR | SHT_ANDROID_RELR => (0, 0, 8),
                     SHT_HASH => (dynsym_shndx, 0, 4),
                     SHT_GNU_HASH => (dynsym_shndx, 0, 0),
-                    SHT_DYNAMIC => (dynstr_shndx, 0, 16),
+                    SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),
                     SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
                     // sh_info = number of Verneed entries.
                     SHT_GNU_VERNEED => (
@@ -1650,8 +1679,8 @@ pub fn write(
                 sh_size: symtab_size,
                 sh_link: strtab_shndx,
                 sh_info: first_global,
-                sh_addralign: 8,
-                sh_entsize: std::mem::size_of::<Sym>() as u64,
+                sh_addralign: layout.arch.word_size(),
+                sh_entsize: sym_size(layout.arch),
             });
             shdrs.push(Shdr {
                 sh_name: strtab_name,
@@ -1677,7 +1706,13 @@ pub fn write(
                 sh_addralign: 1,
                 sh_entsize: 0,
             });
-            let shdr_bytes: &[u8] = bytemuck::cast_slice(&shdrs);
+            let narrowed: Vec<Shdr32>;
+            let shdr_bytes: &[u8] = if layout.arch.is_32bit() {
+                narrowed = shdrs.iter().map(Shdr32::from).collect();
+                bytemuck::cast_slice(&narrowed)
+            } else {
+                bytemuck::cast_slice(&shdrs)
+            };
             tail[shoff as usize - tail_off..shoff as usize - tail_off + shdr_bytes.len()]
                 .copy_from_slice(shdr_bytes);
         }
@@ -1803,7 +1838,16 @@ pub fn write(
     for (rela_sec, _, entries) in &layout.emit_relocs {
         let osec = &layout.outsecs[*rela_sec as usize];
         let start = osec.offset as usize;
-        let bytes: &[u8] = bytemuck::cast_slice(entries);
+        let narrowed: Vec<Rel32>;
+        let bytes: &[u8] = if layout.arch.is_32bit() {
+            // REL, with the addend left in the section content — which is
+            // where it already is, since applying a relocation writes over
+            // exactly those bytes.
+            narrowed = entries.iter().map(Rel32::from).collect();
+            bytemuck::cast_slice(&narrowed)
+        } else {
+            bytemuck::cast_slice(entries)
+        };
         if start + bytes.len() <= out.len() {
             out[start..start + bytes.len()].copy_from_slice(bytes);
         }
@@ -1937,6 +1981,11 @@ pub fn write(
 }
 
 fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
+    // Everything below is built as 64-bit ELF and narrowed on the way out,
+    // so there is one description of the image and one place where its class
+    // is decided.
+    let arch = layout.arch;
+    let (ehdr_len, phdr_len) = (ehdr_size(arch), phdr_size(arch));
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
     ident[4] = ELFCLASS64;
@@ -1953,27 +2002,30 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
         e_machine: layout.arch.e_machine(),
         e_version: 1,
         e_entry: layout.entry_addr,
-        e_phoff: EHDR_SIZE,
+        e_phoff: ehdr_len,
         e_shoff: shoff,
         e_flags: layout.e_flags,
-        e_ehsize: EHDR_SIZE as u16,
-        e_phentsize: PHDR_SIZE as u16,
+        e_ehsize: ehdr_len as u16,
+        e_phentsize: phdr_len as u16,
         e_phnum: layout.phnum as u16,
         // With no section header table there is nothing to describe: the
         // entry size and the name-table index are zero too, as ld leaves
         // them under -z nosectionheader.
-        e_shentsize: if shnum == 0 { 0 } else { SHDR_SIZE as u16 },
+        e_shentsize: if shnum == 0 { 0 } else { shdr_size(arch) as u16 },
         e_shnum: shnum as u16,
         e_shstrndx: shnum.saturating_sub(1) as u16,
     };
-    out[..EHDR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
+    if arch.is_32bit() {
+        let narrow = Ehdr32::from(&ehdr);
+        out[..ehdr_len as usize].copy_from_slice(bytemuck::bytes_of(&narrow));
+    } else {
+        out[..ehdr_len as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
+    }
 
     // A script's PHDRS command replaces the whole table: it named the
     // segments, their types, their order and what goes in them.
     if let Some(script) = &layout.script_phdrs {
-        let phdr_bytes: &[u8] = bytemuck::cast_slice(script);
-        out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()]
-            .copy_from_slice(phdr_bytes);
+        write_phdrs(out, arch, script);
         return;
     }
     // PT_PHDR and PT_INTERP must precede the LOADs.
@@ -1982,12 +2034,12 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
         phdrs.push(Phdr {
             p_type: PT_PHDR,
             p_flags: PF_R,
-            p_offset: EHDR_SIZE,
-            p_vaddr: layout.base + EHDR_SIZE,
-            p_paddr: layout.base + EHDR_SIZE,
-            p_filesz: layout.phnum * PHDR_SIZE,
-            p_memsz: layout.phnum * PHDR_SIZE,
-            p_align: 8,
+            p_offset: ehdr_len,
+            p_vaddr: layout.base + ehdr_len,
+            p_paddr: layout.base + ehdr_len,
+            p_filesz: layout.phnum * phdr_len,
+            p_memsz: layout.phnum * phdr_len,
+            p_align: arch.word_size(),
         });
         if let Some(is) = d.interp_sec {
             let interp = &layout.outsecs[is as usize];
@@ -2104,8 +2156,21 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
         p_memsz: layout.stack_size,
         p_align: 0,
     });
-    let phdr_bytes: &[u8] = bytemuck::cast_slice(&phdrs);
-    out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()].copy_from_slice(phdr_bytes);
+    write_phdrs(out, arch, &phdrs);
+}
+
+/// Put the program header table right behind the ELF header, at the width
+/// the class calls for.
+fn write_phdrs(out: &mut [u8], arch: bald_elf::Arch, phdrs: &[Phdr]) {
+    let at = ehdr_size(arch) as usize;
+    if arch.is_32bit() {
+        let narrowed: Vec<Phdr32> = phdrs.iter().map(Phdr32::from).collect();
+        let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
+        out[at..at + bytes.len()].copy_from_slice(bytes);
+    } else {
+        let bytes: &[u8] = bytemuck::cast_slice(phdrs);
+        out[at..at + bytes.len()].copy_from_slice(bytes);
+    }
 }
 
 /// The executable file ranges of an already-written output, and the machine

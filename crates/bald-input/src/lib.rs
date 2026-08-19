@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 pub mod archive;
 pub mod cache;
+pub mod elf32;
 
 /// The --incremental slot rule (see bald-layout-bin::incremental_slot,
 /// which delegates here). Lives in this lowest-layer crate because the
@@ -1440,6 +1441,14 @@ impl ObjectFile {
         cache_key: Option<cache::Key>,
         prehashed_globals: Option<&'static [GsymMeta]>,
     ) -> Result<Option<&'static mut Self>> {
+        // A 32-bit object becomes the 64-bit object it would have been
+        // before anything below looks at it: every path from here on casts
+        // the bytes into 64-bit shapes.
+        let data = if elf32::is_elf32(data) {
+            elf32::widen(name, data)?
+        } else {
+            data
+        };
         if data.len() < size_of::<Ehdr>() {
             bail!("{name}: file too small to be an ELF file");
         }
@@ -2294,6 +2303,14 @@ fn scan_member_impl(
     data: &'static [u8],
     prefer_lto_symbols: bool,
 ) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    // The summary reads the same tables the parser does, so a 32-bit member
+    // is widened here too — and the widened bytes are what a later full
+    // parse of the same member sees, since it goes through the same door.
+    let data = if elf32::is_elf32(data) {
+        elf32::widen(name, data)?
+    } else {
+        data
+    };
     let rd_u16 = |off: usize| -> Result<u16> {
         data.get(off..off + 2)
             .map(|b| u16::from_le_bytes(b.try_into().unwrap()))

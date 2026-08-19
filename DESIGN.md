@@ -796,6 +796,73 @@ opened by the link but is not an input to it keep their value verbatim —
 rewriting it (the link does open that file, to check the DT_NEEDED chain)
 produces a program the loader cannot start.
 
+**The 32-bit target.** bald's other three targets are ELFCLASS64, and the
+width is not a flag: the parser casts mapped bytes straight into 64-bit
+section headers, symbols and relocations, and the writers emit the same
+shapes. Teaching every one of them a second width would put a branch in each
+hot path for a target most links never see. So the width is dealt with at
+the two ends and nowhere in between.
+
+*Coming in*, a 32-bit object is transcoded into the 64-bit object it would
+have been — in the arena, before the parser sees it. Section contents are
+copied verbatim, since they are the same bytes at either width; only the
+tables change shape. The one real conversion is REL to RELA: i386 keeps a
+relocation's addend in the bytes it will overwrite, so the widening reads it
+out of the section content and writes it into the RELA entry. The content
+keeps its copy, which costs nothing — applying `S + A` writes over exactly
+those bytes — and a `-r` link reverses the trip, dropping the field again
+because the content still holds it.
+
+*Going out*, the layout computes in 64 bits as always and the writers narrow
+at the single point where each structure becomes bytes: one `From` per
+structure, and section, symbol, program-header and relocation table sizes
+that are functions of the architecture rather than constants. The GOT gets
+the same treatment — four-byte slots, or the code indexes straight past
+every entry after the first.
+
+What that leaves is a genuine i386 backend: `R_386_32`/`PC32`/`16`/`PC16`/
+`8`/`PC8`/`PLT32`, and the GOT-relative forms — `GOTPC`, `GOTOFF`, `GOT32`,
+`GOT32X` — that 32-bit position-independent code addresses everything
+through, since the instruction set has no PC-relative data addressing. The
+relocation scan refuses, by name, every type the writer does not carry out;
+that refusal is the design, not a gap in it. Non-PIE images load at
+`0x08048000`, as ld's do.
+
+The tests RUN what they link: an x86-64 host executes 32-bit binaries, so
+every case here is a program that either prints the right thing and exits 42
+or does not.
+
+Two bugs that had nothing to do with 32 bits fell out of linking the
+kernel's real-mode trampoline with it, and both were bald being subtly
+un-ld-like in linker scripts:
+
+- **Orphan placement.** GNU ld anchors an orphan on the CANONICAL section for
+  its class — the one actually named `.text`, `.rodata`, `.data`, `.bss` —
+  and only falls back to matching permissions when the script names none.
+  bald anchored on the LAST section of the class. In a script with `.text`,
+  `.text32` and `.text64` that put the orphan `.inittext` after `.text64`,
+  outside the `pa_ro_end` window the kernel maps executable. Confirmed
+  against ld both ways: with `.text` present the orphan follows it; without,
+  both linkers fall back to the last matching section.
+- **What makes a script symbol absolute.** ld gives an assigned symbol the
+  section its EXPRESSION belongs to, not the section its value lands in.
+  `real_mode_seg = 0` is absolute even though zero is also the address of
+  the first section, and the kernel's relocation tool reads exactly that
+  difference: it emits a segment fixup only for an `SHN_ABS` symbol, so
+  bald's four missing fixups would have left the real-mode code with a wrong
+  segment. bald now decides on the expression — a location counter, a
+  symbol, an `ADDR()` make it place-relative; a constant does not.
+
+A third came from `setup.elf`: a script may use a symbol above the
+assignment that defines it (`pecompat_fsize = setup_size - …`, with
+`setup_size` three descriptions further down). ld finishes the script before
+anyone reads a value; bald walks it to a fixed point, so a first pass now
+answers zero for a name the script assigns SOMEWHERE and the next pass sees
+the real value — the convergence check compares the symbol values, so the
+walk cannot stop while one is still moving. A name the script never assigns
+is still an error, which is what keeps a misspelling from quietly becoming
+zero.
+
 **Call-graph ordering.** A profiled build's objects carry the measured call
 counts, and putting the two ends of a hot call on the same page is the
 linker's to do. The heuristic is C³ (Ottoni & Maher), which is what lld's
@@ -1151,18 +1218,13 @@ for them rather than racing them for the same bytes.
 
 ### Deliberate limitations (roadmap order)
 
-1. **32-bit ELF is a target bald does not have.** Its three targets —
-   x86-64, aarch64, riscv64 — are all ELFCLASS64, and the width is not a
-   flag: the parser, the layout, the writers and the dynamic apparatus are
-   all built on 64-bit headers, symbols and relocation entries. Adding i386
-   means an ELF32 reader (with REL's implicit addends read out of the
-   section data), an ELF32 metadata writer (symtab, dynsym, dynamic, hash,
-   relocations, program and section headers), and an i386 relocation backend
-   with its own PLT, GOT and TLS sequences. That is a new backend, not a
-   missing option, and half of one would be worse than none: a linker that
-   writes a 32-bit image it cannot get right is a linker that produces
-   programs which fail at run time. It stays a scoped project rather than a
-   loose end.
+1. **The 32-bit target links static images only.** i386 arrived as a real
+   target (see below) but without the dynamic half: no PLT, no loader-filled
+   GOT, no `.rel.dyn`. `-shared`, `-pie` and a shared library on the link
+   line are refused by name, because a linker that writes a dynamic image it
+   cannot fill in produces a program that starts and then jumps into
+   nothing. The kernel's 32-bit vDSO is the one link in that build still
+   handed to `ld`.
 2. **An object's `.deplibs` is reported, not obeyed.** bald resolves
    against the link line; an object asking for a library gets a warning
    naming what it asked for (`--no-dependent-libraries` silences it) rather

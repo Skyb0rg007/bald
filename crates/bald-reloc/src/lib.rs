@@ -408,6 +408,87 @@ fn scan_file_aarch64(
 
 /// riscv64 relocation scan: collect GOT slots and imports, and validate that
 /// every relocation type is one bald implements. Mirrors scan_file_aarch64.
+/// i386 relocation scan: allocate the GOT slots the code will read, and
+/// refuse — by name — every type bald's 32-bit target does not yet carry out.
+///
+/// The refusal is the point. A relocation type this pass lets through is a
+/// relocation the writer has to get right, and an i386 image with a
+/// mis-applied GOT reference is a program that runs until it does not.
+fn scan_file_i386(
+    file_idx: u32,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    placements: &[Placement],
+    sec_flags: &[u64],
+    gflags: &[u8],
+    shared: bool,
+) -> Result<ScanResult> {
+    let mut keys = Vec::new();
+    let itargets = Vec::new();
+    let mut imports = Vec::new();
+    let abs64 = Vec::new();
+    for (shndx, placement) in placements.iter().enumerate() {
+        if placement.out_sec == DROPPED
+            || placement.out_sec == MERGE_SEC
+            || placement.out_sec == EH_FRAME_SEC
+        {
+            continue;
+        }
+        let alloc = sec_flags[placement.out_sec as usize] & SHF_ALLOC != 0;
+        for rela in obj.relas_for(shndx)? {
+            let si = rela.sym() as usize;
+            let gidx: Option<u32> = (si >= obj.first_global && si < obj.symbols.len())
+                .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
+            let dso = gidx.filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0);
+            let rtype = rela.rtype();
+            // Anything a loader would have to finish is a link bald cannot
+            // yet write for this target, and saying so is better than
+            // writing an image whose imports resolve to nothing.
+            if alloc && (dso.is_some() || shared) {
+                bail!(
+                    "{}: i386 dynamic linking is not implemented (relocation type {rtype} \
+                     against {})",
+                    obj.name,
+                    String::from_utf8_lossy(obj.sym_name(&obj.symbols[si.min(obj.symbols.len() - 1)]))
+                );
+            }
+            match rtype {
+                R_386_NONE | R_386_32 | R_386_PC32 | R_386_PLT32 | R_386_16 | R_386_PC16
+                | R_386_8 | R_386_PC8 | R_386_GOTOFF | R_386_SIZE32 | R_386_TLS_LE
+                | R_386_TLS_LE_32 | R_386_TLS_LDO_32 => {}
+                // The GOT's base address: the section has to exist even when
+                // nothing else put an entry in it, which referencing
+                // `_GLOBAL_OFFSET_TABLE_` arranges.
+                R_386_GOTPC => {}
+                R_386_GOT32 | R_386_GOT32X => {
+                    keys.push(GotEntry::Addr(target_of(gidx, file_idx, rela.sym())));
+                    if let Some(g) = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0) {
+                        imports.push((g, ImportKind::Got));
+                    }
+                }
+                R_386_TLS_IE | R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
+                    keys.push(GotEntry::TpOff(target_of(gidx, file_idx, rela.sym())));
+                }
+                other => bail!(
+                    "{}: i386 relocation type {other} is not implemented (the 32-bit target \
+                     covers static links; general dynamic TLS and the dynamic forms do not \
+                     arrive with it)",
+                    obj.name
+                ),
+            }
+        }
+    }
+    if keys.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        keys.retain(|k| seen.insert(*k));
+    }
+    if imports.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        imports.retain(|e| seen.insert(*e));
+    }
+    Ok((keys, itargets, imports, abs64))
+}
+
 fn scan_file_riscv64(
     file_idx: u32,
     obj: &ObjectFile,
@@ -1012,6 +1093,11 @@ pub fn scan_file(
     if arch == Arch::Aarch64 {
         return scan_file_aarch64(
             file_idx, obj, files, resolution, placements, sec_flags, gflags, shared, has_ifuncs,
+        );
+    }
+    if arch == Arch::X86 {
+        return scan_file_i386(
+            file_idx, obj, resolution, placements, sec_flags, gflags, shared,
         );
     }
     if arch == Arch::Riscv64 {
