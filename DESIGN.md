@@ -626,6 +626,25 @@ removes the output. That last one only works if every warning goes through
 one counter, so they do — `bald_args::warn`, including the ones the parallel
 phases raise.
 
+**`-b binary`** turns a data file into an input. The implementation is a
+synthesized relocatable object — header, one `.data` section holding the
+bytes, and the three `_binary_*` symbols — handed to the ordinary parser, so
+resolution, placement, gc and the symbol table need to know nothing about
+it. Its `e_machine` is zero, which is both true (bytes have no
+architecture) and useful: the arch check skips EM_NONE, so a blob drops into
+a cross link the way it drops into a native one.
+
+**`--audit`/`--depaudit`/`--filter`/`--auxiliary`** are requests to the
+loader; the linker interns the strings and writes the tags.
+
+**Two diagnostics that default to on**, because they do in ld and because
+both describe something the build probably did not mean: an input that
+requires an executable stack, and a LOAD segment with RWX permissions. The
+RWX check lives where every path's segments are final, which is how a
+linker-script link that packs code and data into one page gets the same
+report as an ordinary one. `-w` silences warnings and stops counting them —
+a warning nobody was shown must not be what `--fatal-warnings` fails on.
+
 **`-z` that means something.** `nodelete`, `nodlopen`, `interpose`,
 `initfirst`, `global`, `nodefaultlib`, `nodump`, `loadfltr` and `origin` are
 promises to the loader; the linker's whole job is to carry them into

@@ -309,6 +309,20 @@ work.
   `.note.package` in a core dump and how anything reads a note in an image
   with no section headers — so notes that sit together and agree on
   alignment share one, exactly as ld groups them
+- **`-b binary`** embeds a data file: its bytes become a section with the
+  `_binary_<name>_start`/`_end`/`_size` symbols around them, at the same
+  addresses ld gives them, in the direct form and in the `-r` form a build
+  uses to turn a blob into an object once. The wrapper object carries no
+  machine, so a blob is not an architecture mismatch in a cross link
+- **Loader requests carried through**: `--audit`/`--depaudit` (DT_AUDIT,
+  DT_DEPAUDIT) and `--filter`/`--auxiliary` (DT_FILTER, DT_AUXILIARY)
+- **Diagnostics that are on by default, as in ld**: an executable stack
+  (`--warn-execstack`, `--error-execstack`, `--no-warn-execstack`) and an
+  RWX LOAD segment (`--warn-rwx-segments`, `--error-rwx-segments`), with
+  `-w` silencing every warning and `--verbose` reporting each file the link
+  opened and each path it tried and did not find. `--gc-keep-exported`,
+  `--ignore-unresolved-symbol`, `--print-output-format` and `-R`/`-I`/`-d`
+  are there too
 - **What the loader is told, and what the build is told**: the `-z` requests
   that carry meaning reach the output — `nodelete`, `nodlopen`, `interpose`,
   `initfirst`, `global`, `nodefaultlib`, `nodump`, `loadfltr` and `origin`

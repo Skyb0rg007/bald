@@ -303,6 +303,15 @@ pub const DT_INIT: i64 = 12;
 pub const DT_FINI: i64 = 13;
 pub const DT_SONAME: i64 = 14;
 pub const DT_RUNPATH: i64 = 29;
+/// Filtee/auxiliary-filtee libraries (`--filter`, `--auxiliary`): the loader
+/// looks in the named object for a symbol before (auxiliary) or instead of
+/// (filter) this one's own definition.
+pub const DT_FILTER: i64 = 0x7fff_ffff;
+pub const DT_AUXILIARY: i64 = 0x7fff_fffd;
+/// Audit libraries the loader must load for this object (`--audit`) and for
+/// its dependencies (`--depaudit`).
+pub const DT_AUDIT: i64 = 0x6fff_fefc;
+pub const DT_DEPAUDIT: i64 = 0x6fff_fefb;
 pub const DT_RPATH: i64 = 15;
 pub const DT_INIT_ARRAY: i64 = 25;
 pub const DT_FINI_ARRAY: i64 = 26;

@@ -388,6 +388,12 @@ pub struct DynInfo {
     pub soname_off: Option<u32>,
     /// dynstr offset of DT_RUNPATH (-rpath), if any.
     pub runpath_off: Option<u32>,
+    /// dynstr offsets of DT_AUDIT/DT_DEPAUDIT and of each DT_FILTER /
+    /// DT_AUXILIARY: names the loader acts on, in the order given.
+    pub audit_off: Option<u32>,
+    pub depaudit_off: Option<u32>,
+    pub filter_offs: Vec<u32>,
+    pub auxiliary_offs: Vec<u32>,
     pub dynsym_sec: u32,
     pub dynstr_sec: u32,
     pub hash_sec: Option<u32>,
@@ -1060,6 +1066,12 @@ pub struct Options<'a> {
     pub export_dynamic: bool,
     /// Colon-separated DT_RUNPATH loader search paths (-rpath).
     pub rpath: Option<&'a str>,
+    /// `--audit`/`--depaudit` (colon-joined, as the tags carry them) and the
+    /// `--filter`/`--auxiliary` names.
+    pub audit: Option<String>,
+    pub depaudit: Option<String>,
+    pub filter: &'a [String],
+    pub auxiliary: &'a [String],
     /// --version-script: export filtering + symbol version assignment.
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     /// --dynamic-list / --export-dynamic-symbol and their variants: the

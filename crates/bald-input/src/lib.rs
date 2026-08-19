@@ -599,6 +599,14 @@ fn mmap_input_meta_mode(path: &Path, prefer_known_len: bool) -> Result<(&'static
 static DEPS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 static RECORD_DEPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `--verbose`: report every file the link opens, and every path it tried
+/// and did not find.
+pub fn verbose_opens() {
+    VERBOSE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn record_dependencies() {
     RECORD_DEPS.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -624,6 +632,9 @@ fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'st
         DEPS.lock()
             .unwrap_or_else(|p| p.into_inner())
             .push(path.to_path_buf());
+    }
+    if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("bald: attempt to open {} succeeded", path.display());
     }
     let staged = match known_len {
         // Passing a known length to MmapOptions below suppresses its fstat;
@@ -1398,7 +1409,10 @@ impl ObjectFile {
             let e_type = ehdr.e_type;
             bail!("{name}: not a relocatable object file (e_type={e_type})");
         }
-        if Arch::from_machine(ehdr.e_machine).is_none() {
+        // EM_NONE is the one machine that is not a mismatch: a `-b binary`
+        // blob has no architecture, and an object that carries no code can
+        // join a link for any of them.
+        if ehdr.e_machine != 0 && Arch::from_machine(ehdr.e_machine).is_none() {
             let machine = ehdr.e_machine;
             bail!("{name}: unsupported machine {machine} (only x86-64, aarch64, riscv64)");
         }
@@ -2510,7 +2524,7 @@ fn expand_inputs_mode(
     prefer_known_len: bool,
     collect_stats: bool,
 ) -> Result<ExpandedInputs> {
-    let paths: Vec<(&'static str, bool, bool)> = inputs
+    let paths: Vec<(&'static str, bool, bool, bool)> = inputs
         .iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
@@ -2530,7 +2544,7 @@ fn expand_inputs_mode(
                     anyhow::bail!("-framework {name} is a Mach-O option, but this is an ELF link")
                 }
             };
-            Ok((p, input.as_needed, input.whole_archive))
+            Ok((p, input.as_needed, input.whole_archive, input.binary))
         })
         .collect::<Result<_>>()?;
 
@@ -2542,7 +2556,10 @@ fn expand_inputs_mode(
     // serial flatten below.
     let groups: Vec<Result<RawGroup>> = paths
         .par_iter()
-        .map(|&(path, as_needed, whole_archive)| {
+        .map(|&(path, as_needed, whole_archive, binary)| {
+            if binary {
+                return binary_input(path);
+            }
             expand_path(
                 path,
                 lib_dirs,
@@ -2952,6 +2969,194 @@ fn leak_path(p: PathBuf) -> &'static str {
     }
 }
 
+/// One `-b binary` input: the file's bytes, wrapped in an object.
+fn binary_input(path: &'static str) -> Result<RawGroup> {
+    let data = mmap_input(Path::new(path))?;
+    let obj = binary_object(path, data);
+    Ok(RawGroup::One(
+        RawInput::Object(parse_object(path, obj)?),
+        obj.len() as u64,
+    ))
+}
+
+/// The object `-b binary` makes of a data file.
+///
+/// A build that wants a blob in its image — a firmware payload, a font, a
+/// canned page of HTML — hands the file to the linker and reads it through
+/// `_binary_<name>_start`. What ld does is wrap it in a relocatable object,
+/// so that is what this does too, and everything downstream (resolution,
+/// placement, the symbol table) sees an ordinary input.
+///
+/// `e_machine` is left at zero: the bytes have no architecture, and saying
+/// so keeps the file usable in a cross link, where claiming the host's
+/// would be a mismatch.
+fn binary_object(path: &str, data: &[u8]) -> &'static [u8] {
+    // ld's name mangling: the path as written, with everything that is not
+    // alphanumeric turned into an underscore.
+    let stem: String = path
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let names = [
+        format!("_binary_{stem}_start"),
+        format!("_binary_{stem}_end"),
+        format!("_binary_{stem}_size"),
+    ];
+
+    let mut strtab = vec![0u8];
+    let mut name_offs = Vec::new();
+    for n in &names {
+        name_offs.push(strtab.len() as u32);
+        strtab.extend_from_slice(n.as_bytes());
+        strtab.push(0);
+    }
+    let mut shstrtab = vec![0u8];
+    let mut sh_name = |text: &str| -> u32 {
+        let off = shstrtab.len() as u32;
+        shstrtab.extend_from_slice(text.as_bytes());
+        shstrtab.push(0);
+        off
+    };
+    let (n_data, n_symtab, n_strtab, n_shstrtab) = (
+        sh_name(".data"),
+        sh_name(".symtab"),
+        sh_name(".strtab"),
+        sh_name(".shstrtab"),
+    );
+
+    let size = data.len() as u64;
+    // start and end bracket the content; size is the length itself, an
+    // absolute symbol — which is why reading it takes the ADDRESS of
+    // `_binary_..._size`, not its contents.
+    let syms = [
+        Sym {
+            st_name: 0,
+            st_info: 0,
+            st_other: 0,
+            st_shndx: 0,
+            st_value: 0,
+            st_size: 0,
+        },
+        Sym {
+            st_name: name_offs[0],
+            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+            st_other: 0,
+            st_shndx: 1,
+            st_value: 0,
+            st_size: 0,
+        },
+        Sym {
+            st_name: name_offs[1],
+            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+            st_other: 0,
+            st_shndx: 1,
+            st_value: size,
+            st_size: 0,
+        },
+        Sym {
+            st_name: name_offs[2],
+            st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
+            st_other: 0,
+            st_shndx: SHN_ABS,
+            st_value: size,
+            st_size: 0,
+        },
+    ];
+
+    let ehdr_size = std::mem::size_of::<Ehdr>() as u64;
+    let shdr_size = std::mem::size_of::<Shdr>() as u64;
+    let align8 = |v: u64| (v + 7) & !7;
+    let data_off = ehdr_size;
+    let symtab_off = align8(data_off + size);
+    let symtab_size = (syms.len() * std::mem::size_of::<Sym>()) as u64;
+    let strtab_off = symtab_off + symtab_size;
+    let shstrtab_off = strtab_off + strtab.len() as u64;
+    let shoff = align8(shstrtab_off + shstrtab.len() as u64);
+
+    let mut ident = [0u8; 16];
+    ident[..4].copy_from_slice(b"\x7fELF");
+    ident[4] = 2; // ELFCLASS64
+    ident[5] = 1; // ELFDATA2LSB
+    ident[6] = EV_CURRENT;
+    let ehdr = Ehdr {
+        e_ident: ident,
+        e_type: ET_REL,
+        e_machine: 0,
+        e_version: 1,
+        e_entry: 0,
+        e_phoff: 0,
+        e_shoff: shoff,
+        e_flags: 0,
+        e_ehsize: ehdr_size as u16,
+        e_phentsize: 0,
+        e_phnum: 0,
+        e_shentsize: shdr_size as u16,
+        e_shnum: 5,
+        e_shstrndx: 4,
+    };
+    let empty = Shdr {
+        sh_name: 0,
+        sh_type: 0,
+        sh_flags: 0,
+        sh_addr: 0,
+        sh_offset: 0,
+        sh_size: 0,
+        sh_link: 0,
+        sh_info: 0,
+        sh_addralign: 0,
+        sh_entsize: 0,
+    };
+    let shdrs = [
+        empty,
+        Shdr {
+            sh_name: n_data,
+            sh_type: SHT_PROGBITS,
+            sh_flags: SHF_ALLOC | SHF_WRITE,
+            sh_offset: data_off,
+            sh_size: size,
+            sh_addralign: 1,
+            ..empty
+        },
+        Shdr {
+            sh_name: n_symtab,
+            sh_type: SHT_SYMTAB,
+            sh_offset: symtab_off,
+            sh_size: symtab_size,
+            sh_link: 3,
+            sh_info: 1, // one local (the null entry)
+            sh_addralign: 8,
+            sh_entsize: std::mem::size_of::<Sym>() as u64,
+            ..empty
+        },
+        Shdr {
+            sh_name: n_strtab,
+            sh_type: SHT_STRTAB,
+            sh_offset: strtab_off,
+            sh_size: strtab.len() as u64,
+            sh_addralign: 1,
+            ..empty
+        },
+        Shdr {
+            sh_name: n_shstrtab,
+            sh_type: SHT_STRTAB,
+            sh_offset: shstrtab_off,
+            sh_size: shstrtab.len() as u64,
+            sh_addralign: 1,
+            ..empty
+        },
+    ];
+
+    let mut out = vec![0u8; (shoff + shdrs.len() as u64 * shdr_size) as usize];
+    out[..ehdr_size as usize].copy_from_slice(bytemuck::bytes_of(&ehdr));
+    out[data_off as usize..][..data.len()].copy_from_slice(data);
+    out[symtab_off as usize..][..symtab_size as usize]
+        .copy_from_slice(bytemuck::cast_slice(&syms));
+    out[strtab_off as usize..][..strtab.len()].copy_from_slice(&strtab);
+    out[shstrtab_off as usize..][..shstrtab.len()].copy_from_slice(&shstrtab);
+    out[shoff as usize..].copy_from_slice(bytemuck::cast_slice(&shdrs));
+    Vec::leak(out)
+}
+
 fn expand_path(
     path: &'static str,
     lib_dirs: &[PathBuf],
@@ -3250,6 +3455,12 @@ fn probe(path: PathBuf) -> std::result::Result<PathBuf, PathBuf> {
     if path.exists() {
         Ok(path)
     } else {
+        // --verbose: the misses are the interesting half — this is the trace
+        // someone reads to find out why a -l did not resolve to the library
+        // they meant.
+        if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("bald: attempt to open {} failed", path.display());
+        }
         cache::note_miss(&path);
         Err(path)
     }

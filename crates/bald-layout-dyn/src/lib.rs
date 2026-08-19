@@ -656,6 +656,10 @@ pub fn build_dynamic_shape(
         shared,
         soname,
         rpath,
+        ref audit,
+        ref depaudit,
+        filter,
+        auxiliary,
         version_script,
         dynamic_list,
         output_basename,
@@ -793,6 +797,10 @@ pub fn build_dynamic_shape(
             fini_name: None,
             soname_off: None,
             runpath_off: None,
+            audit_off: None,
+            depaudit_off: None,
+            filter_offs: Vec::new(),
+            auxiliary_offs: Vec::new(),
             dynsym_sec: 0,
             dynstr_sec: 0,
             hash_sec: None,
@@ -1163,6 +1171,19 @@ pub fn build_dynamic_shape(
             d.dynstr.push(0);
             d.runpath_off = Some(off);
         }
+        // Audit and filter names: the loader reads them out of .dynamic, so
+        // the linker's whole job is to intern the strings.
+        let mut intern = |text: &str| -> u32 {
+            let off = d.dynstr.len() as u32;
+            d.dynstr.extend_from_slice(text.as_bytes());
+            d.dynstr.push(0);
+            off
+        };
+        d.audit_off = audit.as_deref().map(&mut intern);
+        d.depaudit_off = depaudit.as_deref().map(&mut intern);
+        d.filter_offs = filter.iter().map(|f| intern(f)).collect();
+        d.auxiliary_offs = auxiliary.iter().map(|f| intern(f)).collect();
+
         // DSO-side aliases of copy-relocated objects must be exported at the
         // same copy address: glibc writes environ through __environ, and both
         // live at one address in libc.so — every alias has to resolve to the
@@ -1673,6 +1694,10 @@ pub fn build_dynamic_shape(
             + d.gnu_hash_sec.is_some() as u64 // DT_GNU_HASH
             + d.soname_off.is_some() as u64 // DT_SONAME
             + d.runpath_off.is_some() as u64 // DT_RUNPATH
+            + d.audit_off.is_some() as u64 // DT_AUDIT
+            + d.depaudit_off.is_some() as u64 // DT_DEPAUDIT
+            + d.filter_offs.len() as u64 // DT_FILTER
+            + d.auxiliary_offs.len() as u64 // DT_AUXILIARY
             + init_fini_tags
             + if n_rela_dyn > 0 { 3 } else { 0 }
             + u64::from(d.relacount > 0) // DT_RELACOUNT

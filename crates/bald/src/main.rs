@@ -56,6 +56,16 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // --verbose: the banner first, then every open the link attempts.
+    if parsed.verbose {
+        eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
+        bald_input::verbose_opens();
+    }
+    // --print-output-format: the name of what this link would write.
+    // -w/--no-warnings, before anything can warn.
+    if parsed.no_warnings {
+        bald_args::silence_warnings();
+    }
     // --dependency-file: the linker is the only one who knows which archive
     // a -l resolved to, so the recording starts before any input is opened.
     if parsed.dependency_file.is_some() {
@@ -1676,6 +1686,9 @@ fn finish_link_expanded(
         .unwrap_or(bald_elf::Arch::X86_64);
     if let Some(bad) = files
         .iter()
+        // EM_NONE means the input has no architecture to disagree with —
+        // a `-b binary` blob, which belongs in a link for any machine.
+        .filter(|f| f.e_machine != 0)
         .find(|f| bald_elf::Arch::from_machine(f.e_machine) != Some(arch))
     {
         anyhow::bail!(
@@ -1723,6 +1736,12 @@ fn finish_link_expanded(
         package_metadata: args.package_metadata.clone(),
         retain_symbols: args.retain_symbols.clone(),
         no_section_headers: args.no_section_headers,
+        // The tags carry a colon-separated list, which is how the loader
+        // reads several audit libraries out of one entry.
+        audit: (!args.audit.is_empty()).then(|| args.audit.join(":")),
+        depaudit: (!args.depaudit.is_empty()).then(|| args.depaudit.join(":")),
+        filter: &args.filter,
+        auxiliary: &args.auxiliary,
         orphan_handling: args.orphan_handling,
         dt_flags_1: args.z_flags.dt_flags_1,
         dt_flags: args.z_flags.dt_flags,
@@ -1822,6 +1841,7 @@ fn finish_link_expanded(
             args.no_undefined,
             args.unresolved,
             args.undef_action,
+            &args.ignore_unresolved,
             &just_symbols,
             &script_syms,
         )
@@ -1972,7 +1992,7 @@ fn finish_link_expanded(
             &mut discarded,
             &args.entry,
             &args.undefined,
-            args.shared,
+            args.shared || args.gc_keep_exported,
             args.script_sections.as_deref(),
         );
     } else {
@@ -1986,7 +2006,7 @@ fn finish_link_expanded(
                 &args.entry,
                 &args.undefined,
                 gc_pre.as_ref(),
-                args.shared,
+                args.shared || args.gc_keep_exported,
                 args.script_sections.as_deref(),
             )?;
         }
@@ -2128,6 +2148,50 @@ fn finish_link_expanded(
                 human(*length),
                 pct
             );
+        }
+    }
+
+    // An executable stack and an RWX segment are both things a build wants
+    // to hear about — ld warns about them by default and so does this, with
+    // the error forms failing the link.
+    if layout.stack_exec && args.warn_execstack && args.execstack != Some(true) {
+        let culprits: Vec<&str> = files
+            .iter()
+            .filter(|obj| {
+                obj.sections.iter().any(|s| {
+                    s.sh_flags & bald_elf::SHF_EXECINSTR != 0
+                        && obj.section_name(s) == b".note.GNU-stack"
+                })
+            })
+            .map(|obj| obj.name)
+            .collect();
+        let who = if culprits.is_empty() {
+            "an input".to_string()
+        } else {
+            culprits.join(", ")
+        };
+        let what = format!(
+            "{who}: requires executable stack (because the .note.GNU-stack section is executable)"
+        );
+        if args.error_execstack {
+            anyhow::bail!("{what}");
+        }
+        bald_args::warn(format_args!("{what}"));
+    }
+    if args.warn_rwx_segments {
+        for seg in &layout.segments {
+            if seg.flags & (bald_elf::PF_W | bald_elf::PF_X) != bald_elf::PF_W | bald_elf::PF_X {
+                continue;
+            }
+            let what = format!(
+                "{}: LOAD segment at {:#x} has RWX permissions",
+                args.output.display(),
+                seg.vaddr
+            );
+            if args.error_rwx_segments {
+                anyhow::bail!("{what}");
+            }
+            bald_args::warn(format_args!("{what}"));
         }
     }
 

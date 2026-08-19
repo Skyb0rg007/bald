@@ -762,6 +762,31 @@ pub fn write_dynamic(
             d_val: off as u64,
         });
     }
+    // Filter before auxiliary, the order ld writes them in.
+    for &off in &d.filter_offs {
+        dyns.push(Dyn {
+            d_tag: DT_FILTER,
+            d_val: off as u64,
+        });
+    }
+    for &off in &d.auxiliary_offs {
+        dyns.push(Dyn {
+            d_tag: DT_AUXILIARY,
+            d_val: off as u64,
+        });
+    }
+    if let Some(off) = d.audit_off {
+        dyns.push(Dyn {
+            d_tag: DT_AUDIT,
+            d_val: off as u64,
+        });
+    }
+    if let Some(off) = d.depaudit_off {
+        dyns.push(Dyn {
+            d_tag: DT_DEPAUDIT,
+            d_val: off as u64,
+        });
+    }
     dyns.push(Dyn {
         d_tag: DT_SYMTAB,
         d_val: sec(d.dynsym_sec).addr,

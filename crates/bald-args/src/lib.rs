@@ -21,8 +21,21 @@ static WARNINGS: AtomicU64 = AtomicU64::new(0);
 /// Report something the link survived. Prefer this over `eprintln!`: a
 /// warning nobody counted cannot be made fatal.
 pub fn warn(what: std::fmt::Arguments) {
+    // -w/--no-warnings: not shown, and not counted either — a warning the
+    // link line asked not to hear about cannot be what --fatal-warnings
+    // fails on.
+    if QUIET.load(Ordering::Relaxed) {
+        return;
+    }
     WARNINGS.fetch_add(1, Ordering::Relaxed);
     eprintln!("bald: warning: {what}");
+}
+
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `-w`/`--no-warnings`: stop displaying (and counting) warnings.
+pub fn silence_warnings() {
+    QUIET.store(true, Ordering::Relaxed);
 }
 
 /// How many warnings the link has issued.
@@ -86,6 +99,10 @@ pub struct Input {
     /// missing at runtime, so it is recorded as LC_LOAD_WEAK_DYLIB and every
     /// symbol taken from it is a weak import.
     pub weak: bool,
+    /// `-b binary` was in effect: this input is a data file to embed, not
+    /// an object to link — its bytes become a `.data` section with the
+    /// `_binary_*_start`/`_end`/`_size` symbols around them.
+    pub binary: bool,
     /// -Bstatic (a.k.a. -dn/-non_shared) was in effect: resolve this -l against
     /// lib<name>.a only, ignoring any lib<name>.so. Positional, toggled off by
     /// -Bdynamic. Compiler drivers (notably rustc) bracket their static rlibs
@@ -132,6 +149,18 @@ impl BuildId {
 }
 
 /// Parse the argument of `--build-id=<style>`.
+/// `-b <format>`: `binary` embeds the following files; the ELF names this
+/// linker already reads are accepted; anything else is refused.
+fn check_input_format(name: &str) -> Result<bool> {
+    match name {
+        "binary" => Ok(true),
+        "default" | "elf64-x86-64" | "elf64-littleaarch64" | "elf64-littleriscv" | "elf64-x86-64-freebsd" => {
+            Ok(false)
+        }
+        other => bail!("-b {other}: unsupported input format"),
+    }
+}
+
 fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
     Ok(match mode {
         "place" => OrphanHandling::Place,
@@ -377,6 +406,30 @@ pub struct Args {
     /// nothing could reach them without one, none of the tables it would
     /// have described).
     pub no_section_headers: bool,
+    /// `--verbose`: report the version and every file the link opens.
+    pub verbose: bool,
+    /// `--gc-keep-exported`: keep exported symbols alive under
+    /// `--gc-sections` even when the output is an executable.
+    pub gc_keep_exported: bool,
+    /// `--ignore-unresolved-symbol=SYM`: this name being undefined is not an
+    /// error and not a warning.
+    pub ignore_unresolved: Vec<String>,
+    /// Executable stack and RWX-segment diagnostics. Warning is the default,
+    /// as in ld; the error forms fail the link.
+    pub warn_execstack: bool,
+    pub error_execstack: bool,
+    pub warn_rwx_segments: bool,
+    pub error_rwx_segments: bool,
+    /// `-w`/`--no-warnings`.
+    pub no_warnings: bool,
+    /// `--audit`/`--depaudit`: audit libraries for this object (DT_AUDIT)
+    /// and for its dependencies (DT_DEPAUDIT).
+    pub audit: Vec<String>,
+    pub depaudit: Vec<String>,
+    /// `--filter`/`--auxiliary`: objects the loader consults for a symbol
+    /// instead of (DT_FILTER) or before (DT_AUXILIARY) this one.
+    pub filter: Vec<String>,
+    pub auxiliary: Vec<String>,
     /// `--dependency-file=FILE`: write the make rule listing every input the
     /// link read, so a build system can re-run it when one changes.
     pub dependency_file: Option<PathBuf>,
@@ -646,6 +699,19 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut print_gc_sections = false;
     let mut orphan_handling = OrphanHandling::default();
     let mut dependency_file: Option<PathBuf> = None;
+    let mut binary_format = false;
+    let mut verbose = false;
+    let mut gc_keep_exported = false;
+    let mut ignore_unresolved: Vec<String> = Vec::new();
+    let mut warn_execstack = true;
+    let mut error_execstack = false;
+    let mut warn_rwx_segments = true;
+    let mut error_rwx_segments = false;
+    let mut no_warnings = false;
+    let mut audit: Vec<String> = Vec::new();
+    let mut depaudit: Vec<String> = Vec::new();
+    let mut filter: Vec<String> = Vec::new();
+    let mut auxiliary: Vec<String> = Vec::new();
     let mut relro = true;
     let mut eh_frame_hdr = true;
     let mut now = false;
@@ -744,6 +810,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 weak: false,
                 whole_archive,
                 link_static,
+                binary: binary_format,
             });
             continue;
         }
@@ -768,13 +835,26 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 weak: arg == "-weak_framework",
                 whole_archive,
                 link_static,
+                binary: binary_format,
             }),
+            // -b/--format: how the inputs that follow are read. `binary`
+            // embeds the file; every other name is the ELF this linker
+            // reads anyway, and a name for another target is refused rather
+            // than silently ignored.
+            "-b" | "--format" => binary_format = check_input_format(&next(&arg)?)?,
+            s if s.starts_with("--format=") => {
+                binary_format = check_input_format(&s["--format=".len()..])?
+            }
+            s if s.starts_with("-b") && s.len() > 2 => {
+                binary_format = check_input_format(&s[2..])?
+            }
             "-l" | "--library" => inputs.push(Input {
                 kind: InputKind::Lib(next("-l")?.to_string()),
                 as_needed,
                 weak: false,
                 whole_archive,
                 link_static,
+                binary: binary_format,
             }),
             "--stats" => stats = true,
             "-s" | "--strip-all" => strip_all = true,
@@ -827,6 +907,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 weak: true,
                 whole_archive,
                 link_static,
+                binary: binary_format,
             }),
             s2 if s2.starts_with("-weak-l") => inputs.push(Input {
                 kind: InputKind::Lib(s2["-weak-l".len()..].to_string()),
@@ -834,6 +915,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 weak: true,
                 whole_archive,
                 link_static,
+                binary: binary_format,
             }),
             // ld64's -ObjC: pull every archive member that defines an
             // Objective-C class or category, even if nothing references it.
@@ -850,6 +932,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 weak: false,
                     whole_archive: true,
                     link_static,
+                    binary: binary_format,
                 });
             }
             // Mach-O flags beginning with `-m` MUST be claimed here, ahead of
@@ -1211,6 +1294,82 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 dependency_file = Some(PathBuf::from(&s["--dependency-file=".len()..]))
             }
             "--dependency-file" => dependency_file = Some(PathBuf::from(next(&arg)?.to_string())),
+            // Audit and filter libraries: names the loader acts on, carried
+            // into .dynamic and nothing more.
+            "--audit" | "-P" => audit.push(next(&arg)?.to_string()),
+            s if s.starts_with("--audit=") => audit.push(s["--audit=".len()..].to_string()),
+            "--depaudit" => depaudit.push(next(&arg)?.to_string()),
+            s if s.starts_with("--depaudit=") => {
+                depaudit.push(s["--depaudit=".len()..].to_string())
+            }
+            // `--filter` only: `-F` is ld's short form for it, but it is also
+            // ld64's framework search path, which the Mach-O side of this
+            // linker takes and drivers pass far more often.
+            "--filter" => filter.push(next(&arg)?.to_string()),
+            s if s.starts_with("--filter=") => filter.push(s["--filter=".len()..].to_string()),
+            "--auxiliary" | "-f" => auxiliary.push(next(&arg)?.to_string()),
+            s if s.starts_with("--auxiliary=") => {
+                auxiliary.push(s["--auxiliary=".len()..].to_string())
+            }
+            // Executable stacks and RWX segments: ld warns about both by
+            // default, and so does bald. The error forms make them fatal.
+            "--warn-execstack" | "--warn-execstack-objects" => warn_execstack = true,
+            "--no-warn-execstack" => warn_execstack = false,
+            "--error-execstack" => {
+                warn_execstack = true;
+                error_execstack = true;
+            }
+            "--no-error-execstack" => error_execstack = false,
+            "--warn-rwx-segments" => warn_rwx_segments = true,
+            "--no-warn-rwx-segments" => warn_rwx_segments = false,
+            "--error-rwx-segments" => {
+                warn_rwx_segments = true;
+                error_rwx_segments = true;
+            }
+            "--no-error-rwx-segments" => error_rwx_segments = false,
+            "-w" | "--no-warnings" => no_warnings = true,
+            "--verbose" => verbose = true,
+            s if s.starts_with("--verbose=") => verbose = true,
+            // --gc-sections normally keeps a shared library's exports alive;
+            // this asks for the same in an executable.
+            "--gc-keep-exported" => gc_keep_exported = true,
+            "--ignore-unresolved-symbol" => {
+                ignore_unresolved.push(next(&arg)?.to_string())
+            }
+            s if s.starts_with("--ignore-unresolved-symbol=") => {
+                ignore_unresolved.push(s["--ignore-unresolved-symbol=".len()..].to_string())
+            }
+            // -d/-dc/-dp: allocate commons even in a link that would leave
+            // them tentative. bald's own spelling is
+            // --force-common-allocation.
+            "-d" | "-dc" | "-dp" => force_common = true,
+            // The default: locals are kept unless -X/-x says otherwise.
+            "--discard-none" => {}
+            // ld's other spelling for --dynamic-linker.
+            "-I" => dynamic_linker = next("-I")?.to_string(),
+            s if s.starts_with("-I") && s.len() > 2 => dynamic_linker = s[2..].to_string(),
+            // The format this link would write. bald takes the architecture
+            // from the objects, which are not open yet, so this is the
+            // default — the target it was built for — as ld's is.
+            "--print-output-format" => {
+                println!(
+                    "{}",
+                    if cfg!(target_arch = "aarch64") {
+                        "elf64-littleaarch64"
+                    } else if cfg!(target_arch = "riscv64") {
+                        "elf64-littleriscv"
+                    } else {
+                        "elf64-x86-64"
+                    }
+                );
+                std::process::exit(0);
+            }
+            // bald has no sysroot of its own, and says so with the empty
+            // line ld prints when it has none either.
+            "--print-sysroot" => {
+                println!();
+                std::process::exit(0);
+            }
             "--print-gc-sections" => print_gc_sections = true,
             "--no-print-gc-sections" => print_gc_sections = false,
             "--fatal-warnings" => fatal_warnings = true,
@@ -1319,7 +1478,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // toggles, and the linker optimization level don't change the
             // correctness of bald's output, only diagnostics or micro-layout.
             "--warn-common" | "--no-warn-common" | "--warn-once"
-            | "--no-warn-mismatch" | "--no-warn-execstack" | "--sort-common"
+            | "--no-warn-mismatch" | "--sort-common"
             | "--relax" | "--no-relax"
             | "--no-add-needed" | "--no-copy-dt-needed-entries"
             | "--no-ld-generated-unwind-info"
@@ -1530,6 +1689,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 weak: false,
                 whole_archive,
                 link_static,
+                binary: binary_format,
             }),
             s if s.starts_with('-') => bail!("unknown flag: {s}"),
             _ => inputs.push(Input {
@@ -1538,6 +1698,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 weak: false,
                 whole_archive,
                 link_static,
+                binary: binary_format,
             }),
         }
     }
@@ -1552,6 +1713,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 weak: false,
                 whole_archive: false,
                 link_static: false,
+                binary: false,
             },
         );
     }
@@ -1610,6 +1772,18 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         print_gc_sections,
         orphan_handling,
         dependency_file,
+        verbose,
+        gc_keep_exported,
+        ignore_unresolved,
+        warn_execstack,
+        error_execstack,
+        warn_rwx_segments,
+        error_rwx_segments,
+        no_warnings,
+        audit,
+        depaudit,
+        filter,
+        auxiliary,
         relro,
         eh_frame_hdr,
         now,
@@ -1922,6 +2096,7 @@ fn apply_linker_script(
             weak: false,
             whole_archive,
             link_static,
+            binary: false,
         }),
         ScriptInputs::Entries(entries) => {
             push_script_inputs(entries, path, inputs, whole_archive, link_static)
@@ -2066,6 +2241,7 @@ fn push_script_inputs(
             weak: false,
             whole_archive,
             link_static,
+            binary: false,
         });
     }
 }
