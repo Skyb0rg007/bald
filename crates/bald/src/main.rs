@@ -95,6 +95,7 @@ fn main() {
                 .map(|(_, to)| to.clone())
         }));
     }
+    bald_args::set_error_limit(parsed.error_limit);
     // --time-trace: arm the phase recorder before any Timer is built.
     if parsed.time_trace.is_some() {
         TRACING.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1692,6 +1693,9 @@ fn link_full_two_stage(
 }
 
 struct PreparedLink {
+    /// `-u` names, with `--undefined-glob` patterns already expanded against
+    /// the archive summaries.
+    undefined: Vec<String>,
     /// `(archive, members, extracted)` — kept only for
     /// `--print-symbol-counts`, which needs it after resolution.
     archive_counts: Vec<(String, usize, usize)>,
@@ -1751,10 +1755,18 @@ fn prepare_large_raw_archive(
     // `take` so the closure captures a mutable slot rather than the borrow
     // itself: the pipelines beside it are borrowed by the same closure and a
     // `move` would swallow them too.
+    let undefined = expand_undefined_globs(
+        args,
+        raw.iter().filter_map(|u| match u {
+            input::RawInput::Member(m) => Some(m.syms),
+            input::RawInput::Lto(u) => u.syms,
+            _ => None,
+        }),
+    );
     let mut select = || {
         resolve::select_live_raw_pipelined(
             &raw,
-            &args.undefined,
+            &undefined,
             &args.wrap,
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
@@ -1795,6 +1807,7 @@ fn prepare_large_raw_archive(
         );
     }
     Ok(PreparedLink {
+        undefined,
         archive_counts,
         excluded_lto_symbols: Default::default(),
         files,
@@ -1917,10 +1930,17 @@ fn prepare_link_expanded(
     // `take` so the closure captures a mutable slot rather than the borrow
     // itself: the pipelines beside it are borrowed by the same closure and a
     // `move` would swallow them too.
+    let undefined = expand_undefined_globs(
+        args,
+        loaded.iter().filter_map(|f| match f {
+            input::LoadedFile::Lazy { syms, .. } => Some(*syms),
+            _ => None,
+        }),
+    );
     let mut select = || {
         resolve::select_live_pipelined(
             &loaded,
-            &args.undefined,
+            &undefined,
             &args.wrap,
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
@@ -1964,6 +1984,7 @@ fn prepare_link_expanded(
         );
     }
     Ok(PreparedLink {
+        undefined,
         archive_counts,
         excluded_lto_symbols,
         files,
@@ -1985,6 +2006,7 @@ fn finish_link_expanded(
     prepared: PreparedLink,
 ) -> Result<()> {
     let PreparedLink {
+        undefined,
         archive_counts,
         files,
         excluded_lto_symbols,
@@ -2089,6 +2111,14 @@ fn finish_link_expanded(
         .iter()
         .find_map(|f| bald_elf::Arch::from_machine(f.e_machine))
         .unwrap_or(bald_elf::Arch::X86_64);
+    // lld: "--execute-only is only supported on AArch64 targets". The
+    // permission bit exists in every ELF; the hardware that honours it does
+    // not, and an x86-64 kernel maps an execute-only segment readable
+    // anyway — which would make the option a lie rather than a hardening.
+    if args.execute_only && arch != bald_elf::Arch::Aarch64 {
+        anyhow::bail!("--execute-only is only supported on aarch64 targets");
+    }
+
     if let Some(bad) = files
         .iter()
         // EM_NONE means the input has no architecture to disagree with —
@@ -2154,6 +2184,12 @@ fn finish_link_expanded(
             .map(bald_version_script::Pattern::parse),
         symbol_order: args.symbol_order.clone(),
         warn_symbol_ordering: args.warn_symbol_ordering,
+        memtag_mode: args.memtag_mode,
+        memtag_heap: args.memtag_heap,
+        memtag_stack: args.memtag_stack,
+        android_relr_tags: args.android_relr_tags,
+        gnu_unique: args.gnu_unique,
+        execute_only: args.execute_only,
         call_graph_profile_sort: args.call_graph_profile_sort,
         call_graph_order: args.call_graph_order.clone(),
         print_symbol_order: args.print_symbol_order.clone(),
@@ -2264,7 +2300,7 @@ fn finish_link_expanded(
             args.shared || args.relocatable,
             &args.defsyms,
             &args.defsym_aliases,
-            &args.undefined,
+            &undefined,
             args.no_undefined,
             args.unresolved,
             args.undef_action,
@@ -2418,7 +2454,7 @@ fn finish_link_expanded(
             &resolution,
             &mut discarded,
             &args.entry,
-            &args.undefined,
+            &undefined,
             args.shared || args.gc_keep_exported,
             args.script_sections.as_deref(),
         );
@@ -2431,7 +2467,7 @@ fn finish_link_expanded(
                 &resolution,
                 &mut discarded,
                 &args.entry,
-                &args.undefined,
+                &undefined,
                 gc_pre.as_ref(),
                 args.shared || args.gc_keep_exported,
                 args.script_sections.as_deref(),
@@ -2586,7 +2622,11 @@ fn finish_link_expanded(
             timer.phase("debug-split");
         }
         if let Some(plugin) = &mut lto {
+            if !args.save_temps {
+                if !args.save_temps {
             plugin.cleanup();
+        }
+            }
             timer.phase("lto-cleanup");
         }
         if let Some(record) = &route_record {
@@ -3154,7 +3194,45 @@ fn check_shlib_undefined(
         .collect();
     missing.sort();
     missing.dedup();
-    anyhow::bail!("{}", missing.join("\n"));
+    anyhow::bail!("{}", bald_args::apply_error_limit(missing).join("\n"));
+}
+
+/// `--undefined-glob=<pattern>`: every symbol an archive member DEFINES that
+/// matches becomes a `-u` name, which is what forces the member in and keeps
+/// the symbol afterwards.
+///
+/// The patterns are expanded against the member summaries before extraction
+/// rather than threaded into the fixpoint, because the fixpoint deliberately
+/// works in hashes: it has no names to match against, and giving it some
+/// would cost every link that never asked.
+fn expand_undefined_globs(
+    args: &args::Args,
+    lazy_symbols: impl Iterator<Item = &'static [bald_input::LazySym]>,
+) -> Vec<String> {
+    let mut out = args.undefined.clone();
+    if args.undefined_glob.is_empty() {
+        return out;
+    }
+    let patterns: Vec<bald_version_script::Pattern> = args
+        .undefined_glob
+        .iter()
+        .map(|p| bald_version_script::Pattern::parse(p))
+        .collect();
+    let mut seen: rustc_hash::FxHashSet<&[u8]> = Default::default();
+    for syms in lazy_symbols {
+        for sym in syms {
+            let name = match sym {
+                bald_input::LazySym::Def(n)
+                | bald_input::LazySym::StrongDef(n)
+                | bald_input::LazySym::Common(n) => *n,
+                _ => continue,
+            };
+            if patterns.iter().any(|p| p.matches(name)) && seen.insert(name) {
+                out.push(String::from_utf8_lossy(name).into_owned());
+            }
+        }
+    }
+    out
 }
 
 fn raw_unit_name(unit: &input::RawInput) -> &str {

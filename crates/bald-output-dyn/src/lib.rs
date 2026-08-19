@@ -119,7 +119,12 @@ pub fn write_dynamic(
                 } else {
                     g.value
                 };
-                (sym.st_info, shndx, sym.st_size, value)
+                (
+                    plain_binding(sym.st_info, layout.gnu_unique),
+                    shndx,
+                    sym.st_size,
+                    value,
+                )
             }
             bald_resolve::Definition::Common { size, .. } => {
                 ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
@@ -895,16 +900,24 @@ pub fn write_dynamic(
     // DT_RELR: the compact relative-reloc bitmap. The loader applies these
     // before DT_RELA, adding the load bias to each in-place value.
     if let Some(rr) = d.relr_dyn_sec {
+        // Android's loader learned this feature before the generic ABI gave
+        // it numbers, so `--use-android-relr-tags` spells the same three
+        // tags the way that loader reads them.
+        let (tag, size_tag, ent_tag) = if layout.android_relr_tags {
+            (DT_ANDROID_RELR, DT_ANDROID_RELRSZ, DT_ANDROID_RELRENT)
+        } else {
+            (DT_RELR, DT_RELRSZ, DT_RELRENT)
+        };
         dyns.push(Dyn {
-            d_tag: DT_RELR,
+            d_tag: tag,
             d_val: sec(rr).addr,
         });
         dyns.push(Dyn {
-            d_tag: DT_RELRSZ,
+            d_tag: size_tag,
             d_val: sec(rr).size,
         });
         dyns.push(Dyn {
-            d_tag: DT_RELRENT,
+            d_tag: ent_tag,
             d_val: 8,
         });
     }

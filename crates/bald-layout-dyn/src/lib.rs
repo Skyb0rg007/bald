@@ -1604,7 +1604,15 @@ pub fn build_dynamic_shape(
             d.rela_dyn_sec = Some(s);
         }
         if use_relr {
-            let s = outsecs.get_sec(b".relr.dyn", SHF_ALLOC, SHT_RELR);
+            let s = outsecs.get_sec(
+                b".relr.dyn",
+                SHF_ALLOC,
+                if opts.android_relr_tags {
+                    SHT_ANDROID_RELR
+                } else {
+                    SHT_RELR
+                },
+            );
             let o = &mut outsecs[s as usize];
             o.align = 8;
             o.size = relr_hint;

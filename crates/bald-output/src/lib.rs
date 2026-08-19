@@ -1412,6 +1412,17 @@ pub fn write(
                 out[o + 16..o + 16 + json.len()].copy_from_slice(json.as_bytes());
             }
 
+            // --- Android memory-tagging note: "Android\0" and four bytes
+            // saying which mode the loader should run this program in.
+            if let Some(mt) = layout.memtag_note_sec {
+                let o = layout.outsecs[mt as usize].offset as usize;
+                write32(out, o, 8); // namesz "Android\0"
+                write32(out, o + 4, 4); // descsz
+                write32(out, o + 8, NT_ANDROID_TYPE_MEMTAG);
+                out[o + 12..o + 20].copy_from_slice(b"Android\0");
+                write32(out, o + 20, layout.memtag_bits);
+            }
+
             // --- Build-ID note header (descriptor filled after the file is complete).
             if let Some(bi) = layout.build_id_sec {
                 let o = layout.outsecs[bi as usize].offset as usize;
@@ -1577,7 +1588,7 @@ pub fn write(
                     // sh_entsize MUST be 8 — bfd (gdb/objdump/strip) rejects the
                     // whole file as "not recognized" if a SHT_RELR section has
                     // entsize 0, even though the kernel loads it fine.
-                    SHT_RELR => (0, 0, 8),
+                    SHT_RELR | SHT_ANDROID_RELR => (0, 0, 8),
                     SHT_HASH => (dynsym_shndx, 0, 4),
                     SHT_GNU_HASH => (dynsym_shndx, 0, 0),
                     SHT_DYNAMIC => (dynstr_shndx, 0, 16),

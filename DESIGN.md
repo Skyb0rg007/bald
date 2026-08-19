@@ -926,6 +926,63 @@ A dropped section takes its relocations with it. A `-r` link that leaves
 readelf complains about and a further link has to guess about — found by
 running exactly that case.
 
+**The rest of the option surface — all three linkers'.** The claim used to be
+about GNU ld's options. It is now about ld's, gold's and lld's together: a
+test walks every `--help` those three print and fails if bald answers "unknown
+flag" to any of them. That test found about a hundred, in four kinds.
+
+*Spelling.* GNU writes `-gc-sections`, lld's help writes `--Bstatic`, and both
+linkers accept either — bald's arms each spelled it one way. Two small tables
+now fold one spelling onto the other, split by which way the arm is written;
+the `=` forms need their own list, because `--wrap=foo` is already an arm and
+`-wrap=foo` is a spelling neither linker has. `-undefined` is deliberately
+absent from the tables: ld64 spells `-undefined dynamic_lookup` with one dash
+and means something else entirely.
+
+*Separated values.* `--hash-style gnu` and `--hash-style=gnu` are the same
+request; bald had only the second. Same for `--section-start`,
+`--unresolved-symbols`, `--plugin-opt`, `--Ttext` and a dozen others.
+
+*Real features.* `--execute-only`, `--android-memtag-*`,
+`--use-android-relr-tags`, `--no-gnu-unique`, `--undefined-glob`,
+`--error-limit`, `--save-temps`, `--no-allow-multiple-definition`,
+`--no-nmagic`, `--no-pic-executable`, `--thread-count`, and lld's
+`--Bsymbolic-non-weak` pair. Each is described below or in the list above.
+
+*Named refusals.* The rest say what they are and why bald does not do them:
+ARM 32-bit options (`--be8`, `--fix-cortex-a8`, `--target2`), PowerPC options
+(`--toc-optimize`, `--plt-thread-safe`), gold's incremental-link states, the
+PE/COFF image fields, LLVM's own codegen knobs (which reach bald's plugin as
+`-plugin-opt=` instead). The 42 PE options that used to be the documented
+exception are now in this bucket too.
+
+**`--execute-only`.** Code that is executable and not readable is only
+meaningful where the hardware enforces it, so — as in lld — the option is an
+error on anything but aarch64 rather than a permission bit nothing checks.
+The implementation is one rule in segment building: an executable segment
+drops PF_R, except the first, which carries the ELF and program headers the
+loader must read. A program whose only allocated content is code has nowhere
+else to put those headers, and is told so rather than silently left readable.
+
+**`--android-memtag-*` and `--use-android-relr-tags`.** Both are cases where
+Android's loader learned a feature before the generic ABI named it. The
+memtag note is four bytes — mode, plus a bit each for heap and stack — in the
+same synthesized-note machinery `.note.package` uses, and comes out
+byte-identical to lld's. The RELR tags are the same bitmap under
+`DT_ANDROID_RELR`/`RELRSZ`/`RELRENT` and `SHT_ANDROID_RELR`, entry size and
+all.
+
+**`--no-gnu-unique`.** `STB_GNU_UNIQUE` is what keeps a `dlclose`d library's
+static data alive, so bald keeps it by default as GNU ld does, and drops it
+only when asked. lld's default is the other way; matching ld here is the
+conservative choice, since the binding is a promise about program behaviour
+rather than a layout detail.
+
+**`--undefined-glob`.** `-u` over a pattern. The extraction fixpoint works in
+hashes and has no names to match, so the patterns are expanded against the
+archive member summaries first and the matches enter as ordinary `-u` names —
+which is also why a link that does not use the option pays nothing.
+
 **The rest of ld's option surface.** Every option `ld --help` lists was tried
 against bald and put in one of three states: implemented, accepted because it
 describes what bald already does, or refused by name with the reason. The

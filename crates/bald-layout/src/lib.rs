@@ -458,6 +458,7 @@ fn assign_addresses(
         arch,
         entry,
         pie,
+        gnu_unique,
         relro,
         now,
         shared,
@@ -498,6 +499,7 @@ fn assign_addresses(
         gnu_property_sec,
         build_id_sec,
         package_note_sec,
+        memtag_note_sec,
         stack_exec,
     } = bin;
     let OutSecs {
@@ -805,6 +807,27 @@ fn assign_addresses(
                     memsz: 0,
                 }),
             }
+        }
+    }
+
+    // --execute-only: code is executable and NOT readable, so an attacker
+    // cannot read the instructions it wants to reuse. The first LOAD carries
+    // the ELF and program headers, which the loader must be able to read, so
+    // it keeps PF_R — and a program whose only allocated content is code
+    // (nothing read-only at all) has nowhere to put the headers but there.
+    if opts.execute_only {
+        let mut demoted = false;
+        for (i, seg) in segments.iter_mut().enumerate() {
+            if i > 0 && seg.flags == PF_R | PF_X {
+                seg.flags = PF_X;
+                demoted = true;
+            }
+        }
+        if !demoted {
+            bald_args::warn(format_args!(
+                "--execute-only: the only executable segment also carries the ELF headers, \
+                 which the loader must read; it stays readable"
+            ));
         }
     }
     let phnum = match &script_plan {
@@ -1315,7 +1338,7 @@ fn assign_addresses(
                     Some((
                         Sym {
                             st_name: 0,
-                            st_info: sym.st_info,
+                            st_info: plain_binding(sym.st_info, gnu_unique),
                             st_other: 0,
                             st_shndx: shndx,
                             st_value: if sym.sym_type() == STT_TLS {
@@ -1501,7 +1524,7 @@ fn assign_addresses(
                     return Ok(Some((
                         Sym {
                             st_name: 0,
-                            st_info: sym.st_info,
+                            st_info: plain_binding(sym.st_info, gnu_unique),
                             st_other: 0,
                             st_shndx: sec_shndx[p.out_sec as usize],
                             st_value: if sym.sym_type() == STT_TLS {
@@ -1716,7 +1739,7 @@ fn assign_addresses(
                         local_out[nlocal].write((
                             Sym {
                                 st_name: 0,
-                                st_info: sym.st_info,
+                                st_info: plain_binding(sym.st_info, gnu_unique),
                                 st_other: 0,
                                 st_shndx: shndx,
                                 st_value: if ty == STT_TLS {
@@ -2089,6 +2112,13 @@ fn assign_addresses(
         build_id_sec,
         build_id: opts.build_id.clone(),
         package_note_sec,
+        memtag_note_sec,
+        // mode | heap<<2 | stack<<3, the descriptor Android's loader reads.
+        android_relr_tags: opts.android_relr_tags,
+        gnu_unique: opts.gnu_unique,
+        memtag_bits: opts.memtag_mode.map_or(0, |m| {
+            m.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3
+        }),
         package_metadata: opts.package_metadata.clone(),
         gnu_property_sec,
         gnu_properties,

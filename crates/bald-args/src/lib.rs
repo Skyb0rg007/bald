@@ -43,6 +43,30 @@ pub fn warnings() -> u64 {
     WARNINGS.load(Ordering::Relaxed)
 }
 
+/// `--error-limit`: how many messages of a list to print before saying how
+/// many more there were. Zero means all of them, as it does in lld.
+static ERROR_LIMIT: AtomicU64 = AtomicU64::new(20);
+
+pub fn set_error_limit(limit: usize) {
+    ERROR_LIMIT.store(limit as u64, Ordering::Relaxed);
+}
+
+/// Trim a list of diagnostics to the limit, adding the line that says what
+/// was left out. A build reading the first error does not want the other
+/// four thousand, and a build that does can ask with `--error-limit=0`.
+pub fn apply_error_limit(mut messages: Vec<String>) -> Vec<String> {
+    let limit = ERROR_LIMIT.load(Ordering::Relaxed) as usize;
+    if limit == 0 || messages.len() <= limit {
+        return messages;
+    }
+    let dropped = messages.len() - limit;
+    messages.truncate(limit);
+    messages.push(format!(
+        "too many errors emitted, stopping now (use --error-limit=0 to see all {dropped} more)"
+    ));
+    messages
+}
+
 /// `--reverse-sections` / `--shuffle-sections[=SEED]`: how to disturb the
 /// order of input sections inside their output section. A debugging aid —
 /// code that depends on an order nothing promised shows up as a program that
@@ -428,6 +452,19 @@ pub enum Bsymbolic {
     Functions,
     /// -Bsymbolic: everything binds directly within the library.
     All,
+    /// --Bsymbolic-non-weak: everything except a WEAK definition, which
+    /// stays interposable because being overridable is what weak means.
+    NonWeak,
+    /// --Bsymbolic-non-weak-functions: the same exemption, and data stays
+    /// interposable as under -Bsymbolic-functions.
+    NonWeakFunctions,
+}
+
+impl Bsymbolic {
+    /// Whether a weak definition keeps its interposable binding.
+    pub fn exempts_weak(self) -> bool {
+        matches!(self, Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -769,6 +806,28 @@ pub struct Args {
     pub script_format: Option<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
+    /// `--no-gnu-unique`: write STB_GNU_UNIQUE symbols as ordinary globals,
+    /// for a loader (or a `dlclose`-heavy program) that does not want the
+    /// once-only semantics.
+    pub gnu_unique: bool,
+    /// `--use-android-relr-tags`: spell the RELR tags the way Android's
+    /// loader learned them, before the generic ABI adopted the feature.
+    pub android_relr_tags: bool,
+    /// `--android-memtag-mode=<none|sync|async>` and the heap/stack
+    /// switches: the `.note.android.memtag` note that tells Android's loader
+    /// to run this program with memory tagging.
+    pub memtag_mode: Option<MemtagMode>,
+    pub memtag_heap: bool,
+    pub memtag_stack: bool,
+    /// `--execute-only`: the text segment is executable and not readable.
+    pub execute_only: bool,
+    /// `--undefined-glob=<pattern>`: `-u` over a glob, extracting every
+    /// archive member that defines a matching symbol.
+    pub undefined_glob: Vec<String>,
+    /// `--error-limit=N`: how many of a list of errors to print (0: all).
+    pub error_limit: usize,
+    /// `--save-temps`: keep the LTO plugin's intermediate objects.
+    pub save_temps: bool,
     /// `--call-graph-profile-sort`: order text sections by the call graph
     /// the objects carry in `.llvm.call-graph-profile`. On by default, as in
     /// lld — a link whose inputs have no such section pays nothing.
@@ -824,6 +883,122 @@ pub struct Args {
     pub plugin: Option<String>,
     /// -plugin-opt=<opt> arguments forwarded to the plugin verbatim.
     pub plugin_opts: Vec<String>,
+}
+
+/// `--android-memtag-mode`: how the kernel should report a tag mismatch.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MemtagMode {
+    None,
+    Sync,
+    Async,
+}
+
+impl MemtagMode {
+    /// The value the note carries, from Android's `NT_ANDROID_TYPE_MEMTAG`.
+    pub fn bits(self) -> u32 {
+        match self {
+            MemtagMode::None => 0,
+            MemtagMode::Async => 1,
+            MemtagMode::Sync => 2,
+        }
+    }
+}
+
+/// GNU and lld both accept a long option with one dash or two; bald's arms
+/// each spell it one way, according to which linker's tradition the option
+/// comes from. This maps the other spelling onto the arm's, value and all,
+/// so a command line written for either linker works here.
+///
+/// The two tables are what they are because the arms are: an option whose
+/// arm is single-dash needs the double-dash spelling folded down, and one
+/// whose arm is double-dash needs the reverse. Getting a name into the wrong
+/// list turns a working option into "unknown flag", so the test that walks
+/// lld's whole `--help` guards this.
+fn canonical_option(arg: &'static str) -> Option<&'static str> {
+    /// Arms spelled with ONE dash: fold `--x` down to `-x`.
+    const TO_SINGLE: &[&str] = &[
+        "Bstatic",
+        "Bdynamic",
+        "Bshareable",
+        "Bsymbolic",
+        "Bsymbolic-functions",
+        "Bno-symbolic",
+        "Bgroup",
+        "dn",
+        "dy",
+        "call_shared",
+        "non_shared",
+        "pie",
+        "no-pie",
+        "nostdlib",
+        "plugin",
+        "shared",
+        "static",
+        "soname",
+        "init",
+        "fini",
+        "rpath",
+        "rpath-link",
+        "export-dynamic",
+        "EL",
+        "EB",
+        "Ttext",
+        "Tdata",
+        "Tbss",
+    ];
+    /// Arms spelled with TWO dashes: raise `-x` to `--x`, which is how GNU
+    /// spells most of these on a real command line.
+    const TO_DOUBLE: &[&str] = &[
+        "defsym",
+        "whole-archive",
+        "no-whole-archive",
+        "start-group",
+        "end-group",
+        "as-needed",
+        "no-as-needed",
+        "version-script",
+        "dynamic-list",
+        "gc-sections",
+        "no-gc-sections",
+        "print-map",
+        "strip-all",
+        "strip-debug",
+        "trace",
+        "verbose",
+        "warn-common",
+        "wrap",
+        "exclude-libs",
+        // NOT "undefined": ld64 spells `-undefined dynamic_lookup` with one
+        // dash and means something else entirely by it.
+        "icf",
+        "build-id",
+    ];
+    /// Values attached with `=` whose single-dash arm accepts them that way.
+    const ATTACHED_SINGLE: &[&str] = &[
+        "Ttext",
+        "Tdata",
+        "Tbss",
+        "Ttext-segment",
+        "hash-style",
+        "plugin-opt",
+    ];
+    if let Some(rest) = arg.strip_prefix("--") {
+        let (name, attached) = match rest.split_once('=') {
+            Some((name, _)) => (name, true),
+            None => (rest, false),
+        };
+        let fold = if attached {
+            ATTACHED_SINGLE.contains(&name)
+        } else {
+            TO_SINGLE.contains(&name)
+        };
+        return fold.then(|| &*String::leak(format!("-{rest}")));
+    }
+    let rest = arg.strip_prefix('-')?;
+    let name = rest.split('=').next().unwrap_or(rest);
+    TO_DOUBLE
+        .contains(&name)
+        .then(|| &*String::leak(format!("--{rest}")))
 }
 
 pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
@@ -970,6 +1145,15 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut default_symver = false;
     let mut unique_orphans = false;
     let mut remap_inputs: Vec<(String, String)> = Vec::new();
+    let mut gnu_unique = true;
+    let mut android_relr_tags = false;
+    let mut memtag_mode: Option<MemtagMode> = None;
+    let mut memtag_heap = false;
+    let mut memtag_stack = false;
+    let mut execute_only = false;
+    let mut undefined_glob: Vec<String> = Vec::new();
+    let mut error_limit: usize = 20;
+    let mut save_temps = false;
     let mut call_graph_profile_sort = true;
     let mut call_graph_order: Vec<(String, String, u64)> = Vec::new();
     let mut print_symbol_order: Option<PathBuf> = None;
@@ -1006,6 +1190,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             });
             continue;
         }
+        // One dash or two: the same option either way.
+        let arg: &'static str = canonical_option(arg).unwrap_or(arg);
         let mut next = |flag: &str| -> Result<&'static str> {
             argv.next()
                 .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
@@ -1432,13 +1618,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 dynamic_list_explicit = true;
             }
             s if s.starts_with("--unresolved-symbols=") => {
-                unresolved = match &s["--unresolved-symbols=".len()..] {
-                    "ignore-all" => Unresolved::IgnoreAll,
-                    "report-all" => Unresolved::ReportAll,
-                    "ignore-in-object-files" => Unresolved::IgnoreInObjectFiles,
-                    "ignore-in-shared-libs" => Unresolved::IgnoreInSharedLibs,
-                    other => bail!("unknown --unresolved-symbols mode: {other}"),
-                }
+                unresolved = parse_unresolved(&s["--unresolved-symbols=".len()..])?
             }
             "--no-undefined-version" => no_undefined_version = true,
             "--undefined-version" => no_undefined_version = false,
@@ -1454,13 +1634,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--no-dynamic-linker" => {}
             "-Bsymbolic" => bsymbolic = Bsymbolic::All,
             "-Bsymbolic-functions" => bsymbolic = Bsymbolic::Functions,
+            "--Bsymbolic-non-weak" | "-Bsymbolic-non-weak" => bsymbolic = Bsymbolic::NonWeak,
+            "--Bsymbolic-non-weak-functions" | "-Bsymbolic-non-weak-functions" => {
+                bsymbolic = Bsymbolic::NonWeakFunctions
+            }
             "--no-undefined" | "-no-undefined" => no_undefined = true,
             s if s.starts_with("--section-start=") => {
-                let spec = &s["--section-start=".len()..];
-                let Some((name, addr)) = spec.split_once('=') else {
-                    bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
-                };
-                section_start.push((name.to_string(), parse_address(addr)?));
+                section_start.push(parse_section_start(&s["--section-start=".len()..])?)
             }
             // -Ttext/-Tdata/-Tbss name the same request for the three
             // sections a bare-metal link usually places by hand.
@@ -1909,6 +2089,287 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // named. It is not the same as `--unique=*`, which would give
             // every `.text.foo` an output section of its own.
             "--unique" => unique_orphans = true,
+            // ---- lld spellings that carry their value in the next
+            // argument. bald had the `=` forms; a build line written for lld
+            // may use either.
+            // lld's separated-value spellings of options bald had only with
+            // `=`, and its own name for the image base.
+            "--image-base" => {
+                image_base = Some(parse_address(&next(&arg)?)?);
+            }
+            s if s.starts_with("--image-base=") => {
+                image_base = Some(parse_address(&s["--image-base=".len()..])?);
+            }
+            // The separated spellings of options bald had only with `=`.
+            "--lto" => {
+                next(&arg)?;
+            }
+            "--plugin-opt" | "-plugin-opt" => plugin_opts.push(next(&arg)?.to_string()),
+            // GNU's tuning knobs for tables and caches bald sizes itself.
+            "--hash-size" | "--max-cache-size" => {
+                next(&arg)?;
+            }
+            s if s.starts_with("--max-cache-size=") => {}
+            "--remap-inputs-file" => {
+                let path = next(&arg)?;
+                read_remap_file(path, &mut remap_inputs, &mut aux_hash)?;
+            }
+            "-Ttext" | "-Tdata" | "-Tbss" => {
+                let addr = parse_address(&next(&arg)?)?;
+                section_start.push((format!(".{}", &arg[2..]), addr));
+            }
+            s if s.starts_with("--no-lto-") => {}
+            "--hash-style" => hash_style = parse_hash_style(&next(&arg)?)?,
+            "--section-start" => section_start.push(parse_section_start(&next(&arg)?)?),
+            "--unresolved-symbols" => unresolved = parse_unresolved(&next(&arg)?)?,
+            "--undefined-glob" => undefined_glob.push(next(&arg)?.to_string()),
+            s if s.starts_with("--undefined-glob=") => {
+                undefined_glob.push(s["--undefined-glob=".len()..].to_string())
+            }
+            "--error-limit" => {
+                error_limit = parse_u64(&next(&arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
+            }
+            s if s.starts_with("--error-limit=") => {
+                error_limit = parse_u64(&s["--error-limit=".len()..])
+                    .map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
+            }
+            // ---- semantics bald can carry out
+            "--no-allow-multiple-definition" => allow_multiple_def = false,
+            "--no-nmagic" => magic = Magic::Normal,
+            "--gnu-unique" => gnu_unique = true,
+            "--no-gnu-unique" => gnu_unique = false,
+            "--use-android-relr-tags" => android_relr_tags = true,
+            "--no-use-android-relr-tags" => android_relr_tags = false,
+            "--android-memtag-heap" => memtag_heap = true,
+            "--no-android-memtag-heap" => memtag_heap = false,
+            "--android-memtag-stack" => memtag_stack = true,
+            "--no-android-memtag-stack" => memtag_stack = false,
+            "--android-memtag-mode" => memtag_mode = Some(parse_memtag_mode(&next(&arg)?)?),
+            s if s.starts_with("--android-memtag-mode=") => {
+                memtag_mode = Some(parse_memtag_mode(&s["--android-memtag-mode=".len()..])?)
+            }
+            "--execute-only" => execute_only = true,
+            "--no-execute-only" => execute_only = false,
+            "--save-temps" => save_temps = true,
+            // ---- PE/COFF options.
+            //
+            // bald has a PE backend, and none of these reach it: they set
+            // fields in a PE image (its base, its stack and heap reserves,
+            // its version stamps, its alignments), rename exports for
+            // stdcall, or drive the mingw import-library machinery. Each
+            // would change the file bald writes, so each is refused by name
+            // rather than ignored — which is the same rule the ELF side
+            // follows.
+            "--add-stdcall-alias" | "--base_file" | "--compat-implib"
+            | "--disable-auto-image-base" | "--disable-auto-import"
+            | "--disable-large-address-aware" | "--disable-long-section-names"
+            | "--disable-reloc-section" | "--disable-runtime-pseudo-reloc"
+            | "--disable-stdcall-fixup" | "--dll" | "--dll-search-prefix"
+            | "--enable-auto-image-base" | "--enable-auto-import"
+            | "--enable-extra-pe-debug" | "--enable-extra-pep-debug"
+            | "--enable-long-section-names" | "--enable-reloc-section"
+            | "--enable-runtime-pseudo-reloc" | "--enable-stdcall-fixup"
+            | "--exclude-all-symbols" | "--exclude-modules-for-implib"
+            | "--exclude-symbols" | "--export-all-symbols" | "--file-alignment"
+            | "--force-exe-suffix" | "--heap" | "--kill-at" | "--large-address-aware"
+            | "--major-image-version" | "--major-os-version" | "--major-subsystem-version"
+            | "--minor-image-version" | "--minor-os-version" | "--minor-subsystem-version"
+            | "--section-alignment" | "--stack" | "--thumb-entry"
+            | "--warn-duplicate-exports" => bail!(
+                "{arg} is not implemented: it is a PE/COFF option, and bald's PE \
+                 backend writes an image with fixed defaults"
+            ),
+            // ---- gold's spellings.
+            //
+            // Real requests bald can carry out with what it has.
+            "--no-pic-executable" => pie = false,
+            "--thread-count" => {
+                threads = Some(parse_u64(&next(&arg)?).map_err(|e| {
+                    anyhow::anyhow!("--thread-count: {e}")
+                })? as usize);
+            }
+            s if s.starts_with("--thread-count=") => {
+                threads = Some(parse_u64(&s["--thread-count=".len()..]).map_err(|e| {
+                    anyhow::anyhow!("--thread-count: {e}")
+                })? as usize);
+            }
+            "--spare-dynamic-tags" => {
+                spare_dynamic_tags = parse_u64(&next(&arg)?)
+                    .map_err(|e| anyhow::anyhow!("--spare-dynamic-tags: {e}"))?;
+            }
+            // Advisory, or a description of what bald does anyway: gold's
+            // per-phase thread counts (bald sizes one pool), its build-id
+            // tree-hash tuning (bald hashes the image in parallel and gets a
+            // content hash either way), its archive pre-read (bald reads
+            // every archive's symbols in parallel already), its file-mapping
+            // and preallocation switches (bald mmaps and preallocates), its
+            // ICF iteration count (bald iterates to a fixpoint), its sysv
+            // hash tuning, and diagnostics bald does not emit.
+            "--thread-count-initial" | "--thread-count-middle" | "--thread-count-final"
+            | "--build-id-chunk-size-for-treehash"
+            | "--build-id-min-file-size-for-treehash"
+            | "--hash-bucket-empty-fraction"
+            | "--icf-iterations"
+            | "--rosegment-gap"
+            | "--stub-group-size" => {
+                next(&arg)?;
+            }
+            s if s.starts_with("--thread-count-initial=")
+                || s.starts_with("--thread-count-middle=")
+                || s.starts_with("--thread-count-final=")
+                || s.starts_with("--build-id-chunk-size-for-treehash=")
+                || s.starts_with("--build-id-min-file-size-for-treehash=")
+                || s.starts_with("--hash-bucket-empty-fraction=")
+                || s.starts_with("--icf-iterations=")
+                || s.starts_with("--rosegment-gap=")
+                || s.starts_with("--stub-group-size=") => {}
+            "--keep-files-mapped" | "--no-keep-files-mapped" | "--posix-fallocate"
+            | "--no-posix-fallocate" | "--preread-archive-symbols" | "--strip-lto-sections"
+            | "--no-detect-odr-violations" | "--no-cref" | "--warn-search-mismatch"
+            | "--no-warn-constructors" | "--no-warn-shared-textrel" | "--warn-shared-textrel"
+            | "--no-warn-drop-version" | "--warn-drop-version" | "--no-enum-size-warning"
+            | "--no-wchar-size-warning" | "--debug" | "-p" | "-no-pipeline-knowledge"
+            | "--ctors-in-init-array" | "--disable-linker-version" | "--enable-linker-version" => {}
+            s if s.starts_with("--debug=") || s.starts_with("-fuse-ld") => {}
+            // gold's incremental linking is a different design from bald's
+            // (which relinks and patches in place), and its options name
+            // states bald has no way to honour.
+            s if s.starts_with("--incremental-") => bail!(
+                "{s} is not implemented: bald's --incremental reserves growth room and \
+                 patches an unchanged output in place, with no separate incremental state \
+                 to update"
+            ),
+            "--no-ctors-in-init-array" => bail!(
+                "--no-ctors-in-init-array is not implemented: bald folds legacy .ctors \
+                 into .init_array, which is what the positive form asks for"
+            ),
+            "--section-ordering-file" | "--weak-unresolved-symbols" | "--strip-debug-gdb"
+            | "--strip-debug-non-line" | "--emit-stub-syms" | "--no-emit-stub-syms" => bail!(
+                "{arg} is not implemented: a linker script's SECTIONS orders output \
+                 sections, --unresolved-symbols decides what an unresolved reference \
+                 does, and bald's --strip-debug is all-or-nothing"
+            ),
+            s if s.starts_with("--section-ordering-file=") => bail!(
+                "{s} is not implemented: a linker script's SECTIONS command orders \
+                 output sections"
+            ),
+            // Architectures bald does not target, again.
+            "--fix-arm1176" | "--no-fix-arm1176" | "--fix-v4bx" | "--fix-v4bx-interworking"
+            | "--no-fix-cortex-a53-835769" | "--no-fix-cortex-a53-843419" | "--no-fix-cortex-a8"
+            | "--long-plt" | "--no-long-plt" => bail!(
+                "{arg} is not implemented: it is an ARM option, and bald targets \
+                 x86-64, aarch64 and riscv64"
+            ),
+            "--plt-align" | "--plt-localentry" | "--no-plt-localentry" | "--plt-static-chain"
+            | "--no-plt-static-chain" | "--plt-thread-safe" | "--no-plt-thread-safe"
+            | "--secure-plt" | "--stub-group-multi" | "--no-stub-group-multi" | "--toc-sort"
+            | "--no-toc-sort" | "--tls-optimize" | "--no-tls-optimize"
+            | "--tls-get-addr-optimize" | "--no-tls-get-addr-optimize" | "--text-reorder"
+            | "--no-text-reorder" => bail!(
+                "{arg} is not implemented: it is a PowerPC option, and bald targets \
+                 x86-64, aarch64 and riscv64"
+            ),
+            s if s.starts_with("--plt-align=") => bail!(
+                "{s} is not implemented: it is a PowerPC option, and bald targets \
+                 x86-64, aarch64 and riscv64"
+            ),
+            // --add-needed is --copy-dt-needed-entries under gold's name, and
+            // gets the same warning rather than silence.
+            "--add-needed" => warn(format_args!(
+                "--add-needed is not implemented: a reference must name its own library"
+            )),
+            // ---- options that describe what bald already does
+            //
+            // `--fortran-common`: an archive member defining a common symbol
+            // is extracted to upgrade it, which is bald's extraction rule.
+            // `--ignore-function-address-equality`: permission for an
+            // optimization bald does not perform. `--no-optimize-bb-jumps`,
+            // `--no-relax-gp`: optimizations bald does not perform either.
+            // `--mmap-output-file`: bald always writes through a mapping.
+            // `--fat-lto-objects`: a fat object's IR is what bald's plugin
+            // claims. `--no-dependent-libraries`: bald does not add
+            // libraries an object asks for (see the warning below).
+            "--fortran-common"
+            | "--ignore-function-address-equality"
+            | "--no-optimize-bb-jumps"
+            | "--no-relax-gp"
+            | "--mmap-output-file"
+            | "--fat-lto-objects"
+            | "--no-dependent-libraries"
+            | "--no-warn-ifunc-textrel"
+            | "--warn-ifunc-textrel" => {}
+            s if s.starts_with("--warn-backrefs-exclude") || s.starts_with("--rsp-quoting=posix") => {}
+            // ---- refused by name, with the reason
+            "--relax-gp" => bail!(
+                "--relax-gp is not implemented: bald does not do riscv GP-relative \
+                 relaxation, so its output is occasionally a couple of instructions \
+                 larger, never wrong"
+            ),
+            "--optimize-bb-jumps" => bail!(
+                "--optimize-bb-jumps is not implemented: it rewrites jumps between \
+                 basic-block sections, which changes the instructions in the output"
+            ),
+            "--no-mmap-output-file" => bail!(
+                "--no-mmap-output-file is not implemented: bald writes every output \
+                 through a mapping, and the copy path it asks for does not exist"
+            ),
+            "--no-fortran-common" => bail!(
+                "--no-fortran-common is not implemented: bald extracts an archive \
+                 member that upgrades a common symbol, which is what the positive \
+                 form asks for"
+            ),
+            "--no-fat-lto-objects" => bail!(
+                "--no-fat-lto-objects is not implemented: bald's plugin claims a fat \
+                 object's IR, and linking its machine code instead would be a \
+                 different program"
+            ),
+            "--dependent-libraries" => bail!(
+                "--dependent-libraries is not implemented: bald does not add the \
+                 libraries an object's .deplibs section names (it says so when it \
+                 sees one)"
+            ),
+            "--vs-diagnostics" => bail!(
+                "--vs-diagnostics is not implemented: bald has one diagnostic format"
+            ),
+            "--split-stack-adjust-size" => {
+                bail!("--split-stack-adjust-size is not implemented: bald does not \
+                       implement split stacks")
+            }
+            s if s.starts_with("--rsp-quoting") => bail!(
+                "{s} is not implemented: bald reads response files with POSIX quoting"
+            ),
+            s if s.starts_with("--mllvm")
+                || s.starts_with("--lto-")
+                || s.starts_with("--opt-remarks-")
+                || s.starts_with("--load-pass-plugin") =>
+            {
+                bail!(
+                    "{s} is not implemented: bald drives LTO through the linker \
+                     plugin, so LLVM's own options go to it with -plugin-opt="
+                )
+            }
+            // Architectures bald does not target. Saying which is more use
+            // than saying no.
+            "--be8" | "--fix-cortex-a8" | "--merge-exidx-entries"
+            | "--no-merge-exidx-entries" | "--target1-abs" | "--target1-rel"
+            | "--pic-veneer" | "--cmse-implib" | "--in-implib" | "--fix-cortex-a53-843419"
+            | "--fix-cortex-a53-835769" => bail!(
+                "{arg} is not implemented: it is an ARM 32-bit option, and bald \
+                 targets x86-64, aarch64 and riscv64"
+            ),
+            s if s.starts_with("--target2") => bail!(
+                "{s} is not implemented: it is an ARM 32-bit option, and bald \
+                 targets x86-64, aarch64 and riscv64"
+            ),
+            "--power10-stubs" | "--no-power10-stubs" | "--toc-optimize"
+            | "--no-toc-optimize" | "--pcrel-optimize" | "--no-pcrel-optimize" => bail!(
+                "{arg} is not implemented: it is a PowerPC option, and bald targets \
+                 x86-64, aarch64 and riscv64"
+            ),
+            s if s.starts_with("--power10-stubs=") => bail!(
+                "{s} is not implemented: it is a PowerPC option, and bald targets \
+                 x86-64, aarch64 and riscv64"
+            ),
             // Call-graph ordering: hot callers and callees onto the same
             // pages. lld's default is on, and a link whose objects carry no
             // profile never notices.
@@ -1962,19 +2423,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--remap-inputs" => remap_inputs.push(parse_remap_rule(&next(&arg)?)?),
             // One rule per line, blank lines and `#` comments skipped: the
             // form a build system generates.
-            s if s.starts_with("--remap-inputs-file=") => {
-                let path = &s["--remap-inputs-file=".len()..];
-                note_aux_file(path);
-                let text = std::fs::read_to_string(path)
-                    .map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
-                aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
-                for line in text.lines() {
-                    let line = line.split('#').next().unwrap_or("").trim();
-                    if !line.is_empty() {
-                        remap_inputs.push(parse_remap_rule(line)?);
-                    }
-                }
-            }
+            s if s.starts_with("--remap-inputs-file=") => read_remap_file(
+                &s["--remap-inputs-file=".len()..],
+                &mut remap_inputs,
+                &mut aux_hash,
+            )?,
             s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {
                 bail!(
                     "{s} is not implemented: it splits an output section once it \
@@ -2028,13 +2481,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 plugin_opts.push(s["-plugin-opt=".len()..].to_string());
             }
             s if s.starts_with("--hash-style=") || s.starts_with("-hash-style=") => {
-                let style = s.rsplit_once('=').unwrap().1;
-                hash_style = match style {
-                    "sysv" => HashStyle::Sysv,
-                    "gnu" => HashStyle::Gnu,
-                    "both" => HashStyle::Both,
-                    _ => bail!("unknown hash style: {style}"),
-                };
+                hash_style = parse_hash_style(s.rsplit_once('=').unwrap().1)?;
             }
             s if s.starts_with("--sysroot=") || s.starts_with("-dynamic-linker=") => {}
             s if s.starts_with("-o") && s.len() > 2 => output = PathBuf::from(&s[2..]),
@@ -2415,7 +2862,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         // -Bsymbolic-functions is symbolic binding that keeps data dynamic;
         // an explicit list takes that rule's place entirely.
         dynamic_data: dynamic_data
-            || (bsymbolic == Bsymbolic::Functions && !dynamic_list_explicit),
+            || (matches!(
+                bsymbolic,
+                Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
+            ) && !dynamic_list_explicit),
         no_undefined_version,
         aux_hash,
         wrap,
@@ -2443,6 +2893,15 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         force_common,
         unique_orphans,
         remap_inputs,
+        gnu_unique,
+        android_relr_tags,
+        memtag_mode,
+        memtag_heap,
+        memtag_stack,
+        execute_only,
+        undefined_glob,
+        error_limit,
+        save_temps,
         call_graph_profile_sort,
         call_graph_order,
         print_symbol_order,
@@ -2612,6 +3071,61 @@ fn parse_remap_rule(rule: &str) -> Result<(String, String)> {
         Some((from, to)) if !from.is_empty() => Ok((from.to_string(), to.to_string())),
         _ => bail!("--remap-inputs needs <glob>=<file>, not {rule:?}"),
     }
+}
+
+/// `--remap-inputs-file`: one `<glob>=<file>` rule per line, `#` comments
+/// and blank lines skipped.
+fn read_remap_file(
+    path: &str,
+    rules: &mut Vec<(String, String)>,
+    aux_hash: &mut u64,
+) -> Result<()> {
+    note_aux_file(path);
+    let text =
+        std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
+    *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if !line.is_empty() {
+            rules.push(parse_remap_rule(line)?);
+        }
+    }
+    Ok(())
+}
+
+fn parse_hash_style(style: &str) -> Result<HashStyle> {
+    Ok(match style {
+        "sysv" => HashStyle::Sysv,
+        "gnu" => HashStyle::Gnu,
+        "both" => HashStyle::Both,
+        _ => bail!("unknown hash style: {style}"),
+    })
+}
+
+fn parse_unresolved(mode: &str) -> Result<Unresolved> {
+    Ok(match mode {
+        "ignore-all" => Unresolved::IgnoreAll,
+        "report-all" => Unresolved::ReportAll,
+        "ignore-in-object-files" => Unresolved::IgnoreInObjectFiles,
+        "ignore-in-shared-libs" => Unresolved::IgnoreInSharedLibs,
+        other => bail!("unknown --unresolved-symbols mode: {other}"),
+    })
+}
+
+fn parse_section_start(spec: &str) -> Result<(String, u64)> {
+    let Some((name, addr)) = spec.split_once('=') else {
+        bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
+    };
+    Ok((name.to_string(), parse_address(addr)?))
+}
+
+fn parse_memtag_mode(mode: &str) -> Result<MemtagMode> {
+    Ok(match mode {
+        "none" => MemtagMode::None,
+        "sync" => MemtagMode::Sync,
+        "async" => MemtagMode::Async,
+        other => bail!("--android-memtag-mode: expected none, sync or async, got {other}"),
+    })
 }
 
 fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {

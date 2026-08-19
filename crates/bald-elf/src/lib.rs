@@ -309,6 +309,31 @@ pub const DT_RELR: i64 = 0x24;
 pub const DT_RELRSZ: i64 = 0x23;
 pub const DT_RELRENT: i64 = 0x25;
 pub const SHT_RELR: u32 = 19;
+/// Android's spellings of the same thing, from before the generic ABI
+/// adopted RELR. `--use-android-relr-tags` asks for these instead.
+pub const SHT_ANDROID_RELR: u32 = 0x6fff_ff00;
+pub const DT_ANDROID_RELR: i64 = 0x6fff_e000;
+pub const DT_ANDROID_RELRSZ: i64 = 0x6fff_e001;
+pub const DT_ANDROID_RELRENT: i64 = 0x6fff_e003;
+/// The note Android's loader reads to decide whether to run a program with
+/// memory tagging, and how.
+pub const NT_ANDROID_TYPE_MEMTAG: u32 = 4;
+
+/// STB_GNU_UNIQUE: a definition the loader must keep unique across every
+/// object in the process, however many times it is defined.
+pub const STB_GNU_UNIQUE: u8 = 10;
+
+/// `--no-gnu-unique`: write such a symbol as an ordinary global. The
+/// once-only rule is what keeps a `dlclose`d library's static data alive, so
+/// dropping it is a request, never a default.
+#[inline]
+pub fn plain_binding(st_info: u8, gnu_unique: bool) -> u8 {
+    if !gnu_unique && (st_info >> 4) == STB_GNU_UNIQUE {
+        (STB_GLOBAL << 4) | (st_info & 0xf)
+    } else {
+        st_info
+    }
+}
 /// LLVM's call-graph profile: 8-byte call counts whose caller and callee are
 /// named by a pair of relocations against the section.
 pub const SHT_LLVM_CALL_GRAPH_PROFILE: u32 = 0x6fff_4c09;

@@ -713,6 +713,14 @@ pub struct Layout {
     /// .note.package section, if --package-metadata was given, and the JSON
     /// it carries.
     pub package_note_sec: Option<u32>,
+    /// `.note.android.memtag`, when `--android-memtag-mode` asked for one.
+    pub memtag_note_sec: Option<u32>,
+    /// The descriptor that note carries.
+    pub memtag_bits: u32,
+    /// `--use-android-relr-tags`.
+    pub android_relr_tags: bool,
+    /// `--no-gnu-unique` clears this.
+    pub gnu_unique: bool,
     pub package_metadata: Option<String>,
     /// The build-id descriptor to write into that section (kind + length).
     pub build_id: Option<bald_args::BuildId>,
@@ -1067,6 +1075,16 @@ pub struct Options<'a> {
     pub symbol_order: Vec<Vec<u8>>,
     pub warn_symbol_ordering: bool,
     /// `--call-graph-profile-sort` and `--call-graph-ordering-file`.
+    /// `--android-memtag-*`: the note's descriptor, or None for no note.
+    pub memtag_mode: Option<bald_args::MemtagMode>,
+    pub memtag_heap: bool,
+    pub memtag_stack: bool,
+    /// `--use-android-relr-tags`: Android's spelling of the RELR tags.
+    pub android_relr_tags: bool,
+    /// `--no-gnu-unique`: write STB_GNU_UNIQUE as STB_GLOBAL.
+    pub gnu_unique: bool,
+    /// `--execute-only`: the text segment is not readable.
+    pub execute_only: bool,
     pub call_graph_profile_sort: bool,
     pub call_graph_order: Vec<(String, String, u64)>,
     /// `--print-symbol-order`: where to write the order that came out.

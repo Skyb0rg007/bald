@@ -51,6 +51,7 @@ pub struct Bin {
     pub gnu_property_sec: Option<u32>,
     pub build_id_sec: Option<u32>,
     pub package_note_sec: Option<u32>,
+    pub memtag_note_sec: Option<u32>,
     pub stack_exec: bool,
     /// Any input section bound for the rebuilt .eh_frame? Lets the dynamic-
     /// shape pass skip the whole-link placement scan when there is none.
@@ -4490,6 +4491,17 @@ fn finish_bin(
         s
     });
 
+    // --- Android's memory-tagging note: four bytes telling the loader which
+    // mode to run this program in, and whether to tag the heap and stack.
+    let memtag_note_sec = opts.memtag_mode.map(|_| {
+        let s = outsecs.get_sec(b".note.android.memtag", SHF_ALLOC, SHT_NOTE);
+        let osec = &mut outsecs[s as usize];
+        osec.align = 4;
+        // namesz/descsz/type + "Android\0" + the four-byte descriptor.
+        osec.size = 12 + 8 + 4;
+        s
+    });
+
     // Replay every script section once here, at offset zero: an INSERT
     // script keeps exactly these offsets (the ordinary layout aligns the
     // section itself), and a replacing script re-runs the same replay
@@ -4532,6 +4544,7 @@ fn finish_bin(
         gnu_property_sec,
         build_id_sec,
         package_note_sec,
+        memtag_note_sec,
         stack_exec,
         has_eh_frame,
     })

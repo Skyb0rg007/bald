@@ -373,6 +373,18 @@ work.
   `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
   the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
   and speedscope all read (`--time-trace-granularity` drops the short ones)
+- **`--execute-only`** (aarch64) leaves the text segment executable and not
+  readable, with the ELF headers kept in a readable segment of their own —
+  and refuses on targets where nothing enforces it, as lld does
+- **`--android-memtag-mode=<sync|async|none>`** with `--android-memtag-heap`
+  and `--android-memtag-stack` writes the `.note.android.memtag` Android's
+  loader reads, byte-identical to lld's
+- **`--use-android-relr-tags`** spells the RELR tags and section type the way
+  Android's loader learned them, before the generic ABI adopted the feature
+- **`--no-gnu-unique`** writes `STB_GNU_UNIQUE` definitions as ordinary
+  globals; the default keeps them, as GNU ld does
+- **`--undefined-glob=<pattern>`**, `-u` over a glob, and `--error-limit=N`
+  for the length of an error list
 - **Call-graph ordering** (`--call-graph-profile-sort`, on by default as in
   lld, and `--call-graph-ordering-file`): the measured call counts a profiled
   build leaves in `.llvm.call-graph-profile` cluster hot callers with their
@@ -429,17 +441,19 @@ work.
   `--no-allow-shlib-undefined` is the default for an executable — and the
   check follows the DT_NEEDED chain, `$ORIGIN` and all, so a library that
   names its own dependency is not reported
-- **No ELF option is met with "unknown flag" and no explanation.** Every
-  option GNU ld documents for an ELF link, and the lld/mold spellings a build
-  reaches for, is either implemented, accepted because it describes what bald
-  already does, or refused by name with the reason — an MRI script, a
-  big-endian output, `--split-by-reloc`, `-Ur`, the PE import-library
-  writers — and the reason is now in the message rather than "not
-  implemented". `--copy-dt-needed-entries` warns rather
-  than pretending: bald resolves against the link line. The 42 PE/COFF-only
-  options in ld's help (`--image-base`, `--heap`, `--kill-at`, the
-  `--enable-*`/`--disable-*` mingw pairs) are the exception — they still
-  report as unknown flags, which is where bald's PE backend is
+- **No option any of the three reference linkers documents is met with
+  "unknown flag".** Every option in the `--help` of GNU ld, gold and lld —
+  788 of them — is implemented, accepted because it describes what bald
+  already does, or refused *by name* with the reason: an MRI script, a
+  big-endian output, `--split-by-reloc` (for targets whose relocation tables
+  cannot address more, and none of bald's are), `-Ur` (an a.out-era feature),
+  the PE import-library writers, the ARM and PowerPC options for
+  architectures bald does not target. A test walks all three help texts and
+  fails if any of them reaches an unknown flag, which is also what guards
+  the one-dash/two-dash spellings — GNU writes `-gc-sections`, lld's help
+  writes `--Bstatic`, and both work here. `--copy-dt-needed-entries` and
+  `--add-needed` warn rather than pretending: bald resolves against the link
+  line
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly
