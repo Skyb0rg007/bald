@@ -402,8 +402,9 @@ work.
   linker scripts. The tests run what they link against the host's real
   32-bit glibc: a program prints and exits 42, a bald-built shared library
   is loaded by a gcc-linked program and by a bald-linked one, and the
-  unwinder walks a bald-linked stack. i386 IFUNCs are the one thing refused
-  by name. **The Linux kernel is now linked end to end by bald** — every
+  unwinder walks a bald-linked stack, and an IFUNC resolves at startup in
+  both a dynamic and a static link. **The Linux kernel is now linked end to
+  end by bald** — every
   64-bit link, the 32-bit real-mode trampoline, `setup.elf` and the 32-bit
   vDSO — and boots
 - **Call-graph ordering** (`--call-graph-profile-sort`, on by default as in

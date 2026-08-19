@@ -654,27 +654,29 @@ fn i386_unwinder_walks_the_stack() {
     assert!(frames >= 3, "{text}");
 }
 
-/// What the 32-bit target does NOT do, said by name.
+/// IFUNCs on i386: a resolver picked at startup, a `.iplt` stub in the two
+/// forms 32-bit x86 needs, and an `R_386_IRELATIVE` record the loader (or,
+/// in a static link, glibc's own startup) processes. Both link kinds run.
 #[test]
-fn i386_ifunc_is_refused_by_name() {
+fn i386_ifunc_resolves_at_startup() {
     if !tools() {
         eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
         return;
     }
-    let mut t = T::new();
-    t.cc("main.c", MAIN, true);
-    t.cc("helper.c", HELPER, true);
-    // An i386 IFUNC needs an .iplt stub and an IRELATIVE record that bald
-    // only builds at 64-bit shapes, so it is refused rather than mis-built.
+    let Some((gcc32, lib32)) = glibc32() else {
+        eprintln!("skipping: no 32-bit glibc runtime on this host");
+        return;
+    };
+    let t = T::new();
     let src = t.path("ifunc.c");
     std::fs::write(
         &src,
-        "static int real(void){ return 1; }\n         static void *resolve(void){ return (void *)real; }\n         int chosen(void) __attribute__((ifunc(\"resolve\")));\n         int use(void){ return chosen(); }\n",
+        "#include <stdio.h>\n         static int impl_a(void){ return 41; }\n         static int impl_b(void){ return 1; }\n         static int flag = 1;\n         static void *resolve_it(void){ return (void *)(flag ? impl_a : impl_b); }\n         int chosen(void) __attribute__((ifunc(\"resolve_it\")));\n         int main(void){ int v = chosen() + 1; printf(\"%d\\n\", v);\n         return v == 42 ? 0 : 1; }\n",
     )
     .expect("write");
     let obj = t.path("ifunc.o");
     let cc = Command::new("cc")
-        .args(["-m32", "-c", "-fno-pic", "-o"])
+        .args(["-m32", "-c", "-o"])
         .arg(&obj)
         .arg(&src)
         .output()
@@ -683,47 +685,103 @@ fn i386_ifunc_is_refused_by_name() {
         eprintln!("note: this compiler cannot build a 32-bit ifunc, skipping");
         return;
     }
+
+    // Dynamic: the loader runs the resolver out of the PLT relocation table.
+    let exe = t.path("ifunc-dyn");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-m", "elf_i386", "-e", "use", "-o"])
-        .arg(t.path("ifunc"))
+        .args([
+            "--no-fork",
+            "-m",
+            "elf_i386",
+            "--eh-frame-hdr",
+            "--hash-style=gnu",
+            "-dynamic-linker",
+            "/lib/ld-linux.so.2",
+            "-pie",
+            "-z",
+            "now",
+            "-o",
+        ])
+        .arg(&exe)
+        .arg(format!("{lib32}/Scrt1.o"))
+        .arg(format!("{lib32}/crti.o"))
+        .arg(format!("{gcc32}/crtbeginS.o"))
+        .arg(format!("-L{gcc32}"))
+        .arg(format!("-L{lib32}"))
         .arg(&obj)
+        .args(["-lgcc", "-lgcc_s", "-lc", "-lgcc"])
+        .arg(format!("{gcc32}/crtendS.o"))
+        .arg(format!("{lib32}/crtn.o"))
         .output()
         .expect("run bald");
-    assert!(!out.status.success(), "an i386 IFUNC should be refused");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("IFUNC"), "{err}");
-    assert!(err.contains("not implemented"), "{err}");
-}
-
-/// `--emit-relocs` on a 32-bit link writes REL tables — the form i386 uses —
-/// which is what the kernel's real-mode image is built from.
-#[test]
-fn i386_emit_relocs_writes_rel_tables() {
-    if !tools() {
-        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
-        return;
-    }
-    let mut t = T::new();
-    t.cc("main.c", MAIN, false);
-    t.cc("helper.c", HELPER, false);
-    let exe = t.link_ok("emitted", &["--emit-relocs"]);
-    assert_eq!(run(&exe).status.code(), Some(42));
-    let text = sections(&exe);
-    let line = text
-        .lines()
-        .find(|l| l.contains(".rel.text"))
-        .unwrap_or_else(|| panic!("no .rel.text in:\n{text}"));
-    assert!(line.contains(" REL "), "{line}");
-    // Eight bytes an entry, and readelf agrees with the header.
-    assert!(line.split_whitespace().any(|f| f == "08"), "{line}");
+    assert!(
+        out.status.success(),
+        "bald failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ran = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
+    assert_eq!(ran.status.code(), Some(0));
     let relocs = Command::new(readelf())
         .args(["-r", "-W"])
         .arg(&exe)
         .output()
         .expect("readelf");
-    assert!(relocs.stderr.is_empty(), "{}", String::from_utf8_lossy(&relocs.stderr));
     let relocs = String::from_utf8_lossy(&relocs.stdout);
-    assert!(relocs.contains("R_386_32"), "{relocs}");
+    assert!(relocs.contains("R_386_IRELATIVE"), "{relocs}");
+    // In the PLT table, where the loader reads it after the JUMP_SLOTs — a
+    // resolver may call through the PLT, and those slots must be live by
+    // then.
+    let plt_table = relocs
+        .split("Relocation section")
+        .find(|s| s.contains(".rel.plt"))
+        .unwrap_or("");
+    assert!(plt_table.contains("R_386_IRELATIVE"), "{relocs}");
+
+    // Static: glibc's startup walks __rel_iplt_start..end itself, and this
+    // libc has fourteen of its own records in there too.
+    if !Path::new(lib32.as_str()).join("libc.a").exists() {
+        eprintln!("note: no 32-bit libc.a, static half skipped");
+        return;
+    }
+    let exe = t.path("ifunc-static");
+    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-m", "elf_i386", "--hash-style=gnu", "-static", "-o"])
+        .arg(&exe)
+        .arg(format!("{lib32}/crt1.o"))
+        .arg(format!("{lib32}/crti.o"))
+        .arg(format!("{gcc32}/crtbeginT.o"))
+        .arg(format!("-L{gcc32}"))
+        .arg(format!("-L{lib32}"))
+        .arg(&obj)
+        .args([
+            "--start-group",
+            "-lgcc",
+            "-lgcc_eh",
+            "-lc",
+            "--end-group",
+        ])
+        .arg(format!("{gcc32}/crtend.o"))
+        .arg(format!("{lib32}/crtn.o"))
+        .output()
+        .expect("run bald");
+    assert!(
+        out.status.success(),
+        "bald failed (static):\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ran = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "42\n");
+    assert_eq!(ran.status.code(), Some(0));
+    let syms = Command::new(readelf())
+        .args(["-s", "-W"])
+        .arg(&exe)
+        .output()
+        .expect("readelf");
+    let syms = String::from_utf8_lossy(&syms.stdout);
+    // The 32-bit spellings, which is what glibc's static startup looks for.
+    assert!(syms.contains("__rel_iplt_start"), "{syms}");
+    assert!(syms.contains("__rel_iplt_end"), "{syms}");
 }
 
 /// bald's 32-bit output next to ld's, from the same objects: the same

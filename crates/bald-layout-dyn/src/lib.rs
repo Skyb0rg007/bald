@@ -1480,8 +1480,23 @@ pub fn build_dynamic_shape(
         }
     }
     // In a dynamic (incl. PIE) executable, IFUNC IRELATIVE records are
-    // processed by ld.so out of .rela.dyn, not the static __rela_iplt path.
-    let ifunc_in_rela_dyn = dyn_info.is_some();
+    // processed by ld.so out of the PLT relocation table, not the static
+    // __rela_iplt path.
+    //
+    // They go in JMPREL rather than .rela.dyn because of WHEN the loader
+    // reads each: .rela.dyn first, JMPREL last. A resolver that calls
+    // anything through the PLT — legal, if unusual — would otherwise run
+    // while those slots still hold their lazy stubs, and on i386 that is a
+    // jump to an unrelocated address. ld puts them in JMPREL for the same
+    // reason, and glibc always applies the IRELATIVE entries it finds there
+    // eagerly, lazy binding or not.
+    //
+    // A static PIE is the exception: nothing reads JMPREL there, because
+    // there is no loader. It self-relocates out of `.rela.dyn`, which is
+    // therefore where its records stay.
+    let loader_present = dyn_info.is_some() && (shared || !dsos.is_empty());
+    let ifunc_in_jmprel = loader_present;
+    let ifunc_in_rela_dyn = dyn_info.is_some() && !loader_present;
     let irelative_count = if ifunc_in_rela_dyn {
         iplt.keys.len() as u64
     } else {
@@ -1639,8 +1654,15 @@ pub fn build_dynamic_shape(
             o.size = relr_hint;
             d.relr_dyn_sec = Some(s);
         }
-        if !d.plt_syms.is_empty() {
-            let n = d.plt_syms.len() as u64;
+        // The PLT relocation table also carries the IFUNC records in a
+        // dynamic link, so it can exist for them alone.
+        let n_irelative = if ifunc_in_jmprel {
+            iplt.keys.len() as u64
+        } else {
+            0
+        };
+        if !d.plt_syms.is_empty() || n_irelative > 0 {
+            let n = d.plt_syms.len() as u64 + n_irelative;
             let (name, sh_type) = if opts.arch.is_32bit() {
                 (b".rel.plt".as_slice(), SHT_REL)
             } else {
@@ -1651,16 +1673,19 @@ pub fn build_dynamic_shape(
             o.align = word;
             o.size = n * rel_bytes;
             d.rela_plt_sec = Some(s);
-            let s = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
-            let o = &mut outsecs[s as usize];
-            o.align = 16;
-            o.size = opts.arch.plt0_size() + n * PLT_ENTRY_SIZE; // + PLT0
-            d.plt_sec = Some(s);
-            let s = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
-            let o = &mut outsecs[s as usize];
-            o.align = word;
-            o.size = (opts.arch.got_plt_reserved() + n) * word;
-            d.got_plt_sec = Some(s);
+            if !d.plt_syms.is_empty() {
+                let n = d.plt_syms.len() as u64;
+                let s = outsecs.get_sec(b".plt", SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
+                let o = &mut outsecs[s as usize];
+                o.align = 16;
+                o.size = opts.arch.plt0_size() + n * PLT_ENTRY_SIZE; // + PLT0
+                d.plt_sec = Some(s);
+                let s = outsecs.get_sec(b".got.plt", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+                let o = &mut outsecs[s as usize];
+                o.align = word;
+                o.size = (opts.arch.got_plt_reserved() + n) * word;
+                d.got_plt_sec = Some(s);
+            }
         }
         // Locate init/fini sections so the loader can run
         // constructors/destructors (DT_INIT_ARRAY etc.) — without these,
@@ -1783,7 +1808,7 @@ pub fn build_dynamic_shape(
         let g = outsecs.get_sec(b".igot", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
         outsecs[g as usize].align = word;
         outsecs[g as usize].size = n * word;
-        let rela = if ifunc_in_rela_dyn {
+        let rela = if ifunc_in_jmprel || ifunc_in_rela_dyn {
             None
         } else {
             let (name, sh_type) = if opts.arch.is_32bit() {

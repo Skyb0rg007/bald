@@ -851,6 +851,19 @@ be got exactly right:
   read a GLOB_DAT slot instead of its JUMP_SLOT — a jump to address zero,
   three instructions into `_start`.
 
+**Where an IFUNC's IRELATIVE record goes.** Three answers, one per link
+kind, and the i386 work is what made the difference visible. A fully static
+link puts them in `.rela.iplt` between `__rela_iplt_start` and `_end` — or
+`__rel_iplt_*`, which is the pair glibc's 32-bit startup looks for. A static
+PIE keeps them in `.rela.dyn`, which its own self-relocation walks. A
+dynamic link puts them in JMPREL, behind the JUMP_SLOTs — not in
+`.rela.dyn`, because of WHEN the loader reads each: `.rela.dyn` first,
+JMPREL last. A resolver that calls something through the PLT (legal, if
+unusual) would otherwise run while those slots still held their lazy stubs,
+and on i386 that is a jump to an unrelocated address — which is exactly how
+this was found. ld places them the same way, and glibc applies the IRELATIVE
+entries it finds in JMPREL eagerly whether or not binding is lazy.
+
 The proof is the host: an x86-64 Linux box runs 32-bit binaries, so these
 tests link against the real 32-bit glibc and RUN — a dynamic PIE and a
 non-PIE, a bald-built shared library loaded by a gcc-linked program and by a
@@ -1254,11 +1267,7 @@ for them rather than racing them for the same bytes.
 
 ### Deliberate limitations (roadmap order)
 
-1. **i386 IFUNCs.** The 32-bit target does everything else — static and
-   dynamic, executables and shared libraries — but an IFUNC's `.iplt` stub
-   and its `IRELATIVE` record are still 64-bit shapes here, so an i386
-   object that defines one is refused by name rather than mis-linked.
-2. **An object's `.deplibs` is reported, not obeyed.** bald resolves
+1. **An object's `.deplibs` is reported, not obeyed.** bald resolves
    against the link line; an object asking for a library gets a warning
    naming what it asked for (`--no-dependent-libraries` silences it) rather
    than a library appearing in the link from nowhere.

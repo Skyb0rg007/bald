@@ -450,17 +450,14 @@ fn scan_file_i386(
                 .then(|| resolution.file_globals[file_idx as usize][si - obj.first_global]);
             let dso = gidx.filter(|&g| gflags[g as usize] & GF_DYNAMIC != 0);
             let interposable = gidx.filter(|&g| gflags[g as usize] & GF_INTERPOSABLE != 0);
+            // A reference to an STT_GNU_IFUNC symbol resolves to a canonical
+            // .iplt stub whose .igot slot the resolver fills.
             if has_ifuncs
                 && alloc
-                && ifunc_target(file_idx, obj, files, resolution, rela.sym()).is_some()
+                && let Some(t) = ifunc_target(file_idx, obj, files, resolution, rela.sym())
             {
-                bail!(
-                    "{}: i386 IFUNC relocations are not implemented (the .iplt stub \
-                     and its IRELATIVE record are 64-bit shapes here)",
-                    obj.name
-                );
+                itargets.push(t);
             }
-            let _ = &mut itargets;
             match rtype {
                 R_386_NONE | R_386_GOTPC | R_386_GOTOFF | R_386_SIZE32 | R_386_TLS_LE
                 | R_386_TLS_LE_32 | R_386_TLS_LDO_32 => {}
@@ -531,6 +528,10 @@ fn scan_file_i386(
     if imports.len() > 8 {
         let mut seen = rustc_hash::FxHashSet::default();
         imports.retain(|e| seen.insert(*e));
+    }
+    if itargets.len() > 8 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        itargets.retain(|t| seen.insert(*t));
     }
     Ok((keys, itargets, imports, abs64))
 }

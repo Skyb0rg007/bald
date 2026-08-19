@@ -343,6 +343,34 @@ pub fn write_dynamic(
         }
     }
 
+    // A static PIE has no loader and no JMPREL reader: its records go in
+    // `.rela.dyn`, which its own startup walks. `rela_plt_sec` is absent
+    // there, so the emission below is skipped and this one runs instead.
+    let static_pie_irel = layout.dynamic.as_ref().is_some_and(|d| {
+        d.rela_plt_sec.is_none() && !layout.iplt_resolvers.is_empty()
+    });
+    // IFUNC IRELATIVE records, in the PLT relocation table behind the
+    // JUMP_SLOTs — where the loader reads them LAST, so a resolver that
+    // calls through the PLT finds those slots already resolved.
+    if let Some(rp_sec) = d.rela_plt_sec
+        && layout.dynamic.is_some()
+        && !layout.iplt_resolvers.is_empty()
+    {
+        let rp = sec(rp_sec);
+        let word = layout.arch.word_size();
+        let stride = if layout.arch.is_32bit() { 8 } else { 24 };
+        let igot = &layout.outsecs[layout.igot_sec.expect("ifuncs without an .igot") as usize];
+        let mut at = (rp.offset + d.plt_syms.len() as u64 * stride) as usize;
+        for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
+            let r = Rela {
+                r_offset: igot.addr + i as u64 * word,
+                r_info: layout.arch.r_irelative() as u64,
+                r_addend: resolver as i64,
+            };
+            put_reloc(out, layout, &mut at, r);
+        }
+    }
+
     // .rela.dyn: GLOB_DAT for loader-filled GOT slots, COPY for .bss copies.
     if let Some(rd_sec) = d.rela_dyn_sec {
         let rd = sec(rd_sec);
@@ -377,6 +405,20 @@ pub fn write_dynamic(
                 r_addend: 0,
             };
             put_reloc(out, layout, &mut off, r);
+        }
+        // A static PIE's IFUNC records: no loader, no JMPREL, so they ride
+        // in `.rela.dyn` where the startup's own relocation loop finds them.
+        if static_pie_irel {
+            let igot = &layout.outsecs[layout.igot_sec.expect("ifuncs without an .igot") as usize];
+            let word = layout.arch.word_size();
+            for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
+                let r = Rela {
+                    r_offset: igot.addr + i as u64 * word,
+                    r_info: layout.arch.r_irelative() as u64,
+                    r_addend: resolver as i64,
+                };
+                put_reloc(out, layout, &mut off, r);
+            }
         }
         // TLS records derived from the GOT entries; predicates mirror the
         // sizing pass in bald-layout-dyn exactly. TpOff slots against
@@ -603,17 +645,6 @@ pub fn write_dynamic(
                     }
                 }
             }
-        }
-        // IFUNC IRELATIVE (dynamic/PIE): loader runs the resolver, stores the
-        // result in the .igot slot. r_addend is the base-relative resolver.
-        for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
-            let igot = &layout.outsecs[layout.igot_sec.unwrap() as usize];
-            let r = Rela {
-                r_offset: igot.addr + i as u64 * 8,
-                r_info: layout.arch.r_irelative() as u64,
-                r_addend: resolver as i64,
-            };
-            put_reloc(out, layout, &mut off, r);
         }
         // Symbolic R_X86_64_64: a 64-bit data pointer to an imported (or
         // preemptible) symbol. The loader resolves the symbol and writes S+A;

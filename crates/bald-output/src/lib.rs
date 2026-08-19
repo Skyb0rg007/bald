@@ -1293,7 +1293,9 @@ pub fn write(
                 let igot = &layout.outsecs[igot_sec as usize];
                 for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
                     let stub_addr = iplt.addr + i as u64 * 16;
-                    let slot_addr = igot.addr + i as u64 * 8;
+                    // One slot per resolver, at the target's word size.
+                    let word = layout.arch.word_size();
+                    let slot_addr = igot.addr + i as u64 * word;
                     let stub = (iplt.offset + i as u64 * 16) as usize;
                     if layout.arch == Arch::Riscv64 {
                         // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
@@ -1326,6 +1328,20 @@ pub fn write(
                             0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10),
                         ); // add x16,x16,#lo12
                         write32(out, stub + 12, 0xd61f_0220); // br x17
+                    } else if layout.arch == Arch::X86 {
+                        // i386 has no PC-relative addressing: the stub names
+                        // its slot outright in an absolute image, and reaches
+                        // it through the GOT base in %ebx in a PIC one — the
+                        // same two forms the PLT has.
+                        out[stub] = 0xff;
+                        if layout.pie || layout.shared {
+                            out[stub + 1] = 0xa3; // jmp *disp(%ebx)
+                            write32(out, stub + 2, (slot_addr - layout.got_base) as u32);
+                        } else {
+                            out[stub + 1] = 0x25; // jmp *slot
+                            write32(out, stub + 2, slot_addr as u32);
+                        }
+                        out[stub + 6..stub + 16].fill(0x90);
                     } else {
                         // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
                         out[stub] = 0xff;
@@ -1337,9 +1353,13 @@ pub fn write(
                         );
                         out[stub + 6..stub + 16].fill(0x90);
                     }
-                    // Slot starts as the resolver address (harmless before startup
-                    // processing; required content arrives via IRELATIVE).
-                    write64(out, (igot.offset + i as u64 * 8) as usize, resolver);
+                    // Slot starts as the resolver address — harmless before
+                    // startup processing, and on i386 it is also where the
+                    // REL record's addend has to live, since REL has no
+                    // addend field of its own.
+                    let slot_off = (igot.offset + i as u64 * word) as usize;
+                    out[slot_off..slot_off + word as usize]
+                        .copy_from_slice(&resolver.to_le_bytes()[..word as usize]);
                     if let Some(rela_sec) = layout.rela_iplt_sec {
                         let rela = &layout.outsecs[rela_sec as usize];
                         let r = Rela {
@@ -1347,8 +1367,17 @@ pub fn write(
                             r_info: layout.arch.r_irelative() as u64,
                             r_addend: resolver as i64,
                         };
-                        let off = (rela.offset + i as u64 * 24) as usize;
-                        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+                        if layout.arch.is_32bit() {
+                            // REL: the resolver address is already in the
+                            // slot above, which is where the startup code
+                            // reads it from.
+                            let rel = Rel32::from(&r);
+                            let off = (rela.offset + i as u64 * REL32_SIZE) as usize;
+                            out[off..off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
+                        } else {
+                            let off = (rela.offset + i as u64 * 24) as usize;
+                            out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+                        }
                     }
                 }
             }
