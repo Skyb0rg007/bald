@@ -703,6 +703,9 @@ pub struct Layout {
     pub no_section_headers: bool,
     /// `-z stack-size=N`: PT_GNU_STACK's p_memsz.
     pub stack_size: u64,
+    /// p_align for the LOAD segments: the page size normally, 1 under
+    /// `-N`/`-n`, where the point is that nothing is page-separated.
+    pub load_align: u64,
     pub build_id_sec: Option<u32>,
     /// .note.package section, if --package-metadata was given, and the JSON
     /// it carries.
@@ -1042,6 +1045,8 @@ pub struct Options<'a> {
     pub retain_symbols: Option<Vec<Vec<u8>>>,
     /// -z nosectionheader: emit no section header table.
     pub no_section_headers: bool,
+    /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
+    pub magic: bald_args::Magic,
     /// `--orphan-handling`: what a section the script never named does.
     pub orphan_handling: bald_args::OrphanHandling,
     /// DT_FLAGS_1/DT_FLAGS bits and the stack size requested by `-z`.

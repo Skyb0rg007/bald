@@ -725,6 +725,10 @@ fn assign_addresses(
     let mut segments: Vec<Segment> = Vec::new();
     // A replacing script built its own segments from the addresses it chose;
     // otherwise a run of sections sharing one permission set is one segment.
+    // -N/-n: one segment carrying everything allocated, with the union of
+    // the permissions — which is the whole point of the mode, and why ld
+    // warns about the RWX result exactly as bald does.
+    let one_segment = opts.magic != bald_args::Magic::Normal;
     if script_plan.is_none() {
         for (pos, &i) in order.iter().enumerate() {
             // Non-alloc sections (a strict suffix, by rank) join no segment.
@@ -732,6 +736,25 @@ fn assign_addresses(
                 continue;
             }
             let perm = outsecs[i as usize].perm();
+            if one_segment {
+                match segments.last_mut() {
+                    Some(seg) => {
+                        seg.last = pos;
+                        seg.flags |= perm;
+                    }
+                    None => segments.push(Segment {
+                        flags: perm,
+                        first: pos,
+                        last: pos,
+                        vaddr: 0,
+                        paddr: 0,
+                        offset: 0,
+                        filesz: 0,
+                        memsz: 0,
+                    }),
+                }
+                continue;
+            }
             // A section placed by hand starts its own LOAD segment even when
             // the permissions would let it share the previous one: that is
             // what keeps the file offset compact while the address jumps,
@@ -834,8 +857,22 @@ fn assign_addresses(
             seg.paddr = seg_vaddr;
             seg.offset = seg_off;
             let mut prev_relro = false;
+            let mut wrote_writable = false;
             for &sec in &order[seg.first..=seg.last] {
                 let idx = sec as usize;
+                // -n keeps data on a page of its own even inside the single
+                // segment; -N is the mode that packs it right behind the
+                // text. Address and offset move together, so the file grows
+                // by the same padding — which is what ld writes too.
+                if opts.magic == bald_args::Magic::NMagic
+                    && !wrote_writable
+                    && outsecs[idx].flags & SHF_WRITE != 0
+                {
+                    wrote_writable = true;
+                    let aligned = align_up(vaddr, page);
+                    off += aligned - vaddr;
+                    vaddr = aligned;
+                }
                 let this_relro = relro_enabled && is_relro(outsecs[idx].name, now);
                 // Leaving the RELRO run: pad to a page so the following writable
                 // sections (.got.plt under lazy binding, .data, .bss) land on
@@ -1956,6 +1993,7 @@ fn assign_addresses(
         entry_addr,
         stack_exec,
         note_segs,
+        load_align: if one_segment { 1 } else { page },
         no_section_headers: opts.no_section_headers,
         stack_size: opts.stack_size.unwrap_or(0),
         build_id_sec,

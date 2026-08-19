@@ -339,6 +339,7 @@ pub const DF_1_PIE: u64 = 0x0800_0000;
 /// friends). Each is a promise to the loader about this object's lifetime or
 /// binding, so the linker's only job is to carry the request through.
 pub const DF_1_GLOBAL: u64 = 0x0000_0002;
+pub const DF_1_GROUP: u64 = 0x0000_0004;
 pub const DF_1_NODELETE: u64 = 0x0000_0008;
 pub const DF_1_LOADFLTR: u64 = 0x0000_0010;
 pub const DF_1_INITFIRST: u64 = 0x0000_0020;

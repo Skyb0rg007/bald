@@ -43,6 +43,20 @@ pub fn warnings() -> u64 {
     WARNINGS.load(Ordering::Relaxed)
 }
 
+/// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
+/// standalone binary asks for one compact segment instead of page-separated
+/// text and data.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Magic {
+    /// Page-aligned segments, one per permission class. The default.
+    #[default]
+    Normal,
+    /// `-n`/`--nmagic`: one segment, but data still starts on a page.
+    NMagic,
+    /// `-N`/`--omagic`: one segment, nothing page-aligned inside it.
+    OMagic,
+}
+
 /// `--orphan-handling`: what to do about an output section a linker script
 /// never named.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -406,6 +420,8 @@ pub struct Args {
     /// nothing could reach them without one, none of the tables it would
     /// have described).
     pub no_section_headers: bool,
+    /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
+    pub magic: Magic,
     /// `--verbose`: report the version and every file the link opens.
     pub verbose: bool,
     /// `--gc-keep-exported`: keep exported symbols alive under
@@ -700,6 +716,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut orphan_handling = OrphanHandling::default();
     let mut dependency_file: Option<PathBuf> = None;
     let mut binary_format = false;
+    let mut magic = Magic::default();
     let mut verbose = false;
     let mut gc_keep_exported = false;
     let mut ignore_unresolved: Vec<String> = Vec::new();
@@ -1327,6 +1344,23 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 error_rwx_segments = true;
             }
             "--no-error-rwx-segments" => error_rwx_segments = false,
+            "-N" | "--omagic" => magic = Magic::OMagic,
+            "-n" | "--nmagic" => magic = Magic::NMagic,
+            "--no-omagic" => magic = Magic::Normal,
+            // -Bgroup: the loader resolves this object's references inside
+            // its own dependency group first.
+            "-Bgroup" => z_flags.dt_flags_1 |= bald_elf::DF_1_GROUP,
+            // A linker optimization level; bald has one setting, its best.
+            "-O" => {
+                next("-O")?;
+            }
+            s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {}
+            "--accept-unknown-input-arch" | "--no-accept-unknown-input-arch"
+            | "--enable-non-contiguous-regions-warnings" | "--disable-multiple-abs-defs" => {}
+            "--target-help" => {
+                println!("bald: no target-specific options; see --help");
+                std::process::exit(0);
+            }
             "-w" | "--no-warnings" => no_warnings = true,
             "--verbose" => verbose = true,
             s if s.starts_with("--verbose=") => verbose = true,
@@ -1489,7 +1523,72 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             | "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
             | "--strip-discarded" | "--no-strip-discarded" | "-Bno-symbolic"
             | "--warn-backrefs" | "--no-warn-backrefs"
-            | "--no-warn-search-mismatch" => {}
+            | "--no-warn-search-mismatch"
+            // Diagnostics for conditions bald cannot produce or does not
+            // detect: a text relocation (refused outright), an alternate
+            // machine, a global constructor count, a section-alignment
+            // mismatch, a second GP value.
+            | "--warn-textrel" | "--warn-alternate-em" | "--warn-constructors"
+            | "--warn-section-align" | "--warn-multiple-gp"
+            // Compatibility spellings from other linkers' command lines that
+            // describe what bald does anyway, or ask for nothing it can act
+            // on: a.out archive selection, SunOS assertions, the small-data
+            // threshold on architectures with no small data, the driver's own
+            // -fuse-ld/-flto leaking through, debug flags ld also ignores.
+            | "-g" | "-Qy" | "-qmagic" | "--support-old-code" | "--traditional-format"
+            | "--ld-generated-unwind-info" | "--map-whole-files" | "--no-map-whole-files"
+            | "--ctf-share-types" | "--ctf-variables" | "--no-ctf-variables"
+            | "--print-map-locals" | "--no-print-map-locals"
+            | "--print-map-discarded" | "--no-print-map-discarded"
+            // bald prints symbol names exactly as they appear, so
+            // --no-demangle describes it and --demangle asks for a
+            // presentation it does not do.
+            | "--demangle" | "--no-demangle"
+            // ld runs a helper on certain errors to suggest a package to
+            // install; bald reports the error itself and stops there.
+            | "--error-handling-script" => {}
+            s if s.starts_with("--error-handling-script=")
+                || s.starts_with("--max-cache-size=")
+                || s.starts_with("-flto")
+                || s.starts_with("-fuse-ld=")
+                || s.starts_with("--demangle=") => {}
+            // -a archive|shared|default: HP-UX's spelling of -Bstatic and
+            // -Bdynamic, and positional in the same way.
+            "-a" => match &*next("-a")? {
+                "archive" => link_static = true,
+                "shared" | "default" => link_static = false,
+                other => bail!("-a {other}: expected archive, shared or default"),
+            },
+            // An a.out architecture name, a SunOS assertion, a small-data
+            // threshold, a SunOS default search path: values with nothing to
+            // act on here, consumed so the flag does not eat an input file.
+            "-A" | "--architecture" | "-assert" | "-G" | "--gpsize" | "-Y" => {
+                next(&arg)?;
+            }
+            // Refused by name rather than ignored: each of these changes what
+            // the link produces or which files it reads, and doing nothing
+            // about it would be the wrong answer rather than a smaller one.
+            "-c" | "--mri-script" | "-EB" | "--embedded-relocs" | "--no-define-common"
+            | "--force-group-allocation" | "--task-link" | "-Ur" | "--unique"
+            | "--default-symver" | "--default-imported-symver" | "--out-implib"
+            | "--output-def" | "--version-exports-section" | "--enable-non-contiguous-regions"
+            | "--split-by-file" | "--split-by-reloc" => {
+                bail!("{arg} is not implemented")
+            }
+            s if s.starts_with("--unique=")
+                || s.starts_with("--remap-inputs")
+                || s.starts_with("--split-by-file=")
+                || s.starts_with("--split-by-reloc=") =>
+            {
+                bail!("{s} is not implemented")
+            }
+            // --copy-dt-needed-entries asks for references to resolve
+            // against libraries only named by DT_NEEDED. bald resolves
+            // against the link line, so saying nothing would be a lie about
+            // which symbols can be found.
+            "--copy-dt-needed-entries" => warn(format_args!(
+                "--copy-dt-needed-entries is not implemented: a reference must name its own library"
+            )),
             s if s.starts_with("--hash-size=") => {}
             // --oformat binary writes the image instead of an ELF around it;
             // every other format name is the ELF bald already writes, and a
@@ -1691,6 +1790,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 link_static,
                 binary: binary_format,
             }),
+            // POSIX end of options: everything after it is a file, whatever
+            // it looks like.
+            "--" => {
+                for rest in argv.by_ref() {
+                    inputs.push(Input {
+                        kind: InputKind::File(rest),
+                        as_needed,
+                        weak: false,
+                        whole_archive,
+                        link_static,
+                        binary: binary_format,
+                    });
+                }
+            }
             s if s.starts_with('-') => bail!("unknown flag: {s}"),
             _ => inputs.push(Input {
                 kind: InputKind::File(arg),
@@ -1772,6 +1885,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         print_gc_sections,
         orphan_handling,
         dependency_file,
+        magic,
         verbose,
         gc_keep_exported,
         ignore_unresolved,

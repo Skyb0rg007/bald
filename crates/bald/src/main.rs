@@ -1742,6 +1742,7 @@ fn finish_link_expanded(
         depaudit: (!args.depaudit.is_empty()).then(|| args.depaudit.join(":")),
         filter: &args.filter,
         auxiliary: &args.auxiliary,
+        magic: args.magic,
         orphan_handling: args.orphan_handling,
         dt_flags_1: args.z_flags.dt_flags_1,
         dt_flags: args.z_flags.dt_flags,

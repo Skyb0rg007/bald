@@ -626,6 +626,21 @@ removes the output. That last one only works if every warning goes through
 one counter, so they do — `bald_args::warn`, including the ones the parallel
 phases raise.
 
+**`-N`/`-n`.** The a.out magic layouts are still how a boot image asks for
+one compact segment: everything allocated in a single LOAD with the union of
+the permissions, `p_align` 1, and — under `-N` — no page between text and
+data. `-n` keeps the page before the first writable section, so its image is
+about 4 KB larger, which is exactly the difference ld's two modes produce.
+
+**The rest of ld's option surface.** Every option `ld --help` lists was tried
+against bald and put in one of three states: implemented, accepted because it
+describes what bald already does, or refused by name with the reason. The
+third bucket is the point — `--unique`, `--no-define-common`, `--split-by-*`,
+`--remap-inputs`, `-c` (MRI), `-EB` — because those change what the link
+produces, and a linker that ignores them writes the wrong file quietly.
+`--copy-dt-needed-entries` sits between: it warns, because resolving against
+libraries only DT_NEEDED names is a semantics bald does not have.
+
 **`-b binary`** turns a data file into an input. The implementation is a
 synthesized relocatable object — header, one `.data` section holding the
 bytes, and the three `_binary_*` symbols — handed to the ordinary parser, so

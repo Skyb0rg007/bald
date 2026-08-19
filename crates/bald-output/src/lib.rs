@@ -1824,7 +1824,9 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
         p_paddr: seg.paddr,
         p_filesz: seg.filesz,
         p_memsz: seg.memsz,
-        p_align: layout.page,
+        // 1 under -N/-n: nothing in the image is page-separated, and saying
+        // otherwise would claim an alignment the file does not have.
+        p_align: layout.load_align,
     }));
     if layout.relro_size > 0 {
         phdrs.push(Phdr {

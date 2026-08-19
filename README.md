@@ -296,6 +296,13 @@ work.
   allocated sections, with `OVERLAY` members exempt), `-y`/`--trace-symbol`
   and `--cref` (who defined and who referenced a symbol), `--oformat binary`
   (the raw image, no ELF wrapper — what `objcopy -O binary` would produce)
+- **No ld option is met with "unknown flag" and no explanation.** Every
+  option GNU ld documents is either implemented, accepted because it
+  describes what bald already does (and named in the source where it is),
+  or refused by name with the reason — `--unique`, `--no-define-common`,
+  `--split-by-*`, `--remap-inputs`, an MRI script, a big-endian output.
+  `--copy-dt-needed-entries` warns rather than pretending: bald resolves
+  against the link line
 - **The shape of the symbol table and the notes is under the build's
   control**: `--retain-symbols-file` keeps only the names a file lists (ld's
   table, symbol for symbol), `--just-symbols`/`-R` takes another program's
@@ -314,6 +321,10 @@ work.
   addresses ld gives them, in the direct form and in the `-r` form a build
   uses to turn a blob into an object once. The wrapper object carries no
   machine, so a blob is not an architecture mismatch in a cross link
+- **`-N`/`-n`** (`--omagic`/`--nmagic`) collapse the image into one LOAD
+  segment the way a boot image or a standalone binary wants it — `-n` still
+  starts data on a page, `-N` packs it right behind the text, and neither
+  claims a page alignment the file does not have
 - **Loader requests carried through**: `--audit`/`--depaudit` (DT_AUDIT,
   DT_DEPAUDIT) and `--filter`/`--auxiliary` (DT_FILTER, DT_AUXILIARY)
 - **Diagnostics that are on by default, as in ld**: an executable stack
