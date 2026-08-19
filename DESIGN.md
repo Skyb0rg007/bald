@@ -626,6 +626,16 @@ removes the output. That last one only works if every warning goes through
 one counter, so they do — `bald_args::warn`, including the ones the parallel
 phases raise.
 
+**SHF_EXCLUDE and `.gnu.warning.SYM`.** Both are an object telling the
+linker something about a section, and bald was copying both into the output
+instead: an `SHF_EXCLUDE` section says "not in the final link" (it exists for
+a tool reading the object), and `.gnu.warning.oldfunc` is a message to
+deliver to whoever references `oldfunc` — glibc's way of saying a function is
+dangerous. The warning fires on a *reference*, not on the symbol existing,
+since the object carrying the message usually defines the symbol too. A `-r`
+output keeps both, because the link that consumes it is the one that has to
+see them.
+
 **SHF_LINK_ORDER.** The flag says a section's place in the output must
 follow the place of the section its `sh_link` names — how
 `-fpatchable-function-entry` keeps its table parallel to the functions it

@@ -2237,6 +2237,34 @@ fn finish_link_expanded(
         }
     }
 
+    // `.gnu.warning.SYM`: a message an object asked the linker to deliver
+    // when something references SYM — how glibc says a function is
+    // dangerous. Nothing to do unless an input carried one, which is what
+    // the list being empty means.
+    let link_warnings = bald_layout_bin::link_warnings(&files);
+    if !link_warnings.is_empty() {
+        for (sym, text) in &link_warnings {
+            // Referenced, not merely present: the object that carries the
+            // warning also defines the symbol, so its own definition must
+            // not set it off.
+            let referenced = files.par_iter().any(|obj| {
+                obj.symbols[obj.first_global.min(obj.symbols.len())..]
+                    .iter()
+                    // `sym_name_tail` runs to the end of the string table,
+                    // so the name is its NUL-terminated prefix.
+                    .any(|s| {
+                        let tail = obj.sym_name_tail(s);
+                        s.is_undef()
+                            && tail.starts_with(sym)
+                            && tail.get(sym.len()) == Some(&0)
+                    })
+            });
+            if referenced {
+                bald_args::warn(format_args!("{}", text.trim_end_matches('\0')));
+            }
+        }
+    }
+
     // --no-allow-shlib-undefined (the default for an executable): a library
     // on the line that needs a symbol nobody defines would fail to bind at
     // load time, so it fails here instead.

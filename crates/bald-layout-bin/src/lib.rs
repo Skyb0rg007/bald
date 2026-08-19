@@ -1178,6 +1178,48 @@ fn is_linker_ir_section(name: &[u8]) -> bool {
     name.starts_with(b".gnu.lto_") || name == b".llvmbc" || name == b".llvmcmd"
 }
 
+/// `.gnu.warning.SYM` sections seen so far: (symbol, the section header
+/// carrying the message).
+///
+/// A global because the walks that see these sections run in parallel, one
+/// per file, and this is the only thing any of them wants to say to the rest
+/// of the link — threading a channel for a message glibc emits a handful of
+/// times would cost every ordinary link something.
+static LINK_WARNINGS: std::sync::Mutex<Vec<(&'static [u8], Shdr)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn note_link_warning(sym: &[u8], shdr: &Shdr) {
+    // The name lives in the mmapped object, which outlives the link.
+    let sym: &'static [u8] = unsafe { std::mem::transmute::<&[u8], &'static [u8]>(sym) };
+    LINK_WARNINGS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push((sym, *shdr));
+}
+
+/// Every `.gnu.warning.SYM` the link passed over: (symbol, message text).
+/// The message is read from the object that carried it, which is why the
+/// header is kept rather than the bytes.
+pub fn link_warnings(files: &[FileRef]) -> Vec<(&'static [u8], String)> {
+    let seen = std::mem::take(&mut *LINK_WARNINGS.lock().unwrap_or_else(|p| p.into_inner()));
+    seen.into_iter()
+        .filter_map(|(sym, shdr)| {
+            // The section is small and belongs to one of these objects; find
+            // the one whose mapping covers it.
+            let text = files.iter().find_map(|obj| {
+                let start = shdr.sh_offset as usize;
+                let end = start.checked_add(shdr.sh_size as usize)?;
+                obj.data.get(start..end).filter(|_| {
+                    obj.sections
+                        .iter()
+                        .any(|s| s.sh_offset == shdr.sh_offset && s.sh_size == shdr.sh_size)
+                })
+            })?;
+            Some((sym, String::from_utf8_lossy(text).into_owned()))
+        })
+        .collect()
+}
+
 #[inline]
 fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
     // All three callers reject name-irrelevant types before fetching `name`.
@@ -1191,6 +1233,20 @@ fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
     // rlib for potential LTO); a final link drops them, as lld/mold/wild do —
     // otherwise they bloat the output by megabytes (e.g. ~7 MiB on ripgrep).
     if name == b".note.GNU-stack" || is_linker_ir_section(name) {
+        return false;
+    }
+    // SHF_EXCLUDE says so in as many words: not in the final link. (A
+    // relocatable output keeps them — see the -r walk, which is where such
+    // a section still has a reader.)
+    if shdr.sh_flags & SHF_EXCLUDE != 0 {
+        return false;
+    }
+    // `.gnu.warning.SYM` is a message for the linker to deliver, not
+    // content: ld prints it when something references SYM and drops the
+    // section. Recorded on the way past, where the name is already decoded
+    // and the section is already being skipped.
+    if let Some(sym) = name.strip_prefix(b".gnu.warning.".as_slice()) {
+        note_link_warning(sym, shdr);
         return false;
     }
     if strip_debug && (name.starts_with(b".debug_") || name.starts_with(b".zdebug_")) {
@@ -2962,7 +3018,12 @@ pub fn bin_core(
                 n => n,
             };
             if !is_placed(shdr, in_name, strip_debug)
-                && !(relocatable && is_linker_ir_section(in_name))
+                && !(relocatable
+                    && (is_linker_ir_section(in_name)
+                        || shdr.sh_flags & SHF_EXCLUDE != 0
+                        // A `-r` output is an input to a later link, and
+                        // that link is the one meant to deliver the message.
+                        || in_name.starts_with(b".gnu.warning.")))
             {
                 file_placements[shndx] = Placement {
                     out_sec: DROPPED,

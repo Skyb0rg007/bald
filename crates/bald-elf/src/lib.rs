@@ -193,6 +193,9 @@ pub const SHF_TLS: u64 = 1 << 10;
 /// `sh_link` points at — how `-fpatchable-function-entry` keeps its table
 /// parallel to the functions it describes.
 pub const SHF_LINK_ORDER: u64 = 1 << 7;
+/// Excluded from a final link — the section exists for a tool that reads
+/// the object, not for the image.
+pub const SHF_EXCLUDE: u64 = 0x8000_0000;
 pub const SHF_COMPRESSED: u64 = 1 << 11;
 
 // Compression header (Elf64_Chdr) ch_type values.

@@ -325,6 +325,11 @@ work.
   `.note.package` in a core dump and how anything reads a note in an image
   with no section headers — so notes that sit together and agree on
   alignment share one, exactly as ld groups them
+- **What an object says about its own sections is acted on**: SHF_EXCLUDE
+  keeps a section out of the final image (and in a `-r` output, where it
+  still has a reader), and `.gnu.warning.SYM` is delivered as the warning it
+  is — the mechanism glibc uses to say a function is dangerous — instead of
+  being copied into the output as data
 - **SHF_LINK_ORDER is honored**: a section whose order must follow the
   sections it points at — the contract `-fpatchable-function-entry` relies
   on, where entry *i* of the table belongs to function *i* of the text — is
