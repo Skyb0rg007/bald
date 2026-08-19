@@ -769,6 +769,18 @@ pub struct Args {
     pub script_format: Option<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
+    /// `--remap-inputs=<glob>=<file>` and `--remap-inputs-file=<file>`:
+    /// rewrite an input path just before it is opened, so a link can be
+    /// re-run against files that have moved.
+    pub remap_inputs: Vec<(String, String)>,
+    /// Bare `--unique`: every ORPHAN input section — one no linker script
+    /// names — gets an output section of its own.
+    pub unique_orphans: bool,
+    /// `--no-define-common` / `INHIBIT_COMMON_ALLOCATION`: do not give common
+    /// symbols addresses. Only meaningful for a shared library, where they
+    /// become imports the loader binds to whoever does define them — which is
+    /// why ld rejects the option for anything else, and so does this.
+    pub no_define_common: bool,
     /// `NOCROSSREFS` groups from a script: (to_only, output section names).
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     /// `--oformat binary`: write the loadable image itself — no ELF headers,
@@ -944,6 +956,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut script_format: Option<String> = None;
     let mut startup_file: Option<String> = None;
     let mut force_common = false;
+    let mut inhibit_common = false;
+    let mut default_symver = false;
+    let mut unique_orphans = false;
+    let mut remap_inputs: Vec<(String, String)> = Vec::new();
     let mut no_cross_refs: Vec<(bool, Vec<Vec<u8>>)> = Vec::new();
     let mut oformat_binary = false;
     let mut print_memory_usage = false;
@@ -1640,7 +1656,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // -d/-dc/-dp: allocate commons even in a link that would leave
             // them tentative. bald's own spelling is
             // --force-common-allocation.
-            "-d" | "-dc" | "-dp" => force_common = true,
+            "--default-symver" => default_symver = true,
+            "-d" | "-dc" | "-dp" | "--define-common" => force_common = true,
+            "--no-define-common" => inhibit_common = true,
             // The default: locals are kept unless -X/-x says otherwise.
             "--discard-none" => {}
             // ld's other spelling for --dynamic-linker.
@@ -1832,24 +1850,77 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // Refused by name rather than ignored: each of these changes what
             // the link produces or which files it reads, and doing nothing
             // about it would be the wrong answer rather than a smaller one.
-            "-c" | "--mri-script" | "-EB" | "--embedded-relocs" | "--no-define-common"
-            | "--force-group-allocation" | "--task-link" | "-Ur"
-            | "--default-symver" | "--default-imported-symver" | "--out-implib"
-            | "--output-def" | "--version-exports-section" | "--enable-non-contiguous-regions"
-            | "--split-by-file" | "--split-by-reloc" => {
-                bail!("{arg} is not implemented")
-            }
+            // Refused by name, each for its own reason, because each would
+            // change what the link produces.
+            "-c" | "--mri-script" => bail!(
+                "{arg} is not implemented: MRI is a second script language, \
+                 and bald speaks ld's"
+            ),
+            "-EB" => bail!(
+                "-EB is not implemented: bald's targets are little-endian, and a \
+                 big-endian image would need every writer to know it"
+            ),
+            "--embedded-relocs" | "--task-link" | "-Ur" => bail!(
+                "{arg} is not implemented: an a.out-era feature with no ELF meaning"
+            ),
+            "--force-group-allocation" => bail!(
+                "--force-group-allocation is not implemented: it would keep a \
+                 section group's members separate in -r output, which changes \
+                 what a later link sees"
+            ),
+            "--default-imported-symver" => bail!(
+                "--default-imported-symver is not implemented: it versions symbols \
+                 IMPORTED from a library that has no version definitions, and \
+                 guessing which version to name would be worse than saying so"
+            ),
+            "--out-implib" | "--output-def" | "--version-exports-section" => bail!(
+                "{arg} is not implemented: it writes a PE import library or \
+                 definition file, and this is an ELF link"
+            ),
+            "--enable-non-contiguous-regions" => bail!(
+                "--enable-non-contiguous-regions is not implemented: it lets an \
+                 output section spill from a full MEMORY region into the next one, \
+                 which changes where code lands"
+            ),
+            "--split-by-file" | "--split-by-reloc" => bail!(
+                "{arg} is not implemented: it splits an output section once it \
+                 exceeds a size or relocation count, for targets whose relocation \
+                 tables cannot address more, and none of bald's can"
+            ),
             // --unique=PATTERN: every input section matching the pattern
             // gets an output section of its own. (The bare form is about
             // orphan sections, which mean something else without a default
             // script — refused above rather than guessed at.)
             s if s.starts_with("--unique=") => unique = Some(s["--unique=".len()..].to_string()),
-            "--unique" => bail!("--unique without a pattern is not implemented"),
-            s if s.starts_with("--remap-inputs")
-                || s.starts_with("--split-by-file=")
-                || s.starts_with("--split-by-reloc=") =>
-            {
-                bail!("{s} is not implemented")
+            // Bare --unique is about orphan sections: the ones no script
+            // named. It is not the same as `--unique=*`, which would give
+            // every `.text.foo` an output section of its own.
+            "--unique" => unique_orphans = true,
+            s if s.starts_with("--remap-inputs=") => {
+                remap_inputs.push(parse_remap_rule(&s["--remap-inputs=".len()..])?)
+            }
+            "--remap-inputs" => remap_inputs.push(parse_remap_rule(&next(&arg)?)?),
+            // One rule per line, blank lines and `#` comments skipped: the
+            // form a build system generates.
+            s if s.starts_with("--remap-inputs-file=") => {
+                let path = &s["--remap-inputs-file=".len()..];
+                note_aux_file(path);
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
+                aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
+                for line in text.lines() {
+                    let line = line.split('#').next().unwrap_or("").trim();
+                    if !line.is_empty() {
+                        remap_inputs.push(parse_remap_rule(line)?);
+                    }
+                }
+            }
+            s if s.starts_with("--split-by-file=") || s.starts_with("--split-by-reloc=") => {
+                bail!(
+                    "{s} is not implemented: it splits an output section once it \
+                     exceeds a size or relocation count, for targets whose relocation \
+                     tables cannot address more, and none of bald's can"
+                )
             }
             // --copy-dt-needed-entries asks for references to resolve
             // against libraries only named by DT_NEEDED. bald resolves
@@ -2007,6 +2078,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     &mut startup_file,
                     &mut undefined,
                     &mut force_common,
+                    &mut inhibit_common,
                     &mut version_text,
                     &mut no_cross_refs,
                     &mut inputs,
@@ -2034,6 +2106,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     &mut startup_file,
                     &mut undefined,
                     &mut force_common,
+                    &mut inhibit_common,
                     &mut version_text,
                     &mut no_cross_refs,
                     &mut inputs,
@@ -2132,6 +2205,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     if !entry_explicit && let Some(e) = script_entry {
         entry = e;
     }
+    // --default-symver: every exported symbol that no version script named
+    // gets one whose name is the soname. That is a version script — the
+    // catch-all node ld's own implementation amounts to — so it is written
+    // as one and parsed with the rest, which keeps one set of matching rules
+    // in the link (an explicit name still outranks this wildcard).
+    if default_symver {
+        match &soname {
+            Some(name) => version_text.push(format!("{name} {{ global: *; }};")),
+            // ld takes the version name from the soname; with no soname
+            // there is no name to give, and silently versioning nothing
+            // would be the wrong kind of quiet.
+            None => bail!("--default-symver needs a -soname to take the version name from"),
+        }
+    }
     // Every version script the link was given, as one: the grammar is a
     // list of version nodes, so they concatenate.
     if !version_text.is_empty() {
@@ -2143,6 +2230,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     // Last: a script's STARTUP() or INPUT() may be the only inputs there are.
     if inputs.is_empty() {
         bail!("no input files");
+    }
+    // ld: "--no-define-common may not be used without -shared". It is a
+    // statement about who allocates the storage at run time, and in an
+    // executable there is nobody else.
+    if inhibit_common && !shared {
+        bail!("--no-define-common may not be used without -shared");
     }
     let aux_files = take_aux_files();
     // Both of these write beside the output when given no path of their own.
@@ -2288,6 +2381,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         script_sections,
         script_format,
         force_common,
+        unique_orphans,
+        remap_inputs,
+        no_define_common: inhibit_common,
         no_cross_refs,
         oformat_binary,
         print_memory_usage,
@@ -2446,6 +2542,15 @@ fn check_emulation(emu: &str) -> Result<()> {
     }
 }
 
+/// `--remap-inputs=<glob>=<file>`. The pattern may itself contain `=` only
+/// before the last one, which is the separator ld and lld both use.
+fn parse_remap_rule(rule: &str) -> Result<(String, String)> {
+    match rule.rsplit_once('=') {
+        Some((from, to)) if !from.is_empty() => Ok((from.to_string(), to.to_string())),
+        _ => bail!("--remap-inputs needs <glob>=<file>, not {rule:?}"),
+    }
+}
+
 fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
     if let Some(hex) = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")) {
         u64::from_str_radix(hex, 16)
@@ -2505,6 +2610,7 @@ fn apply_linker_script(
     startup: &mut Option<String>,
     externs: &mut Vec<String>,
     force_common: &mut bool,
+    inhibit_common: &mut bool,
     version_text: &mut Vec<String>,
     no_cross_refs: &mut Vec<(bool, Vec<Vec<u8>>)>,
     inputs: &mut Vec<Input>,
@@ -2523,6 +2629,7 @@ fn apply_linker_script(
         startup,
         externs,
         force_common,
+        inhibit_common,
         version_text,
         no_cross_refs,
     )? {
@@ -2572,6 +2679,7 @@ fn load_linker_script(
     startup: &mut Option<String>,
     externs: &mut Vec<String>,
     force_common: &mut bool,
+    inhibit_common: &mut bool,
     version_text: &mut Vec<String>,
     no_cross_refs: &mut Vec<(bool, Vec<Vec<u8>>)>,
 ) -> Result<ScriptInputs> {
@@ -2632,6 +2740,7 @@ fn load_linker_script(
     }
     externs.extend(script.externs);
     *force_common |= script.force_common;
+    *inhibit_common |= script.inhibit_common;
     for group in script.no_cross_refs {
         no_cross_refs.push((
             group.to_only,

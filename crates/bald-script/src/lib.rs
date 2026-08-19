@@ -1227,6 +1227,9 @@ pub struct Script {
     pub externs: Vec<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate commons even under `-r`.
     pub force_common: bool,
+    /// `INHIBIT_COMMON_ALLOCATION`: the spelling of `--no-define-common`
+    /// that lives in a script.
+    pub inhibit_common: bool,
     /// The body of each `VERSION { ... }` command, verbatim: it is the
     /// version-script grammar, which `bald_version_script` already reads.
     pub version: Vec<String>,
@@ -1653,6 +1656,11 @@ impl<'a> Parser<'a> {
                 // Allocate common symbols even in a relocatable link.
                 "FORCE_COMMON_ALLOCATION" => {
                     acc.script.force_common = true;
+                    self.eat(";");
+                }
+                // The opposite: leave them for whoever loads the library.
+                "INHIBIT_COMMON_ALLOCATION" => {
+                    acc.script.inhibit_common = true;
                     self.eat(";");
                 }
                 // Informational: the architecture comes from the objects,

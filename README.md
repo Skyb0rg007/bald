@@ -373,6 +373,20 @@ work.
   `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
   the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
   and speedscope all read (`--time-trace-granularity` drops the short ones)
+- **`--no-define-common`** (and `INHIBIT_COMMON_ALLOCATION`) turns a shared
+  library's common symbols into imports the loader binds to whoever does
+  define them — UND entries with dynamic relocations, the same output ld
+  produces — and, like ld, refuses the option for anything but a shared
+  library, because in an executable there is nobody else to allocate them
+- **`--default-symver`** gives every unversioned export a version named after
+  the soname, written as the version script it amounts to so one set of
+  matching rules decides the whole link
+- **`--unique`** without a pattern gives every *orphan* input section an
+  output section of its own — orphan meaning what no linker script names,
+  and without one of your own that is ld's built-in script, whose section
+  names bald knows
+- **`--remap-inputs=<glob>=<file>`** and `--remap-inputs-file=` rewrite an
+  input path just before it is opened, matching lld's globs
 - **`--gdb-index`** builds the `.gdb_index` gdb would otherwise derive at
   every startup, out of the DWARF in the finished image — so the reader needs
   no relocation machinery, because the addresses in the file are already the
@@ -410,8 +424,10 @@ work.
 - **No ELF option is met with "unknown flag" and no explanation.** Every
   option GNU ld documents for an ELF link, and the lld/mold spellings a build
   reaches for, is either implemented, accepted because it describes what bald
-  already does, or refused by name with the reason — `--no-define-common`,
-  an MRI script, a big-endian output. `--copy-dt-needed-entries` warns rather
+  already does, or refused by name with the reason — an MRI script, a
+  big-endian output, `--split-by-reloc`, `-Ur`, the PE import-library
+  writers — and the reason is now in the message rather than "not
+  implemented". `--copy-dt-needed-entries` warns rather
   than pretending: bald resolves against the link line. The 42 PE/COFF-only
   options in ld's help (`--image-base`, `--heap`, `--kill-at`, the
   `--enable-*`/`--disable-*` mingw pairs) are the exception — they still

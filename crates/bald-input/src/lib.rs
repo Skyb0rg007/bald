@@ -560,6 +560,7 @@ pub fn mmap_input_meta(path: &Path) -> Result<(&'static [u8], u64)> {
 }
 
 fn mmap_input_meta_mode(path: &Path, prefer_known_len: bool) -> Result<(&'static [u8], u64)> {
+    let path = &*remapped(path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     // Cache-enabled links already need metadata for the identity ledger. A
     // large-file-shaped cold link may request it too: one fstat then chooses
@@ -607,6 +608,34 @@ pub fn verbose_opens() {
     VERBOSE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// `--remap-inputs`: a rule set that rewrites an input path just before it is
+/// opened. Installed by the driver, which owns the glob matcher; the input
+/// layer only needs to know that every open goes through it.
+type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
+static REMAP: std::sync::OnceLock<Remap> = std::sync::OnceLock::new();
+
+pub fn set_input_remap(remap: Remap) {
+    let _ = REMAP.set(remap);
+}
+
+/// The path an open should actually use. Nothing is installed on an ordinary
+/// link, so this is one relaxed load and a branch.
+fn remapped(path: &Path) -> std::borrow::Cow<'_, Path> {
+    match REMAP.get().and_then(|remap| remap(path)) {
+        Some(to) => {
+            if VERBOSE.load(std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "bald: remapping {} to {}",
+                    path.display(),
+                    to.display()
+                );
+            }
+            std::borrow::Cow::Owned(to)
+        }
+        None => std::borrow::Cow::Borrowed(path),
+    }
+}
+
 pub fn record_dependencies() {
     RECORD_DEPS.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -623,6 +652,7 @@ pub fn dependencies() -> Vec<PathBuf> {
 }
 
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
+    let path = &*remapped(path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     mmap_opened(path, file, None)
 }

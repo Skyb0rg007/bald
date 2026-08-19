@@ -72,6 +72,29 @@ fn main() {
     if parsed.dependency_file.is_some() || parsed.reproduce.is_some() {
         bald_input::record_dependencies();
     }
+    // --remap-inputs: installed before the first open, since that is what it
+    // rewrites. The glob is the same matcher version scripts and
+    // --compress-sections use, so one spelling of `*` serves the whole
+    // command line.
+    if !parsed.remap_inputs.is_empty() {
+        let rules: Vec<(bald_version_script::Pattern, std::path::PathBuf)> = parsed
+            .remap_inputs
+            .iter()
+            .map(|(from, to)| {
+                (
+                    bald_version_script::Pattern::parse(from),
+                    std::path::PathBuf::from(to),
+                )
+            })
+            .collect();
+        bald_input::set_input_remap(Box::new(move |path: &std::path::Path| {
+            let name = path.to_string_lossy();
+            rules
+                .iter()
+                .find(|(from, _)| from.matches(name.as_bytes()))
+                .map(|(_, to)| to.clone())
+        }));
+    }
     // --time-trace: arm the phase recorder before any Timer is built.
     if parsed.time_trace.is_some() {
         TRACING.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2190,6 +2213,7 @@ fn finish_link_expanded(
         image_base: args.image_base,
         script: args.script_sections.as_deref(),
         force_common: args.force_common,
+        unique_orphans: args.unique_orphans,
         check_sections: args.check_sections,
         emit_relocs: args.emit_relocs,
     };
@@ -2425,6 +2449,24 @@ fn finish_link_expanded(
                         obj.name
                     );
                 }
+            }
+        }
+    }
+    // --no-define-common / INHIBIT_COMMON_ALLOCATION: a common symbol stops
+    // being storage this library provides and becomes one it imports. The
+    // shape already exists — it is what an undefined symbol in a shared
+    // library is — so the whole option is this rewrite: .dynsym gets a UND
+    // entry and every reference gets a dynamic relocation, which is exactly
+    // what ld's output for the same link contains.
+    if args.no_define_common {
+        for global in &mut resolution.globals {
+            if matches!(global.def, resolve::Definition::Common { .. }) {
+                global.def = resolve::Definition::Dynamic {
+                    dso: resolve::NO_DSO,
+                    sym_type: bald_elf::STT_OBJECT,
+                    size: 0,
+                    weak: false,
+                };
             }
         }
     }

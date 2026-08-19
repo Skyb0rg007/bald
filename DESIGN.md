@@ -796,6 +796,32 @@ opened by the link but is not an input to it keep their value verbatim —
 rewriting it (the link does open that file, to check the DT_NEEDED chain)
 produces a program the loader cannot start.
 
+**`--no-define-common`.** ld rejects this outside a shared library, and that
+restriction is the feature's whole shape: it says the storage for a common
+symbol is somebody else's to allocate, and in an executable there is nobody
+else. Inside a shared library the shape already existed — an undefined symbol
+in a shared library is precisely "an import the loader binds from wherever" —
+so the option is one rewrite of the resolution table after it is final:
+`Common` becomes `Dynamic { dso: NO_DSO }`, and .dynsym, the dynamic
+relocations and the export logic all follow without knowing why. ld's output
+for the same link contains the same UND entry and the same `GLOB_DAT`.
+
+**`--default-symver`.** Every unversioned export gets a version named after
+the soname. Rather than a second path through symbol versioning, the option
+appends the version script it amounts to — `soname { global: *; };` — to
+whatever version scripts the link already has, so the ordinary rules decide
+everything, including that an explicit name in a user's script still outranks
+this wildcard. With no soname there is no name to give, and ld's answer, an
+error, is better than versioning everything as "".
+
+**Bare `--unique`.** The pattern form was already there; the bare form means
+"every ORPHAN input section gets its own output section", and orphan means
+what no linker script named. Under a SECTIONS command that is a question
+bald could already answer. Without one, the link still has a script — ld's
+built-in one — so bald now knows the section names that script places, taken
+from `ld --verbose`. That table is what makes `.text.foo` not an orphan and
+`myorph` one, which is exactly the split ld's own `--unique` produces.
+
 **`--gdb-index`.** gdb reads this section instead of scanning every
 compilation unit's DWARF when it opens a program, and building it is the
 linker's job because only the linker knows where each unit ended up.

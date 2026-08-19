@@ -1160,6 +1160,83 @@ fn is_crt_list_file(obj_name: &str) -> bool {
     base.starts_with("crtbegin") || base.starts_with("crtend")
 }
 
+/// The section names GNU ld's built-in linker script places by name, taken
+/// from `ld --verbose`. Everything else is an ORPHAN — a section the script
+/// never mentions, which ld places by guessing from its flags.
+///
+/// This exists for bare `--unique`, whose whole definition is "every orphan
+/// input section gets an output section of its own". Without a script of its
+/// own a link still has ld's, and this is it.
+fn named_by_default_script(name: &[u8]) -> bool {
+    // Names the script matches exactly, or with a `.suffix` after them.
+    const PREFIXES: &[&[u8]] = &[
+        b".bss",
+        b".comment",
+        b".ctors",
+        b".data",
+        b".data1",
+        b".data.rel.ro",
+        b".debug",
+        b".dtors",
+        b".dynamic",
+        b".dynbss",
+        b".dynlbss",
+        b".dynstr",
+        b".dynsym",
+        b".eh_frame",
+        b".eh_frame_entry",
+        b".eh_frame_hdr",
+        b".exception_ranges",
+        b".fini",
+        b".fini_array",
+        b".gcc_except_table",
+        b".gnu.attributes",
+        b".gnu.build.attributes",
+        b".gnu_debuglink",
+        b".gnu_extab",
+        b".gnu.hash",
+        b".gnu.linkonce",
+        b".gnu.lto_",
+        b".gnu.version",
+        b".gnu.version_d",
+        b".gnu.version_r",
+        b".gnu.warning",
+        b".got",
+        b".got.plt",
+        b".hash",
+        b".init",
+        b".init_array",
+        b".interp",
+        b".jcr",
+        b".lbss",
+        b".ldata",
+        b".line",
+        b".lrodata",
+        b".note",
+        b".plt",
+        b".preinit_array",
+        b".rela",
+        b".relr.dyn",
+        b".rodata",
+        b".rodata1",
+        b".sframe",
+        b".shstrtab",
+        b".sframe",
+        b".stab",
+        b".stabstr",
+        b".strtab",
+        b".symtab",
+        b".tbss",
+        b".tdata",
+        b".text",
+    ];
+    PREFIXES.iter().any(|p| {
+        name == *p || (name.len() > p.len() && name.starts_with(*p) && name[p.len()] == b'.')
+    }) || name.starts_with(b".debug_")
+        || name.starts_with(b".gnu.linkonce.")
+        || name.starts_with(b".gnu.lto_")
+}
+
 fn output_name(name: &'static [u8]) -> &'static [u8] {
     const PREFIXES: &[&[u8]] = &[
         b".text",
@@ -3211,7 +3288,23 @@ pub fn bin_core(
             if shdr.sh_flags & SHF_LINK_ORDER != 0 {
                 link_order_inputs.push((file_idx as u32, shndx as u32));
             }
+            // Bare `--unique`: an orphan input section gets an output
+            // section to itself. Under a SECTIONS command an orphan is what
+            // the script did not name; without one it is what ld's built-in
+            // script does not name, which is the same question asked of a
+            // script nobody wrote down.
+            // Lazily, because answering it means walking the default
+            // script's name table and nothing else on the link needs the
+            // answer: the flag is off in every ordinary one.
+            let orphan = || {
+                if script.is_some() {
+                    script_place.is_none()
+                } else {
+                    !named_by_default_script(in_name)
+                }
+            };
             let idx = if group_member[shndx]
+                || (opts.unique_orphans && orphan())
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name))
             {
                 outsecs.add_unique(in_name, shdr.sh_flags, shdr.sh_type)

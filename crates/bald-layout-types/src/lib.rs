@@ -1162,6 +1162,9 @@ pub struct Options<'a> {
     /// `FORCE_COMMON_ALLOCATION` in a script: allocate common symbols even
     /// in a relocatable link, where they would otherwise stay tentative.
     pub force_common: bool,
+    /// Bare `--unique`: every orphan input section gets its own output
+    /// section.
+    pub unique_orphans: bool,
     /// `--check-sections`: refuse an image whose allocated sections overlap.
     pub check_sections: bool,
     /// `--emit-relocs`: keep the input relocations in the output.
