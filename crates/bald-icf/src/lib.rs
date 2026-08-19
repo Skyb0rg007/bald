@@ -251,6 +251,9 @@ pub fn compute(
     resolution: &Resolution,
     mode: IcfMode,
     arch: Arch,
+    // --keep-unique: sections that must keep their own address, whatever
+    // they are identical to.
+    keep_unique: &rustc_hash::FxHashSet<(u32, u32)>,
 ) -> Folds {
     if mode == IcfMode::None {
         return Vec::new();
@@ -295,6 +298,9 @@ pub fn compute(
                         && s.sh_flags & SHF_WRITE == 0
                         && s.sh_size > 0
                         && !dead.is_some_and(|d| d[*si])
+                        // --keep-unique: named as something that must not
+                        // share an address with an identical twin.
+                        && !keep_unique.contains(&(fi as u32, *si as u32))
                         && !sig.as_ref().is_some_and(|g| g[*si])
                 })
                 .map(|(si, _)| si as u32)

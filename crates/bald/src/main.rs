@@ -1743,6 +1743,8 @@ fn finish_link_expanded(
         filter: &args.filter,
         auxiliary: &args.auxiliary,
         magic: args.magic,
+        rosegment: args.rosegment,
+        spare_program_headers: args.spare_program_headers,
         orphan_handling: args.orphan_handling,
         dt_flags_1: args.z_flags.dt_flags_1,
         dt_flags: args.z_flags.dt_flags,
@@ -2046,7 +2048,46 @@ fn finish_link_expanded(
             bald_args::IcfArg::All => bald_icf::IcfMode::All,
             bald_args::IcfArg::None => unreachable!(),
         };
-        icf_folds = bald_icf::compute(&files, &discarded, &resolution, mode, arch);
+        // --keep-unique: the sections defining those symbols keep their own
+        // addresses, whatever they are identical to.
+        let keep_unique: rustc_hash::FxHashSet<(u32, u32)> = args
+            .keep_unique
+            .iter()
+            .filter_map(|name| {
+                let g = resolution.lookup(name.as_bytes())?;
+                let resolve::Definition::Section(r) = g.def else {
+                    return None;
+                };
+                Some((r.file, files[r.file as usize].sym_real_shndx(r.sym as usize)?))
+            })
+            .collect();
+        icf_folds = bald_icf::compute(&files, &discarded, &resolution, mode, arch, &keep_unique);
+        // --print-icf-sections: what folded into what, in lld's shape — the
+        // representative, then each section that went away into it.
+        if args.print_icf_sections {
+            let mut by_rep: rustc_hash::FxHashMap<(u32, u32), Vec<(u32, u32)>> =
+                rustc_hash::FxHashMap::default();
+            for &(gone, rep) in &icf_folds {
+                by_rep.entry(rep).or_default().push(gone);
+            }
+            let describe = |(f, s): (u32, u32)| {
+                let obj = &files[f as usize];
+                format!(
+                    "{}:({})",
+                    obj.name,
+                    String::from_utf8_lossy(obj.section_name(&obj.sections[s as usize]))
+                )
+            };
+            let mut reps: Vec<_> = by_rep.into_iter().collect();
+            reps.sort();
+            for (rep, mut gone) in reps {
+                println!("bald: selected section {}", describe(rep));
+                gone.sort();
+                for g in gone {
+                    println!("bald:   removing identical section {}", describe(g));
+                }
+            }
+        }
         for &((f, s), _) in &icf_folds {
             discarded[f as usize]
                 .get_or_insert_with(|| vec![false; files[f as usize].sections.len()])[s as usize] =

@@ -420,6 +420,16 @@ pub struct Args {
     /// nothing could reach them without one, none of the tables it would
     /// have described).
     pub no_section_headers: bool,
+    /// `--print-icf-sections`: report each section folded into another.
+    pub print_icf_sections: bool,
+    /// `--keep-unique=SYM`: the section defining SYM is not folded.
+    pub keep_unique: Vec<String>,
+    /// `--spare-program-headers=N`: leave N unused entries in the program
+    /// header table for a post-link tool to fill in.
+    pub spare_program_headers: u64,
+    /// `--rosegment` (default) / `--no-rosegment`: whether read-only data
+    /// gets a LOAD segment of its own or shares the executable one.
+    pub rosegment: bool,
     /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
     pub magic: Magic,
     /// `--verbose`: report the version and every file the link opens.
@@ -717,6 +727,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut dependency_file: Option<PathBuf> = None;
     let mut binary_format = false;
     let mut magic = Magic::default();
+    let mut print_icf_sections = false;
+    let mut keep_unique: Vec<String> = Vec::new();
+    let mut spare_program_headers = 0u64;
+    let mut rosegment = true;
     let mut verbose = false;
     let mut gc_keep_exported = false;
     let mut ignore_unresolved: Vec<String> = Vec::new();
@@ -1344,6 +1358,47 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 error_rwx_segments = true;
             }
             "--no-error-rwx-segments" => error_rwx_segments = false,
+            // lld/mold spellings a build may reach for. Implemented:
+            "--print-icf-sections" => print_icf_sections = true,
+            "--no-print-icf-sections" => print_icf_sections = false,
+            "--keep-unique" => keep_unique.push(next(&arg)?.to_string()),
+            s if s.starts_with("--keep-unique=") => {
+                keep_unique.push(s["--keep-unique=".len()..].to_string())
+            }
+            s if s.starts_with("--spare-program-headers=") => {
+                spare_program_headers = parse_u64(&s["--spare-program-headers=".len()..])
+                    .map_err(|_| anyhow::anyhow!("{s}: bad count"))?;
+            }
+            "--no-rosegment" => rosegment = false,
+            "--rosegment" => rosegment = true,
+            // Accepted because they describe what bald already does, or ask
+            // for codegen the compiler's plugin owns: the diagnostics are
+            // plain text either way, RELATIVE addends are always written in
+            // place, and ICF never folds data (so being allowed to is moot).
+            "--color-diagnostics" | "--no-color-diagnostics"
+            | "--apply-dynamic-relocs" | "--no-apply-dynamic-relocs"
+            | "--ignore-data-address-equality" | "--warn-symbol-ordering" => {}
+            s if s.starts_with("--color-diagnostics=")
+                || s.starts_with("--lto-O")
+                || s.starts_with("--lto=")
+                || s.starts_with("--lto-partitions=")
+                || s.starts_with("--thinlto-") => {}
+            // Refused by name: each writes a file or changes the layout, and
+            // silence would be a wrong answer rather than a smaller one.
+            s if s.starts_with("--time-trace")
+                || s.starts_with("--reproduce")
+                || s.starts_with("--why-extract")
+                || s.starts_with("--print-archive-stats")
+                || s.starts_with("--print-symbol-counts")
+                || s.starts_with("--shuffle-sections")
+                || s.starts_with("--separate-debug-file")
+                || s.starts_with("--compress-sections") =>
+            {
+                bail!("{s} is not implemented")
+            }
+            "--reverse-sections" | "--relocatable-merge-sections" | "--detect-odr-violations" => {
+                bail!("{arg} is not implemented")
+            }
             "-N" | "--omagic" => magic = Magic::OMagic,
             "-n" | "--nmagic" => magic = Magic::NMagic,
             "--no-omagic" => magic = Magic::Normal,
@@ -1886,6 +1941,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         orphan_handling,
         dependency_file,
         magic,
+        print_icf_sections,
+        keep_unique,
+        spare_program_headers,
+        rosegment,
         verbose,
         gc_keep_exported,
         ignore_unresolved,

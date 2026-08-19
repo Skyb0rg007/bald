@@ -296,6 +296,15 @@ work.
   allocated sections, with `OVERLAY` members exempt), `-y`/`--trace-symbol`
   and `--cref` (who defined and who referenced a symbol), `--oformat binary`
   (the raw image, no ELF wrapper — what `objcopy -O binary` would produce)
+- **The lld/mold side of the command line too**: `--print-icf-sections`
+  (what folded into what, in lld's shape) and `--keep-unique` (a section
+  that must keep its own address), `--no-rosegment` (read-only data shares
+  the executable segment — two LOAD segments instead of four),
+  `--spare-program-headers=N` (PT_NULL entries a post-link tool can fill),
+  and the LTO/diagnostic spellings accepted because they describe what bald
+  already does. What it cannot do — `--time-trace`, `--reproduce`,
+  `--why-extract`, `--shuffle-sections`, `--separate-debug-file` — is
+  refused by name
 - **No ld option is met with "unknown flag" and no explanation.** Every
   option GNU ld documents is either implemented, accepted because it
   describes what bald already does (and named in the source where it is),

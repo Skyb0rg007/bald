@@ -656,7 +656,8 @@ fn assign_addresses(
     // crash handler finds `.note.package`, how the loader reads the ABI tag,
     // and how anything reads a note without a section header table.
     let note_groups = note_groups(&outsecs, &order);
-    let extra_phdrs = 1
+    let extra_phdrs = opts.spare_program_headers
+        + 1
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
@@ -735,7 +736,13 @@ fn assign_addresses(
             if outsecs[i as usize].flags & SHF_ALLOC == 0 {
                 continue;
             }
-            let perm = outsecs[i as usize].perm();
+            // --no-rosegment: read-only data joins the executable segment
+            // rather than taking a page range of its own, which is what an
+            // image counting its segments asks for.
+            let perm = match outsecs[i as usize].perm() {
+                PF_R if !opts.rosegment => PF_R | PF_X,
+                p => p,
+            };
             if one_segment {
                 match segments.last_mut() {
                     Some(seg) => {

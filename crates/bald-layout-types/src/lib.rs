@@ -1047,6 +1047,12 @@ pub struct Options<'a> {
     pub no_section_headers: bool,
     /// `-N`/`-n`: one compact LOAD segment instead of page-separated ones.
     pub magic: bald_args::Magic,
+    /// `--no-rosegment`: read-only data shares the executable segment
+    /// instead of taking one of its own.
+    pub rosegment: bool,
+    /// `--spare-program-headers=N`: unused PT_NULL entries left at the end
+    /// of the program header table.
+    pub spare_program_headers: u64,
     /// `--orphan-handling`: what a section the script never named does.
     pub orphan_handling: bald_args::OrphanHandling,
     /// DT_FLAGS_1/DT_FLAGS bits and the stack size requested by `-z`.
