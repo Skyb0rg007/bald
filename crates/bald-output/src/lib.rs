@@ -1640,6 +1640,42 @@ pub fn write(
     // Bytes a linker script contributes itself: `LONG(_start)` values, and
     // the fill pattern over the padding it left between input sections. Both
     // land in ranges no copy job owns, so they follow the content phase.
+    // Padding inside executable sections: no-ops, so a disassembler walking
+    // the section stays in step with the instructions after it. Before the
+    // script's own writes, which outrank this when a script named a fill.
+    // A range-extension veneer sits in exactly the kind of gap this fills,
+    // and it was written above — so the fill goes around it.
+    let mut veneer_spans: Vec<(usize, usize)> = layout
+        .veneers
+        .iter()
+        .filter_map(|&(addr, _)| {
+            let sec = layout
+                .outsecs
+                .iter()
+                .find(|s| addr >= s.addr && addr < s.addr + s.size)?;
+            let at = (sec.offset + (addr - sec.addr)) as usize;
+            Some((at, at + 12))
+        })
+        .collect();
+    veneer_spans.sort_unstable();
+    for &(sec, offset, len) in &layout.code_fills {
+        let osec = &layout.outsecs[sec as usize];
+        let start = (osec.offset + offset) as usize;
+        let end = (start + len as usize).min(out.len());
+        let mut at = start;
+        for &(vs, ve) in &veneer_spans {
+            if ve <= at || vs >= end {
+                continue;
+            }
+            if vs > at {
+                bald_elf::code_fill(layout.arch, &mut out[at..vs]);
+            }
+            at = at.max(ve);
+        }
+        if at < end {
+            bald_elf::code_fill(layout.arch, &mut out[at..end]);
+        }
+    }
     for w in &layout.script_writes {
         let osec = &layout.outsecs[w.out_sec as usize];
         if osec.is_nobits() || w.plen == 0 {
@@ -1933,6 +1969,33 @@ fn write_elf_headers(out: &mut [u8], layout: &Layout, shoff: u64, shnum: u64) {
     out[EHDR_SIZE as usize..EHDR_SIZE as usize + phdr_bytes.len()].copy_from_slice(phdr_bytes);
 }
 
+/// The executable file ranges of an already-written output, and the machine
+/// it is for: what a patch needs to fill slack the way the writer did.
+fn patched_exec_ranges(map: &[u8]) -> (Arch, Vec<(usize, usize)>) {
+    let arch = map
+        .get(18..20)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .and_then(Arch::from_machine)
+        .unwrap_or(Arch::X86_64);
+    let ranges = (|| -> Option<Vec<(usize, usize)>> {
+        let ehdr: &Ehdr = bytemuck::from_bytes(map.get(..EHDR_SIZE as usize)?);
+        let start = ehdr.e_shoff as usize;
+        let n = ehdr.e_shnum as usize;
+        let shdrs: &[Shdr] = bytemuck::cast_slice(
+            map.get(start..start.checked_add(n * std::mem::size_of::<Shdr>())?)?,
+        );
+        Some(
+            shdrs
+                .iter()
+                .filter(|s| s.sh_flags & SHF_EXECINSTR != 0 && s.sh_type != SHT_NOBITS)
+                .map(|s| (s.sh_offset as usize, (s.sh_offset + s.sh_size) as usize))
+                .collect(),
+        )
+    })()
+    .unwrap_or_default();
+    (arch, ranges)
+}
+
 /// Incremental stage 2: apply a shape-preserving patch to the existing
 /// output (see bald_input::cache's fingerprint section). For each drifted
 /// section: save the previously APPLIED bytes over every relocation
@@ -1950,6 +2013,22 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
         .with_context(|| format!("cannot reopen output file {} to patch it", path.display()))?;
     let mut map = unsafe { memmap2::MmapMut::map_mut(&file)? };
     let out_len = map.len();
+    // Slack left behind by a section that shrank is filled the way a
+    // from-scratch link fills it — no-ops inside executable sections, zero
+    // elsewhere — or a patched output would stop matching the link it is
+    // supposed to be identical to. The output's own section headers say
+    // which ranges are executable.
+    let (arch, exec_ranges) = patched_exec_ranges(&map);
+    let refill = |map: &mut [u8], from: usize, to: usize| {
+        if to <= from {
+            return;
+        }
+        if exec_ranges.iter().any(|&(a, b)| from >= a && to <= b) {
+            bald_elf::code_fill(arch, &mut map[from..to]);
+        } else {
+            map[from..to].fill(0);
+        }
+    };
     use bald_input::cache::PatchMode;
     for pf in &plan.files {
         for sec in &pf.secs {
@@ -1979,7 +2058,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                         map[off + lo..off + lo + bytes.len()].copy_from_slice(&bytes);
                     }
                     if zero_to > size {
-                        map[off + size..off + zero_to].fill(0);
+                        refill(&mut map, off + size, off + zero_to);
                     }
                 }
                 PatchMode::FieldWrites { writes } => {
@@ -2073,7 +2152,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                     }
                     map[off..off + new_size]
                         .copy_from_slice(&pf.data[sec.src_off..sec.src_off + new_size]);
-                    map[off + new_size..off + slot].fill(0);
+                    refill(&mut map, off + new_size, off + slot);
                     for (pos, v, width) in writes {
                         map[pos..pos + width as usize]
                             .copy_from_slice(&v.to_le_bytes()[..width as usize]);

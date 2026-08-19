@@ -202,6 +202,7 @@ dependencies = [
  "bald-layout-types",
  "bald-reloc",
  "bald-resolve",
+ "bald-script",
  "rayon",
  "rustc-hash",
 ]

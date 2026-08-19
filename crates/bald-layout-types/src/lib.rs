@@ -695,6 +695,9 @@ pub struct Layout {
     /// Whether the output requests an executable stack (PT_GNU_STACK PF_X).
     pub stack_exec: bool,
     /// .note.gnu.build-id section, if --build-id was requested.
+    /// Padding inside executable output sections: (section, offset, length).
+    /// Filled with no-ops rather than left zero — see `bald_elf::code_fill`.
+    pub code_fills: Vec<(u32, u64, u64)>,
     /// Output sections that carry SHF_LINK_ORDER, with the output section
     /// their `sh_link` names: (section, target).
     pub link_order_targets: Vec<(u32, u32)>,
@@ -1198,6 +1201,12 @@ pub enum ScriptItem {
     },
     /// `. = ALIGN(n)`.
     Align(u64),
+    /// `. = <expr>`: the location counter moved to an address the script
+    /// computed — the kernel's `.text` aligns a thunk to a 2 MB alias this
+    /// way. The expression is evaluated by layout, which is the only place
+    /// that knows what the symbols in it are worth, so the item carries only
+    /// the assignment's id.
+    SetDot { id: u32 },
     /// `. += n`.
     Advance(u64),
     /// `BYTE`/`SHORT`/`LONG`/`QUAD`, by its id in the script.
@@ -1222,6 +1231,10 @@ pub struct ScriptSecPlan {
 /// What replaying a section's body produced.
 #[derive(Default)]
 pub struct ReplayOut {
+    /// A `. = <expr>` that tried to move the counter backwards, as
+    /// (assignment id, from, to). ld refuses this and so does layout; the
+    /// replay only reports it.
+    pub moved_back: Option<(u32, u64, u64)>,
     /// (assignment id, output section, offset).
     pub dots: Vec<(u32, u32, u64)>,
     /// (data command id, output section, offset, size).

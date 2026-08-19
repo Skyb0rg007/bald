@@ -813,6 +813,70 @@ interpreter's own directory and the loader's defaults — and it stops the
 moment nothing is outstanding. A dependency it cannot find is a warning, as
 in ld, and whatever that leaves unresolved is reported on its own.
 
+### Linking a kernel (done)
+
+The flags a kernel build uses were implemented and tested one at a time;
+building an actual kernel with them is a different question, and it found ten
+bugs that the flag-level tests did not. x86-64 `defconfig`, Linux 6.12.103,
+`make LD=bald`: `vmlinux.o` (a `-r` link of a 2847-member thin archive),
+`vmlinux` under `arch/x86/kernel/vmlinux.lds` with `--emit-relocs
+--orphan-handling=error -z max-page-size=0x200000 --build-id=sha1`, the 64-bit
+vDSO, the boot decompressor, and `bzImage`. The image boots under QEMU with
+KASLR on, reaches userspace and powers down, and its boot log matches the
+ld-linked kernel's line for line. objtool, kallsyms, `sorttable` and
+`arch/x86/tools/relocs` all read what bald wrote.
+
+What it turned up, roughly in the order the build hit them:
+
+1. **A thin archive built out of thin archives.** `ar` writes some long-name
+   references as `/1234` padded with spaces *and a trailing slash* — 88 of
+   `vmlinux.a`'s 2847 members. bald demanded spaces after the digits and
+   failed the link; bfd reads the digits and ignores the rest, and so does
+   this now.
+2. **A trailing comma after an output section description.** ld's grammar
+   allows it and the vDSO's layout uses it (`} :text =0x90909090,`).
+3. **`. = <expr>` inside a section body.** Only `ALIGN`, `. += n` and
+   `. = . + n` were supported; the kernel's `.text` aligns a thunk to a 2 MB
+   alias with `. = srso_alias_untrain_ret | (1 << 20) | ...`, and `.data`
+   sizes the init stack with `. = __start_init_stack + THREAD_SIZE`. The
+   expression is evaluated where the addresses are known and fed back into
+   the replay, symbols assigned earlier in the same body included.
+4. **A description whose body only moves `.`.** `.orc_lookup` is
+   `{ orc_lookup = .; . += <expr>; orc_lookup_end = .; }` — no input
+   sections at all. bald made no section, so the two symbols came out equal,
+   and the kernel's unwinder divided by the zero that left. A body that
+   reserves space now makes a NOBITS section of that size, as ld's does.
+5. **ASSERT on an unsettled pass.** The layout iterates to a fixed point;
+   an ASSERT that reads addresses is only meaningful about the final ones.
+   The kernel's SRSO alias check is false on every pass but the last.
+6. **A PROVIDE nobody needs is never evaluated** — which is what lets the
+   kernel write `PROVIDE(__ref_stack_chk_guard = __stack_chk_guard)` in a
+   configuration where neither symbol exists.
+7. **Linker-defined symbols were all absolute.** ld gives them the section
+   their value falls in: `_text` is a `T`, `__bss_stop` a `B`. kallsyms
+   refuses an image where a symbol inside `.text` claims to be absolute, and
+   said so. `ABSOLUTE()` in the assignment still means absolute.
+8. **Code padding was zeroes.** objtool decodes `.text` linearly; a run of
+   zeroes that is not a multiple of the instruction they decode to walks it
+   off the end and it loses the next function ("can't find starting
+   instruction"). Both writers now fill executable padding with the
+   architecture's no-ops, which also made bald's `vmlinux.o` `.text`
+   byte-identical to ld's.
+9. **The headers, and what a script may do with them.** A script that starts
+   its first section at 0 (the boot decompressor) leaves no room for the ELF
+   headers in the first segment: ld puts them at the start of the file with
+   no LOAD covering them, and bald refused the link. The location counter
+   also started at the header size rather than at the base, so the vDSO's
+   `vvar_start = . - 4 * PAGE_SIZE` came out unaligned.
+10. **`/DISCARD/` of the linker's own sections.** The decompressor's script
+    throws `.dynamic`/`.dynsym`/`.dynstr` away; ld honours that because its
+    dynamic sections go through the same matching. bald synthesised them
+    regardless, and a `.dynamic` behind the NOBITS `.pgtable` added 240 KB of
+    zeroes to the boot image. Two related fixes came with it: an orphan with
+    contents never anchors after a NOBITS section of its class, and
+    `--orphan-handling` only reports sections an input actually landed in
+    (the `--emit-relocs` tables are the linker's, not the script's).
+
 ### Deliberate limitations (roadmap order)
 
 1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the

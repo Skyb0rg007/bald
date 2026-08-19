@@ -3310,6 +3310,11 @@ pub fn replay_script_section(
     plan: &ScriptSecPlan,
     sec_addr: u64,
     placements: &mut [&'static mut [Placement]],
+    // `. = <expr>` needs the expression's value, and only layout knows what
+    // the symbols in it are worth. Binning's provisional replay passes
+    // nothing and leaves the counter where it was; the pass that has real
+    // addresses answers, and the layout fixpoint settles the result.
+    mut set_dot: Option<&mut dyn FnMut(u32, u64) -> Option<u64>>,
 ) -> ReplayOut {
     let mut out = ReplayOut::default();
     let mut rel = 0u64;
@@ -3356,11 +3361,34 @@ pub fn replay_script_section(
                 pad(rel, rel + n, &fill, &mut out);
                 rel += n;
             }
+            ScriptItem::SetDot { id } => {
+                let Some(cb) = set_dot.as_deref_mut() else {
+                    continue;
+                };
+                let Some(target) = cb(id, sec_addr + rel) else {
+                    continue;
+                };
+                let to = target.saturating_sub(sec_addr);
+                if to < rel {
+                    out.moved_back = Some((id, sec_addr + rel, target));
+                    continue;
+                }
+                pad(rel, to, &fill, &mut out);
+                rel = to;
+            }
             ScriptItem::Data { id, size } => {
                 out.data.push((id, plan.out_sec, rel, size));
                 rel += size as u64;
             }
-            ScriptItem::Symbol { id } => out.dots.push((id, plan.out_sec, rel)),
+            ScriptItem::Symbol { id } => {
+                out.dots.push((id, plan.out_sec, rel));
+                // Tell layout where it lands as we pass it, so a later
+                // `. = <expr>` in the same body can read the symbol — the
+                // kernel's `.data` sizes the init stack that way.
+                if let Some(cb) = set_dot.as_deref_mut() {
+                    cb(id, sec_addr + rel);
+                }
+            }
             ScriptItem::Fill { pattern, plen } => fill = Some((pattern, plen)),
             ScriptItem::Commons { align, size } => {
                 let start = align_up(rel, align.max(1));
@@ -3482,11 +3510,23 @@ fn apply_script_order(
             continue;
         };
         let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
+        // A body that only moves the location counter reserves space: the
+        // kernel's `.orc_lookup` is `{ orc_lookup = .; . += <expr>;
+        // orc_lookup_end = .; }` and nothing else, and ld gives it a NOBITS
+        // section of that size. Without one the two symbols come out equal
+        // and the kernel's unwinder divides by the zero that leaves.
+        let reserves = os
+            .body
+            .iter()
+            .any(|c| matches!(c, SecCommand::Assign(a) if a.is_dot()));
         let idx = match outsecs.by_name.get(os.name_bytes).copied() {
             Some(i) => i,
             // A section whose body is nothing but data commands has no input
             // section to have created it, and still exists.
             None if writes_bytes => outsecs.get_sec(os.name_bytes, SHF_ALLOC, SHT_PROGBITS),
+            None if reserves => {
+                outsecs.get_sec(os.name_bytes, SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
+            }
             None => continue,
         };
         // `(NOLOAD)`: the section takes address space and no file space,
@@ -3538,11 +3578,10 @@ fn apply_script_order(
                         }
                     }
                     Some(bald_script::DotStep::Advance(n)) => items.push(ScriptItem::Advance(n)),
-                    None => bail!(
-                        "{}: `.` inside a section body may only be moved by \
-                         ALIGN(n), `. += n` or `. = . + n`",
-                        os.name
-                    ),
+                    // Anything else: the script computed an address, and
+                    // only layout can evaluate it (`. = untrain_thunk | (1 <<
+                    // 21)` in the kernel's `.text`).
+                    None => items.push(ScriptItem::SetDot { id: a.id }),
                 },
                 SecCommand::Assign(a) => items.push(ScriptItem::Symbol { id: a.id }),
                 SecCommand::Data(d) => items.push(ScriptItem::Data {
@@ -4360,7 +4399,7 @@ fn finish_bin(
     let mut script_data = Vec::new();
     let mut script_fills = Vec::new();
     for plan in &script_plans {
-        let mut out = replay_script_section(plan, 0, &mut placements);
+        let mut out = replay_script_section(plan, 0, &mut placements, None);
         let osec = &mut outsecs[plan.out_sec as usize];
         osec.size = out.size;
         if let Some(base) = out.commons_base {

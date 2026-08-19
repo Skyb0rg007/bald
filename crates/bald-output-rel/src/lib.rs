@@ -508,7 +508,21 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         .with_context(|| format!("cannot mmap output file {}", path.display()))?;
     let out: &mut [u8] = &mut map;
 
-    // Section contents.
+    // The machine the inputs are for. A relocatable output is an input to a
+    // later link, and one that names the wrong machine is refused by it.
+    let arch = files
+        .iter()
+        .find_map(|f| Arch::from_machine(f.e_machine))
+        .unwrap_or(Arch::X86_64);
+
+    // Section contents. Padding between contributions of an executable
+    // section is filled with no-ops rather than left zero: a reader that
+    // decodes the section — objtool does, on the kernel's `vmlinux.o` —
+    // desynchronises on a run of zeroes that is not a multiple of the
+    // instruction they decode to. Contributions of one section are laid out
+    // in increasing offset order, so this is a cursor per section rather
+    // than a sort.
+    let mut filled: Vec<u64> = vec![0; outsecs.len()];
     for (fi, obj) in files.iter().enumerate() {
         for (shndx, p) in placements[fi].iter().enumerate() {
             if p.out_sec == DROPPED {
@@ -520,6 +534,14 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             }
             let bytes = obj.section_bytes(shndx)?;
             let dst = (sec_off[p.out_sec as usize] + p.offset) as usize;
+            if osec.flags & SHF_EXECINSTR != 0 {
+                let gap = &mut filled[p.out_sec as usize];
+                if p.offset > *gap {
+                    let from = (sec_off[p.out_sec as usize] + *gap) as usize;
+                    bald_elf::code_fill(arch, &mut out[from..dst]);
+                }
+                *gap = (*gap).max(p.offset + bytes.len() as u64);
+            }
             out[dst..dst + bytes.len()].copy_from_slice(bytes);
         }
     }
@@ -580,7 +602,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     let ehdr = Ehdr {
         e_ident: ident,
         e_type: ET_REL,
-        e_machine: EM_X86_64,
+        e_machine: arch.e_machine(),
         e_version: 1,
         e_entry: 0,
         e_phoff: 0,

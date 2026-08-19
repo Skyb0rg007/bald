@@ -136,6 +136,12 @@ pub trait Env {
     fn relro_len(&self) -> Option<u64> {
         None
     }
+    /// A false `ASSERT`. Returning true (the default) makes it the error it
+    /// reads as; a caller that is still iterating towards final addresses
+    /// records the message instead and answers false.
+    fn note_assert(&self, _msg: &str) -> bool {
+        true
+    }
     /// `SIZEOF_HEADERS`.
     fn headers_size(&self) -> u64;
     fn max_page_size(&self) -> u64;
@@ -273,7 +279,16 @@ pub fn eval(e: &Expr, env: &dyn Env) -> Result<u64, String> {
         Expr::Assert(cond, msg) => {
             let v = eval(cond, env)?;
             if v == 0 {
-                return Err(msg.clone());
+                // A layout that iterates to a fixed point asks about
+                // addresses it has not settled yet, and an ASSERT is only
+                // meaningful about the final ones — the kernel's SRSO alias
+                // check is false on every pass but the last. `note_assert`
+                // lets such a caller collect the failure and decide; the
+                // default is to fail here and now.
+                if env.note_assert(msg) {
+                    return Err(msg.clone());
+                }
+                return Ok(0);
             }
             v
         }
@@ -301,6 +316,32 @@ impl Expr {
             }
             Expr::Align(v, a) => {
                 v.as_ref().is_some_and(|v| v.marks_relro_end()) || a.marks_relro_end()
+            }
+            _ => false,
+        }
+    }
+
+    /// Does this expression contain an `ABSOLUTE(...)`? A symbol assigned
+    /// one is absolute, whatever its value happens to fall inside — that is
+    /// what the function is for, and it is how the kernel's
+    /// `init_per_cpu__x = ABSOLUTE(x) + __per_cpu_load` stays absolute.
+    pub fn has_absolute(&self) -> bool {
+        match self {
+            Expr::Absolute(_) => true,
+            Expr::Neg(a)
+            | Expr::Not(a)
+            | Expr::LogicalNot(a)
+            | Expr::SegmentStart(a)
+            | Expr::Assert(a, _)
+            | Expr::DataSegmentEnd(a) => a.has_absolute(),
+            Expr::Bin(_, a, b)
+            | Expr::Max(a, b)
+            | Expr::Min(a, b)
+            | Expr::DataSegmentAlign(a, b)
+            | Expr::DataSegmentRelroEnd(a, b) => a.has_absolute() || b.has_absolute(),
+            Expr::Cond(c, a, b) => c.has_absolute() || a.has_absolute() || b.has_absolute(),
+            Expr::Align(v, a) => {
+                v.as_ref().is_some_and(|v| v.has_absolute()) || a.has_absolute()
             }
             _ => false,
         }
@@ -989,6 +1030,33 @@ impl Sections {
     /// Every symbol the script assigns, and whether the assignment is a
     /// `PROVIDE` (conditional) one. Resolution needs the names before any
     /// value exists, so references from objects bind to them.
+    /// The names this script assigns with an `ABSOLUTE(...)` in them, which
+    /// stay absolute symbols however the image is laid out.
+    pub fn absolute_symbols(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        for cmd in &self.commands {
+            let body: &[SecCommand] = match cmd {
+                Command::Assign(a) => {
+                    if !a.is_dot() && a.expr.has_absolute() {
+                        out.push(a.name.as_str());
+                    }
+                    &[]
+                }
+                Command::Output(os) => &os.body,
+                _ => &[],
+            };
+            for c in body {
+                if let SecCommand::Assign(a) = c
+                    && !a.is_dot()
+                    && a.expr.has_absolute()
+                {
+                    out.push(a.name.as_str());
+                }
+            }
+        }
+        out
+    }
+
     pub fn symbols(&self) -> Vec<(&str, bool, bool)> {
         let mut out = Vec::new();
         for cmd in &self.commands {
@@ -2143,6 +2211,9 @@ impl<'a> Parser<'a> {
             }
             break;
         }
+        // An OVERLAY member ends the same way an ordinary description does.
+        self.skip_ws();
+        self.eat(",");
         Ok(sec)
     }
 
@@ -2247,6 +2318,11 @@ impl<'a> Parser<'a> {
             }
             break;
         }
+        // GNU ld's grammar ends an output section description with an
+        // optional comma, and real scripts use it — the kernel's vDSO layout
+        // writes `} :text =0x90909090,`.
+        self.skip_ws();
+        self.eat(",");
         Ok(sec)
     }
 
@@ -3015,6 +3091,33 @@ mod tests {
         assert!(sec.place("/usr/lib/libfoo.a(x.o)", b".text", 0x2).is_some());
         assert!(sec.place("/tmp/build/bar.o", b".data", 0x2).is_some());
         assert!(sec.place("/tmp/build/baz.o", b".data", 0x2).is_none());
+    }
+
+    #[test]
+    /// GNU ld's grammar allows a comma after an output section description,
+    /// and the kernel's vDSO layout uses one: `} :text =0x90909090,`. Without
+    /// it the script fails to parse and every kernel build stops there.
+    #[test]
+    fn trailing_comma_after_a_section_description() {
+        let s = parse(
+            "PHDRS { text PT_LOAD FILEHDR PHDRS; }
+             SECTIONS {
+               .text : { *(.text*) } :text =0x90909090,
+               .altinstructions : { *(.altinstructions) } :text
+               .data : { *(.data) },
+             }",
+        );
+        let sec = s.sections.unwrap();
+        assert_eq!(sec.commands.len(), 3);
+        let Command::Output(text) = &sec.commands[0] else {
+            panic!("not an output section")
+        };
+        assert_eq!(text.fill.as_ref().unwrap().bytes, [0x90, 0x90, 0x90, 0x90]);
+        assert_eq!(text.phdrs, vec!["text".to_string()]);
+        let Command::Output(data) = &sec.commands[2] else {
+            panic!("the comma swallowed the next description")
+        };
+        assert_eq!(data.name, ".data");
     }
 
     #[test]

@@ -246,6 +246,15 @@ work.
   emitted, with SHF_COMPRESSED (`-gz` zlib/zstd, legacy .zdebug) inputs
   decompressed — addr2line/gdb work on the output; `-S`/`-s` strip
 - `__start_SECNAME`/`__stop_SECNAME` encapsulation symbols (GC-aware)
+- **bald links a Linux kernel that boots.** x86-64 `defconfig`, 6.12.103:
+  `vmlinux.o` (a `-r` link of a 2847-member thin archive), `vmlinux` under
+  its 500-line script with `--emit-relocs --orphan-handling=error -z
+  max-page-size=0x200000 --build-id=sha1`, the vDSO, the boot decompressor,
+  and `bzImage` — and the image boots under QEMU with KASLR on, reaches
+  userspace and shuts down cleanly, with a boot log that matches the
+  ld-linked kernel's line for line. objtool, kallsyms, `sorttable` and the
+  `relocs` tool all accept what bald wrote. Ten bugs came out of doing it;
+  see DESIGN.md
 - **Linker scripts** (`-T`/`--script`), to the standard GNU ld reads: bald
   links a program with **ld's own default script** (`ld --verbose`, 250
   lines) and the result runs. `SECTIONS` lays the image out — the load

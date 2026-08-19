@@ -589,7 +589,18 @@ fn assign_addresses(
                 opts.orphan_handling,
                 bald_args::OrphanHandling::Place | bald_args::OrphanHandling::Discard
             ) {
-                let orphans = script::orphans(sc, &outsecs);
+                // Only sections an input section actually landed in: the
+                // rest are the linker's own (the `--emit-relocs` tables
+                // among them), which no script could have named.
+                let mut fed = vec![false; outsecs.len()];
+                for file in placements.iter() {
+                    for p in file.iter() {
+                        if let Some(slot) = fed.get_mut(p.out_sec as usize) {
+                            *slot = true;
+                        }
+                    }
+                }
+                let orphans = script::orphans(sc, &outsecs, &fed);
                 let fatal = opts.orphan_handling == bald_args::OrphanHandling::Error;
                 for name in &orphans {
                     let name = String::from_utf8_lossy(name);
@@ -701,6 +712,9 @@ fn assign_addresses(
                             script::ObjSym::Sec {
                                 sec: p.out_sec,
                                 off: p.offset + sym.st_value,
+                                file: r.file,
+                                shndx: sym.st_shndx as u32,
+                                val: sym.st_value,
                             }
                         }
                     }
@@ -723,6 +737,7 @@ fn assign_addresses(
             &mut placements,
             &script_dots,
             &script_objsyms,
+            &provided_syms(sc, resolution),
             base,
             page,
             extra_phdrs,
@@ -938,6 +953,7 @@ fn assign_addresses(
                 &mut placements,
                 &script_dots,
                 &script_objsyms,
+                &provided_syms(sc, resolution),
                 base,
                 page,
                 headers_size,
@@ -1194,6 +1210,54 @@ fn assign_addresses(
         && !record_origins
         && resolution.globals.len() >= 262_144
         && deletions.is_empty();
+    // Which output section an address falls in, as a section-header index:
+    // the allocated section with the largest address not above it, provided
+    // the address is inside (its end counts — `_end` is the byte after
+    // `.bss` and ld still calls it a `.bss` symbol). TLS sections are out:
+    // their addresses are offsets into the thread image, not places.
+    // Only when there is a symbol table to put them in: `sec_shndx` is
+    // empty under `-s`.
+    let mut by_addr: Vec<(u64, u64, u16)> = order
+        .iter()
+        .map(|&i| &outsecs[i as usize])
+        .zip(order.iter())
+        .filter(|(o, _)| o.flags & SHF_ALLOC != 0 && o.flags & SHF_TLS == 0)
+        .filter(|_| !sec_shndx.is_empty())
+        .map(|(o, &i)| (o.addr, o.addr + o.size, sec_shndx[i as usize]))
+        .collect();
+    by_addr.sort_unstable();
+    let section_of_value = |v: u64| -> Option<u16> {
+        let at = by_addr.partition_point(|&(addr, _, _)| addr <= v);
+        let below = &by_addr[..at];
+        // Inside one, first. Then the one that ENDS here — `_end` is the
+        // byte after `.bss` and ld still calls it a `.bss` symbol, even when
+        // another (empty) section starts at that address. Only then the one
+        // that starts here.
+        below
+            .iter()
+            .rev()
+            .find(|&&(addr, end, _)| addr <= v && v < end)
+            .or_else(|| {
+                below
+                    .iter()
+                    .rev()
+                    .find(|&&(addr, end, _)| end == v && addr < end)
+            })
+            .or_else(|| below.iter().rev().find(|&&(addr, _, _)| addr == v))
+            .map(|&(_, _, shndx)| shndx)
+    };
+    // Names the script marked ABSOLUTE: those stay absolute wherever they
+    // land.
+    let absolute_syms: FxHashSet<&[u8]> = opts
+        .script
+        .map(|sc| {
+            sc.absolute_symbols()
+                .into_iter()
+                .map(|n| n.as_bytes())
+                .collect()
+        })
+        .unwrap_or_default();
+
     let resolve_global = |gidx: usize, g: &mut bald_resolve::Global| -> Result<Option<GlobalOut>> {
         let emitted = match g.def {
             Definition::Section(r) => {
@@ -1398,7 +1462,18 @@ fn assign_addresses(
                             st_name: 0,
                             st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
                             st_other: 0,
-                            st_shndx: SHN_ABS,
+                            // A linker-defined symbol belongs to the section
+                            // its value falls in, as ld's does: `_text` is a
+                            // `T`, `__bss_stop` a `B`. Absolute only when
+                            // nothing contains it — or when the script said
+                            // ABSOLUTE, which is what that function is for.
+                            // The kernel's kallsyms rejects an image where a
+                            // symbol inside `.text` claims to be absolute.
+                            st_shndx: if absolute_syms.contains(g.name) {
+                                SHN_ABS
+                            } else {
+                                section_of_value(g.value).unwrap_or(SHN_ABS)
+                            },
                             st_value: g.value,
                             st_size: 0,
                         },
@@ -1943,6 +2018,89 @@ fn assign_addresses(
     // load rather than re-hashing a `GotEntry` per relocation.
     let got_addr_off_global = got.global_addr_offsets(resolution.globals.len());
 
+    // Padding between the contributions of an executable section: filled
+    // with no-ops, not left zero, because a reader that decodes the section
+    // (objtool, a disassembler) desynchronises on a run of zeroes. The
+    // offsets inside one output section are handed out in increasing order,
+    // so this is a cursor per section rather than a sort.
+    let code_fills: Vec<(u32, u64, u64)> = {
+        let exec: Vec<bool> = outsecs
+            .iter()
+            .map(|o| o.flags & SHF_EXECINSTR != 0 && !o.is_nobits() && o.size > 0)
+            .collect();
+        let size_of = |fi: usize, shndx: usize| {
+            files[fi].section_geometry(shndx).0 - deletions.total(fi as u32, shndx as u32)
+        };
+        let mut cursor = vec![0u64; outsecs.len()];
+        // A section whose contributions did NOT come out in ascending order
+        // — `--symbol-ordering-file`, `--reverse-sections`, the constructor
+        // sort — cannot be read with a cursor, and reading it wrong would
+        // fill over real code. Those few are collected and sorted below.
+        let mut jumbled = vec![false; outsecs.len()];
+        let mut fills = Vec::new();
+        for (fi, file) in placements.iter().enumerate() {
+            for (shndx, p) in file.iter().enumerate() {
+                if p.out_sec >= MERGE_SEC || !exec[p.out_sec as usize] {
+                    continue;
+                }
+                let size = size_of(fi, shndx);
+                if size == 0 {
+                    continue;
+                }
+                let at = &mut cursor[p.out_sec as usize];
+                if p.offset < *at {
+                    jumbled[p.out_sec as usize] = true;
+                } else if p.offset > *at {
+                    fills.push((p.out_sec, *at, p.offset - *at));
+                }
+                *at = (*at).max(p.offset + size);
+            }
+        }
+        // And the tail — the slack `--incremental` leaves after the last
+        // contribution is padding too. Only for sections that received a
+        // contribution: the linker's own executable sections (`.plt`,
+        // `.iplt`) have none, and their bytes are written by the code that
+        // knows what they are.
+        for (i, at) in cursor.iter().enumerate() {
+            if exec[i] && *at > 0 && outsecs[i].size > *at && !jumbled[i] {
+                fills.push((i as u32, *at, outsecs[i].size - *at));
+            }
+        }
+        if jumbled.iter().any(|&j| j) {
+            fills.retain(|&(sec, _, _)| !jumbled[sec as usize]);
+            let mut pieces: Vec<(u32, u64, u64)> = Vec::new();
+            for (fi, file) in placements.iter().enumerate() {
+                for (shndx, p) in file.iter().enumerate() {
+                    if p.out_sec < MERGE_SEC && jumbled[p.out_sec as usize] {
+                        let size = size_of(fi, shndx);
+                        if size > 0 {
+                            pieces.push((p.out_sec, p.offset, size));
+                        }
+                    }
+                }
+            }
+            pieces.sort_unstable();
+            let mut at = 0u64;
+            let mut sec = u32::MAX;
+            for (s, off, size) in pieces {
+                if s != sec {
+                    if sec != u32::MAX && outsecs[sec as usize].size > at {
+                        fills.push((sec, at, outsecs[sec as usize].size - at));
+                    }
+                    (sec, at) = (s, 0);
+                }
+                if off > at {
+                    fills.push((s, at, off - at));
+                }
+                at = at.max(off + size);
+            }
+            if sec != u32::MAX && outsecs[sec as usize].size > at {
+                fills.push((sec, at, outsecs[sec as usize].size - at));
+            }
+        }
+        fills
+    };
+
     // Now that every section has an address, each run of notes becomes the
     // segment that makes it reachable.
     let note_segs: Vec<(u64, u64, u64, u64)> = note_groups
@@ -2006,6 +2164,7 @@ fn assign_addresses(
         many_merge_frags,
         entry_addr,
         stack_exec,
+        code_fills,
         link_order_targets,
         note_segs,
         load_align: if one_segment { 1 } else { page },
@@ -2061,6 +2220,29 @@ fn relocation_globals(
         }
     }
     Ok(needed)
+}
+
+/// Which `PROVIDE` names the link actually defined.
+///
+/// A PROVIDE defines a symbol only if something referenced it and nothing
+/// else did, and the one that does not take effect is never evaluated —
+/// which is the difference between reading a script that says
+/// `PROVIDE(__ref_stack_chk_guard = __stack_chk_guard)` in a configuration
+/// with neither symbol, and failing on it.
+fn provided_syms(
+    sc: &bald_script::Sections,
+    resolution: &Resolution,
+) -> FxHashSet<Vec<u8>> {
+    sc.symbols()
+        .iter()
+        .filter(|(_, provide, _)| *provide)
+        .filter(|(name, _, _)| {
+            resolution
+                .lookup(name.as_bytes())
+                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+        })
+        .map(|(name, _, _)| name.as_bytes().to_vec())
+        .collect()
 }
 
 /// Runs of allocated notes that share one PT_NOTE, as index ranges into the

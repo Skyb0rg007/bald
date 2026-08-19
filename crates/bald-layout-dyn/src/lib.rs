@@ -768,7 +768,18 @@ pub fn build_dynamic_shape(
     // Dynamic machinery exists for shared libraries, executables linked
     // against DSOs, and static PIE (which needs .dynamic + RELATIVE records
     // for its self-relocating startup, but no interpreter).
-    let mut dyn_info = if !shared && !pie && dsos.is_empty() {
+    // A script that discards `.dynamic` is saying this image has no dynamic
+    // apparatus — the kernel's boot decompressor does exactly that, links
+    // `-pie --no-dynamic-linker` and is then turned into a flat binary. ld
+    // honours it because its own `.dynamic` goes through the same section
+    // matching; here the sections are synthesised, so the question is asked
+    // outright.
+    let dynamic_discarded = opts.script.is_some_and(|sc| {
+        sc.insert().is_none()
+            && sc.place("", b".dynamic", SHF_ALLOC | SHF_WRITE)
+                == Some(bald_script::Place::Discard)
+    });
+    let mut dyn_info = if (!shared && !pie && dsos.is_empty()) || dynamic_discarded {
         None
     } else {
         let mut d = DynInfo {
