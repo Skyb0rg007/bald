@@ -172,6 +172,9 @@ pub const SHT_PROGBITS: u32 = 1;
 pub const SHT_SYMTAB: u32 = 2;
 pub const SHT_STRTAB: u32 = 3;
 pub const SHT_RELA: u32 = 4;
+/// Relocations without addends. None of bald's architectures use these for
+/// code, but LLVM's call-graph profile section names its symbols with one.
+pub const SHT_REL: u32 = 9;
 pub const SHT_NOBITS: u32 = 8;
 pub const SHT_NOTE: u32 = 7;
 pub const SHT_GROUP: u32 = 17;
@@ -306,6 +309,9 @@ pub const DT_RELR: i64 = 0x24;
 pub const DT_RELRSZ: i64 = 0x23;
 pub const DT_RELRENT: i64 = 0x25;
 pub const SHT_RELR: u32 = 19;
+/// LLVM's call-graph profile: 8-byte call counts whose caller and callee are
+/// named by a pair of relocations against the section.
+pub const SHT_LLVM_CALL_GRAPH_PROFILE: u32 = 0x6fff_4c09;
 pub const DT_RELASZ: i64 = 8;
 pub const DT_RELAENT: i64 = 9;
 pub const DT_STRSZ: i64 = 10;

@@ -373,6 +373,14 @@ work.
   `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
   the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
   and speedscope all read (`--time-trace-granularity` drops the short ones)
+- **Call-graph ordering** (`--call-graph-profile-sort`, on by default as in
+  lld, and `--call-graph-ordering-file`): the measured call counts a profiled
+  build leaves in `.llvm.call-graph-profile` cluster hot callers with their
+  callees using C³, so the chains that run lead the text. `--print-symbol-order`
+  writes the resulting order back out in the form `--symbol-ordering-file`
+  reads, so a build can measure once and replay it. Same order lld produces
+  on the same graph; a link whose objects carry no profile answers one bool
+  per file and moves on
 - **`--no-define-common`** (and `INHIBIT_COMMON_ALLOCATION`) turns a shared
   library's common symbols into imports the loader binds to whoever does
   define them — UND entries with dynamic relocations, the same output ld

@@ -3,6 +3,9 @@
 //! property notes, and reserve the build-id note. Produces the placements
 //! every later phase keys on.
 
+
+pub mod cgsort;
+
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1407,6 +1410,12 @@ fn name_irrelevant_type(sh_type: u32) -> bool {
             | SHT_SYMTAB
             | SHT_STRTAB
             | SHT_RELA
+            // SHT_REL: bald's architectures all use RELA, so the only REL
+            // tables in their objects belong to something else — LLVM's
+            // call-graph profile names its symbols with one. Copying it
+            // forward left a relocation section in a final link with an
+            // sh_link of zero, which nm refuses to read at all.
+            | SHT_REL
             | SHT_GROUP
             | SHT_SYMTAB_SHNDX
             | SHT_LLVM_ADDRSIG
@@ -4102,55 +4111,52 @@ fn finish_bin(
             }
         }
         let _ = missing;
-        // Which output sections are affected, and where each wanted section
-        // sits in the requested order.
-        let mut rank: FxHashMap<(u32, u32), usize> = FxHashMap::default();
-        let mut touched: Vec<u32> = Vec::new();
-        for (i, &(fi, shndx)) in wanted.iter().enumerate() {
-            let p = &placements[fi as usize][shndx as usize];
-            if p.out_sec >= MERGE_SEC {
-                continue;
-            }
-            rank.insert((fi, shndx), i);
-            if !touched.contains(&p.out_sec) {
-                touched.push(p.out_sec);
-            }
-        }
-        if !touched.is_empty() {
-            // Every contribution to those sections, in the order they have
-            // now: one pass over the placements, taken only for a link that
-            // asked for this.
-            let mut members: FxHashMap<u32, Vec<(u64, u32, u32)>> =
-                touched.iter().map(|&s| (s, Vec::new())).collect();
-            for (fi, file) in placements.iter().enumerate() {
-                for (shndx, p) in file.iter().enumerate() {
-                    if let Some(list) = members.get_mut(&p.out_sec) {
-                        list.push((p.offset, fi as u32, shndx as u32));
-                    }
-                }
-            }
-            for out_idx in touched {
-                let mut list = members.remove(&out_idx).unwrap();
-                // Named sections first in the file's order, then everything
-                // else exactly as it was.
-                list.sort_by_key(|&(off, fi, shndx)| {
-                    (
-                        rank.get(&(fi, shndx)).copied().unwrap_or(usize::MAX),
-                        off,
-                        fi,
-                        shndx,
-                    )
+        place_first(&wanted, files, deletions, &mut placements[..], &mut outsecs.secs);
+    }
+
+    // --- Call-graph ordering. The objects of a profiled build carry the
+    // measured call counts in `.llvm.call-graph-profile`; a build without a
+    // profile can supply the same graph as text. Either way the hot chains
+    // are clustered and placed first, by the same pass the symbol ordering
+    // file uses.
+    let any_profile = opts.call_graph_profile_sort && files.iter().any(|f| f.has_cg_profile);
+    if (any_profile || !opts.call_graph_order.is_empty())
+        && !relocatable
+        && opts.script.is_none()
+    {
+        let edges = collect_call_graph(files, resolution, opts, &placements);
+        if !edges.is_empty() {
+            // Compact node space: the graph names a few thousand sections
+            // out of a link's hundreds of thousands.
+            let mut index: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+            let mut nodes: Vec<(u32, u32)> = Vec::new();
+            let mut sizes: Vec<u64> = Vec::new();
+            let mut node_of = |sec: (u32, u32), index: &mut FxHashMap<(u32, u32), u32>| -> u32 {
+                *index.entry(sec).or_insert_with(|| {
+                    nodes.push(sec);
+                    let (size, _) = files[sec.0 as usize].section_geometry(sec.1 as usize);
+                    sizes.push(size);
+                    (nodes.len() - 1) as u32
+                })
+            };
+            let mut graph: Vec<cgsort::Edge> = Vec::with_capacity(edges.len());
+            for (from, to, weight) in &edges {
+                let from = node_of(*from, &mut index);
+                let to = node_of(*to, &mut index);
+                graph.push(cgsort::Edge {
+                    from,
+                    to,
+                    weight: *weight,
                 });
-                let mut size = 0u64;
-                for &(_, fi, shndx) in &list {
-                    let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
-                    let sec_size = sec_size - deletions.total(fi, shndx);
-                    size = align_up(size, a);
-                    placements[fi as usize][shndx as usize].offset = size;
-                    size += sec_size;
-                }
-                outsecs[out_idx as usize].size = size;
             }
+            let order: Vec<(u32, u32)> = cgsort::sort(&sizes, &graph)
+                .into_iter()
+                .map(|n| nodes[n as usize])
+                .collect();
+            if let Some(path) = &opts.print_symbol_order {
+                write_symbol_order(path, &order, files, resolution)?;
+            }
+            place_first(&order, files, deletions, &mut placements[..], &mut outsecs.secs);
         }
     }
 
@@ -4616,4 +4622,225 @@ mod tests {
             assert_eq!(got_hash, expected.finish(), "length {len}");
         }
     }
+}
+
+/// Move the sections in `wanted` to the front of their output sections, in
+/// the order given, leaving everything else where it was. Both
+/// `--symbol-ordering-file` and the call-graph sort end here: they differ
+/// only in how the list is arrived at.
+fn place_first(
+    wanted: &[(u32, u32)],
+    files: &[FileRef],
+    deletions: &Deletions,
+    placements: &mut [&'static mut [Placement]],
+    outsecs: &mut [OutputSection],
+) {
+    let mut rank: FxHashMap<(u32, u32), usize> = FxHashMap::default();
+    let mut touched: Vec<u32> = Vec::new();
+    for (i, &(fi, shndx)) in wanted.iter().enumerate() {
+        let p = &placements[fi as usize][shndx as usize];
+        if p.out_sec >= MERGE_SEC {
+            continue;
+        }
+        rank.insert((fi, shndx), i);
+        if !touched.contains(&p.out_sec) {
+            touched.push(p.out_sec);
+        }
+    }
+    if touched.is_empty() {
+        return;
+    }
+    // Every contribution to those sections, in the order they have now: one
+    // pass over the placements, taken only for a link that asked for this.
+    let mut members: FxHashMap<u32, Vec<(u64, u32, u32)>> =
+        touched.iter().map(|&s| (s, Vec::new())).collect();
+    for (fi, file) in placements.iter().enumerate() {
+        for (shndx, p) in file.iter().enumerate() {
+            if let Some(list) = members.get_mut(&p.out_sec) {
+                list.push((p.offset, fi as u32, shndx as u32));
+            }
+        }
+    }
+    for out_idx in touched {
+        let mut list = members.remove(&out_idx).unwrap();
+        // Named sections first in the requested order, then everything else
+        // exactly as it was.
+        list.sort_by_key(|&(off, fi, shndx)| {
+            (
+                rank.get(&(fi, shndx)).copied().unwrap_or(usize::MAX),
+                off,
+                fi,
+                shndx,
+            )
+        });
+        let mut size = 0u64;
+        for &(_, fi, shndx) in &list {
+            let (sec_size, a) = files[fi as usize].section_geometry(shndx as usize);
+            let sec_size = sec_size - deletions.total(fi, shndx);
+            size = align_up(size, a);
+            placements[fi as usize][shndx as usize].offset = size;
+            size += sec_size;
+        }
+        outsecs[out_idx as usize].size = size;
+    }
+}
+
+
+/// The call graph over input SECTIONS, aggregated from every source the link
+/// was given.
+///
+/// The profile section holds one 8-byte call count per entry and names the
+/// caller and callee through a pair of relocations against it — an encoding
+/// that costs the compiler no symbol table of its own and costs the linker
+/// nothing to read, since the relocation already says which symbol it means.
+fn collect_call_graph(
+    files: &[FileRef],
+    resolution: &bald_resolve::Resolution,
+    opts: &Options,
+    placements: &[&'static mut [Placement]],
+) -> Vec<((u32, u32), (u32, u32), u64)> {
+    // A symbol's defining section, following the resolution for globals: a
+    // profile records the call as the compiler saw it, and the definition
+    // that won may be in another object entirely.
+    let section_of_sym = |file: usize, sym: usize| -> Option<(u32, u32)> {
+        let obj = &files[file];
+        let sym_ref = if sym >= obj.first_global {
+            let slot = sym - obj.first_global;
+            let gidx = *resolution.file_globals.get(file)?.get(slot)?;
+            match resolution.globals.get(gidx as usize)?.def {
+                bald_resolve::Definition::Section(r) => (r.file as usize, r.sym as usize),
+                _ => return None,
+            }
+        } else {
+            (file, sym)
+        };
+        let shndx = files[sym_ref.0].sym_real_shndx(sym_ref.1)?;
+        Some((sym_ref.0 as u32, shndx))
+    };
+    let live = |sec: (u32, u32)| -> bool {
+        placements
+            .get(sec.0 as usize)
+            .and_then(|f| f.get(sec.1 as usize))
+            .is_some_and(|p| p.out_sec < MERGE_SEC)
+    };
+    let mut edges: FxHashMap<((u32, u32), (u32, u32)), u64> = FxHashMap::default();
+    let mut add = |from: (u32, u32), to: (u32, u32), weight: u64| {
+        if from == to || weight == 0 || !live(from) || !live(to) {
+            return;
+        }
+        *edges.entry((from, to)).or_insert(0) += weight;
+    };
+
+    if opts.call_graph_profile_sort {
+        for (fi, obj) in files.iter().enumerate() {
+            if !obj.has_cg_profile {
+                continue;
+            }
+            for (idx, shdr) in obj.sections.iter().enumerate() {
+                if shdr.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE {
+                    continue;
+                }
+                let Ok(counts) = obj.section_bytes(idx) else {
+                    continue;
+                };
+                // The relocations that name the symbols: two per entry, at
+                // the entry's own offset, caller first.
+                let Some(rel) = obj.sections.iter().find(|r| {
+                    r.sh_type == SHT_REL && r.sh_info as usize == idx
+                }) else {
+                    continue;
+                };
+                let Ok(raw) = obj.section_bytes(
+                    obj.sections.iter().position(|s| std::ptr::eq(s, rel)).unwrap_or(idx),
+                ) else {
+                    continue;
+                };
+                let entries = raw.len() / 16;
+                let mut i = 0;
+                while i + 1 < entries {
+                    let read = |k: usize| -> (u64, u32) {
+                        let at = k * 16;
+                        let offset = u64::from_le_bytes(raw[at..at + 8].try_into().unwrap());
+                        let info = u64::from_le_bytes(raw[at + 8..at + 16].try_into().unwrap());
+                        (offset, (info >> 32) as u32)
+                    };
+                    let (offset, from_sym) = read(i);
+                    let (_, to_sym) = read(i + 1);
+                    i += 2;
+                    let at = offset as usize;
+                    let Some(bytes) = counts.get(at..at + 8) else {
+                        continue;
+                    };
+                    let weight = u64::from_le_bytes(bytes.try_into().unwrap());
+                    let (Some(from), Some(to)) = (
+                        section_of_sym(fi, from_sym as usize),
+                        section_of_sym(fi, to_sym as usize),
+                    ) else {
+                        continue;
+                    };
+                    add(from, to, weight);
+                }
+            }
+        }
+    }
+    // The text form, which a build without instrumented objects can write by
+    // hand or generate from a profile.
+    for (from, to, weight) in &opts.call_graph_order {
+        let lookup = |name: &str| -> Option<(u32, u32)> {
+            match resolution.lookup(name.as_bytes())?.def {
+                bald_resolve::Definition::Section(r) => {
+                    let shndx = files[r.file as usize].sym_real_shndx(r.sym as usize)?;
+                    Some((r.file, shndx))
+                }
+                _ => None,
+            }
+        };
+        if let (Some(from), Some(to)) = (lookup(from), lookup(to)) {
+            add(from, to, *weight);
+        }
+    }
+    // Deterministic order in, deterministic order out: the clustering reads
+    // the edges in sequence and its merges depend on it.
+    let mut out: Vec<((u32, u32), (u32, u32), u64)> =
+        edges.into_iter().map(|((f, t), w)| (f, t, w)).collect();
+    out.sort_unstable_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+    out
+}
+
+/// `--print-symbol-order`: the symbols defined in each ordered section, in
+/// the order the clustering produced — which is exactly the file
+/// `--symbol-ordering-file` reads, so a build can measure once and reuse the
+/// answer.
+fn write_symbol_order(
+    path: &std::path::Path,
+    order: &[(u32, u32)],
+    files: &[FileRef],
+    resolution: &bald_resolve::Resolution,
+) -> Result<()> {
+    use std::io::Write as _;
+    let mut by_section: FxHashMap<(u32, u32), Vec<&[u8]>> = FxHashMap::default();
+    for global in &resolution.globals {
+        if let bald_resolve::Definition::Section(r) = global.def
+            && let Some(shndx) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+        {
+            by_section
+                .entry((r.file, shndx))
+                .or_default()
+                .push(global.name);
+        }
+    }
+    let mut out = std::io::BufWriter::new(
+        std::fs::File::create(path)
+            .map_err(|e| anyhow::anyhow!("cannot write --print-symbol-order {}: {e}", path.display()))?,
+    );
+    for sec in order {
+        let Some(names) = by_section.get(sec) else {
+            continue;
+        };
+        for name in names {
+            writeln!(out, "{}", String::from_utf8_lossy(name))?;
+        }
+    }
+    out.flush()?;
+    Ok(())
 }

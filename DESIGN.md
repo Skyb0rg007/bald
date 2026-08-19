@@ -796,6 +796,37 @@ opened by the link but is not an input to it keep their value verbatim —
 rewriting it (the link does open that file, to check the DT_NEEDED chain)
 produces a program the loader cannot start.
 
+**Call-graph ordering.** A profiled build's objects carry the measured call
+counts, and putting the two ends of a hot call on the same page is the
+linker's to do. The heuristic is C³ (Ottoni & Maher), which is what lld's
+`--call-graph-profile-sort` implements: each section starts as its own
+cluster and is merged into its heaviest caller's when the edge is a real
+share of what reaches it and the merge does not cost too much density;
+clusters are emitted densest first. On the same graph bald produces lld's
+order, checked both ways — from `.llvm.call-graph-profile` sections and from
+a `--call-graph-ordering-file`.
+
+Reading the profile is easier than it sounds. The section holds one 8-byte
+count per entry and names the caller and callee through a PAIR of
+relocations against it, so the linker never parses a symbol reference of its
+own: the relocation already says which symbol, and resolution says which
+section won. The placement then goes through the pass
+`--symbol-ordering-file` already had — the two features differ only in how
+the list of sections is arrived at, so `--print-symbol-order` can write the
+computed order back out in the form the other one reads.
+
+The default is on, as in lld, which means every link has to be able to say
+"no profile here" cheaply. The parser answers it: one more section type
+recognised in the header walk it already does, and a bool on the object. A
+link with no profile costs one bool per file — the same lesson the
+`.gnu.linkonce` scan taught, where asking the question later cost 6%.
+
+Finding this also fixed something older: bald copied SHT_REL sections
+forward into a final link. None of its architectures use REL for code, so
+the only such table in a modern object is the one naming the profile's
+symbols, and it arrived in the output with an `sh_link` of zero — a file
+`nm` refuses to read at all.
+
 **`--no-define-common`.** ld rejects this outside a shared library, and that
 restriction is the feature's whole shape: it says the storage for a common
 symbol is somebody else's to allocate, and in an executable there is nobody

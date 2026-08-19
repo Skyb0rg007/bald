@@ -1356,6 +1356,11 @@ pub struct ObjectFile {
     /// can skip every object (which is all of them, in practice) that has
     /// none.
     pub has_linkonce: bool,
+    /// Whether this object carries LLVM's `.llvm.call-graph-profile`. The
+    /// call-graph sort is on by default, so a link with no profile anywhere
+    /// must be able to skip the pass without walking every section header a
+    /// second time — the same reason `has_linkonce` is answered here.
+    pub has_cg_profile: bool,
     pub sections: &'static [Shdr],
     pub shstrtab: &'static [u8],
     pub symbols: &'static [Sym],
@@ -1484,6 +1489,7 @@ impl ObjectFile {
         let mut any_compressed = false;
         let mut any_lto_name = false;
         let mut has_linkonce = false;
+        let mut has_cg_profile = false;
         for (i, shdr) in sections.iter().enumerate() {
             // `.gnu.lto_*` marks LTO intermediate representation. When the
             // caller asked for the probe (the expansion path, where a plugin
@@ -1514,6 +1520,7 @@ impl ObjectFile {
                 SHT_SYMTAB => symtab = symtab.or(Some(shdr)),
                 SHT_SYMTAB_SHNDX => shndx_ext_hdr = shndx_ext_hdr.or(Some(shdr)),
                 SHT_RELA => any_rela = true,
+                SHT_LLVM_CALL_GRAPH_PROFILE => has_cg_profile = true,
                 SHT_GROUP => group_sections.push(i as u32),
                 _ => {}
             }
@@ -1853,6 +1860,7 @@ impl ObjectFile {
             e_flags: ehdr.e_flags,
             gnu_osabi: ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU,
             has_linkonce,
+            has_cg_profile,
             sections,
             shstrtab,
             symbols,

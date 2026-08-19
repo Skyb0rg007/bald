@@ -769,6 +769,16 @@ pub struct Args {
     pub script_format: Option<String>,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
+    /// `--call-graph-profile-sort`: order text sections by the call graph
+    /// the objects carry in `.llvm.call-graph-profile`. On by default, as in
+    /// lld — a link whose inputs have no such section pays nothing.
+    pub call_graph_profile_sort: bool,
+    /// `--call-graph-ordering-file=FILE`: the same graph, given as
+    /// `<caller> <callee> <count>` lines instead of measured sections.
+    pub call_graph_order: Vec<(String, String, u64)>,
+    /// `--print-symbol-order=FILE`: write the order the call graph produced,
+    /// in the form `--symbol-ordering-file` reads back.
+    pub print_symbol_order: Option<PathBuf>,
     /// `--remap-inputs=<glob>=<file>` and `--remap-inputs-file=<file>`:
     /// rewrite an input path just before it is opened, so a link can be
     /// re-run against files that have moved.
@@ -960,6 +970,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut default_symver = false;
     let mut unique_orphans = false;
     let mut remap_inputs: Vec<(String, String)> = Vec::new();
+    let mut call_graph_profile_sort = true;
+    let mut call_graph_order: Vec<(String, String, u64)> = Vec::new();
+    let mut print_symbol_order: Option<PathBuf> = None;
     let mut no_cross_refs: Vec<(bool, Vec<Vec<u8>>)> = Vec::new();
     let mut oformat_binary = false;
     let mut print_memory_usage = false;
@@ -1896,6 +1909,53 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // named. It is not the same as `--unique=*`, which would give
             // every `.text.foo` an output section of its own.
             "--unique" => unique_orphans = true,
+            // Call-graph ordering: hot callers and callees onto the same
+            // pages. lld's default is on, and a link whose objects carry no
+            // profile never notices.
+            "--call-graph-profile-sort" => call_graph_profile_sort = true,
+            "--no-call-graph-profile-sort" => call_graph_profile_sort = false,
+            s if s.starts_with("--call-graph-profile-sort=") => {
+                // lld names its clustering algorithms here. bald has one,
+                // C^3, which is what `hfsort` selects there.
+                match &s["--call-graph-profile-sort=".len()..] {
+                    "none" => call_graph_profile_sort = false,
+                    "hfsort" | "c3" => call_graph_profile_sort = true,
+                    other => bail!(
+                        "--call-graph-profile-sort={other} is not implemented: \
+                         bald sorts with C^3 (`hfsort`) or not at all (`none`)"
+                    ),
+                }
+            }
+            s if s.starts_with("--call-graph-ordering-file=") || s == "--call-graph-ordering-file" => {
+                let path = match s.strip_prefix("--call-graph-ordering-file=") {
+                    Some(p) => p.to_string(),
+                    None => next(&arg)?.to_string(),
+                };
+                note_aux_file(&path);
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
+                aux_hash = aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
+                for (n, line) in text.lines().enumerate() {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') {
+                        continue;
+                    }
+                    let mut parts = line.split_whitespace();
+                    match (parts.next(), parts.next(), parts.next()) {
+                        (Some(from), Some(to), Some(count)) => {
+                            let weight = count.parse::<u64>().map_err(|e| {
+                                anyhow::anyhow!("{path}:{}: bad count {count:?}: {e}", n + 1)
+                            })?;
+                            call_graph_order.push((from.to_string(), to.to_string(), weight));
+                        }
+                        _ => bail!("{path}:{}: expected `<caller> <callee> <count>`", n + 1),
+                    }
+                }
+            }
+            "--print-symbol-order" => print_symbol_order = Some(PathBuf::from(next(&arg)?.to_string())),
+            s if s.starts_with("--print-symbol-order=") => {
+                print_symbol_order = Some(PathBuf::from(&s["--print-symbol-order=".len()..]))
+            }
             s if s.starts_with("--remap-inputs=") => {
                 remap_inputs.push(parse_remap_rule(&s["--remap-inputs=".len()..])?)
             }
@@ -2383,6 +2443,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         force_common,
         unique_orphans,
         remap_inputs,
+        call_graph_profile_sort,
+        call_graph_order,
+        print_symbol_order,
         no_define_common: inhibit_common,
         no_cross_refs,
         oformat_binary,

@@ -1066,6 +1066,11 @@ pub struct Options<'a> {
     /// their output section, in this order.
     pub symbol_order: Vec<Vec<u8>>,
     pub warn_symbol_ordering: bool,
+    /// `--call-graph-profile-sort` and `--call-graph-ordering-file`.
+    pub call_graph_profile_sort: bool,
+    pub call_graph_order: Vec<(String, String, u64)>,
+    /// `--print-symbol-order`: where to write the order that came out.
+    pub print_symbol_order: Option<std::path::PathBuf>,
     /// `--orphan-handling`: what a section the script never named does.
     pub orphan_handling: bald_args::OrphanHandling,
     /// DT_FLAGS_1/DT_FLAGS bits and the stack size requested by `-z`.
