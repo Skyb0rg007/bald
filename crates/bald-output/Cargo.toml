@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 libc.workspace = true

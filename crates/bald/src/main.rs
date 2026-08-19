@@ -312,31 +312,89 @@ fn main() {
     }
 }
 
-/// `--separate-debug-file`: rewrite the image just written into a stripped
-/// program and a debug file, joined by a `.gnu_debuglink`.
+/// `--gdb-index` and `--separate-debug-file`, both of which work on the image
+/// after it is written.
 ///
-/// Two files out of one written image rather than two layouts: the debug
-/// file's section addresses have to be the program's, and deriving both from
-/// the same bytes is the only way that is true by construction rather than by
-/// argument.
-fn split_debug_file(output: &std::path::Path, debug: &std::path::Path) -> Result<()> {
-    let image = std::fs::read(output)
-        .with_context(|| format!("cannot re-read {} to split it", output.display()))?;
-    // gdb looks for the debug file by its BASE name, next to the program and
-    // in the well-known debug directories, so the link stores the name and
-    // not the path it happened to be written to.
-    let name = debug
-        .file_name()
-        .map(|n| n.as_encoded_bytes().to_vec())
-        .unwrap_or_default();
-    let (debug_bytes, program) = output::debug_split::split(&image, &name)?;
-    std::fs::write(debug, &debug_bytes)
-        .with_context(|| format!("cannot write {}", debug.display()))?;
-    // Rewrite in place: the file already has the mode the link gave it, and
-    // anything holding it open (a build system watching for the output) sees
-    // one file throughout.
-    std::fs::write(output, &program)
-        .with_context(|| format!("cannot rewrite {}", output.display()))?;
+/// Reading the finished file is what makes them simple. Every DWARF
+/// relocation has been applied, so the index's reader needs no relocation
+/// machinery; and the two files a split produces come from the same bytes, so
+/// their addresses agree by construction rather than by argument.
+fn post_process_debug(args: &args::Args) -> Result<()> {
+    let output = &args.output;
+    let mut image = std::fs::read(output)
+        .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
+    let mut rewritten = false;
+    if args.gdb_index {
+        let section = |name: &[u8]| -> Result<&[u8]> {
+            // SAFETY of the lifetime, not of memory: `image` is not mutated
+            // until every borrow taken here is finished with.
+            let bytes = output::debug_split::section(&image, name)?.unwrap_or(&[]);
+            Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr(), bytes.len()) })
+        };
+        let sections = output::gdb_index::DebugSections {
+            info: section(b".debug_info")?,
+            abbrev: section(b".debug_abbrev")?,
+            ranges: section(b".debug_ranges")?,
+            rnglists: section(b".debug_rnglists")?,
+            addr: section(b".debug_addr")?,
+            types: section(b".debug_types")?,
+            pubnames: section(b".debug_gnu_pubnames")?,
+            pubtypes: section(b".debug_gnu_pubtypes")?,
+        };
+        if sections.info.is_empty() {
+            bald_args::warn(format_args!(
+                "--gdb-index: no .debug_info in the output, so no index was built"
+            ));
+        } else {
+            if sections.pubnames.is_empty() && sections.pubtypes.is_empty() {
+                // Without them the index can still name every unit and its
+                // addresses, but gdb's symbol lookups fall back to reading
+                // the DWARF — which is what the index was meant to avoid.
+                bald_args::warn(format_args!(
+                    "--gdb-index: the inputs have no .debug_gnu_pubnames \
+                     (compile with -ggnu-pubnames); the index has no symbol table"
+                ));
+            }
+            if let Some(index) = output::gdb_index::build(&sections)? {
+                // The pubnames sections exist to be turned into this index;
+                // lld drops them once it has, and so does this.
+                image = output::debug_split::add_section(
+                    &image,
+                    &[b".debug_gnu_pubnames", b".debug_gnu_pubtypes", b".gdb_index"],
+                    b".gdb_index",
+                    index,
+                )?;
+                rewritten = true;
+            }
+        }
+    }
+    match &args.separate_debug_file {
+        Some(debug) => {
+            // gdb looks for the debug file by its BASE name, next to the
+            // program and in the well-known debug directories, so the link
+            // stores the name and not the path it happened to be written to.
+            let name = debug
+                .file_name()
+                .map(|n| n.as_encoded_bytes().to_vec())
+                .unwrap_or_default();
+            let (debug_bytes, program) = output::debug_split::split(&image, &name)?;
+            std::fs::write(debug, &debug_bytes)
+                .with_context(|| format!("cannot write {}", debug.display()))?;
+            // Rewrite in place: the file already has the mode the link gave
+            // it, and anything holding it open (a build system watching for
+            // the output) sees one file throughout.
+            std::fs::write(output, &program)
+                .with_context(|| format!("cannot rewrite {}", output.display()))?;
+        }
+        // Nothing to say about a link that produced no index: the file on
+        // disk is already the answer, and rewriting 50 MB to say so would be
+        // the whole cost of the flag for none of its value.
+        None if rewritten => {
+            std::fs::write(output, &image)
+                .with_context(|| format!("cannot rewrite {}", output.display()))?;
+        }
+        None => {}
+    }
     Ok(())
 }
 
@@ -1080,7 +1138,11 @@ fn link(
 
     // Side outputs make an invocation the null path can't reproduce by
     // doing nothing; a link that produces them never stores a null key.
-    if args.map_file.is_some() || args.print_map || args.separate_debug_file.is_some() {
+    if args.map_file.is_some()
+        || args.print_map
+        || args.separate_debug_file.is_some()
+        || args.gdb_index
+    {
         input::cache::veto_null();
     }
 
@@ -2474,8 +2536,8 @@ fn finish_link_expanded(
         timer.phase("layout");
         bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
         timer.phase("write");
-        if let Some(debug) = &args.separate_debug_file {
-            split_debug_file(&args.output, debug)?;
+        if args.gdb_index || args.separate_debug_file.is_some() {
+            post_process_debug(args)?;
             timer.phase("debug-split");
         }
         if let Some(plugin) = &mut lto {
@@ -2692,8 +2754,8 @@ fn finish_link_expanded(
     }
     report_mem("post-write");
     timer.phase("write");
-    if let Some(debug) = &args.separate_debug_file {
-        split_debug_file(&args.output, debug)?;
+    if args.gdb_index || args.separate_debug_file.is_some() {
+        post_process_debug(args)?;
         timer.phase("debug-split");
     }
 

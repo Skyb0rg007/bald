@@ -377,6 +377,7 @@ dependencies = [
  "memmap2",
  "miniz_oxide",
  "rayon",
+ "rustc-hash",
  "ruzstd",
 ]
 

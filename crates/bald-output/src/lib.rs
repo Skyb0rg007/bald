@@ -25,6 +25,7 @@ use bald_output_dyn::write_dynamic;
 use bald_resolve::Resolution;
 
 pub mod debug_split;
+pub mod gdb_index;
 
 /// Whether this OS can pre-fault a shared mapping for writing at all.
 ///

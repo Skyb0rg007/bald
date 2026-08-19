@@ -796,6 +796,55 @@ opened by the link but is not an input to it keep their value verbatim —
 rewriting it (the link does open that file, to check the DT_NEEDED chain)
 produces a program the loader cannot start.
 
+**`--gdb-index`.** gdb reads this section instead of scanning every
+compilation unit's DWARF when it opens a program, and building it is the
+linker's job because only the linker knows where each unit ended up.
+
+The section is built from the FINISHED image, and that is the whole design.
+In the written file every DWARF relocation has already been applied: a unit's
+`DW_AT_low_pc` is the address it will have at run time, and a pubnames unit's
+`debug_info_offset` already points at that unit's place in the merged
+`.debug_info`. lld and gold resolve those relocations themselves while
+reading input sections; reading the output instead leaves a plain DWARF
+reader with no relocation machinery in it at all. The section is then put
+back with the same rewriter `--separate-debug-file` uses, which is safe for
+the same reason: `.gdb_index` is not allocated, so nothing that a program
+header describes moves.
+
+What the reader has to know: unit headers in `.debug_info` (DWARF 2 through
+5, 32- and 64-bit forms, and the DWARF 5 unit types), enough of
+`.debug_abbrev` and the attribute forms to read the root DIE, and both range
+representations — `.debug_ranges` with its base-address selections and
+`.debug_rnglists` with its eight entry kinds, including the `addrx` and
+`rnglistx` indirections through `.debug_addr`. Symbols come from
+`.debug_gnu_pubnames`/`.debug_gnu_pubtypes`, as they do in every linker that
+builds this section; the attribute byte gcc puts there is already in the
+layout the index's CU vectors want, one shift up. A link with no pubnames
+still gets a unit and address table, and is told why it has no symbols.
+
+Two things had to be learned from the reference implementations rather than
+the format:
+
+- **Tombstones.** A range that named a section the link discarded arrives
+  relocated to zero (GNU's convention) or to all ones (LLVM's). Neither is
+  code — an image whose first unit began at address zero would have nowhere
+  to put its own ELF header — and gdb ignores them when it reads DWARF, so
+  the index does too. Without this a C++ program's index claimed every
+  discarded COMDAT range started at 0.
+- **Coalescing.** A -O0 C++ unit contributes one range per COMDAT section it
+  defines, and the link lays them out adjacent. Emitting each one made a
+  775-entry address table where gdb's own writer produces 55 — same
+  addresses, twenty times the size.
+
+The check that matters is differential against gdb: `gdb-add-index` writes an
+index for the same binary, and its compilation-unit table and address ranges
+have to be bald's. They are, across DWARF 3/4/5, `.debug_types` type units,
+`--gc-sections` range lists, `-ffunction-sections`, and C++ builds with
+hundreds of units — and gdb resolves an address inside any unit to the right
+source file through bald's index. On ripgrep's debug build (52 MB, 988
+compilation units, 22,961 address ranges) the index costs 0.11 s on top of a
+0.10 s link.
+
 **`--separate-debug-file`.** Two files out of one written image, not two
 layouts: the debug file's section addresses have to be the program's, and
 deriving both from the same bytes makes that true by construction. One

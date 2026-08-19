@@ -555,6 +555,9 @@ pub struct Args {
     pub why_extract: Option<PathBuf>,
     /// `--print-symbol-counts=FILE`: gold's per-file symbol accounting.
     pub print_symbol_counts: Option<PathBuf>,
+    /// `--gdb-index`: build the `.gdb_index` section gdb reads instead of
+    /// scanning every compilation unit at startup.
+    pub gdb_index: bool,
     /// `--separate-debug-file[=FILE]`: move the debug sections into a file
     /// of their own and leave a `.gnu_debuglink` behind. `None` when off;
     /// the path defaults to `<output>.dbg`.
@@ -912,6 +915,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut why_extract: Option<PathBuf> = None;
     let mut print_symbol_counts: Option<PathBuf> = None;
     let mut reproduce: Option<PathBuf> = None;
+    let mut gdb_index = false;
     let mut separate_debug_file: Option<PathBuf> = None;
     let mut separate_debug_on = false;
     let mut wrap: Vec<String> = Vec::new();
@@ -1594,11 +1598,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("--reproduce=") => {
                 reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))
             }
-            "--relocatable-merge-sections" | "--detect-odr-violations"
-            // A .gdb_index has to be built out of the DWARF, and building a
-            // wrong one is worse than leaving gdb to read the debug info the
-            // slow way. GNU ld does not have this either.
-            | "--gdb-index" | "--why-live" => {
+            "--gdb-index" => gdb_index = true,
+            "--no-gdb-index" => gdb_index = false,
+            "--relocatable-merge-sections" | "--detect-odr-violations" | "--why-live" => {
                 bail!("{arg} is not implemented")
             }
             // --start-lib/--end-lib: the objects between them join the link
@@ -2197,6 +2199,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         why_extract,
         print_symbol_counts,
         reproduce,
+        gdb_index,
         separate_debug_file,
         aux_files,
         magic,

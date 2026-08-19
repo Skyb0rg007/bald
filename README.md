@@ -373,6 +373,13 @@ work.
   `--print-symbol-counts` gold's per-input accounting, and `--time-trace`
   the Chrome trace of the link's phases that `chrome://tracing`, Perfetto
   and speedscope all read (`--time-trace-granularity` drops the short ones)
+- **`--gdb-index`** builds the `.gdb_index` gdb would otherwise derive at
+  every startup, out of the DWARF in the finished image — so the reader needs
+  no relocation machinery, because the addresses in the file are already the
+  addresses gdb will see. Checked against gdb's own `gdb-add-index` output
+  for the same binary (DWARF 3, 4 and 5, type units, `--gc-sections`
+  range lists, and C++ builds with hundreds of units): same compilation-unit
+  table, same address ranges, same symbol slots as lld's
 - **`--separate-debug-file[=FILE]`** ships the program without its DWARF and
   puts the DWARF in a file of its own, joined by a `.gnu_debuglink` gdb
   follows — `objcopy --only-keep-debug` + `--strip-debug` +
@@ -403,8 +410,8 @@ work.
 - **No ELF option is met with "unknown flag" and no explanation.** Every
   option GNU ld documents for an ELF link, and the lld/mold spellings a build
   reaches for, is either implemented, accepted because it describes what bald
-  already does, or refused by name with the reason — `--gdb-index`,
-  `--no-define-common`, an MRI script, a big-endian output. `--copy-dt-needed-entries` warns rather
+  already does, or refused by name with the reason — `--no-define-common`,
+  an MRI script, a big-endian output. `--copy-dt-needed-entries` warns rather
   than pretending: bald resolves against the link line. The 42 PE/COFF-only
   options in ld's help (`--image-base`, `--heap`, `--kill-at`, the
   `--enable-*`/`--disable-*` mingw pairs) are the exception — they still
