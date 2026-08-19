@@ -1094,6 +1094,19 @@ only when asked. lld's default is the other way; matching ld here is the
 conservative choice, since the binding is a promise about program behaviour
 rather than a layout detail.
 
+**LTO under `-r`.** A partial link of IR inputs is not a special case any
+more, and the two plugins are allowed to answer it differently. GCC's hands
+back another slim-IR object, and bald keeps those `.gnu.lto_*` sections so a
+later link can still optimize across them; when the same partial link also
+has ordinary machine code in it, bald asks GCC for `-flinker-output=nolto-rel`
+instead, because an object holding both would be claimed whole by the plugin
+next time and its regular definitions would vanish. LLVM's plugin compiles
+the bitcode and hands back code, which is equally fine. Both are tested by
+linking the partial object afterwards and running the result — and the
+pass-through libraries GCC's own `-flto -r` command line carries are not
+materialized, since a shared object cannot appear in a relocatable link at
+all.
+
 **`.deplibs`.** An object can ask the link to include a library —
 `#pragma comment(lib, "m")`, which clang writes into an
 `SHT_LLVM_DEPENDENT_LIBRARIES` section. bald used to report those and ignore
@@ -1288,8 +1301,6 @@ for them rather than racing them for the same bytes.
    and TLS-LE relaxations do not, so bald's riscv output is occasionally a
    couple of instructions larger than a fully-relaxing linker's — always
    correct, just not minimal.
-2. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
-   plugin can't fold, so bald rejects that combination.
 
 The real-world validation pass otherwise exercised a broad surface —
 C/C++/Rust, LTO through both plugins (incl. archive-member IR and
