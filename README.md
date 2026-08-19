@@ -325,6 +325,12 @@ work.
   `.note.package` in a core dump and how anything reads a note in an image
   with no section headers — so notes that sit together and agree on
   alignment share one, exactly as ld groups them
+- **Legacy `.ctors`/`.dtors` run.** They fold into
+  `.init_array`/`.fini_array` (with the crt files' list terminators excluded,
+  as ld's script excludes them, and `.ctors.NNNNN` counted backwards the way
+  that numbering means) — a linker that leaves `.ctors` standing produces a
+  program whose constructor is silently never called, because the C runtime
+  only walks the arrays
 - **`.gnu.linkonce.*`** — COMDAT before section groups — deduplicates by
   name (first one wins, symbols and all) and lands in the ordinary section
   for its kind, so an object from an older toolchain links instead of

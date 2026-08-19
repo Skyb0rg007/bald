@@ -1247,6 +1247,16 @@ impl OutSecs {
     }
 
     pub fn get_sec(&mut self, name: &'static [u8], flags: u64, sh_type: u32) -> u32 {
+        // The three arrays are typed by their name, not by what fell into
+        // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
+        // leaving the output section that way would misdescribe a table the
+        // runtime walks. bfd does the same.
+        let sh_type = match name {
+            b".init_array" => SHT_INIT_ARRAY,
+            b".fini_array" => SHT_FINI_ARRAY,
+            b".preinit_array" => SHT_PREINIT_ARRAY,
+            _ => sh_type,
+        };
         *self.by_name.entry(name).or_insert_with(|| {
             self.secs.push(OutputSection {
                 name,

@@ -1132,6 +1132,34 @@ fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) -> boo
     sh_type == SHT_PROGBITS && sh_flags & SHF_EXECINSTR != 0 && out_name.starts_with(b".text")
 }
 
+/// Where a section goes, given the file it came from.
+///
+/// Only `.ctors`/`.dtors` need to know: they fold into `.init_array` and
+/// `.fini_array`, which is what makes a legacy constructor run at all — the
+/// C runtime only walks the arrays. The crt files are the exception, as they
+/// are in ld's own script: their `.ctors` holds the terminators of the old
+/// list, and folding those in would put a 0 and a -1 among the function
+/// pointers.
+fn output_name_from(obj_name: &str, name: &'static [u8]) -> &'static [u8] {
+    let legacy = |p: &[u8]| name == p || (name.len() > p.len() && name.starts_with(p) && name[p.len()] == b'.');
+    if (legacy(b".ctors") || legacy(b".dtors")) && !is_crt_list_file(obj_name) {
+        return if name[1] == b'c' {
+            b".init_array"
+        } else {
+            b".fini_array"
+        };
+    }
+    output_name(name)
+}
+
+/// crtbegin/crtend, whose `.ctors`/`.dtors` are list terminators rather than
+/// constructor pointers (ld's default script excludes exactly these).
+fn is_crt_list_file(obj_name: &str) -> bool {
+    let base = obj_name.rsplit('/').next().unwrap_or(obj_name);
+    let base = base.rsplit('(').next().unwrap_or(base);
+    base.starts_with("crtbegin") || base.starts_with("crtend")
+}
+
 fn output_name(name: &'static [u8]) -> &'static [u8] {
     const PREFIXES: &[&[u8]] = &[
         b".text",
@@ -1180,6 +1208,18 @@ fn output_name(name: &'static [u8]) -> &'static [u8] {
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered — u32::MAX sorts it last.
 fn init_priority(in_name: &[u8], out_name: &[u8]) -> u32 {
+    // `.ctors.NNNNN` counts the other way: the number is 65535 minus the
+    // priority, because the old list ran backwards. ld's
+    // SORT_BY_INIT_PRIORITY knows the same exception.
+    if let Some(rest) = in_name
+        .strip_prefix(b".ctors.".as_slice())
+        .or_else(|| in_name.strip_prefix(b".dtors.".as_slice()))
+    {
+        return std::str::from_utf8(rest)
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .map_or(u32::MAX, |n| 65535u32.saturating_sub(n));
+    }
     if in_name.len() > out_name.len() + 1 && in_name[out_name.len()] == b'.' {
         std::str::from_utf8(&in_name[out_name.len() + 1..])
             .ok()
@@ -2069,7 +2109,7 @@ fn prepass_file(
         } else {
             let (oname, rank) = match placed {
                 Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
-                _ => (output_name(in_name), ORPHAN_RANK),
+                _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
             };
             // Under a script the priority sort does not run: the script's
             // own SORT_BY_INIT_PRIORITY is what orders these.
@@ -2205,7 +2245,7 @@ fn pack_file(
                         .and_then(|sc| sc.place(obj.name, in_name, obj.sections[shndx].sh_flags))
                     {
                         Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
-                        _ => (output_name(in_name), ORPHAN_RANK),
+                        _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
                     }
                 } else {
                     names[ni as usize]
@@ -2401,7 +2441,7 @@ fn classify_file(
         }
         let (name, rank) = match placed {
             Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
-            _ => (output_name(in_name), ORPHAN_RANK),
+            _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
         };
         if script.is_none() && (name == b".init_array" || name == b".fini_array") {
             priority_secs.push(shndx as u32);
@@ -3134,7 +3174,11 @@ pub fn bin_core(
             // --gc-sections can still drop it; collapsing it into `.text`
             // fused the live and dead functions into one indivisible blob and
             // the final link kept all of them.
-            let mut name = if relocatable { in_name } else { output_name(in_name) };
+            let mut name = if relocatable {
+                in_name
+            } else {
+                output_name_from(obj.name, in_name)
+            };
             // A SECTIONS command decides where this section goes; only the
             // sections it never names fall back to the rule above.
             let mut rank = ORPHAN_RANK;
@@ -3147,7 +3191,8 @@ pub fn bin_core(
                 name = into;
                 rank = r;
             }
-            if output_name(in_name) == b".init_array" || output_name(in_name) == b".fini_array" {
+            let init_name = output_name_from(obj.name, in_name);
+            if init_name == b".init_array" || init_name == b".fini_array" {
                 // A relocatable output is an input to a later link, and the
                 // number in `.init_array.00101` is that link's sort key.
                 // Collapsing the suffix here spends it: the entries keep

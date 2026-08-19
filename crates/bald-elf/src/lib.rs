@@ -175,6 +175,10 @@ pub const SHT_RELA: u32 = 4;
 pub const SHT_NOBITS: u32 = 8;
 pub const SHT_NOTE: u32 = 7;
 pub const SHT_GROUP: u32 = 17;
+/// Tables of function pointers the runtime walks before and after main.
+pub const SHT_INIT_ARRAY: u32 = 14;
+pub const SHT_FINI_ARRAY: u32 = 15;
+pub const SHT_PREINIT_ARRAY: u32 = 16;
 /// Extended section indices: a u32 per symtab entry, consulted when a
 /// symbol's st_shndx is SHN_XINDEX (objects with more than ~65k sections).
 pub const SHT_SYMTAB_SHNDX: u32 = 18;

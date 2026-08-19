@@ -626,6 +626,17 @@ removes the output. That last one only works if every warning goes through
 one counter, so they do — `bald_args::warn`, including the ones the parallel
 phases raise.
 
+**Legacy `.ctors`/`.dtors`.** The C runtime walks `.init_array` and
+`.fini_array` and nothing else, so a `.ctors` section left standing under its
+own name is a constructor that never runs — the program links, starts, and
+quietly skips it. ld's default script collects them into the arrays; bald now
+does the same, with the two exceptions that script encodes: the crt files'
+own `.ctors`/`.dtors` are the terminators of the old list, not function
+pointers, and stay out; and `.ctors.NNNNN` is numbered 65535 minus the
+priority, so its sort runs the other way. The output section is typed by its
+name (`SHT_INIT_ARRAY`, entry size 8) rather than by whatever fell into it,
+which is what keeps a folded PROGBITS `.ctors` from misdescribing the table.
+
 **`.gnu.linkonce.*`.** The vague-linkage mechanism that predates section
 groups: one section per definition, named after it, first one wins. bald had
 no rule for it, so a second copy of an inline function was a duplicate-symbol
