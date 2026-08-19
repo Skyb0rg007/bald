@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 bald-version-script = { path = "../bald-version-script" }
+rustc-hash.workspace = true

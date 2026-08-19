@@ -510,6 +510,167 @@ impl InputSpec {
     }
 }
 
+/// Where one input spec lives in the script: the command that holds it and
+/// its position in that command's body. Document order — which is what
+/// decides which spec claims a section — is the order of this pair.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct SpecAt {
+    cmd: u32,
+    item: u32,
+}
+
+/// An index from a section name to the specs that could match it.
+///
+/// Matching a section against a script means finding the FIRST spec in
+/// document order whose pattern matches. Scanning every spec per section is
+/// what that costs naively — on a 27k-section link with GNU ld's own script
+/// (some 200 specs) it was the largest single cost in the link. Nearly every
+/// pattern is a literal or a `prefix*`, and section names are dotted, so two
+/// bytes past the leading dot separate `.text*` from `.rodata*` from
+/// `.data*`: bucket the specs on those two bytes and a section looks at only
+/// the handful that could possibly claim it. Patterns too short to key on,
+/// and the ones with no literal prefix at all, are candidates for
+/// everything.
+#[derive(Debug, Default)]
+struct SpecIndex {
+    buckets: rustc_hash::FxHashMap<u16, Vec<SpecAt>>,
+    always: Vec<SpecAt>,
+}
+
+/// The two bytes past a leading dot, as one key. Names shorter than that
+/// have no key and take the always-list path.
+fn bucket_key(name: &[u8]) -> Option<u16> {
+    let head = name.strip_prefix(b".").unwrap_or(name);
+    match (head.first(), head.get(1)) {
+        (Some(&a), Some(&b)) => Some(((a as u16) << 8) | b as u16),
+        _ => None,
+    }
+}
+
+impl SpecIndex {
+    fn build(commands: &[Command]) -> SpecIndex {
+        let mut idx = SpecIndex::default();
+        let mut add = |at: SpecAt, spec: &InputSpec| {
+            for p in &spec.sections {
+                let text = p.text().as_bytes();
+                let literal = match p {
+                    Pattern::Any | Pattern::Suffix(_) => 0,
+                    _ => text
+                        .iter()
+                        .position(|b| matches!(b, b'*' | b'?' | b'['))
+                        .unwrap_or(text.len()),
+                };
+                match bucket_key(&text[..literal]) {
+                    Some(k) if literal >= 3 => idx.buckets.entry(k).or_default().push(at),
+                    // A pattern that keys on nothing could match any name.
+                    _ => idx.always.push(at),
+                }
+            }
+        };
+        for (ci, cmd) in commands.iter().enumerate() {
+            let ci = ci as u32;
+            match cmd {
+                Command::Discard(specs) => {
+                    for (ii, spec) in specs.iter().enumerate() {
+                        add(
+                            SpecAt {
+                                cmd: ci,
+                                item: ii as u32,
+                            },
+                            spec,
+                        );
+                    }
+                }
+                Command::Output(os) => {
+                    for (ii, c) in os.body.iter().enumerate() {
+                        if let SecCommand::Input(spec) = c {
+                            add(
+                                SpecAt {
+                                    cmd: ci,
+                                    item: ii as u32,
+                                },
+                                spec,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Document order within each bucket, and no duplicates: one spec can
+        // list several patterns that key the same way.
+        for v in idx.buckets.values_mut() {
+            v.sort_unstable();
+            v.dedup();
+        }
+        idx.always.sort_unstable();
+        idx.always.dedup();
+        idx
+    }
+
+    /// The specs that could claim this name, in document order.
+    fn candidates(&self, name: &[u8]) -> impl Iterator<Item = SpecAt> + '_ {
+        let bucket = bucket_key(name)
+            .and_then(|k| self.buckets.get(&k))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        // Two ordered lists, merged: `always` is empty for almost every real
+        // script, and then this is just the bucket.
+        let (mut i, mut j) = (0usize, 0usize);
+        std::iter::from_fn(move || {
+            let take_bucket = match (bucket.get(i), self.always.get(j)) {
+                (Some(a), Some(b)) => a <= b,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => return None,
+            };
+            if take_bucket {
+                i += 1;
+                Some(bucket[i - 1])
+            } else {
+                j += 1;
+                Some(self.always[j - 1])
+            }
+        })
+    }
+}
+
+/// A 64-bit filter over what a set of section patterns can match. The bit
+/// comes from the first few bytes of a pattern's literal prefix, so a
+/// section whose bit is missing cannot match any of them and the whole
+/// scan is skipped — which is what keeps a 200-spec script (ld's own is
+/// that big) from costing 200 comparisons per input section.
+fn name_bit(name: &[u8]) -> u64 {
+    // Three bytes distinguish `.te`xt from `.ro`data from `.da`ta; fewer
+    // would put every dotted name in one bucket.
+    let n = name.len().min(3);
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in &name[..n] {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    1u64 << (h >> 58)
+}
+
+/// The bit a pattern can match, or all of them when it starts with a
+/// wildcard and could match anything.
+fn pattern_bits(p: &Pattern) -> u64 {
+    // A suffix or a bare `*` says nothing about the start of a name, which
+    // is what the filter keys on.
+    if matches!(p, Pattern::Any | Pattern::Suffix(_)) {
+        return u64::MAX;
+    }
+    let text = p.text().as_bytes();
+    let literal = text
+        .iter()
+        .position(|b| matches!(b, b'*' | b'?' | b'['))
+        .unwrap_or(text.len());
+    if literal < 3 {
+        return u64::MAX;
+    }
+    name_bit(&text[..literal])
+}
+
 /// Match a file pattern the way GNU ld does: against the name as the linker
 /// knows it, and — when the pattern names no directory — against the base
 /// name too, so `*(crtbegin.o)` catches `/usr/lib/gcc/../crtbegin.o`. Archive
@@ -658,6 +819,26 @@ pub struct PhdrDecl {
     pub at: Option<Expr>,
 }
 
+/// The filter for one command: what its input specs can match.
+fn command_bloom(cmd: &Command) -> u64 {
+    let specs: Vec<&InputSpec> = match cmd {
+        Command::Discard(specs) => specs.iter().collect(),
+        Command::Output(os) => os
+            .body
+            .iter()
+            .filter_map(|c| match c {
+                SecCommand::Input(spec) => Some(spec),
+                _ => None,
+            })
+            .collect(),
+        _ => return 0,
+    };
+    specs
+        .iter()
+        .flat_map(|spec| spec.sections.iter())
+        .fold(0, |acc, p| acc | pattern_bits(p))
+}
+
 /// One `MEMORY` region: a named address range output sections are
 /// allocated from, and whose exhaustion is an error rather than a silent
 /// overlap.
@@ -695,6 +876,11 @@ pub struct Sections {
     /// `PHDRS { ... }`: when the script declares the program headers, they
     /// are exactly what the image carries — order, types and all.
     phdrs: Vec<PhdrDecl>,
+    /// What any spec in the script could match, so `place` can reject a
+    /// section against the whole script with one AND.
+    bloom: u64,
+    /// Section name -> the specs that could claim it.
+    index: SpecIndex,
 }
 
 /// Where the script says an input section goes.
@@ -716,36 +902,39 @@ impl Sections {
     /// script names nothing that matches it (an orphan, placed by the
     /// linker's own rules).
     pub fn place(&self, file: &str, section: &[u8], flags: u64) -> Option<Place> {
+        // Nothing in the script names anything like this section.
+        if self.bloom & name_bit(section) == 0 {
+            return None;
+        }
         let writable = flags & 0x1 != 0;
-        for cmd in &self.commands {
-            match cmd {
-                Command::Discard(specs) => {
-                    if specs.iter().any(|s| {
-                        s.matches_flags(flags) && s.matches_section(section) && s.matches_file(file)
-                    }) {
-                        return Some(Place::Discard);
-                    }
-                }
+        for at in self.index.candidates(section) {
+            let cmd = &self.commands[at.cmd as usize];
+            let (spec, place) = match cmd {
+                Command::Discard(specs) => (&specs[at.item as usize], Place::Discard),
                 Command::Output(os) => {
                     if os.only_if_write.is_some_and(|w| w != writable) {
                         continue;
                     }
-                    for c in &os.body {
-                        if let SecCommand::Input(spec) = c
-                            && spec.matches_flags(flags)
-                            && spec.matches_section(section)
-                            && spec.matches_file(file)
-                        {
-                            return Some(Place::Into {
-                                name: os.name_bytes,
-                                rank: spec.rank,
-                                sort: spec.sort,
-                                keep: spec.keep,
-                            });
-                        }
-                    }
+                    let SecCommand::Input(spec) = &os.body[at.item as usize] else {
+                        continue;
+                    };
+                    (
+                        spec,
+                        Place::Into {
+                            name: os.name_bytes,
+                            rank: spec.rank,
+                            sort: spec.sort,
+                            keep: spec.keep,
+                        },
+                    )
                 }
-                _ => {}
+                _ => continue,
+            };
+            // Candidates arrive in document order, so the first spec that
+            // really matches is the one that claims the section.
+            if spec.matches_flags(flags) && spec.matches_section(section) && spec.matches_file(file)
+            {
+                return Some(place);
             }
         }
         None
@@ -893,6 +1082,11 @@ impl Sections {
         &self.phdrs
     }
 
+    /// How many input specs the script has; their ranks are 0..this.
+    pub fn spec_count(&self) -> usize {
+        self.spec_flags.len()
+    }
+
     /// How the sections matched by this spec rank are ordered.
     pub fn sort_kind(&self, rank: u32) -> SortKind {
         self.spec_flags
@@ -1034,6 +1228,12 @@ impl Acc {
         }
         if self.saw_sections {
             self.script.sections = Some(Sections {
+                bloom: self
+                    .commands
+                    .iter()
+                    .map(command_bloom)
+                    .fold(0, |a, b| a | b),
+                index: SpecIndex::build(&self.commands),
                 commands: self.commands,
                 spec_flags: st.spec_flags,
                 insert: self.insert,
@@ -1047,6 +1247,12 @@ impl Acc {
             // no anchor — the layout is the linker's, and the values come
             // from the walk over it.
             self.script.sections = Some(Sections {
+                bloom: self
+                    .commands
+                    .iter()
+                    .map(command_bloom)
+                    .fold(0, |a, b| a | b),
+                index: SpecIndex::build(&self.commands),
                 commands: self.commands,
                 spec_flags: st.spec_flags,
                 insert: Some(Insert {
@@ -3103,5 +3309,42 @@ mod tests {
         };
         assert_eq!(msg, "too big");
         assert_eq!(eval(e, &TestEnv { dot: 0x100 }).unwrap(), 1);
+    }
+}
+
+#[cfg(test)]
+mod probe2 {
+    use super::*;
+    #[test]
+    fn firmware_script_routes_rodata() {
+        let s = Script::parse(
+            "MEMORY { flash (rx) : ORIGIN = 0x08000000, LENGTH = 512K
+                      ram  (rwx) : ORIGIN = 0x20000000, LENGTH = 128K }
+             SECTIONS {
+               .text : { *(.text*) } > flash
+               .rodata : { *(.rodata*) } > flash
+               .data : { *(.data*) } > ram AT> flash
+               .bss (NOLOAD) : { *(.bss*) } > ram
+             }",
+        )
+        .unwrap();
+        let sec = s.sections.unwrap();
+        for (name, want) in [
+            (&b".rodata"[..], &b".rodata"[..]),
+            (b".text", b".text"),
+            (b".data", b".data"),
+            (b".bss", b".bss"),
+        ] {
+            match sec.place("a.o", name, 0x2) {
+                Some(Place::Into { name: got, .. }) => assert_eq!(
+                    got,
+                    want,
+                    "{} went to {}",
+                    String::from_utf8_lossy(name),
+                    String::from_utf8_lossy(got)
+                ),
+                other => panic!("{}: {other:?}", String::from_utf8_lossy(name)),
+            }
+        }
     }
 }

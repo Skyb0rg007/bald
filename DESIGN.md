@@ -418,6 +418,26 @@ Two forms of SECTIONS, and they mean opposite things:
   symbols. This is the form that composes with a real C runtime, and the
   form `gcc -Wl,-T` scripts in the wild most often take.
 
+**A script costs nothing a plain link does not.** Binning has two
+implementations — a serial walk and a parallel classify/fold/scatter — and
+the first version of this feature took the serial one whenever a script was
+present, which on a 27k-section link made an `INSERT` script that changes
+almost nothing cost 4x in layout (2.1 ms → 8.2 ms) and 70% overall, with
+parallelism collapsing from 5.6 to 2.4 cores. Both paths handle scripts now:
+classification carries the script's answer per section, and the
+contributions are collected in parallel and grouped by a counting sort over
+the few hundred (section, spec) buckets rather than a comparison sort over
+every input section. Matching itself is indexed — a 64-bit filter rejects a
+section against the whole script in one AND, and the specs are bucketed on
+the two bytes past a section name's leading dot, so a name looks at the
+handful of specs that could claim it instead of all 200 of ld's. The
+measured result on that link: `INSERT` is at parity with no script at all,
+and ld's own default script — which creates ten times as many output
+sections — costs about a millisecond of layout and nothing measurable
+end-to-end (5.9 ms either way, against GNU ld's 97.6 ms for the same link).
+`BALD_BIN_PATH=serial|parallel` forces either path, and a test links the
+same inputs both ways and compares the bytes.
+
 **Order.** An input spec's order crosses files: `*(.text.hot) *(.text)` puts
 every hot section, from every object, before every cold one. Binning records
 each placed section's spec rank as it walks the files, then emits one

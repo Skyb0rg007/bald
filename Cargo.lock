@@ -461,6 +461,7 @@ name = "bald-script"
 version = "0.1.0"
 dependencies = [
  "bald-version-script",
+ "rustc-hash",
 ]
 
 [[package]]

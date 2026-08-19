@@ -273,8 +273,12 @@ work.
   machine is refused rather than ignored. `VERSION { ... }` in a script
   feeds the same machinery as `--version-script`, and `NOCROSSREFS` is
   actually checked, including the one an `OVERLAY` implies. What bald
-  cannot honor — `NOCROSSREFS`, `CREATE_OBJECT_SYMBOLS` — is refused by
-  name rather than quietly ignored
+  cannot honor — `CREATE_OBJECT_SYMBOLS` — is refused by name rather than
+  quietly ignored. A script is not a slow path: pattern matching is indexed
+  and binning stays parallel, so an `INSERT` script costs nothing against a
+  plain link and ld's own 250-line default script costs nothing measurable
+  end-to-end (5.9 ms on a 27k-section link either way, against GNU ld's
+  97.6 ms)
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly

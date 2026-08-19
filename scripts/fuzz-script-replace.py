@@ -41,6 +41,18 @@ DEFAULT_BALD = ROOT / "target" / "release" / "bald"
 BASE = 0x400000
 
 
+def candidate_env():
+    """Bald's environment for a case, alternating the two binning paths.
+
+    Binning has a serial walk and a parallel classify/fold/scatter, and a
+    script goes through either depending on how many sections the link has.
+    Fuzz cases are small, so without this only the serial one would ever be
+    exercised; BALD_BIN_PATH forces the choice.
+    """
+    path = "parallel" if random.random() < 0.5 else "serial"
+    return dict(os.environ, BALD_CACHE="0", BALD_BIN_PATH=path)
+
+
 class HarnessError(Exception):
     pass
 
@@ -54,7 +66,7 @@ def run(cmd, *, cwd, candidate=False, timeout=30):
         return subprocess.run(
             [str(part) for part in cmd],
             cwd=cwd,
-            env=dict(os.environ, BALD_CACHE="0") if candidate else None,
+            env=candidate_env() if candidate else None,
             capture_output=True,
             timeout=timeout,
         )

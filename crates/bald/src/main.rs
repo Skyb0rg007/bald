@@ -1846,14 +1846,14 @@ fn finish_link_expanded(
                 return Ok(None);
             }
             let at = std::time::Instant::now();
-            if args.script_sections.is_some() {
-                // A script link bins serially (its input specs order the
-                // sections across files); the parallel pre-pass would be
-                // thrown away.
-                return Ok(None);
-            }
             let strip_debug = args.strip_debug || args.strip_all;
-            let Some(pre) = bald_layout_bin::classify_all(&files, &discarded, strip_debug)? else {
+            let Some(pre) = bald_layout_bin::classify_all(
+                &files,
+                &discarded,
+                strip_debug,
+                args.script_sections.as_deref(),
+            )?
+            else {
                 return Ok(None);
             };
             if rdbg {

@@ -1244,6 +1244,10 @@ enum SecClass {
 #[derive(Clone, Copy)]
 struct Chunk {
     name: &'static [u8],
+    /// The script input spec that claimed these sections; ORPHAN_RANK when
+    /// no script did. Chunks split on it so one output section's
+    /// contributions can be replayed in the script's order.
+    rank: u32,
     /// sh_flags of the file's first contributor (creation flags for get_sec).
     first_flags: u64,
     /// OR of SHF_WRITE|SHF_EXECINSTR over all contributors.
@@ -1334,7 +1338,10 @@ pub struct PreClass {
 struct PreFile {
     active: ActiveSet,
     stack_exec: bool,
-    names: &'static [&'static [u8]],
+    /// Distinct (output name, script spec rank) pairs of this file, in
+    /// first-use order; `PreSec::Place` entries index it. Without a script
+    /// every rank is ORPHAN_RANK and this is just the names.
+    names: &'static [(&'static [u8], u32)],
     /// Init/fini-array contributors. GC pins these sections by name, so a
     /// list built before the mark remains valid afterwards.
     priority_secs: &'static [u32],
@@ -1878,16 +1885,18 @@ pub fn classify_all(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     strip_debug: bool,
+    script: Option<&bald_script::Sections>,
 ) -> Result<Option<PreClass>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
-    if total_sections < PARALLEL_BIN_SECTION_CUTOFF {
+    let forced = std::env::var("BALD_BIN_PATH").ok();
+    if total_sections < PARALLEL_BIN_SECTION_CUTOFF && forced.as_deref() != Some("parallel") {
         return Ok(None);
     }
     let per_file = bald_input::par_collect_ok(
         files
             .par_iter()
             .enumerate()
-            .map(|(fi, obj)| prepass_file(obj, discarded[fi].as_deref(), strip_debug)),
+            .map(|(fi, obj)| prepass_file(obj, discarded[fi].as_deref(), strip_debug, script)),
     )?;
     Ok(Some(PreClass { per_file }))
 }
@@ -1898,6 +1907,7 @@ fn prepass_file(
     obj: &ObjectFile,
     comdat_mask: Option<&[bool]>,
     strip_debug: bool,
+    script: Option<&bald_script::Sections>,
 ) -> Result<PreFile> {
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
     let mut packed_buf = (obj.sections.len() <= PACKED_SECTION_LIMIT)
@@ -1910,7 +1920,7 @@ fn prepass_file(
     let mut priority_secs: Vec<u32> = Vec::new();
     // Distinct output names of this file, in first-use order; Place
     // entries index it. A file rarely has more than a dozen.
-    let mut onames: Vec<&'static [u8]> = Vec::new();
+    let mut onames: Vec<(&'static [u8], u32)> = Vec::new();
     for (shndx, shdr) in obj.sections.iter().enumerate() {
         // These types are never placed, and their names are deliberately
         // left lazy by the parser. Test the structural verdict before asking
@@ -1945,7 +1955,20 @@ fn prepass_file(
             }
             continue;
         }
-        let class = if shdr.sh_flags & SHF_MERGE != 0
+        // Where a script sends this section, asked once. `/DISCARD/`
+        // outranks every special case below it, and a section a spec claims
+        // is placed whole rather than merge-deduplicated (see the serial
+        // walk for why).
+        let placed = match script {
+            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            None => None,
+        };
+        if placed == Some(bald_script::Place::Discard) {
+            continue;
+        }
+        let claimed = matches!(placed, Some(bald_script::Place::Into { .. }));
+        let class = if !claimed
+            && shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(
                 shdr,
                 obj.section_bytes(shndx)?,
@@ -1961,17 +1984,22 @@ fn prepass_file(
         {
             PreSec::EhFrame
         } else {
-            let oname = output_name(in_name);
-            if oname == b".init_array" || oname == b".fini_array" {
+            let (oname, rank) = match placed {
+                Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+                _ => (output_name(in_name), ORPHAN_RANK),
+            };
+            // Under a script the priority sort does not run: the script's
+            // own SORT_BY_INIT_PRIORITY is what orders these.
+            if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
                 priority_secs.push(shndx as u32);
             }
             let ni = match onames
                 .iter()
-                .position(|n| std::ptr::eq(*n, oname) || *n == oname)
+                .position(|n| (std::ptr::eq(n.0, oname) || n.0 == oname) && n.1 == rank)
             {
                 Some(i) => i,
                 None => {
-                    onames.push(oname);
+                    onames.push((oname, rank));
                     onames.len() - 1
                 }
             };
@@ -1989,8 +2017,8 @@ fn prepass_file(
         }
         active_n += 1;
     }
-    let names: &'static [&'static [u8]] = {
-        let m = bald_input::arena_slice(onames.len(), b"" as &'static [u8]);
+    let names: &'static [(&'static [u8], u32)] = {
+        let m = bald_input::arena_slice(onames.len(), (b"" as &'static [u8], ORPHAN_RANK));
         m.copy_from_slice(&onames);
         &*m
     };
@@ -2022,11 +2050,13 @@ fn prepass_file(
 /// may include gc-sections' additions — a superset of what the pre-pass
 /// saw, so re-dropping here is exactly classify-after-gc). No name is
 /// decoded: chunk keys compare by output_name's interned pointers.
+#[allow(clippy::too_many_arguments)]
 fn pack_file(
     file_idx: usize,
     obj: &ObjectFile,
+    script: Option<&bald_script::Sections>,
     active: ActiveSet,
-    names: &[&'static [u8]],
+    names: &[(&'static [u8], u32)],
     stack_exec: bool,
     priority_secs: &'static [u32],
     comdat_mask: Option<&[bool]>,
@@ -2073,8 +2103,16 @@ fn pack_file(
                 fb.has_eh_frame = true;
             }
             PreSec::Place(ni) => {
-                let name = if ni == PLACE_OVERFLOW {
-                    output_name(obj.section_name(&obj.sections[shndx]))
+                let (name, rank) = if ni == PLACE_OVERFLOW {
+                    // Past the packed index range: recompute what
+                    // classification decided, script and all.
+                    let in_name = obj.section_name(&obj.sections[shndx]);
+                    match script
+                        .and_then(|sc| sc.place(obj.name, in_name, obj.sections[shndx].sh_flags))
+                    {
+                        Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+                        _ => (output_name(in_name), ORPHAN_RANK),
+                    }
                 } else {
                     names[ni as usize]
                 };
@@ -2088,22 +2126,21 @@ fn pack_file(
                         align
                     );
                 }
-                let ci = match fb
-                    .chunks
-                    .as_slice()
-                    .iter()
-                    .position(|c| std::ptr::eq(c.name, name) || c.name == name)
-                {
-                    Some(ci) => ci,
-                    None => fb.chunks.push(Chunk {
-                        name,
-                        first_flags: shdr.sh_flags,
-                        wx: 0,
-                        sh_type: shdr.sh_type,
-                        size: 0,
-                        align: 1,
-                    }),
-                };
+                let ci =
+                    match fb.chunks.as_slice().iter().position(|c| {
+                        (std::ptr::eq(c.name, name) || c.name == name) && c.rank == rank
+                    }) {
+                        Some(ci) => ci,
+                        None => fb.chunks.push(Chunk {
+                            name,
+                            rank,
+                            first_flags: shdr.sh_flags,
+                            wx: 0,
+                            sh_type: shdr.sh_type,
+                            size: 0,
+                            align: 1,
+                        }),
+                    };
                 let c = &mut fb.chunks.as_mut_slice()[ci];
                 c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
                 if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
@@ -2156,6 +2193,7 @@ struct FileBin {
 
 /// Classify one file's sections and pack its placed sections into per-output-
 /// name chunks. Pure per-file work — runs in parallel across files.
+#[allow(clippy::too_many_arguments)]
 fn classify_file(
     file_idx: usize,
     obj: &ObjectFile,
@@ -2163,6 +2201,7 @@ fn classify_file(
     strip_debug: bool,
     deletions: &Deletions,
     incremental: bool,
+    script: Option<&bald_script::Sections>,
 ) -> Result<&'static mut FileBin> {
     let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
     // The FileBin is built IN the arena from the start: its inline chunk
@@ -2218,7 +2257,18 @@ fn classify_file(
             classes[shndx] = SecClass::Dropped;
             continue;
         }
-        if shdr.sh_flags & SHF_MERGE != 0
+        // Where a script sends this section (see `prepass_file`).
+        let placed = match script {
+            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            None => None,
+        };
+        if placed == Some(bald_script::Place::Discard) {
+            classes[shndx] = SecClass::Dropped;
+            continue;
+        }
+        let claimed = matches!(placed, Some(bald_script::Place::Into { .. }));
+        if !claimed
+            && shdr.sh_flags & SHF_MERGE != 0
             && is_mergeable(
                 shdr,
                 obj.section_bytes(shndx)?,
@@ -2249,8 +2299,11 @@ fn classify_file(
             fb.has_eh_frame = true;
             continue;
         }
-        let name = output_name(in_name);
-        if name == b".init_array" || name == b".fini_array" {
+        let (name, rank) = match placed {
+            Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+            _ => (output_name(in_name), ORPHAN_RANK),
+        };
+        if script.is_none() && (name == b".init_array" || name == b".fini_array") {
             priority_secs.push(shndx as u32);
         }
         let (sec_size, align) = obj.section_geometry(shndx);
@@ -2270,11 +2323,12 @@ fn classify_file(
             .chunks
             .as_slice()
             .iter()
-            .position(|c| std::ptr::eq(c.name, name) || c.name == name)
+            .position(|c| (std::ptr::eq(c.name, name) || c.name == name) && c.rank == rank)
         {
             Some(ci) => ci,
             None => fb.chunks.push(Chunk {
                 name,
+                rank,
                 first_flags: shdr.sh_flags,
                 wx: 0,
                 sh_type: shdr.sh_type,
@@ -2318,8 +2372,9 @@ fn classify_file(
 }
 
 /// One input section's contribution to a script-placed output section. The
-/// serial walk records these in input order; `apply_script_order` replays
-/// them in the order the script's input specs ask for.
+/// walk records these in input order; `apply_script_order` groups them by
+/// the spec that claimed them.
+#[derive(Clone, Copy)]
 struct Contrib {
     out_sec: u32,
     /// Which input spec of the script claimed it; ORPHAN_RANK for a section
@@ -2417,7 +2472,17 @@ pub fn bin_core(
     // count as a plain-C link a tenth the classify cost. -r always takes the
     // serial walk (it needs per-group add_unique placement).
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
-    if !relocatable && script.is_none() && total_sections >= PARALLEL_BIN_SECTION_CUTOFF {
+    // BALD_BIN_PATH=serial|parallel overrides the cutoff. The two paths must
+    // produce the same image byte for byte — that is the invariant the
+    // parallel one is allowed to exist under — and a knob is how a test can
+    // link the same inputs both ways and diff them.
+    let forced = std::env::var("BALD_BIN_PATH").ok();
+    let parallel = match forced.as_deref() {
+        Some("serial") => false,
+        Some("parallel") => true,
+        _ => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
+    };
+    if !relocatable && parallel {
         // --- Parallel binning. Pass A classifies every file independently,
         // packing placed sections into per-file, per-output-name chunks with
         // relative offsets. Pass B is a cheap serial fold in command-line
@@ -2446,6 +2511,7 @@ pub fn bin_core(
                     pack_file(
                         fi,
                         obj,
+                        script,
                         pf.active,
                         pf.names,
                         pf.stack_exec,
@@ -2464,6 +2530,7 @@ pub fn bin_core(
                     strip_debug,
                     deletions,
                     opts.incremental,
+                    script,
                 )
             }))?,
         };
@@ -2691,10 +2758,87 @@ pub fn bin_core(
             })
             .collect();
         mark("scatter");
+        // A script needs the contributions of the sections it named, in one
+        // list, to replay each output section's body over them. The per-file
+        // half is parallel; only the sort and the plan build are serial, and
+        // both are proportional to what the script actually claimed.
+        let script_plans = match script {
+            None => Vec::new(),
+            Some(sc) => {
+                let named: rustc_hash::FxHashSet<u32> = outsecs
+                    .secs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| sc.output(o.name).is_some())
+                    .map(|(i, _)| i as u32)
+                    .collect();
+                let per_file: Vec<Vec<Contrib>> = files
+                    .par_iter()
+                    .enumerate()
+                    .map(|(fi, obj)| {
+                        let fb = &file_bins[fi];
+                        let places = &chunk_places[fi];
+                        let mut out = Vec::new();
+                        let mut visit = |shndx: usize| {
+                            let SecClass::Normal { chunk, .. } = fb.classes[shndx] else {
+                                return;
+                            };
+                            let (out_sec, _) = places[chunk as usize];
+                            if !named.contains(&out_sec) {
+                                return;
+                            }
+                            let c = &fb.chunks.as_slice()[chunk as usize];
+                            let shdr = &obj.sections[shndx];
+                            let (sec_size, align) = obj.section_geometry(shndx);
+                            let sec_size = sec_size - deletions.total(fi as u32, shndx as u32);
+                            let advance = if opts.incremental
+                                && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name)
+                            {
+                                incremental_slot(sec_size)
+                            } else {
+                                sec_size
+                            };
+                            out.push(Contrib {
+                                out_sec,
+                                rank: c.rank,
+                                name: obj.section_name(shdr),
+                                file: fi as u32,
+                                shndx: shndx as u32,
+                                align,
+                                advance,
+                            });
+                        };
+                        match fb.active_secs {
+                            Some(active) => {
+                                for (shndx, _) in active.iter() {
+                                    visit(shndx);
+                                }
+                            }
+                            None => {
+                                for shndx in 0..fb.classes.len() {
+                                    visit(shndx);
+                                }
+                            }
+                        }
+                        out
+                    })
+                    .collect();
+                // One allocation, one memcpy per file: `flatten().collect()`
+                // cannot know the total and regrows a megabyte-scale buffer
+                // several times on a link this size.
+                let total: usize = per_file.iter().map(|v| v.len()).sum();
+                let mut contribs: Vec<Contrib> = Vec::with_capacity(total);
+                for v in &per_file {
+                    contribs.extend_from_slice(v);
+                }
+                apply_script_order(sc, &mut outsecs, contribs, opts)?
+            }
+        };
+        mark("script_plans");
         return Ok(BinCore {
             outsecs,
             placements,
-            script_plans: Vec::new(),
+            script_plans,
             merge_inputs,
             property_inputs,
             priority_inputs,
@@ -3067,11 +3211,57 @@ fn apply_script_order(
         max_page_size: opts.page_size,
         common_page_size: PAGE_SIZE_DEFAULT,
     };
-    contribs.sort_by(|a, b| {
-        (a.out_sec, a.rank)
-            .cmp(&(b.out_sec, b.rank))
-            .then_with(|| match sc.sort_kind(a.rank) {
-                bald_script::SortKind::None => std::cmp::Ordering::Equal,
+    let insert_mode = sc.insert().is_some();
+    // Group the contributions by the spec that claimed them. Every spec is
+    // one bucket and every output section one more for the sections no spec
+    // named, so this is a counting sort over a few hundred buckets rather
+    // than a comparison sort over every input section in the link — which on
+    // a 27k-section link with ld's own script was the whole cost of binning.
+    let nspecs = sc.spec_count();
+    let mut orphan_slot = vec![usize::MAX; outsecs.len()];
+    let mut nslots = 0usize;
+    for c in &contribs {
+        if c.rank == ORPHAN_RANK && orphan_slot[c.out_sec as usize] == usize::MAX {
+            orphan_slot[c.out_sec as usize] = nslots;
+            nslots += 1;
+        }
+    }
+    let bucket = |c: &Contrib| -> usize {
+        if c.rank == ORPHAN_RANK {
+            nspecs + orphan_slot[c.out_sec as usize]
+        } else {
+            c.rank as usize
+        }
+    };
+    let nbuckets = nspecs + nslots;
+    let mut at = vec![0u32; nbuckets + 1];
+    for c in &contribs {
+        at[bucket(c) + 1] += 1;
+    }
+    for i in 0..nbuckets {
+        at[i + 1] += at[i];
+    }
+    let ends = at.clone();
+    let Some(&first) = contribs.first() else {
+        return Ok(Vec::new());
+    };
+    let mut sorted = vec![first; contribs.len()];
+    // Input order within a bucket: the walk visited files in command-line
+    // order and sections in index order, and the scatter preserves it.
+    for c in &contribs {
+        let b = bucket(c);
+        sorted[at[b] as usize] = *c;
+        at[b] += 1;
+    }
+    // Only a spec that asked for an order pays for one.
+    for rank in 0..nspecs {
+        let kind = sc.sort_kind(rank as u32);
+        if kind == bald_script::SortKind::None {
+            continue;
+        }
+        let range = ends[rank] as usize..ends[rank + 1] as usize;
+        sorted[range].sort_by(|a, b| {
+            match kind {
                 bald_script::SortKind::ByName => a.name.cmp(b.name),
                 // Strictest alignment first, which is what packs the section.
                 bald_script::SortKind::ByAlignment => b.align.cmp(&a.align),
@@ -3081,10 +3271,21 @@ fn apply_script_order(
                 bald_script::SortKind::ByInitPriority => {
                     init_priority_of(a.name).cmp(&init_priority_of(b.name))
                 }
-            })
+                bald_script::SortKind::None => std::cmp::Ordering::Equal,
+            }
             .then_with(|| (a.file, a.shndx).cmp(&(b.file, b.shndx)))
-    });
-    let insert_mode = sc.insert().is_some();
+        });
+    }
+    let contribs = sorted;
+    // The range of `contribs` a spec owns, and the one an output section's
+    // unnamed sections do.
+    let spec_range = |rank: u32| ends[rank as usize] as usize..ends[rank as usize + 1] as usize;
+    let orphan_range = |osec: u32| match orphan_slot.get(osec as usize) {
+        Some(&slot) if slot != usize::MAX => {
+            ends[nspecs + slot] as usize..ends[nspecs + slot + 1] as usize
+        }
+        _ => 0..0,
+    };
     let mut plans: Vec<ScriptSecPlan> = Vec::new();
     for cmd in sc.commands.iter() {
         let bald_script::Command::Output(os) = cmd else {
@@ -3117,7 +3318,16 @@ fn apply_script_order(
                 sec_align = sec_align.max(a.max(1));
             }
         }
-        let mut items: Vec<ScriptItem> = Vec::new();
+        // Body commands plus everything its specs claimed: one allocation.
+        let claimed: usize = os
+            .body
+            .iter()
+            .map(|c| match c {
+                SecCommand::Input(spec) => spec_range(spec.rank).len(),
+                _ => 1,
+            })
+            .sum();
+        let mut items: Vec<ScriptItem> = Vec::with_capacity(claimed + 1);
         if let Some(f) = &os.fill {
             items.push(fill_item(&f.bytes));
         }
@@ -3151,10 +3361,7 @@ fn apply_script_order(
                 }),
                 SecCommand::Fill(f) => items.push(fill_item(&f.bytes)),
                 SecCommand::Input(spec) => {
-                    for c in contribs
-                        .iter()
-                        .filter(|c| c.out_sec == idx && c.rank == spec.rank)
-                    {
+                    for c in &contribs[spec_range(spec.rank)] {
                         sec_align = sec_align.max(subalign.unwrap_or(c.align).max(1));
                         items.push(ScriptItem::Input {
                             file: c.file,
@@ -3180,7 +3387,8 @@ fn apply_script_order(
         }
     }
     // Sections the script never named that landed in one of its output
-    // sections by their ordinary name go at the end of it.
+    // sections by their ordinary name go at the end of it. ORPHAN_RANK is
+    // the largest rank, so they are the tail of each section's range.
     for c in contribs.iter().filter(|c| c.rank == ORPHAN_RANK) {
         if let Some(p) = plans.iter_mut().find(|p| p.out_sec == c.out_sec) {
             p.items.push(ScriptItem::Input {
