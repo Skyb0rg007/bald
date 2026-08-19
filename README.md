@@ -363,13 +363,16 @@ work.
   `--no-allow-shlib-undefined` is the default for an executable — and the
   check follows the DT_NEEDED chain, `$ORIGIN` and all, so a library that
   names its own dependency is not reported
-- **No option is met with "unknown flag" and no explanation.** Every option
-  GNU ld documents, and the lld/mold spellings a build reaches for, is
-  either implemented, accepted because it describes what bald already does,
-  or refused by name with the reason — `--gdb-index`,
+- **No ELF option is met with "unknown flag" and no explanation.** Every
+  option GNU ld documents for an ELF link, and the lld/mold spellings a build
+  reaches for, is either implemented, accepted because it describes what bald
+  already does, or refused by name with the reason — `--gdb-index`,
   `--no-define-common`, `--time-trace`, `--reproduce`, `--separate-debug-file`,
-  an MRI script, a big-endian output. `--copy-dt-needed-entries` warns
-  rather than pretending: bald resolves against the link line
+  an MRI script, a big-endian output. `--copy-dt-needed-entries` warns rather
+  than pretending: bald resolves against the link line. The 42 PE/COFF-only
+  options in ld's help (`--image-base`, `--heap`, `--kill-at`, the
+  `--enable-*`/`--disable-*` mingw pairs) are the exception — they still
+  report as unknown flags, which is where bald's PE backend is
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly
