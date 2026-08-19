@@ -1079,6 +1079,12 @@ KASLR on, reaches userspace and powers down, and its boot log matches the
 ld-linked kernel's line for line. objtool, kallsyms, `sorttable` and
 `arch/x86/tools/relocs` all read what bald wrote.
 
+Two links in that build are not bald's: the real-mode trampoline and the
+32-bit vDSO are `-m elf_i386`, and bald has no 32-bit ELF target. The harness
+hands exactly those two to `/usr/bin/ld`; everything else, `vmlinux`
+included, is bald. See the limitations below for what a 32-bit target would
+mean.
+
 What it turned up, roughly in the order the build hit them:
 
 1. **A thin archive built out of thin archives.** `ar` writes some long-name
@@ -1145,12 +1151,28 @@ for them rather than racing them for the same bytes.
 
 ### Deliberate limitations (roadmap order)
 
-1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
+1. **32-bit ELF is a target bald does not have.** Its three targets —
+   x86-64, aarch64, riscv64 — are all ELFCLASS64, and the width is not a
+   flag: the parser, the layout, the writers and the dynamic apparatus are
+   all built on 64-bit headers, symbols and relocation entries. Adding i386
+   means an ELF32 reader (with REL's implicit addends read out of the
+   section data), an ELF32 metadata writer (symtab, dynsym, dynamic, hash,
+   relocations, program and section headers), and an i386 relocation backend
+   with its own PLT, GOT and TLS sequences. That is a new backend, not a
+   missing option, and half of one would be worse than none: a linker that
+   writes a 32-bit image it cannot get right is a linker that produces
+   programs which fail at run time. It stays a scoped project rather than a
+   loose end.
+2. **An object's `.deplibs` is reported, not obeyed.** bald resolves
+   against the link line; an object asking for a library gets a warning
+   naming what it asked for (`--no-dependent-libraries` silences it) rather
+   than a library appearing in the link from nowhere.
+3. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
    dominant case — every function call) works; the marginal GP-relative
    and TLS-LE relaxations do not, so bald's riscv output is occasionally a
    couple of instructions larger than a fully-relaxing linker's — always
    correct, just not minimal.
-2. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
+4. **Incremental LTO under -r**: a `-r` link of IR inputs re-emits IR the
    plugin can't fold, so bald rejects that combination.
 
 The real-world validation pass otherwise exercised a broad surface —
