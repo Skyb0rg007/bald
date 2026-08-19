@@ -1739,6 +1739,7 @@ fn finish_link_expanded(
         script: args.script_sections.as_deref(),
         force_common: args.force_common,
         check_sections: args.check_sections,
+        emit_relocs: args.emit_relocs,
     };
 
     // The whole of binning's parallel front half (classify, fold, scatter,

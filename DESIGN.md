@@ -546,7 +546,42 @@ from growing); and where a script packs sections of different permissions
 into one page, bald emits one LOAD segment carrying both and warns, as ld
 warns, rather than moving addresses the script chose.
 
-### Deliberate limitations (roadmap order)### Deliberate limitations (roadmap order)
+### Emitted relocations (done)
+
+`--emit-relocs`/`-q` keeps the input relocations in the output. It is not a
+copy: each record has to be restated in the output's terms — the address
+the site ended up at, and an index into the output `.symtab` — and the
+result has to describe the bytes the linker actually wrote, because the
+consumer (the kernel's self-relocation pass, an instrumentation or
+verification tool) trusts it over the image.
+
+Three things make that more than bookkeeping. A relocation against a
+`SHF_MERGE` fragment refers to a string that moved, and possibly to a copy
+in another object: for the `STT_SECTION` form the addend selected the
+fragment and is consumed by the mapping, while a named local keeps its
+addend, so the two cases resolve differently and only one of them ends at
+the merged copy. A call to an imported function has no defining symbol in
+this link, so `--emit-relocs` grows `.symtab` the undefined entries needed
+to name it — ld does the same. And `--gc-sections` deletes sites, so
+records are built from the sections that survived rather than from the
+input relocation tables.
+
+Building them is one parallel pass over the files, alongside the pass that
+already resolves each relocation, so the flag costs the write of the
+records and nothing structural. Each `.rela.*` gets SHF_INFO_LINK with
+`sh_link` at the symbol table and `sh_info` at the section it applies to,
+which is what makes a stripped-down reader find them.
+
+The invariant is checked directly rather than by diffing against ld, whose
+symbol indices legitimately differ: `scripts/fuzz-emit-relocs.py` reads
+every emitted record back and recomputes what the image should hold at
+that address (`symbol + addend`, less the site for the PC-relative forms),
+over programs with merged strings, dropped locals, function pointers,
+PLT-routed calls and `--gc-sections`. GNU ld's output goes through the same
+check first, so a disagreement about the contract shows up as the oracle
+failing instead of as a finding against bald.
+
+### Deliberate limitations (roadmap order)
 
 1. **riscv64 GP-relative / TLS relaxation** — call relaxation (the
    dominant case — every function call) works; the marginal GP-relative

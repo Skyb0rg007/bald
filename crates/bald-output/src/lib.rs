@@ -1339,9 +1339,41 @@ pub fn write(
         let dynsym_shndx = shdr_index(b".dynsym");
         let dynstr_shndx = shdr_index(b".dynstr");
 
+        // --emit-relocs sections point at the static symbol table and at the
+        // section they describe, not at .dynsym like the loader's own.
+        let symtab_shndx = layout.order.len() as u32 + 1;
+        let shndx_of = |outsec: u32| -> u32 {
+            layout
+                .order
+                .iter()
+                .position(|&i| i == outsec)
+                .map(|p| (p + 1) as u32)
+                .unwrap_or(0)
+        };
+        let emit_target: std::collections::BTreeMap<u32, u32> = layout
+            .emit_relocs
+            .iter()
+            .map(|&(rela_sec, target, _)| (rela_sec, shndx_of(target)))
+            .collect();
+
         let mut shdrs: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed()];
         for (k, &i) in layout.order.iter().enumerate() {
             let osec = &layout.outsecs[i as usize];
+            if let Some(&target) = emit_target.get(&i) {
+                shdrs.push(Shdr {
+                    sh_name: name_offsets[k],
+                    sh_type: SHT_RELA,
+                    sh_flags: osec.flags,
+                    sh_addr: 0,
+                    sh_offset: osec.offset,
+                    sh_size: osec.size,
+                    sh_link: symtab_shndx,
+                    sh_info: target,
+                    sh_addralign: osec.align,
+                    sh_entsize: size_of::<Rela>() as u64,
+                });
+                continue;
+            }
             let (sh_link, sh_info, sh_entsize) = match osec.sh_type {
                 SHT_DYNSYM => (dynstr_shndx, 1, 24),
                 SHT_RELA => (dynsym_shndx, 0, 24),
@@ -1543,6 +1575,17 @@ pub fn write(
         return Err(e);
     }
     mark("copy+reloc+tail");
+
+    // --emit-relocs: the input relocations, rewritten against the output.
+    // Their sections are non-alloc and nothing else writes them.
+    for (rela_sec, _, entries) in &layout.emit_relocs {
+        let osec = &layout.outsecs[*rela_sec as usize];
+        let start = osec.offset as usize;
+        let bytes: &[u8] = bytemuck::cast_slice(entries);
+        if start + bytes.len() <= out.len() {
+            out[start..start + bytes.len()].copy_from_slice(bytes);
+        }
+    }
 
     // Bytes a linker script contributes itself: `LONG(_start)` values, and
     // the fill pattern over the padding it left between input sections. Both

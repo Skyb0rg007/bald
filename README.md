@@ -279,6 +279,23 @@ work.
   plain link and ld's own 250-line default script costs nothing measurable
   end-to-end (5.9 ms on a 27k-section link either way, against GNU ld's
   97.6 ms)
+- **`--emit-relocs`/`-q`** keeps the input relocations in the output,
+  rewritten against the output's sections and symbols — the mode the Linux
+  kernel's `vmlinux` build reads to relocate itself, and what
+  instrumentation and verification tools consume. Records survive
+  `--gc-sections`, string merging (a fragment's relocation follows the copy
+  that survived) and PLT-routed calls, `.symtab` grows the undefined
+  entries an imported call needs to name, and each `.rela.*` carries
+  SHF_INFO_LINK with `sh_link`/`sh_info` pointing at the symbol table and
+  the section it applies to. A fuzzer reads every emitted record back
+  against the bytes at the address it names, so a record that describes an
+  image the linker did not write is a finding rather than something a
+  consumer discovers later
+- **Diagnostics that report on the link**: `--print-memory-usage` (the
+  `MEMORY` region table, ld's columns), `--check-sections` (overlapping
+  allocated sections, with `OVERLAY` members exempt), `-y`/`--trace-symbol`
+  and `--cref` (who defined and who referenced a symbol), `--oformat binary`
+  (the raw image, no ELF wrapper — what `objcopy -O binary` would produce)
 - `.note.gnu.property` merging (CET IBT/SHSTK survive AND-merge) with
   PT_GNU_PROPERTY
 - LTO (see below); when no plugin is available, IR inputs error clearly

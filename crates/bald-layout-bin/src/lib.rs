@@ -3203,7 +3203,7 @@ pub fn replay_script_section(
 fn apply_script_order(
     sc: &bald_script::Sections,
     outsecs: &mut OutSecs,
-    mut contribs: Vec<Contrib>,
+    contribs: Vec<Contrib>,
     opts: &Options,
 ) -> Result<Vec<ScriptSecPlan>> {
     use bald_script::SecCommand;
@@ -3387,18 +3387,21 @@ fn apply_script_order(
         }
     }
     // Sections the script never named that landed in one of its output
-    // sections by their ordinary name go at the end of it. ORPHAN_RANK is
-    // the largest rank, so they are the tail of each section's range.
-    for c in contribs.iter().filter(|c| c.rank == ORPHAN_RANK) {
-        if let Some(p) = plans.iter_mut().find(|p| p.out_sec == c.out_sec) {
-            p.items.push(ScriptItem::Input {
+    // sections by their ordinary name go at the end of it — their own
+    // bucket, so this is a range per plan rather than a scan of every
+    // contribution against every plan.
+    for pi in 0..plans.len() {
+        let osec_i = plans[pi].out_sec;
+        let subalign = plans[pi].subalign;
+        for c in &contribs[orphan_range(osec_i)] {
+            plans[pi].items.push(ScriptItem::Input {
                 file: c.file,
                 shndx: c.shndx,
                 align: c.align,
                 advance: c.advance,
             });
-            let osec = &mut outsecs[c.out_sec as usize];
-            osec.align = osec.align.max(p.subalign.unwrap_or(c.align).max(1));
+            let osec = &mut outsecs[osec_i as usize];
+            osec.align = osec.align.max(subalign.unwrap_or(c.align).max(1));
         }
     }
     Ok(plans)

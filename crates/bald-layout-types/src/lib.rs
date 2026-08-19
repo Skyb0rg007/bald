@@ -597,6 +597,9 @@ pub struct Layout {
     /// Each MEMORY region a script declared and how much of it the link
     /// spent: (name, origin, length, used). For `--print-memory-usage`.
     pub script_regions: Vec<(String, u64, u64, u64)>,
+    /// `--emit-relocs`: the relocation sections to write, as (output
+    /// section index, target section index, entries).
+    pub emit_relocs: Vec<(u32, u32, Vec<Rela>)>,
     /// The program header table a script's PHDRS command declared. When it
     /// is present the writer emits exactly this — the script decided the
     /// segments, their types and their order.
@@ -1097,6 +1100,8 @@ pub struct Options<'a> {
     pub force_common: bool,
     /// `--check-sections`: refuse an image whose allocated sections overlap.
     pub check_sections: bool,
+    /// `--emit-relocs`: keep the input relocations in the output.
+    pub emit_relocs: bool,
 }
 
 /// A run of bytes a linker script contributes to an output section: the

@@ -369,6 +369,11 @@ pub struct Args {
     pub trace_symbols: Vec<String>,
     /// `--cref`: print the cross-reference table.
     pub cref: bool,
+    /// `--emit-relocs`/`-q`: keep the relocations in the output, rewritten
+    /// against the output's sections and symbols. What the Linux kernel's
+    /// build reads to relocate itself, and what any tool that wants to know
+    /// where the linker patched needs.
+    pub emit_relocs: bool,
     /// `--check-sections`: refuse an image whose allocated sections overlap.
     /// On by default, as in GNU ld — a script places sections by hand, and
     /// two of them landing on the same bytes is a mistake worth a name.
@@ -482,6 +487,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut check_sections = true;
     let mut trace_symbols: Vec<String> = Vec::new();
     let mut cref = false;
+    let mut emit_relocs = false;
     let mut output_from_script: Option<String> = None;
     let mut script_entry: Option<String> = None;
     let mut entry_explicit = false;
@@ -1050,6 +1056,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             s if s.starts_with("-y") && s.len() > 2 => trace_symbols.push(s[2..].to_string()),
             "--cref" => cref = true,
+            "--emit-relocs" | "-q" => emit_relocs = true,
             "--check-sections" => check_sections = true,
             "--no-check-sections" => check_sections = false,
             "--gc-sections" => gc_sections = true,
@@ -1369,6 +1376,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         check_sections,
         trace_symbols,
         cref,
+        emit_relocs,
         subsystem,
         relocatable,
         plugin,
