@@ -71,10 +71,11 @@ vtables / templates), with associative `.pdata`/`.xdata` following the
 selected leader, and
 **static archives** are extracted lazily by a reachability fixpoint — only
 referenced members are pulled, including transitive roots introduced by COFF
-`.drectve` `/INCLUDE:` options; `/ALTERNATENAME:from=to` weak fallbacks resolve
-lazily without overriding real or COFF weak definitions, and compiler-emitted
-`/FAILIFMISMATCH:key=value` guards reject ABI-incompatible live objects.
-Executable padding is int3-filled. The
+`.drectve` `/INCLUDE:` options and libraries requested transitively through
+`/DEFAULTLIB:` (with ordered `/NODEFAULTLIB:` suppression);
+`/ALTERNATENAME:from=to` weak fallbacks resolve lazily without overriding real
+or COFF weak definitions, and compiler-emitted `/FAILIFMISMATCH:key=value`
+guards reject ABI-incompatible live objects. Executable padding is int3-filled. The
 resolved instruction graph and relevant PE directories agree with `lld-link`
 across imports, common/weak symbols, COMDAT dedup, and static-library
 extraction (the complete image is not byte-identical because section layout

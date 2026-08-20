@@ -474,15 +474,15 @@ impl<'a> CoffObject<'a> {
         self.data.get(o..o + n).unwrap_or(&[])
     }
 
-    /// Values of one MSVC linker option embedded in `.drectve` sections.
+    /// MSVC linker options embedded in `.drectve` sections, in input order.
     ///
     /// COFF directives are ASCII command-line fragments such as
     /// `/include:registration_anchor`. Linkers accept option names
     /// case-insensitively and accept either `/` or `-` as the introducer.
     /// Values may be quoted by compiler drivers; surrounding quotes are not
     /// part of the symbol or filename they name.
-    pub fn directive_values<'s>(&'s self, option: &[u8]) -> Vec<&'s [u8]> {
-        let mut values = Vec::new();
+    pub fn directives(&self) -> Vec<(&[u8], Option<&[u8]>)> {
+        let mut directives = Vec::new();
         for section in &self.sections {
             if self.section_name(section) != b".drectve" {
                 continue;
@@ -517,20 +517,31 @@ impl<'a> CoffObject<'a> {
                 else {
                     continue;
                 };
-                let Some(colon) = rest.iter().position(|&byte| byte == b':') else {
-                    continue;
+                let (name, mut value) = match rest.iter().position(|&byte| byte == b':') {
+                    Some(colon) => (&rest[..colon], Some(&rest[colon + 1..])),
+                    None => (rest, None),
                 };
-                if !rest[..colon].eq_ignore_ascii_case(option) {
-                    continue;
+                if let Some(quoted) = value
+                    && quoted.len() >= 2
+                    && quoted.first() == Some(&b'"')
+                    && quoted.last() == Some(&b'"')
+                {
+                    value = Some(&quoted[1..quoted.len() - 1]);
                 }
-                let mut value = &rest[colon + 1..];
-                if value.len() >= 2 && value.first() == Some(&b'"') && value.last() == Some(&b'"') {
-                    value = &value[1..value.len() - 1];
-                }
-                values.push(value);
+                directives.push((name, value));
             }
         }
-        values
+        directives
+    }
+
+    /// Values of one MSVC linker option embedded in `.drectve` sections.
+    pub fn directive_values<'s>(&'s self, option: &[u8]) -> Vec<&'s [u8]> {
+        self.directives()
+            .into_iter()
+            .filter_map(|(name, value)| {
+                name.eq_ignore_ascii_case(option).then_some(value).flatten()
+            })
+            .collect()
     }
 
     /// Decode a section's relocation table.

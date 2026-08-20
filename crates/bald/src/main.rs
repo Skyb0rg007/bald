@@ -3938,77 +3938,15 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
     symbols
 }
 
-/// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
-/// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
-/// driver's default `_start` is remapped to the usual PE CRT entry.
-fn link_pe(args: &args::Args) -> Result<()> {
-    // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
-    // have no entry point; an executable defaults to the CRT entry. Compute
-    // this before archive extraction because an entry living in a library is
-    // itself a reachability root even when no relocation names it.
-    let dll = args.shared;
-    if !dll && (args.out_implib.is_some() || args.output_def.is_some() || args.export_all_symbols) {
-        anyhow::bail!("--out-implib, --output-def, and --export-all-symbols require -shared/--dll");
-    }
-    let side_outputs: Vec<_> = [&args.pdb, &args.out_implib, &args.output_def]
-        .into_iter()
-        .flatten()
-        .collect();
-    for (i, side) in side_outputs.iter().enumerate() {
-        if *side == &args.output {
-            anyhow::bail!("PE side-output path must differ from the image output path");
-        }
-        if side_outputs[..i].contains(side) {
-            anyhow::bail!("PE side-output paths must be distinct");
-        }
-    }
-    let default_entry = if dll {
-        "_DllMainCRTStartup"
-    } else {
-        "mainCRTStartup"
-    };
-    let entry = if args.entry == "_start" {
-        default_entry.to_string()
-    } else {
-        args.entry.clone()
-    };
-
-    // Resolve inputs to concrete file paths: plain object/library files, and
-    // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
-    let mut paths: Vec<std::path::PathBuf> = Vec::new();
-    for input in &args.inputs {
-        match &input.kind {
-            args::InputKind::File(p) => paths.push(std::path::PathBuf::from(p)),
-            // Frameworks are a Mach-O concept; a PE link cannot use one.
-            args::InputKind::Framework(name) => {
-                anyhow::bail!("-framework {name} is a Mach-O option, but this is a PE link")
-            }
-            args::InputKind::Lib(name) => {
-                let found = args.lib_dirs.iter().find_map(|d| {
-                    for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
-                        let p = d.join(&cand);
-                        if p.exists() {
-                            return Some(p);
-                        }
-                    }
-                    None
-                });
-                match found {
-                    Some(p) => paths.push(p),
-                    None => anyhow::bail!("cannot find -l{name}"),
-                }
-            }
-        }
-    }
-
-    // Read every input. Object bytes are kept alive so the zero-copy
-    // CoffObject views can borrow them. Command-line objects are eager;
-    // archives contribute short-import records and lazily-extracted COFF
-    // members (a reachability fixpoint over the undefined-symbol set).
-    let datas: Vec<Vec<u8>> = paths
-        .iter()
-        .map(std::fs::read)
-        .collect::<std::io::Result<_>>()?;
+/// Parse eager COFF objects and lazily extract the live members of every
+/// archive currently in the PE input list. Kept separate from `link_pe` so
+/// `/DEFAULTLIB:` discovery can append another archive, discard these borrowed
+/// views, and restart against the enlarged stable byte store.
+fn extract_coff_inputs<'a>(
+    paths: &[std::path::PathBuf],
+    datas: &'a [Vec<u8>],
+    entry: &str,
+) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff::ShortImport>)> {
     let mut imports: Vec<coff::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
     // Archive symbol index: name → (data index, member header offset). First
@@ -4022,10 +3960,10 @@ fn link_pe(args: &args::Args) -> Result<()> {
             for (name, off) in &ar.index {
                 ar_index.entry(name.clone()).or_insert((i, *off));
             }
-            for (off, m) in ar.members {
-                match m {
-                    coff::Member::Import(si) => {
-                        ar_import.insert((i, off), si);
+            for (off, member) in ar.members {
+                match member {
+                    coff::Member::Import(import) => {
+                        ar_import.insert((i, off), import);
                     }
                     coff::Member::Coff(bytes) => {
                         ar_member.insert((i, off), bytes);
@@ -4043,7 +3981,6 @@ fn link_pe(args: &args::Args) -> Result<()> {
         }
     }
 
-    // Parse the eager objects and seed the shared archive reachability engine.
     let mut objects: Vec<coff::CoffObject> = object_slots
         .iter()
         .map(|&i| coff::CoffObject::parse(paths[i].display().to_string(), &datas[i]))
@@ -4063,8 +4000,8 @@ fn link_pe(args: &args::Args) -> Result<()> {
     let mut archive_claims: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
     loop {
         let mut eager = archive_extract::Symbols::default();
-        for o in &objects {
-            let symbols = coff_archive_symbols(o);
+        for object in &objects {
+            let symbols = coff_archive_symbols(object);
             eager.defined.extend(symbols.defined);
             eager.undefined.extend(symbols.undefined);
         }
@@ -4094,12 +4031,12 @@ fn link_pe(args: &args::Args) -> Result<()> {
             }
             match ar_member.get(&loc) {
                 Some(&bytes) => {
-                    let o = coff::CoffObject::parse(
+                    let object = coff::CoffObject::parse(
                         format!("{}(member)", paths[loc.0].display()),
                         bytes,
                     )?;
-                    let symbols = coff_archive_symbols(&o);
-                    objects.push(o);
+                    let symbols = coff_archive_symbols(&object);
+                    objects.push(object);
                     Ok(symbols)
                 }
                 None => match ar_import.get(&loc) {
@@ -4172,6 +4109,210 @@ fn link_pe(args: &args::Args) -> Result<()> {
             break;
         }
     }
+    Ok((objects, imports))
+}
+
+/// Resolve the filename syntax used by `/DEFAULTLIB:` and `/NODEFAULTLIB:`.
+/// MSVC appends `.lib` when the directive has no extension. Bald's PE path is
+/// normally driven by MinGW-style GNU arguments, so retain its established
+/// `lib<name>.a` fallback after the Windows spelling misses.
+fn find_pe_default_library(name: &[u8], dirs: &[std::path::PathBuf]) -> Result<std::path::PathBuf> {
+    let name = std::str::from_utf8(name).context("/DEFAULTLIB name is not valid UTF-8")?;
+    if name.is_empty() {
+        anyhow::bail!("/DEFAULTLIB has an empty library name");
+    }
+    let filename = if name.contains('.') {
+        name.to_string()
+    } else {
+        format!("{name}.lib")
+    };
+    let path = std::path::PathBuf::from(&filename);
+    if path.is_absolute() {
+        return Ok(path);
+    }
+    for dir in dirs {
+        let candidate = dir.join(&path);
+        if candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    if path.exists() {
+        return Ok(path);
+    }
+
+    if !filename.contains(['/', '\\']) {
+        let stem = std::path::Path::new(&filename)
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or(&filename);
+        let mingw = format!("lib{stem}.a");
+        for dir in dirs {
+            let candidate = dir.join(&mingw);
+            if candidate.exists() {
+                return Ok(candidate);
+            }
+        }
+        if std::path::Path::new(&mingw).exists() {
+            return Ok(std::path::PathBuf::from(mingw));
+        }
+    }
+    // Preserve the Windows spelling in the eventual diagnostic.
+    Ok(path)
+}
+
+fn pe_library_key(path: &std::path::Path) -> String {
+    std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_ascii_lowercase()
+}
+
+/// Return the next new default library requested by the live objects. This is
+/// deliberately a stream evaluation rather than a set reduction: LLD/link.exe
+/// load `foo` for `/DEFAULTLIB:foo /NODEFAULTLIB:foo`, but suppress it when the
+/// two directives appear in the opposite order.
+fn next_pe_default_library(
+    objects: &[coff::CoffObject<'_>],
+    paths: &[std::path::PathBuf],
+    dirs: &[std::path::PathBuf],
+    suppress_all: bool,
+) -> Result<Option<(std::path::PathBuf, String)>> {
+    let loaded: rustc_hash::FxHashSet<String> =
+        paths.iter().map(|path| pe_library_key(path)).collect();
+    let mut visited_names: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
+    let mut suppressed: rustc_hash::FxHashSet<String> = Default::default();
+    for object in objects {
+        for (option, value) in object.directives() {
+            if option.eq_ignore_ascii_case(b"nodefaultlib") {
+                let Some(name) = value.filter(|name| !name.is_empty()) else {
+                    anyhow::bail!(
+                        "{}: /NODEFAULTLIB is not allowed without a library name in .drectve",
+                        object.name
+                    );
+                };
+                suppressed.insert(pe_library_key(&find_pe_default_library(name, dirs)?));
+                continue;
+            }
+            if !option.eq_ignore_ascii_case(b"defaultlib") {
+                continue;
+            }
+            let Some(name) = value.filter(|name| !name.is_empty()) else {
+                anyhow::bail!("{}: /DEFAULTLIB has an empty library name", object.name);
+            };
+            let folded = name.iter().map(u8::to_ascii_lowercase).collect::<Vec<_>>();
+            if suppress_all || !visited_names.insert(folded) {
+                continue;
+            }
+            let path = find_pe_default_library(name, dirs)?;
+            let key = pe_library_key(&path);
+            if suppressed.contains(&key) || loaded.contains(&key) {
+                continue;
+            }
+            if !path.exists() {
+                anyhow::bail!(
+                    "{}: cannot find default library `{}`",
+                    object.name,
+                    String::from_utf8_lossy(name)
+                );
+            }
+            return Ok(Some((path, object.name.clone())));
+        }
+    }
+    Ok(None)
+}
+
+/// Windows PE backend (Phase 1): parse the COFF object inputs, link them into
+/// a PE32+ executable. The entry symbol comes from `-e`/`--entry`; the GNU
+/// driver's default `_start` is remapped to the usual PE CRT entry.
+fn link_pe(args: &args::Args) -> Result<()> {
+    // A DLL (`-shared`) exports its `__declspec(dllexport)` symbols and may
+    // have no entry point; an executable defaults to the CRT entry. Compute
+    // this before archive extraction because an entry living in a library is
+    // itself a reachability root even when no relocation names it.
+    let dll = args.shared;
+    if !dll && (args.out_implib.is_some() || args.output_def.is_some() || args.export_all_symbols) {
+        anyhow::bail!("--out-implib, --output-def, and --export-all-symbols require -shared/--dll");
+    }
+    let side_outputs: Vec<_> = [&args.pdb, &args.out_implib, &args.output_def]
+        .into_iter()
+        .flatten()
+        .collect();
+    for (i, side) in side_outputs.iter().enumerate() {
+        if *side == &args.output {
+            anyhow::bail!("PE side-output path must differ from the image output path");
+        }
+        if side_outputs[..i].contains(side) {
+            anyhow::bail!("PE side-output paths must be distinct");
+        }
+    }
+    let default_entry = if dll {
+        "_DllMainCRTStartup"
+    } else {
+        "mainCRTStartup"
+    };
+    let entry = if args.entry == "_start" {
+        default_entry.to_string()
+    } else {
+        args.entry.clone()
+    };
+
+    // Resolve inputs to concrete file paths: plain object/library files, and
+    // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    for input in &args.inputs {
+        match &input.kind {
+            args::InputKind::File(p) => paths.push(std::path::PathBuf::from(p)),
+            // Frameworks are a Mach-O concept; a PE link cannot use one.
+            args::InputKind::Framework(name) => {
+                anyhow::bail!("-framework {name} is a Mach-O option, but this is a PE link")
+            }
+            args::InputKind::Lib(name) => {
+                let found = args.lib_dirs.iter().find_map(|d| {
+                    for cand in [format!("{name}.lib"), format!("lib{name}.a")] {
+                        let p = d.join(&cand);
+                        if p.exists() {
+                            return Some(p);
+                        }
+                    }
+                    None
+                });
+                match found {
+                    Some(p) => paths.push(p),
+                    None => anyhow::bail!("cannot find -l{name}"),
+                }
+            }
+        }
+    }
+
+    // Read every input. Object bytes are kept alive so the zero-copy
+    // CoffObject views can borrow them. Command-line objects are eager;
+    // archives contribute short-import records and lazily-extracted COFF
+    // members (a reachability fixpoint over the undefined-symbol set).
+    let mut datas: Vec<Vec<u8>> = paths
+        .iter()
+        .map(std::fs::read)
+        .collect::<std::io::Result<_>>()?;
+    let (objects, imports) = loop {
+        let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry)?;
+        let Some((path, source)) =
+            next_pe_default_library(&objects, &paths, &args.lib_dirs, args.no_default_libraries)?
+        else {
+            break (objects, imports);
+        };
+        // `objects` borrows the byte vector. Drop the views before growing it;
+        // the next iteration reconstructs the same live graph with this
+        // directive-provided archive appended at the point it was requested.
+        drop(objects);
+        drop(imports);
+        let data = std::fs::read(&path).with_context(|| {
+            format!(
+                "cannot read default library {} requested by {source}",
+                path.display()
+            )
+        })?;
+        paths.push(path);
+        datas.push(data);
+    };
 
     let dll_name = args
         .output

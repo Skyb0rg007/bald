@@ -921,6 +921,10 @@ pub struct Args {
     pub output_def: Option<PathBuf>,
     pub export_all_symbols: bool,
     pub pe_large_address_aware: bool,
+    /// `-nostdlib`: for PE, suppress libraries requested by COFF
+    /// `/DEFAULTLIB:` directives. Compiler drivers already apply this option
+    /// before invoking an ELF linker, so other backends need no extra action.
+    pub no_default_libraries: bool,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
     /// producing an executable image.
     pub relocatable: bool,
@@ -1234,6 +1238,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut output_def: Option<PathBuf> = None;
     let mut export_all_symbols = false;
     let mut pe_large_address_aware = true;
+    let mut no_default_libraries = false;
     let mut relocatable = false;
     let mut plugin: Option<String> = None;
     let mut plugin_opts: Vec<String> = Vec::new();
@@ -1975,8 +1980,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "--eh-frame-hdr" => eh_frame_hdr = true,
             "--no-eh-frame-hdr" => eh_frame_hdr = false,
-            "-nostdlib"
-            | "--start-group" | "--end-group" | "-(" | "-)"
+            "-nostdlib" => no_default_libraries = true,
+            "--start-group" | "--end-group" | "-(" | "-)"
             // -X/--discard-locals and -x/--discard-all prune compiler-temporary
             // local symbols from the output symtab; accepted, not yet acted on.
             // -X discards the compiler's temporary locals, which bald already
@@ -3139,6 +3144,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         output_def,
         export_all_symbols,
         pe_large_address_aware,
+        no_default_libraries,
         relocatable,
         plugin,
         plugin_opts,
