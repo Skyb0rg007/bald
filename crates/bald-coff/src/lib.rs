@@ -22,6 +22,7 @@ pub const IMAGE_SCN_CNT_UNINITIALIZED_DATA: u32 = 0x0000_0080;
 pub const IMAGE_SCN_LNK_COMDAT: u32 = 0x0000_1000;
 pub const IMAGE_SCN_LNK_REMOVE: u32 = 0x0000_0800;
 pub const IMAGE_SCN_LNK_INFO: u32 = 0x0000_0200;
+pub const IMAGE_SCN_LNK_NRELOC_OVFL: u32 = 0x0100_0000;
 pub const IMAGE_SCN_ALIGN_MASK: u32 = 0x00F0_0000;
 pub const IMAGE_SCN_ALIGN_1BYTES: u32 = 0x0010_0000;
 pub const IMAGE_SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
@@ -205,8 +206,21 @@ impl<'a> CoffObject<'a> {
         }
         // Section headers follow the (optional-header-less for objects) file
         // header immediately.
-        let sec_off = 20 + header.size_of_optional_header as usize;
+        let sec_off = 20usize
+            .checked_add(header.size_of_optional_header as usize)
+            .context("COFF section-header offset overflow")?;
         let nsec = header.number_of_sections as usize;
+        let section_headers_end = nsec
+            .checked_mul(40)
+            .and_then(|size| sec_off.checked_add(size))
+            .context("COFF section-header size overflow")?;
+        if section_headers_end > data.len() {
+            bail!(
+                "{name}: {} section headers at {sec_off:#x} exceed the {:#x}-byte object",
+                nsec,
+                data.len()
+            );
+        }
         let mut sections = Vec::with_capacity(nsec);
         for i in 0..nsec {
             let o = sec_off + i * 40;
@@ -227,16 +241,44 @@ impl<'a> CoffObject<'a> {
             // Uninitialised (.bss-style) sections are exempt: their
             // virtual_size legitimately exceeds anything stored in the file.
             if sh.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-                && sh.pointer_to_raw_data != 0
                 && sh.size_of_raw_data != 0
             {
-                let end =
-                    (sh.pointer_to_raw_data as usize).checked_add(sh.size_of_raw_data as usize);
-                if end.is_none_or(|e| e > data.len()) {
+                if sh.pointer_to_raw_data == 0 {
+                    bail!(
+                        "{name}: initialized section {i} has {} bytes but no raw-data pointer",
+                        sh.size_of_raw_data
+                    );
+                }
+                let end = (sh.pointer_to_raw_data as usize)
+                    .checked_add(sh.size_of_raw_data as usize)
+                    .context("COFF section raw-data size overflow")?;
+                if end > data.len() {
                     bail!(
                         "{name}: section {i} claims {} bytes of raw data at {:#x}, past the {:#x}-byte object",
                         sh.size_of_raw_data,
                         sh.pointer_to_raw_data,
+                        data.len()
+                    );
+                }
+            }
+            if sh.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0 {
+                bail!(
+                    "{name}: section {i} uses extended COFF relocation counts, which are not supported"
+                );
+            }
+            if sh.number_of_relocations != 0 {
+                if sh.pointer_to_relocations == 0 {
+                    bail!(
+                        "{name}: section {i} has {} relocations but no relocation-table pointer",
+                        sh.number_of_relocations
+                    );
+                }
+                let reloc_end = (sh.pointer_to_relocations as usize)
+                    .checked_add(sh.number_of_relocations as usize * RELOC_SIZE)
+                    .context("COFF relocation-table size overflow")?;
+                if reloc_end > data.len() {
+                    bail!(
+                        "{name}: section {i} relocation table ends at {reloc_end:#x}, past the {:#x}-byte object",
                         data.len()
                     );
                 }
@@ -246,7 +288,41 @@ impl<'a> CoffObject<'a> {
         // Symbol table + the string table immediately after it.
         let symtab = header.pointer_to_symbol_table as usize;
         let nsym = header.number_of_symbols as usize;
-        let string_table_off = symtab + nsym * SYMBOL_SIZE;
+        if nsym != 0 && (symtab == 0 || symtab < section_headers_end) {
+            bail!("{name}: invalid COFF symbol-table offset {symtab:#x}");
+        }
+        let string_table_off = nsym
+            .checked_mul(SYMBOL_SIZE)
+            .and_then(|size| symtab.checked_add(size))
+            .context("COFF symbol-table size overflow")?;
+        if nsym != 0 && string_table_off > data.len() {
+            bail!(
+                "{name}: symbol table ends at {string_table_off:#x}, past the {:#x}-byte object",
+                data.len()
+            );
+        }
+        let has_long_section_name = sections.iter().any(|section| section.name[0] == b'/');
+        let string_table_end = if nsym != 0 || symtab != 0 || has_long_section_name {
+            let size_bytes = data
+                .get(string_table_off..string_table_off + 4)
+                .with_context(|| format!("{name}: missing COFF string-table header"))?;
+            let size = u32::from_le_bytes(size_bytes.try_into().unwrap()) as usize;
+            if size < 4 {
+                bail!("{name}: invalid COFF string-table size {size}");
+            }
+            let end = string_table_off
+                .checked_add(size)
+                .context("COFF string-table size overflow")?;
+            if end > data.len() {
+                bail!(
+                    "{name}: string table ends at {end:#x}, past the {:#x}-byte object",
+                    data.len()
+                );
+            }
+            end
+        } else {
+            string_table_off
+        };
         let mut symbols = Vec::with_capacity(nsym);
         // Only the first aux record of a symbol is ever consumed (COMDAT
         // selection), so keep it inline rather than a heap Vec per symbol —
@@ -260,6 +336,26 @@ impl<'a> CoffObject<'a> {
                 .with_context(|| format!("{name}: truncated symbol {i}"))?;
             let sym = Symbol::from_bytes(raw);
             let naux = sym.aux_count as usize;
+            let next = i
+                .checked_add(1 + naux)
+                .context("COFF auxiliary-symbol count overflow")?;
+            if next > nsym {
+                bail!(
+                    "{name}: symbol {i} has {naux} auxiliary records but only {} symbol-table slots remain",
+                    nsym - i - 1
+                );
+            }
+            if sym.name_raw[..4] == [0, 0, 0, 0] {
+                let offset = u32::from_le_bytes(sym.name_raw[4..].try_into().unwrap()) as usize;
+                validate_string_offset(
+                    &name,
+                    data,
+                    string_table_off,
+                    string_table_end,
+                    offset,
+                    &format!("symbol {i}"),
+                )?;
+            }
             // Validate every aux record's bounds (a malformed count must not
             // slip through), but retain only the first.
             let mut first_aux = None;
@@ -282,7 +378,30 @@ impl<'a> CoffObject<'a> {
                 symbols.push(Symbol::from_bytes(&[0u8; SYMBOL_SIZE]));
                 aux.push(None);
             }
-            i += 1 + naux;
+            i = next;
+        }
+        for (i, section) in sections.iter().enumerate() {
+            if section.name[0] != b'/' {
+                continue;
+            }
+            let digits = &section.name[1..];
+            let end = digits
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(digits.len());
+            let text = std::str::from_utf8(&digits[..end])
+                .with_context(|| format!("{name}: section {i} has a non-ASCII long-name offset"))?;
+            let offset = text.parse::<usize>().with_context(|| {
+                format!("{name}: section {i} has invalid long-name offset `{text}`")
+            })?;
+            validate_string_offset(
+                &name,
+                data,
+                string_table_off,
+                string_table_end,
+                offset,
+                &format!("section {i}"),
+            )?;
         }
         Ok(CoffObject {
             name,
@@ -329,9 +448,10 @@ impl<'a> CoffObject<'a> {
             let s = &sh.name[1..];
             let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
             if let Ok(txt) = std::str::from_utf8(&s[..end])
-                && let Ok(off) = txt.parse::<usize>() {
-                    return self.string_at(self.string_table_off + off);
-                }
+                && let Ok(off) = txt.parse::<usize>()
+            {
+                return self.string_at(self.string_table_off + off);
+            }
         }
         let end = sh.name.iter().position(|&c| c == 0).unwrap_or(8);
         &sh.name[..end]
@@ -373,6 +493,29 @@ impl<'a> CoffObject<'a> {
     }
 }
 
+fn validate_string_offset(
+    object: &str,
+    data: &[u8],
+    table_start: usize,
+    table_end: usize,
+    offset: usize,
+    what: &str,
+) -> Result<()> {
+    if offset < 4 {
+        bail!("{object}: {what} has invalid string-table offset {offset}");
+    }
+    let start = table_start
+        .checked_add(offset)
+        .context("COFF string offset overflow")?;
+    let string = data.get(start..table_end).with_context(|| {
+        format!("{object}: {what} string-table offset {offset} is out of bounds")
+    })?;
+    if !string.contains(&0) {
+        bail!("{object}: {what} string is not NUL-terminated");
+    }
+    Ok(())
+}
+
 /// A quick magic check: COFF objects begin with a known machine word. (Import
 /// libraries and archives are detected separately, before this.)
 pub fn is_coff(data: &[u8]) -> bool {
@@ -398,13 +541,19 @@ pub const IMPORT_NAME_ORDINAL: u16 = 0;
 pub const IMPORT_NAME_NAME: u16 = 1;
 pub const IMPORT_NAME_NOPREFIX: u16 = 2;
 pub const IMPORT_NAME_UNDECORATE: u16 = 3;
+pub const IMPORT_NAME_EXPORTAS: u16 = 4;
 
 /// A "short import" record from an import library: the DLL and symbol an
 /// `__imp_<name>` reference binds to.
 #[derive(Clone, Debug)]
 pub struct ShortImport {
+    pub machine: u16,
     pub dll: String,
+    /// Public COFF symbol satisfied by this member.
     pub name: String,
+    /// Name stored in the PE hint/name table after applying the short-import
+    /// NOPREFIX/UNDECORATE rule. Empty for ordinal-only imports.
+    pub import_name: String,
     pub import_type: u16,
     pub name_type: u16,
     pub ordinal_or_hint: u16,
@@ -437,21 +586,39 @@ impl<'a> Archive<'a> {
         let mut index = Vec::new();
         let mut off = ARCHIVE_MAGIC.len();
         let mut linker_member_seen = 0u32;
-        while off + 60 <= data.len() {
+        while off < data.len() {
+            let header_end = off
+                .checked_add(60)
+                .context("archive member-header offset overflow")?;
+            if header_end > data.len() {
+                bail!("truncated archive member header at {off:#x}");
+            }
             let hdr = &data[off..off + 60];
-            let name = std::str::from_utf8(&hdr[0..16]).unwrap_or("").trim_end();
-            let size: usize = std::str::from_utf8(&hdr[48..58])
-                .unwrap_or("")
+            if &hdr[58..60] != b"`\n" {
+                bail!("invalid archive member header at {off:#x}");
+            }
+            let name = std::str::from_utf8(&hdr[0..16])
+                .context("archive member name is not ASCII")?
+                .trim_end();
+            let size_text = std::str::from_utf8(&hdr[48..58])
+                .context("archive member size is not ASCII")?
                 .trim()
-                .parse()
-                .unwrap_or(0);
-            let body_off = off + 60;
-            let body = data.get(body_off..body_off + size).unwrap_or(&[]);
+                .to_string();
+            let size: usize = size_text.parse().with_context(|| {
+                format!("invalid archive member size `{size_text}` at {off:#x}")
+            })?;
+            let body_off = header_end;
+            let body_end = body_off
+                .checked_add(size)
+                .context("archive member size overflow")?;
+            let body = data
+                .get(body_off..body_end)
+                .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
             let member = if name == "/" || name.is_empty() {
                 // The first "/" is the symbol index (System V / MS first
                 // linker member): u32 BE count, count BE offsets, then names.
                 if linker_member_seen == 0 {
-                    parse_first_linker_member(body, &mut index);
+                    parse_first_linker_member(body, &mut index)?;
                 }
                 linker_member_seen += 1;
                 Member::Meta
@@ -466,7 +633,20 @@ impl<'a> Archive<'a> {
                 Member::Coff(body)
             };
             members.push((off as u64, member));
-            off = body_off + size + (size & 1); // members are 2-byte aligned
+            off = body_end
+                .checked_add(size & 1)
+                .context("archive member alignment overflow")?;
+            if off > data.len() {
+                bail!("archive member at {body_off:#x} is missing its alignment byte");
+            }
+        }
+        let member_offsets: std::collections::HashSet<u64> =
+            members.iter().map(|(offset, _)| *offset).collect();
+        if let Some((_, offset)) = index
+            .iter()
+            .find(|(_, offset)| !member_offsets.contains(offset))
+        {
+            bail!("archive symbol index names missing member at {offset:#x}");
         }
         Ok(Archive { members, index })
     }
@@ -474,15 +654,18 @@ impl<'a> Archive<'a> {
 
 /// First linker member: `u32 BE nsyms`, then `nsyms × u32 BE` member offsets,
 /// then `nsyms` NUL-terminated symbol names.
-fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) {
+fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) -> Result<()> {
     if body.len() < 4 {
-        return;
+        bail!("archive linker member is too small");
     }
     let n = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
-    let offsets_start = 4;
-    let names_start = offsets_start + n * 4;
+    let offsets_start = 4usize;
+    let names_start = n
+        .checked_mul(4)
+        .and_then(|size| offsets_start.checked_add(size))
+        .context("archive symbol-index size overflow")?;
     if names_start > body.len() {
-        return;
+        bail!("archive symbol index is truncated");
     }
     let mut name_cur = names_start;
     for i in 0..n {
@@ -492,7 +675,7 @@ fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) {
         // next slice panicked. Stop instead: a short names region means the
         // index is truncated, which is a bad library, not a crash.
         if name_cur >= body.len() {
-            return;
+            bail!("archive symbol index has fewer than {n} names");
         }
         let o = offsets_start + i * 4;
         let moff = u32::from_be_bytes([body[o], body[o + 1], body[o + 2], body[o + 3]]) as u64;
@@ -500,28 +683,217 @@ fn parse_first_linker_member(body: &[u8], index: &mut Vec<(Vec<u8>, u64)>) {
             .iter()
             .position(|&c| c == 0)
             .map(|p| name_cur + p)
-            .unwrap_or(body.len());
+            .context("archive symbol-index name is not NUL-terminated")?;
         index.push((body[name_cur..end].to_vec(), moff));
         name_cur = end + 1;
     }
+    Ok(())
 }
 
 fn parse_short_import(body: &[u8]) -> Result<ShortImport> {
     if body.len() < 20 {
         bail!("short import member too small");
     }
+    let machine = u16::from_le_bytes([body[6], body[7]]);
+    if !matches!(machine, IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64) {
+        bail!("unsupported short-import machine {machine:#06x}");
+    }
     let size_of_data = u32::from_le_bytes([body[12], body[13], body[14], body[15]]) as usize;
+    let version = u16::from_le_bytes([body[4], body[5]]);
+    if version != 0 {
+        bail!("unsupported short-import version {version}");
+    }
     let ordinal_or_hint = u16::from_le_bytes([body[16], body[17]]);
     let type_field = u16::from_le_bytes([body[18], body[19]]);
-    let rest = &body[20..(20 + size_of_data).min(body.len())];
+    let data_end = 20usize
+        .checked_add(size_of_data)
+        .context("short-import data size overflow")?;
+    let rest = body
+        .get(20..data_end)
+        .context("short import member has truncated name data")?;
+    if rest.last() != Some(&0) {
+        bail!("short import member name data is not NUL-terminated");
+    }
+    let import_type = type_field & 0x3;
+    let name_type = (type_field >> 2) & 0x7;
+    if type_field & !0x1f != 0
+        || import_type > IMPORT_TYPE_CONST
+        || name_type > IMPORT_NAME_EXPORTAS
+    {
+        bail!("unsupported short-import type field {type_field:#06x}");
+    }
     let mut it = rest.split(|&c| c == 0);
-    let name = String::from_utf8_lossy(it.next().unwrap_or(&[])).into_owned();
-    let dll = String::from_utf8_lossy(it.next().unwrap_or(&[])).into_owned();
+    let name_bytes = it.next().unwrap_or(&[]);
+    let dll_bytes = it
+        .next()
+        .context("short import member has no NUL-terminated DLL name")?;
+    if name_bytes.is_empty() || dll_bytes.is_empty() {
+        bail!("short import member has an empty symbol or DLL name");
+    }
+    let name = std::str::from_utf8(name_bytes)
+        .context("short-import symbol name is not UTF-8")?
+        .to_string();
+    let dll = std::str::from_utf8(dll_bytes)
+        .context("short-import DLL name is not UTF-8")?
+        .to_string();
+    let stripped = name.strip_prefix(['?', '@', '_']).unwrap_or(name.as_str());
+    let import_name = match name_type {
+        IMPORT_NAME_ORDINAL => String::new(),
+        IMPORT_NAME_NAME => name.clone(),
+        IMPORT_NAME_NOPREFIX => stripped.to_string(),
+        IMPORT_NAME_UNDECORATE => stripped.split('@').next().unwrap_or("").to_string(),
+        IMPORT_NAME_EXPORTAS => {
+            let export = it
+                .next()
+                .context("short IMPORT_NAME_EXPORTAS member has no export-name string")?;
+            std::str::from_utf8(export)
+                .context("short-import export name is not UTF-8")?
+                .to_string()
+        }
+        _ => unreachable!(),
+    };
+    if name_type != IMPORT_NAME_ORDINAL && import_name.is_empty() {
+        bail!("short import member has an empty derived import name");
+    }
     Ok(ShortImport {
+        machine,
         dll,
         name,
-        import_type: type_field & 0x3,
-        name_type: (type_field >> 2) & 0x7,
+        import_name,
+        import_type,
+        name_type,
         ordinal_or_hint,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put16(bytes: &mut [u8], offset: usize, value: u16) {
+        bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put32(bytes: &mut [u8], offset: usize, value: u32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn object(size: usize, sections: u16, symbol_offset: u32, symbols: u32) -> Vec<u8> {
+        let mut bytes = vec![0; size];
+        put16(&mut bytes, 0, IMAGE_FILE_MACHINE_AMD64);
+        put16(&mut bytes, 2, sections);
+        put32(&mut bytes, 8, symbol_offset);
+        put32(&mut bytes, 12, symbols);
+        bytes
+    }
+
+    fn archive_member(name: &str, body: &[u8], declared_size: usize) -> Vec<u8> {
+        let mut header = [b' '; 60];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        let size = declared_size.to_string();
+        header[48..48 + size.len()].copy_from_slice(size.as_bytes());
+        header[58..60].copy_from_slice(b"`\n");
+        let mut bytes = ARCHIVE_MAGIC.to_vec();
+        bytes.extend_from_slice(&header);
+        bytes.extend_from_slice(body);
+        if body.len() & 1 != 0 {
+            bytes.push(b'\n');
+        }
+        bytes
+    }
+
+    fn short_import(name_type: u16, names: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0; 20 + names.len()];
+        put16(&mut bytes, 2, 0xffff);
+        put16(&mut bytes, 6, IMAGE_FILE_MACHINE_AMD64);
+        put32(&mut bytes, 12, names.len() as u32);
+        put16(&mut bytes, 18, IMPORT_TYPE_CODE | (name_type << 2));
+        bytes[20..].copy_from_slice(names);
+        bytes
+    }
+
+    #[test]
+    fn rejects_truncated_relocation_table() {
+        let mut bytes = object(60, 1, 0, 0);
+        put32(&mut bytes, 20 + 24, 60);
+        put16(&mut bytes, 20 + 32, 1);
+        let error = CoffObject::parse("bad.obj", &bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("relocation table"), "{error}");
+    }
+
+    #[test]
+    fn rejects_initialized_data_without_a_file_pointer() {
+        let mut bytes = object(60, 1, 0, 0);
+        put32(&mut bytes, 20 + 16, 4);
+        put32(&mut bytes, 20 + 36, IMAGE_SCN_CNT_INITIALIZED_DATA);
+        let error = CoffObject::parse("bad.obj", &bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("no raw-data pointer"), "{error}");
+    }
+
+    #[test]
+    fn rejects_aux_records_past_declared_symbol_count() {
+        let mut bytes = object(42, 0, 20, 1);
+        bytes[20] = b'x';
+        bytes[20 + 17] = 1;
+        put32(&mut bytes, 38, 4);
+        let error = CoffObject::parse("bad.obj", &bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("auxiliary records"), "{error}");
+    }
+
+    #[test]
+    fn rejects_symbol_name_outside_declared_string_table() {
+        let mut bytes = object(42, 0, 20, 1);
+        put32(&mut bytes, 20 + 4, 99);
+        put32(&mut bytes, 38, 4);
+        let error = CoffObject::parse("bad.obj", &bytes)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("string-table offset"), "{error}");
+    }
+
+    #[test]
+    fn rejects_truncated_archive_member() {
+        let bytes = archive_member("one/", b"short", 10);
+        let error = Archive::parse(&bytes).err().unwrap().to_string();
+        assert!(error.contains("extends past end"), "{error}");
+    }
+
+    #[test]
+    fn rejects_unterminated_archive_symbol_index() {
+        let mut body = Vec::new();
+        body.extend_from_slice(&1u32.to_be_bytes());
+        body.extend_from_slice(&8u32.to_be_bytes());
+        body.extend_from_slice(b"symbol");
+        let bytes = archive_member("/", &body, body.len());
+        let error = Archive::parse(&bytes).err().unwrap().to_string();
+        assert!(error.contains("not NUL-terminated"), "{error}");
+    }
+
+    #[test]
+    fn derives_and_reads_short_import_export_names() {
+        let undecorated = short_import(IMPORT_NAME_UNDECORATE, b"_decorated@16\0fixture.dll\0");
+        assert_eq!(
+            parse_short_import(&undecorated).unwrap().import_name,
+            "decorated"
+        );
+
+        let export_as = short_import(
+            IMPORT_NAME_EXPORTAS,
+            b"public_symbol\0fixture.dll\0actual_export\0",
+        );
+        assert_eq!(
+            parse_short_import(&export_as).unwrap().import_name,
+            "actual_export"
+        );
+    }
 }

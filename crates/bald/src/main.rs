@@ -3713,8 +3713,13 @@ mod input_format_tests {
 
     #[test]
     fn import_only_library_is_coff() {
-        let mut short_import = [0u8; 20];
+        let names = b"symbol\0fixture.dll\0";
+        let mut short_import = vec![0u8; 20 + names.len()];
         short_import[2..4].copy_from_slice(&0xffffu16.to_le_bytes());
+        short_import[6..8].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        short_import[12..16].copy_from_slice(&(names.len() as u32).to_le_bytes());
+        short_import[18..20].copy_from_slice(&(coff::IMPORT_NAME_NAME << 2).to_le_bytes());
+        short_import[20..].copy_from_slice(names);
         assert_eq!(archived_format(&short_import), InputFormat::Coff);
     }
 }
@@ -4000,23 +4005,31 @@ fn link_pe(args: &args::Args) -> Result<()> {
     // definer wins. And member bytes by (data index, offset).
     let mut ar_index: rustc_hash::FxHashMap<Vec<u8>, (usize, u64)> = Default::default();
     let mut ar_member: rustc_hash::FxHashMap<(usize, u64), &[u8]> = Default::default();
+    let mut ar_import: rustc_hash::FxHashMap<(usize, u64), coff::ShortImport> = Default::default();
     for (i, d) in datas.iter().enumerate() {
         if coff::is_archive(d) {
             let ar = coff::Archive::parse(d)?;
             for (name, off) in &ar.index {
                 ar_index.entry(name.clone()).or_insert((i, *off));
             }
-            for (off, m) in &ar.members {
+            for (off, m) in ar.members {
                 match m {
-                    coff::Member::Import(si) => imports.push(si.clone()),
+                    coff::Member::Import(si) => {
+                        ar_import.insert((i, off), si);
+                    }
                     coff::Member::Coff(bytes) => {
-                        ar_member.insert((i, *off), bytes);
+                        ar_member.insert((i, off), bytes);
                     }
                     coff::Member::Meta => {}
                 }
             }
         } else if coff::is_coff(d) {
             object_slots.push(i);
+        } else {
+            anyhow::bail!(
+                "{} is neither a supported COFF object nor an archive",
+                paths[i].display()
+            );
         }
     }
 
@@ -4040,7 +4053,7 @@ fn link_pe(args: &args::Args) -> Result<()> {
         defined,
         eager.undefined,
         &ar_index,
-        |loc, _reason| match ar_member.get(&loc) {
+        |loc, reason| match ar_member.get(&loc) {
             Some(&bytes) => {
                 let o =
                     coff::CoffObject::parse(format!("{}(member)", paths[loc.0].display()), bytes)?;
@@ -4048,9 +4061,25 @@ fn link_pe(args: &args::Args) -> Result<()> {
                 objects.push(o);
                 Ok(symbols)
             }
-            // A short-import member needs no object; its __imp_/thunk symbols
-            // are served from `imports`.
-            None => Ok(archive_extract::Symbols::default()),
+            None => match ar_import.get(&loc) {
+                Some(import) => {
+                    // Import libraries participate in the same lazy, ordered
+                    // archive resolution as regular object members. Recording
+                    // every short-import member up front made a later DLL win
+                    // when two libraries exported the same name, even though
+                    // the first archive's symbol index was selected.
+                    imports.push(import.clone());
+                    Ok(archive_extract::Symbols {
+                        defined: vec![reason.clone()],
+                        undefined: Vec::new(),
+                    })
+                }
+                None => anyhow::bail!(
+                    "{}: archive index names missing member at {:#x}",
+                    paths[loc.0].display(),
+                    loc.1
+                ),
+            },
         },
     )?;
 
@@ -4094,6 +4123,7 @@ fn link_pe(args: &args::Args) -> Result<()> {
             .map(|path| path.to_string_lossy().into_owned()),
         export_all_symbols: args.export_all_symbols,
         large_address_aware: args.pe_large_address_aware,
+        allow_multiple_definition: args.allow_multiple_def,
         ..Default::default()
     };
     if let Some(image_base) = args.image_base {
