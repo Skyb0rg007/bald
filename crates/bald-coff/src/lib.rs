@@ -474,6 +474,49 @@ impl<'a> CoffObject<'a> {
         self.data.get(o..o + n).unwrap_or(&[])
     }
 
+    /// Values of one MSVC linker option embedded in `.drectve` sections.
+    ///
+    /// COFF directives are ASCII command-line fragments such as
+    /// `/include:registration_anchor`. Linkers accept option names
+    /// case-insensitively and accept either `/` or `-` as the introducer.
+    /// Values may be quoted by compiler drivers; surrounding quotes are not
+    /// part of the symbol or filename they name.
+    pub fn directive_values<'s>(&'s self, option: &[u8]) -> Vec<&'s [u8]> {
+        let mut values = Vec::new();
+        for section in &self.sections {
+            if self.section_name(section) != b".drectve" {
+                continue;
+            }
+            for mut token in self
+                .section_data(section)
+                .split(|byte| byte.is_ascii_whitespace())
+                .filter(|token| !token.is_empty())
+            {
+                while token.last() == Some(&0) {
+                    token = &token[..token.len() - 1];
+                }
+                let Some(rest) = token
+                    .strip_prefix(b"/")
+                    .or_else(|| token.strip_prefix(b"-"))
+                else {
+                    continue;
+                };
+                let Some(colon) = rest.iter().position(|&byte| byte == b':') else {
+                    continue;
+                };
+                if !rest[..colon].eq_ignore_ascii_case(option) {
+                    continue;
+                }
+                let mut value = &rest[colon + 1..];
+                if value.len() >= 2 && value.first() == Some(&b'"') && value.last() == Some(&b'"') {
+                    value = &value[1..value.len() - 1];
+                }
+                values.push(value);
+            }
+        }
+        values
+    }
+
     /// Decode a section's relocation table.
     pub fn relocs(&self, sh: &SectionHeader) -> Vec<Reloc> {
         let mut v = Vec::with_capacity(sh.number_of_relocations as usize);

@@ -3925,6 +3925,16 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
             symbols.undefined.push(o.symbol_name(s).to_vec());
         }
     }
+    // `/INCLUDE:name` in `.drectve` is an artificial undefined reference.
+    // Its main purpose is to pull registration/metadata objects that no code
+    // relocation names. Directives in a newly extracted member participate in
+    // the same fixpoint, so forced references can be transitive.
+    symbols.undefined.extend(
+        o.directive_values(b"include")
+            .into_iter()
+            .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec),
+    );
     symbols
 }
 
