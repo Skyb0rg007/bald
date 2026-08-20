@@ -88,7 +88,10 @@ registered and sorted so SEH / C++ unwinding works, and **DLLs** build with
 `__declspec(dllexport)`) are gathered into a synthesized export table
 (`.edata`) with the IMAGE_FILE_DLL flag. `--export-all-symbols` can instead
 export all external definitions, while `--output-def` and `--out-implib`
-write a definition file and a reusable short-import library. The TLS data
+write a definition file and a reusable short-import library. Explicit
+`/EXPORT:public=target,@ordinal` aliases retain sparse ordinals; `NONAME`
+exports bind by ordinal, and `DATA` / `PRIVATE` flow through those side
+outputs. The TLS data
 directory is wired to
 `_tls_used` when present (for `__declspec(thread)` data), and
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
