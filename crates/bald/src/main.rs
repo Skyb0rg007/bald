@@ -3913,6 +3913,24 @@ fn macho_target_cputype(args: &args::Args, paths: &[(std::path::PathBuf, bool, b
 /// by lazy archive extraction. A common symbol is a definition for this
 /// purpose: it satisfies an unresolved reference unless a real definition is
 /// already present, and must not spuriously pull an archive member.
+fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
+    let end = value
+        .iter()
+        .position(|&byte| byte == b',')
+        .unwrap_or(value.len());
+    let spec = &value[..end];
+    match spec.iter().position(|&byte| byte == b'=') {
+        Some(equal) => {
+            let target = &spec[equal + 1..];
+            // An aliased target containing a dot is a PE forwarder string,
+            // not a local definition to extract. An unaliased dotted public
+            // name remains an ordinary COFF root.
+            (!target.is_empty() && !target.contains(&b'.')).then_some(target)
+        }
+        None => (!spec.is_empty()).then_some(spec),
+    }
+}
+
 fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8>> {
     let mut symbols = archive_extract::Symbols::default();
     for s in &o.symbols {
@@ -3933,6 +3951,16 @@ fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8
         o.directive_values(b"include")
             .into_iter()
             .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec),
+    );
+    // A local `/EXPORT:public=target` is also a reachability root. This is
+    // observable when `target` lives only in a static library: link.exe/LLD
+    // extract that member even though no relocation references it. Forwarded
+    // exports deliberately do not create a local undefined reference.
+    symbols.undefined.extend(
+        o.directive_values(b"export")
+            .into_iter()
+            .filter_map(coff_local_export_target)
             .map(<[u8]>::to_vec),
     );
     symbols

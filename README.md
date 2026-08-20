@@ -91,8 +91,9 @@ export all external definitions, while `--output-def` and `--out-implib`
 write a definition file and a reusable short-import library. Explicit
 `/EXPORT:public=target,@ordinal` aliases retain sparse ordinals; `NONAME`
 exports bind by ordinal, and `DATA` / `PRIVATE` flow through those side
-outputs. The TLS data
-directory is wired to
+outputs. Local export targets pull lazy archive members, while
+`/EXPORT:public=DLL.symbol` writes a loader-resolved forwarded export. The TLS
+data directory is wired to
 `_tls_used` when present (for `__declspec(thread)` data), and
 `--subsystem console|windows` selects the subsystem. `--pdb` writes a
 deterministic PDB with per-object modules, public symbols, source checksums,
