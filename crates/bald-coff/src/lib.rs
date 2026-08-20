@@ -487,13 +487,29 @@ impl<'a> CoffObject<'a> {
             if self.section_name(section) != b".drectve" {
                 continue;
             }
-            for mut token in self
-                .section_data(section)
-                .split(|byte| byte.is_ascii_whitespace())
-                .filter(|token| !token.is_empty())
-            {
-                while token.last() == Some(&0) {
-                    token = &token[..token.len() - 1];
+            // `.drectve` is a command-line fragment. Whitespace separates
+            // options only outside quotes: clang emits, for example,
+            // `/FAILIFMISMATCH:"name=a value with spaces"`.
+            let data = self.section_data(section);
+            let mut at = 0;
+            while at < data.len() {
+                while at < data.len() && (data[at].is_ascii_whitespace() || data[at] == 0) {
+                    at += 1;
+                }
+                let start = at;
+                let mut quoted = false;
+                while at < data.len() {
+                    match data[at] {
+                        b'"' => quoted = !quoted,
+                        0 if !quoted => break,
+                        byte if !quoted && byte.is_ascii_whitespace() => break,
+                        _ => {}
+                    }
+                    at += 1;
+                }
+                let token = &data[start..at];
+                if token.is_empty() {
+                    continue;
                 }
                 let Some(rest) = token
                     .strip_prefix(b"/")
@@ -577,6 +593,51 @@ pub fn alternate_names<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8
         }
     }
     Ok(mappings)
+}
+
+/// Enforce `/FAILIFMISMATCH:key=value` directives from the live objects.
+/// Compilers use these to prevent ABI-incompatible configurations (notably
+/// different C/C++ runtimes) from being combined into one image. Directives
+/// in archive members that were never extracted are intentionally absent from
+/// `objects` and therefore do not affect the link.
+pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
+    let mut required: std::collections::HashMap<Vec<u8>, (Vec<u8>, String)> =
+        std::collections::HashMap::new();
+    for object in objects {
+        for argument in object.directive_values(b"failifmismatch") {
+            let Some(equal) = argument.iter().position(|&byte| byte == b'=') else {
+                bail!(
+                    "{}: /FAILIFMISMATCH has invalid argument `{}`",
+                    object.name,
+                    String::from_utf8_lossy(argument)
+                );
+            };
+            let (key, rest) = argument.split_at(equal);
+            let value = &rest[1..];
+            if key.is_empty() || value.is_empty() {
+                bail!(
+                    "{}: /FAILIFMISMATCH has invalid argument `{}`",
+                    object.name,
+                    String::from_utf8_lossy(argument)
+                );
+            }
+            if let Some((previous, source)) = required.get(key) {
+                if previous != value {
+                    bail!(
+                        "/FAILIFMISMATCH mismatch for `{}`: {} requires `{}`, but {} requires `{}`",
+                        String::from_utf8_lossy(key),
+                        source,
+                        String::from_utf8_lossy(previous),
+                        object.name,
+                        String::from_utf8_lossy(value)
+                    );
+                }
+                continue;
+            }
+            required.insert(key.to_vec(), (value.to_vec(), object.name.clone()));
+        }
+    }
+    Ok(())
 }
 
 fn validate_string_offset(
