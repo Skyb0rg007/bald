@@ -4048,50 +4048,130 @@ fn link_pe(args: &args::Args) -> Result<()> {
         .iter()
         .map(|&i| coff::CoffObject::parse(paths[i].display().to_string(), &datas[i]))
         .collect::<Result<_>>()?;
-    let mut eager = archive_extract::Symbols::default();
-    for o in &objects {
-        let symbols = coff_archive_symbols(o);
-        eager.defined.extend(symbols.defined);
-        eager.undefined.extend(symbols.undefined);
-    }
-    // The entry is a root even if no object references it (test frameworks
-    // routinely ship main in a static library).
-    eager.undefined.push(entry.as_bytes().to_vec());
+    // `/ALTERNATENAME:from=to` is a weak fallback, not an eager reference to
+    // `to`: first give `from` every chance to resolve normally. Only after the
+    // ordinary archive fixpoint stalls do unresolved roots activate their
+    // alternate targets. A pulled target can bring in more directives, and
+    // aliases can chain, so alternate roots themselves form an outer fixpoint.
+    let mut alternate_roots: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
+    // The archive index is untrusted metadata: a corrupt index can claim that
+    // a member defines a name its payload does not. Remember both the selected
+    // location and the triggering claim across outer fixpoint rounds. Without
+    // this, the same lying member is appended forever each time extraction is
+    // restarted (the COFF fuzzer found exactly that with a mutated import).
+    let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
+    let mut archive_claims: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
+    loop {
+        let mut eager = archive_extract::Symbols::default();
+        for o in &objects {
+            let symbols = coff_archive_symbols(o);
+            eager.defined.extend(symbols.defined);
+            eager.undefined.extend(symbols.undefined);
+        }
+        // A selected short-import member defines both its public spelling and
+        // the `__imp_` IAT spelling for subsequent fixpoint rounds.
+        for import in &imports {
+            eager.defined.push(import.name.as_bytes().to_vec());
+            eager
+                .defined
+                .push(format!("__imp_{}", import.name).into_bytes());
+        }
+        eager.defined.extend(archive_claims.iter().cloned());
+        // The entry is a root even if no object references it (test frameworks
+        // routinely ship main in a static library).
+        eager.undefined.push(entry.as_bytes().to_vec());
+        eager.undefined.extend(alternate_roots.iter().cloned());
 
-    let defined = eager.defined.into_iter().collect();
-    archive_extract::extract(
-        defined,
-        eager.undefined,
-        &ar_index,
-        |loc, reason| match ar_member.get(&loc) {
-            Some(&bytes) => {
-                let o =
-                    coff::CoffObject::parse(format!("{}(member)", paths[loc.0].display()), bytes)?;
-                let symbols = coff_archive_symbols(&o);
-                objects.push(o);
-                Ok(symbols)
+        let defined: rustc_hash::FxHashSet<Vec<u8>> = eager.defined.iter().cloned().collect();
+        let before = (objects.len(), imports.len());
+        archive_extract::extract(defined, eager.undefined, &ar_index, |loc, reason| {
+            archive_claims.insert(reason.clone());
+            if !loaded_archive_members.insert(loc) {
+                return Ok(archive_extract::Symbols {
+                    defined: vec![reason.clone()],
+                    undefined: Vec::new(),
+                });
             }
-            None => match ar_import.get(&loc) {
-                Some(import) => {
-                    // Import libraries participate in the same lazy, ordered
-                    // archive resolution as regular object members. Recording
-                    // every short-import member up front made a later DLL win
-                    // when two libraries exported the same name, even though
-                    // the first archive's symbol index was selected.
-                    imports.push(import.clone());
-                    Ok(archive_extract::Symbols {
-                        defined: vec![reason.clone()],
-                        undefined: Vec::new(),
-                    })
+            match ar_member.get(&loc) {
+                Some(&bytes) => {
+                    let o = coff::CoffObject::parse(
+                        format!("{}(member)", paths[loc.0].display()),
+                        bytes,
+                    )?;
+                    let symbols = coff_archive_symbols(&o);
+                    objects.push(o);
+                    Ok(symbols)
                 }
-                None => anyhow::bail!(
-                    "{}: archive index names missing member at {:#x}",
-                    paths[loc.0].display(),
-                    loc.1
-                ),
-            },
-        },
-    )?;
+                None => match ar_import.get(&loc) {
+                    Some(import) => {
+                        // Import libraries participate in the same lazy,
+                        // ordered archive resolution as regular object
+                        // members. Recording every short-import member up
+                        // front made a later DLL win when two libraries
+                        // exported the same name, even though the first
+                        // archive's symbol index was selected.
+                        imports.push(import.clone());
+                        Ok(archive_extract::Symbols {
+                            defined: vec![reason.clone()],
+                            undefined: Vec::new(),
+                        })
+                    }
+                    None => anyhow::bail!(
+                        "{}: archive index names missing member at {:#x}",
+                        paths[loc.0].display(),
+                        loc.1
+                    ),
+                },
+            }
+        })?;
+        if before != (objects.len(), imports.len()) {
+            continue;
+        }
+
+        // Normal extraction has stalled. Activate fallbacks only for names
+        // that are genuinely referenced and still undefined. A COFF weak
+        // external already carries its own auxiliary fallback and takes
+        // precedence over a directive alias for the same public name.
+        let mut live = archive_extract::Symbols::default();
+        let mut coff_weak: rustc_hash::FxHashSet<Vec<u8>> = Default::default();
+        for object in &objects {
+            let symbols = coff_archive_symbols(object);
+            live.defined.extend(symbols.defined);
+            live.undefined.extend(symbols.undefined);
+            for (index, symbol) in object.symbols.iter().enumerate() {
+                if object.weak_fallback_index(index).is_some() {
+                    coff_weak.insert(object.symbol_name(symbol).to_vec());
+                }
+            }
+        }
+        for import in &imports {
+            live.defined.push(import.name.as_bytes().to_vec());
+            live.defined
+                .push(format!("__imp_{}", import.name).into_bytes());
+        }
+        live.defined.extend(archive_claims.iter().cloned());
+        live.undefined.push(entry.as_bytes().to_vec());
+        live.undefined.extend(alternate_roots.iter().cloned());
+        let live_defined: rustc_hash::FxHashSet<Vec<u8>> = live.defined.into_iter().collect();
+        let unresolved: rustc_hash::FxHashSet<Vec<u8>> = live
+            .undefined
+            .into_iter()
+            .filter(|name| !live_defined.contains(name))
+            .collect();
+        let mut added = false;
+        for (from, to) in coff::alternate_names(&objects)? {
+            if unresolved.contains(from)
+                && !coff_weak.contains(from)
+                && !live_defined.contains(to)
+                && alternate_roots.insert(to.to_vec())
+            {
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
 
     let dll_name = args
         .output

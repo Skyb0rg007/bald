@@ -536,6 +536,49 @@ impl<'a> CoffObject<'a> {
     }
 }
 
+/// Parse the global `/ALTERNATENAME:from=to` map from live COFF objects.
+/// Identical repetitions are harmless (common headers emit them in many
+/// translation units), while two different fallbacks for one name are a link
+/// error regardless of whether that name is ultimately referenced.
+pub fn alternate_names<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8], &'a [u8])>> {
+    let mut mappings = Vec::new();
+    let mut by_source: std::collections::HashMap<&[u8], &[u8]> = std::collections::HashMap::new();
+    for object in objects {
+        for value in object.directive_values(b"alternatename") {
+            let Some(equal) = value.iter().position(|&byte| byte == b'=') else {
+                bail!(
+                    "{}: /ALTERNATENAME has invalid argument `{}`",
+                    object.name,
+                    String::from_utf8_lossy(value)
+                );
+            };
+            let (from, rest) = value.split_at(equal);
+            let to = &rest[1..];
+            if from.is_empty() || to.is_empty() {
+                bail!(
+                    "{}: /ALTERNATENAME has invalid argument `{}`",
+                    object.name,
+                    String::from_utf8_lossy(value)
+                );
+            }
+            if let Some(&previous) = by_source.get(from) {
+                if previous != to {
+                    bail!(
+                        "conflicting /ALTERNATENAME for `{}`: `{}` and `{}`",
+                        String::from_utf8_lossy(from),
+                        String::from_utf8_lossy(previous),
+                        String::from_utf8_lossy(to)
+                    );
+                }
+                continue;
+            }
+            by_source.insert(from, to);
+            mappings.push((from, to));
+        }
+    }
+    Ok(mappings)
+}
+
 fn validate_string_offset(
     object: &str,
     data: &[u8],
