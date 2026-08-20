@@ -1151,9 +1151,10 @@ fn link(
         || args.output_def.is_some()
         || args.export_all_symbols
         || !args.pe_exports.is_empty()
+        || !args.pe_definitions.is_empty()
     {
         anyhow::bail!(
-            "--pdb/--out-implib/--output-def/--export-all-symbols/--export require a PE/COFF link"
+            "--pdb/--out-implib/--output-def/--export-all-symbols/--export and /DEF require a PE/COFF link"
         );
     }
 
@@ -3018,6 +3019,20 @@ fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
     None
 }
 
+fn is_module_definition_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("def"))
+}
+
+fn is_module_definition_input(args: &args::Args, path: &std::path::Path) -> bool {
+    is_module_definition_path(path)
+        || args
+            .pe_definitions
+            .iter()
+            .any(|definition| definition == path)
+}
+
 /// The defined symbols of the files named by `--just-symbols`, as absolute
 /// (name, address) pairs.
 ///
@@ -3624,12 +3639,17 @@ fn report_symbol_uses(files: &[input::FileRef], trace: &[String], cref: bool) {
 /// only an archive-only invocation needs the member fallback above.
 fn detect_input_format(args: &args::Args) -> InputFormat {
     let mut first_archive: Option<std::path::PathBuf> = None;
+    let mut saw_module_definition = false;
     for input in &args.inputs {
         let path = match &input.kind {
             args::InputKind::Framework(_) => return InputFormat::Macho,
             args::InputKind::Lib(_) => continue,
             args::InputKind::File(path) => std::path::Path::new(path),
         };
+        if is_module_definition_input(args, path) {
+            saw_module_definition = true;
+            continue;
+        }
         let Ok(mut file) = std::fs::File::open(path) else {
             continue;
         };
@@ -3652,6 +3672,7 @@ fn detect_input_format(args: &args::Args) -> InputFormat {
     first_archive
         .as_deref()
         .and_then(archive_input_format)
+        .or_else(|| saw_module_definition.then_some(InputFormat::Coff))
         .unwrap_or(InputFormat::Elf)
 }
 
@@ -3722,6 +3743,24 @@ mod input_format_tests {
         short_import[18..20].copy_from_slice(&(coff::IMPORT_NAME_NAME << 2).to_le_bytes());
         short_import[20..].copy_from_slice(names);
         assert_eq!(archived_format(&short_import), InputFormat::Coff);
+    }
+
+    #[test]
+    fn module_definitions_route_to_coff_without_hiding_later_objects() {
+        let dir = tempfile::tempdir().unwrap();
+        let definition = dir.path().join("exports.DEF");
+        std::fs::write(&definition, "EXPORTS forwarded=KERNEL32.Sleep\n").unwrap();
+        let def_arg: &'static str = Box::leak(definition.display().to_string().into_boxed_str());
+        let args = args::parse([def_arg].into_iter()).unwrap();
+        assert_eq!(detect_input_format(&args), InputFormat::Coff);
+
+        let object = dir.path().join("input.obj");
+        let mut coff_header = [0u8; 20];
+        coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
+        std::fs::write(&object, coff_header).unwrap();
+        let object_arg: &'static str = Box::leak(object.display().to_string().into_boxed_str());
+        let args = args::parse([def_arg, object_arg].into_iter()).unwrap();
+        assert_eq!(detect_input_format(&args), InputFormat::Coff);
     }
 }
 
@@ -4299,9 +4338,26 @@ fn link_pe(args: &args::Args) -> Result<()> {
     // Resolve inputs to concrete file paths: plain object/library files, and
     // `-l<name>` searched as `<name>.lib` / `lib<name>.a` in the -L dirs.
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    let mut module_definition: Option<pe::ModuleDefinition> = None;
     for input in &args.inputs {
         match &input.kind {
-            args::InputKind::File(p) => paths.push(std::path::PathBuf::from(p)),
+            args::InputKind::File(p) => {
+                let path = std::path::PathBuf::from(p);
+                if is_module_definition_input(args, &path) {
+                    if module_definition.is_some() {
+                        anyhow::bail!("a PE link accepts only one module-definition (.def) file");
+                    }
+                    let data = std::fs::read(&path).with_context(|| {
+                        format!("cannot read module-definition file {}", path.display())
+                    })?;
+                    module_definition = Some(pe::parse_module_definition(
+                        &path.display().to_string(),
+                        &data,
+                    )?);
+                } else {
+                    paths.push(path);
+                }
+            }
             // Frameworks are a Mach-O concept; a PE link cannot use one.
             args::InputKind::Framework(name) => {
                 anyhow::bail!("-framework {name} is a Mach-O option, but this is a PE link")
@@ -4332,8 +4388,12 @@ fn link_pe(args: &args::Args) -> Result<()> {
         .iter()
         .map(std::fs::read)
         .collect::<std::io::Result<_>>()?;
+    let mut explicit_exports = args.pe_exports.clone();
+    if let Some(definition) = &module_definition {
+        explicit_exports.extend(definition.exports.iter().cloned());
+    }
     let (objects, imports) = loop {
-        let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry, &args.pe_exports)?;
+        let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry, &explicit_exports)?;
         let Some((path, source)) =
             next_pe_default_library(&objects, &paths, &args.lib_dirs, args.no_default_libraries)?
         else {
@@ -4354,10 +4414,14 @@ fn link_pe(args: &args::Args) -> Result<()> {
         datas.push(data);
     };
 
-    let dll_name = args
-        .output
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
+    let dll_name = module_definition
+        .as_ref()
+        .and_then(|definition| definition.name.clone())
+        .or_else(|| {
+            args.output
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "a.dll".to_string());
     let subsystem = match args.subsystem.as_deref() {
         Some(s) if s.eq_ignore_ascii_case("windows") || s.eq_ignore_ascii_case("gui") => {
@@ -4393,7 +4457,7 @@ fn link_pe(args: &args::Args) -> Result<()> {
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
         export_all_symbols: args.export_all_symbols,
-        exports: args.pe_exports.clone(),
+        exports: explicit_exports,
         large_address_aware: args.pe_large_address_aware,
         allow_multiple_definition: args.allow_multiple_def,
         ..Default::default()

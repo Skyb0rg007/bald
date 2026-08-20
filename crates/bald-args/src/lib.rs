@@ -924,6 +924,10 @@ pub struct Args {
     /// Kept verbatim for the PE writer, which shares their grammar with
     /// object-embedded `.drectve` `/EXPORT:` records.
     pub pe_exports: Vec<String>,
+    /// Module-definition inputs named explicitly with `/DEF:<path>`.
+    /// They remain in `inputs` as well so input ordering, reproduction, and
+    /// the ordinary no-input check continue to see the file.
+    pub pe_definitions: Vec<PathBuf>,
     pub pe_large_address_aware: bool,
     /// `-nostdlib`: for PE, suppress libraries requested by COFF
     /// `/DEFAULTLIB:` directives. Compiler drivers already apply this option
@@ -1242,6 +1246,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut output_def: Option<PathBuf> = None;
     let mut export_all_symbols = false;
     let mut pe_exports: Vec<String> = Vec::new();
+    let mut pe_definitions: Vec<PathBuf> = Vec::new();
     let mut pe_large_address_aware = true;
     let mut no_default_libraries = false;
     let mut relocatable = false;
@@ -1249,9 +1254,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut plugin_opts: Vec<String> = Vec::new();
 
     while let Some(arg) = argv.next() {
-        // link.exe/lld-link's `/EXPORT:<spec>` is the one slash-form option
-        // accepted here. Keep the recognition narrow so ordinary absolute
-        // Unix paths such as `/tmp/input.obj` remain input filenames.
+        // Keep slash-form recognition narrow so ordinary absolute Unix paths
+        // such as `/tmp/input.obj` remain input filenames.
         let bytes = arg.as_bytes();
         if bytes.len() >= b"/export:".len()
             && bytes[..b"/export:".len()].eq_ignore_ascii_case(b"/export:")
@@ -1261,6 +1265,25 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 bail!("/EXPORT: requires an export specification");
             }
             pe_exports.push(value.to_string());
+            continue;
+        }
+        if bytes.len() >= b"/def:".len()
+            && bytes[..b"/def:".len()].eq_ignore_ascii_case(b"/def:")
+        {
+            let value = &arg[b"/def:".len()..];
+            if value.is_empty() {
+                bail!("/DEF: requires a module-definition path");
+            }
+            pe_definitions.push(PathBuf::from(value));
+            inputs.push(Input {
+                kind: InputKind::File(value),
+                as_needed,
+                weak: false,
+                whole_archive,
+                link_static,
+                binary: binary_format,
+                lazy: lazy_objects,
+            });
             continue;
         }
         // Fast path: anything not starting with '-' is an input file. The
@@ -3177,6 +3200,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         output_def,
         export_all_symbols,
         pe_exports,
+        pe_definitions,
         pe_large_address_aware,
         no_default_libraries,
         relocatable,
@@ -3858,6 +3882,7 @@ OPTIONS:
     --out-implib <file>  Write a PE import library for DLL exports
     --output-def <file>  Write a module-definition file for DLL exports
     --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
+    /DEF:<file>          Read exports from a PE module-definition file
     --no-fork       Do not fork (fork hides teardown latency from the caller)
     --stats         Print per-phase timing to stderr
     -v, --version   Print version"
@@ -4204,6 +4229,7 @@ mod tests {
             "--export",
             "forwarded=KERNEL32.GetCurrentProcessId",
             "--export=plain",
+            "/DeF:/tmp/exports.txt",
             "/tmp/input.obj",
         ])
         .unwrap();
@@ -4215,8 +4241,13 @@ mod tests {
                 "plain",
             ]
         );
-        assert_eq!(paths(&args), ["F:/tmp/input.obj"]);
+        assert_eq!(
+            paths(&args),
+            ["F:/tmp/exports.txt", "F:/tmp/input.obj"]
+        );
+        assert_eq!(args.pe_definitions, [PathBuf::from("/tmp/exports.txt")]);
         assert!(p(&["/EXPORT:", "o.obj"]).is_err());
+        assert!(p(&["/DEF:", "o.obj"]).is_err());
         assert!(p(&["--export=", "o.obj"]).is_err());
     }
 
