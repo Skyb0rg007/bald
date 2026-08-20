@@ -65,8 +65,10 @@ ASLR. Programs that call the Windows API link against import libraries
 directory, ILT/IAT and hint/name table (`.idata`), resolving `__imp_`
 references to IAT slots and bare imports to jump thunks; ordinal-only imports
 use the PE32+ ordinal flag instead of a fabricated name entry. Multi-object links
-resolve across objects, **COMDAT** sections are deduplicated (inline
-functions / vtables / templates, with associative `.pdata`/`.xdata`), and
+resolve across objects, **COMDAT** sections honor `ANY`, `NODUPLICATES`,
+`SAME_SIZE`, `EXACT_MATCH`, and `LARGEST` selection (inline functions /
+vtables / templates), with associative `.pdata`/`.xdata` following the
+selected leader, and
 **static archives** are extracted lazily by a reachability fixpoint — only
 referenced members are pulled. Executable padding is int3-filled. The
 resolved instruction graph and relevant PE directories agree with `lld-link`
