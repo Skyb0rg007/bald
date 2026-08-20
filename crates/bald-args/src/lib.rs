@@ -920,6 +920,10 @@ pub struct Args {
     pub out_implib: Option<PathBuf>,
     pub output_def: Option<PathBuf>,
     pub export_all_symbols: bool,
+    /// Explicit PE exports from `/EXPORT:<spec>` or `--export <spec>`.
+    /// Kept verbatim for the PE writer, which shares their grammar with
+    /// object-embedded `.drectve` `/EXPORT:` records.
+    pub pe_exports: Vec<String>,
     pub pe_large_address_aware: bool,
     /// `-nostdlib`: for PE, suppress libraries requested by COFF
     /// `/DEFAULTLIB:` directives. Compiler drivers already apply this option
@@ -1237,6 +1241,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut out_implib: Option<PathBuf> = None;
     let mut output_def: Option<PathBuf> = None;
     let mut export_all_symbols = false;
+    let mut pe_exports: Vec<String> = Vec::new();
     let mut pe_large_address_aware = true;
     let mut no_default_libraries = false;
     let mut relocatable = false;
@@ -1244,6 +1249,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut plugin_opts: Vec<String> = Vec::new();
 
     while let Some(arg) = argv.next() {
+        // link.exe/lld-link's `/EXPORT:<spec>` is the one slash-form option
+        // accepted here. Keep the recognition narrow so ordinary absolute
+        // Unix paths such as `/tmp/input.obj` remain input filenames.
+        let bytes = arg.as_bytes();
+        if bytes.len() >= b"/export:".len()
+            && bytes[..b"/export:".len()].eq_ignore_ascii_case(b"/export:")
+        {
+            let value = &arg[b"/export:".len()..];
+            if value.is_empty() {
+                bail!("/EXPORT: requires an export specification");
+            }
+            pe_exports.push(value.to_string());
+            continue;
+        }
         // Fast path: anything not starting with '-' is an input file. The
         // option match below is a long chain of literal and prefix tests all
         // beginning with '-'; on a many-object command line, running a few
@@ -2357,6 +2376,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "--export-all-symbols" => export_all_symbols = true,
             "--exclude-all-symbols" => export_all_symbols = false,
+            "--export" => {
+                let value = next("--export")?;
+                if value.is_empty() {
+                    bail!("--export: missing export specification");
+                }
+                pe_exports.push(value.to_string());
+            }
+            s if s.starts_with("--export=") => {
+                let value = &s["--export=".len()..];
+                if value.is_empty() {
+                    bail!("--export: missing export specification");
+                }
+                pe_exports.push(value.to_string());
+            }
             "--large-address-aware" => pe_large_address_aware = true,
             "--disable-large-address-aware" => pe_large_address_aware = false,
             //
@@ -3143,6 +3176,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         out_implib,
         output_def,
         export_all_symbols,
+        pe_exports,
         pe_large_address_aware,
         no_default_libraries,
         relocatable,
@@ -3823,6 +3857,7 @@ OPTIONS:
     --pdb <file>    Write a PE CodeView record and matching source-level PDB
     --out-implib <file>  Write a PE import library for DLL exports
     --output-def <file>  Write a module-definition file for DLL exports
+    --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
     --no-fork       Do not fork (fork hides teardown latency from the caller)
     --stats         Print per-phase timing to stderr
     -v, --version   Print version"
@@ -4160,6 +4195,29 @@ mod tests {
         );
         assert!(pe.export_all_symbols);
         assert!(!pe.pe_large_address_aware);
+    }
+
+    #[test]
+    fn pe_explicit_exports_preserve_absolute_input_paths() {
+        let args = p(&[
+            "/ExPoRt:public=internal,@7,DATA",
+            "--export",
+            "forwarded=KERNEL32.GetCurrentProcessId",
+            "--export=plain",
+            "/tmp/input.obj",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.pe_exports,
+            [
+                "public=internal,@7,DATA",
+                "forwarded=KERNEL32.GetCurrentProcessId",
+                "plain",
+            ]
+        );
+        assert_eq!(paths(&args), ["F:/tmp/input.obj"]);
+        assert!(p(&["/EXPORT:", "o.obj"]).is_err());
+        assert!(p(&["--export=", "o.obj"]).is_err());
     }
 
     #[test]

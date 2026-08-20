@@ -1150,9 +1150,10 @@ fn link(
         || args.out_implib.is_some()
         || args.output_def.is_some()
         || args.export_all_symbols
+        || !args.pe_exports.is_empty()
     {
         anyhow::bail!(
-            "--pdb/--out-implib/--output-def/--export-all-symbols require a PE/COFF link"
+            "--pdb/--out-implib/--output-def/--export-all-symbols/--export require a PE/COFF link"
         );
     }
 
@@ -3974,6 +3975,7 @@ fn extract_coff_inputs<'a>(
     paths: &[std::path::PathBuf],
     datas: &'a [Vec<u8>],
     entry: &str,
+    explicit_exports: &[String],
 ) -> Result<(Vec<coff::CoffObject<'a>>, Vec<coff::ShortImport>)> {
     let mut imports: Vec<coff::ShortImport> = Vec::new();
     let mut object_slots: Vec<usize> = Vec::new();
@@ -4013,6 +4015,14 @@ fn extract_coff_inputs<'a>(
         .iter()
         .map(|&i| coff::CoffObject::parse(paths[i].display().to_string(), &datas[i]))
         .collect::<Result<_>>()?;
+    // A command-line local export is the same liveness root as an embedded
+    // `.drectve` export. Forwarders name another DLL and therefore pull no
+    // local member.
+    let export_roots: Vec<Vec<u8>> = explicit_exports
+        .iter()
+        .filter_map(|spec| coff_local_export_target(spec.as_bytes()))
+        .map(<[u8]>::to_vec)
+        .collect();
     // `/ALTERNATENAME:from=to` is a weak fallback, not an eager reference to
     // `to`: first give `from` every chance to resolve normally. Only after the
     // ordinary archive fixpoint stalls do unresolved roots activate their
@@ -4045,6 +4055,7 @@ fn extract_coff_inputs<'a>(
         // The entry is a root even if no object references it (test frameworks
         // routinely ship main in a static library).
         eager.undefined.push(entry.as_bytes().to_vec());
+        eager.undefined.extend(export_roots.iter().cloned());
         eager.undefined.extend(alternate_roots.iter().cloned());
 
         let defined: rustc_hash::FxHashSet<Vec<u8>> = eager.defined.iter().cloned().collect();
@@ -4116,6 +4127,7 @@ fn extract_coff_inputs<'a>(
         }
         live.defined.extend(archive_claims.iter().cloned());
         live.undefined.push(entry.as_bytes().to_vec());
+        live.undefined.extend(export_roots.iter().cloned());
         live.undefined.extend(alternate_roots.iter().cloned());
         let live_defined: rustc_hash::FxHashSet<Vec<u8>> = live.defined.into_iter().collect();
         let unresolved: rustc_hash::FxHashSet<Vec<u8>> = live
@@ -4321,7 +4333,7 @@ fn link_pe(args: &args::Args) -> Result<()> {
         .map(std::fs::read)
         .collect::<std::io::Result<_>>()?;
     let (objects, imports) = loop {
-        let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry)?;
+        let (objects, imports) = extract_coff_inputs(&paths, &datas, &entry, &args.pe_exports)?;
         let Some((path, source)) =
             next_pe_default_library(&objects, &paths, &args.lib_dirs, args.no_default_libraries)?
         else {
@@ -4381,6 +4393,7 @@ fn link_pe(args: &args::Args) -> Result<()> {
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
         export_all_symbols: args.export_all_symbols,
+        exports: args.pe_exports.clone(),
         large_address_aware: args.pe_large_address_aware,
         allow_multiple_definition: args.allow_multiple_def,
         ..Default::default()
