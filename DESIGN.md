@@ -313,7 +313,7 @@ complement (local-exec, initial-exec, general-dynamic/TLSDESC); IFUNC;
 and over-range calls at any code size — the same feature surface as the
 x86-64 backend.
 
-### riscv64 ELF (in progress, multi-session)
+### riscv64 ELF (done)
 
 Phase 1 (done): `Arch::Riscv64` threaded through the pipeline (EM_RISCV,
 per-arch dynamic-reloc numbers, e_flags carried from the inputs so the
@@ -325,9 +325,12 @@ RVC_BRANCH/RVC_JUMP (compressed), ADD/SUB/SET width relocations, TPREL_*
 distinctive riscv wrinkle is handled: a PCREL_LO12's symbol is a local
 label at the paired auipc, so a section is applied as a unit — every high
 part is indexed by its address first, then each low part recovers its
-value from that index. `.riscv.attributes` is kept from the first input
-rather than invalidly concatenated. So bald links static riscv64
-executables (medlow and medany). Validated structurally, by decoding each
+value from that index. `.riscv.attributes` is structurally merged: ISA
+extensions form a canonical compatible superset, boolean capabilities are
+ORed, and ABI properties that must agree are diagnosed on conflict rather
+than silently taking one input or invalidly concatenating the sections.
+So bald links static riscv64 executables (medlow and medany). Validated
+structurally, by decoding each
 relocation's result against the target symbol's address, and — where the
 host has the cross toolchain and qemu-user — by linking real glibc
 programs (static and dynamic, threads, C++ exceptions, thread-locals) and
@@ -1098,10 +1101,11 @@ request; bald had only the second. Same for `--section-start`,
 
 *Named refusals.* The rest say what they are and why bald does not do them:
 ARM 32-bit options (`--be8`, `--fix-cortex-a8`, `--target2`), PowerPC options
-(`--toc-optimize`, `--plt-thread-safe`), gold's incremental-link states, the
-PE/COFF image fields, LLVM's own codegen knobs (which reach bald's plugin as
-`-plugin-opt=` instead). The 42 PE options that used to be the documented
-exception are now in this bucket too.
+(`--toc-optimize`, `--plt-thread-safe`), gold's incremental-link states,
+specialized MinGW auto-import/pseudo-relocation and export-alias behavior, and
+LLVM's own codegen knobs (which reach bald's plugin as `-plugin-opt=`
+instead). The PE image fields listed in the roadmap below are implemented;
+the remaining PE options are refused here rather than silently ignored.
 
 **`--execute-only`.** Code that is executable and not readable is only
 meaningful where the hardware enforces it, so — as in lld — the option is an
@@ -1255,11 +1259,10 @@ KASLR on, reaches userspace and powers down, and its boot log matches the
 ld-linked kernel's line for line. objtool, kallsyms, `sorttable` and
 `arch/x86/tools/relocs` all read what bald wrote.
 
-Two links in that build are not bald's: the real-mode trampoline and the
-32-bit vDSO are `-m elf_i386`, and bald has no 32-bit ELF target. The harness
-hands exactly those two to `/usr/bin/ld`; everything else, `vmlinux`
-included, is bald. See the limitations below for what a 32-bit target would
-mean.
+The later i386 backend closed the two exceptions in the original build: the
+real-mode trampoline and 32-bit vDSO now use bald as well. The current kernel
+harness therefore links every ELF image with bald, including `vmlinux`,
+`setup.elf`, both vDSOs and the trampoline.
 
 What it turned up, roughly in the order the build hit them:
 
@@ -1327,12 +1330,33 @@ for them rather than racing them for the same bytes.
 
 ### Deliberate limitations (roadmap order)
 
-None outstanding. The last entry here — riscv64 GP-relative and TLS
-local-exec relaxation — is implemented (phase 5 above), and every
-remaining unimplemented option is refused by name with its reason rather
-than ignored. Optimizations bald does not perform are named where they
-would apply: riscv initial-exec and general-dynamic TLS sequences are kept
-as emitted, which is what GNU ld does with them as well.
+The remaining gaps are bounded rather than silent. ELF `--gc-sections` now
+collects allocated `SHF_MERGE` strings and constants at fragment granularity;
+a live duplicate retains shared contents even when the first occurrence was
+referenced only by discarded code. PE stack/heap sizes, file/section
+alignments, OS/image/subsystem versions, and the GNU `--dll` spelling now
+reach the image header and layout.
+
+- PE `--pdb` writes a CodeView RSDS directory and matching, deterministic MSF
+  7.0 PDB. It emits one DBI module per input object, linked public symbols,
+  source file names and checksums, and relocated C13 line records from input
+  `.debug$S` sections. Merging `.debug$T` records into non-empty TPI/IPI
+  streams, and retaining typed local-variable/procedure records, remains
+  future work.
+- ARM64 PE instructions, globals, and absolute function pointers are executed
+  in the tests by mapping the emitted sections at their declared addresses in
+  a qemu carrier. The import test also resolves an IAT slot and executes the
+  image's real adrp/ldr/br thunk. The complete image still needs execution by
+  the native Windows-on-ARM loader.
+- Specialized MinGW behaviors such as auto-import/runtime pseudo-relocations
+  and export renaming/filtering remain refused by name. DLL export-all mode,
+  definition-file output, reusable short-import libraries, and the
+  large-address-aware header toggle are implemented.
+
+Riscv64 GP-relative and TLS local-exec relaxation are implemented (phase 5
+above). Other optimizations bald does not perform are named where they would
+apply: riscv initial-exec and general-dynamic TLS sequences are kept as
+emitted, which is what GNU ld does with them as well.
 
 The real-world validation pass otherwise exercised a broad surface —
 C/C++/Rust, LTO through both plugins (incl. archive-member IR and

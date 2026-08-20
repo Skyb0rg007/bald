@@ -226,16 +226,14 @@ pub fn apply_relocs_arm64(
         // addend in ARM64_RELOC_ADDEND, so handling only UNSIGNED leaves the
         // common case wrong.
         let mut s = (target as i64 + addend) as u64;
-        if addend != 0 && r.is_extern() {
-            if let Some(sym) = obj.symbols.get(r.symbolnum() as usize) {
-                if sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
+        if addend != 0 && r.is_extern()
+            && let Some(sym) = obj.symbols.get(r.symbolnum() as usize)
+                && sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
                     let want = (sym.n_value as i64 + addend) as u64;
                     if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want) {
                         s = a;
                     }
                 }
-            }
-        }
 
         match rtype {
             // Resolved like an 8-byte absolute, except that the addend is
@@ -279,17 +277,15 @@ pub fn apply_relocs_arm64(
                 // Same rule as above, for the addend UNSIGNED keeps in its
                 // field rather than in a companion relocation.
                 let mut v = s.wrapping_add(implicit);
-                if implicit != 0 && r.is_extern() {
-                    if let Some(sym) = obj.symbols.get(r.symbolnum() as usize) {
-                        if sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
+                if implicit != 0 && r.is_extern()
+                    && let Some(sym) = obj.symbols.get(r.symbolnum() as usize)
+                        && sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
                             let want = sym.n_value.wrapping_add(implicit);
                             if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want)
                             {
                                 v = a;
                             }
                         }
-                    }
-                }
                 write_field(out, field, r.field_width(), v);
             }
             ARM64_RELOC_BRANCH26 => {
@@ -571,11 +567,10 @@ pub fn reloc_target(
             // A strong local definition is unique by construction, and a
             // non-external label is not in `globals` at all, so both keep the
             // direct path.
-            if sym.is_weak_def() && sym.is_ext() {
-                if let Some(&def) = globals.get(obj.sym_name(sym)) {
+            if sym.is_weak_def() && sym.is_ext()
+                && let Some(&def) = globals.get(obj.sym_name(sym)) {
                     return Ok(final_addr(out_secs, placements, objects, def));
                 }
-            }
             // Locally defined (possibly a private label): address within this
             // object.
             let def = Def::Section {

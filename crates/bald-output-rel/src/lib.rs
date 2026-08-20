@@ -274,7 +274,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                 if p.out_sec == DROPPED {
                     continue;
                 }
-                members.push(shndx_of[p.out_sec as usize] as u32);
+                members.push(shndx_of[p.out_sec as usize]);
                 rela_members.push(p.out_sec as usize);
             }
             let si = obj.sections[gsec as usize].sh_info as usize;
@@ -301,8 +301,8 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     // came out with zero entries where an inline function's address belonged.
     // Built on the first miss only, since most links discard nothing.
     let mut kept_by_name: Option<FxHashMap<&'static [u8], (u32, u64)>> = None;
-    let mut survivor = |kept: &mut Option<FxHashMap<&'static [u8], (u32, u64)>>,
-                        name: &'static [u8]|
+    let survivor = |kept: &mut Option<FxHashMap<&'static [u8], (u32, u64)>>,
+                    name: &'static [u8]|
      -> Option<(u32, u64)> {
         let map = kept.get_or_insert_with(|| {
             let mut map: FxHashMap<&'static [u8], (u32, u64)> = FxHashMap::default();
@@ -555,6 +555,43 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             out[dst..dst + bytes.len()].copy_from_slice(bytes);
         }
     }
+    // REL has no explicit addend. Rewriting a section-symbol relocation can
+    // change its addend when several input sections are concatenated, so put
+    // every final addend back into the relocation site before narrowing the
+    // table. Merely copying the input bytes is insufficient for that case.
+    if class32 {
+        for (i, relas) in out_relas.iter().enumerate() {
+            if outsecs[i].is_nobits() {
+                if relas.iter().any(|r| {
+                    i386_rel_addend_width(r.rtype()).is_some() && r.r_addend != 0
+                }) {
+                    bail!("cannot encode a nonzero i386 REL addend in NOBITS section {}",
+                        String::from_utf8_lossy(outsecs[i].name));
+                }
+                continue;
+            }
+            for rela in relas {
+                let Some(width) = i386_rel_addend_width(rela.rtype()) else {
+                    continue;
+                };
+                let rel_offset = rela.r_offset;
+                let at = (sec_off[i] + rel_offset) as usize;
+                let field = out.get_mut(at..at + width).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "i386 relocation at {:#x} is outside section {}",
+                        rel_offset,
+                        String::from_utf8_lossy(outsecs[i].name)
+                    )
+                })?;
+                match width {
+                    1 => field[0] = rela.r_addend as u8,
+                    2 => field.copy_from_slice(&(rela.r_addend as u16).to_le_bytes()),
+                    4 => field.copy_from_slice(&(rela.r_addend as u32).to_le_bytes()),
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
     // Merged property note contents (bin sized it; we fill it).
     if let Some(gp) = bin.gnu_property_sec {
         let o = sec_off[gp as usize] as usize;
@@ -569,14 +606,16 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             out[p + 8..p + 12].copy_from_slice(&value.to_le_bytes());
         }
     }
+    if let (Some(sec), Some(attributes)) = (bin.riscv_attributes_sec, &bin.riscv_attributes) {
+        let offset = sec_off[sec as usize] as usize;
+        out[offset..offset + attributes.len()].copy_from_slice(attributes);
+    }
     // Relocation tables, symtab, string tables.
     for (i, relas) in out_relas.iter().enumerate() {
         let o = rela_off[i] as usize;
         if class32 {
-            // Back to REL. The addend was read out of the section content
-            // when the input was widened, and the content still holds it —
-            // untouched, because a relocatable link copies rather than
-            // applies — so dropping the field here loses nothing.
+            // Back to REL. The final addend was written into the section
+            // content above, so it is now safe to drop the explicit field.
             let narrowed: Vec<Rel32> = relas.iter().map(Rel32::from).collect();
             let bytes: &[u8] = bytemuck::cast_slice(&narrowed);
             out[o..o + bytes.len()].copy_from_slice(bytes);
@@ -633,7 +672,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         e_entry: 0,
         e_phoff: 0,
         e_shoff: shoff,
-        e_flags: 0,
+        e_flags: bald_input::merged_e_flags(files, arch)?,
         e_ehsize: ehdr_size(arch) as u16,
         e_phentsize: 0,
         e_phnum: 0,
@@ -719,7 +758,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             sh_offset: rela_off[i],
             sh_size: relas.len() as u64 * rel_entsize,
             sh_link: symtab_shndx,
-            sh_info: shndx_of[i] as u32,
+            sh_info: shndx_of[i],
             sh_addralign: arch.word_size(),
             sh_entsize: rel_entsize,
         });

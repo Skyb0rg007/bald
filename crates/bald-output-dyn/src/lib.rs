@@ -148,11 +148,10 @@ pub fn write_dynamic(
             }
             _ => 0,
         };
-        if recording {
-            if let bald_resolve::Definition::Section(r) = g.def {
+        if recording
+            && let bald_resolve::Definition::Section(r) = g.def {
                 dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
             }
-        }
         dynsyms.push(Sym {
             st_name: name_off,
             st_info,

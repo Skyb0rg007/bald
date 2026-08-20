@@ -173,7 +173,11 @@ fn indr_target<'a>(obj: &'a MachoObject, sym: &Nlist64) -> &'a [u8] {
 const CU_RECORD: u64 = 32;
 
 /// Write the merged relocatable object.
-pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
+pub fn write(
+    output: &Path,
+    objects: &mut [MachoObject],
+    platform_version: (u32, u32, u32),
+) -> Result<()> {
     let arch = objects
         .first()
         .and_then(|o| Arch::from_cputype(o.cputype))
@@ -1266,12 +1270,13 @@ pub fn write(output: &Path, objects: &mut [MachoObject]) -> Result<()> {
         bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&sect));
     }
 
+    let (platform, minos, sdk) = platform_version;
     let bv = BuildVersionCommand {
         cmd: LC_BUILD_VERSION,
         cmdsize: BUILD_VERSION_CMD_SIZE,
-        platform: PLATFORM_MACOS,
-        minos: 11 << 16,
-        sdk: 11 << 16,
+        platform,
+        minos,
+        sdk,
         ntools: 0,
     };
     bald_macho_core::put(&mut buf, &mut off, bytemuck::bytes_of(&bv));

@@ -811,6 +811,9 @@ pub struct Layout {
     /// Merged .note.gnu.property section and its (pr_type, value) contents.
     pub gnu_property_sec: Option<u32>,
     pub gnu_properties: Vec<(u32, u32)>,
+    /// Merged RISC-V file attributes and their synthetic output section.
+    pub riscv_attributes_sec: Option<u32>,
+    pub riscv_attributes: Option<Vec<u8>>,
     /// PT_GNU_RELRO region (0 size if RELRO is off or inapplicable).
     pub relro_addr: u64,
     /// File offset of `relro_addr`. Not derivable from the address: a script
@@ -1017,7 +1020,7 @@ impl FragMap {
     #[inline]
     pub fn prepare_offset_map(&self) -> &'static [u32] {
         match self.bucket.get() {
-            Some(b) => *b,
+            Some(b) => b,
             None => self.build_bucket(),
         }
     }
@@ -1232,6 +1235,9 @@ pub struct Options<'a> {
     pub strip_debug: bool,
     /// Omit the static symbol and string tables entirely (-s).
     pub strip_all: bool,
+    /// `--gc-sections`: allocated SHF_MERGE sections are collected at
+    /// fragment granularity after ordinary input-section liveness settles.
+    pub gc_sections: bool,
     /// --incremental: pad every .text-class section's slot with growth
     /// slack so a future size-drifting edit can be patched in place.
     /// Costs output size; the padding rule is deterministic, so repeated

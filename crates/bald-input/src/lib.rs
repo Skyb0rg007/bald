@@ -78,6 +78,50 @@ const _: [(); 32] = [(); std::mem::size_of::<ComdatGroup>()];
 use bald_args::{Input, InputKind};
 use bald_elf::*;
 
+/// Merge RISC-V processor flags according to the ELF psABI. Capability bits
+/// accumulate, while fields that select an incompatible calling convention
+/// must match. Unknown bits are deliberately treated as ABI selectors: until
+/// their merge rule is known, accepting a disagreement would be unsafe.
+pub fn merge_riscv_eflags(flags: impl IntoIterator<Item = u32>) -> Result<u32> {
+    let union_mask = EF_RISCV_RVC | EF_RISCV_TSO;
+    let abi_mask = EF_RISCV_FLOAT_ABI | EF_RISCV_RVE | EF_RISCV_RV64ILP32;
+    let mut flags = flags.into_iter();
+    let Some(first) = flags.next() else {
+        return Ok(0);
+    };
+    let mut merged = first;
+    for next in flags {
+        if (first ^ next) & EF_RISCV_FLOAT_ABI != 0 {
+            bail!("incompatible RISC-V floating-point ABIs in input files");
+        }
+        if (first ^ next) & EF_RISCV_RVE != 0 {
+            bail!("cannot link RISC-V base and embedded ABIs together");
+        }
+        if (first ^ next) & EF_RISCV_RV64ILP32 != 0 {
+            bail!("cannot link RISC-V LP64 and RV64ILP32 ABIs together");
+        }
+        let known = union_mask | abi_mask;
+        if (first ^ next) & !known != 0 {
+            bail!("incompatible unknown RISC-V ELF header flags");
+        }
+        merged |= next & union_mask;
+    }
+    Ok(merged)
+}
+
+/// Processor-specific flags for the output image/object.
+pub fn merged_e_flags(files: &[FileRef], arch: Arch) -> Result<u32> {
+    let matching = files
+        .iter()
+        .filter(|f| f.e_machine == arch.e_machine())
+        .map(|f| f.e_flags);
+    if arch == Arch::Riscv64 {
+        merge_riscv_eflags(matching)
+    } else {
+        Ok(matching.into_iter().next().unwrap_or(0))
+    }
+}
+
 /// A thread-local bump arena handing out leaked, 8-byte-aligned byte ranges.
 /// Archive members are only 2-byte aligned, so each object's small structural
 /// tables (headers/symbols/relocations) must be copied to a naturally-aligned
@@ -536,12 +580,12 @@ where
 /// thousands of small objects serialize — and every byte the link later
 /// touches pays a page fault on top. A plain read has neither cost (measured
 /// >2x faster over 2000 small objects, before counting the avoided faults).
-/// Large files — archives above all — keep mmap: their unused members' pages
-/// are never faulted in at all, which reading would forfeit.
-/// Size of the optimistic read when the caller deliberately skipped stat.
-/// An object that exceeds this probe will be mmapped, so every speculative
-/// byte is otherwise wasted. This also tells the driver when the sampled
-/// input shape is large enough to prefer one size lookup over probing.
+/// > Large files — archives above all — keep mmap: their unused members' pages
+/// > are never faulted in at all, which reading would forfeit.
+/// > Size of the optimistic read when the caller deliberately skipped stat.
+/// > An object that exceeds this probe will be mmapped, so every speculative
+/// > byte is otherwise wasted. This also tells the driver when the sampled
+/// > input shape is large enough to prefer one size lookup over probing.
 pub const SMALL_READ_LIMIT: u64 = 4 * 1024;
 const PROBE: usize = SMALL_READ_LIMIT as usize;
 
@@ -1493,7 +1537,7 @@ impl ObjectFile {
         } else {
             ehdr.e_shstrndx as usize
         };
-        let shstrtab = section_data(data, sections, shstrndx, &name)?;
+        let shstrtab = section_data(data, sections, shstrndx, name)?;
 
         let mut symtab: Option<&Shdr> = None;
         let mut shndx_ext_hdr: Option<&Shdr> = None;
@@ -1608,7 +1652,7 @@ impl ObjectFile {
                     shnum
                 );
             }
-            strtab = section_data(data, sections, shdr.sh_link as usize, &name)?;
+            strtab = section_data(data, sections, shdr.sh_link as usize, name)?;
         }
 
         // GCC slim LTO objects (default -flto) carry only intermediate
@@ -1682,7 +1726,7 @@ impl ObjectFile {
                 if shdr.sh_flags & SHF_COMPRESSED == 0 && !is_zdebug {
                     continue;
                 }
-                let raw = section_data(data, sections, i, &name)?;
+                let raw = section_data(data, sections, i, name)?;
                 let (bytes, align) =
                     decompress_section(raw, shdr, is_zdebug).with_context(|| {
                         format!(
@@ -1935,7 +1979,7 @@ impl ObjectFile {
     pub fn section_name(&self, shdr: &Shdr) -> &'static [u8] {
         let off = (shdr as *const Shdr as usize).wrapping_sub(self.sections.as_ptr() as usize);
         let idx = off / std::mem::size_of::<Shdr>();
-        if off % std::mem::size_of::<Shdr>() == 0 && idx < self.sec_name_lens.len() {
+        if off.is_multiple_of(std::mem::size_of::<Shdr>()) && idx < self.sec_name_lens.len() {
             let start = shdr.sh_name as usize;
             let len = self.sec_name_lens[idx];
             // In bounds by construction for an eagerly measured length. A
@@ -2543,7 +2587,7 @@ impl RawInput {
     /// Object-like units (candidates for LTO claiming) expose their bytes.
     pub fn object_bytes(&self) -> Option<(&str, &'static [u8])> {
         match self {
-            RawInput::Object(obj) => Some((&obj.name, obj.data)),
+            RawInput::Object(obj) => Some((obj.name, obj.data)),
             RawInput::Lto(u) => Some((u.name, u.data)),
             RawInput::Member(u) => Some((u.name, u.data)),
             RawInput::Dso(_) => None,
@@ -2961,7 +3005,7 @@ pub fn materialize_pre_indexed(
     {
         par_collect_ok(objs.into_par_iter().map(|(i, f)| {
             let obj = match f {
-                LoadedFile::Eager(obj) => Ok(&*obj),
+                LoadedFile::Eager(obj) => Ok(obj),
                 // Served from the drain's pipeline when it got there first; the
                 // fallback keeps this correct if the pipeline is off or a slot
                 // was never filled.
@@ -2981,7 +3025,7 @@ pub fn materialize_pre_indexed(
     } else {
         objs.into_iter()
             .map(|(i, f)| match f {
-                LoadedFile::Eager(obj) => (i, &*obj),
+                LoadedFile::Eager(obj) => (i, obj),
                 _ => unreachable!(),
             })
             .collect()
@@ -3602,11 +3646,10 @@ fn find_library(name: &str, dirs: &[PathBuf], static_mode: bool) -> Result<PathB
     // GNU search order per directory: lib<name>.so then lib<name>.a
     // (reversed under -static, which forbids .so entirely).
     for dir in dirs {
-        if !static_mode {
-            if let Ok(so) = probe(dir.join(format!("lib{name}.so"))) {
+        if !static_mode
+            && let Ok(so) = probe(dir.join(format!("lib{name}.so"))) {
                 return Ok(so);
             }
-        }
         if let Ok(a) = probe(dir.join(format!("lib{name}.a"))) {
             return Ok(a);
         }

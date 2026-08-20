@@ -188,9 +188,9 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
             _mm_shuffle_epi8(_mm_loadu_si128(p.add(32) as *const __m128i), mask),
             _mm_shuffle_epi8(_mm_loadu_si128(p.add(48) as *const __m128i), mask),
         ];
-        for g in 0..16usize {
+        for (g, &round_constant) in k.iter().enumerate() {
             let c = g & 3;
-            let msg = _mm_add_epi32(m[c], k[g]);
+            let msg = _mm_add_epi32(m[c], round_constant);
             *state1 = _mm_sha256rnds2_epu32(*state1, *state0, msg);
             if (3..=14).contains(&g) {
                 let prev = (c + 3) & 3;

@@ -75,9 +75,14 @@ intentionally differs). The **exception directory** (`.pdata`) is
 registered and sorted so SEH / C++ unwinding works, and **DLLs** build with
 `-shared`: `/EXPORT:` directives from `.drectve` (i.e.
 `__declspec(dllexport)`) are gathered into a synthesized export table
-(`.edata`) with the IMAGE_FILE_DLL flag. The TLS data directory is wired to
+(`.edata`) with the IMAGE_FILE_DLL flag. `--export-all-symbols` can instead
+export all external definitions, while `--output-def` and `--out-implib`
+write a definition file and a reusable short-import library. The TLS data
+directory is wired to
 `_tls_used` when present (for `__declspec(thread)` data), and
-`--subsystem console|windows` selects the subsystem. The **ARM64** target
+`--subsystem console|windows` selects the subsystem. `--pdb` writes a
+deterministic PDB with per-object modules, public symbols, source checksums,
+and relocated line tables. The **ARM64** target
 runs the same pipeline (machine inferred from the objects) with the ARM64
 relocations — ADRP/ADD/LDR page-relative pairs, BRANCH26/19/14, ADDR64/
 ADDR32NB — an adrp/ldr/br import thunk, 8-byte RUNTIME_FUNCTIONs, and
@@ -89,7 +94,9 @@ multiple DLLs; real MinGW-w64 CRT C and C++ programs cover stdio, static
 archives and C++ exception unwinding; native TLS is checked across threads;
 and the Windows loader calls Bald DLL entry points, resolves function and data
 exports, and base-relocates same-address DLLs. ARM64 execution remains future
-work.
+work on a native Windows loader; a qemu carrier executes the emitted code,
+global and function-pointer relocations, and an import thunk after resolving
+its IAT slot.
 
 - Zero-copy mmap parsing, rayon-parallel throughout
 - Fused parallel copy + relocate into the output mmap
@@ -469,8 +476,9 @@ work.
   already does, or refused *by name* with the reason: an MRI script, a
   big-endian output, `--split-by-reloc` (for targets whose relocation tables
   cannot address more, and none of bald's are), `-Ur` (an a.out-era feature),
-  the PE import-library writers, the ARM and PowerPC options for
-  architectures bald does not target. A test walks all three help texts and
+  the remaining PE auto-import and pseudo-relocation modes, the ARM and
+  PowerPC options for architectures bald does not target. A test walks all
+  three help texts and
   fails if any of them reaches an unknown flag, which is also what guards
   the one-dash/two-dash spellings — GNU writes `-gc-sections`, lld's help
   writes `--Bstatic`, and both work here. `--copy-dt-needed-entries` and

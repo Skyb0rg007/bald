@@ -473,14 +473,19 @@ pub fn compute(
                         (roff as usize + rlen as usize).min(ebytes.len()),
                     );
                     let mut p = start;
-                    let mut emit = |from: usize, to: usize, seed: &mut u64| {
-                        for i in from.min(to)..to {
+                    let emit = |from: usize, to: usize, seed: &mut u64| {
+                        for (i, &byte) in ebytes
+                            .iter()
+                            .enumerate()
+                            .take(to)
+                            .skip(from.min(to))
+                        {
                             // Mask the FDE's CIE back-pointer (bytes 4..8):
                             // self-relative, position-dependent.
                             if is_fde && i >= start + 4 && i < start + 8 {
                                 continue;
                             }
-                            *seed = h(*seed, ebytes[i] as u64);
+                            *seed = h(*seed, byte as u64);
                         }
                     };
                     for r in erelas {
@@ -531,7 +536,7 @@ pub fn compute(
                         Target::Cand(j, off) => h(h(x, class[j as usize]), off),
                         Target::Stable(s) => h(x, s),
                         Target::Merge(tf, tx, off, extra) => {
-                            match merge_fragment(&files[tf as usize], tx, off) {
+                            match merge_fragment(files[tf as usize], tx, off) {
                                 Some((frag, delta)) => {
                                     let mut fh = h(h(6, delta), extra);
                                     for &b in frag {
@@ -643,12 +648,17 @@ pub fn compute(
                     (roff as usize + rlen as usize).min(ebytes.len()),
                 );
                 let mut p = start;
-                let mut push = |from: usize, to: usize, v: &mut Vec<u8>| {
-                    for i in from.min(to)..to {
+                let push = |from: usize, to: usize, v: &mut Vec<u8>| {
+                    for (i, &byte) in ebytes
+                        .iter()
+                        .enumerate()
+                        .take(to)
+                        .skip(from.min(to))
+                    {
                         if is_fde && i >= start + 4 && i < start + 8 {
                             continue; // FDE CIE back-pointer: position-dependent
                         }
-                        v.push(ebytes[i]);
+                        v.push(byte);
                     }
                 };
                 for r in erelas {
@@ -685,8 +695,8 @@ pub fn compute(
                 (Target::Merge(pf, px, po, pe), Target::Merge(qf, qx, qo, qe)) => {
                     pe == qe
                         && match (
-                            merge_fragment(&files[*pf as usize], *px, *po),
-                            merge_fragment(&files[*qf as usize], *qx, *qo),
+                            merge_fragment(files[*pf as usize], *px, *po),
+                            merge_fragment(files[*qf as usize], *qx, *qo),
                         ) {
                             (Some((fa, da)), Some((fb, db))) => fa == fb && da == db,
                             // Both unlocatable at the same offset: treat as equal

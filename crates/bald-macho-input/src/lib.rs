@@ -322,14 +322,14 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
         if off + 8 > data.len() {
             bail!("{name}: truncated load commands");
         }
-        let lc: LoadCommand = read_at(&data, off, "load command")?;
+        let lc: LoadCommand = read_at(data, off, "load command")?;
         let cmdsize = lc.cmdsize as usize;
         if cmdsize < 8 || off + cmdsize > data.len() {
             bail!("{name}: bad load command size");
         }
         match lc.cmd {
             LC_ID_DYLIB => {
-                let dc: DylibCommand = read_at(&data, off, "LC_ID_DYLIB")?;
+                let dc: DylibCommand = read_at(data, off, "LC_ID_DYLIB")?;
                 compatibility_version = dc.compatibility_version;
                 current_version = dc.current_version;
                 let nstart = off + dc.name_off as usize;
@@ -340,15 +340,15 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
                 }
             }
             LC_DYLD_INFO_ONLY | LC_DYLD_INFO => {
-                let di: DyldInfoCommand = read_at(&data, off, "LC_DYLD_INFO")?;
+                let di: DyldInfoCommand = read_at(data, off, "LC_DYLD_INFO")?;
                 if di.export_size > 0 {
                     let s = di.export_off as usize;
-                    let e = array_bounds(&data, s, di.export_size as usize, 1, "export trie")?;
+                    let e = array_bounds(data, s, di.export_size as usize, 1, "export trie")?;
                     decode_export_trie(&data[s..e], &mut exports);
                 }
             }
             LC_SYMTAB => {
-                let st: SymtabCommand = read_at(&data, off, "LC_SYMTAB")?;
+                let st: SymtabCommand = read_at(data, off, "LC_SYMTAB")?;
                 symtab = Some((
                     st.symoff as usize,
                     st.nsyms as usize,
@@ -364,10 +364,10 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
     // If the export trie was empty, fall back to external-defined symtab
     // entries (e.g. a stripped-info dylib).
     if let Some((symoff, nsyms, stroff, strsize)) = symtab.filter(|_| exports.is_empty()) {
-        array_bounds(&data, symoff, nsyms, 16, "dylib symbol table")?;
-        let strtab_end = array_bounds(&data, stroff, strsize, 1, "dylib string table")?;
+        array_bounds(data, symoff, nsyms, 16, "dylib symbol table")?;
+        let strtab_end = array_bounds(data, stroff, strsize, 1, "dylib string table")?;
         for i in 0..nsyms {
-            let sym: Nlist64 = read_at(&data, symoff + i * 16, "dylib symbol")?;
+            let sym: Nlist64 = read_at(data, symoff + i * 16, "dylib symbol")?;
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
                 continue;
             }
@@ -460,7 +460,7 @@ fn decode_export_trie(blob: &[u8], out: &mut Vec<Vec<u8>>) {
 // turns bytes into a MachoObject.
 
 pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
-    if !is_macho(&data) || data.len() < 32 {
+    if !is_macho(data) || data.len() < 32 {
         bail!("{name}: not a 64-bit Mach-O object");
     }
     // pod_read_unaligned, not from_bytes: a slice of a universal file
@@ -486,23 +486,23 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
         if off + 8 > data.len() {
             bail!("{name}: truncated load commands");
         }
-        let lc: LoadCommand = read_at(&data, off, "load command")?;
+        let lc: LoadCommand = read_at(data, off, "load command")?;
         let cmdsize = lc.cmdsize as usize;
         if cmdsize < 8 || off + cmdsize > data.len() {
             bail!("{name}: bad load command size");
         }
         match lc.cmd {
             LC_SEGMENT_64 => {
-                let seg: SegmentCommand64 = read_at(&data, off, "LC_SEGMENT_64")?;
+                let seg: SegmentCommand64 = read_at(data, off, "LC_SEGMENT_64")?;
                 let mut so = off + 72;
                 for _ in 0..seg.nsects {
-                    let sc: Section64 = read_at(&data, so, "Mach-O section header")?;
+                    let sc: Section64 = read_at(data, so, "Mach-O section header")?;
                     let nreloc = sc.nreloc as usize;
                     let ro = sc.reloff as usize;
-                    array_bounds(&data, ro, nreloc, 8, "relocations")?;
+                    array_bounds(data, ro, nreloc, 8, "relocations")?;
                     let mut relocs = Vec::with_capacity(nreloc);
                     for k in 0..nreloc {
-                        relocs.push(read_at::<RelocationInfo>(&data, ro + k * 8, "relocation")?);
+                        relocs.push(read_at::<RelocationInfo>(data, ro + k * 8, "relocation")?);
                     }
                     // A non-zerofill section's bytes must lie within the file so
                     // section_bytes() can slice them without a bounds check.
@@ -512,7 +512,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
                     );
                     if !zerofill && sc.size != 0 {
                         array_bounds(
-                            &data,
+                            data,
                             sc.offset as usize,
                             sc.size as usize,
                             1,
@@ -539,7 +539,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
             LC_LINKER_OPTION => {
                 // count, then that many NUL-terminated strings, padded to
                 // cmdsize. Bounds come from cmdsize, which was checked above.
-                let n = read_at::<u32>(&data, off + 8, "LC_LINKER_OPTION count")? as usize;
+                let n = read_at::<u32>(data, off + 8, "LC_LINKER_OPTION count")? as usize;
                 let mut p = off + 12;
                 let end = off + cmdsize;
                 let mut args = Vec::with_capacity(n.min(16));
@@ -559,18 +559,18 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
                 }
             }
             LC_SYMTAB => {
-                let st: SymtabCommand = read_at(&data, off, "LC_SYMTAB")?;
+                let st: SymtabCommand = read_at(data, off, "LC_SYMTAB")?;
                 let nsyms = st.nsyms as usize;
                 let sy = st.symoff as usize;
-                array_bounds(&data, sy, nsyms, 16, "symbol table")?;
+                array_bounds(data, sy, nsyms, 16, "symbol table")?;
                 symbols.reserve(nsyms);
                 for k in 0..nsyms {
-                    symbols.push(read_at::<Nlist64>(&data, sy + k * 16, "symbol")?);
+                    symbols.push(read_at::<Nlist64>(data, sy + k * 16, "symbol")?);
                 }
                 strtab_off = st.stroff as usize;
                 strtab_len = st.strsize as usize;
                 // The string table must lie within the file; sym_name indexes it.
-                array_bounds(&data, strtab_off, strtab_len, 1, "string table")?;
+                array_bounds(data, strtab_off, strtab_len, 1, "string table")?;
             }
             _ => {}
         }
@@ -771,11 +771,10 @@ fn parse_tbd_text(
             doc_index += 1;
             // `--- !tapi-tbd-v2` / `-v3`; a bare `--- !tapi-tbd` carries its
             // version in the `tbd-version:` key below.
-            if let Some(v) = line.split("!tapi-tbd-v").nth(1) {
-                if let Ok(n) = v.trim().parse::<u32>() {
+            if let Some(v) = line.split("!tapi-tbd-v").nth(1)
+                && let Ok(n) = v.trim().parse::<u32>() {
                     tbd_version = n;
                 }
-            }
             continue;
         }
         let trimmed = line.trim_start();
@@ -783,16 +782,14 @@ fn parse_tbd_text(
         if top_level {
             in_exports = matches!(trimmed, "exports:" | "reexports:");
             in_reex_libs = trimmed == "reexported-libraries:";
-            if let Some(v) = trimmed.strip_prefix("tbd-version:") {
-                if let Ok(n) = v.trim().parse::<u32>() {
+            if let Some(v) = trimmed.strip_prefix("tbd-version:")
+                && let Ok(n) = v.trim().parse::<u32>() {
                     tbd_version = n;
                 }
-            }
-            if let Some(v) = trimmed.strip_prefix("install-name:") {
-                if install_name.is_none() {
+            if let Some(v) = trimmed.strip_prefix("install-name:")
+                && install_name.is_none() {
                     install_name = Some(unquote(v));
                 }
-            }
             // A client records these in its LC_LOAD_DYLIB and dyld enforces
             // them at load time. Written dotted-decimal, and a stub may give
             // only a major ("1319").
@@ -1341,7 +1338,7 @@ fn cstr_at(sec: &[u8], off: usize) -> Option<String> {
 
 /// Advance past one attribute value. Returns None for any form whose size
 /// cannot be determined, which aborts the whole read rather than desynchronise.
-fn skip_form(p: &mut Cur, form: u64, version: u16) -> Option<()> {
+fn skip_form(p: &mut Cur, form: u64, _version: u16) -> Option<()> {
     let n = match form {
         0x01 => 8,                           // addr (64-bit targets only, as here)
         0x0b | 0x21_00 => 1,                 // data1
@@ -1370,7 +1367,7 @@ fn skip_form(p: &mut Cur, form: u64, version: u16) -> Option<()> {
         0x16 => {
             // indirect: the form itself is in the data
             let f = p.uleb()?;
-            return skip_form(p, f, version);
+            return skip_form(p, f, _version);
         }
         0x18 => {
             let n = p.uleb()?;

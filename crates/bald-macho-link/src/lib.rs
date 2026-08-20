@@ -283,9 +283,6 @@ pub fn link(
 
     let mut out_secs: Vec<OutSec> = Vec::new();
     let mut sec_index: FxHashMap<(String, String), usize> = FxHashMap::default();
-    // placements[obj][sect] = Placement
-    let mut placements: Vec<Vec<Option<Placement>>> = Vec::with_capacity(objects.len());
-
     // -order_file: which atoms are laid out first.
     //
     // Merging follows this order, so an atom named early lands early within
@@ -1097,9 +1094,9 @@ pub fn link(
     let const_data = |sec: &OutSec| -> bool {
         sec.segname == "__DATA_CONST" || matches!(sec.sectname.as_str(), "__got" | "__auth_got")
     };
-    for i in 0..out_secs.len() {
-        if out_secs[i].segname != "__TEXT" && const_data(&out_secs[i]) {
-            out_secs[i].segname = "__DATA_CONST".to_string();
+    for sec in &mut out_secs {
+        if sec.segname != "__TEXT" && const_data(sec) {
+            sec.segname = "__DATA_CONST".to_string();
         }
     }
 
@@ -1177,7 +1174,7 @@ pub fn link(
     } else {
         DYLD_INFO_CMD_SIZE
     };
-    let rpaths_sz = rpaths_size(&opts.rpaths);
+    let rpaths_sz = rpaths_size(opts.rpaths);
     if dylib {
         sizeofcmds +=
             dyld_meta_size + load_dylibs_size + rpaths_sz + if bundle { 0 } else { id_dylib_size };
@@ -1330,8 +1327,6 @@ pub fn link(
     // filesize = vmsize made a Rust binary 13 MB against rustc's 0.5 MB —
     // 11.9 MB of it literal zeros for __bss — because every zerofill byte
     // became a file byte.
-    let data_filesize = data_segs.last().map(|s| s.filesize).unwrap_or(0);
-
     // --- Stub / GOT addresses and the import→address maps. -----------------
     let stubs_addr = stubs_sec.map(|i| out_secs[i].addr).unwrap_or(0);
     let got_addr = got_sec.map(|i| out_secs[i].addr).unwrap_or(0);
@@ -2079,9 +2074,10 @@ pub fn link(
         // INDIRECT_SYMBOL_LOCAL is the marker for "this slot is a local
         // pointer, there is no symtab index here"; without it the table would
         // be short and every consumer would misread the section.
-        for _ in &local_got_names {
-            indirect.push(INDIRECT_SYMBOL_LOCAL);
-        }
+        indirect.extend(std::iter::repeat_n(
+            INDIRECT_SYMBOL_LOCAL,
+            local_got_names.len(),
+        ));
     }
     // __thread_ptrs is an indirect-pointer section too (type
     // S_THREAD_LOCAL_VARIABLE_POINTERS), so it needs its own run of entries
@@ -2166,6 +2162,7 @@ pub fn link(
         flat_namespace: opts.flat_namespace,
         compatibility_version: opts.compatibility_version,
         current_version: opts.current_version,
+        platform_version: opts.platform_version,
         dylib,
         dynamic_exe,
         install_name: &install_name,

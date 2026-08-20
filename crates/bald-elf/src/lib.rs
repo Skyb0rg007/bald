@@ -226,6 +226,16 @@ pub const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 /// `#pragma comment(lib, ...)`. bald resolves against the link line, so it
 /// reports these rather than obeying them.
 pub const SHT_LLVM_DEPENDENT_LIBRARIES: u32 = 0x6fff_4c04;
+/// RISC-V psABI object attributes (`.riscv.attributes`).
+pub const SHT_RISCV_ATTRIBUTES: u32 = 0x7000_0003;
+
+// RISC-V ELF header flags. RVC and TSO describe capabilities and merge by
+// union; the remaining public ABI fields must agree across every input.
+pub const EF_RISCV_RVC: u32 = 0x0001;
+pub const EF_RISCV_FLOAT_ABI: u32 = 0x0006;
+pub const EF_RISCV_RVE: u32 = 0x0008;
+pub const EF_RISCV_TSO: u32 = 0x0010;
+pub const EF_RISCV_RV64ILP32: u32 = 0x0020;
 
 // Section flags
 pub const SHF_WRITE: u64 = 1 << 0;
@@ -555,6 +565,18 @@ pub const R_386_TLS_DESC_CALL: u32 = 40;
 pub const R_386_TLS_DESC: u32 = 41;
 pub const R_386_IRELATIVE: u32 = 42;
 pub const R_386_GOT32X: u32 = 43;
+
+/// Width of the implicit addend stored at an i386 REL relocation site.
+/// Instruction-marker relocations do not occupy a field of their own.
+pub fn i386_rel_addend_width(rtype: u32) -> Option<usize> {
+    Some(match rtype {
+        R_386_NONE | R_386_TLS_DESC_CALL | R_386_TLS_GD_PUSH | R_386_TLS_GD_POP
+        | R_386_TLS_LDM_PUSH | R_386_TLS_LDM_POP => return None,
+        R_386_8 | R_386_PC8 => 1,
+        R_386_16 | R_386_PC16 => 2,
+        _ => 4,
+    })
+}
 
 pub const R_X86_64_RELATIVE: u32 = 8;
 pub const R_X86_64_IRELATIVE: u32 = 37;
@@ -1126,7 +1148,7 @@ pub fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
     let mut i = 0usize;
     while i < addrs.len() {
         let base = addrs[i];
-        debug_assert!(base % 8 == 0, "RELR address {base:#x} not 8-aligned");
+        debug_assert!(base.is_multiple_of(8), "RELR address {base:#x} not 8-aligned");
         // Emit the address word; it consumes addrs[i] and sets the cursor
         // to the slot AFTER it.
         out.push(base);
@@ -1140,7 +1162,7 @@ pub fn encode_relr(addrs: &mut [u64]) -> Vec<u64> {
             let window_end = cursor + 63 * 8;
             while i < addrs.len() && addrs[i] < window_end {
                 let a = addrs[i];
-                debug_assert!(a % 8 == 0, "RELR address {a:#x} not 8-aligned");
+                debug_assert!(a.is_multiple_of(8), "RELR address {a:#x} not 8-aligned");
                 let bit = (a - cursor) / 8;
                 bitmap |= 1u64 << bit;
                 i += 1;
@@ -1186,6 +1208,61 @@ fn decode_relr(words: &[u64]) -> Vec<u64> {
         }
     }
     out
+}
+
+/// Fill padding inside an executable section with no-ops.
+///
+/// Zeroes are not padding in a code section: a disassembler walking the
+/// bytes decodes them (`add %al,(%rax)` on x86-64) and, when the gap is not
+/// a multiple of that instruction's length, walks off the end of it and
+/// desynchronises from the real instructions that follow. The kernel's
+/// objtool reads `vmlinux.o` exactly that way and reported "can't find
+/// starting instruction" for the first function after such a gap. ld fills
+/// with the architecture's no-ops, and so does this.
+pub fn code_fill(arch: Arch, dst: &mut [u8]) {
+    match arch {
+        // The multi-byte no-ops binutils emits, longest first. Ten is the
+        // longest form it uses, and a 13-byte gap comes out as 10 + 3 —
+        // which is what ld writes.
+        Arch::X86_64 | Arch::X86 => {
+            const NOPS: [&[u8]; 10] = [
+                &[0x90],
+                &[0x66, 0x90],
+                &[0x0f, 0x1f, 0x00],
+                &[0x0f, 0x1f, 0x40, 0x00],
+                &[0x0f, 0x1f, 0x44, 0x00, 0x00],
+                &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+                &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
+                &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+                &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+                &[0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+            ];
+            let mut at = 0;
+            while at < dst.len() {
+                let take = (dst.len() - at).min(NOPS.len());
+                let nop = NOPS[take - 1];
+                dst[at..at + nop.len()].copy_from_slice(nop);
+                at += nop.len();
+            }
+        }
+        // Fixed-width instructions: a whole number of no-ops, and anything
+        // left over (which a 4-byte-aligned section never has) stays zero.
+        Arch::Aarch64 | Arch::Riscv64 => {
+            let nop: [u8; 4] = match arch {
+                Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
+                _ => 0x0000_0013u32.to_le_bytes(),
+            };
+            let mut chunks = dst.chunks_exact_mut(4);
+            for c in &mut chunks {
+                c.copy_from_slice(&nop);
+            }
+            // riscv has a two-byte no-op; aarch64 has nothing to say here.
+            let tail = chunks.into_remainder();
+            if arch == Arch::Riscv64 && tail.len() >= 2 {
+                tail[..2].copy_from_slice(&[0x01, 0x00]);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1285,60 +1362,5 @@ mod relr_tests {
             "RELR not compact: {} words for {n} relocs",
             words.len()
         );
-    }
-}
-
-/// Fill padding inside an executable section with no-ops.
-///
-/// Zeroes are not padding in a code section: a disassembler walking the
-/// bytes decodes them (`add %al,(%rax)` on x86-64) and, when the gap is not
-/// a multiple of that instruction's length, walks off the end of it and
-/// desynchronises from the real instructions that follow. The kernel's
-/// objtool reads `vmlinux.o` exactly that way and reported "can't find
-/// starting instruction" for the first function after such a gap. ld fills
-/// with the architecture's no-ops, and so does this.
-pub fn code_fill(arch: Arch, dst: &mut [u8]) {
-    match arch {
-        // The multi-byte no-ops binutils emits, longest first. Ten is the
-        // longest form it uses, and a 13-byte gap comes out as 10 + 3 —
-        // which is what ld writes.
-        Arch::X86_64 | Arch::X86 => {
-            const NOPS: [&[u8]; 10] = [
-                &[0x90],
-                &[0x66, 0x90],
-                &[0x0f, 0x1f, 0x00],
-                &[0x0f, 0x1f, 0x40, 0x00],
-                &[0x0f, 0x1f, 0x44, 0x00, 0x00],
-                &[0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
-                &[0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
-                &[0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-                &[0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-                &[0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
-            ];
-            let mut at = 0;
-            while at < dst.len() {
-                let take = (dst.len() - at).min(NOPS.len());
-                let nop = NOPS[take - 1];
-                dst[at..at + nop.len()].copy_from_slice(nop);
-                at += nop.len();
-            }
-        }
-        // Fixed-width instructions: a whole number of no-ops, and anything
-        // left over (which a 4-byte-aligned section never has) stays zero.
-        Arch::Aarch64 | Arch::Riscv64 => {
-            let nop: [u8; 4] = match arch {
-                Arch::Aarch64 => 0xd503_201fu32.to_le_bytes(),
-                _ => 0x0000_0013u32.to_le_bytes(),
-            };
-            let mut chunks = dst.chunks_exact_mut(4);
-            for c in &mut chunks {
-                c.copy_from_slice(&nop);
-            }
-            // riscv has a two-byte no-op; aarch64 has nothing to say here.
-            let tail = chunks.into_remainder();
-            if arch == Arch::Riscv64 && tail.len() >= 2 {
-                tail[..2].copy_from_slice(&[0x01, 0x00]);
-            }
-        }
     }
 }

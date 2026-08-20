@@ -328,11 +328,10 @@ impl<'a> CoffObject<'a> {
             // "/<decimal offset>" into the string table (long section names).
             let s = &sh.name[1..];
             let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
-            if let Ok(txt) = std::str::from_utf8(&s[..end]) {
-                if let Ok(off) = txt.parse::<usize>() {
+            if let Ok(txt) = std::str::from_utf8(&s[..end])
+                && let Ok(off) = txt.parse::<usize>() {
                     return self.string_at(self.string_table_off + off);
                 }
-            }
         }
         let end = sh.name.iter().position(|&c| c == 0).unwrap_or(8);
         &sh.name[..end]

@@ -240,9 +240,12 @@ impl BuildId {
 fn check_input_format(name: &str) -> Result<bool> {
     match name {
         "binary" => Ok(true),
-        "default" | "elf64-x86-64" | "elf64-littleaarch64" | "elf64-littleriscv" | "elf64-x86-64-freebsd" => {
-            Ok(false)
-        }
+        "default"
+        | "elf32-i386"
+        | "elf64-x86-64"
+        | "elf64-littleaarch64"
+        | "elf64-littleriscv"
+        | "elf64-x86-64-freebsd" => Ok(false),
         other => bail!("-b {other}: unsupported input format"),
     }
 }
@@ -278,8 +281,8 @@ fn take_aux_files() -> Vec<PathBuf> {
 
 fn read_symbol_list(path: &str) -> Result<Vec<Vec<u8>>> {
     note_aux_file(path);
-    let text = std::fs::read(path)
-        .with_context(|| format!("reading --retain-symbols-file {path}"))?;
+    let text =
+        std::fs::read(path).with_context(|| format!("reading --retain-symbols-file {path}"))?;
     Ok(text
         .split(|&b| b == b'\n')
         // A `#` comment is lld's convention for the ordering file, and a
@@ -332,7 +335,11 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
     let byte = *b.get(*at)?;
     match byte {
         b'{' | b'[' => {
-            let (close, is_object) = if byte == b'{' { (b'}', true) } else { (b']', false) };
+            let (close, is_object) = if byte == b'{' {
+                (b'}', true)
+            } else {
+                (b']', false)
+            };
             *at += 1;
             loop {
                 while *at < b.len() && b[*at].is_ascii_whitespace() {
@@ -397,7 +404,8 @@ fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
         b'-' | b'0'..=b'9' => {
             let start = *at;
             *at += 1;
-            while *at < b.len() && matches!(b[*at], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-') {
+            while *at < b.len() && matches!(b[*at], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+            {
                 *at += 1;
             }
             (*at > start + usize::from(byte == b'-')).then_some(())
@@ -708,6 +716,12 @@ pub struct Args {
     /// explicit `-L` for the SDK, so a link driven by `cc` finds nothing
     /// without it.
     pub syslibroot: Option<PathBuf>,
+    /// GNU `--sysroot`: expands `-L=...`, `-L$SYSROOT/...`, and linker-script
+    /// SEARCH_DIR entries using those spellings.
+    pub sysroot: Option<PathBuf>,
+    /// `-platform_version <platform> <min> <sdk>`, packed exactly as
+    /// LC_BUILD_VERSION stores it: (platform id, minimum OS, SDK).
+    pub platform_version: (u32, u32, u32),
     /// ld64's `-no_fixup_chains`: fall back to the classic LC_DYLD_INFO
     /// opcode streams. Chained fixups are the DEFAULT, as in ld64; this is the
     /// escape hatch, and the only thing that still exercises the opcode
@@ -888,6 +902,25 @@ pub struct Args {
     pub check_sections: bool,
     /// --subsystem <name>: Windows PE subsystem (console/windows/...).
     pub subsystem: Option<String>,
+    /// PE32+ optional-header controls. They are harmless for other formats
+    /// and retain the Windows defaults until the corresponding GNU option is
+    /// present.
+    pub pe_stack_reserve: u64,
+    pub pe_stack_commit: u64,
+    pub pe_heap_reserve: u64,
+    pub pe_heap_commit: u64,
+    pub pe_os_version: (u16, u16),
+    pub pe_image_version: (u16, u16),
+    pub pe_subsystem_version: (u16, u16),
+    pub pe_file_alignment: u32,
+    pub pe_section_alignment: u32,
+    /// `--pdb FILE`: emit a PE CodeView record and the matching PDB file.
+    pub pdb: Option<PathBuf>,
+    /// MinGW DLL side outputs and automatic export selection.
+    pub out_implib: Option<PathBuf>,
+    pub output_def: Option<PathBuf>,
+    pub export_all_symbols: bool,
+    pub pe_large_address_aware: bool,
     /// -r/--relocatable: merge inputs into one relocatable object instead of
     /// producing an executable image.
     pub relocatable: bool,
@@ -1105,6 +1138,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut no_fixup_chains = false;
     let mut exported_symbols: Option<Vec<String>> = None;
     let mut syslibroot: Option<PathBuf> = None;
+    let mut sysroot: Option<PathBuf> = None;
+    let mut platform_version = (1, 11 << 16, 11 << 16); // macOS 11 fallback
     let mut version_script: Option<bald_version_script::VersionScript> = None;
     let mut version_text: Vec<String> = Vec::new();
     let mut dynamic_list: Option<bald_version_script::DynamicList> = None;
@@ -1185,6 +1220,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut script_entry: Option<String> = None;
     let mut entry_explicit = false;
     let mut subsystem: Option<String> = None;
+    let mut pe_stack_reserve = 0x10_0000;
+    let mut pe_stack_commit = 0x1000;
+    let mut pe_heap_reserve = 0x10_0000;
+    let mut pe_heap_commit = 0x1000;
+    let mut pe_os_version = (6, 0);
+    let mut pe_image_version = (0, 0);
+    let mut pe_subsystem_version = (6, 0);
+    let mut pe_file_alignment = 0x200;
+    let mut pe_section_alignment = 0x1000;
+    let mut pdb: Option<PathBuf> = None;
+    let mut out_implib: Option<PathBuf> = None;
+    let mut output_def: Option<PathBuf> = None;
+    let mut export_all_symbols = false;
+    let mut pe_large_address_aware = true;
     let mut relocatable = false;
     let mut plugin: Option<String> = None;
     let mut plugin_opts: Vec<String> = Vec::new();
@@ -1225,7 +1274,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // symbol at runtime; the search is the same, and bald does not
             // yet distinguish weak imports here.
             "-framework" | "-weak_framework" => inputs.push(Input {
-                kind: InputKind::Framework(next(&arg)?.to_string()),
+                kind: InputKind::Framework(next(arg)?.to_string()),
                 as_needed,
                 weak: arg == "-weak_framework",
                 whole_archive,
@@ -1237,7 +1286,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // embeds the file; every other name is the ELF this linker
             // reads anyway, and a name for another target is refused rather
             // than silently ignored.
-            "-b" | "--format" => binary_format = check_input_format(&next(&arg)?)?,
+            "-b" | "--format" => binary_format = check_input_format(next(arg)?)?,
             s if s.starts_with("--format=") => {
                 binary_format = check_input_format(&s["--format=".len()..])?
             }
@@ -1289,7 +1338,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // drivers can invoke us.
             "-pie" | "--pic-executable" => pie = true,
             "-no-pie" | "--no-pie" => pie = false,
-            "-shared" | "--shared" | "-Bshareable" => shared = true,
+            "-shared" | "--shared" | "-Bshareable" | "--dll" => shared = true,
             // Mach-O spellings: -dylib builds a shared library; -install_name
             // is its recorded id (the DT_SONAME analogue).
             // Mach-O whole-archive spellings. GNU ld's --whole-archive is a
@@ -1367,13 +1416,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 // selecting a slice of a universal input has to happen before
                 // any object is parsed, and there is nothing else to go on
                 // when every input is universal.
-                arch = Some(next(&arg)?.to_string());
+                arch = Some(next(arg)?.to_string());
             }
             "-platform_version" => {
                 // clang's Mach-O driver passes: -platform_version <plat> <min> <sdk>
-                next(&arg)?;
-                next(&arg)?;
-                next(&arg)?;
+                let platform = parse_macho_platform(next(arg)?)?;
+                let minos = parse_dylib_version(next(arg)?)?;
+                let sdk = parse_dylib_version(next(arg)?)?;
+                platform_version = (platform, minos, sdk);
             }
             "-soname" | "-h" | "--soname" => soname = Some(next(arg)?.to_string()),
             "-E" | "--export-dynamic" | "-export-dynamic" => export_dynamic = true,
@@ -1461,8 +1511,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // arrives at the linker as `-dylib_compatibility_version`. Only
             // the bare forms were handled, so every driver-built versioned
             // dylib — which is how a Makefile or CMake builds one — failed.
-            "-compatibility_version" | "-dylib_compatibility_version" => compatibility_version = Some(parse_dylib_version(&next(arg)?)?),
-            "-current_version" | "-dylib_current_version" => current_version = Some(parse_dylib_version(&next(arg)?)?),
+            "-compatibility_version" | "-dylib_compatibility_version" => compatibility_version = Some(parse_dylib_version(next(arg)?)?),
+            "-current_version" | "-dylib_current_version" => current_version = Some(parse_dylib_version(next(arg)?)?),
             // Export nothing: the same mechanism as an empty -exported_symbols_list.
             "-no_exported_symbols" => exported_symbols = Some(Vec::new()),
             // Xcode passes -dependency_info on every link and reads the file
@@ -1504,8 +1554,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "-segprot" => {
                 let seg = next(arg)?.to_string();
-                let mx = parse_prot(&next(arg)?)?;
-                let ip = parse_prot(&next(arg)?)?;
+                let mx = parse_prot(next(arg)?)?;
+                let ip = parse_prot(next(arg)?)?;
                 segprot.push((seg, mx, ip));
             }
             "-sectcreate" | "-segcreate" => {
@@ -1584,7 +1634,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // not there yet) is an rpath. That is ld's own rule, decided by
             // one stat.
             "-R" => {
-                let v = next(&arg)?.to_string();
+                let v = next(arg)?.to_string();
                 let path = Path::new(&v);
                 if path.is_file() {
                     just_symbols.push(v);
@@ -1592,17 +1642,17 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     rpath.push(v);
                 }
             }
-            "--just-symbols" => just_symbols.push(next(&arg)?.to_string()),
+            "--just-symbols" => just_symbols.push(next(arg)?.to_string()),
             s if s.starts_with("--just-symbols=") => {
                 just_symbols.push(s["--just-symbols=".len()..].to_string())
             }
             "--version-script" => {
-                load_version_script(&next(&arg)?, &mut version_text, &mut aux_hash)?
+                load_version_script(next(arg)?, &mut version_text, &mut aux_hash)?
             }
             // Both families feed one list; only --dynamic-list* also makes a
             // shared library bind its unlisted exports directly.
             "--dynamic-list" => {
-                load_dynamic_list(&next(&arg)?, &mut dynamic_list, &mut aux_hash)?;
+                load_dynamic_list(next(arg)?, &mut dynamic_list, &mut aux_hash)?;
                 dynamic_list_symbolic = true;
                 dynamic_list_explicit = true;
             }
@@ -1627,11 +1677,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 let pattern = next(arg)?;
                 dynamic_list
                     .get_or_insert_with(Default::default)
-                    .add_str(&pattern);
+                    .add_str(pattern);
                 dynamic_list_explicit = true;
             }
             "--export-dynamic-symbol-list" => {
-                load_dynamic_list(&next(&arg)?, &mut dynamic_list, &mut aux_hash)?;
+                load_dynamic_list(next(arg)?, &mut dynamic_list, &mut aux_hash)?;
                 dynamic_list_explicit = true;
             }
             s if s.starts_with("--unresolved-symbols=") => {
@@ -1643,7 +1693,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // -rpath-link only affects link-time DSO resolution (not recorded in
             // the output); our -L search already covers that, so consume + ignore.
             "-rpath-link" | "--rpath-link" => {
-                next(&arg)?;
+                next(arg)?;
             }
             "--enable-new-dtags" | "--disable-new-dtags" => {} // we always emit DT_RUNPATH
             // Static PIE: no PT_INTERP is emitted anyway when no DSO is on
@@ -1686,25 +1736,25 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("--orphan-handling=") => {
                 orphan_handling = parse_orphan_handling(&s["--orphan-handling=".len()..])?
             }
-            "--orphan-handling" => orphan_handling = parse_orphan_handling(&next(&arg)?)?,
+            "--orphan-handling" => orphan_handling = parse_orphan_handling(next(arg)?)?,
             s if s.starts_with("--dependency-file=") => {
                 dependency_file = Some(PathBuf::from(&s["--dependency-file=".len()..]))
             }
-            "--dependency-file" => dependency_file = Some(PathBuf::from(next(&arg)?.to_string())),
+            "--dependency-file" => dependency_file = Some(PathBuf::from(next(arg)?.to_string())),
             // Audit and filter libraries: names the loader acts on, carried
             // into .dynamic and nothing more.
-            "--audit" | "-P" => audit.push(next(&arg)?.to_string()),
+            "--audit" | "-P" => audit.push(next(arg)?.to_string()),
             s if s.starts_with("--audit=") => audit.push(s["--audit=".len()..].to_string()),
-            "--depaudit" => depaudit.push(next(&arg)?.to_string()),
+            "--depaudit" => depaudit.push(next(arg)?.to_string()),
             s if s.starts_with("--depaudit=") => {
                 depaudit.push(s["--depaudit=".len()..].to_string())
             }
             // `--filter` only: `-F` is ld's short form for it, but it is also
             // ld64's framework search path, which the Mach-O side of this
             // linker takes and drivers pass far more often.
-            "--filter" => filter.push(next(&arg)?.to_string()),
+            "--filter" => filter.push(next(arg)?.to_string()),
             s if s.starts_with("--filter=") => filter.push(s["--filter=".len()..].to_string()),
-            "--auxiliary" | "-f" => auxiliary.push(next(&arg)?.to_string()),
+            "--auxiliary" | "-f" => auxiliary.push(next(arg)?.to_string()),
             s if s.starts_with("--auxiliary=") => {
                 auxiliary.push(s["--auxiliary=".len()..].to_string())
             }
@@ -1727,7 +1777,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // lld/mold spellings a build may reach for. Implemented:
             "--print-icf-sections" => print_icf_sections = true,
             "--no-print-icf-sections" => print_icf_sections = false,
-            "--keep-unique" => keep_unique.push(next(&arg)?.to_string()),
+            "--keep-unique" => keep_unique.push(next(arg)?.to_string()),
             s if s.starts_with("--keep-unique=") => {
                 keep_unique.push(s["--keep-unique=".len()..].to_string())
             }
@@ -1746,7 +1796,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             | "--ignore-data-address-equality" => {}
             "--warn-symbol-ordering" => warn_symbol_ordering = true,
             "--no-warn-symbol-ordering" => warn_symbol_ordering = false,
-            "--symbol-ordering-file" => symbol_order = read_symbol_list(&next(&arg)?)?,
+            "--symbol-ordering-file" => symbol_order = read_symbol_list(next(arg)?)?,
             s if s.starts_with("--symbol-ordering-file=") => {
                 symbol_order = read_symbol_list(&s["--symbol-ordering-file=".len()..])?
             }
@@ -1773,7 +1823,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 compress_rules.push(parse_compress_rule(&s["--compress-sections=".len()..])?)
             }
             "--compress-sections" => {
-                compress_rules.push(parse_compress_rule(&next(&arg)?)?)
+                compress_rules.push(parse_compress_rule(next(arg)?)?)
             }
             // Diagnostics that write a file of their own. None of them
             // changes the output; all of them answer a question about the
@@ -1785,14 +1835,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "--time-trace-file" => {
                 time_trace_on = true;
-                time_trace = Some(PathBuf::from(next(&arg)?.to_string()));
+                time_trace = Some(PathBuf::from(next(arg)?.to_string()));
             }
             s if s.starts_with("--time-trace-file=") => {
                 time_trace_on = true;
                 time_trace = Some(PathBuf::from(&s["--time-trace-file=".len()..]));
             }
             "--time-trace-granularity" => {
-                time_trace_granularity = parse_u64(&next(&arg)?)
+                time_trace_granularity = parse_u64(next(arg)?)
                     .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
             }
             s if s.starts_with("--time-trace-granularity=") => {
@@ -1800,17 +1850,17 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     .map_err(|e| anyhow::anyhow!("--time-trace-granularity: {e}"))?;
             }
             "--print-archive-stats" => {
-                print_archive_stats = Some(PathBuf::from(next(&arg)?.to_string()))
+                print_archive_stats = Some(PathBuf::from(next(arg)?.to_string()))
             }
             s if s.starts_with("--print-archive-stats=") => {
                 print_archive_stats = Some(PathBuf::from(&s["--print-archive-stats=".len()..]))
             }
-            "--why-extract" => why_extract = Some(PathBuf::from(next(&arg)?.to_string())),
+            "--why-extract" => why_extract = Some(PathBuf::from(next(arg)?.to_string())),
             s if s.starts_with("--why-extract=") => {
                 why_extract = Some(PathBuf::from(&s["--why-extract=".len()..]))
             }
             "--print-symbol-counts" => {
-                print_symbol_counts = Some(PathBuf::from(next(&arg)?.to_string()))
+                print_symbol_counts = Some(PathBuf::from(next(arg)?.to_string()))
             }
             s if s.starts_with("--print-symbol-counts=") => {
                 print_symbol_counts = Some(PathBuf::from(&s["--print-symbol-counts=".len()..]))
@@ -1820,13 +1870,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 separate_debug_on = true;
                 separate_debug_file = Some(PathBuf::from(&s["--separate-debug-file=".len()..]));
             }
-            "--reproduce" => reproduce = Some(PathBuf::from(next(&arg)?.to_string())),
+            "--reproduce" => reproduce = Some(PathBuf::from(next(arg)?.to_string())),
             s if s.starts_with("--reproduce=") => {
                 reproduce = Some(PathBuf::from(&s["--reproduce=".len()..]))
             }
             "--gdb-index" => gdb_index = true,
             "--no-gdb-index" => gdb_index = false,
-            "--why-live" => why_live.push(next(&arg)?.to_string()),
+            "--why-live" => why_live.push(next(arg)?.to_string()),
             s if s.starts_with("--why-live=") => {
                 why_live.push(s["--why-live=".len()..].to_string())
             }
@@ -1869,7 +1919,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // this asks for the same in an executable.
             "--gc-keep-exported" => gc_keep_exported = true,
             "--ignore-unresolved-symbol" => {
-                ignore_unresolved.push(next(&arg)?.to_string())
+                ignore_unresolved.push(next(arg)?.to_string())
             }
             s if s.starts_with("--ignore-unresolved-symbol=") => {
                 ignore_unresolved.push(s["--ignore-unresolved-symbol=".len()..].to_string())
@@ -1901,17 +1951,15 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 );
                 std::process::exit(0);
             }
-            // bald has no sysroot of its own, and says so with the empty
-            // line ld prints when it has none either.
             "--print-sysroot" => {
-                println!();
+                println!("{}", sysroot.as_deref().unwrap_or(Path::new("")).display());
                 std::process::exit(0);
             }
             "--print-gc-sections" => print_gc_sections = true,
             "--no-print-gc-sections" => print_gc_sections = false,
             "--fatal-warnings" => fatal_warnings = true,
             "--no-fatal-warnings" => fatal_warnings = false,
-            "--retain-symbols-file" => retain_symbols = Some(read_symbol_list(&next(&arg)?)?),
+            "--retain-symbols-file" => retain_symbols = Some(read_symbol_list(next(arg)?)?),
             s if s.starts_with("--retain-symbols-file=") => {
                 retain_symbols = Some(read_symbol_list(&s["--retain-symbols-file=".len()..])?)
             }
@@ -1941,10 +1989,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // Linker emulation. bald infers the target from the input objects,
             // so -m is only checked against the arches it supports (in either
             // the `-m <emu>` or joined `-m<emu>` spelling).
-            "-m" => check_emulation(&next("-m")?)?,
+            "-m" => check_emulation(next("-m")?)?,
             s if s.starts_with("-m") && s.len() > 2 => check_emulation(&s[2..])?,
             "-z" => handle_z(
-                &next("-z")?,
+                next("-z")?,
                 &mut execstack,
                 &mut relro,
                 &mut now,
@@ -1968,7 +2016,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 &mut no_section_headers,
                 &mut z_flags,
             )?,
-            "--pack-dyn-relocs" => match &*next(arg)? {
+            "--pack-dyn-relocs" => match next(arg)? {
                 "relr" => pack_relative_relocs = true,
                 "none" => pack_relative_relocs = false,
                 other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
@@ -1980,14 +2028,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             },
             "-u" | "--undefined" | "--require-defined" => undefined.push(next(arg)?.to_string()),
             "--exclude-libs" => {
-                let v = next(&arg)?;
+                let v = next(arg)?;
                 exclude_libs.extend(v.split([',', ':']).map(str::to_string));
             }
             "-init" | "--init" => init = Some(next(arg)?.to_string()),
             "-fini" | "--fini" => fini = Some(next(arg)?.to_string()),
             "--incremental" => incremental = true,
             "--no-incremental" | "--incremental-full" => incremental = false,
-            "-Map" | "--Map" => map_file = Some(PathBuf::from(next(&arg)?)),
+            "-Map" | "--Map" => map_file = Some(PathBuf::from(next(arg)?)),
             "-M" | "--print-map" => print_map = true,
             // ld64 and GNU ld both spell "name each input as it is read" -t.
             "-t" | "--trace" => trace = true,
@@ -1995,16 +2043,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "-why_load" | "-whyload" => why_load = true,
             "-r" | "--relocatable" | "-i" => relocatable = true,
             "--allow-multiple-definition" | "-z,muldefs" => allow_multiple_def = true,
-            "--defsym" => match parse_defsym(&next(&arg)?)? {
+            "--defsym" => match parse_defsym(next(arg)?)? {
                 (n, DefsymRhs::Abs(v)) => defsyms.push((n, v)),
                 (n, DefsymRhs::Alias(a)) => defsym_aliases.push((n, a)),
             },
             "-plugin" => plugin = Some(next("-plugin")?.to_string()),
-            // Compiler drivers (collect2) pass these; --sysroot is a no-op
-            // for our search model.
-            "--sysroot" => {
-                next(&arg)?;
-            }
+            "--sysroot" => sysroot = Some(PathBuf::from(next(arg)?)),
             "-dynamic-linker" | "--dynamic-linker" => dynamic_linker = next(arg)?.to_string(),
             // Relaxation, on by default on riscv64 and off everywhere else
             // because nothing else relaxes.
@@ -2062,7 +2106,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 || s.starts_with("--demangle=") => {}
             // -a archive|shared|default: HP-UX's spelling of -Bstatic and
             // -Bdynamic, and positional in the same way.
-            "-a" => match &*next("-a")? {
+            "-a" => match next("-a")? {
                 "archive" => link_static = true,
                 "shared" | "default" => link_static = false,
                 other => bail!("-a {other}: expected archive, shared or default"),
@@ -2071,7 +2115,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // threshold, a SunOS default search path: values with nothing to
             // act on here, consumed so the flag does not eat an input file.
             "-A" | "--architecture" | "-assert" | "-G" | "--gpsize" | "-Y" => {
-                next(&arg)?;
+                next(arg)?;
             }
             // Refused by name rather than ignored: each of these changes what
             // the link produces or which files it reads, and doing nothing
@@ -2099,9 +2143,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                  IMPORTED from a library that has no version definitions, and \
                  guessing which version to name would be worse than saying so"
             ),
-            "--out-implib" | "--output-def" | "--version-exports-section" => bail!(
-                "{arg} is not implemented: it writes a PE import library or \
-                 definition file, and this is an ELF link"
+            "--version-exports-section" => bail!(
+                "{arg} is not implemented: bald does not emit a PE export-version section"
             ),
             "--enable-non-contiguous-regions" => bail!(
                 "--enable-non-contiguous-regions is not implemented: it lets an \
@@ -2128,39 +2171,39 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // lld's separated-value spellings of options bald had only with
             // `=`, and its own name for the image base.
             "--image-base" => {
-                image_base = Some(parse_address(&next(&arg)?)?);
+                image_base = Some(parse_address(next(arg)?)?);
             }
             s if s.starts_with("--image-base=") => {
                 image_base = Some(parse_address(&s["--image-base=".len()..])?);
             }
             // The separated spellings of options bald had only with `=`.
             "--lto" => {
-                next(&arg)?;
+                next(arg)?;
             }
-            "--plugin-opt" | "-plugin-opt" => plugin_opts.push(next(&arg)?.to_string()),
+            "--plugin-opt" | "-plugin-opt" => plugin_opts.push(next(arg)?.to_string()),
             // GNU's tuning knobs for tables and caches bald sizes itself.
             "--hash-size" | "--max-cache-size" => {
-                next(&arg)?;
+                next(arg)?;
             }
             s if s.starts_with("--max-cache-size=") => {}
             "--remap-inputs-file" => {
-                let path = next(&arg)?;
+                let path = next(arg)?;
                 read_remap_file(path, &mut remap_inputs, &mut aux_hash)?;
             }
             "-Ttext" | "-Tdata" | "-Tbss" => {
-                let addr = parse_address(&next(&arg)?)?;
+                let addr = parse_address(next(arg)?)?;
                 section_start.push((format!(".{}", &arg[2..]), addr));
             }
             s if s.starts_with("--no-lto-") => {}
-            "--hash-style" => hash_style = parse_hash_style(&next(&arg)?)?,
-            "--section-start" => section_start.push(parse_section_start(&next(&arg)?)?),
-            "--unresolved-symbols" => unresolved = parse_unresolved(&next(&arg)?)?,
-            "--undefined-glob" => undefined_glob.push(next(&arg)?.to_string()),
+            "--hash-style" => hash_style = parse_hash_style(next(arg)?)?,
+            "--section-start" => section_start.push(parse_section_start(next(arg)?)?),
+            "--unresolved-symbols" => unresolved = parse_unresolved(next(arg)?)?,
+            "--undefined-glob" => undefined_glob.push(next(arg)?.to_string()),
             s if s.starts_with("--undefined-glob=") => {
                 undefined_glob.push(s["--undefined-glob=".len()..].to_string())
             }
             "--error-limit" => {
-                error_limit = parse_u64(&next(&arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
+                error_limit = parse_u64(next(arg)?).map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
             }
             s if s.starts_with("--error-limit=") => {
                 error_limit = parse_u64(&s["--error-limit=".len()..])
@@ -2179,7 +2222,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--no-android-memtag-heap" => memtag_heap = false,
             "--android-memtag-stack" => memtag_stack = true,
             "--no-android-memtag-stack" => memtag_stack = false,
-            "--android-memtag-mode" => memtag_mode = Some(parse_memtag_mode(&next(&arg)?)?),
+            "--android-memtag-mode" => memtag_mode = Some(parse_memtag_mode(next(arg)?)?),
             s if s.starts_with("--android-memtag-mode=") => {
                 memtag_mode = Some(parse_memtag_mode(&s["--android-memtag-mode=".len()..])?)
             }
@@ -2187,39 +2230,156 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--no-execute-only" => execute_only = false,
             "--save-temps" => save_temps = true,
             // ---- PE/COFF options.
+            "--stack" => {
+                let (reserve, commit) = parse_pe_size_pair(next(arg)?, "--stack")?;
+                pe_stack_reserve = reserve;
+                if let Some(commit) = commit {
+                    pe_stack_commit = commit;
+                }
+            }
+            s if s.starts_with("--stack=") => {
+                let (reserve, commit) = parse_pe_size_pair(&s["--stack=".len()..], "--stack")?;
+                pe_stack_reserve = reserve;
+                if let Some(commit) = commit {
+                    pe_stack_commit = commit;
+                }
+            }
+            "--heap" => {
+                let (reserve, commit) = parse_pe_size_pair(next(arg)?, "--heap")?;
+                pe_heap_reserve = reserve;
+                if let Some(commit) = commit {
+                    pe_heap_commit = commit;
+                }
+            }
+            s if s.starts_with("--heap=") => {
+                let (reserve, commit) = parse_pe_size_pair(&s["--heap=".len()..], "--heap")?;
+                pe_heap_reserve = reserve;
+                if let Some(commit) = commit {
+                    pe_heap_commit = commit;
+                }
+            }
+            "--file-alignment" => {
+                pe_file_alignment = parse_pe_alignment(next(arg)?, "--file-alignment")?;
+            }
+            s if s.starts_with("--file-alignment=") => {
+                pe_file_alignment =
+                    parse_pe_alignment(&s["--file-alignment=".len()..], "--file-alignment")?;
+            }
+            "--section-alignment" => {
+                pe_section_alignment = parse_pe_alignment(next(arg)?, "--section-alignment")?;
+            }
+            s if s.starts_with("--section-alignment=") => {
+                pe_section_alignment = parse_pe_alignment(
+                    &s["--section-alignment=".len()..],
+                    "--section-alignment",
+                )?;
+            }
+            "--major-os-version" => {
+                pe_os_version.0 = parse_pe_u16(next(arg)?, "--major-os-version")?;
+            }
+            "--minor-os-version" => {
+                pe_os_version.1 = parse_pe_u16(next(arg)?, "--minor-os-version")?;
+            }
+            "--major-image-version" => {
+                pe_image_version.0 = parse_pe_u16(next(arg)?, "--major-image-version")?;
+            }
+            "--minor-image-version" => {
+                pe_image_version.1 = parse_pe_u16(next(arg)?, "--minor-image-version")?;
+            }
+            "--major-subsystem-version" => {
+                pe_subsystem_version.0 =
+                    parse_pe_u16(next(arg)?, "--major-subsystem-version")?;
+            }
+            "--minor-subsystem-version" => {
+                pe_subsystem_version.1 =
+                    parse_pe_u16(next(arg)?, "--minor-subsystem-version")?;
+            }
+            s if s.starts_with("--major-os-version=") => {
+                pe_os_version.0 =
+                    parse_pe_u16(&s["--major-os-version=".len()..], "--major-os-version")?;
+            }
+            s if s.starts_with("--minor-os-version=") => {
+                pe_os_version.1 =
+                    parse_pe_u16(&s["--minor-os-version=".len()..], "--minor-os-version")?;
+            }
+            s if s.starts_with("--major-image-version=") => {
+                pe_image_version.0 = parse_pe_u16(
+                    &s["--major-image-version=".len()..],
+                    "--major-image-version",
+                )?;
+            }
+            s if s.starts_with("--minor-image-version=") => {
+                pe_image_version.1 = parse_pe_u16(
+                    &s["--minor-image-version=".len()..],
+                    "--minor-image-version",
+                )?;
+            }
+            s if s.starts_with("--major-subsystem-version=") => {
+                pe_subsystem_version.0 = parse_pe_u16(
+                    &s["--major-subsystem-version=".len()..],
+                    "--major-subsystem-version",
+                )?;
+            }
+            s if s.starts_with("--minor-subsystem-version=") => {
+                pe_subsystem_version.1 = parse_pe_u16(
+                    &s["--minor-subsystem-version=".len()..],
+                    "--minor-subsystem-version",
+                )?;
+            }
+            "--pdb" => pdb = Some(PathBuf::from(next("--pdb")?)),
+            s if s.starts_with("--pdb=") => {
+                let path = &s["--pdb=".len()..];
+                if path.is_empty() {
+                    bail!("--pdb: missing output path");
+                }
+                pdb = Some(PathBuf::from(path));
+            }
+            "--out-implib" => out_implib = Some(PathBuf::from(next("--out-implib")?)),
+            s if s.starts_with("--out-implib=") => {
+                let path = &s["--out-implib=".len()..];
+                if path.is_empty() {
+                    bail!("--out-implib: missing output path");
+                }
+                out_implib = Some(PathBuf::from(path));
+            }
+            "--output-def" => output_def = Some(PathBuf::from(next("--output-def")?)),
+            s if s.starts_with("--output-def=") => {
+                let path = &s["--output-def=".len()..];
+                if path.is_empty() {
+                    bail!("--output-def: missing output path");
+                }
+                output_def = Some(PathBuf::from(path));
+            }
+            "--export-all-symbols" => export_all_symbols = true,
+            "--exclude-all-symbols" => export_all_symbols = false,
+            "--large-address-aware" => pe_large_address_aware = true,
+            "--disable-large-address-aware" => pe_large_address_aware = false,
             //
-            // bald has a PE backend, and none of these reach it: they set
-            // fields in a PE image (its base, its stack and heap reserves,
-            // its version stamps, its alignments), rename exports for
-            // stdcall, or drive the mingw import-library machinery. Each
-            // would change the file bald writes, so each is refused by name
-            // rather than ignored — which is the same rule the ELF side
-            // follows.
+            // Remaining MinGW compatibility behaviors: automatic imports,
+            // pseudo-relocations, export renaming/filtering, and other niche
+            // output controls. Each would change the file bald writes, so
+            // each is refused by name rather than ignored.
             "--add-stdcall-alias" | "--base_file" | "--compat-implib"
             | "--disable-auto-image-base" | "--disable-auto-import"
-            | "--disable-large-address-aware" | "--disable-long-section-names"
+            | "--disable-long-section-names"
             | "--disable-reloc-section" | "--disable-runtime-pseudo-reloc"
-            | "--disable-stdcall-fixup" | "--dll" | "--dll-search-prefix"
+            | "--disable-stdcall-fixup" | "--dll-search-prefix"
             | "--enable-auto-image-base" | "--enable-auto-import"
             | "--enable-extra-pe-debug" | "--enable-extra-pep-debug"
             | "--enable-long-section-names" | "--enable-reloc-section"
             | "--enable-runtime-pseudo-reloc" | "--enable-stdcall-fixup"
-            | "--exclude-all-symbols" | "--exclude-modules-for-implib"
-            | "--exclude-symbols" | "--export-all-symbols" | "--file-alignment"
-            | "--force-exe-suffix" | "--heap" | "--kill-at" | "--large-address-aware"
-            | "--major-image-version" | "--major-os-version" | "--major-subsystem-version"
-            | "--minor-image-version" | "--minor-os-version" | "--minor-subsystem-version"
-            | "--section-alignment" | "--stack" | "--thumb-entry"
+            | "--exclude-modules-for-implib" | "--exclude-symbols"
+            | "--force-exe-suffix" | "--kill-at"
+            | "--thumb-entry"
             | "--warn-duplicate-exports" => bail!(
-                "{arg} is not implemented: it is a PE/COFF option, and bald's PE \
-                 backend writes an image with fixed defaults"
+                "{arg} is not implemented by bald's PE/COFF backend"
             ),
             // ---- gold's spellings.
             //
             // Real requests bald can carry out with what it has.
             "--no-pic-executable" => pie = false,
             "--thread-count" => {
-                threads = Some(parse_u64(&next(&arg)?).map_err(|e| {
+                threads = Some(parse_u64(next(arg)?).map_err(|e| {
                     anyhow::anyhow!("--thread-count: {e}")
                 })? as usize);
             }
@@ -2229,7 +2389,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 })? as usize);
             }
             "--spare-dynamic-tags" => {
-                spare_dynamic_tags = parse_u64(&next(&arg)?)
+                spare_dynamic_tags = parse_u64(next(arg)?)
                     .map_err(|e| anyhow::anyhow!("--spare-dynamic-tags: {e}"))?;
             }
             // Advisory, or a description of what bald does anyway: gold's
@@ -2247,7 +2407,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             | "--icf-iterations"
             | "--rosegment-gap"
             | "--stub-group-size" => {
-                next(&arg)?;
+                next(arg)?;
             }
             s if s.starts_with("--thread-count-initial=")
                 || s.starts_with("--thread-count-middle=")
@@ -2414,7 +2574,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("--call-graph-ordering-file=") || s == "--call-graph-ordering-file" => {
                 let path = match s.strip_prefix("--call-graph-ordering-file=") {
                     Some(p) => p.to_string(),
-                    None => next(&arg)?.to_string(),
+                    None => next(arg)?.to_string(),
                 };
                 note_aux_file(&path);
                 let text = std::fs::read_to_string(&path)
@@ -2437,14 +2597,14 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     }
                 }
             }
-            "--print-symbol-order" => print_symbol_order = Some(PathBuf::from(next(&arg)?.to_string())),
+            "--print-symbol-order" => print_symbol_order = Some(PathBuf::from(next(arg)?.to_string())),
             s if s.starts_with("--print-symbol-order=") => {
                 print_symbol_order = Some(PathBuf::from(&s["--print-symbol-order=".len()..]))
             }
             s if s.starts_with("--remap-inputs=") => {
                 remap_inputs.push(parse_remap_rule(&s["--remap-inputs=".len()..])?)
             }
-            "--remap-inputs" => remap_inputs.push(parse_remap_rule(&next(&arg)?)?),
+            "--remap-inputs" => remap_inputs.push(parse_remap_rule(next(arg)?)?),
             // One rule per line, blank lines and `#` comments skipped: the
             // form a build system generates.
             s if s.starts_with("--remap-inputs-file=") => read_remap_file(
@@ -2475,7 +2635,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 oformat_binary = check_oformat(&s["--oformat=".len()..])?
             }
             "--print-memory-usage" => print_memory_usage = true,
-            "-y" | "--trace-symbol" => trace_symbols.push(next(&arg)?.to_string()),
+            "-y" | "--trace-symbol" => trace_symbols.push(next(arg)?.to_string()),
             s if s.starts_with("--trace-symbol=") => {
                 trace_symbols.push(s["--trace-symbol=".len()..].to_string())
             }
@@ -2489,8 +2649,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--icf=safe" => icf = IcfArg::Safe,
             "--icf=none" | "--no-icf" => icf = IcfArg::None,
             "--icf" => {
-                let m = next(&arg)?;
-                icf = match &*m {
+                let m = next(arg)?;
+                icf = match m {
                     "all" => IcfArg::All,
                     "safe" => IcfArg::Safe,
                     "none" => IcfArg::None,
@@ -2507,7 +2667,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("--hash-style=") || s.starts_with("-hash-style=") => {
                 hash_style = parse_hash_style(s.rsplit_once('=').unwrap().1)?;
             }
-            s if s.starts_with("--sysroot=") || s.starts_with("-dynamic-linker=") => {}
+            s if s.starts_with("--sysroot=") => {
+                sysroot = Some(PathBuf::from(&s["--sysroot=".len()..]))
+            }
+            s if s.starts_with("-dynamic-linker=") => {}
             s if s.starts_with("-o") && s.len() > 2 => output = PathBuf::from(&s[2..]),
             s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {
                 entry = s[2..].to_string();
@@ -2566,7 +2729,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // means zlib (GNU ld's default). The deprecated .zdebug_ zlib-gnu
             // (and anything unrecognized) falls back to no compression —
             // opt-in and correctness-preserving to leave debug sections raw.
-            s if s == "--compress-debug-sections" => compress_debug = DebugCompress::Zlib,
+            "--compress-debug-sections" => compress_debug = DebugCompress::Zlib,
             s if s.starts_with("--compress-debug-sections=") => {
                 compress_debug = match &s["--compress-debug-sections=".len()..] {
                     "zlib" => DebugCompress::Zlib,
@@ -2582,7 +2745,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // -Ttext-segment=<addr> / -Ttext-segment <addr>: set the load
             // address of the first (text) segment for a non-PIE image.
             "-Ttext-segment" => {
-                image_base = Some(parse_u64(&next("-Ttext-segment")?).map_err(|_| {
+                image_base = Some(parse_u64(next("-Ttext-segment")?).map_err(|_| {
                     anyhow::anyhow!("invalid address for -Ttext-segment")
                 })?)
             }
@@ -2597,7 +2760,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // -dT/--default-script differs only in precedence against the
             // built-in script, and bald has no built-in script to lose to.
             "-T" | "--script" | "-dT" | "--default-script" => {
-                let path = next(&arg)?;
+                let path = next(arg)?;
                 apply_linker_script(
                     path,
                     &mut script_sections,
@@ -2646,10 +2809,21 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     link_static,
                 )?;
             }
-            // --subsystem <name>[:ver] selects the Windows PE subsystem.
-            "--subsystem" => subsystem = Some(next("--subsystem")?.to_string()),
+            // --subsystem <name>[:major[.minor]]> selects the Windows PE
+            // subsystem and can set its optional-header version in one form.
+            "--subsystem" => {
+                let (name, version) = parse_pe_subsystem(next("--subsystem")?)?;
+                subsystem = Some(name);
+                if let Some(version) = version {
+                    pe_subsystem_version = version;
+                }
+            }
             s if s.starts_with("--subsystem=") => {
-                subsystem = Some(s["--subsystem=".len()..].to_string())
+                let (name, version) = parse_pe_subsystem(&s["--subsystem=".len()..])?;
+                subsystem = Some(name);
+                if let Some(version) = version {
+                    pe_subsystem_version = version;
+                }
             }
             s if s.starts_with("--soname=") => soname = Some(s["--soname=".len()..].to_string()),
             s if s.starts_with("-h") && s.len() > 2 => soname = Some(s[2..].to_string()),
@@ -2703,12 +2877,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 whole_archive: false,
                 link_static: false,
                 binary: false,
-            lazy: false,
+                lazy: false,
             },
         );
     }
     // OUTPUT("name") in a script says where to write when `-o` did not.
-    if output == PathBuf::from("a.out")
+    if output == *"a.out"
         && let Some(o) = output_from_script
     {
         output = PathBuf::from(o);
@@ -2777,6 +2951,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             PathBuf::from(p)
         })
     });
+    // GNU's sysroot marker is interpreted after parsing so --sysroot is
+    // global rather than accidentally positional. This also covers
+    // SEARCH_DIR entries collected from linker scripts.
+    for dir in &mut lib_dirs {
+        *dir = expand_sysroot_path(dir, sysroot.as_deref());
+    }
+
     // --time-trace with no path writes beside the output, as lld does.
     let time_trace = time_trace_on.then(|| {
         time_trace.unwrap_or_else(|| {
@@ -2879,6 +3060,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         no_fixup_chains,
         exported_symbols,
         syslibroot,
+        sysroot,
+        platform_version,
         export_dynamic,
         version_script,
         dynamic_list,
@@ -2942,6 +3125,20 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         cref,
         emit_relocs,
         subsystem,
+        pe_stack_reserve,
+        pe_stack_commit,
+        pe_heap_reserve,
+        pe_heap_commit,
+        pe_os_version,
+        pe_image_version,
+        pe_subsystem_version,
+        pe_file_alignment,
+        pe_section_alignment,
+        pdb,
+        out_implib,
+        output_def,
+        export_all_symbols,
+        pe_large_address_aware,
         relocatable,
         plugin,
         plugin_opts,
@@ -3025,10 +3222,22 @@ fn handle_z(
         // out in its own segment, refuses the relocations `-z text` is about,
         // sizes pages from max-page-size alone, and takes the CET properties
         // from the objects that carry them.
-        "separate-code" | "noseparate-code" | "text" | "notext" | "textoff" | "ibt" | "shstk"
-        | "execute-only" | "rodynamic" | "keep-text-section-prefix"
-        | "nokeep-text-section-prefix" | "start-stop-gc" | "nostart-stop-gc"
-        | "dynamic-undefined-weak" | "nodynamic-undefined-weak" | "norelro-nonalloc" => {}
+        "separate-code"
+        | "noseparate-code"
+        | "text"
+        | "notext"
+        | "textoff"
+        | "ibt"
+        | "shstk"
+        | "execute-only"
+        | "rodynamic"
+        | "keep-text-section-prefix"
+        | "nokeep-text-section-prefix"
+        | "start-stop-gc"
+        | "nostart-stop-gc"
+        | "dynamic-undefined-weak"
+        | "nodynamic-undefined-weak"
+        | "norelro-nonalloc" => {}
         s if s.starts_with("common-page-size=") || s.starts_with("cet-report=") => {}
         // Anything else is a request nobody is acting on. ld says so rather
         // than swallowing it, and a typo in a build script deserves the same.
@@ -3054,7 +3263,41 @@ fn parse_prot(v: &str) -> Result<i32> {
     Ok(p)
 }
 
-/// Parse a Mach-O dylib version (`x[.y[.z]]`) into its packed form.
+fn parse_macho_platform(platform: &str) -> Result<u32> {
+    Ok(match platform.to_ascii_lowercase().as_str() {
+        "macos" => 1,
+        "ios" => 2,
+        "tvos" => 3,
+        "watchos" => 4,
+        "bridgeos" => 5,
+        "maccatalyst" | "mac-catalyst" | "ios-macabi" => 6,
+        "iossimulator" | "ios-simulator" => 7,
+        "tvossimulator" | "tvos-simulator" => 8,
+        "watchossimulator" | "watchos-simulator" => 9,
+        "driverkit" => 10,
+        "xros" | "visionos" => 11,
+        "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
+        other => bail!("unknown Mach-O platform {other:?}"),
+    })
+}
+
+fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
+    let text = path.to_string_lossy();
+    let tail = text
+        .strip_prefix('=')
+        .or_else(|| text.strip_prefix("$SYSROOT"))
+        .or_else(|| text.strip_prefix("${SYSROOT}"));
+    let Some(tail) = tail else {
+        return path.to_path_buf();
+    };
+    match sysroot {
+        Some(root) => root.join(tail.trim_start_matches('/')),
+        // With no configured sysroot, GNU ld's marker denotes the host root.
+        None => PathBuf::from(format!("/{}", tail.trim_start_matches('/'))),
+    }
+}
+
+/// Parse a Mach-O dylib/version (`x[.y[.z]]`) into its packed form.
 ///
 /// The encoding is 16 bits of major and 8 each of minor and patch, so the
 /// ranges are not the same and a value that overflows its field would silently
@@ -3162,6 +3405,68 @@ fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
     } else {
         val.parse::<u64>()
     }
+}
+
+fn parse_pe_size_pair(text: &str, option: &str) -> Result<(u64, Option<u64>)> {
+    let mut fields = text.split(',');
+    let reserve_text = fields.next().unwrap_or_default();
+    if reserve_text.is_empty() {
+        bail!("{option}: missing reserve size");
+    }
+    let reserve = parse_address(reserve_text)
+        .map_err(|_| anyhow::anyhow!("{option}: invalid reserve size `{reserve_text}`"))?;
+    let commit = match fields.next() {
+        Some("") => bail!("{option}: missing commit size after comma"),
+        Some(value) => Some(
+            parse_address(value)
+                .map_err(|_| anyhow::anyhow!("{option}: invalid commit size `{value}`"))?,
+        ),
+        None => None,
+    };
+    if fields.next().is_some() {
+        bail!("{option}: expected reserve[,commit]");
+    }
+    if commit.is_some_and(|commit| commit > reserve) {
+        bail!("{option}: commit size exceeds reserve size");
+    }
+    Ok((reserve, commit))
+}
+
+fn parse_pe_u16(text: &str, option: &str) -> Result<u16> {
+    let value = parse_address(text)
+        .map_err(|_| anyhow::anyhow!("{option}: invalid version component `{text}`"))?;
+    u16::try_from(value).map_err(|_| anyhow::anyhow!("{option}: value {value} exceeds 65535"))
+}
+
+fn parse_pe_alignment(text: &str, option: &str) -> Result<u32> {
+    let value =
+        parse_address(text).map_err(|_| anyhow::anyhow!("{option}: invalid alignment `{text}`"))?;
+    let value = u32::try_from(value)
+        .map_err(|_| anyhow::anyhow!("{option}: alignment {value} exceeds 32 bits"))?;
+    if value == 0 || !value.is_power_of_two() {
+        bail!("{option}: alignment must be a nonzero power of two");
+    }
+    Ok(value)
+}
+
+fn parse_pe_subsystem(text: &str) -> Result<(String, Option<(u16, u16)>)> {
+    let Some((name, version)) = text.split_once(':') else {
+        return Ok((text.to_string(), None));
+    };
+    if name.is_empty() || version.is_empty() {
+        bail!("--subsystem: expected name[:major[.minor]]");
+    }
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    if minor.contains('.') {
+        bail!("--subsystem: expected name[:major[.minor]]");
+    }
+    Ok((
+        name.to_string(),
+        Some((
+            parse_pe_u16(major, "--subsystem")?,
+            parse_pe_u16(minor, "--subsystem")?,
+        )),
+    ))
 }
 
 /// Parse `--defsym name=value`. We support an absolute integer value (the
@@ -3457,7 +3762,10 @@ fn check_oformat(name: &str) -> Result<bool> {
 /// A linker-script style address: hexadecimal with an 0x prefix, or decimal.
 fn parse_address(text: &str) -> Result<u64> {
     let trimmed = text.trim();
-    let parsed = match trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+    let parsed = match trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
         Some(hex) => u64::from_str_radix(hex, 16),
         None => trimmed.parse::<u64>(),
     };
@@ -3504,6 +3812,11 @@ OPTIONS:
     --no-undefined, -z defs  Error on undefined symbols in -shared links
     -z max-page-size=<n>  Loadable-segment alignment
     -Ttext-segment=<addr>  Load address of the first segment (non-PIE)
+    --stack/--heap reserve[,commit]  Set PE memory reservations
+    --file-alignment/--section-alignment <n>  Set PE layout alignment
+    --pdb <file>    Write a PE CodeView record and matching source-level PDB
+    --out-implib <file>  Write a PE import library for DLL exports
+    --output-def <file>  Write a module-definition file for DLL exports
     --no-fork       Do not fork (fork hides teardown latency from the caller)
     --stats         Print per-phase timing to stderr
     -v, --version   Print version"
@@ -3581,6 +3894,7 @@ mod tests {
     #[test]
     fn output_kind_flags() {
         assert!(p(&["-shared", "a.o"]).unwrap().shared);
+        assert!(p(&["--dll", "a.o"]).unwrap().shared);
         assert!(p(&["-pie", "a.o"]).unwrap().pie);
         assert!(!p(&["-pie", "-no-pie", "a.o"]).unwrap().pie); // last wins
         assert!(p(&["-static", "a.o"]).unwrap().static_mode);
@@ -3750,6 +4064,7 @@ mod tests {
         assert!(p(&["-maarch64linux", "o.o"]).is_ok());
         assert!(p(&["-melf64lriscv", "o.o"]).is_ok());
         assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
+        assert!(p(&["-b", "elf32-i386", "o.o"]).is_ok());
         // Accepted no-ops don't error, including -X/-x (discard locals/all).
         assert!(
             p(&[
@@ -3786,5 +4101,103 @@ mod tests {
             Some("console")
         );
         assert_eq!(p(&["o.o"]).unwrap().subsystem, None);
+    }
+
+    #[test]
+    fn pe_optional_header_controls() {
+        let a = p(&[
+            "--stack=0x300000,0x8000",
+            "--heap",
+            "0x400000,0x9000",
+            "--file-alignment=1024",
+            "--section-alignment",
+            "8192",
+            "--major-os-version=10",
+            "--minor-os-version",
+            "2",
+            "--major-image-version",
+            "3",
+            "--minor-image-version=4",
+            "--subsystem=windows:7.5",
+            "o.o",
+        ])
+        .unwrap();
+        assert_eq!((a.pe_stack_reserve, a.pe_stack_commit), (0x300000, 0x8000));
+        assert_eq!((a.pe_heap_reserve, a.pe_heap_commit), (0x400000, 0x9000));
+        assert_eq!((a.pe_file_alignment, a.pe_section_alignment), (1024, 8192));
+        assert_eq!(a.pe_os_version, (10, 2));
+        assert_eq!(a.pe_image_version, (3, 4));
+        assert_eq!(a.pe_subsystem_version, (7, 5));
+        assert_eq!(a.subsystem.as_deref(), Some("windows"));
+        assert!(p(&["--stack=4096,8192", "o.o"]).is_err());
+        assert!(p(&["--file-alignment=768", "o.o"]).is_err());
+        assert_eq!(
+            p(&["--pdb=app.pdb", "o.o"]).unwrap().pdb.as_deref(),
+            Some(std::path::Path::new("app.pdb"))
+        );
+        let pe = p(&[
+            "--out-implib=app.lib",
+            "--output-def",
+            "app.def",
+            "--export-all-symbols",
+            "--disable-large-address-aware",
+            "o.o",
+        ])
+        .unwrap();
+        assert_eq!(
+            pe.out_implib.as_deref(),
+            Some(std::path::Path::new("app.lib"))
+        );
+        assert_eq!(
+            pe.output_def.as_deref(),
+            Some(std::path::Path::new("app.def"))
+        );
+        assert!(pe.export_all_symbols);
+        assert!(!pe.pe_large_address_aware);
+    }
+
+    #[test]
+    fn platform_version_is_parsed_and_validated() {
+        assert_eq!(
+            p(&[
+                "-platform_version",
+                "ios-simulator",
+                "17.2",
+                "18.1.3",
+                "o.o"
+            ])
+            .unwrap()
+            .platform_version,
+            (7, (17 << 16) | (2 << 8), (18 << 16) | (1 << 8) | 3)
+        );
+        assert!(p(&["-platform_version", "plan9", "1", "1", "o.o"]).is_err());
+        assert!(p(&["-platform_version", "macos", "14.256", "15", "o.o"]).is_err());
+    }
+
+    #[test]
+    fn sysroot_expands_marked_library_paths_independent_of_option_order() {
+        let args = p(&[
+            "-L=/usr/lib",
+            "-L$SYSROOT/lib64",
+            "-L${SYSROOT}/opt/lib",
+            "-L/not/sysrooted",
+            "--sysroot=/sdk",
+            "o.o",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.lib_dirs,
+            vec![
+                PathBuf::from("/sdk/usr/lib"),
+                PathBuf::from("/sdk/lib64"),
+                PathBuf::from("/sdk/opt/lib"),
+                PathBuf::from("/not/sysrooted"),
+            ]
+        );
+        assert_eq!(args.sysroot, Some(PathBuf::from("/sdk")));
+        assert_eq!(
+            p(&["-L=/host/lib", "o.o"]).unwrap().lib_dirs,
+            vec![PathBuf::from("/host/lib")]
+        );
     }
 }

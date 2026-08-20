@@ -138,13 +138,16 @@ pub fn write_unwind_info(
                 // the section, which is a CIE, and the unwinder gives up before
                 // it can ask any personality about a handler.
                 if encoding & UNWIND_MODE_MASK == UNWIND_MODE_DWARF {
-                    // Only when the FDE is actually found. Most are not yet —
-                    // matching an FDE to its function still misses (19 of 1406
-                    // on a Rust link), so the rest keep what the compiler
-                    // wrote rather than being rewritten on a guess.
-                    if let Some(&o) = fde_at.get(&(func_off + base)) {
-                        encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
+                    let Some(&o) = fde_at.get(&(func_off + base)) else {
+                        anyhow::bail!(
+                            "no __eh_frame FDE for DWARF compact-unwind function at {:#x}",
+                            func_off + base
+                        );
+                    };
+                    if o & !UNWIND_DWARF_OFFSET_MASK != 0 {
+                        anyhow::bail!("__eh_frame FDE offset {o:#x} does not fit compact unwind");
                     }
+                    encoding = (encoding & !UNWIND_DWARF_OFFSET_MASK) | o;
                 }
                 end_off = end_off.max(func_off as u32 + length);
                 entries.push(UnwindEntry {
@@ -242,7 +245,7 @@ pub fn build_symtab(
         exported.is_none_or(|l| matches(l, name))
     };
     let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(sec_order, out_sec) as u8 };
-    let mut push = |nlists: &mut Vec<Nlist64>,
+    let push = |nlists: &mut Vec<Nlist64>,
                     strtab: &mut Vec<u8>,
                     interned: &mut FxHashMap<Vec<u8>, u32>,
                     name: &[u8],
@@ -262,7 +265,7 @@ pub fn build_symtab(
     let text_n_sect = out_secs
         .iter()
         .position(|s| s.segname == "__TEXT" && s.sectname == "__text")
-        .map(|i| n_sect_of(i))
+        .map(&n_sect_of)
         .unwrap_or(1);
     let hdr_name: &[u8] = if dylib {
         b"__mh_dylib_header"
@@ -652,6 +655,8 @@ pub struct CommandInputs<'a> {
     /// LC_ID_DYLIB versions; `None` keeps ld64's 1.0.0 default.
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
+    /// LC_BUILD_VERSION: (platform id, minimum OS, SDK version).
+    pub platform_version: (u32, u32, u32),
     /// Parallel to `dylib_names`: emit LC_LOAD_WEAK_DYLIB instead.
     pub weak_dylibs: Vec<bool>,
     pub dylib_names: Vec<String>,
@@ -709,7 +714,7 @@ pub fn write_header_and_commands(
     c: &CommandInputs,
     out_secs: &[OutSec],
     text_out: &[usize],
-    data_out: &[usize],
+    _data_out: &[usize],
 ) {
     // dyld installs the real thread-local accessor only for images that
     // ADVERTISE descriptors. Emitting a correct __thread_vars section is not
@@ -998,13 +1003,14 @@ pub fn write_header_and_commands(
     put(out, &mut off, &UUID_CMD_SIZE.to_le_bytes());
     put(out, &mut off, &[0u8; 16]);
 
-    // LC_BUILD_VERSION (macOS 11.0).
+    // LC_BUILD_VERSION, supplied by the compiler driver's -platform_version.
+    let (platform, minos, sdk) = c.platform_version;
     let bv = BuildVersionCommand {
         cmd: LC_BUILD_VERSION,
         cmdsize: BUILD_VERSION_CMD_SIZE,
-        platform: PLATFORM_MACOS,
-        minos: 11 << 16,
-        sdk: 11 << 16,
+        platform,
+        minos,
+        sdk,
         ntools: 0,
     };
     put(out, &mut off, bytemuck::bytes_of(&bv));

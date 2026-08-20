@@ -193,7 +193,8 @@ pub fn scan_prepare(
             {
                 return false;
             }
-            let exported_vis = match g.def {
+
+            match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
                     // --exclude-libs: definitions pulled from the named
@@ -201,7 +202,7 @@ pub fn scan_prepare(
                     // After LTO the defining file is the plugin's own object,
                     // so the file-name test cannot see where the symbol came
                     // from; the names recorded at claim time carry it across.
-                    if excluded_from_exports(&obj.name, exclude_libs)
+                    if excluded_from_exports(obj.name, exclude_libs)
                         || (has_excluded_lto && excluded_lto_symbols.contains(g.name))
                     {
                         return false;
@@ -216,8 +217,7 @@ pub fn scan_prepare(
                 // are module-internal; real linkers keep them out of a
                 // shared library's exported dynsym.
                 _ => false,
-            };
-            exported_vis
+            }
         };
         if version_script.is_none() {
             // The overwhelmingly common path needs only the global index.
@@ -266,8 +266,7 @@ pub fn scan_prepare(
                     explicit_ver.insert(gidx, (version, default));
                 }
             }
-        } else {
-            let vs = version_script.unwrap();
+        } else if let Some(vs) = version_script {
             let classify = |(gidx, g): (usize, &bald_resolve::Global)| {
                 if !exported_vis(g) {
                     return None;
@@ -353,7 +352,7 @@ pub fn scan_prepare(
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
-                    !excluded_from_exports(&obj.name, exclude_libs)
+                    !excluded_from_exports(obj.name, exclude_libs)
                         && matches!(obj.symbols[r.sym as usize].st_other & 0x3, 0 | 3)
                 }
                 Definition::Common { .. } => true,
@@ -478,13 +477,6 @@ pub fn scan_prepare(
     };
     let preemptible = if shared && (!symbolic_all || dynamic_list.is_some() || dynamic_data) {
         let classify = |&gidx: &u32| {
-            let is_func = match resolution.globals[gidx as usize].def {
-                Definition::Section(r) => matches!(
-                    files[r.file as usize].symbols[r.sym as usize].sym_type(),
-                    STT_FUNC | STT_GNU_IFUNC
-                ),
-                _ => false,
-            };
             let (is_ifunc, is_protected) = match resolution.globals[gidx as usize].def {
                 Definition::Section(r) => {
                     let s = &files[r.file as usize].symbols[r.sym as usize];
@@ -1747,8 +1739,7 @@ pub fn build_dynamic_shape(
         // BIND_NOW as DF_1_NOW, which is the bit hardening scanners read:
         // an image that resolved eagerly and said so only in DT_FLAGS was
         // reported as lazy-binding. GNU ld sets both, for libraries too.
-        d.dt_flags_1 = u64::from(pie && !shared) * DF_1_PIE
-            | u64::from(d.dt_flags & DF_BIND_NOW != 0) * DF_1_NOW
+        d.dt_flags_1 = (u64::from(pie && !shared) * DF_1_PIE) | (u64::from(d.dt_flags & DF_BIND_NOW != 0) * DF_1_NOW)
             // Bits the link line asked for by name (-z nodelete and the
             // rest): promises to the loader, carried through verbatim.
             | opts.dt_flags_1;

@@ -10,7 +10,7 @@ use std::process::Command;
 
 fn readelf() -> &'static str {
     static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    *PICK.get_or_init(|| {
+    PICK.get_or_init(|| {
         let ok = |p: &str| {
             Command::new(p)
                 .arg("--version")
@@ -303,6 +303,62 @@ fn i386_relocatable_output_is_rel_and_links_again() {
         let run = run(&exe);
         assert_eq!(String::from_utf8_lossy(&run.stdout), "i386 ok\n", "{linker}");
         assert_eq!(run.status.code(), Some(42), "{linker}");
+    }
+}
+
+/// When a local function is represented by a section symbol, merging an
+/// earlier .text contribution changes the implicit R_386_32 addend. This is
+/// easy to miss because REL carries that addend in .data, not in .rel.data.
+#[test]
+fn i386_relocatable_rebases_implicit_section_symbol_addends() {
+    if !tools() {
+        eprintln!("skipping: no 32-bit toolchain or no ia32 emulation on this host");
+        return;
+    }
+    let mut t = T::new();
+    t.cc(
+        "start.c",
+        r#"
+extern int (*transform_ptr)(int);
+static void sys_exit(int code) {
+    __asm__ volatile("int $0x80" :: "a"(1), "b"(code));
+    __builtin_unreachable();
+}
+void _start(void) { sys_exit(transform_ptr(9)); }
+"#,
+        false,
+    );
+    t.cc(
+        "body.c",
+        "static int transform(int x) { return x * 3 + 2; }\n\
+         int (*transform_ptr)(int) = transform;\n",
+        false,
+    );
+    let partial = t.link_ok("partial.o", &["-r"]);
+
+    for linker in ["bald", "ld"] {
+        let exe = t.path(&format!("rebased-{linker}"));
+        let out = if linker == "bald" {
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args(["--no-fork", "-m", "elf_i386", "-e", "_start", "-o"])
+                .arg(&exe)
+                .arg(&partial)
+                .output()
+                .expect("run bald")
+        } else {
+            Command::new("ld")
+                .args(["-m", "elf_i386", "-e", "_start", "-o"])
+                .arg(&exe)
+                .arg(&partial)
+                .output()
+                .expect("run ld")
+        };
+        assert!(
+            out.status.success(),
+            "{linker} could not link bald's partial output:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(run(&exe).status.code(), Some(29), "{linker}");
     }
 }
 

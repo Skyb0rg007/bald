@@ -3160,7 +3160,6 @@ mod tests {
         assert!(sec.place("/tmp/build/baz.o", b".data", 0x2).is_none());
     }
 
-    #[test]
     /// GNU ld's grammar allows a comma after an output section description,
     /// and the kernel's vDSO layout uses one: `} :text =0x90909090,`. Without
     /// it the script fails to parse and every kernel build stops there.

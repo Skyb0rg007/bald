@@ -501,6 +501,8 @@ fn assign_addresses(
         has_eh_frame: _,
         gnu_properties,
         gnu_property_sec,
+        riscv_attributes,
+        riscv_attributes_sec,
         build_id_sec,
         package_note_sec,
         memtag_note_sec,
@@ -1414,7 +1416,7 @@ fn assign_addresses(
                     ))
                 }
             }
-            Definition::Common { size, .. } => emit_symtab.then(|| {
+            Definition::Common { size, .. } => emit_symtab.then_some({
                 (
                     Sym {
                         st_name: 0,
@@ -1430,7 +1432,7 @@ fn assign_addresses(
             }),
             Definition::Absolute(v) => {
                 g.value = v;
-                emit_symtab.then(|| {
+                emit_symtab.then_some({
                     (
                         Sym {
                             st_name: 0,
@@ -1448,7 +1450,7 @@ fn assign_addresses(
             Definition::WeakUndef => {
                 g.value = 0;
                 // As above: a kept relocation against it needs a name.
-                (emit_symtab && opts.emit_relocs).then(|| {
+                (emit_symtab && opts.emit_relocs).then_some({
                     (
                         Sym {
                             st_name: 0,
@@ -1486,7 +1488,7 @@ fn assign_addresses(
                 // to name the symbol it was against, and ld emits the same
                 // UND entry for exactly that reason.
                 (emit_symtab && opts.emit_relocs)
-                    .then(|| {
+                    .then_some({
                         (
                             Sym {
                                 st_name: 0,
@@ -2201,6 +2203,8 @@ fn assign_addresses(
         package_metadata: opts.package_metadata.clone(),
         gnu_property_sec,
         gnu_properties,
+        riscv_attributes_sec,
+        riscv_attributes,
         relro_addr,
         relro_offset,
         relro_size,
@@ -2225,7 +2229,7 @@ fn relocation_globals(
         bald_input::par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
             let mut named = Vec::new();
             for (shndx, p) in placements[fi].iter().enumerate() {
-                if p.out_sec >= DROPPED {
+                if p.out_sec == DROPPED {
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
@@ -2370,8 +2374,7 @@ where
         .zip(starts.par_iter())
         .for_each(|(chunk, &start)| {
             let (symp, originp) = view.ptrs();
-            let mut i = start;
-            for entry in chunk.iter().flatten() {
+            for (i, entry) in (start..).zip(chunk.iter().flatten()) {
                 let (sym, origin) = split(*entry);
                 // SAFETY: i stays inside this chunk's reserved run, and the
                 // runs are disjoint.
@@ -2381,7 +2384,6 @@ where
                         originp.add(i).write(origin);
                     }
                 }
-                i += 1;
             }
         });
     // SAFETY: every slot below n_globals was initialized exactly once above

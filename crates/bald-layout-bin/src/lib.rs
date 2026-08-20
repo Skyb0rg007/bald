@@ -6,10 +6,11 @@
 
 pub mod cgsort;
 
+use std::collections::BTreeMap;
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher, FxHashSet};
@@ -49,6 +50,9 @@ pub struct Bin {
     pub link_order_targets: Vec<(u32, u32)>,
     pub gnu_properties: Vec<(u32, u32)>,
     pub gnu_property_sec: Option<u32>,
+    /// Fully merged `.riscv.attributes` payload and its synthetic section.
+    pub riscv_attributes: Option<Vec<u8>>,
+    pub riscv_attributes_sec: Option<u32>,
     pub build_id_sec: Option<u32>,
     pub package_note_sec: Option<u32>,
     pub memtag_note_sec: Option<u32>,
@@ -1235,7 +1239,7 @@ fn named_by_default_script(name: &[u8]) -> bool {
         b".text",
     ];
     PREFIXES.iter().any(|p| {
-        name == *p || (name.len() > p.len() && name.starts_with(*p) && name[p.len()] == b'.')
+        name == *p || (name.len() > p.len() && name.starts_with(p) && name[p.len()] == b'.')
     }) || name.starts_with(b".debug_")
         || name.starts_with(b".gnu.linkonce.")
         || name.starts_with(b".gnu.lto_")
@@ -1430,8 +1434,7 @@ enum SecClass {
     Merge,
     EhFrame,
     Property,
-    /// `.riscv.attributes`: kept whole for the first file that has one,
-    /// dropped for the rest (decided in the serial fold).
+    /// `.riscv.attributes`: consumed into one synthetic merged section.
     RiscvAttrs,
     /// Placed in the file-local chunk `chunk` at `rel` bytes past its base.
     /// `rel` is u32 — one FILE's sections of one output name summing past
@@ -1561,8 +1564,9 @@ struct PreFile {
 /// are final before resolve); gc-sections links get the name-heavy
 /// classification pre-pass (gc rewrites the masks after resolve, so
 /// packing must see the final ones), plus — computed concurrently with
-/// the gc mark itself — the merge-fragment prescan, which is gc-invariant
-/// (the sweep never discards SHF_MERGE sections).
+/// the gc mark itself — the content-only merge-fragment prescan. The sweep
+/// retains SHF_MERGE containers; the serial tail later filters their
+/// fragments using the completed ordinary-section liveness graph.
 pub enum PreLayout {
     Core(BinCore),
     Pre(PreClass, Option<Prescanned>),
@@ -1577,8 +1581,9 @@ pub struct Prescanned {
 }
 
 /// Scan AND dedup merge fragments from the pre-pass alone — for gc links
-/// this runs CONCURRENTLY with the gc mark, whose sweep never touches
-/// SHF_MERGE sections, so both stay valid.
+/// this runs CONCURRENTLY with the gc mark. Its scan and initial dedup depend
+/// only on input contents; the completed mark is applied to those fragment
+/// maps later.
 pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     for (fi, pfile) in pre.per_file.iter().enumerate() {
@@ -2652,6 +2657,7 @@ pub struct BinCore {
     script_plans: Vec<ScriptSecPlan>,
     merge_inputs: Vec<(u32, u32)>,
     property_inputs: Vec<(u32, u32)>,
+    riscv_attribute_inputs: Vec<(u32, u32)>,
     priority_inputs: Vec<(u32, u32)>,
     /// SHF_LINK_ORDER inputs, as (file, section). Empty for almost every
     /// link; when it is not, layout has ordering to honor.
@@ -2697,6 +2703,7 @@ pub fn bin_core(
     let mut placements: Vec<&'static mut [Placement]>;
     let mut merge_inputs: Vec<(u32, u32)> = Vec::new();
     let mut property_inputs: Vec<(u32, u32)> = Vec::new();
+    let mut riscv_attribute_inputs: Vec<(u32, u32)> = Vec::new();
     let mut priority_inputs: Vec<(u32, u32)> = Vec::new();
     let mut link_order_inputs: Vec<(u32, u32)> = Vec::new();
     let stack_exec;
@@ -2803,13 +2810,10 @@ pub fn bin_core(
         let mut sec_cache: [(usize, usize, u32); SEC_CACHE_SLOTS] = [(0, 0, 0); SEC_CACHE_SLOTS];
         let mut has_eh_frame = false;
         let mut chunk_places: Vec<&'static [(u32, u64)]> = Vec::with_capacity(files.len());
-        // At most one .riscv.attributes section is kept in the whole link
-        // (first in file order): (file, shndx) -> (outsec, offset).
-        let mut riscv_attr_place: Option<(u32, u32, u32, u64)> = None;
         let fold = |outsecs: &mut OutSecs,
                     chunk_places: &mut Vec<&'static [(u32, u64)]>,
                     property_inputs: &mut Vec<(u32, u32)>,
-                    riscv_attr_place: &mut Option<(u32, u32, u32, u64)>,
+                    riscv_attribute_inputs: &mut Vec<(u32, u32)>,
                     has_eh_frame: &mut bool,
                     sec_cache: &mut [(usize, usize, u32); SEC_CACHE_SLOTS]| {
             for (fi, fb) in file_bins.iter().enumerate() {
@@ -2817,8 +2821,8 @@ pub fn bin_core(
                 let places = bald_input::arena_slice_zeroed::<(u32, u64)>(chunks.len());
                 for (ci, c) in chunks.iter().enumerate() {
                     let key = (c.name.as_ptr() as usize, c.name.len());
-                    let slot = (key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                        >> (usize::BITS - SEC_CACHE_BITS)) as usize;
+                    let slot = key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        >> (usize::BITS - SEC_CACHE_BITS);
                     let e = &mut sec_cache[slot];
                     let idx = if (e.0, e.1) == key {
                         e.2
@@ -2845,22 +2849,8 @@ pub fn bin_core(
                     let shndx = shndx as usize;
                     match fb.classes[shndx] {
                         SecClass::Property => property_inputs.push((fi as u32, shndx as u32)),
-                        SecClass::RiscvAttrs if riscv_attr_place.is_none() => {
-                            // First .riscv.attributes is kept whole; later
-                            // ones drop (objects in one link share an ISA).
-                            let obj = &files[fi];
-                            let shdr = &obj.sections[shndx];
-                            let idx = outsecs.get_sec(
-                                obj.section_name(shdr),
-                                shdr.sh_flags,
-                                shdr.sh_type,
-                            );
-                            let (sec_size, align) = obj.section_geometry(shndx);
-                            let osec = &mut outsecs[idx as usize];
-                            osec.align = osec.align.max(align);
-                            osec.size = align_up(osec.size, align);
-                            *riscv_attr_place = Some((fi as u32, shndx as u32, idx, osec.size));
-                            osec.size += sec_size;
+                        SecClass::RiscvAttrs => {
+                            riscv_attribute_inputs.push((fi as u32, shndx as u32));
                         }
                         _ => {}
                     }
@@ -2869,8 +2859,8 @@ pub fn bin_core(
         };
         if let Some(ps) = &prescanned_in {
             // Computed concurrently with the gc mark; both sides derive the
-            // merge-input list identically from the classification pre-pass
-            // (and gc's sweep never discards SHF_MERGE sections).
+            // merge-input list identically from the classification pre-pass.
+            // Fragment filtering happens only after this identity check.
             debug_assert_eq!(ps.merge_inputs, merge_inputs);
         }
         if dbg {
@@ -2896,7 +2886,7 @@ pub fn bin_core(
                 &mut outsecs,
                 &mut chunk_places,
                 &mut property_inputs,
-                &mut riscv_attr_place,
+                &mut riscv_attribute_inputs,
                 &mut has_eh_frame,
                 &mut sec_cache,
             );
@@ -2911,7 +2901,7 @@ pub fn bin_core(
                         &mut outsecs,
                         &mut chunk_places,
                         &mut property_inputs,
-                        &mut riscv_attr_place,
+                        &mut riscv_attribute_inputs,
                         &mut has_eh_frame,
                         &mut sec_cache,
                     );
@@ -2954,7 +2944,7 @@ pub fn bin_core(
                         offset: 0,
                     },
                 );
-                let placement = |shndx: usize, class: SecClass| match class {
+                let placement = |_shndx: usize, class: SecClass| match class {
                     SecClass::Dropped | SecClass::Property => Placement {
                         out_sec: DROPPED,
                         offset: 0,
@@ -2967,17 +2957,9 @@ pub fn bin_core(
                         out_sec: EH_FRAME_SEC,
                         offset: 0,
                     },
-                    SecClass::RiscvAttrs => match riscv_attr_place {
-                        Some((f, s, idx, off)) if (f, s) == (fi as u32, shndx as u32) => {
-                            Placement {
-                                out_sec: idx,
-                                offset: off,
-                            }
-                        }
-                        _ => Placement {
-                            out_sec: DROPPED,
-                            offset: 0,
-                        },
+                    SecClass::RiscvAttrs => Placement {
+                        out_sec: DROPPED,
+                        offset: 0,
                     },
                     SecClass::Normal { chunk, rel } => {
                         let (idx, base) = places[chunk as usize];
@@ -3083,6 +3065,7 @@ pub fn bin_core(
             script_plans,
             merge_inputs,
             property_inputs,
+            riscv_attribute_inputs,
             priority_inputs,
             link_order_inputs,
             stack_exec,
@@ -3104,10 +3087,6 @@ pub fn bin_core(
     });
     placements = Vec::with_capacity(files.len());
     let mut has_eh_frame = false;
-    // .riscv.attributes is a structured blob, not raw bytes: concatenating
-    // several would be invalid. Keep the first and drop the rest (objects in
-    // one link share an ISA); a full attribute merge is future work.
-    let mut riscv_attrs_kept = false;
     for (file_idx, obj) in files.iter().enumerate() {
         let file_placements = bald_input::arena_slice(
             obj.sections.len(),
@@ -3236,15 +3215,12 @@ pub fn bin_core(
                 continue;
             }
             if in_name == b".riscv.attributes" {
-                if riscv_attrs_kept {
-                    file_placements[shndx] = Placement {
-                        out_sec: DROPPED,
-                        offset: 0,
-                    };
-                    continue;
-                }
-                riscv_attrs_kept = true;
-                // Fall through: place this first copy verbatim.
+                riscv_attribute_inputs.push((file_idx as u32, shndx as u32));
+                file_placements[shndx] = Placement {
+                    out_sec: DROPPED,
+                    offset: 0,
+                };
+                continue;
             }
             if !relocatable
                 && (in_name == b".eh_frame"
@@ -3397,6 +3373,7 @@ pub fn bin_core(
         script_plans,
         merge_inputs,
         property_inputs,
+        riscv_attribute_inputs,
         priority_inputs,
         link_order_inputs,
         stack_exec,
@@ -3722,11 +3699,11 @@ fn apply_script_order(
     // sections by their ordinary name go at the end of it — their own
     // bucket, so this is a range per plan rather than a scan of every
     // contribution against every plan.
-    for pi in 0..plans.len() {
-        let osec_i = plans[pi].out_sec;
-        let subalign = plans[pi].subalign;
+    for plan in &mut plans {
+        let osec_i = plan.out_sec;
+        let subalign = plan.subalign;
         for c in &contribs[orphan_range(osec_i)] {
-            plans[pi].items.push(ScriptItem::Input {
+            plan.items.push(ScriptItem::Input {
                 file: c.file,
                 shndx: c.shndx,
                 align: c.align,
@@ -3769,8 +3746,8 @@ fn order_link_order_items(
             }
         }
     }
-    for pi in 0..plans.len() {
-        let slots: Vec<usize> = plans[pi]
+    for plan in plans {
+        let slots: Vec<usize> = plan
             .items
             .iter()
             .enumerate()
@@ -3783,7 +3760,7 @@ fn order_link_order_items(
             continue;
         }
         let mut moved: Vec<ScriptItem> =
-            slots.iter().map(|&ii| plans[pi].items[ii].clone()).collect();
+            slots.iter().map(|&ii| plan.items[ii].clone()).collect();
         moved.sort_by_key(|item| {
             let ScriptItem::Input { file, shndx, .. } = item else {
                 return ((usize::MAX, usize::MAX), 0, 0);
@@ -3797,7 +3774,7 @@ fn order_link_order_items(
             )
         });
         for (&ii, item) in slots.iter().zip(moved) {
-            plans[pi].items[ii] = item;
+            plan.items[ii] = item;
         }
     }
 }
@@ -3830,6 +3807,7 @@ pub fn bin_finish(
         script_plans,
         merge_inputs,
         property_inputs,
+        riscv_attribute_inputs,
         priority_inputs,
         link_order_inputs,
         stack_exec,
@@ -3846,6 +3824,7 @@ pub fn bin_finish(
         script_plans,
         merge_inputs,
         property_inputs,
+        riscv_attribute_inputs,
         priority_inputs,
         link_order_inputs,
         stack_exec,
@@ -3856,15 +3835,284 @@ pub fn bin_finish(
 
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
 /// common allocation, property-note merging and the build-id reservation.
+fn mark_merge_fragment(frags: &[MergeFrag], live: &mut [bool], in_off: u64) -> bool {
+    let i = frags.partition_point(|f| f.in_off as u64 <= in_off);
+    let Some(i) = i.checked_sub(1) else {
+        return false;
+    };
+    let f = frags[i];
+    if in_off - f.in_off as u64 >= f.len as u64 {
+        return false;
+    }
+    live[i] = true;
+    true
+}
+
+/// Remove unreferenced fragments from allocated SHF_MERGE sections after
+/// ordinary section GC has settled. Mergeable sections carry no relocations
+/// (the classifier deliberately sends those through the ordinary copy path),
+/// so their liveness graph has no outgoing edges: surviving relocation sites
+/// and symbols are the complete root set.
+fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
+    pd: &mut PreDedupN<OFFSETS>,
+    files: &[FileRef],
+    resolution: &Resolution,
+    placements: &[&'static mut [Placement]],
+    merge_inputs: &[(u32, u32)],
+    opts: &Options,
+) -> Result<bool> {
+    debug_assert_eq!(OFFSETS, SHARDS + 1);
+    let mut merge_index: Vec<Vec<u32>> = files
+        .iter()
+        .map(|obj| vec![u32::MAX; obj.sections.len()])
+        .collect();
+    for (si, &(fi, shndx)) in merge_inputs.iter().enumerate() {
+        merge_index[fi as usize][shndx as usize] = si as u32;
+    }
+    let mut live: Vec<Vec<bool>> = pd
+        .scanned
+        .iter()
+        .map(|(scan, _)| vec![false; scan.len()])
+        .collect();
+
+    // Non-allocated merge sections are debug/string-table material, not part
+    // of the section-GC graph. Retain them exactly as before. Explicit KEEP
+    // and SHF_GNU_RETAIN likewise mean the whole input section, not merely
+    // the fragments for which an ordinary relocation happens to survive.
+    const SHF_GNU_RETAIN: u64 = 1 << 21;
+    for (si, &(fi, shndx)) in merge_inputs.iter().enumerate() {
+        let obj = files[fi as usize];
+        let shdr = &obj.sections[shndx as usize];
+        let keep = opts.script.is_some_and(|script| {
+            matches!(
+                script.place(obj.name, obj.section_name(shdr), shdr.sh_flags),
+                Some(bald_script::Place::Into { keep: true, .. })
+            )
+        });
+        if shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep {
+            live[si].fill(true);
+        }
+    }
+
+    // A named symbol retained in the static/dynamic symbol tables must still
+    // denote bytes. Compiler-private .L names are omitted from the output and
+    // become live through their relocation sites instead.
+    for (fi, obj) in files.iter().enumerate() {
+        for (sym_idx, sym) in obj.symbols.iter().enumerate() {
+            if sym.sym_type() == STT_SECTION || sym.is_undef() || sym.is_abs() {
+                continue;
+            }
+            let name = obj.sym_name(sym);
+            if sym.binding() == STB_LOCAL && (name.is_empty() || name.starts_with(b".L")) {
+                continue;
+            }
+            let Some(shndx) = obj.sym_real_shndx(sym_idx) else {
+                continue;
+            };
+            let si = merge_index[fi][shndx as usize];
+            if si == u32::MAX {
+                continue;
+            }
+            let rep = pd.representatives[si as usize] as usize;
+            let frags = pd.frag_tables[rep]
+                .as_deref()
+                .expect("merge representative has fragments");
+            mark_merge_fragment(frags, &mut live[si as usize], sym.st_value);
+        }
+    }
+
+    // Relocations in discarded allocated sections do not keep their target;
+    // every other allocated site does. Resolve globals to the winning input
+    // definition, then use S+A to select the input fragment exactly as the
+    // relocation applier will later do.
+    for (fi, obj) in files.iter().enumerate() {
+        for (source, placement) in placements[fi].iter().enumerate() {
+            if placement.out_sec == DROPPED || obj.sections[source].sh_flags & SHF_ALLOC == 0 {
+                continue;
+            }
+            for rela in obj.relas_for(source)? {
+                let input_sym = rela.sym() as usize;
+                let target = if input_sym < obj.first_global {
+                    Some((fi as u32, input_sym as u32))
+                } else {
+                    let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global)
+                    else {
+                        continue;
+                    };
+                    match resolution.globals[gidx as usize].def {
+                        Definition::Section(r) => Some((r.file, r.sym)),
+                        _ => None,
+                    }
+                };
+                let Some((target_file, target_sym)) = target else {
+                    continue;
+                };
+                let target_obj = files[target_file as usize];
+                let Some(sym) = target_obj.symbols.get(target_sym as usize) else {
+                    continue;
+                };
+                let Some(target_sec) = target_obj.sym_real_shndx(target_sym as usize) else {
+                    continue;
+                };
+                let si = merge_index[target_file as usize][target_sec as usize];
+                if si == u32::MAX {
+                    continue;
+                }
+                // Only a section-symbol relocation uses its addend to select
+                // the merge fragment. A named symbol's value was already
+                // mapped as a unit; PC-relative relocations commonly carry
+                // an encoding bias such as -4, which must not move liveness
+                // to the preceding string.
+                let in_off = if sym.sym_type() == STT_SECTION {
+                    sym.st_value as i128 + rela.r_addend as i128
+                } else {
+                    sym.st_value as i128
+                };
+                if !(0..=u64::MAX as i128).contains(&in_off) {
+                    continue;
+                }
+                let rep = pd.representatives[si as usize] as usize;
+                let frags = pd.frag_tables[rep]
+                    .as_deref()
+                    .expect("merge representative has fragments");
+                if !mark_merge_fragment(frags, &mut live[si as usize], in_off as u64) {
+                    bail!(
+                        "{}: live relocation references offset {:#x} outside merge section {}",
+                        obj.name,
+                        in_off,
+                        String::from_utf8_lossy(target_obj.section_name(
+                            &target_obj.sections[target_sec as usize]
+                        ))
+                    );
+                }
+            }
+        }
+    }
+
+    // Convert occurrence liveness to deduplicated-fragment liveness. The key
+    // is (canonical output name, content shard, old shard-local offset): one
+    // live duplicate therefore keeps its single shared output copy.
+    let mut live_unique: FxHashSet<(u32, u32, u32)> = FxHashSet::default();
+    for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
+        let rep = pd.representatives[si] as usize;
+        let frags = pd.frag_tables[rep]
+            .as_deref()
+            .expect("merge representative has fragments");
+        for sh in 0..SHARDS {
+            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                if live[si][e.fi as usize] {
+                    live_unique.insert((pd.sec_ni[si], sh as u32, frags[e.fi as usize].out_off));
+                }
+            }
+        }
+    }
+
+    let mut owners = 0usize;
+    let mut kept = 0usize;
+    for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
+        if pd.representatives[si] as usize != si {
+            continue;
+        }
+        let frags = pd.frag_tables[si]
+            .as_deref()
+            .expect("merge representative has fragments");
+        for sh in 0..SHARDS {
+            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                let f = frags[e.fi as usize];
+                if f.owned {
+                    owners += 1;
+                    kept += live_unique.contains(&(pd.sec_ni[si], sh as u32, f.out_off)) as usize;
+                }
+            }
+        }
+    }
+    if kept == owners {
+        return Ok(false);
+    }
+
+    // Reassign compact shard-local offsets in the original owner order, then
+    // rewrite every duplicate's map through the same table.
+    let mut remap: FxHashMap<(u32, u32, u32), u32> = FxHashMap::default();
+    let mut new_sizes = vec![vec![0u64; pd.names.len()]; SHARDS];
+    for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
+        if pd.representatives[si] as usize != si {
+            continue;
+        }
+        let ni = pd.sec_ni[si];
+        let align = files[merge_inputs[si].0 as usize].sections[merge_inputs[si].1 as usize]
+            .sh_addralign
+            .max(1);
+        let frags = pd.frag_tables[si]
+            .as_deref()
+            .expect("merge representative has fragments");
+        for sh in 0..SHARDS {
+            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                let f = frags[e.fi as usize];
+                let key = (ni, sh as u32, f.out_off);
+                if !f.owned || !live_unique.contains(&key) {
+                    continue;
+                }
+                let local = &mut new_sizes[sh][ni as usize];
+                let new = align_up(*local, align);
+                *local = new + f.len as u64;
+                remap.insert(key, new as u32);
+            }
+        }
+    }
+    for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
+        if pd.representatives[si] as usize != si {
+            continue;
+        }
+        let ni = pd.sec_ni[si];
+        let frags = pd.frag_tables[si]
+            .as_deref_mut()
+            .expect("merge representative has fragments");
+        for sh in 0..SHARDS {
+            for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                let f = &mut frags[e.fi as usize];
+                match remap.get(&(ni, sh as u32, f.out_off)) {
+                    Some(&new) => f.out_off = new,
+                    None => {
+                        f.out_off = 0;
+                        f.owned = false;
+                    }
+                }
+            }
+        }
+    }
+    for (sh, sizes) in new_sizes.into_iter().enumerate() {
+        pd.shards[sh].sizes = sizes;
+        // Coalesced old write runs cannot be filtered safely. The finalizer
+        // rebuilds owner streams from the compact fragment maps below.
+        pd.shards[sh].writes = None;
+    }
+    Ok(true)
+}
+
 fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
-    pd: PreDedupN<OFFSETS>,
+    mut pd: PreDedupN<OFFSETS>,
+    files: &[FileRef],
+    resolution: &Resolution,
+    opts: &Options,
     outsecs: &mut OutSecs,
     placements: &mut Vec<&'static mut [Placement]>,
     merge_inputs: &[(u32, u32)],
     merge: &mut Vec<FragMap>,
     fmark: &mut impl FnMut(&str),
-) -> (bool, Vec<MergeWriteGroup>) {
+) -> Result<(bool, Vec<MergeWriteGroup>)> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
+    let filtered = if opts.gc_sections {
+        gc_merge_fragments::<SHARDS, OFFSETS>(
+            &mut pd,
+            files,
+            resolution,
+            placements,
+            merge_inputs,
+            opts,
+        )?
+    } else {
+        false
+    };
     let PreDedupN {
         scanned,
         names,
@@ -3959,6 +4207,51 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
                 }
             }
         });
+
+    // GC invalidates the deduplicator's possibly-coalesced write streams.
+    // Rebuild the large-link optimization from the compact owner maps; the
+    // small-link writer already walks those maps directly.
+    if filtered && many_merge_frags {
+        for sh in 0..SHARDS {
+            for (ni, &outsec) in osec_of.iter().enumerate() {
+                let mut writes: Vec<MergeWrite> = Vec::new();
+                for (si, &(file_idx, shndx)) in merge_inputs.iter().enumerate() {
+                    if representatives[si] as usize != si || sec_ni[si] as usize != ni {
+                        continue;
+                    }
+                    let Some(frags) = frag_tables[si].as_deref() else {
+                        continue;
+                    };
+                    let (scan, offsets) = scanned[si];
+                    let data = files[file_idx as usize].section_bytes(shndx as usize)?;
+                    let first_write = writes.len();
+                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
+                        let f = frags[e.fi as usize];
+                        if !f.owned {
+                            continue;
+                        }
+                        let write = MergeWrite::new(
+                            data[f.in_off as usize..].as_ptr(),
+                            f.out_off,
+                            f.len,
+                        );
+                        let coalesced = writes.len() > first_write
+                            && writes.last_mut().is_some_and(|last| {
+                                // SAFETY: records since first_write point into
+                                // this one validated input section.
+                                unsafe { last.try_coalesce(write) }
+                            });
+                        if !coalesced {
+                            writes.push(write);
+                        }
+                    }
+                }
+                if !writes.is_empty() {
+                    merge_writes.push(MergeWriteGroup { outsec, writes });
+                }
+            }
+        }
+    }
     let frag_tables: Vec<Option<&'static [MergeFrag]>> = frag_tables
         .into_iter()
         .map(|frags| frags.map(|frags| &*frags))
@@ -3975,7 +4268,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         });
     }
     fmark("merge_2cd");
-    (many_merge_frags, merge_writes)
+    Ok((many_merge_frags, merge_writes))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3989,6 +4282,7 @@ fn finish_bin(
     mut script_plans: Vec<ScriptSecPlan>,
     merge_inputs: Vec<(u32, u32)>,
     property_inputs: Vec<(u32, u32)>,
+    riscv_attribute_inputs: Vec<(u32, u32)>,
     priority_inputs: Vec<(u32, u32)>,
     link_order_inputs: Vec<(u32, u32)>,
     stack_exec: bool,
@@ -4352,20 +4646,26 @@ fn finish_bin(
         (many_merge_frags, merge_writes) = match pd {
             PreDedup::Small(pd) => finish_merge_dedup::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
                 pd,
+                files,
+                resolution,
+                opts,
                 &mut outsecs,
                 &mut placements,
                 &merge_inputs,
                 &mut merge,
                 &mut fmark,
-            ),
+            )?,
             PreDedup::Large(pd) => finish_merge_dedup::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                 pd,
+                files,
+                resolution,
+                opts,
                 &mut outsecs,
                 &mut placements,
                 &merge_inputs,
                 &mut merge,
                 &mut fmark,
-            ),
+            )?,
         };
     }
 
@@ -4420,6 +4720,20 @@ fn finish_bin(
             }
         }
     }
+
+    // `.riscv.attributes` is a nested, length-delimited format. Raw
+    // concatenation is invalid, and keeping the first input understates the
+    // ISA required by later objects, so rebuild one file-scope superset.
+    let (riscv_attributes, riscv_attributes_sec) = if riscv_attribute_inputs.is_empty() {
+        (None, None)
+    } else {
+        let attributes = merge_riscv_attributes(files, &riscv_attribute_inputs)?;
+        let sec = outsecs.get_sec(b".riscv.attributes", 0, SHT_RISCV_ATTRIBUTES);
+        let osec = &mut outsecs[sec as usize];
+        osec.align = 1;
+        osec.size = attributes.len() as u64;
+        (Some(attributes), Some(sec))
+    };
 
     // --- Merged program properties (.note.gnu.property + PT_GNU_PROPERTY).
     // Feature bits like CET's IBT/SHSTK are guarantees about every byte of
@@ -4542,12 +4856,425 @@ fn finish_bin(
         script_fills,
         gnu_properties,
         gnu_property_sec,
+        riscv_attributes,
+        riscv_attributes_sec,
         build_id_sec,
         package_note_sec,
         memtag_note_sec,
         stack_exec,
         has_eh_frame,
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RiscvAttributeValue {
+    Integer(u64),
+    String(Vec<u8>),
+}
+
+#[derive(Default)]
+struct ParsedRiscvAttributes {
+    file: BTreeMap<u64, RiscvAttributeValue>,
+    /// Unknown vendor blocks are opaque. Keeping one byte-identical copy is
+    /// sound; combining different definitions for the same vendor is not.
+    vendors: BTreeMap<Vec<u8>, Vec<u8>>,
+    saw_riscv: bool,
+}
+
+fn read_attr_u32(data: &[u8], off: usize) -> Result<u32> {
+    let bytes = data
+        .get(off..off + 4)
+        .ok_or_else(|| anyhow::anyhow!("truncated 32-bit attribute length"))?;
+    Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
+}
+
+fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
+    let mut value = 0u64;
+    let mut shift = 0;
+    loop {
+        let byte = *data
+            .get(*pos)
+            .filter(|_| *pos < end)
+            .ok_or_else(|| anyhow::anyhow!("truncated ULEB128 attribute value"))?;
+        *pos += 1;
+        if shift >= 64 && byte & 0x7f != 0 {
+            bail!("RISC-V attribute ULEB128 value overflows u64");
+        }
+        value |= u64::from(byte & 0x7f) << shift.min(63);
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+        shift += 7;
+        if shift > 63 {
+            bail!("RISC-V attribute ULEB128 value is too long");
+        }
+    }
+}
+
+fn parse_riscv_attributes(data: &[u8]) -> Result<ParsedRiscvAttributes> {
+    if data.first() != Some(&b'A') {
+        bail!("unsupported RISC-V attributes format (expected version A)");
+    }
+    let mut parsed = ParsedRiscvAttributes::default();
+    let mut pos = 1usize;
+    while pos < data.len() {
+        let block_start = pos;
+        let len = read_attr_u32(data, pos)? as usize;
+        if len < 5 {
+            bail!("invalid RISC-V vendor attribute block length {len}");
+        }
+        let end = pos
+            .checked_add(len)
+            .filter(|&e| e <= data.len())
+            .ok_or_else(|| anyhow::anyhow!("RISC-V vendor attribute block extends past section"))?;
+        pos += 4;
+        let nul = data[pos..end]
+            .iter()
+            .position(|&b| b == 0)
+            .map(|n| pos + n)
+            .ok_or_else(|| anyhow::anyhow!("unterminated RISC-V attribute vendor name"))?;
+        let vendor = &data[pos..nul];
+        pos = nul + 1;
+        if vendor != b"riscv" {
+            let raw = data[block_start..end].to_vec();
+            if let Some(previous) = parsed.vendors.insert(vendor.to_vec(), raw.clone())
+                && previous != raw
+            {
+                bail!(
+                    "vendor {} has several incompatible attribute blocks",
+                    String::from_utf8_lossy(vendor)
+                );
+            }
+            pos = end;
+            continue;
+        }
+        parsed.saw_riscv = true;
+        while pos < end {
+            let subsection_start = pos;
+            let scope = read_uleb(data, &mut pos, end)?;
+            let subsection_len = read_attr_u32(data, pos)? as usize;
+            pos += 4;
+            let subsection_end = subsection_start
+                .checked_add(subsection_len)
+                .filter(|&e| e <= end && e >= pos)
+                .ok_or_else(|| anyhow::anyhow!("invalid RISC-V attribute subsection length"))?;
+            if scope != 1 {
+                bail!("unsupported RISC-V attribute scope {scope} (only Tag_file is defined)");
+            }
+            while pos < subsection_end {
+                let tag = read_uleb(data, &mut pos, subsection_end)?;
+                let value = if tag & 1 == 0 {
+                    RiscvAttributeValue::Integer(read_uleb(data, &mut pos, subsection_end)?)
+                } else {
+                    let nul = data[pos..subsection_end]
+                        .iter()
+                        .position(|&b| b == 0)
+                        .map(|n| pos + n)
+                        .ok_or_else(|| anyhow::anyhow!("unterminated RISC-V string attribute"))?;
+                    let value = RiscvAttributeValue::String(data[pos..nul].to_vec());
+                    pos = nul + 1;
+                    value
+                };
+                if let Some(previous) = parsed.file.insert(tag, value.clone())
+                    && previous != value
+                {
+                    bail!("RISC-V attribute tag {tag} is defined more than once differently");
+                }
+            }
+            pos = subsection_end;
+        }
+        pos = end;
+    }
+    if !parsed.saw_riscv {
+        bail!(".riscv.attributes has no mandatory riscv vendor subsection");
+    }
+    // RV64I's specified default. Making it explicit ensures an object that
+    // omits the default still conflicts with one requesting another value.
+    parsed
+        .file
+        .entry(4)
+        .or_insert(RiscvAttributeValue::Integer(16));
+    Ok(parsed)
+}
+
+fn attr_integer(value: &RiscvAttributeValue, tag: u64) -> Result<u64> {
+    match value {
+        RiscvAttributeValue::Integer(value) => Ok(*value),
+        RiscvAttributeValue::String(_) => bail!("RISC-V attribute tag {tag} has the wrong type"),
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct IsaVersion {
+    major: u64,
+    minor: u64,
+}
+
+fn parse_isa_version(text: &[u8]) -> Result<(String, IsaVersion)> {
+    let text = std::str::from_utf8(text).context("RISC-V architecture attribute is not UTF-8")?;
+    let p = text
+        .rfind('p')
+        .ok_or_else(|| anyhow::anyhow!("RISC-V extension {text} has no explicit version"))?;
+    let major_start = text[..p]
+        .rfind(|c: char| !c.is_ascii_digit())
+        .map_or(0, |i| i + 1);
+    let name = &text[..major_start];
+    if name.is_empty() || major_start == p || p + 1 == text.len() {
+        bail!("malformed RISC-V extension {text}");
+    }
+    let major = text[major_start..p]
+        .parse()
+        .with_context(|| format!("malformed version in RISC-V extension {text}"))?;
+    let minor = text[p + 1..]
+        .parse()
+        .with_context(|| format!("malformed version in RISC-V extension {text}"))?;
+    Ok((name.to_owned(), IsaVersion { major, minor }))
+}
+
+fn parse_arch_string(data: &[u8]) -> Result<(String, BTreeMap<String, IsaVersion>)> {
+    let arch = std::str::from_utf8(data).context("RISC-V architecture attribute is not UTF-8")?;
+    let (xlen, tail) = if let Some(tail) = arch.strip_prefix("rv32") {
+        ("rv32".to_owned(), tail)
+    } else if let Some(tail) = arch.strip_prefix("rv64") {
+        ("rv64".to_owned(), tail)
+    } else {
+        bail!("malformed RISC-V architecture attribute {arch}");
+    };
+    let mut extensions = BTreeMap::new();
+    for (part_index, part) in tail.split('_').filter(|p| !p.is_empty()).enumerate() {
+        let bytes = part.as_bytes();
+        let mut pos = 0;
+        while pos < bytes.len() {
+            // Only the first component can contain the compact sequence of
+            // single-letter extensions. Multi-letter extensions are required
+            // to be underscore-separated by the attributes ABI.
+            let name_end = if part_index == 0 || !matches!(bytes[pos], b'z' | b's' | b'x') {
+                pos + 1
+            } else {
+                bytes.len()
+            };
+            let mut end = name_end;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end < bytes.len() && bytes[end] == b'p' {
+                end += 1;
+                while end < bytes.len() && bytes[end].is_ascii_digit() {
+                    end += 1;
+                }
+            } else if name_end != bytes.len() {
+                bail!("RISC-V extension in {arch} has no explicit version");
+            }
+            if name_end == bytes.len() {
+                end = bytes.len();
+            }
+            let (name, version) = parse_isa_version(&bytes[pos..end])?;
+            match extensions.entry(name) {
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert(version);
+                }
+                std::collections::btree_map::Entry::Occupied(e) if *e.get() == version => {}
+                std::collections::btree_map::Entry::Occupied(e) => {
+                    bail!("RISC-V extension {} is listed with several versions", e.key())
+                }
+            }
+            pos = end;
+        }
+    }
+    if extensions.is_empty() {
+        bail!("RISC-V architecture attribute {arch} has no base ISA");
+    }
+    Ok((xlen, extensions))
+}
+
+fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
+    let (xlen, mut extensions) = parse_arch_string(left)?;
+    let (right_xlen, right_extensions) = parse_arch_string(right)?;
+    if xlen != right_xlen {
+        bail!("cannot merge {xlen} and {right_xlen} RISC-V architecture attributes");
+    }
+    for (name, version) in right_extensions {
+        extensions
+            .entry(name)
+            .and_modify(|current| {
+                if (version.major, version.minor) > (current.major, current.minor) {
+                    *current = version.clone();
+                }
+            })
+            .or_insert(version);
+    }
+    if extensions.contains_key("i") && extensions.contains_key("e") {
+        bail!("RISC-V I and E base ISAs cannot be merged");
+    }
+    for (register_ext, inx_ext) in [
+        ("f", "zfinx"),
+        ("d", "zdinx"),
+        ("q", "zqinx"),
+        ("h", "zhinx"),
+    ] {
+        if extensions.contains_key(register_ext) && extensions.contains_key(inx_ext) {
+            bail!("conflicting RISC-V extensions {register_ext} and {inx_ext}");
+        }
+    }
+    let mut output = xlen;
+    let base = if extensions.contains_key("i") { "i" } else { "e" };
+    let base_version = extensions.remove(base).unwrap();
+    output.push_str(&format!("{base}{}p{}", base_version.major, base_version.minor));
+    const SINGLE_ORDER: &str = "mafdqlcbkjtpvnh";
+    for name in SINGLE_ORDER.chars().map(|c| c.to_string()) {
+        if let Some(version) = extensions.remove(&name) {
+            output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
+        }
+    }
+    for (name, version) in extensions {
+        output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
+    }
+    Ok(output.into_bytes())
+}
+
+fn merge_riscv_attribute(
+    merged: &mut BTreeMap<u64, RiscvAttributeValue>,
+    tag: u64,
+    value: RiscvAttributeValue,
+) -> Result<()> {
+    if !matches!(tag, 4 | 5 | 6 | 8 | 10 | 12 | 14 | 16) {
+        if tag % 128 < 64 {
+            bail!("unknown mandatory RISC-V attribute tag {tag}");
+        }
+        // The ABI permits unknown optional attributes to be ignored.
+        return Ok(());
+    }
+    let Some(previous) = merged.get(&tag).cloned() else {
+        merged.insert(tag, value);
+        return Ok(());
+    };
+    let result = match tag {
+        5 => match (&previous, &value) {
+            (RiscvAttributeValue::String(a), RiscvAttributeValue::String(b)) => {
+                RiscvAttributeValue::String(merge_arch_strings(a, b)?)
+            }
+            _ => bail!("RISC-V architecture attribute has the wrong type"),
+        },
+        6 => RiscvAttributeValue::Integer(
+            attr_integer(&previous, tag)? | attr_integer(&value, tag)?,
+        ),
+        14 => {
+            let a = attr_integer(&previous, tag)?;
+            let b = attr_integer(&value, tag)?;
+            let atomic = match (a, b) {
+                (a, b) if a == b => a,
+                (0, b) => b,
+                (a, 0) => a,
+                (1, 2) | (2, 1) => 1,
+                (2, 3) | (3, 2) => 3,
+                _ => bail!("incompatible RISC-V atomic ABIs {a} and {b}"),
+            };
+            RiscvAttributeValue::Integer(atomic)
+        }
+        16 => {
+            let a = attr_integer(&previous, tag)?;
+            let b = attr_integer(&value, tag)?;
+            let usage = if a == b {
+                a
+            } else if a == 0 && matches!(b, 1 | 2) {
+                b
+            } else if b == 0 && matches!(a, 1 | 2) {
+                a
+            } else {
+                bail!("incompatible RISC-V x3/gp usages {a} and {b}");
+            };
+            RiscvAttributeValue::Integer(usage)
+        }
+        // Stack alignment and the deprecated privileged-spec version tuple
+        // are compatibility selectors and therefore require exact equality.
+        4 | 8 | 10 | 12 => {
+            if previous != value {
+                bail!("incompatible RISC-V attribute tag {tag}");
+            }
+            previous
+        }
+        _ => unreachable!(),
+    };
+    merged.insert(tag, result);
+    Ok(())
+}
+
+fn push_uleb(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let mut byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+fn encode_riscv_attributes(
+    attributes: &BTreeMap<u64, RiscvAttributeValue>,
+    vendors: &BTreeMap<Vec<u8>, Vec<u8>>,
+) -> Result<Vec<u8>> {
+    let mut payload = Vec::new();
+    for (&tag, value) in attributes {
+        push_uleb(&mut payload, tag);
+        match value {
+            RiscvAttributeValue::Integer(value) => push_uleb(&mut payload, *value),
+            RiscvAttributeValue::String(value) => {
+                payload.extend_from_slice(value);
+                payload.push(0);
+            }
+        }
+    }
+    let subsection_len = 1usize
+        .checked_add(4)
+        .and_then(|n| n.checked_add(payload.len()))
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
+    let vendor_len = 4usize
+        .checked_add(6)
+        .and_then(|n| n.checked_add(subsection_len as usize))
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
+    let mut out = Vec::with_capacity(1 + vendor_len as usize);
+    out.push(b'A');
+    out.extend_from_slice(&vendor_len.to_le_bytes());
+    out.extend_from_slice(b"riscv\0");
+    push_uleb(&mut out, 1);
+    out.extend_from_slice(&subsection_len.to_le_bytes());
+    out.extend_from_slice(&payload);
+    for raw in vendors.values() {
+        out.extend_from_slice(raw);
+    }
+    Ok(out)
+}
+
+fn merge_riscv_attributes(files: &[FileRef], inputs: &[(u32, u32)]) -> Result<Vec<u8>> {
+    let mut attributes = BTreeMap::new();
+    let mut vendors: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    for &(fi, shndx) in inputs {
+        let obj = files[fi as usize];
+        let parsed = parse_riscv_attributes(obj.section_bytes(shndx as usize)?)
+            .with_context(|| format!("{}: invalid .riscv.attributes", obj.name))?;
+        for (tag, value) in parsed.file {
+            merge_riscv_attribute(&mut attributes, tag, value)
+                .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
+        }
+        for (vendor, raw) in parsed.vendors {
+            if let Some(previous) = vendors.insert(vendor.clone(), raw.clone())
+                && previous != raw
+            {
+                bail!(
+                    "{}: incompatible {} vendor RISC-V attributes",
+                    obj.name,
+                    String::from_utf8_lossy(&vendor)
+                );
+            }
+        }
+    }
+    encode_riscv_attributes(&attributes, &vendors)
 }
 
 /// Parse the properties out of one input .note.gnu.property section:
@@ -4594,47 +5321,6 @@ fn is_and_property(pr_type: u32) -> bool {
 fn is_or_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
         || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn long_merge_equality_covers_full_range() {
-        for len in 32..=512 {
-            let original: Vec<u8> = (0..len).map(|i| (i * 37 + len * 11) as u8).collect();
-            let mut other = original.clone();
-            // SAFETY: both allocations contain exactly `len` readable bytes.
-            assert!(unsafe { long_merge_fragment_equal(original.as_ptr(), other.as_ptr(), len) });
-            for pos in [0, len / 2, len - 1] {
-                other[pos] ^= 1;
-                // SAFETY: both allocations contain exactly `len` readable bytes.
-                assert!(!unsafe {
-                    long_merge_fragment_equal(original.as_ptr(), other.as_ptr(), len)
-                });
-                other[pos] ^= 1;
-            }
-        }
-    }
-
-    #[test]
-    fn fused_merge_string_scan_matches_fxhasher() {
-        for len in 1..=1024 {
-            let mut data: Vec<u8> = (0..len)
-                .map(|i| ((i * 37 + len * 11) % 255 + 1) as u8)
-                .collect();
-            data[len - 1] = 0;
-            data.extend((0..65).map(|i| (i % 255 + 1) as u8));
-            data.push(0);
-
-            let (got_len, got_hash) = scan_merge_string_hash(&data);
-            let mut expected = FxHasher::default();
-            expected.write(&data[..len]);
-            assert_eq!(got_len, len, "length {len}");
-            assert_eq!(got_hash, expected.finish(), "length {len}");
-        }
-    }
 }
 
 /// Move the sections in `wanted` to the front of their output sections, in
@@ -4856,4 +5542,45 @@ fn write_symbol_order(
     }
     out.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_merge_equality_covers_full_range() {
+        for len in 32..=512 {
+            let original: Vec<u8> = (0..len).map(|i| (i * 37 + len * 11) as u8).collect();
+            let mut other = original.clone();
+            // SAFETY: both allocations contain exactly `len` readable bytes.
+            assert!(unsafe { long_merge_fragment_equal(original.as_ptr(), other.as_ptr(), len) });
+            for pos in [0, len / 2, len - 1] {
+                other[pos] ^= 1;
+                // SAFETY: both allocations contain exactly `len` readable bytes.
+                assert!(!unsafe {
+                    long_merge_fragment_equal(original.as_ptr(), other.as_ptr(), len)
+                });
+                other[pos] ^= 1;
+            }
+        }
+    }
+
+    #[test]
+    fn fused_merge_string_scan_matches_fxhasher() {
+        for len in 1..=1024 {
+            let mut data: Vec<u8> = (0..len)
+                .map(|i| ((i * 37 + len * 11) % 255 + 1) as u8)
+                .collect();
+            data[len - 1] = 0;
+            data.extend((0..65).map(|i| (i % 255 + 1) as u8));
+            data.push(0);
+
+            let (got_len, got_hash) = scan_merge_string_hash(&data);
+            let mut expected = FxHasher::default();
+            expected.write(&data[..len]);
+            assert_eq!(got_len, len, "length {len}");
+            assert_eq!(got_hash, expected.finish(), "length {len}");
+        }
+    }
 }

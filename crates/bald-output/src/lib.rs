@@ -18,10 +18,10 @@ use std::path::Path;
 use bald_elf::*;
 use bald_input::FileRef;
 use bald_layout_types::{
-    DROPPED, EH_FRAME_SEC, EHDR_SIZE, FragMap, GotTarget, Layout, MERGE_SEC, PHDR_SIZE, SHDR_SIZE,
+    DROPPED, EH_FRAME_SEC, EHDR_SIZE, FragMap, GotTarget, Layout, MERGE_SEC,
     ehdr_size, phdr_size, shdr_size, sym_size,
 };
-use bald_output_apply::{Job, apply_relocations, write_eh_frame, write32, write64};
+use bald_output_apply::{Job, apply_relocations, write_eh_frame, write32};
 use bald_output_dyn::write_dynamic;
 use bald_resolve::Resolution;
 
@@ -526,13 +526,11 @@ pub fn write(
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
     let early_digest_discard = hash_id && streaming_write;
-    let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = early_digest_discard
-        .then(|| {
+    let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard { {
             (0..boundary_chunk)
                 .map(|_| std::sync::Mutex::new(None))
                 .collect()
-        })
-        .unwrap_or_default();
+        } } else { Default::default() };
 
     // --- Parallel copy + relocate. An infallible `for_each` with an
     // error slot instead of `try_for_each`: the fallible fold threads a
@@ -680,7 +678,7 @@ pub fn write(
             let mut at = start;
             // SAFETY: `start..end` is a gap between two contributions of one
             // output section, so no copy job and no other worker writes it.
-            let mut fill = |from: usize, to: usize| {
+            let fill = |from: usize, to: usize| {
                 if to > from {
                     let slice = unsafe {
                         std::slice::from_raw_parts_mut((base + from) as *mut u8, to - from)
@@ -957,8 +955,13 @@ pub fn write(
                                 let first_chunk = (osec.offset as usize).div_ceil(DIGEST_CHUNK).max(1);
                                 let end_chunk = ((osec.offset + osec.size) as usize / DIGEST_CHUNK)
                                     .min(boundary_chunk);
-                                for chunk in first_chunk..end_chunk {
-                                    let mut partial = early_partials[chunk]
+                                for (chunk, partial_lock) in early_partials
+                                    .iter()
+                                    .enumerate()
+                                    .take(end_chunk)
+                                    .skip(first_chunk)
+                                {
+                                    let mut partial = partial_lock
                                         .lock()
                                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                                     if partial.is_none() {
@@ -1431,6 +1434,12 @@ pub fn write(
                     write32(out, p + 4, 4); // pr_datasz
                     write32(out, p + 8, value); // + 4 bytes of pad to 8
                 }
+            }
+            if let (Some(sec), Some(attributes)) =
+                (layout.riscv_attributes_sec, &layout.riscv_attributes)
+            {
+                let offset = layout.outsecs[sec as usize].offset as usize;
+                out[offset..offset + attributes.len()].copy_from_slice(attributes);
             }
 
             // --- Package metadata note: "FDO" plus the distribution's JSON,

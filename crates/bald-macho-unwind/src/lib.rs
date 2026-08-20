@@ -140,8 +140,17 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
     let mut p = 0usize;
     while p + 8 <= eh.len() {
         let len = u32::from_le_bytes(eh[p..p + 4].try_into().unwrap()) as usize;
-        // A zero length terminates; 64-bit DWARF lengths do not occur here.
-        if len == 0 || len == 0xffff_ffff {
+        // Each input __eh_frame section may carry its own zero terminator,
+        // and the output concatenates several such sections (plus alignment
+        // padding). A zero therefore ends one contribution, not the synthetic
+        // output section. Advance one word and look for the next CIE. Stopping
+        // at the first terminator made every later object's FDE unfindable.
+        if len == 0 {
+            p += 4;
+            continue;
+        }
+        // 64-bit DWARF lengths do not occur in Mach-O unwind sections.
+        if len == 0xffff_ffff {
             break;
         }
         let next = p + 4 + len;
@@ -156,12 +165,12 @@ pub fn fde_offsets(eh: &[u8], eh_addr: u64) -> Vec<(u64, u32)> {
         } else {
             // The CIE pointer is the distance back from this field.
             let cie_at = (p + 4).checked_sub(id as usize);
-            if let Some(cie_at) = cie_at {
-                if let Some(&(_, enc)) = cie_enc.iter().find(|&&(o, _)| o == cie_at) {
-                    let at = p + 8;
-                    if let Some(func) = read_encoded(eh, at, enc, eh_addr) {
-                        out.push((func, p as u32));
-                    }
+            if let Some(cie_at) = cie_at
+                && let Some(&(_, enc)) = cie_enc.iter().find(|&&(o, _)| o == cie_at)
+            {
+                let at = p + 8;
+                if let Some(func) = read_encoded(eh, at, enc, eh_addr) {
+                    out.push((func, p as u32));
                 }
             }
         }
@@ -274,5 +283,46 @@ fn sleb(d: &[u8], i: &mut usize) -> Option<i64> {
         if shift > 63 {
             return None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn append_cie_and_fde(out: &mut Vec<u8>, section_addr: u64, function: u64) -> u32 {
+        let cie_at = out.len();
+        // CIE: version 1, zR augmentation, pc_begin encoded as pcrel+sdata4.
+        let cie_body = [1, b'z', b'R', 0, 1, 0x78, 30, 1, 0x1b, 0, 0, 0];
+        out.extend_from_slice(&(4u32 + cie_body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&cie_body);
+
+        let fde_at = out.len();
+        out.extend_from_slice(&12u32.to_le_bytes());
+        out.extend_from_slice(&((fde_at + 4 - cie_at) as u32).to_le_bytes());
+        let field_addr = section_addr + fde_at as u64 + 8;
+        out.extend_from_slice(&((function as i64 - field_addr as i64) as i32).to_le_bytes());
+        out.extend_from_slice(&4u32.to_le_bytes());
+        fde_at as u32
+    }
+
+    #[test]
+    fn fde_scan_continues_after_input_terminators_and_padding() {
+        let section_addr = 0x1_0000_0000;
+        let mut eh = Vec::new();
+        let first = append_cie_and_fde(&mut eh, section_addr, section_addr + 0x1000);
+        // One input section's terminator followed by alignment padding.
+        eh.extend_from_slice(&[0; 12]);
+        let second = append_cie_and_fde(&mut eh, section_addr, section_addr + 0x2000);
+        eh.extend_from_slice(&0u32.to_le_bytes());
+
+        assert_eq!(
+            fde_offsets(&eh, section_addr),
+            vec![
+                (section_addr + 0x1000, first),
+                (section_addr + 0x2000, second)
+            ]
+        );
     }
 }

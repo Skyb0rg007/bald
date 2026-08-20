@@ -823,7 +823,7 @@ pub fn compute_live(
     let mut parent: FxHashMap<(usize, usize), (usize, usize)> = FxHashMap::default();
     const ROOT: (usize, usize) = (usize::MAX, usize::MAX);
     let tracing = why.is_some();
-    let mut mark = |live: &mut Vec<Vec<bool>>,
+    let mark = |live: &mut Vec<Vec<bool>>,
                     parent: &mut FxHashMap<(usize, usize), (usize, usize)>,
                     work: &mut Vec<(usize, usize)>,
                     from: (usize, usize),
@@ -941,7 +941,7 @@ pub fn compute_live(
             // is a real dependency — it is ordinary code that nothing else
             // may reference — so those edges are followed.
             for r in &sec.relocs {
-                if (r.r_address as u64) % 32 == 0 || !r.is_extern() {
+                if (r.r_address as u64).is_multiple_of(32) || !r.is_extern() {
                     continue;
                 }
                 let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else {
@@ -960,9 +960,9 @@ pub fn compute_live(
                 let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else {
                     continue;
                 };
-                if sym.is_defined_sect() {
-                    if let Some(&ts) = obj.sym_sect.get(r.symbolnum() as usize) {
-                        if (ts as usize) < obj.sections.len() {
+                if sym.is_defined_sect()
+                    && let Some(&ts) = obj.sym_sect.get(r.symbolnum() as usize)
+                        && (ts as usize) < obj.sections.len() {
                             mark(
                                 &mut live,
                                 &mut parent,
@@ -971,19 +971,16 @@ pub fn compute_live(
                                 (oi, ts as usize),
                             );
                         }
-                    }
-                }
                 // A reference by NAME can land in another object.
                 if let Some(v) = defs.get(obj.sym_name(sym)) {
                     for &a in v {
                         mark(&mut live, &mut parent, &mut work, (oi, si), a);
                     }
                 }
-            } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1) {
-                if ts < obj.sections.len() {
+            } else if let Some(ts) = (r.symbolnum() as usize).checked_sub(1)
+                && ts < obj.sections.len() {
                     mark(&mut live, &mut parent, &mut work, (oi, si), (oi, ts));
                 }
-            }
         }
     }
     if let Some(target) = &why {
@@ -1132,7 +1129,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
 
         // An FDE lives if the function its first relocation names does.
         let mut keep: Vec<bool> = Vec::with_capacity(entries.len());
-        for &(start, end, is_cie) in &entries {
+        for &(start, _end, is_cie) in &entries {
             if is_cie {
                 keep.push(true);
                 continue;
@@ -1198,23 +1195,20 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], live: &[Vec<bool>]) {
         // DW_CFA_nop, which the unwinder skips.
         let align = 1usize << obj.sections[si].align_pow2.max(2);
         let pad = (align - out.len() % align) % align;
-        if pad != 0 {
-            if let Some(&last) = entries
+        if pad != 0
+            && let Some(&last) = entries
                 .iter()
                 .enumerate()
                 .rev()
                 .find(|(k, _)| keep[*k])
                 .map(|(_, e)| e)
                 .as_ref()
-            {
-                if let Some(&new_start) = moved.get(&last.0) {
+                && let Some(&new_start) = moved.get(&last.0) {
                     let len = u32::from_le_bytes(out[new_start..new_start + 4].try_into().unwrap());
                     let grown = len + pad as u32;
                     out[new_start..new_start + 4].copy_from_slice(&grown.to_le_bytes());
                     out.resize(out.len() + pad, 0);
                 }
-            }
-        }
         out.extend_from_slice(&bytes[tail..]);
 
         // Every field here is a DIFFERENCE against its own address, and the

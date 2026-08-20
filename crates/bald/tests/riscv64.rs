@@ -18,7 +18,7 @@ use std::process::Command;
 /// accept the `-h/-l/-S/-r/-d/-W` flags used below and print the same tables.
 fn readelf() -> &'static str {
     static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    *PICK.get_or_init(|| {
+    PICK.get_or_init(|| {
         let ok = |p: &str| {
             Command::new(p)
                 .arg("--version")
@@ -114,6 +114,32 @@ impl R {
         );
         o
     }
+    fn cc_abi(&self, name: &str, src: &str, march: &str, abi: &str) -> PathBuf {
+        let s = self.path(name);
+        std::fs::write(&s, src).unwrap();
+        let o = s.with_extension("o");
+        let out = Command::new("clang")
+            .args([
+                "-target",
+                "riscv64-linux-gnu",
+                &format!("-march={march}"),
+                &format!("-mabi={abi}"),
+                "-ffreestanding",
+                "-fno-asynchronous-unwind-tables",
+                "-c",
+            ])
+            .arg(&s)
+            .arg("-o")
+            .arg(&o)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "clang: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        o
+    }
     fn link(&self, out: &str, entry: &str, objs: &[&Path]) -> (PathBuf, std::process::Output) {
         self.link_with(out, entry, objs, &[])
     }
@@ -137,6 +163,60 @@ impl R {
     }
 }
 
+#[test]
+fn elf_flags_and_arch_attributes_merge_for_final_and_partial_links() {
+    if !tools() {
+        eprintln!("skip: RISC-V LLVM tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let base = t.cc_abi(
+        "base.c",
+        "void _start(void) { for (;;) {} }",
+        "rv64imafd",
+        "lp64d",
+    );
+    let zba = t.cc_abi("zba.c", "int zba(void) { return 1; }", "rv64gc_zba", "lp64d");
+    let zbb = t.cc_abi("zbb.c", "int zbb(void) { return 2; }", "rv64gc_zbb", "lp64d");
+
+    for (name, flags) in [("final", &[][..]), ("partial.o", &["-r"][..])] {
+        let (output, link) = t.link_with(name, "_start", &[&base, &zba, &zbb], flags);
+        assert!(
+            link.status.success(),
+            "bald: {}",
+            String::from_utf8_lossy(&link.stderr)
+        );
+        let header = Command::new(readelf()).args(["-h", "-W"]).arg(&output).output().unwrap();
+        let header = String::from_utf8_lossy(&header.stdout);
+        assert!(header.contains("RVC"), "{header}");
+        assert!(header.contains("double-float ABI"), "{header}");
+
+        let attributes = Command::new(readelf()).arg("-A").arg(&output).output().unwrap();
+        assert!(attributes.status.success());
+        let attributes = String::from_utf8_lossy(&attributes.stdout);
+        assert!(attributes.contains("zba"), "{attributes}");
+        assert!(attributes.contains("zbb"), "{attributes}");
+    }
+}
+
+#[test]
+fn incompatible_riscv_float_abis_are_rejected() {
+    if !tools() {
+        eprintln!("skip: RISC-V LLVM tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let hard = t.cc_abi("hard.c", "void _start(void) {}", "rv64gc", "lp64d");
+    let soft = t.cc_abi("soft.c", "int soft(void) { return 1; }", "rv64gc", "lp64");
+    let (_, link) = t.link("bad", "_start", &[&hard, &soft]);
+    assert!(!link.status.success());
+    assert!(
+        String::from_utf8_lossy(&link.stderr).contains("incompatible RISC-V floating-point ABIs"),
+        "{}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+}
+
 /// Symbol address from llvm-nm.
 fn sym_addr(exe: &Path, name: &str) -> u64 {
     let out = Command::new("llvm-nm").arg(exe).output().unwrap();
@@ -158,19 +238,17 @@ fn read_at_va(exe: &Path, va: u64, n: usize) -> Vec<u8> {
     let text = String::from_utf8_lossy(&out.stdout);
     for line in text.lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
-        if let Some(pos) = cols.iter().position(|c| c.starts_with("PROGBITS")) {
-            if let (Ok(addr), Ok(off), Ok(size)) = (
+        if let Some(pos) = cols.iter().position(|c| c.starts_with("PROGBITS"))
+            && let (Ok(addr), Ok(off), Ok(size)) = (
                 u64::from_str_radix(cols[pos + 1], 16),
                 u64::from_str_radix(cols[pos + 2], 16),
                 u64::from_str_radix(cols[pos + 3], 16),
-            ) {
-                if va >= addr && va + n as u64 <= addr + size {
+            )
+                && va >= addr && va + n as u64 <= addr + size {
                     let file = std::fs::read(exe).unwrap();
                     let fo = (off + (va - addr)) as usize;
                     return file[fo..fo + n].to_vec();
                 }
-            }
-        }
     }
     panic!("va {va:#x} not in any PROGBITS section");
 }
@@ -1123,7 +1201,7 @@ fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
     let dynsyms = readelf_out(&["--dyn-syms", "-W"]);
     let canonical = dynsyms.lines().any(|line| {
         let f: Vec<&str> = line.split_whitespace().collect();
-        f.len() >= 8 && f[7] == "f" && f[1].trim_start_matches('0') != ""
+        f.len() >= 8 && f[7] == "f" && !f[1].trim_start_matches('0').is_empty()
     });
     assert!(
         canonical,

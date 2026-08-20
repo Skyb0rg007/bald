@@ -218,8 +218,8 @@ unsafe extern "C" fn cb_get_symbols(
     let Some(res) = state.resolutions.get(idx) else {
         return LDPS_ERR;
     };
-    for i in 0..(nsyms as usize).min(res.len()) {
-        unsafe { (*syms.add(i)).resolution = res[i] };
+    for (i, &resolution) in res.iter().take(nsyms as usize).enumerate() {
+        unsafe { (*syms.add(i)).resolution = resolution };
     }
     LDPS_OK
 }

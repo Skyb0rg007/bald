@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
+cpp_demangle.workspace = true

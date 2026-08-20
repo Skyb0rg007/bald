@@ -80,6 +80,8 @@ pub enum OutputKind {
 pub struct MachoOpts<'a> {
     pub kind: OutputKind,
     pub entry: &'a str,
+    /// LC_BUILD_VERSION: (platform id, minimum OS, SDK version).
+    pub platform_version: (u32, u32, u32),
     /// LC_ID_DYLIB install name for a dylib (defaults to the output path).
     pub install_name: Option<&'a str>,
     /// Emit `LC_DYLD_CHAINED_FIXUPS` + `LC_DYLD_EXPORTS_TRIE` instead of the

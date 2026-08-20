@@ -384,7 +384,11 @@ fn post_process_debug(args: &args::Args) -> Result<()> {
                 // lld drops them once it has, and so does this.
                 image = output::debug_split::add_section(
                     &image,
-                    &[b".debug_gnu_pubnames", b".debug_gnu_pubtypes", b".gdb_index"],
+                    &[
+                        b".debug_gnu_pubnames",
+                        b".debug_gnu_pubtypes",
+                        b".gdb_index",
+                    ],
                     b".gdb_index",
                     index,
                 )?;
@@ -523,7 +527,7 @@ fn write_reproduce_tar(
             }
             continue;
         }
-        let out = if let Some(dir) = arg.strip_prefix("-L") .filter(|d| !d.is_empty()) {
+        let out = if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
             format!("-L{}", stored(std::path::Path::new(dir)))
         } else if let Some(dir) = arg.strip_prefix("--library-path=") {
             format!("--library-path={}", stored(std::path::Path::new(dir)))
@@ -556,11 +560,7 @@ fn write_reproduce_tar(
     }
 
     let mut tar = Vec::new();
-    tar_append(
-        &mut tar,
-        &format!("{stem}/response.txt"),
-        fixed.as_bytes(),
-    )?;
+    tar_append(&mut tar, &format!("{stem}/response.txt"), fixed.as_bytes())?;
     tar_append(
         &mut tar,
         &format!("{stem}/version.txt"),
@@ -1145,6 +1145,15 @@ fn link(
             return link_pe(args);
         }
         InputFormat::Elf => {}
+    }
+    if args.pdb.is_some()
+        || args.out_implib.is_some()
+        || args.output_def.is_some()
+        || args.export_all_symbols
+    {
+        anyhow::bail!(
+            "--pdb/--out-implib/--output-def/--export-all-symbols require a PE/COFF link"
+        );
     }
 
     // BALD_STATS matches --stats, for links whose argv a build system owns
@@ -2119,12 +2128,6 @@ fn finish_link_expanded(
     if args.execute_only && arch != bald_elf::Arch::Aarch64 {
         anyhow::bail!("--execute-only is only supported on aarch64 targets");
     }
-    // The 32-bit target links static images: ELF32 in, ELF32 out, i386
-    // relocations applied. What it does not have is the dynamic half — no
-    // PLT, no GOT filled by a loader, no .rel.dyn — and a linker that wrote
-    // one anyway would produce a program that starts and then jumps into
-    // nothing. Say so here rather than at the first relocation that needs it.
-
     if let Some(bad) = files
         .iter()
         // EM_NONE means the input has no architecture to disagree with —
@@ -2150,19 +2153,15 @@ fn finish_link_expanded(
             bald_elf::Arch::Riscv64 => want.contains("riscv"),
             // ld's name for the 32-bit target is "elf32-i386"; a script
             // written for x86-64 says "x86-64" and must not be applied here.
-            bald_elf::Arch::X86 => want.contains("i386") || want.contains("i386"),
+            bald_elf::Arch::X86 => want.contains("i386"),
         };
         if !ok {
             anyhow::bail!("the linker script is written for {want}, but this link is {arch:?}");
         }
     }
-    // Processor-specific header flags (riscv64 float-ABI + RVC) come from the
-    // objects; take the first matching one. x86-64/aarch64 use 0.
-    let e_flags = files
-        .iter()
-        .find(|f| f.e_machine == arch.e_machine())
-        .map(|f| f.e_flags)
-        .unwrap_or(0);
+    // Processor-specific header flags. RISC-V capability bits accumulate,
+    // while ABI selectors must agree; the shared helper is also used by -r.
+    let e_flags = bald_input::merged_e_flags(&files, arch)?;
     // The GNU ABI claim travels from the inputs the way bfd merges it: one
     // object using a GNU extension makes the output claim it, so a reader can
     // decode the STB_/STT_ values that extension uses.
@@ -2248,6 +2247,7 @@ fn finish_link_expanded(
             .unwrap_or("a.out"),
         strip_debug: args.strip_debug || args.strip_all,
         strip_all: args.strip_all,
+        gc_sections: args.gc_sections && !args.relocatable,
         incremental: args.incremental && !args.relocatable,
         bsymbolic: args.bsymbolic,
         exclude_libs: &args.exclude_libs,
@@ -2450,10 +2450,9 @@ fn finish_link_expanded(
     // against the masks going in, since those already carry the COMDAT
     // losers, which gc did not remove and ld does not report. Snapshotted
     // only when the flag asked for it.
-    let pre_gc_masks: Option<Vec<Option<Vec<bool>>>> = (args.print_gc_sections
-        && args.gc_sections
-        && !args.relocatable)
-        .then(|| discarded.clone());
+    let pre_gc_masks: Option<Vec<Option<Vec<bool>>>> =
+        (args.print_gc_sections && args.gc_sections && !args.relocatable)
+            .then(|| discarded.clone());
     let mut resolution;
     if fused_gc {
         resolution = resolution_done.expect("fused arm returns a resolution");
@@ -2529,13 +2528,9 @@ fn finish_link_expanded(
                 "--why-live: nothing was collected, so everything is live (--gc-sections)"
             ));
         }
-        for chain in bald_gc::why_live(
-            &files,
-            &resolution,
-            &discarded,
-            &args.entry,
-            &args.why_live,
-        )? {
+        for chain in
+            bald_gc::why_live(&files, &resolution, &discarded, &args.entry, &args.why_live)?
+        {
             let place = |&(f, s): &(u32, u32)| {
                 let obj = &files[f as usize];
                 format!(
@@ -2587,7 +2582,10 @@ fn finish_link_expanded(
                 let resolve::Definition::Section(r) = g.def else {
                     return None;
                 };
-                Some((r.file, files[r.file as usize].sym_real_shndx(r.sym as usize)?))
+                Some((
+                    r.file,
+                    files[r.file as usize].sym_real_shndx(r.sym as usize)?,
+                ))
             })
             .collect();
         icf_folds = bald_icf::compute(&files, &discarded, &resolution, mode, arch, &keep_unique);
@@ -2671,9 +2669,7 @@ fn finish_link_expanded(
         }
         if let Some(plugin) = &mut lto {
             if !args.save_temps {
-                if !args.save_temps {
-            plugin.cleanup();
-        }
+                plugin.cleanup();
             }
             timer.phase("lto-cleanup");
         }
@@ -2707,7 +2703,7 @@ fn finish_link_expanded(
         for (name, _, length, used) in &layout.script_regions {
             let human = |n: u64| -> String {
                 for (unit, scale) in [("GB", 1u64 << 30), ("MB", 1 << 20), ("KB", 1 << 10)] {
-                    if n >= scale && n % scale == 0 {
+                    if n >= scale && n.is_multiple_of(scale) {
                         return format!("{} {unit}", n / scale);
                     }
                 }
@@ -2791,9 +2787,7 @@ fn finish_link_expanded(
                     // so the name is its NUL-terminated prefix.
                     .any(|s| {
                         let tail = obj.sym_name_tail(s);
-                        s.is_undef()
-                            && tail.starts_with(sym)
-                            && tail.get(sym.len()) == Some(&0)
+                        s.is_undef() && tail.starts_with(sym) && tail.get(sym.len()) == Some(&0)
                     })
             });
             if referenced {
@@ -2826,19 +2820,18 @@ fn finish_link_expanded(
     // --compress-debug-sections=zlib: deflate the .debug_* sections into the
     // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
     // write. Empty (no-op) otherwise.
-    let debug_blobs = if opts.compress_debug == args::DebugCompress::None
-        && opts.compress_sections.is_empty()
-    {
-        Vec::new()
-    } else {
-        output::compress_sections(
-            &files,
-            &resolution,
-            &mut layout,
-            opts.compress_debug,
-            &opts.compress_sections,
-        )
-    };
+    let debug_blobs =
+        if opts.compress_debug == args::DebugCompress::None && opts.compress_sections.is_empty() {
+            Vec::new()
+        } else {
+            output::compress_sections(
+                &files,
+                &resolution,
+                &mut layout,
+                opts.compress_debug,
+                &opts.compress_sections,
+            )
+        };
     timer.phase("compress-debug");
 
     if args.map_file.is_some() || args.print_map {
@@ -3163,10 +3156,8 @@ fn check_shlib_undefined(
             .iter()
             .map(PathBuf::from),
     );
-    let mut seen: rustc_hash::FxHashSet<Vec<u8>> = dsos
-        .iter()
-        .map(|d| d.soname.as_bytes().to_vec())
-        .collect();
+    let mut seen: rustc_hash::FxHashSet<Vec<u8>> =
+        dsos.iter().map(|d| d.soname.as_bytes().to_vec()).collect();
     let mut queue: Vec<(Vec<u8>, Vec<PathBuf>, String)> = Vec::new();
     let enqueue = |queue: &mut Vec<(Vec<u8>, Vec<PathBuf>, String)>,
                    dso: &bald_dynamic::SharedObject,
@@ -3299,7 +3290,11 @@ fn dependent_library_inputs(
     args: &args::Args,
     raw: &[input::RawInput],
 ) -> Result<Vec<bald_args::Input>> {
-    if !args.dependent_libraries || !raw.iter().any(|u| matches!(u, input::RawInput::Object(o) if o.has_deplibs)) {
+    if !args.dependent_libraries
+        || !raw
+            .iter()
+            .any(|u| matches!(u, input::RawInput::Object(o) if o.has_deplibs))
+    {
         return Ok(Vec::new());
     }
     let mut named: Vec<&'static str> = Vec::new();
@@ -3344,12 +3339,12 @@ fn dependent_library_inputs(
     let already = |name: &str| -> bool {
         args.inputs.iter().any(|input| match &input.kind {
             bald_args::InputKind::Lib(lib) => lib == name,
-            bald_args::InputKind::File(path) => std::path::Path::new(path)
-                .file_name()
-                .is_some_and(|f| {
+            bald_args::InputKind::File(path) => {
+                std::path::Path::new(path).file_name().is_some_and(|f| {
                     let f = f.to_string_lossy();
                     f == name || f.starts_with(&format!("lib{name}."))
-                }),
+                })
+            }
             _ => false,
         })
     };
@@ -3376,10 +3371,7 @@ fn dependent_library_inputs(
 
 /// Expand the `.deplibs` requests of the objects just read and append them,
 /// so the extraction fixpoint and resolution see them as ordinary inputs.
-fn append_dependent_libraries(
-    args: &args::Args,
-    raw: &mut Vec<input::RawInput>,
-) -> Result<()> {
+fn append_dependent_libraries(args: &args::Args, raw: &mut Vec<input::RawInput>) -> Result<()> {
     let extra = dependent_library_inputs(args, raw)?;
     if extra.is_empty() {
         return Ok(());
@@ -3404,7 +3396,7 @@ fn append_dependent_libraries(
 
 fn raw_unit_name(unit: &input::RawInput) -> &str {
     match unit {
-        input::RawInput::Object(obj) => &obj.name,
+        input::RawInput::Object(obj) => obj.name,
         input::RawInput::Lto(u) => u.name,
         input::RawInput::Member(u) => u.name,
         input::RawInput::Dso(dso) => &dso.name,
@@ -3413,7 +3405,7 @@ fn raw_unit_name(unit: &input::RawInput) -> &str {
 
 fn loaded_unit_name(file: &input::LoadedFile) -> &str {
     match file {
-        input::LoadedFile::Eager(obj) => &obj.name,
+        input::LoadedFile::Eager(obj) => obj.name,
         input::LoadedFile::Lazy { name, .. } => name,
         input::LoadedFile::Dso(dso) => &dso.name,
     }
@@ -3459,9 +3451,10 @@ fn write_extraction_reports<'a>(
     if args.print_archive_stats.is_some() || args.print_symbol_counts.is_some() {
         let counts = archive_extraction_counts(live, units, name_of);
         if let Some(path) = &args.print_archive_stats {
-            let mut out = std::io::BufWriter::new(std::fs::File::create(path).with_context(
-                || format!("cannot write --print-archive-stats {}", path.display()),
-            )?);
+            let mut out =
+                std::io::BufWriter::new(std::fs::File::create(path).with_context(|| {
+                    format!("cannot write --print-archive-stats {}", path.display())
+                })?);
             writeln!(out, "members\textracted\tarchive")?;
             for (archive, members, extracted) in &counts {
                 writeln!(out, "{members}\t{extracted}\t{archive}")?;
@@ -3482,9 +3475,11 @@ fn archive_extraction_counts<'a>(
 ) -> Vec<(String, usize, usize)> {
     let mut order: Vec<&str> = Vec::new();
     let mut counts: rustc_hash::FxHashMap<&str, (usize, usize)> = Default::default();
-    for i in 0..units {
+    for (i, &is_live) in live.iter().take(units).enumerate() {
         let name = name_of(i as u32);
-        let Some(open) = name.rfind('(') else { continue };
+        let Some(open) = name.rfind('(') else {
+            continue;
+        };
         if !name.ends_with(')') {
             continue;
         }
@@ -3494,7 +3489,7 @@ fn archive_extraction_counts<'a>(
             (0, 0)
         });
         entry.0 += 1;
-        entry.1 += usize::from(live[i]);
+        entry.1 += usize::from(is_live);
     }
     order
         .into_iter()
@@ -3556,11 +3551,7 @@ fn write_symbol_counts(
         // and (when it is the default version) under the plain `name`, so
         // the versioned spellings are the count of definitions. A library
         // with no version definitions at all has only plain ones.
-        let plain = dso
-            .defs
-            .keys()
-            .filter(|name| !name.contains(&b'@'))
-            .count();
+        let plain = dso.defs.keys().filter(|name| !name.contains(&b'@')).count();
         let versioned = dso.defs.len() - plain;
         let defined = if versioned > 0 { versioned } else { plain };
         writeln!(out, "symbols {} {defined} {}", dso.name, won_by_dso[di])?;
@@ -3612,7 +3603,7 @@ fn report_symbol_uses(files: &[input::FileRef], trace: &[String], cref: bool) {
     }
     if cref {
         println!("\nCross Reference Table\n");
-        println!("{:<50}{}", "Symbol", "File");
+        println!("{:<50}File", "Symbol");
         for (name, (defs, refs)) in table {
             let mut first = true;
             for file in defs.iter().chain(refs.iter()) {
@@ -3826,12 +3817,11 @@ fn search_dirs(
 ) -> Vec<std::path::PathBuf> {
     let mut out = Vec::with_capacity(dirs.len() * 2);
     for d in dirs {
-        if let Some(root) = syslibroot {
-            if !d.starts_with(root) {
-                if let Ok(rel) = d.strip_prefix("/") {
-                    out.push(root.join(rel));
-                }
-            }
+        if let Some(root) = syslibroot
+            && !d.starts_with(root)
+            && let Ok(rel) = d.strip_prefix("/")
+        {
+            out.push(root.join(rel));
         }
         out.push(d.clone());
     }
@@ -3942,6 +3932,21 @@ fn link_pe(args: &args::Args) -> Result<()> {
     // this before archive extraction because an entry living in a library is
     // itself a reachability root even when no relocation names it.
     let dll = args.shared;
+    if !dll && (args.out_implib.is_some() || args.output_def.is_some() || args.export_all_symbols) {
+        anyhow::bail!("--out-implib, --output-def, and --export-all-symbols require -shared/--dll");
+    }
+    let side_outputs: Vec<_> = [&args.pdb, &args.out_implib, &args.output_def]
+        .into_iter()
+        .flatten()
+        .collect();
+    for (i, side) in side_outputs.iter().enumerate() {
+        if *side == &args.output {
+            anyhow::bail!("PE side-output path must differ from the image output path");
+        }
+        if side_outputs[..i].contains(side) {
+            anyhow::bail!("PE side-output paths must be distinct");
+        }
+    }
     let default_entry = if dll {
         "_DllMainCRTStartup"
     } else {
@@ -4065,16 +4070,52 @@ fn link_pe(args: &args::Args) -> Result<()> {
         .first()
         .map(|o| o.header.machine)
         .unwrap_or(coff::IMAGE_FILE_MACHINE_AMD64);
-    let opts = pe::PeOptions {
+    if args.pdb.as_ref().is_some_and(|pdb| pdb == &args.output) {
+        anyhow::bail!("--pdb path must differ from the PE output path");
+    }
+    let mut opts = pe::PeOptions {
         entry,
         dll,
         dll_name,
         subsystem,
         machine,
+        file_alignment: args.pe_file_alignment,
+        section_alignment: args.pe_section_alignment,
+        stack_reserve: args.pe_stack_reserve,
+        stack_commit: args.pe_stack_commit,
+        heap_reserve: args.pe_heap_reserve,
+        heap_commit: args.pe_heap_commit,
+        os_version: args.pe_os_version,
+        image_version: args.pe_image_version,
+        subsystem_version: args.pe_subsystem_version,
+        pdb_path: args
+            .pdb
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+        export_all_symbols: args.export_all_symbols,
+        large_address_aware: args.pe_large_address_aware,
         ..Default::default()
     };
-    let bytes = pe::link(&objects, &imports, &opts)?;
-    std::fs::write(&args.output, &bytes)
+    if let Some(image_base) = args.image_base {
+        opts.image_base = image_base;
+    }
+    let linked = pe::link_with_pdb(&objects, &imports, &opts)?;
+    if let (Some(path), Some(pdb)) = (&args.pdb, linked.pdb) {
+        std::fs::write(path, pdb)
+            .with_context(|| format!("cannot create PDB file {}", path.display()))?;
+    }
+    if let Some(path) = &args.output_def {
+        std::fs::write(path, pe::definition_file(&opts.dll_name, &linked.exports))
+            .with_context(|| format!("cannot create definition file {}", path.display()))?;
+    }
+    if let Some(path) = &args.out_implib {
+        std::fs::write(
+            path,
+            pe::import_library(opts.machine, &opts.dll_name, &linked.exports),
+        )
+        .with_context(|| format!("cannot create import library {}", path.display()))?;
+    }
+    std::fs::write(&args.output, &linked.image)
         .with_context(|| format!("cannot create output file {}", args.output.display()))?;
     Ok(())
 }
@@ -4191,11 +4232,10 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         // all. Restoring it costs one stat and keeps the fast path's contract
         // honest — the file on disk IS what this invocation would produce.
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(md) = std::fs::metadata(&args.output) {
-            if md.permissions().mode() & 0o111 != 0o111 {
-                let _ =
-                    std::fs::set_permissions(&args.output, std::fs::Permissions::from_mode(0o755));
-            }
+        if let Ok(md) = std::fs::metadata(&args.output)
+            && md.permissions().mode() & 0o111 != 0o111
+        {
+            let _ = std::fs::set_permissions(&args.output, std::fs::Permissions::from_mode(0o755));
         }
         timer.phase("null-link");
         return Ok(());
@@ -4258,7 +4298,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // the driver's -arch, then the first THIN Mach-O object on the line
     // (drivers pass thin objects and universal libraries, so this is almost
     // always input #1), then the host.
-    let target_cputype = macho_target_cputype(&args, &paths);
+    let target_cputype = macho_target_cputype(args, &paths);
 
     enum Loaded {
         Object(macho_input::MachoObject),
@@ -4308,9 +4348,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 if bald_macho_lto::is_bitcode(data) {
                     return Ok(Loaded::Bitcode(data));
                 }
-                if macho_input::is_tbd(&data) {
+                if macho_input::is_tbd(data) {
                     Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd, *weak))
-                } else if macho_input::filetype(&data) == macho::MH_DYLIB {
+                } else if macho_input::filetype(data) == macho::MH_DYLIB {
                     Ok(Loaded::Dylib(path.clone(), DylibKind::Binary, *weak))
                 } else if data.starts_with(input::archive::ARCHIVE_MAGIC)
                     || data.starts_with(input::archive::THIN_MAGIC)
@@ -4436,15 +4476,15 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // unresolved symbol will say so by name.
                 _ => None,
             };
-            if let Some(p) = resolved {
-                if seen.insert(p.display().to_string()) {
-                    let kind = if macho_input::is_tbd(input::mmap_input(&p)?) {
-                        DylibKind::Tbd
-                    } else {
-                        DylibKind::Binary
-                    };
-                    dylib_paths.push((p, kind, false));
-                }
+            if let Some(p) = resolved
+                && seen.insert(p.display().to_string())
+            {
+                let kind = if macho_input::is_tbd(input::mmap_input(&p)?) {
+                    DylibKind::Tbd
+                } else {
+                    DylibKind::Binary
+                };
+                dylib_paths.push((p, kind, false));
             }
         }
     }
@@ -4593,7 +4633,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 "-r ignores dynamic libraries on the command line"
             ));
         }
-        bald_macho_rel::write(&args.output, &mut objects)?;
+        bald_macho_rel::write(&args.output, &mut objects, args.platform_version)?;
         timer.phase("write");
         return Ok(());
     }
@@ -4710,6 +4750,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             macho_layout::OutputKind::Executable
         },
         entry: &args.entry,
+        platform_version: args.platform_version,
         install_name: args.soname.as_deref(),
         chained_fixups: !args.no_fixup_chains,
         exported_symbols: args.exported_symbols.as_deref(),
@@ -5046,11 +5087,11 @@ impl Timer {
         // that snapshot; recovering those few instructions would require a
         // second parent-to-child accounting pipe on a diagnostic-only path.
         let mut last_usage = ResourceUsage::default();
-        if enabled || capture || trace {
-            if let Some(startup) = PRE_FORK_USAGE.get() {
-                last_usage.own.cpu_secs = -startup.cpu_secs;
-                last_usage.own.minor_faults = -startup.minor_faults;
-            }
+        if (enabled || capture || trace)
+            && let Some(startup) = PRE_FORK_USAGE.get()
+        {
+            last_usage.own.cpu_secs = -startup.cpu_secs;
+            last_usage.own.minor_faults = -startup.minor_faults;
         }
         Timer {
             print: enabled,
@@ -5191,9 +5232,9 @@ fn write_time_trace(path: &std::path::Path, granularity_us: u64) -> Result<()> {
     );
     write!(out, "{{\"traceEvents\":[")?;
     let mut first = true;
-    let mut event = |out: &mut std::io::BufWriter<std::fs::File>,
-                     first: &mut bool,
-                     body: std::fmt::Arguments|
+    let event = |out: &mut std::io::BufWriter<std::fs::File>,
+                 first: &mut bool,
+                 body: std::fmt::Arguments|
      -> Result<()> {
         if !*first {
             write!(out, ",")?;

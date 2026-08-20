@@ -3,7 +3,7 @@
 //! We support the grammar compilers and real libraries actually use: one or
 //! more version nodes, each optionally named, each with `global:` and `local:`
 //! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
-//! `extern "C++" { ... }` blocks and symbol demangling are not supported.
+//! `extern "C++" { ... }` blocks match Itanium C++ names after demangling.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -160,6 +160,9 @@ pub struct VersionNode {
     pub parent: Option<String>,
     pub globals: Vec<Pattern>,
     pub locals: Vec<Pattern>,
+    /// Patterns inside `extern "C++"`, matched against demangled names.
+    pub cpp_globals: Vec<Pattern>,
+    pub cpp_locals: Vec<Pattern>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -172,6 +175,7 @@ pub struct VersionScript {
     exact_global: FxHashMap<Vec<u8>, usize>,
     /// Exact `local:` names (hidden). Same purpose for the local phase.
     exact_local: FxHashSet<Vec<u8>>,
+    has_cpp: bool,
 }
 
 impl VersionScript {
@@ -199,7 +203,9 @@ impl VersionScript {
         // First node wins for a global, matching the ordered scan it replaces.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
         let mut exact_local: FxHashSet<Vec<u8>> = FxHashSet::default();
+        let mut has_cpp = false;
         for (i, n) in nodes.iter().enumerate() {
+            has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
             for p in &n.globals {
                 if let Pattern::Exact(s) = p {
                     exact_global.entry(s.clone().into_bytes()).or_insert(i);
@@ -215,6 +221,7 @@ impl VersionScript {
             nodes,
             exact_global,
             exact_local,
+            has_cpp,
         })
     }
 
@@ -236,7 +243,32 @@ impl VersionScript {
         if let Some(&i) = self.exact_global.get(name) {
             return Some(i);
         }
+        let demangled = self.has_cpp.then(|| {
+            cpp_demangle::Symbol::new(name)
+                .ok()
+                .and_then(|symbol| symbol.demangle().ok())
+        }).flatten();
+        if let Some(demangled) = demangled.as_deref() {
+            for (i, node) in self.nodes.iter().enumerate() {
+                if node
+                    .cpp_globals
+                    .iter()
+                    .any(|p| !p.is_wildcard() && p.matches(demangled.as_bytes()))
+                {
+                    return Some(i);
+                }
+            }
+        }
         if self.exact_local.contains(name) {
+            return None;
+        }
+        if let Some(demangled) = demangled.as_deref()
+            && self.nodes.iter().any(|node| {
+                node.cpp_locals
+                    .iter()
+                    .any(|p| !p.is_wildcard() && p.matches(demangled.as_bytes()))
+            })
+        {
             return None;
         }
         // GNU treats bare `*` as a deferred catch-all. Any other matching
@@ -263,6 +295,26 @@ impl VersionScript {
                         star_local = true;
                     } else {
                         local = true;
+                    }
+                }
+            }
+            if let Some(demangled) = demangled.as_deref() {
+                for pattern in &node.cpp_globals {
+                    if pattern.is_wildcard() && pattern.matches(demangled.as_bytes()) {
+                        if matches!(pattern, Pattern::Any) {
+                            star_global = Some(i);
+                        } else {
+                            global = Some(i);
+                        }
+                    }
+                }
+                for pattern in &node.cpp_locals {
+                    if pattern.is_wildcard() && pattern.matches(demangled.as_bytes()) {
+                        if matches!(pattern, Pattern::Any) {
+                            star_local = true;
+                        } else {
+                            local = true;
+                        }
                     }
                 }
             }
@@ -396,7 +448,7 @@ fn tokenize(text: &str) -> Vec<Tok> {
                 toks.push(Tok::Semi);
                 i += 1;
             }
-            b':' => {
+            b':' if b.get(i + 1) != Some(&b':') => {
                 toks.push(Tok::Colon);
                 i += 1;
             }
@@ -417,12 +469,19 @@ fn tokenize(text: &str) -> Vec<Tok> {
             }
             _ => {
                 let start = i;
-                while i < b.len()
-                    && !matches!(
-                        b[i],
-                        b' ' | b'\t' | b'\r' | b'\n' | b'{' | b'}' | b';' | b':'
-                    )
-                {
+                while i < b.len() {
+                    if matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | b'{' | b'}' | b';') {
+                        break;
+                    }
+                    if b[i] == b':' {
+                        // `global:` is grammar; `namespace::name` is one C++
+                        // pattern token. Consume a double colon as content.
+                        if b.get(i + 1) == Some(&b':') {
+                            i += 2;
+                            continue;
+                        }
+                        break;
+                    }
                     i += 1;
                 }
                 toks.push(Tok::Word(
@@ -447,6 +506,53 @@ impl Parser<'_> {
         let t = self.toks.get(self.pos);
         self.pos += 1;
         t
+    }
+
+    fn push_pattern(node: &mut VersionNode, global: bool, cpp: bool, pattern: Pattern) {
+        match (global, cpp) {
+            (true, false) => node.globals.push(pattern),
+            (false, false) => node.locals.push(pattern),
+            (true, true) => node.cpp_globals.push(pattern),
+            (false, true) => node.cpp_locals.push(pattern),
+        }
+    }
+
+    fn extern_block(&mut self, node: &mut VersionNode, current_global: bool) -> Result<(), String> {
+        // `extern` is still at self.pos.
+        self.pos += 1;
+        let cpp = match self.next() {
+            Some(Tok::Literal(language)) if language == "C++" => true,
+            Some(Tok::Literal(language)) if language == "C" => false,
+            Some(Tok::Literal(language)) => {
+                return Err(format!("unsupported extern language {language:?}"));
+            }
+            _ => return Err("expected quoted language after extern".into()),
+        };
+        if self.next() != Some(&Tok::LBrace) {
+            return Err("expected '{' after extern language".into());
+        }
+        loop {
+            match self.peek() {
+                Some(Tok::RBrace) => {
+                    self.pos += 1;
+                    break;
+                }
+                Some(Tok::Word(word)) => {
+                    Self::push_pattern(node, current_global, cpp, Pattern::parse(word));
+                    self.pos += 1;
+                }
+                Some(Tok::Literal(word)) => {
+                    Self::push_pattern(node, current_global, cpp, Pattern::Exact(word.clone()));
+                    self.pos += 1;
+                }
+                Some(Tok::Semi) => self.pos += 1,
+                _ => return Err("unexpected token in extern version-script block".into()),
+            }
+        }
+        if self.peek() == Some(&Tok::Semi) {
+            self.pos += 1;
+        }
+        Ok(())
     }
 
     fn node(&mut self) -> Result<VersionNode, String> {
@@ -477,12 +583,11 @@ impl Parser<'_> {
                         self.pos += 2; // word + colon
                         continue;
                     }
-                    let pat = Pattern::parse(w);
-                    if current_global {
-                        node.globals.push(pat);
-                    } else {
-                        node.locals.push(pat);
+                    if w == "extern" {
+                        self.extern_block(&mut node, current_global)?;
+                        continue;
                     }
+                    Self::push_pattern(&mut node, current_global, false, Pattern::parse(w));
                     self.pos += 1;
                     // optional trailing semicolon
                     if self.peek() == Some(&Tok::Semi) {
@@ -490,12 +595,12 @@ impl Parser<'_> {
                     }
                 }
                 Some(Tok::Literal(w)) => {
-                    let pat = Pattern::Exact(w.clone());
-                    if current_global {
-                        node.globals.push(pat);
-                    } else {
-                        node.locals.push(pat);
-                    }
+                    Self::push_pattern(
+                        &mut node,
+                        current_global,
+                        false,
+                        Pattern::Exact(w.clone()),
+                    );
                     self.pos += 1;
                     if self.peek() == Some(&Tok::Semi) {
                         self.pos += 1;
@@ -619,5 +724,30 @@ mod tests {
         assert_eq!(vs.classify(b"a"), Some(0));
         assert_eq!(vs.classify(b"b"), Some(1));
         assert_eq!(vs.nodes[1].parent.as_deref(), Some("V1"));
+    }
+
+    #[test]
+    fn extern_cpp_patterns_match_demangled_itanium_names() {
+        let vs = VersionScript::parse(
+            r#"V {
+                global: extern "C++" { ns::api*; "ns::exact(int)"; };
+                local: *;
+            };"#,
+        )
+        .unwrap();
+        assert_eq!(vs.classify(b"_ZN2ns3apiEi"), Some(0));
+        assert_eq!(vs.classify(b"_ZN2ns5exactEi"), Some(0));
+        assert_eq!(vs.classify(b"_ZN2ns6hiddenEi"), None);
+        assert_eq!(vs.classify(b"plain_c_name"), None);
+    }
+
+    #[test]
+    fn extern_c_patterns_still_match_raw_names() {
+        let vs = VersionScript::parse(
+            r#"V { global: extern "C" { api_*; }; local: *; };"#,
+        )
+        .unwrap();
+        assert_eq!(vs.classify(b"api_one"), Some(0));
+        assert_eq!(vs.classify(b"_Z7api_onev"), None);
     }
 }
