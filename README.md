@@ -60,11 +60,12 @@ which is where the unwind tables get their say.
 and import libraries and writes a loadable PE32+ executable: section
 merging into `.text`/`.rdata`/`.data`, symbol resolution, the AMD64
 relocations (REL32/ADDR64/ADDR32NB), and `.reloc` base relocations for
-ASLR. Programs that call the Windows API link against import libraries
-(`.lib`): bald parses their short-import records and synthesizes the import
-directory, ILT/IAT and hint/name table (`.idata`), resolving `__imp_`
-references to IAT slots and bare imports to jump thunks; ordinal-only imports
-use the PE32+ ordinal flag instead of a fabricated name entry. Multi-object links
+ASLR. Programs that call the Windows API link against import libraries (`.lib`
+or GNU/MinGW `.a`): bald handles both compact short-import records and
+traditional grouped `.idata$*` COFF members, building a terminated import
+directory, ILT/IAT and hint/name data, resolving `__imp_` references to IAT
+slots and bare imports to jump thunks; ordinal-only imports use the PE32+
+ordinal flag instead of a fabricated name entry. Multi-object links
 resolve across objects, **COMDAT** sections honor `ANY`, `NODUPLICATES`,
 `SAME_SIZE`, `EXACT_MATCH`, and `LARGEST` selection (inline functions /
 vtables / templates), with associative `.pdata`/`.xdata` following the

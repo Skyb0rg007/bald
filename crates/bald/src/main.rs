@@ -4032,7 +4032,7 @@ fn extract_coff_inputs<'a>(
             match ar_member.get(&loc) {
                 Some(&bytes) => {
                     let object = coff::CoffObject::parse(
-                        format!("{}(member)", paths[loc.0].display()),
+                        format!("{}(member at {:#x})", paths[loc.0].display(), loc.1),
                         bytes,
                     )?;
                     let symbols = coff_archive_symbols(&object);
