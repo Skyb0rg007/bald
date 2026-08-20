@@ -261,20 +261,46 @@ impl<'a> CoffObject<'a> {
                     );
                 }
             }
-            if sh.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0 {
+            let extended_relocations = sh.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0;
+            if extended_relocations && sh.number_of_relocations != u16::MAX {
                 bail!(
-                    "{name}: section {i} uses extended COFF relocation counts, which are not supported"
+                    "{name}: section {i} sets IMAGE_SCN_LNK_NRELOC_OVFL but its relocation count is {:#x}, not 0xffff",
+                    sh.number_of_relocations
                 );
             }
-            if sh.number_of_relocations != 0 {
+            if sh.number_of_relocations != 0 || extended_relocations {
                 if sh.pointer_to_relocations == 0 {
                     bail!(
                         "{name}: section {i} has {} relocations but no relocation-table pointer",
                         sh.number_of_relocations
                     );
                 }
+                let table_entries = if extended_relocations {
+                    let first_start = sh.pointer_to_relocations as usize;
+                    let first_end = first_start
+                        .checked_add(RELOC_SIZE)
+                        .context("COFF extended relocation-count offset overflow")?;
+                    let first = data.get(first_start..first_end).with_context(|| {
+                        format!("{name}: section {i} has a truncated extended relocation count")
+                    })?;
+                    let count = u32::from_le_bytes(first[..4].try_into().unwrap()) as usize;
+                    // The stored count includes the synthetic first entry;
+                    // therefore 0x10000 means exactly 0xffff real relocations.
+                    if count <= u16::MAX as usize {
+                        bail!(
+                            "{name}: section {i} extended relocation count {count:#x} represents fewer than 0xffff relocations"
+                        );
+                    }
+                    count
+                } else {
+                    sh.number_of_relocations as usize
+                };
                 let reloc_end = (sh.pointer_to_relocations as usize)
-                    .checked_add(sh.number_of_relocations as usize * RELOC_SIZE)
+                    .checked_add(
+                        table_entries
+                            .checked_mul(RELOC_SIZE)
+                            .context("COFF relocation-table size overflow")?,
+                    )
                     .context("COFF relocation-table size overflow")?;
                 if reloc_end > data.len() {
                     bail!(
@@ -546,11 +572,38 @@ impl<'a> CoffObject<'a> {
 
     /// Decode a section's relocation table.
     pub fn relocs(&self, sh: &SectionHeader) -> Vec<Reloc> {
-        let mut v = Vec::with_capacity(sh.number_of_relocations as usize);
-        let base = sh.pointer_to_relocations as usize;
-        for i in 0..sh.number_of_relocations as usize {
-            let o = base + i * RELOC_SIZE;
-            let Some(b) = self.data.get(o..o + RELOC_SIZE) else {
+        let mut base = sh.pointer_to_relocations as usize;
+        let count = if sh.characteristics & IMAGE_SCN_LNK_NRELOC_OVFL != 0 {
+            // `parse` validated the sentinel and the complete table. Its count
+            // includes itself, but callers must see only real relocations.
+            let Some(end) = base.checked_add(RELOC_SIZE) else {
+                return Vec::new();
+            };
+            let Some(first) = self.data.get(base..end) else {
+                return Vec::new();
+            };
+            base = end;
+            let Some(count) =
+                (u32::from_le_bytes(first[..4].try_into().unwrap()) as usize).checked_sub(1)
+            else {
+                return Vec::new();
+            };
+            count
+        } else {
+            sh.number_of_relocations as usize
+        };
+        let mut v = Vec::with_capacity(count);
+        for i in 0..count {
+            let Some(o) = i
+                .checked_mul(RELOC_SIZE)
+                .and_then(|offset| base.checked_add(offset))
+            else {
+                break;
+            };
+            let Some(end) = o.checked_add(RELOC_SIZE) else {
+                break;
+            };
+            let Some(b) = self.data.get(o..end) else {
                 break;
             };
             v.push(Reloc {
