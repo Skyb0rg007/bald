@@ -1515,7 +1515,7 @@ pub fn build_dynamic_shape(
             let metadata = if let Some((dso, symbol)) = definition {
                 EffectiveDynamic {
                     dso,
-                    sym_type: symbol.sym_type,
+                    sym_type: symbol.import_type(),
                     size: symbol.size,
                 }
             } else {

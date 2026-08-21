@@ -67,7 +67,7 @@ if [ "$FULL" = 1 ]; then
     echo "== differential sweep (7 semantic + 50 randomized vs GNU ld) =="
     python3 scripts/difftest.py 50 || exit 1
     echo
-    echo "== differential sweep (AArch64/RISC-V, 7 semantic each vs GNU ld) =="
+    echo "== differential sweep (AArch64/RISC-V, 8 semantic each vs GNU ld) =="
     python3 scripts/difftest-cross.py || exit 1
     echo
     echo "== differential scale corpus (262k globals vs GNU ld) =="

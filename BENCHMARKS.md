@@ -50,6 +50,48 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 354): DSO IFUNC consumer metadata
+
+The shared-object header audit led into dynamic symbol metadata. When a DSO
+defined an `STT_GNU_IFUNC`, Bald copied that definition type onto the
+consumer's undefined `.dynsym` entry. GNU instead emits an ordinary `STT_FUNC`
+import: IFUNC describes the resolver-bearing definition in the provider, while
+the consumer describes a callable function and lets the runtime lookup discover
+the provider's resolver semantics. Bald's executable also correctly retained
+System-V OSABI, so tools rendered its contradictory type as an undecodable
+`<OS specific>: 10`. Calls happened to load correctly, but the consumer ABI
+metadata disagreed with GNU.
+
+DSO definitions now expose a normalized import type. Resolution uses it when
+first binding a regular symbol to a DSO, and positional `--as-needed`
+rebinding uses the same normalization when a later retained provider replaces
+the preliminary one. Provider DSOs continue to publish GNU-OSABI IFUNC
+definitions; only their consumers publish System-V FUNC imports.
+
+The cross-ELF matrix adds an eighth semantic case for both architectures. GNU
+and Bald each produce an IFUNC DSO, each DSO is consumed by both linkers, and
+all eight resulting AArch64/RISC-V executables run under qemu-user. The case
+also requires every provider to expose a decoded GNU IFUNC and every consumer
+to expose a System-V FUNC import. The exact shipping-PGO candidate passes all
+16/16 cross-ELF semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `2759d26` source/profile rebuild, the final candidate moves w1
++0.00%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.10% and
+w6null +0.31%; every row is inside the +1.50% ceiling. The shipping binary is
+`9acbbc3f8b70cadc30ca23d5618a38feba1a74d55c3e0d00c1fb24eb250afe2f`.
+The performance log is `/tmp/bald-dso-ifunc-round354-perf-gate.txt`, the exact
+PGO cross-ELF log is `/tmp/bald-dso-ifunc-round354-final.txt`, and the full-gate
+log is `/tmp/bald-dso-ifunc-round354-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 353): shared-object target compatibility
 
 The processor-flag work exposed that shared objects participated in symbol

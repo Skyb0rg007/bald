@@ -22,6 +22,20 @@ pub struct DsoSym {
     pub version: Option<&'static [u8]>,
 }
 
+impl DsoSym {
+    /// An IFUNC is a resolver-bearing definition in its defining DSO, but a
+    /// consumer describes the undefined callable symbol as an ordinary FUNC.
+    /// The runtime linker discovers IFUNC semantics from the provider.
+    #[inline]
+    pub fn import_type(self) -> u8 {
+        if self.sym_type == STT_GNU_IFUNC {
+            STT_FUNC
+        } else {
+            self.sym_type
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DsoRefKind {
     Strong,

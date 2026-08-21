@@ -465,6 +465,73 @@ def ifunc_irelative(t, d, stage):
             raise native.SemanticFailure(f"{t.name}/{linker}: no target IRELATIVE relocation")
 
 
+def dso_ifunc_import(t, d, stage):
+    definition = t.compile(
+        d,
+        "dso-ifunc-def.c",
+        "static int real(int x){return x+200;}\n"
+        "static int (*resolve(void))(int){return real;}\n"
+        "int remote(int) __attribute__((ifunc(\"resolve\")));\n",
+        flags=("-O2", "-fPIC"),
+    )
+    use = t.compile(
+        d,
+        "dso-ifunc-main.c",
+        "#include <stdio.h>\nextern int remote(int);\n"
+        "int main(void){int v=remote(5);printf(\"dso-ifunc=%d\\n\",v);return v==205?0:1;}\n",
+        flags=("-O2",),
+    )
+
+    def symbol_type(path, name):
+        matches = {
+            typ
+            for typ, _bind, _ndx, symbol in native.dynamic_symbol_rows(path)
+            if symbol.split("@", 1)[0] == name
+        }
+        if len(matches) != 1:
+            raise native.SemanticFailure(
+                f"{t.name}/{os.path.basename(path)}: dynamic types for {name}: {matches}"
+            )
+        return matches.pop()
+
+    for producer, producer_picker in linkers(stage):
+        outdir = os.path.join(d, producer)
+        os.makedirs(outdir)
+        so = os.path.join(outdir, "libremote.so")
+        native.link_output(
+            d,
+            t.cc,
+            so,
+            [definition],
+            producer_picker,
+            ("-shared", "-Wl,-soname,libremote.so"),
+        )
+        if symbol_type(so, "remote") != "IFUNC" or "UNIX - GNU" not in header(so):
+            raise native.SemanticFailure(
+                f"{t.name}/{producer}: provider did not publish a GNU IFUNC"
+            )
+
+        for consumer, consumer_picker in linkers(stage):
+            exe = os.path.join(outdir, f"dso-ifunc.{consumer}")
+            native.link_output(
+                d,
+                t.cc,
+                exe,
+                [use, so],
+                consumer_picker,
+                ("-Wl,-rpath,$ORIGIN",),
+            )
+            t.execute(exe, "dso-ifunc=205\n")
+            if symbol_type(exe, "remote") != "FUNC":
+                raise native.SemanticFailure(
+                    f"{t.name}/{producer}-{consumer}: IFUNC import is not FUNC"
+                )
+            if "UNIX - System V" not in header(exe):
+                raise native.SemanticFailure(
+                    f"{t.name}/{producer}-{consumer}: consumer unnecessarily claims GNU OSABI"
+                )
+
+
 def cxx_exceptions(t, d, stage):
     thrower = t.compile(
         d,
@@ -607,6 +674,7 @@ CASES = (
     ("pie-function-data-tls-imports", dynamic_imports),
     ("shared-lazy-binding-interposition", lazy_interposition),
     ("ifunc-irelative", ifunc_irelative),
+    ("cross-dso-ifunc-import", dso_ifunc_import),
     ("cross-dso-cxx-exceptions", cxx_exceptions),
     ("dso-machine-selection-and-rejection", dso_machine),
 )
