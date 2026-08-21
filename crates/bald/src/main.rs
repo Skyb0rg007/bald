@@ -1280,6 +1280,7 @@ struct PreparedLink {
     files: Vec<input::FileRef>,
     file_indices: Vec<usize>,
     dsos: Vec<bald_dynamic::SharedObject>,
+    dso_indices: Vec<usize>,
     merge_pipeline: Option<bald_layout_bin::MergePipeline>,
     gc_pipeline: Option<bald_gc::GcPipeline>,
     lto: Option<bald_lto::LtoPlugin>,
@@ -1353,7 +1354,8 @@ fn prepare_large_raw_archive(
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
-    let (files, dsos, file_indices) = input::materialize_selected_raw(raw, &live, pre.as_ref())?;
+    let (files, dsos, file_indices, dso_indices) =
+        input::materialize_selected_raw(raw, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
@@ -1368,6 +1370,7 @@ fn prepare_large_raw_archive(
         files,
         file_indices,
         dsos,
+        dso_indices,
         merge_pipeline,
         gc_pipeline,
         lto,
@@ -1508,7 +1511,8 @@ fn prepare_link_expanded(
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
-    let (files, dsos, file_indices) = input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
+    let (files, dsos, file_indices, dso_indices) =
+        input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
@@ -1523,6 +1527,7 @@ fn prepare_link_expanded(
         files,
         file_indices,
         dsos,
+        dso_indices,
         merge_pipeline,
         gc_pipeline,
         lto,
@@ -1543,6 +1548,7 @@ fn finish_link_expanded(
         excluded_lto_symbols,
         file_indices,
         dsos,
+        dso_indices,
         merge_pipeline,
         gc_pipeline,
         mut lto,
@@ -1687,6 +1693,11 @@ fn finish_link_expanded(
             args.compress_debug
         },
         shared: args.shared,
+        file_input_indices: &file_indices,
+        dso_input_indices: &dso_indices,
+        positional_input_order: lto.is_none(),
+        unresolved: args.unresolved,
+        no_undefined: args.no_undefined,
         soname: args.soname.as_deref(),
         export_dynamic: args.export_dynamic,
         rpath: rpath_joined.as_deref(),

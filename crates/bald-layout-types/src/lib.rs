@@ -1006,6 +1006,17 @@ pub struct Options<'a> {
     /// Compress output `.debug_*` sections (SHF_COMPRESSED zlib/zstd).
     pub compress_debug: bald_args::DebugCompress,
     pub shared: bool,
+    /// Original flattened-input ordinal for each entry in `files` and
+    /// `dsos`. The materializer splits those kinds for downstream locality;
+    /// dynamic dependency selection merges their positions logically again.
+    pub file_input_indices: &'a [usize],
+    pub dso_input_indices: &'a [usize],
+    /// A linker plugin replaces IR inputs with generated objects at the end
+    /// of the materialized list, so their original positions are unavailable.
+    /// Such links retain the conservative all-regular-input behavior.
+    pub positional_input_order: bool,
+    pub unresolved: bald_args::Unresolved,
+    pub no_undefined: bool,
     pub soname: Option<&'a str>,
     /// Export all defined globals from an executable's dynsym (-E).
     pub export_dynamic: bool,

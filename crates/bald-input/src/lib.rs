@@ -2791,20 +2791,27 @@ pub fn materialize_pre(
     live: &[bool],
     pre: Option<&PreParsed>,
 ) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>)> {
-    let (objects, dsos, _) = materialize_pre_indexed(loaded, live, pre)?;
+    let (objects, dsos, _, _) = materialize_pre_indexed(loaded, live, pre)?;
     Ok((objects, dsos))
 }
 
 /// `materialize_pre` plus the original loaded-file index of every returned
-/// object. The extraction pipeline uses those stable indices to attach
-/// per-member analyses prepared beside parsing without a pointer map or a
-/// second name lookup.
+/// object and DSO. The extraction pipeline uses object indices to attach
+/// per-member analyses prepared beside parsing; dynamic layout uses both
+/// vectors to preserve positional `--as-needed` decisions after the two input
+/// kinds have been split apart.
 pub fn materialize_pre_indexed(
     loaded: Vec<LoadedFile>,
     live: &[bool],
     pre: Option<&PreParsed>,
-) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>, Vec<usize>)> {
+) -> Result<(
+    Vec<FileRef>,
+    Vec<bald_dynamic::SharedObject>,
+    Vec<usize>,
+    Vec<usize>,
+)> {
     let mut dsos = Vec::new();
+    let mut dso_indices = Vec::new();
     // `LoadedFile` is ~100 bytes; letting this grow by doubling re-copies
     // the whole table log(n) times.
     let mut objs = Vec::with_capacity(loaded.len());
@@ -2813,7 +2820,10 @@ pub fn materialize_pre_indexed(
             continue;
         }
         match f {
-            LoadedFile::Dso(dso) => dsos.push(dso),
+            LoadedFile::Dso(dso) => {
+                dso_indices.push(i);
+                dsos.push(dso);
+            }
             other => objs.push((i, other)),
         }
     }
@@ -2858,7 +2868,7 @@ pub fn materialize_pre_indexed(
         indices.push(idx);
         objects.push(obj);
     }
-    Ok((objects, dsos, indices))
+    Ok((objects, dsos, indices, dso_indices))
 }
 
 /// Materialize the selected subset of a non-LTO raw input table directly.
@@ -2872,16 +2882,25 @@ pub fn materialize_selected_raw(
     raw: Vec<RawInput>,
     live: &[bool],
     pre: Option<&PreParsed>,
-) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>, Vec<usize>)> {
+) -> Result<(
+    Vec<FileRef>,
+    Vec<bald_dynamic::SharedObject>,
+    Vec<usize>,
+    Vec<usize>,
+)> {
     let selected = live.iter().filter(|&&keep| keep).count();
     let mut dsos = Vec::new();
+    let mut dso_indices = Vec::new();
     let mut objs = Vec::with_capacity(selected);
     for (i, (unit, &keep)) in raw.into_iter().zip(live).enumerate() {
         if !keep {
             continue;
         }
         match unit {
-            RawInput::Dso(dso) => dsos.push(dso),
+            RawInput::Dso(dso) => {
+                dso_indices.push(i);
+                dsos.push(dso);
+            }
             other => objs.push((i, other)),
         }
     }
@@ -2908,7 +2927,7 @@ pub fn materialize_selected_raw(
         indices.push(idx);
         objects.push(obj);
     }
-    Ok((objects, dsos, indices))
+    Ok((objects, dsos, indices, dso_indices))
 }
 
 /// Leak an owned path as a `'static` display/name string. Only for the few

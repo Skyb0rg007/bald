@@ -19,12 +19,14 @@ Each case generates several small libraries and an independent command-line
 occurrence sequence.  A library may appear more than once, with each
 occurrence independently switching --as-needed: a dropped early occurrence
 can be retained later, and an already-indirect occurrence can activate its own
-dependencies.  Every library exports a unique root and probe; a probe may call
-roots in later libraries through strong or weak references.  The executable
-likewise calls some probes strongly and observes some roots weakly.  An
-independent one-pass model computes the exact de-duplicated retained-library
-set and runtime checksum.  GNU ld must match that model before Bald is judged
-against it.
+dependencies.  The executable's references live in another positional input,
+randomly either a named object or an extracted archive member, so an early DSO
+cannot see a demand introduced later.  Every library exports a unique root and
+probe; a probe may call roots in later libraries through strong or weak
+references.  The executable likewise calls some probes strongly and observes
+some roots weakly.  An independent one-pass model computes the exact
+de-duplicated retained-library set and runtime checksum.  GNU ld must match
+that model before Bald is judged against it.
 
 Libraries are produced by both linkers, then consumed in all four GNU/Bald
 producer-consumer combinations.  This checks the candidate's DSO writer and
@@ -141,13 +143,31 @@ def dso_source(dso):
     return "\n".join(lines) + "\n"
 
 
-def main_source(plan):
+def main_source():
+    return """\
+.text
+.p2align 4
+.globl _start
+.type _start, @function
+_start:
+  call regular_probe
+  mov %eax, %edi
+  and $255, %edi
+  mov $60, %eax
+  syscall
+.size _start, .-_start
+.section .note.GNU-stack,"",@progbits
+"""
+
+
+def regular_source(plan):
     lines = [
         ".text",
         ".p2align 4",
-        ".globl _start",
-        ".type _start, @function",
-        "_start:",
+        ".globl regular_probe",
+        ".type regular_probe, @function",
+        "regular_probe:",
+        "  push %rbx",
         "  xor %ebx, %ebx",
     ]
     for index in plan["strong_roots"]:
@@ -173,11 +193,10 @@ def main_source(plan):
         )
     lines.extend(
         (
-            "  mov %ebx, %edi",
-            "  and $255, %edi",
-            "  mov $60, %eax",
-            "  syscall",
-            ".size _start, .-_start",
+            "  mov %ebx, %eax",
+            "  pop %rbx",
+            "  ret",
+            ".size regular_probe, .-regular_probe",
             '.section .note.GNU-stack,"",@progbits',
         )
     )
@@ -194,9 +213,9 @@ def expand_loaded(dsos, loaded, start):
         pending.extend(dsos[index]["needed"])
 
 
-def model(dsos, occurrences, strong_roots):
-    unresolved = {f"probe_{index}" for index in strong_roots}
-    causes = {name: "program" for name in unresolved}
+def model(dsos, occurrences, regular_position, strong_roots):
+    unresolved = set()
+    causes = {}
     resolved = set()
     retained = []
     loaded = set()
@@ -207,6 +226,12 @@ def model(dsos, occurrences, strong_roots):
     retained_at = {}
     repeated_direct = []
     for position, occurrence in enumerate(occurrences):
+        if position == regular_position:
+            for index in strong_roots:
+                name = f"probe_{index}"
+                if name not in resolved:
+                    unresolved.add(name)
+                    causes[name] = "program"
         dso = dsos[occurrence["dso"]]
         definitions = {f"root_{dso['index']}", f"probe_{dso['index']}"}
         hits = definitions & unresolved
@@ -427,6 +452,21 @@ def generate(case, rng):
             },
         )
 
+    # The regular object carrying all executable DSO references is itself a
+    # positional input. Keep at least one occurrence of every strongly needed
+    # provider at or after it so the final link is valid, while allowing
+    # earlier occurrences to be dropped (or retained unconditionally).
+    last_provider = min(
+        max(
+            position
+            for position, occurrence in enumerate(occurrences)
+            if occurrence["dso"] == root
+        )
+        for root in strong_roots
+    )
+    regular_position = rng.randint(0, last_provider)
+    regular_archive = rng.random() < 0.5
+
     (
         retained,
         retention_reasons,
@@ -436,10 +476,12 @@ def generate(case, rng):
         activations,
         retained_at,
         repeated_direct,
-    ) = model(dsos, occurrences, strong_roots)
+    ) = model(dsos, occurrences, regular_position, strong_roots)
     plan = {
         "dsos": dsos,
         "occurrences": occurrences,
+        "regular_position": regular_position,
+        "regular_archive": regular_archive,
         "build_order": build_order,
         "strong_roots": strong_roots,
         "weak_roots": weak_roots,
@@ -544,10 +586,29 @@ def generate(case, rng):
             )
             for position in activations
         ),
+        "regular_after_dso": regular_position > 0,
+        "regular_after_provider_occurrence": any(
+            occurrence["dso"] in strong_roots
+            for occurrence in occurrences[:regular_position]
+        ),
+        "regular_after_retained_provider": any(
+            retained_at.get(root, regular_position) < regular_position
+            for root in strong_roots
+        ),
+        "late_regular_requires_repeat": any(
+            any(
+                occurrence["dso"] == root
+                for occurrence in occurrences[:regular_position]
+            )
+            and retained_at.get(root, -1) >= regular_position
+            for root in strong_roots
+        ),
+        "regular_archive": regular_archive,
     }
     for dso in dsos:
         write(case / f"dso_{dso['index']}.s", dso_source(dso))
-    write(case / "main.s", main_source(plan))
+    write(case / "main.s", main_source())
+    write(case / "regular.s", regular_source(plan))
     write(case / "manifest.json", json.dumps(plan, indent=2) + "\n")
     return plan
 
@@ -624,7 +685,9 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         output,
         "main.o",
     ]
-    for occurrence in plan["occurrences"]:
+    for position, occurrence in enumerate(plan["occurrences"]):
+        if position == plan["regular_position"]:
+            command.append("libregular.a" if plan["regular_archive"] else "regular.o")
         dso = plan["dsos"][occurrence["dso"]]
         command.extend(
             (
@@ -632,6 +695,8 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
                 case / producer / dso["soname"],
             )
         )
+    if plan["regular_position"] == len(plan["occurrences"]):
+        command.append("libregular.a" if plan["regular_archive"] else "regular.o")
     result = run(command, cwd=case, candidate=candidate)
     require_success(
         result,
@@ -666,6 +731,10 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
 def fuzz_case(case, bald, rng, loader):
     plan = generate(case, rng)
     assemble(case, "main.s", "main.o")
+    assemble(case, "regular.s", "regular.o")
+    if plan["regular_archive"]:
+        result = run(["ar", "rcs", "libregular.a", "regular.o"], cwd=case)
+        require_success(result, "building regular-input archive")
     for dso in plan["dsos"]:
         assemble(case, f"dso_{dso['index']}.s", f"dso_{dso['index']}.o")
     build_libraries(case, bald, "gnu", plan)
@@ -707,7 +776,12 @@ def main():
     if os.uname().machine not in ("x86_64", "amd64"):
         print("skipping semantic --as-needed fuzzing: x86-64 execution oracle required")
         return 0
-    if not shutil.which("gcc") or not shutil.which("ld") or not shutil.which("readelf"):
+    if (
+        not shutil.which("gcc")
+        or not shutil.which("ld")
+        or not shutil.which("ar")
+        or not shutil.which("readelf")
+    ):
         print("skipping semantic --as-needed fuzzing: gcc/binutils unavailable")
         return 0
     if not bald.exists():

@@ -50,6 +50,69 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 344): regular inputs introduce demands positionally
+
+Round 343 randomized repeated DSO occurrences, but the executable's references
+still all lived in `main.o` before every library. Real link lines interleave
+objects and archives with DSOs. GNU does not retroactively retain an early
+`--as-needed` library when a later named object introduces its undefined
+symbol; the link fails unless the provider appears again afterward. An archive
+member extracted later has the same rule. Bald instead succeeded with the
+early provider because dynamic layout seeded every regular import from the
+already-completed global resolution before scanning any DSO.
+
+The materializer already retained each live object's stable flattened-input
+index for archive, GC and merge pipelines. It now returns the corresponding
+DSO indices too. Dynamic dependency selection logically merges strong regular
+imports into the DSO walk at those original positions, while keeping the
+object and DSO storage split for downstream locality. A provider retained
+before a later reference satisfies it; an early dropped provider does not, and
+a later occurrence can retain it. Remaining positional demands are diagnosed
+according to the four `--unresolved-symbols` policies. An input DSO whose
+dependency is intentionally absent from the explicit command line is still
+left to the runtime loader rather than falsely diagnosed.
+
+Plugin-generated LTO objects do not retain a mapping to their original IR
+operand positions. LTO links therefore deliberately keep the previous
+conservative all-regular-input behavior; the change does not guess an order
+the plugin API has discarded. All ordinary named objects and extracted archive
+members use the exact positional path.
+
+The oracle now puts the executable's strong and weak DSO references in a
+regular input at a randomized point among library occurrences. Half are named
+objects and half are archive members extracted at that point. Its model adds
+program demands only when that input is encountered and distinguishes a late
+reference satisfied by an already-direct provider from one requiring a later
+repeat. The deterministic compiler-driver fixture pins the rejected early-only
+link, the successful repeated-provider form, the archive-member form and the
+explicit unresolved-policy escape hatch.
+
+Nine disjoint campaigns passed 2,094 generated graphs / 8,376 crossed
+executables. They included 1,040 archive-position inputs, 1,367 regular inputs
+after at least one DSO occurrence, 608 inputs after an occurrence of one of
+their providers, 374 links that required a later provider repeat, 273 inputs
+whose provider was already retained, 962 dropped-then-retained DSOs and 338
+repeat-driven dependency activations. The full gate's own 131 graphs reached
+every new state, including 78 archives and 24 required late repeats.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-343 source/profile rebuild, the incumbent-profile candidate
+moves w1 -0.05%, w5 +0.00%, w6 +0.02%, w8 +0.02%, w10 +0.00%, musl -0.01%
+and w6null +0.01% — every row inside the +1.50% ceiling, with no measurable
+performance penalty. The shipping binary is
+`003b61b3649ba4516dea30ab1f4fac3fb4eb7056c28c206d87e79396deef520a`.
+The deterministic gate is
+`/tmp/bald-as-needed-round344-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round344-full-test.txt`.
+
 ## Update - 2026-08-21 (round 343): repeated DSOs are positional occurrences of one identity
 
 The `--as-needed` oracle still put every DSO on the final command line exactly

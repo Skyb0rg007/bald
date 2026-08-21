@@ -1165,9 +1165,9 @@ pub fn build_dynamic_shape(
             }
         }
         smark("dynsym-names");
-        // DT_NEEDED is positional. Seed the unresolved set from strong regular
-        // object imports (a weak reference alone does not retain a DSO), then
-        // walk the DSOs in command-line order. Once retained, a DSO's own
+        // DT_NEEDED is positional. Merge strong regular-object imports into
+        // the DSO occurrence walk at their original input positions (a weak
+        // reference alone does not retain a DSO). Once retained, a DSO's own
         // strong undefined names can retain a later provider; its weak names
         // cannot. This is deliberately separate from global symbol binding:
         // resolution still chooses the process-wide definition, while this
@@ -1175,6 +1175,7 @@ pub fn build_dynamic_shape(
         #[derive(Default)]
         struct Demand {
             regular: bool,
+            dso: bool,
         }
         let mut used_dsos: FxHashSet<u32> = FxHashSet::default();
         let mut available_dsos: FxHashSet<u32> = FxHashSet::default();
@@ -1195,6 +1196,7 @@ pub fn build_dynamic_shape(
             })
             .collect();
         let mut unresolved: FxHashMap<&'static [u8], Demand> = FxHashMap::default();
+        let mut regular_events: Vec<(usize, &'static [u8])> = Vec::new();
         for &gidx in &import_order {
             let g = &resolution.globals[gidx as usize];
             if let Definition::Dynamic {
@@ -1202,10 +1204,48 @@ pub fn build_dynamic_shape(
             } = g.def
                 && dso != bald_resolve::NO_DSO
             {
-                unresolved.entry(g.name).or_default().regular = true;
+                if opts.positional_input_order {
+                    let position = match g.strong_reference() {
+                        Some(bald_resolve::StrongReference::File(file)) => opts
+                            .file_input_indices
+                            .get(file as usize)
+                            .copied()
+                            .unwrap_or(0),
+                        // -u is global rather than tied to an input operand.
+                        Some(bald_resolve::StrongReference::Forced) | None => 0,
+                    };
+                    regular_events.push((position, g.name));
+                } else {
+                    unresolved.entry(g.name).or_default().regular = true;
+                }
             }
         }
+        regular_events.sort_unstable_by_key(|event| event.0);
+        let add_regular = |name,
+                           used: &FxHashSet<u32>,
+                           demands: &mut FxHashMap<&'static [u8], Demand>| {
+            let already_direct = used
+                .iter()
+                .any(|provider| dsos[*provider as usize].defs.contains_key(name));
+            if !already_direct {
+                demands.entry(name).or_default().regular = true;
+            }
+        };
+        let mut next_regular = 0usize;
         for (i, dso) in dsos.iter().enumerate() {
+            if opts.positional_input_order {
+                let dso_position = opts.dso_input_indices[i];
+                while next_regular < regular_events.len()
+                    && regular_events[next_regular].0 < dso_position
+                {
+                    add_regular(
+                        regular_events[next_regular].1,
+                        &used_dsos,
+                        &mut unresolved,
+                    );
+                    next_regular += 1;
+                }
+            }
             let already_available = available_dsos.contains(&dso_identities[i]);
             // Availability is applied when a direct DSO is retained or an
             // already-available explicit DSO is encountered. Both operations
@@ -1229,10 +1269,13 @@ pub fn build_dynamic_shape(
                     // object demands: those intentionally promote an
                     // indirect dependency to a direct DT_NEEDED entry.
                     unresolved.retain(|name, demand| {
-                        demand.regular
-                            || !added
-                                .iter()
-                                .any(|provider| dsos[*provider as usize].defs.contains_key(*name))
+                        if added
+                            .iter()
+                            .any(|provider| dsos[*provider as usize].defs.contains_key(*name))
+                        {
+                            demand.dso = false;
+                        }
+                        demand.regular || demand.dso
                     });
                 }
                 continue;
@@ -1243,13 +1286,30 @@ pub fn build_dynamic_shape(
                 // The direct DSO satisfies both regular and DSO demands. Its
                 // newly reachable dependencies satisfy only DSO demands;
                 // regular demands must still produce a direct dependency.
-                !dso.defs.contains_key(*name)
-                    && (demand.regular
-                        || !added
-                            .iter()
-                            .any(|provider| dsos[*provider as usize].defs.contains_key(*name)))
+                if dso.defs.contains_key(*name) {
+                    return false;
+                }
+                if added
+                    .iter()
+                    .any(|provider| dsos[*provider as usize].defs.contains_key(*name))
+                {
+                    demand.dso = false;
+                }
+                demand.regular || demand.dso
             });
 
+            // A dependency not supplied explicitly on this command line may
+            // satisfy strong imports at runtime. Bald deliberately does not
+            // chase the loader's search path and parse that transitive DSO,
+            // so absence from `available_dsos` is not evidence of an error in
+            // this case. Explicit dependencies are modelled exactly by the
+            // positional availability set above.
+            let has_unseen_dependency = dso.refs.iter().any(|candidate| {
+                candidate.kind == bald_dynamic::DsoRefKind::Needed
+                    && !dsos
+                        .iter()
+                        .any(|provider| provider.soname.as_bytes() == candidate.name)
+            });
             for reference in &dso.refs {
                 if reference.kind != bald_dynamic::DsoRefKind::Strong {
                     continue;
@@ -1268,10 +1328,47 @@ pub fn build_dynamic_shape(
                 let available_dso = available_dsos
                     .iter()
                     .any(|provider| dsos[*provider as usize].defs.contains_key(reference.name));
-                if !regular && !available_dso {
-                    unresolved.entry(reference.name).or_default();
+                if !regular && !available_dso && !has_unseen_dependency {
+                    unresolved.entry(reference.name).or_default().dso = true;
                 }
             }
+        }
+        while next_regular < regular_events.len() {
+            add_regular(
+                regular_events[next_regular].1,
+                &used_dsos,
+                &mut unresolved,
+            );
+            next_regular += 1;
+        }
+        let report_regular = opts.no_undefined
+            || match opts.unresolved {
+                bald_args::Unresolved::Default => !shared,
+                bald_args::Unresolved::IgnoreAll
+                | bald_args::Unresolved::IgnoreInObjectFiles => false,
+                bald_args::Unresolved::ReportAll
+                | bald_args::Unresolved::IgnoreInSharedLibs => true,
+            };
+        let report_dso = match opts.unresolved {
+            bald_args::Unresolved::Default => !shared,
+            bald_args::Unresolved::IgnoreAll
+            | bald_args::Unresolved::IgnoreInSharedLibs => false,
+            bald_args::Unresolved::ReportAll
+            | bald_args::Unresolved::IgnoreInObjectFiles => true,
+        };
+        let mut missing: Vec<_> = unresolved
+            .iter()
+            .filter_map(|(name, demand)| {
+                ((demand.regular && report_regular) || (demand.dso && report_dso))
+                    .then_some(*name)
+            })
+            .collect();
+        if !missing.is_empty() {
+            missing.sort_unstable();
+            bail!(
+                "undefined symbol after positional --as-needed processing: {}",
+                String::from_utf8_lossy(missing[0])
+            );
         }
         let mut emitted_dsos: FxHashSet<u32> = FxHashSet::default();
         for (i, dso) in dsos.iter().enumerate() {
