@@ -6,7 +6,8 @@ outputs must satisfy explicit runtime oracles, and normalized ELF metadata is
 compared where layout differences do not matter. The matrix covers relocatable
 producer/consumer round trips, static relocations, PIE function/data/TLS
 imports, lazy binding and interposition, IFUNC/IRELATIVE, and C++ exceptions
-across a DSO boundary.
+across a DSO boundary. It also verifies that DSOs select and match the link's
+target machine.
 
 Usage: difftest-cross.py [--target all|aarch64|riscv64] [--bald PATH]
 """
@@ -505,6 +506,101 @@ def cxx_exceptions(t, d, stage):
             raise native.SemanticFailure(f"{t.name}/{linker}: libthrow DT_NEEDED missing")
 
 
+def dso_machine(t, d, stage):
+    target_obj = t.compile(
+        d,
+        "target-dso.c",
+        "int target_export(void){return 11;}\n",
+        flags=("-fPIC",),
+    )
+    target_so = os.path.join(d, "libtarget.so")
+    native.link_output(
+        d,
+        t.cc,
+        target_so,
+        [target_obj],
+        ["-fuse-ld=bfd"],
+        ("-shared", "-nostdlib", "-Wl,-soname,libtarget.so"),
+    )
+
+    # With no regular object, the first DSO still selects the output machine.
+    for linker, picker in linkers(stage):
+        out = os.path.join(d, f"dso-only.{linker}.so")
+        native.link_output(d, t.cc, out, [target_so], picker, ("-shared", "-nostdlib"))
+        assert_machine(t, out, "DYN")
+        if elf_flags(out) != elf_flags(target_so):
+            raise native.SemanticFailure(
+                f"{t.name}/{linker}: DSO-only flags {elf_flags(out):#x} "
+                f"differ from input {elf_flags(target_so):#x}"
+            )
+
+    wrong_obj = native.compile_source(
+        d,
+        "wrong-machine.c",
+        "long feature_data=35; int verify(long x){return x==35?0:1;}\n",
+        flags=("-fPIC",),
+    )
+    wrong_so = os.path.join(d, "libwrong-machine.so")
+    native.link_output(
+        d,
+        "gcc",
+        wrong_so,
+        [wrong_obj],
+        ["-fuse-ld=bfd"],
+        ("-shared", "-nostdlib", "-Wl,-soname,libwrong-machine.so"),
+    )
+    start_src, _ = static_sources(t)
+    start = t.compile(d, "wrong-machine-start.c", start_src, flags=("-fno-pic",))
+    incompatible = [("x86-64", wrong_so)]
+    if t.name == "riscv64":
+        soft_obj = t.compile(
+            d,
+            "soft-dso.c",
+            "long feature_data=35; int verify(long x){return x==35?0:1;}\n",
+            flags=("-march=rv64i", "-mabi=lp64", "-fPIC"),
+        )
+        soft_so = os.path.join(d, "libsoft.so")
+        native.link_output(
+            d,
+            t.cc,
+            soft_so,
+            [soft_obj],
+            ["-fuse-ld=bfd"],
+            (
+                "-shared",
+                "-nostdlib",
+                "-march=rv64i",
+                "-mabi=lp64",
+                "-Wl,-soname,libsoft.so",
+            ),
+        )
+        incompatible.append(("soft-float", soft_so))
+
+    for reason, incompatible_so in incompatible:
+        for linker, picker in linkers(stage):
+            out = os.path.join(d, f"incompatible-{reason}.{linker}")
+            result = subprocess.run(
+                [
+                    t.cc,
+                    "-nostdlib",
+                    "-no-pie",
+                    "-Wl,-e,_start",
+                    "-o",
+                    out,
+                    start,
+                    incompatible_so,
+                    *picker,
+                ],
+                cwd=d,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0:
+                raise native.SemanticFailure(
+                    f"{t.name}/{linker}: accepted an incompatible {reason} DSO"
+                )
+
+
 CASES = (
     ("relocatable-producer-consumer-roundtrip", relocatable_roundtrip),
     ("static-relocations-and-relaxation", static_relocations),
@@ -512,6 +608,7 @@ CASES = (
     ("shared-lazy-binding-interposition", lazy_interposition),
     ("ifunc-irelative", ifunc_irelative),
     ("cross-dso-cxx-exceptions", cxx_exceptions),
+    ("dso-machine-selection-and-rejection", dso_machine),
 )
 
 

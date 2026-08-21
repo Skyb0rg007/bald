@@ -39,7 +39,6 @@ pub struct DsoRef {
 }
 
 pub struct SharedObject {
-    #[allow(dead_code)]
     pub name: String,
     pub soname: String,
     pub defs: FxHashMap<&'static [u8], DsoSym>,
@@ -56,6 +55,12 @@ pub struct SharedObject {
     /// full version-name list) keeps `SharedObject`'s layout minimal:
     /// growing this hot struct perturbs ThinLTO's whole-program codegen.
     pub provides_relr_ver: bool,
+    /// ELF machine used both to infer DSO-only output targets and to reject a
+    /// DSO from a different architecture than the regular inputs.
+    pub e_machine: u16,
+    /// Processor-specific ELF flags used when a DSO selects the target and to
+    /// enforce RISC-V ABI compatibility across every input kind.
+    pub e_flags: u32,
 }
 
 fn cast_slice<T: bytemuck::Pod>(
@@ -266,6 +271,8 @@ impl SharedObject {
             name,
             soname,
             provides_relr_ver,
+            e_machine: ehdr.e_machine,
+            e_flags: ehdr.e_flags,
             defs,
             refs,
             as_needed,

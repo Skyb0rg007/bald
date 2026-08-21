@@ -50,6 +50,48 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 353): shared-object target compatibility
+
+The processor-flag work exposed that shared objects participated in symbol
+resolution without participating in target selection or compatibility checks.
+Bald accepted an x86-64 DSO in an AArch64 or RISC-V link and emitted a target
+executable with a `DT_NEEDED` entry for that impossible dependency, where GNU
+rejected the DSO as the wrong format. With no regular object, Bald always
+defaulted the output to x86-64 even when its only input was an AArch64 or
+RISC-V DSO. A DSO-only RISC-V output also lost its processor flags, and a
+soft-float RISC-V DSO could silently satisfy a double-float regular object.
+
+The DSO parser now retains `e_machine` and `e_flags`. Those six bytes consume
+existing tail padding, so `SharedObject` remains exactly 112 bytes. A DSO can
+select the architecture when no regular object is present; every DSO must then
+match that architecture. RISC-V flag merging and the float-ABI/RVE compatibility
+checks now cover regular objects and DSOs together, while DSO-only links retain
+their target flags.
+
+The cross-ELF matrix adds a seventh semantic case for both architectures. It
+links a target DSO through GNU and Bald with no regular object and checks exact
+machine and processor flags, then requires both linkers to reject an x86-64
+DSO in the target link. The RISC-V case additionally requires rejection of a
+soft-float DSO beside a double-float regular object. The exact shipping-PGO
+candidate passes all 14/14 AArch64/RISC-V semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `fe36a2d` source/profile rebuild, the final candidate moves w1
++0.04%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.01% and
+w6null -0.07%; every row is inside the +1.50% ceiling. The shipping binary is
+`3fa3b1848e923bf30c240180c572c179b05c74bf85e4ba3b8aec0f0a12efde04`.
+The performance log is `/tmp/bald-dso-machine-round353-perf-gate.txt`, the
+exact PGO cross-ELF log is `/tmp/bald-dso-machine-round353-final.txt`, and the
+full-gate log is `/tmp/bald-dso-machine-round353-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 352): compatible RISC-V processor flags
 
 Round 351 made partial links preserve their target's ELF header, which exposed

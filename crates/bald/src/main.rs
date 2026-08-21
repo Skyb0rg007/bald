@@ -1642,11 +1642,16 @@ fn finish_link_expanded(
     }
     // Phase 3 inputs that need nothing from resolution, computed BEFORE it:
     // target architecture (from the parsed headers) and the layout options.
-    // Target architecture: inferred from the first object, and required to
-    // match across all inputs (no cross-arch links).
+    // Target architecture: inferred from the first regular object, or from a
+    // DSO when the link contains no regular objects, and required to match
+    // across all inputs (no cross-arch links).
     let arch = files
         .iter()
         .find_map(|f| bald_elf::Arch::from_machine(f.e_machine))
+        .or_else(|| {
+            dsos.iter()
+                .find_map(|dso| bald_elf::Arch::from_machine(dso.e_machine))
+        })
         .unwrap_or(bald_elf::Arch::X86_64);
     if let Some(bad) = files
         .iter()
@@ -1659,42 +1664,61 @@ fn finish_link_expanded(
             arch
         );
     }
+    if let Some(bad) = dsos.iter().find(|dso| dso.e_machine != arch.e_machine()) {
+        anyhow::bail!(
+            "{}: shared object machine {} does not match the link's architecture {:?}",
+            bad.name,
+            bad.e_machine,
+            arch
+        );
+    }
     // RISC-V capability flags RVC and TSO are cumulative, while float ABI and
     // RVE describe mutually incompatible calling conventions. GNU rejects a
     // mixture instead of letting input order pick the output ABI.
     // x86-64/aarch64 currently carry the first input's flags unchanged.
-    let e_flags = if arch == bald_elf::Arch::Riscv64 && !files.is_empty() {
-        let first = files[0];
-        let float_abi = first.e_flags & bald_elf::EF_RISCV_FLOAT_ABI;
-        let rve = first.e_flags & bald_elf::EF_RISCV_RVE;
-        let mut merged = first.e_flags;
-        for file in &files[1..] {
-            let file_float_abi = file.e_flags & bald_elf::EF_RISCV_FLOAT_ABI;
+    let e_flags = if arch == bald_elf::Arch::Riscv64 && (!files.is_empty() || !dsos.is_empty()) {
+        let (first_name, first_flags): (&str, u32) = match files.first() {
+            Some(first) => (first.name, first.e_flags),
+            None => (&dsos[0].name, dsos[0].e_flags),
+        };
+        let float_abi = first_flags & bald_elf::EF_RISCV_FLOAT_ABI;
+        let rve = first_flags & bald_elf::EF_RISCV_RVE;
+        let mut merged = first_flags;
+        let mut merge = |name: &str, flags: u32| -> Result<()> {
+            let file_float_abi = flags & bald_elf::EF_RISCV_FLOAT_ABI;
             if file_float_abi != float_abi {
                 anyhow::bail!(
                     "{}: RISC-V float ABI flags {:#x} do not match {} ({:#x})",
-                    file.name,
+                    name,
                     file_float_abi,
-                    first.name,
+                    first_name,
                     float_abi
                 );
             }
-            let file_rve = file.e_flags & bald_elf::EF_RISCV_RVE;
+            let file_rve = flags & bald_elf::EF_RISCV_RVE;
             if file_rve != rve {
                 anyhow::bail!(
                     "{}: RISC-V RVE flag does not match {}",
-                    file.name,
-                    first.name
+                    name,
+                    first_name
                 );
             }
-            merged |= file.e_flags & (bald_elf::EF_RISCV_RVC | bald_elf::EF_RISCV_TSO);
+            merged |= flags & (bald_elf::EF_RISCV_RVC | bald_elf::EF_RISCV_TSO);
+            Ok(())
+        };
+        for file in &files {
+            merge(file.name, file.e_flags)?;
+        }
+        for dso in &dsos {
+            merge(&dso.name, dso.e_flags)?;
         }
         merged
     } else {
         files
             .iter()
-            .find(|f| f.e_machine == arch.e_machine())
             .map(|f| f.e_flags)
+            .chain(dsos.iter().map(|dso| dso.e_flags))
+            .next()
             .unwrap_or(0)
     };
     // The GNU ABI claim travels from the inputs the way bfd merges it: one
