@@ -1978,7 +1978,7 @@ fn finish_link_expanded(
             None,
         )?;
         timer.phase("layout");
-        bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
+        bald_output_rel::write(&args.output, &files, &resolution, &bin, arch, e_flags)?;
         timer.phase("write");
         if let Some(plugin) = &mut lto {
             plugin.cleanup();

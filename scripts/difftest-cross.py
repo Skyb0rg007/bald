@@ -3,9 +3,10 @@
 
 Identical cross-compiled objects are linked by bald and GNU ld.bfd. Both
 outputs must satisfy explicit runtime oracles, and normalized ELF metadata is
-compared where layout differences do not matter. The matrix covers static
-relocations, PIE function/data/TLS imports, lazy binding and interposition,
-IFUNC/IRELATIVE, and C++ exceptions across a DSO boundary.
+compared where layout differences do not matter. The matrix covers relocatable
+producer/consumer round trips, static relocations, PIE function/data/TLS
+imports, lazy binding and interposition, IFUNC/IRELATIVE, and C++ exceptions
+across a DSO boundary.
 
 Usage: difftest-cross.py [--target all|aarch64|riscv64] [--bald PATH]
 """
@@ -174,6 +175,72 @@ int (*feature_ptr)(int) = add7;
 __attribute__((noinline)) int verify(long x) { return feature_ptr((int)x) == 42 ? 0 : 1; }
 """
     return start, definitions
+
+
+def elf_flags(path):
+    with open(path, "rb") as f:
+        header_bytes = f.read(52)
+    if len(header_bytes) != 52 or header_bytes[:4] != b"\x7fELF":
+        raise native.SemanticFailure(f"{path}: truncated or non-ELF header")
+    return int.from_bytes(header_bytes[48:52], "little")
+
+
+def relocatable_roundtrip(t, d, stage):
+    start_src, defs_src = static_sources(t)
+    extra = ("-O1", "-ffreestanding", "-fno-pic", "-mrelax") if t.name == "riscv64" else (
+        "-O1",
+        "-ffreestanding",
+        "-fno-pic",
+    )
+    start = t.compile(d, "partial-start.c", start_src, flags=extra)
+    defs = t.compile(d, "partial-defs.c", defs_src, flags=extra)
+    inputs = [start, defs]
+    if t.name == "aarch64":
+        inputs.append(
+            t.compile(
+                d,
+                "variant-pcs.s",
+                ".text\n.global variant_target\n.hidden variant_target\n"
+                ".type variant_target, %function\n.variant_pcs variant_target\n"
+                "variant_target:\n  ret\n.size variant_target, .-variant_target\n"
+                ".section .note.GNU-stack,\"\",%progbits\n",
+            )
+        )
+
+    input_flags = elf_flags(start)
+    for producer, producer_picker in linkers(stage):
+        partial = os.path.join(d, f"partial.{producer}.o")
+        native.link_output(
+            d,
+            t.cc,
+            partial,
+            inputs,
+            producer_picker,
+            ("-nostdlib", "-r"),
+        )
+        assert_machine(t, partial, "REL")
+        if elf_flags(partial) != input_flags:
+            raise native.SemanticFailure(
+                f"{t.name}/{producer}: partial-link flags {elf_flags(partial):#x} "
+                f"differ from input {input_flags:#x}"
+            )
+        if t.name == "aarch64" and "VARIANT_PCS" not in native.readelf(partial, "-sW"):
+            raise native.SemanticFailure(
+                f"{t.name}/{producer}: partial link lost STO_AARCH64_VARIANT_PCS"
+            )
+
+        for consumer, consumer_picker in linkers(stage):
+            exe = os.path.join(d, f"partial.{producer}-final.{consumer}")
+            native.link_output(
+                d,
+                t.cc,
+                exe,
+                [partial],
+                consumer_picker,
+                ("-nostdlib", "-static", "-no-pie", "-Wl,-e,_start"),
+            )
+            assert_machine(t, exe, "EXEC")
+            t.execute(exe, "")
 
 
 def static_relocations(t, d, stage):
@@ -401,6 +468,7 @@ def cxx_exceptions(t, d, stage):
 
 
 CASES = (
+    ("relocatable-producer-consumer-roundtrip", relocatable_roundtrip),
     ("static-relocations-and-relaxation", static_relocations),
     ("pie-function-data-tls-imports", dynamic_imports),
     ("shared-lazy-binding-interposition", lazy_interposition),

@@ -22,7 +22,14 @@ fn align_up(v: u64, align: u64) -> u64 {
     (v + a - 1) & !(a - 1)
 }
 
-pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin) -> Result<()> {
+pub fn write(
+    path: &Path,
+    files: &[FileRef],
+    resolution: &Resolution,
+    bin: &Bin,
+    arch: Arch,
+    e_flags: u32,
+) -> Result<()> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
 
@@ -591,12 +598,12 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
     let ehdr = Ehdr {
         e_ident: ident,
         e_type: ET_REL,
-        e_machine: EM_X86_64,
+        e_machine: arch.e_machine(),
         e_version: 1,
         e_entry: 0,
         e_phoff: 0,
         e_shoff: shoff,
-        e_flags: 0,
+        e_flags,
         e_ehsize: EHDR_SIZE as u16,
         e_phentsize: 0,
         e_phnum: 0,

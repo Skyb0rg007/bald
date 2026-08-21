@@ -50,6 +50,49 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 351): cross-architecture partial-link headers
+
+The target-specific `st_other` audit at the end of round 350 exposed a more
+fundamental `-r` bug: Bald correctly inferred AArch64 or RISC-V from its input
+objects and used that architecture while laying out sections, but the
+relocatable writer unconditionally emitted `EM_X86_64` with `e_flags = 0`.
+The resulting object still looked internally plausible because relocations are
+opaque records in the partial writer, but an AArch64 or RISC-V final linker
+rejected it as the wrong machine. RISC-V additionally lost its RVC and
+floating-point ABI claims.
+
+Main already computes the authoritative architecture and processor flags for
+every ELF link. The partial-output call now passes both values to its writer,
+which emits `arch.e_machine()` and the resolved `e_flags` instead of x86-64
+constants. No layout record grows and the native x86-64 output is unchanged.
+
+The cross-ELF differential matrix now has a sixth semantic case for each
+architecture. It builds freestanding AArch64 and rv64gc objects, stages them
+through both GNU and Bald `-r`, verifies `ET_REL`, machine and exact processor
+flags, then crosses each partial producer with both GNU and Bald final linkers
+and executes all eight programs under qemu-user. The AArch64 fixture also
+carries a hidden variant-PCS function and checks that the partial symbol table
+retains `STO_AARCH64_VARIANT_PCS`. The exact shipping-PGO candidate passes all
+12/12 cross-ELF cases. A separate relocatable campaign passed 55 generated
+cases / 330 crossed executables before the full gate; the gate added 25 / 150.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `370667e` source/profile rebuild, the final candidate moves w1
++0.03%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.00% and
+w6null +0.03%; every row is inside the +1.50% ceiling. The shipping binary is
+`5368e802735174191ca7b8bcc541ce45cdf853df24ca29555f5e167d6eeb8bd4`.
+The performance log is `/tmp/bald-cross-rel-round351-perf-gate.txt`, the exact
+PGO cross-ELF log is `/tmp/bald-cross-rel-round351-final.txt`, and the full-gate
+log is `/tmp/bald-cross-rel-round351-full-gate.txt`.
+
 ## Update - 2026-08-21 (round 350): declaration visibility controls binding
 
 Bald previously took ELF visibility only from the winning definition. A
