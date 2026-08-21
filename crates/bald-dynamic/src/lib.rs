@@ -22,6 +22,12 @@ pub struct DsoSym {
     pub version: Option<&'static [u8]>,
 }
 
+#[derive(Clone, Copy)]
+pub struct DsoUndef {
+    pub name: &'static [u8],
+    pub weak: bool,
+}
+
 pub struct SharedObject {
     #[allow(dead_code)]
     pub name: String,
@@ -31,7 +37,7 @@ pub struct SharedObject {
     /// executable linking against it must export its own regular
     /// definitions of these names, or the runtime linker can't bind the
     /// library's references to the executable's copy.
-    pub undefs: Vec<&'static [u8]>,
+    pub undefs: Vec<DsoUndef>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
     /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
@@ -80,7 +86,7 @@ impl SharedObject {
                 .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
-        let mut undefs: Vec<&'static [u8]> = Vec::new();
+        let mut undefs: Vec<DsoUndef> = Vec::new();
         let mut soname: Option<String> = None;
 
         // Locate the version sections first so dynsym parsing can attach the
@@ -125,7 +131,10 @@ impl SharedObject {
                         if sym.is_undef() {
                             let nm = c_str(strtab, sym.st_name);
                             if !nm.is_empty() {
-                                undefs.push(nm);
+                                undefs.push(DsoUndef {
+                                    name: nm,
+                                    weak: sym.binding() == STB_WEAK,
+                                });
                             }
                             continue;
                         }

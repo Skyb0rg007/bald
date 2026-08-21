@@ -50,6 +50,66 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 340): a weak request retained too much, a strong dependency too little
+
+The next unmodelled dynamic-link seam was `--as-needed`. Its fixed test covered
+one used and one unused library; the DSO fuzzer corrupted bytes. Neither could
+ask the stateful question: after one library is retained, which later library
+must its own imports retain, and which weak requests must still retain nothing?
+
+`scripts/fuzz-as-needed-semantic.py` now generates four-to-seven-library graphs
+in command-line order. Every library exports a unique root and probe, and each
+probe may strongly or weakly reference roots in later libraries. The executable
+does the same, while `--as-needed`/`--no-as-needed` changes positionally around
+every DSO. An independent one-pass model computes the exact ordered
+`DT_NEEDED` list and runtime checksum. GNU ld must reproduce both before Bald
+is judged. GNU and Bald each produce the libraries, GNU and Bald each consume
+them, and all four producer/consumer combinations execute under the real
+loader, so the oracle covers the DSO writer, reader and final retention pass.
+
+It found two defects immediately. A weak executable reference was classified
+as a real dynamic import and retained its provider, adding a `DT_NEEDED` entry
+GNU omitted. In the other direction, Bald decided retention only from regular
+object imports: a `--no-as-needed` DSO's strong undefined reference did not
+retain the later `--as-needed` provider it required. One generated case did
+both at once — it added an unneeded weak provider and omitted the required
+strong one. Round 339's exact binary still fails both preserved seeds at case
+zero; the current one passes them.
+
+Undefined DSO symbols now retain their binding strength when parsed. Dynamic
+layout seeds its unresolved set only from strong regular imports, scans DSOs in
+command-line order, retains unconditional inputs, and lets each retained DSO's
+strong (but not weak) undefined names retain later providers. This pass decides
+only which libraries the loader maps; ordinary global symbol resolution stays
+unchanged. A deterministic integration test pins both halves in one real
+compiler-driver link.
+
+The final implementation passed 1,122 generated graphs / 4,488 crossed final
+executables over seven seeds. The 494 cases run with the tightened provenance
+counters included 216 libraries retained only by an earlier DSO, 262 dropped
+providers named only by weak executable references, and 135 dropped providers
+named only by weak DSO references. The full gate's own 176 cases reached all
+three states again.
+
+The full gate is green with 217 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases under Wine, all
+twenty-four subprocess fuzzers, the 595-cycle incremental soak, byte-identical
+self-host and the executable corpus. The 77 macOS/SDK/lipo omissions remain
+loud skips; the SECTIONS fuzzer also remains an explicit skip for an
+unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-339 source/profile rebuild, the incumbent-profile candidate
+moves w1 +0.06%, w5 -0.02%, w6 -0.20%, w8 -0.15%, w10 +0.00%, musl +0.07%
+and w6null +0.18% — every row far inside the +1.50% ceiling, so retraining
+would replace a proven profile without a performance reason. The shipping
+binary is
+`3dacc9b5de91cdb2b786c500f50a52c9be4c390b81151ab42c9d872dbb328e87`.
+The deterministic gate is
+`/tmp/bald-as-needed-round340-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round340-full-test.txt`.
+
 ## Update - 2026-08-18 (round 339): four seams checked, one fuzzer built
 
 The final-link differential ran out of findings this round, which is worth

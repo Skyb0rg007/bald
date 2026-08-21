@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""Semantically fuzz positional --as-needed decisions over DSO graphs.
+
+Whether a shared object receives a DT_NEEDED entry is decided at the point it
+appears on the link line.  A strong undefined reference from the program can
+retain it; a weak one cannot.  Once retained, the DSO's own strong undefined
+references can retain later DSOs, while its weak references still cannot.
+`--no-as-needed` retains a DSO unconditionally and makes its strong imports
+part of the same forward dependency graph.
+
+Each case generates several small libraries in link order.  Every library
+exports a unique root and probe; a probe may call roots in later libraries
+through strong or weak references.  The executable likewise calls some probes
+strongly and observes some roots weakly.  An independent one-pass model
+computes the exact retained-library set and runtime checksum.  GNU ld must
+match that model before Bald is judged against it.
+
+Libraries are produced by both linkers, then consumed in all four GNU/Bald
+producer-consumer combinations.  This checks the candidate's DSO writer and
+reader as well as its final --as-needed decision.
+
+Usage: python3 scripts/fuzz-as-needed-semantic.py [seconds] [seed] [--bald PATH]
+"""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BALD = ROOT / "target" / "release" / "bald"
+LOADERS = (
+    "/lib64/ld-linux-x86-64.so.2",
+    "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+    "/lib/ld-linux-x86-64.so.2",
+)
+
+
+class HarnessError(Exception):
+    pass
+
+
+class Finding(Exception):
+    pass
+
+
+def run(cmd, *, cwd, candidate=False, timeout=30, env=None):
+    child = None
+    if candidate or env:
+        child = dict(os.environ, **(env or {}))
+        if candidate:
+            child["BALD_CACHE"] = "0"
+    try:
+        return subprocess.run(
+            [str(part) for part in cmd],
+            cwd=cwd,
+            env=child,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        error = Finding if candidate else HarnessError
+        raise error(f"hang: {' '.join(str(part) for part in cmd)}") from exc
+
+
+def require_success(result, what, *, candidate=False):
+    if result.returncode == 0:
+        return
+    error = Finding if candidate else HarnessError
+    stderr = result.stderr.decode("utf-8", "replace")[-3000:]
+    raise error(f"{what} failed ({result.returncode}):\n{stderr}")
+
+
+def write(path, contents):
+    Path(path).write_text(contents, encoding="utf-8")
+
+
+def dso_source(dso):
+    index = dso["index"]
+    lines = [
+        ".section .text.root,\"ax\",@progbits",
+        ".p2align 4",
+        f".globl root_{index}",
+        f".type root_{index}, @function",
+        f"root_{index}:",
+        f"  mov ${dso['root_value']}, %eax",
+        "  ret",
+        f".size root_{index}, .-root_{index}",
+        ".section .text.probe,\"ax\",@progbits",
+        ".p2align 4",
+        f".globl probe_{index}",
+        f".type probe_{index}, @function",
+        f"probe_{index}:",
+        "  push %r12",
+        f"  mov ${dso['probe_value']}, %r12d",
+    ]
+    for edge_index, edge in enumerate(dso["edges"]):
+        target = edge["target"]
+        if edge["weak"]:
+            lines.extend(
+                (
+                    f"  .weak root_{target}",
+                    f"  mov root_{target}@GOTPCREL(%rip), %rax",
+                    "  test %rax, %rax",
+                    f"  je .Lskip_{index}_{edge_index}",
+                    "  call *%rax",
+                    "  add %eax, %r12d",
+                    f".Lskip_{index}_{edge_index}:",
+                )
+            )
+        else:
+            lines.extend((f"  call root_{target}@PLT", "  add %eax, %r12d"))
+    lines.extend(
+        (
+            "  mov %r12d, %eax",
+            "  pop %r12",
+            "  ret",
+            f".size probe_{index}, .-probe_{index}",
+            '.section .note.GNU-stack,"",@progbits',
+        )
+    )
+    return "\n".join(lines) + "\n"
+
+
+def main_source(plan):
+    lines = [
+        ".text",
+        ".p2align 4",
+        ".globl _start",
+        ".type _start, @function",
+        "_start:",
+        "  xor %ebx, %ebx",
+    ]
+    for index in plan["strong_roots"]:
+        lines.extend(
+            (
+                f"  call probe_{index}@PLT",
+                f"  imul ${index % 7 + 1}, %eax",
+                "  add %eax, %ebx",
+            )
+        )
+    for slot, index in enumerate(plan["weak_roots"]):
+        lines.extend(
+            (
+                f"  .weak root_{index}",
+                f"  mov root_{index}@GOTPCREL(%rip), %rax",
+                "  test %rax, %rax",
+                f"  je .Lweak_skip_{slot}",
+                "  call *%rax",
+                f"  imul ${index % 5 + 3}, %eax",
+                "  add %eax, %ebx",
+                f".Lweak_skip_{slot}:",
+            )
+        )
+    lines.extend(
+        (
+            "  mov %ebx, %edi",
+            "  and $255, %edi",
+            "  mov $60, %eax",
+            "  syscall",
+            ".size _start, .-_start",
+            '.section .note.GNU-stack,"",@progbits',
+        )
+    )
+    return "\n".join(lines) + "\n"
+
+
+def model(dsos, strong_roots):
+    unresolved = {f"probe_{index}" for index in strong_roots}
+    causes = {name: "program" for name in unresolved}
+    resolved = set()
+    retained = []
+    reasons = {}
+    for dso in dsos:
+        definitions = {f"root_{dso['index']}", f"probe_{dso['index']}"}
+        hits = definitions & unresolved
+        keep = not dso["as_needed"] or bool(hits)
+        if not keep:
+            continue
+        retained.append(dso["index"])
+        reasons[dso["index"]] = (
+            "unconditional"
+            if not dso["as_needed"]
+            else "dso"
+            if all(causes[name] == "dso" for name in hits)
+            else "program"
+        )
+        resolved.update(definitions)
+        unresolved.difference_update(definitions)
+        for name in definitions:
+            causes.pop(name, None)
+        for edge in dso["edges"]:
+            if not edge["weak"]:
+                name = f"root_{edge['target']}"
+                if name not in resolved:
+                    unresolved.add(name)
+                    causes.setdefault(name, "dso")
+    return retained, reasons
+
+
+def checksum(plan):
+    dsos = plan["dsos"]
+    retained = set(plan["retained"])
+    total = 0
+    for index in plan["strong_roots"]:
+        dso = dsos[index]
+        value = dso["probe_value"]
+        for edge in dso["edges"]:
+            if not edge["weak"] or edge["target"] in retained:
+                value += dsos[edge["target"]]["root_value"]
+        total += (index % 7 + 1) * value
+    for index in plan["weak_roots"]:
+        if index in retained:
+            total += (index % 5 + 3) * dsos[index]["root_value"]
+    return total & 255
+
+
+def generate(case, rng):
+    count = rng.randint(4, 7)
+    dsos = []
+    for index in range(count):
+        later = list(range(index + 1, count))
+        targets = rng.sample(later, rng.randint(0, min(2, len(later))))
+        dsos.append(
+            {
+                "index": index,
+                "soname": f"libneed_{index}.so",
+                "as_needed": rng.random() < 0.7,
+                "root_value": rng.randint(3, 40),
+                "probe_value": rng.randint(41, 90),
+                "edges": [
+                    {"target": target, "weak": rng.random() < 0.4}
+                    for target in sorted(targets)
+                ],
+            }
+        )
+
+    strong_roots = sorted(rng.sample(range(count), rng.randint(1, min(3, count))))
+    weak_candidates = [index for index in range(count) if index not in strong_roots]
+    weak_roots = sorted(
+        rng.sample(weak_candidates, rng.randint(0, min(3, len(weak_candidates))))
+    )
+    retained, retention_reasons = model(dsos, strong_roots)
+    plan = {
+        "dsos": dsos,
+        "strong_roots": strong_roots,
+        "weak_roots": weak_roots,
+        "retained": retained,
+        "retention_reasons": retention_reasons,
+    }
+    plan["expected_exit"] = checksum(plan)
+    plan["coverage"] = {
+        "as_needed": any(dso["as_needed"] for dso in dsos),
+        "no_as_needed": any(not dso["as_needed"] for dso in dsos),
+        "weak_program_reference": bool(weak_roots),
+        "weak_dso_reference": any(
+            edge["weak"] for dso in dsos for edge in dso["edges"]
+        ),
+        "strong_dso_reference": any(
+            not edge["weak"] for dso in dsos for edge in dso["edges"]
+        ),
+        "transitive_retention": "dso" in retention_reasons.values(),
+        "dropped": len(retained) != count,
+        "retained_only_by_no_as_needed": any(
+            not dso["as_needed"] and dso["index"] not in strong_roots for dso in dsos
+        ),
+        "weak_program_provider_dropped": any(
+            index not in retained for index in weak_roots
+        ),
+        "weak_dso_provider_dropped": any(
+            dso["index"] in retained
+            and any(edge["weak"] and edge["target"] not in retained for edge in dso["edges"])
+            for dso in dsos
+        ),
+    }
+    for dso in dsos:
+        write(case / f"dso_{dso['index']}.s", dso_source(dso))
+    write(case / "main.s", main_source(plan))
+    write(case / "manifest.json", json.dumps(plan, indent=2) + "\n")
+    return plan
+
+
+def assemble(case, source, output):
+    result = run(["gcc", "-c", "-fpic", "-o", output, source], cwd=case)
+    require_success(result, f"assembling {source}")
+
+
+def build_libraries(case, bald, producer, plan):
+    directory = case / producer
+    directory.mkdir()
+    linker = ["ld"] if producer == "gnu" else [bald, "--no-fork"]
+    for dso in plan["dsos"]:
+        index = dso["index"]
+        output = directory / dso["soname"]
+        result = run(
+            [
+                *linker,
+                "-shared",
+                "-soname",
+                dso["soname"],
+                "-o",
+                output,
+                f"dso_{index}.o",
+            ],
+            cwd=case,
+            candidate=producer == "bald",
+        )
+        require_success(
+            result,
+            f"building {producer} {dso['soname']}",
+            candidate=producer == "bald",
+        )
+
+
+def needed(path, case):
+    result = run(["readelf", "-dW", path], cwd=case)
+    require_success(result, f"reading dynamic tags from {path}")
+    text = result.stdout.decode("utf-8", "replace")
+    return re.findall(r"\(NEEDED\).*?\[([^]]+)\]", text)
+
+
+def link_and_check(case, bald, plan, producer, consumer, loader):
+    candidate = producer == "bald" or consumer == "bald"
+    linker = ["ld"] if consumer == "gnu" else [bald, "--no-fork"]
+    output = case / f"{producer}-libs-{consumer}-link.out"
+    command = [
+        *linker,
+        "-pie",
+        "-e",
+        "_start",
+        "--dynamic-linker",
+        loader,
+        "-rpath",
+        str(case / producer),
+        "-o",
+        output,
+        "main.o",
+    ]
+    for dso in plan["dsos"]:
+        command.extend(
+            (
+                "--as-needed" if dso["as_needed"] else "--no-as-needed",
+                case / producer / dso["soname"],
+            )
+        )
+    result = run(command, cwd=case, candidate=candidate)
+    require_success(
+        result,
+        f"{consumer} final link with {producer} libraries",
+        candidate=candidate,
+    )
+
+    expected_needed = [plan["dsos"][index]["soname"] for index in plan["retained"]]
+    actual_needed = needed(output, case)
+    if actual_needed != expected_needed:
+        error = Finding if candidate else HarnessError
+        raise error(
+            f"{producer}-libs/{consumer}-link DT_NEEDED {actual_needed}, "
+            f"expected {expected_needed}"
+        )
+
+    result = run([output], cwd=case, candidate=candidate)
+    if result.returncode != plan["expected_exit"]:
+        error = Finding if candidate else HarnessError
+        detail = (
+            f"signal {-result.returncode}"
+            if result.returncode < 0
+            else f"exit {result.returncode}"
+        )
+        raise error(
+            f"{producer}-libs/{consumer}-link returned {detail}, "
+            f"expected {plan['expected_exit']}; stderr="
+            + result.stderr.decode("utf-8", "replace")[-1000:]
+        )
+
+
+def fuzz_case(case, bald, rng, loader):
+    plan = generate(case, rng)
+    assemble(case, "main.s", "main.o")
+    for dso in plan["dsos"]:
+        assemble(case, f"dso_{dso['index']}.s", f"dso_{dso['index']}.o")
+    build_libraries(case, bald, "gnu", plan)
+    build_libraries(case, bald, "bald", plan)
+    # Establish the model against the system linker first. Any combination
+    # involving Bald is a candidate result.
+    link_and_check(case, bald, plan, "gnu", "gnu", loader)
+    link_and_check(case, bald, plan, "gnu", "bald", loader)
+    link_and_check(case, bald, plan, "bald", "gnu", loader)
+    link_and_check(case, bald, plan, "bald", "bald", loader)
+
+
+def parse_args(argv):
+    budget = 60.0
+    seed = 0
+    bald = DEFAULT_BALD
+    positional = []
+    index = 1
+    while index < len(argv):
+        if argv[index] == "--bald":
+            index += 1
+            if index == len(argv):
+                raise SystemExit("--bald requires a path")
+            bald = Path(argv[index]).resolve()
+        else:
+            positional.append(argv[index])
+        index += 1
+    if positional:
+        budget = float(positional[0])
+    if len(positional) > 1:
+        seed = int(positional[1])
+    if len(positional) > 2:
+        raise SystemExit(__doc__)
+    return budget, seed, bald
+
+
+def main():
+    budget, seed, bald = parse_args(sys.argv)
+    if os.uname().machine not in ("x86_64", "amd64"):
+        print("skipping semantic --as-needed fuzzing: x86-64 execution oracle required")
+        return 0
+    if not shutil.which("gcc") or not shutil.which("ld") or not shutil.which("readelf"):
+        print("skipping semantic --as-needed fuzzing: gcc/binutils unavailable")
+        return 0
+    if not bald.exists():
+        raise SystemExit(f"build the release binary first ({bald} missing)")
+    loader = next((path for path in LOADERS if Path(path).exists()), None)
+    if loader is None:
+        print("skipping semantic --as-needed fuzzing: no x86-64 ELF loader")
+        return 0
+
+    rng = random.Random(seed)
+    work = Path(tempfile.mkdtemp(prefix="bald-as-needed-semantic-"))
+    failures = work / "failures"
+    failures.mkdir()
+    cases = 0
+    covered = {}
+    started = time.monotonic()
+    try:
+        while cases == 0 or time.monotonic() - started < budget:
+            case_seed = rng.getrandbits(64)
+            case_rng = random.Random(case_seed)
+            case = work / f"case-{cases:06d}"
+            case.mkdir()
+            try:
+                fuzz_case(case, bald, case_rng, loader)
+            except HarnessError as exc:
+                target = failures / f"harness-{case_seed}"
+                os.replace(case, target)
+                print(
+                    f"harness error at case {cases}, seed {case_seed}: {exc}",
+                    file=sys.stderr,
+                )
+                print(f"preserved at {target}", file=sys.stderr)
+                return 2
+            except Finding as exc:
+                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
+                target = failures / f"finding-{case_seed}-{digest}"
+                os.replace(case, target)
+                print(f"[{cases}] finding, seed {case_seed}: {exc}", file=sys.stderr)
+                print(f"preserved at {target}", file=sys.stderr)
+                return 1
+            manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
+            for state, reached in manifest["coverage"].items():
+                covered[state] = covered.get(state, 0) + int(reached)
+            cases += 1
+            shutil.rmtree(case)
+    finally:
+        if failures.exists() and not any(failures.iterdir()):
+            shutil.rmtree(work, ignore_errors=True)
+    states = ", ".join(f"{state} {count}" for state, count in sorted(covered.items()))
+    print(f"{cases} semantic --as-needed cases — clean [{states}]")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -436,9 +436,9 @@ pub fn scan_prepare(
                         consider(name);
                     }
                 }
-                for name in &dso.undefs {
-                    if hit(name) {
-                        consider(name);
+                for undef in &dso.undefs {
+                    if hit(undef.name) {
+                        consider(undef.name);
                     }
                 }
             }
@@ -447,8 +447,8 @@ pub fn scan_prepare(
                 for name in dso.defs.keys() {
                     consider(name);
                 }
-                for name in &dso.undefs {
-                    consider(name);
+                for undef in &dso.undefs {
+                    consider(undef.name);
                 }
             }
         }
@@ -1130,13 +1130,54 @@ pub fn build_dynamic_shape(
             }
         }
         smark("dynsym-names");
-        // DT_NEEDED: every explicitly-listed DSO, plus any --as-needed DSO
-        // that the link actually bound a symbol to. import_order holds exactly
-        // the globals that resolved to a DSO definition.
+        // DT_NEEDED is positional. Seed the unresolved set from strong regular
+        // object imports (a weak reference alone does not retain a DSO), then
+        // walk the DSOs in command-line order. Once retained, a DSO's own
+        // strong undefined names can retain a later provider; its weak names
+        // cannot. This is deliberately separate from global symbol binding:
+        // resolution still chooses the process-wide definition, while this
+        // pass decides only which explicit libraries the loader must map.
         let mut used_dsos: FxHashSet<u32> = FxHashSet::default();
+        let mut unresolved: FxHashSet<&'static [u8]> = FxHashSet::default();
         for &gidx in &import_order {
-            if let Definition::Dynamic { dso, .. } = resolution.globals[gidx as usize].def {
-                used_dsos.insert(dso);
+            let g = &resolution.globals[gidx as usize];
+            if let Definition::Dynamic {
+                dso, weak: false, ..
+            } = g.def
+                && dso != bald_resolve::NO_DSO
+            {
+                unresolved.insert(g.name);
+            }
+        }
+        for (i, dso) in dsos.iter().enumerate() {
+            let keep = !dso.as_needed || unresolved.iter().any(|name| dso.defs.contains_key(*name));
+            if !keep {
+                continue;
+            }
+            used_dsos.insert(i as u32);
+            unresolved.retain(|name| !dso.defs.contains_key(*name));
+
+            for undef in &dso.undefs {
+                if undef.weak {
+                    continue;
+                }
+                // A definition in the output itself, or in an already-kept
+                // DSO, satisfies this import without retaining another DSO.
+                let regular = resolution.lookup(undef.name).is_some_and(|g| {
+                    matches!(
+                        g.def,
+                        Definition::Section(_)
+                            | Definition::Common { .. }
+                            | Definition::LinkerDefined
+                            | Definition::Absolute(_)
+                    )
+                });
+                let earlier_dso = used_dsos
+                    .iter()
+                    .any(|provider| dsos[*provider as usize].defs.contains_key(undef.name));
+                if !regular && !earlier_dso {
+                    unresolved.insert(undef.name);
+                }
             }
         }
         for (i, dso) in dsos.iter().enumerate() {
