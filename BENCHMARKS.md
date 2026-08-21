@@ -50,6 +50,46 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 352): compatible RISC-V processor flags
+
+Round 351 made partial links preserve their target's ELF header, which exposed
+that Bald still chose RISC-V `e_flags` entirely from the first regular object.
+An `rv64imafd` object followed by an `rv64gc` object therefore lost the RVC
+capability bit, while reversing the inputs retained it. More seriously, Bald
+silently accepted soft-, single- and double-float objects in the same link and
+let input order select the output calling convention. GNU rejects those ABI
+mixtures because their calling conventions are incompatible.
+
+RISC-V flag resolution now treats RVC and TSO as cumulative while requiring
+every input to agree on the floating-point ABI and RVE convention. A mismatch
+identifies both the conflicting input and the first input that established the
+link's ABI. Other architectures retain their prior header behavior.
+
+The cross-ELF partial-link case now deliberately puts a non-RVC double-float
+object before several rv64gc inputs and requires both GNU and Bald outputs to
+carry the exact unioned flags. It crosses each partial producer through both
+final linkers and executes the results under qemu-user. The same case also
+builds soft- and single-float objects and requires both linkers to reject each
+when mixed with the double-float fixture. The exact shipping-PGO candidate
+passes all 12/12 AArch64/RISC-V semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `4e8db7c` source/profile rebuild, the final candidate moves w1
+-0.05%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl -0.05% and
+w6null -0.10%; every row is inside the +1.50% ceiling. The shipping binary is
+`35b19fb3951f12750611dc062a6b5a4dd04ab952c32cd2805c94624a860fc4a4`.
+The performance log is `/tmp/bald-riscv-flags-round352-perf-gate.txt`, the
+exact PGO cross-ELF log is `/tmp/bald-riscv-flags-round352-final.txt`, and the
+full-gate log is `/tmp/bald-riscv-flags-round352-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 351): cross-architecture partial-link headers
 
 The target-specific `st_other` audit at the end of round 350 exposed a more

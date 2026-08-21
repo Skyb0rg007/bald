@@ -206,6 +206,20 @@ def relocatable_roundtrip(t, d, stage):
                 ".section .note.GNU-stack,\"\",%progbits\n",
             )
         )
+    else:
+        # Put a non-RVC double-float object first. The output must union the
+        # later rv64gc inputs' RVC bit rather than copying this object's flags.
+        inputs.insert(
+            0,
+            t.compile(
+                d,
+                "non-rvc.s",
+                ".text\n.global non_rvc_marker\n.type non_rvc_marker, @function\n"
+                "non_rvc_marker:\n  ret\n.size non_rvc_marker, .-non_rvc_marker\n"
+                ".section .note.GNU-stack,\"\",@progbits\n",
+                flags=("-march=rv64imafd", "-mabi=lp64d"),
+            ),
+        )
 
     input_flags = elf_flags(start)
     for producer, producer_picker in linkers(stage):
@@ -241,6 +255,30 @@ def relocatable_roundtrip(t, d, stage):
             )
             assert_machine(t, exe, "EXEC")
             t.execute(exe, "")
+
+    if t.name == "riscv64":
+        # Float ABI is not a capability bit: soft/single/double objects use
+        # incompatible calling conventions, and both linkers must reject a
+        # mixed partial link instead of choosing whichever object came first.
+        for abi, march in (("soft", "rv64i"), ("single", "rv64imafc")):
+            incompatible = t.compile(
+                d,
+                f"{abi}-float.s",
+                ".section .note.GNU-stack,\"\",@progbits\n",
+                flags=("-march=" + march, "-mabi=lp64" + ("f" if abi == "single" else "")),
+            )
+            for linker, picker in linkers(stage):
+                out = os.path.join(d, f"incompatible-{abi}.{linker}.o")
+                result = subprocess.run(
+                    [t.cc, "-nostdlib", "-r", "-o", out, incompatible, start, *picker],
+                    cwd=d,
+                    capture_output=True,
+                    text=True,
+                )
+                if result.returncode == 0:
+                    raise native.SemanticFailure(
+                        f"riscv64/{linker}: accepted mixed {abi}/double-float objects"
+                    )
 
 
 def static_relocations(t, d, stage):

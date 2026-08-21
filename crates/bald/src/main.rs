@@ -1659,13 +1659,44 @@ fn finish_link_expanded(
             arch
         );
     }
-    // Processor-specific header flags (riscv64 float-ABI + RVC) come from the
-    // objects; take the first matching one. x86-64/aarch64 use 0.
-    let e_flags = files
-        .iter()
-        .find(|f| f.e_machine == arch.e_machine())
-        .map(|f| f.e_flags)
-        .unwrap_or(0);
+    // RISC-V capability flags RVC and TSO are cumulative, while float ABI and
+    // RVE describe mutually incompatible calling conventions. GNU rejects a
+    // mixture instead of letting input order pick the output ABI.
+    // x86-64/aarch64 currently carry the first input's flags unchanged.
+    let e_flags = if arch == bald_elf::Arch::Riscv64 && !files.is_empty() {
+        let first = files[0];
+        let float_abi = first.e_flags & bald_elf::EF_RISCV_FLOAT_ABI;
+        let rve = first.e_flags & bald_elf::EF_RISCV_RVE;
+        let mut merged = first.e_flags;
+        for file in &files[1..] {
+            let file_float_abi = file.e_flags & bald_elf::EF_RISCV_FLOAT_ABI;
+            if file_float_abi != float_abi {
+                anyhow::bail!(
+                    "{}: RISC-V float ABI flags {:#x} do not match {} ({:#x})",
+                    file.name,
+                    file_float_abi,
+                    first.name,
+                    float_abi
+                );
+            }
+            let file_rve = file.e_flags & bald_elf::EF_RISCV_RVE;
+            if file_rve != rve {
+                anyhow::bail!(
+                    "{}: RISC-V RVE flag does not match {}",
+                    file.name,
+                    first.name
+                );
+            }
+            merged |= file.e_flags & (bald_elf::EF_RISCV_RVC | bald_elf::EF_RISCV_TSO);
+        }
+        merged
+    } else {
+        files
+            .iter()
+            .find(|f| f.e_machine == arch.e_machine())
+            .map(|f| f.e_flags)
+            .unwrap_or(0)
+    };
     // The GNU ABI claim travels from the inputs the way bfd merges it: one
     // object using a GNU extension makes the output claim it, so a reader can
     // decode the STB_/STT_ values that extension uses.
