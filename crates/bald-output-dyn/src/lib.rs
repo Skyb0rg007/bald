@@ -153,15 +153,10 @@ pub fn write_dynamic(
                 ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
             }
         };
-        // Preserve the defining symbol's visibility (STV_DEFAULT vs
-        // STV_PROTECTED) so a protected export stays non-interposable in the
-        // output; imports and synthetic symbols are plain default.
-        let st_other = match g.def {
-            bald_resolve::Definition::Section(r) => {
-                files[r.file as usize].symbols[r.sym as usize].st_other & 0x3
-            }
-            _ => 0,
-        };
+        // Resolution has already merged declaration visibility at the winning
+        // binding. In particular, a protected declaration propagates to a
+        // later definition and hidden/internal declarations suppress export.
+        let st_other = g.visibility();
         if recording {
             if let bald_resolve::Definition::Section(r) = g.def {
                 dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));

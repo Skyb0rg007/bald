@@ -614,7 +614,12 @@ pub fn build_global_flags(
                 // to zero at link time and dropping it from .dynsym made
                 // those hooks permanently unbindable — a preloaded definition
                 // was ignored where GNU ld's output called it.
-                Definition::WeakUndef if loader_present => f |= GF_INTERPOSABLE,
+                // Hidden/protected/internal weak undefineds are locally bound
+                // to zero. Only a default-visible weak name can be supplied
+                // by the process-wide dynamic scope.
+                Definition::WeakUndef if loader_present && glob.visibility() == 0 => {
+                    f |= GF_INTERPOSABLE
+                }
                 Definition::Absolute(_) | Definition::WeakUndef | Definition::DeferredUndef => {}
             }
             if f & GF_DYNAMIC != 0 || preempt {

@@ -1757,6 +1757,7 @@ fn finish_link_expanded(
             // A relocatable link resolves like a shared library: undefined
             // symbols are legitimate and stay undefined in the output.
             args.shared || args.relocatable,
+            args.relocatable,
             &args.defsyms,
             &args.defsym_aliases,
             &args.undefined,

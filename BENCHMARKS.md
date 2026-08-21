@@ -50,6 +50,64 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 350): declaration visibility controls binding
+
+Bald previously took ELF visibility only from the winning definition. A
+strong hidden, protected or internal undefined declaration could therefore
+bind to a default-visible DSO definition and appear as a default-visible
+runtime import. GNU rejects those declarations unconditionally when no regular
+definition exists: a naked symbol-table entry is enough, and neither
+`--unresolved-symbols=ignore-all` nor a loaded DSO makes it legal. Weak
+non-default undefined references have the opposite result: they bind locally
+to zero, while Bald made them interposable and emitted dynamic symbols and
+relocations. Partial links compounded both bugs by discarding unresolved
+binding, type or visibility metadata on paths that leave the symbol undefined.
+
+Resolution now merges visibility across every regular-object occurrence,
+independently of binding strength and object order. The constraint order is
+INTERNAL, HIDDEN, PROTECTED, DEFAULT, so even a weak hidden declaration
+constrains a later strong definition. The new byte fits in `Global`'s existing
+tail padding and the record remains 64 bytes. Final links consult DSOs only for
+default-visible unresolved names; strong non-default names receive GNU-style
+unconditional diagnostics and weak ones remain local zero. `-r` is explicitly
+exempt from the final-link diagnostic and preserves the merged binding, type
+and visibility for its consumer. Dynamic export selection, protected-symbol
+preemptibility, ordinary `.symtab` output and `.dynsym` output all use the same
+merged value. The partial writer replaces only the low visibility bits and
+retains target-specific `st_other` flags such as AArch64 variant-PCS. `-u`
+remains a default-visible strong command-line reference and therefore resets
+visibility accumulated only from weak undefined declarations.
+
+The deterministic integration case covers all three strong non-default
+diagnostics, including naked declarations under ignore-all; weak hidden and
+protected GOT references linked beside a defining DSO but observing zero at
+runtime; and strong plus weak visibility propagation through a Bald partial
+link into a shared library. The relocatable semantic fuzzer now includes the
+same fixture in every generated graph, checks GNU/Bald partial symbol metadata,
+crosses both partial-link producers with both final linkers, and executes all
+six resulting programs. Four final campaigns against the exact shipping-PGO
+candidate passed 356 generated cases / 2,136 crossed executables. The full
+gate's independent campaign added 25 cases / 150 executables.
+
+The full repository gate is green with 219 integration tests,
+native and cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE
+cases executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+A final post-gate `st_other` preservation audit passed all ten cross-ELF
+semantic cases plus another 38 relocatable cases / 228 crossed executables.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `de9f7db` source/profile rebuild, the final candidate moves w1
++0.05%, w5 +0.12%, w6 +0.20%, w8 +0.19%, w10 +0.14%, musl +0.13% and
+w6null +0.28%; every row is inside the +1.50% ceiling. The shipping binary is
+`824b537b1ac5f34e02b304ec2ff9bab511cbcfc800a35535a2878f10a7f58951`.
+The performance log is `/tmp/bald-visibility-round350-perf-gate.txt`, the four
+final fuzzer logs are `/tmp/bald-visibility-round350-final-{1300,1400,1500,1600}.txt`,
+and the full-gate log is `/tmp/bald-visibility-round350-full-gate.txt`.
+
 ## Update - 2026-08-21 (round 349): naked declarations close DSO diagnostics
 
 A retained DSO's strong undefined dynsym normally makes an executable link

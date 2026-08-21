@@ -162,7 +162,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                 if sym.is_abs() {
                     (
                         sym.st_info,
-                        sym.st_other,
+                        (sym.st_other & !0x3) | g.visibility(),
                         SecIdx::Reserved(SHN_ABS),
                         sym.st_value,
                         sym.st_size,
@@ -172,7 +172,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                     if p.out_sec == DROPPED {
                         (
                             (STB_GLOBAL << 4) | STT_NOTYPE,
-                            0,
+                            g.visibility(),
                             SecIdx::Reserved(SHN_UNDEF),
                             0,
                             0,
@@ -180,7 +180,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                     } else {
                         (
                             sym.st_info,
-                            sym.st_other,
+                            (sym.st_other & !0x3) | g.visibility(),
                             SecIdx::Real(shndx_of[p.out_sec as usize]),
                             p.offset + sym.st_value,
                             sym.st_size,
@@ -191,7 +191,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             Definition::Common { size, align } => {
                 (
                     (STB_GLOBAL << 4) | STT_OBJECT,
-                    0,
+                    g.visibility(),
                     SecIdx::Reserved(SHN_COMMON),
                     align,
                     size,
@@ -199,27 +199,38 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             }
             Definition::Absolute(v) => (
                 (STB_GLOBAL << 4) | STT_NOTYPE,
-                0,
+                g.visibility(),
                 SecIdx::Reserved(SHN_ABS),
                 v,
                 0,
             ),
-            // Weak references keep weak binding so the final link may leave
-            // them undefined; everything else is a plain strong undef.
+            // Preserve the strongest unresolved binding and the declaration
+            // metadata so a later final link makes the same resolution choice.
             Definition::WeakUndef => (
-                (STB_WEAK << 4) | STT_NOTYPE,
-                0,
+                ((if g.strong_reference().is_some() {
+                    STB_GLOBAL
+                } else {
+                    STB_WEAK
+                }) << 4)
+                    | g.unresolved_type(),
+                g.visibility(),
                 SecIdx::Reserved(SHN_UNDEF),
                 0,
                 0,
             ),
             Definition::Dynamic { weak, sym_type, .. } => {
                 let bind = if weak { STB_WEAK } else { STB_GLOBAL };
-                ((bind << 4) | sym_type, 0, SecIdx::Reserved(SHN_UNDEF), 0, 0)
+                (
+                    (bind << 4) | sym_type,
+                    g.visibility(),
+                    SecIdx::Reserved(SHN_UNDEF),
+                    0,
+                    0,
+                )
             }
             Definition::LinkerDefined | Definition::DeferredUndef => (
-                (STB_GLOBAL << 4) | STT_NOTYPE,
-                0,
+                (STB_GLOBAL << 4) | g.unresolved_type(),
+                g.visibility(),
                 SecIdx::Reserved(SHN_UNDEF),
                 0,
                 0,

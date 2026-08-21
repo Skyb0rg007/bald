@@ -888,7 +888,7 @@ fn assign_addresses(
                         Sym {
                             st_name: 0,
                             st_info: sym.st_info,
-                            st_other: 0,
+                            st_other: g.visibility(),
                             st_shndx: shndx,
                             st_value: if sym.sym_type() == STT_TLS {
                                 g.value - tls_vaddr
@@ -907,7 +907,7 @@ fn assign_addresses(
                     Sym {
                         st_name: 0,
                         st_info: (STB_GLOBAL << 4) | STT_OBJECT,
-                        st_other: 0,
+                        st_other: g.visibility(),
                         st_shndx: bss_shndx,
                         st_value: g.value,
                         st_size: size,
@@ -923,7 +923,7 @@ fn assign_addresses(
                         Sym {
                             st_name: 0,
                             st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                            st_other: 0,
+                            st_other: g.visibility(),
                             st_shndx: SHN_ABS,
                             st_value: v,
                             st_size: 0,
@@ -992,7 +992,7 @@ fn assign_addresses(
                         Sym {
                             st_name: 0,
                             st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                            st_other: 0,
+                            st_other: g.visibility(),
                             st_shndx: SHN_ABS,
                             st_value: g.value,
                             st_size: 0,
@@ -1022,7 +1022,7 @@ fn assign_addresses(
                         Sym {
                             st_name: 0,
                             st_info: sym.st_info,
-                            st_other: 0,
+                            st_other: g.visibility(),
                             st_shndx: sec_shndx[p.out_sec as usize],
                             st_value: if sym.sym_type() == STT_TLS {
                                 g.value - tls_vaddr

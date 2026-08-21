@@ -209,9 +209,9 @@ pub fn scan_prepare(
                     // STV_DEFAULT (0) and STV_PROTECTED (3) are both exported;
                     // protected additionally binds non-interposably (below).
                     // STV_HIDDEN (2) / STV_INTERNAL (1) stay module-internal.
-                    matches!(obj.symbols[r.sym as usize].st_other & 0x3, 0 | 3)
+                    matches!(g.visibility(), 0 | 3)
                 }
-                Definition::Common { .. } => true,
+                Definition::Common { .. } => matches!(g.visibility(), 0 | 3),
                 // Linker-defined symbols (_GLOBAL_OFFSET_TABLE_, _end, …)
                 // are module-internal; real linkers keep them out of a
                 // shared library's exported dynsym.
@@ -354,9 +354,9 @@ pub fn scan_prepare(
                 Definition::Section(r) => {
                     let obj = &files[r.file as usize];
                     !excluded_from_exports(&obj.name, exclude_libs)
-                        && matches!(obj.symbols[r.sym as usize].st_other & 0x3, 0 | 3)
+                        && matches!(g.visibility(), 0 | 3)
                 }
-                Definition::Common { .. } => true,
+                Definition::Common { .. } => matches!(g.visibility(), 0 | 3),
                 _ => false,
             };
             if exported_vis {
@@ -490,7 +490,10 @@ pub fn scan_prepare(
             let (is_ifunc, is_protected) = match resolution.globals[gidx as usize].def {
                 Definition::Section(r) => {
                     let s = &files[r.file as usize].symbols[r.sym as usize];
-                    (s.sym_type() == STT_GNU_IFUNC, s.st_other & 0x3 == 3)
+                    (
+                        s.sym_type() == STT_GNU_IFUNC,
+                        resolution.globals[gidx as usize].visibility() == 3,
+                    )
                 }
                 _ => (false, false),
             };
