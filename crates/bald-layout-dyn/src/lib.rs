@@ -791,6 +791,22 @@ pub fn build_dynamic_shape(
             }
         }
     }
+    // A strong undefined symbol-table entry can retain an as-needed provider
+    // even when no relocation names it. Keep those naked imports separate:
+    // unlike relocation-backed imports, GNU omits one from .dynsym if no
+    // provider is ultimately retained.
+    let naked_dynamic_imports: Vec<u32> = resolution
+        .strong_dynamic_references
+        .iter()
+        .copied()
+        .filter(|gidx| {
+            !import_flags.contains_key(gidx)
+                && matches!(
+                    resolution.globals[*gidx as usize].def,
+                    Definition::Dynamic { .. }
+                )
+        })
+        .collect();
     smark("scan-fold");
 
     // --- Classify imports: functions get canonical PLT entries; data with
@@ -1177,6 +1193,9 @@ pub fn build_dynamic_shape(
         #[derive(Default)]
         struct Demand {
             regular: bool,
+            // A naked strong UND symbol retains a provider but, unlike a
+            // relocation-backed import, GNU permits it to remain unresolved.
+            regular_diagnostic: bool,
             dso: bool,
             // A tentative COMMON definition prefers a later real DSO
             // definition, but remains a valid fallback if none appears.
@@ -1204,7 +1223,7 @@ pub fn build_dynamic_shape(
             .collect();
         #[derive(Clone, Copy)]
         enum RegularEvent {
-            Demand(&'static [u8]),
+            Demand(&'static [u8], bool),
             Definition(&'static [u8]),
             CommonDefinition(&'static [u8]),
         }
@@ -1232,72 +1251,203 @@ pub fn build_dynamic_shape(
                         // -u is global rather than tied to an input operand,
                         // including when the first operand itself is a DSO.
                         Some(bald_resolve::StrongReference::Forced) | None => {
-                            unresolved.entry(g.name).or_default().regular = true;
+                            let demand = unresolved.entry(g.name).or_default();
+                            demand.regular = true;
+                            demand.regular_diagnostic = true;
                             continue;
                         }
                     };
-                    regular_events.push((position, RegularEvent::Demand(g.name)));
+                    let flags = import_flags[&gidx];
+                    let diagnostic = flags.direct
+                        || flags.got
+                        || flags.tls
+                        || flags.plt_call
+                        || flags.abs_ref;
+                    regular_events.push((position, RegularEvent::Demand(g.name, diagnostic)));
                 } else {
                     unresolved.entry(g.name).or_default().regular = true;
                 }
             }
         }
+        for &gidx in &naked_dynamic_imports {
+            let g = &resolution.globals[gidx as usize];
+            let Definition::Dynamic { dso, .. } = g.def else {
+                continue;
+            };
+            if dso == bald_resolve::NO_DSO {
+                continue;
+            }
+            if opts.positional_input_order {
+                let Some(bald_resolve::StrongReference::File(file)) = g.strong_reference() else {
+                    continue;
+                };
+                regular_events.push((
+                    opts.file_input_indices
+                        .get(file as usize)
+                        .copied()
+                        .unwrap_or(0),
+                    RegularEvent::Demand(g.name, false),
+                ));
+            } else {
+                unresolved.entry(g.name).or_default().regular = true;
+            }
+        }
 
-        if opts.positional_input_order && resolution.has_common {
-            // COMMON definitions do not retain a source SymRef, so recover
-            // the position only on the uncommon links that contain one. The
-            // ordinary Section case is discovered lazily from retained DSO
-            // references below, avoiding a second lookup of every DSO import.
-            let mut common_definitions: FxHashMap<u32, &'static [u8]> = FxHashMap::default();
-            for dso in dsos {
-                for reference in &dso.refs {
-                    if reference.kind != bald_dynamic::DsoRefKind::Strong {
-                        continue;
+        if opts.positional_input_order
+            && (resolution.has_common || !resolution.positional_history.is_empty())
+        {
+            // Final global resolution deliberately forgets definitions and
+            // references displaced by a later winner. --as-needed cannot: a
+            // provider is judged between those input positions. Keep the
+            // normal lazy Section path below, and prebuild events only for
+            // the sparse names whose resolution history is non-trivial.
+            let mut historical_globals: FxHashSet<u32> = FxHashSet::default();
+            let mut prior_common_globals: FxHashSet<u32> = FxHashSet::default();
+            let mut after_ref = Vec::new();
+            for &history in &resolution.positional_history {
+                match history {
+                    bald_resolve::PositionalHistory::Demand { global, file } => {
+                        after_ref.push((global, file));
                     }
-                    let Some(gidx) = resolution.lookup_idx(reference.name) else {
-                        continue;
-                    };
-                    let g = &resolution.globals[gidx as usize];
-                    if matches!(g.def, Definition::Common { .. }) {
-                        common_definitions.insert(gidx, g.name);
+                    bald_resolve::PositionalHistory::WeakDefinition { global, .. } => {
+                        historical_globals.insert(global);
+                    }
+                    bald_resolve::PositionalHistory::CommonDefinition { global } => {
+                        historical_globals.insert(global);
+                        prior_common_globals.insert(global);
                     }
                 }
             }
+            let mut relevant_globals: FxHashSet<u32> = FxHashSet::default();
+            let mut common_globals: FxHashSet<u32> = FxHashSet::default();
 
-            // COMMON is an optional demand for any explicit DSO definition,
-            // not just for names referenced by a retained DSO. GNU prefers a
-            // later real dynamic definition over the tentative allocation,
-            // while still accepting the common itself when no provider is
-            // present.
-            for dso in dsos {
-                for name in dso.defs.keys() {
+            // Earlier weak/COMMON definitions matter when the name is either
+            // imported strongly by a DSO or offered by an explicit DSO.
+            // Final COMMON has the same two relevance tests.
+            if resolution.has_common || !historical_globals.is_empty() {
+                let mut consider = |name| {
                     let Some(gidx) = resolution.lookup_idx(name) else {
-                        continue;
+                        return;
                     };
-                    let g = &resolution.globals[gidx as usize];
-                    if matches!(g.def, Definition::Common { .. }) {
-                        common_definitions.insert(gidx, g.name);
+                    let final_common = matches!(
+                        resolution.globals[gidx as usize].def,
+                        Definition::Common { .. }
+                    );
+                    if final_common || historical_globals.contains(&gidx) {
+                        relevant_globals.insert(gidx);
+                    }
+                    if final_common || prior_common_globals.contains(&gidx) {
+                        common_globals.insert(gidx);
+                    }
+                };
+                for dso in dsos {
+                    for reference in &dso.refs {
+                        if reference.kind == bald_dynamic::DsoRefKind::Strong {
+                            consider(reference.name);
+                        }
+                    }
+                    for name in dso.defs.keys() {
+                        consider(name);
                     }
                 }
             }
-            if !common_definitions.is_empty() {
+
+            // A strong object reference followed by a regular definition is
+            // common enough that its sparse list can still be sizeable. Find
+            // only the names also defined by a DSO, choosing the smaller side
+            // of the intersection to avoid an unconditional all-DSO scan.
+            let dso_definition_count: usize = dsos.iter().map(|dso| dso.defs.len()).sum();
+            if after_ref.len().saturating_mul(dsos.len()) <= dso_definition_count {
+                for &(gidx, _) in &after_ref {
+                    let name = resolution.globals[gidx as usize].name;
+                    if dsos.iter().any(|dso| dso.defs.contains_key(name)) {
+                        relevant_globals.insert(gidx);
+                    }
+                }
+            } else if !after_ref.is_empty() {
+                let by_name: FxHashMap<&'static [u8], u32> = after_ref
+                    .iter()
+                    .map(|&(gidx, _)| (resolution.globals[gidx as usize].name, gidx))
+                    .collect();
+                for dso in dsos {
+                    for &name in dso.defs.keys() {
+                        if let Some(&gidx) = by_name.get(name) {
+                            relevant_globals.insert(gidx);
+                        }
+                    }
+                }
+            }
+            historical_globals.extend(after_ref.iter().map(|&(global, _)| global));
+
+            for &(gidx, file) in &after_ref {
+                if !relevant_globals.contains(&gidx) {
+                    continue;
+                }
+                let g = &resolution.globals[gidx as usize];
+                regular_events.push((
+                    opts.file_input_indices
+                        .get(file as usize)
+                        .copied()
+                        .unwrap_or(0),
+                    RegularEvent::Demand(g.name, false),
+                ));
+            }
+            for &history in &resolution.positional_history {
+                if let bald_resolve::PositionalHistory::WeakDefinition { global, file } = history
+                    && relevant_globals.contains(&global)
+                {
+                    regular_events.push((
+                        opts.file_input_indices
+                            .get(file as usize)
+                            .copied()
+                            .unwrap_or(0),
+                        RegularEvent::Definition(resolution.globals[global as usize].name),
+                    ));
+                }
+            }
+
+            // COMMON does not retain a source SymRef. Recover the first
+            // definition position only for relevant final or displaced
+            // COMMON names, then represent it directly in the event stream.
+            if !common_globals.is_empty() {
                 let mut positioned_common: FxHashSet<u32> = FxHashSet::default();
                 for (file, globals) in resolution.file_globals.iter().enumerate() {
                     let obj = files[file];
                     for (local, &gidx) in globals.iter().enumerate() {
                         if positioned_common.contains(&gidx)
-                            || !common_definitions.contains_key(&gidx)
+                            || !common_globals.contains(&gidx)
                             || !obj.symbols[obj.first_global + local].is_common()
                         {
                             continue;
                         }
                         positioned_common.insert(gidx);
-                        scheduled_definitions.insert(gidx);
-                        definition_events.push(std::cmp::Reverse((
+                        regular_events.push((
                             opts.file_input_indices.get(file).copied().unwrap_or(0),
-                            gidx,
-                        )));
+                            RegularEvent::CommonDefinition(
+                                resolution.globals[gidx as usize].name,
+                            ),
+                        ));
                     }
+                }
+            }
+
+            // A final Section definition must close any earlier regular or
+            // COMMON demand at its own position. Prebuilding it also prevents
+            // the lazy DSO-reference path from scheduling a duplicate.
+            for gidx in historical_globals {
+                if !relevant_globals.contains(&gidx) {
+                    continue;
+                }
+                let g = &resolution.globals[gidx as usize];
+                if let Definition::Section(definition) = g.def {
+                    scheduled_definitions.insert(gidx);
+                    regular_events.push((
+                        opts.file_input_indices
+                            .get(definition.file as usize)
+                            .copied()
+                            .unwrap_or(0),
+                        RegularEvent::Definition(g.name),
+                    ));
                 }
             }
         } else if !opts.positional_input_order && resolution.has_common {
@@ -1318,13 +1468,16 @@ pub fn build_dynamic_shape(
         }
         regular_events.sort_unstable_by_key(|event| event.0);
         let add_regular = |name,
+                           diagnostic,
                            used: &FxHashSet<u32>,
                            demands: &mut FxHashMap<&'static [u8], Demand>| {
             let already_direct = used
                 .iter()
                 .any(|provider| dsos[*provider as usize].defs.contains_key(name));
             if !already_direct {
-                demands.entry(name).or_default().regular = true;
+                let demand = demands.entry(name).or_default();
+                demand.regular = true;
+                demand.regular_diagnostic |= diagnostic;
             }
         };
         let apply_regular_event =
@@ -1333,12 +1486,17 @@ pub fn build_dynamic_shape(
              available_defs: &mut FxHashSet<&'static [u8]>,
              demands: &mut FxHashMap<&'static [u8], Demand>| {
                 match event {
-                    RegularEvent::Demand(name) => add_regular(name, used, demands),
+                    RegularEvent::Demand(name, diagnostic) => {
+                        add_regular(name, diagnostic, used, demands)
+                    }
                     RegularEvent::Definition(name) => {
                         available_defs.insert(name);
                         if let Some(demand) = demands.get_mut(name) {
+                            demand.regular = false;
+                            demand.regular_diagnostic = false;
                             demand.dso = false;
-                            if !demand.regular && !demand.common {
+                            demand.common = false;
+                            if !demand.regular && !demand.dso && !demand.common {
                                 demands.remove(name);
                             }
                         }
@@ -1349,6 +1507,8 @@ pub fn build_dynamic_shape(
                             .iter()
                             .any(|provider| dsos[*provider as usize].defs.contains_key(name));
                         let demand = demands.entry(name).or_default();
+                        demand.regular = false;
+                        demand.regular_diagnostic = false;
                         demand.dso = false;
                         demand.common = !already_direct;
                         if !demand.regular && !demand.dso && !demand.common {
@@ -1479,19 +1639,24 @@ pub fn build_dynamic_shape(
                         let g = &resolution.globals[gidx as usize];
                         match g.def {
                             Definition::Section(r) => {
-                                let position = opts
-                                    .file_input_indices
-                                    .get(r.file as usize)
-                                    .copied()
-                                    .unwrap_or(0);
-                                if position < dso_position {
-                                    available_regular_defs.insert(g.name);
+                                if available_regular_defs.contains(reference.name) {
                                     true
                                 } else {
-                                    if scheduled_definitions.insert(gidx) {
-                                        definition_events.push(std::cmp::Reverse((position, gidx)));
+                                    let position = opts
+                                        .file_input_indices
+                                        .get(r.file as usize)
+                                        .copied()
+                                        .unwrap_or(0);
+                                    if position < dso_position {
+                                        available_regular_defs.insert(g.name);
+                                        true
+                                    } else {
+                                        if scheduled_definitions.insert(gidx) {
+                                            definition_events
+                                                .push(std::cmp::Reverse((position, gidx)));
+                                        }
+                                        false
                                     }
-                                    false
                                 }
                             }
                             // Its prebuilt event supplies both availability
@@ -1558,12 +1723,18 @@ pub fn build_dynamic_shape(
         let mut missing: Vec<_> = unresolved
             .iter()
             .filter_map(|(name, demand)| {
+                let regular_bound_indirectly = demand.regular
+                    && !demand.regular_diagnostic
+                    && available_dsos
+                        .iter()
+                        .any(|provider| dsos[*provider as usize].defs.contains_key(*name));
                 let common_bound_indirectly = demand.common
                     && available_dsos
                         .iter()
                         .any(|provider| dsos[*provider as usize].defs.contains_key(*name));
-                ((demand.regular && report_regular)
+                ((demand.regular && demand.regular_diagnostic && report_regular)
                     || (demand.dso && report_dso)
+                    || (regular_bound_indirectly && report_dso)
                     || (common_bound_indirectly && report_dso))
                     .then_some(*name)
             })
@@ -1574,6 +1745,52 @@ pub fn build_dynamic_shape(
                 "undefined symbol after positional --as-needed processing: {}",
                 String::from_utf8_lossy(missing[0])
             );
+        }
+
+        // A naked strong UND becomes a real dynamic import only if one of its
+        // provider's explicit occurrences survived the positional walk. GNU
+        // omits it entirely when every provider was dropped. Insert retained
+        // names at the end of the ordinary undefined prefix, then rebuild the
+        // dynsym indices shifted by that insertion.
+        let retained_naked: Vec<u32> = naked_dynamic_imports
+            .iter()
+            .copied()
+            .filter(|&gidx| {
+                let name = resolution.globals[gidx as usize].name;
+                used_dsos
+                    .iter()
+                    .any(|used| dsos[*used as usize].defs.contains_key(name))
+            })
+            .collect();
+        if !retained_naked.is_empty() {
+            let insertion = undef_imports.len();
+            let mut name_offsets = Vec::with_capacity(retained_naked.len());
+            let mut hashes = Vec::with_capacity(retained_naked.len());
+            for &gidx in &retained_naked {
+                let name = split_symver(resolution.globals[gidx as usize].name).0;
+                name_offsets.push(d.dynstr.len() as u32);
+                if cache_dynsym_hashes {
+                    hashes.push(dynamic_symbol_hashes(name, hash_style));
+                }
+                d.dynstr.extend_from_slice(name);
+                d.dynstr.push(0);
+            }
+            d.dynsyms
+                .splice(insertion..insertion, retained_naked.iter().copied());
+            d.dynsym_name_offs
+                .splice(insertion..insertion, name_offsets);
+            if cache_dynsym_hashes {
+                d.dynsym_hashes.splice(insertion..insertion, hashes);
+            }
+            d.dynsym_map = DynsymMap::default();
+            if cache_dynsym_hashes {
+                d.dynsym_map.make_dense(resolution.globals.len());
+            } else {
+                d.dynsym_map.reserve(d.dynsyms.len());
+            }
+            for (index, &gidx) in d.dynsyms.iter().enumerate() {
+                d.dynsym_map.insert(gidx, index as u32 + 1);
+            }
         }
         let mut emitted_dsos: FxHashSet<u32> = FxHashSet::default();
         for (i, dso) in dsos.iter().enumerate() {

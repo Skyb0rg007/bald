@@ -50,6 +50,74 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 346): preserve displaced positional symbol history
+
+The expanded `--as-needed` oracle found three more ways that final symbol
+resolution loses information needed by the left-to-right DSO walk. An early
+weak regular definition suppresses a provider even if a later strong regular
+definition becomes the final winner. An early COMMON definition retains a
+provider even if a later strong definition displaces the COMMON. Conversely, a
+strong regular reference before a provider retains it even when a still-later
+regular definition ultimately resolves the symbol. Bald had remembered only
+the final winner and therefore made the wrong dependency decision in each
+case.
+
+A strong undefined symbol-table entry with no relocation exposed a separate
+edge. Before an as-needed provider it retains that provider and appears in the
+output dynamic symbol table; after the provider it does not retroactively
+retain it and is omitted from `.dynsym`. Such a naked entry may remain
+unresolved, but if its only definition is indirectly visible through a
+retained DSO, GNU applies the normal “DSO missing from command line” diagnostic
+policy. `-u symbol` remains distinct: GNU does not use it to retain this kind
+of provider.
+
+Resolution now records only the sparse events that final resolution would
+erase: a strong demand preceding the final regular definition, and displaced
+weak or COMMON definitions. The history lives in one side vector per shard,
+so the hot `Global` record does not grow. Dynamic layout intersects those
+events with names actually referenced or defined by input DSOs and merges only
+the relevant events into its positional walk. Naked strong undefined entries
+use the same walk without becoming relocation imports; only entries whose
+direct provider survives are appended to `.dynsym`. Ordinary links retain the
+existing lazy path.
+
+The deterministic integration fixture now pins all three displaced-history
+orders, naked undefined entries before and after a provider, direct dynamic
+symbol emission (including a distinct later provider after the resolver's
+first provider was dropped), and the complete indirect-provider
+diagnostic-mode matrix.
+The semantic oracle randomizes weak versus strong final definitions, prior weak
+definitions, COMMON displacement, strong reference/definition ordering, and a
+naked strong undefined entry at an independent input position. Seven focused
+campaigns passed 834 generated graphs / 3,336 crossed executables. They covered
+206 weak definitions preceding a strong one, 258 displaced COMMONs that
+retained a provider, 115 early strong references that retained a provider, 341
+naked entries that retained a provider, 505 naked entries after a provider,
+and 31 naked entries resolved by a later regular definition. A final campaign
+against the exact shipping PGO binary passed another 125 graphs / 500 crossed
+executables and reached every newly added state.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. Its 120-graph as-needed
+campaign also reached every new state. The 77 macOS/SDK/lipo omissions remain
+loud skips; the SECTIONS fuzzer remains an explicit skip for an unimplemented
+feature.
+
+Three fresh PGO candidates were slower than the incumbent, so the committed
+profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against the exact round-344 shipping binary, the final PGO build moves w1
++0.18%, w5 +0.36%, w6 +0.73%, w8 +0.62%, w10 +0.96%, musl +0.12% and
+w6null +0.15%; every row is inside the +1.50% ceiling. The shipping binary is
+`a06b60d6cd9135b848f36f302ebcc345b85802bb84377e6f7981750bf1b4b519`.
+The selector log is `/tmp/bald-as-needed-round346-final-pgo-select.txt`, the
+deterministic gate is
+`/tmp/bald-as-needed-round346-final-incumbent-perf-gate.txt`, the final fuzz log
+is `/tmp/bald-as-needed-round346-final-fuzz.txt`, and the full-test log is
+`/tmp/bald-as-needed-round346-postcommit-full-test.txt`.
+
 ## Update - 2026-08-21 (round 345): regular definitions and COMMON are positional too
 
 Round 344 made regular undefined references positional, but dynamic layout

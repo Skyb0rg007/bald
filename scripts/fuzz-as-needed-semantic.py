@@ -24,10 +24,13 @@ randomly either a named object or an extracted archive member, so an early DSO
 cannot see a demand introduced later.  Other regular inputs define a DSO root
 or introduce a tentative COMMON symbol at independent positions.  A late real
 definition cannot undo an already-retained provider, while COMMON optionally
-retains a later real definition.  Every library exports a unique root, probe,
-and common candidate; a probe may call roots in later libraries through strong
-or weak references.  The executable likewise calls some probes strongly and
-observes some roots weakly.  An independent one-pass model computes the exact
+retains a later real definition.  The generator also replaces early weak and
+COMMON definitions with later strong winners, and can put a strong regular
+reference before that winner, so final global resolution cannot stand in for
+positional history.  Every library exports a unique root, probe, and common
+candidate; a probe may call roots in later libraries through strong or weak
+references.  The executable likewise calls some probes strongly and observes
+some roots weakly.  An independent one-pass model computes the exact
 de-duplicated retained-library set and runtime checksum.  GNU ld must match
 that model before Bald is judged against it.
 
@@ -188,6 +191,13 @@ def regular_source(plan):
                 "  add %eax, %ebx",
             )
         )
+    if plan["definition_target"] is not None:
+        lines.extend(
+            (
+                f"  call root_{plan['definition_target']}@PLT",
+                "  add %eax, %ebx",
+            )
+        )
     for slot, index in enumerate(plan["weak_roots"]):
         lines.extend(
             (
@@ -215,10 +225,11 @@ def regular_source(plan):
 
 def definition_source(plan):
     target = plan["definition_target"]
+    binding = f".weak root_{target}" if plan["definition_weak"] else f".globl root_{target}"
     return f"""\
 .text
 .p2align 4
-.globl root_{target}
+{binding}
 .type root_{target}, @function
 root_{target}:
   mov ${plan['dsos'][target]['root_value']}, %eax
@@ -231,6 +242,42 @@ root_{target}:
 def common_source(plan):
     return f"""\
 .comm common_{plan['common_target']},8,8
+.section .note.GNU-stack,"",@progbits
+"""
+
+
+def weak_definition_source(plan):
+    target = plan["definition_target"]
+    return f"""\
+.text
+.p2align 4
+.weak root_{target}
+.type root_{target}, @function
+root_{target}:
+  mov ${plan['dsos'][target]['root_value']}, %eax
+  ret
+.size root_{target}, .-root_{target}
+.section .note.GNU-stack,"",@progbits
+"""
+
+
+def common_override_source(plan):
+    target = plan["common_target"]
+    return f"""\
+.data
+.p2align 3
+.globl common_{target}
+.type common_{target}, @object
+.size common_{target}, 8
+common_{target}:
+  .quad {plan['dsos'][target]['root_value']}
+.section .note.GNU-stack,"",@progbits
+"""
+
+
+def naked_reference_source(plan):
+    return f"""\
+.globl root_{plan['naked_target']}
 .section .note.GNU-stack,"",@progbits
 """
 
@@ -250,10 +297,14 @@ def model(
     occurrences,
     regular_position,
     strong_roots,
+    naked_position,
+    naked_target,
+    weak_definition_position,
     definition_position,
     definition_target,
     common_position,
     common_target,
+    common_override_position,
 ):
     unresolved = set()
     causes = {}
@@ -285,6 +336,19 @@ def model(
                 name = f"probe_{index}"
                 if name not in resolved:
                     add_cause(name, "program")
+            if definition_target is not None:
+                name = f"root_{definition_target}"
+                if name not in resolved:
+                    add_cause(name, "program")
+        if position == naked_position:
+            name = f"root_{naked_target}"
+            if name not in resolved:
+                add_cause(name, "program")
+        if definition_target is not None and position == weak_definition_position:
+            name = f"root_{definition_target}"
+            resolved.add(name)
+            unresolved.discard(name)
+            causes.pop(name, None)
         if definition_target is not None and position == definition_position:
             name = f"root_{definition_target}"
             resolved.add(name)
@@ -298,6 +362,11 @@ def model(
             # while its optional demand remains live for a later real provider.
             clear_cause(name, "dso")
             resolved.add(name)
+        if position == common_override_position:
+            name = f"common_{common_target}"
+            resolved.add(name)
+            unresolved.discard(name)
+            causes.pop(name, None)
 
     for position, occurrence in enumerate(occurrences):
         regular_events(position)
@@ -393,6 +462,8 @@ def checksum(plan):
             ):
                 value += dsos[edge["target"]]["root_value"]
         total += (index % 7 + 1) * value
+    if plan["definition_target"] is not None:
+        total += dsos[plan["definition_target"]]["root_value"]
     for index in plan["weak_roots"]:
         if index in loaded or index in regular_roots:
             total += (index % 5 + 3) * dsos[index]["root_value"]
@@ -548,6 +619,8 @@ def generate(case, rng):
     definition_target = None
     definition_source_dso = None
     definition_position = None
+    definition_weak = False
+    weak_definition_position = None
     if definition_edges and rng.random() < 0.85:
         definition_source_dso, definition_target = rng.choice(definition_edges)
         occurrences.insert(
@@ -565,6 +638,19 @@ def generate(case, rng):
             definition_position = rng.randint(1, first_provider)
         else:
             definition_position = rng.randint(first_provider + 1, len(occurrences))
+        definition_weak = rng.random() < 0.25
+        # A winning weak definition can precede the final strong winner. Its
+        # availability must still affect every DSO encountered between the
+        # two, even though ordinary global resolution retains only the strong
+        # SymRef.
+        if not definition_weak and definition_position > 0 and rng.random() < 0.75:
+            weak_definition_position = rng.randrange(definition_position)
+        # The regular input calls this target strongly. Do not also emit the
+        # same name through its weak-observation loop: `.weak name` changes
+        # the binding of the one object-wide undefined symbol, erasing the
+        # strong demand rather than creating an independent weak reference.
+        if definition_target in weak_roots:
+            weak_roots.remove(definition_target)
 
     # COMMON is an independent optional demand for a real definition. Keep its
     # provider out of the input DT_NEEDED graph: an early dropped provider that
@@ -578,6 +664,26 @@ def generate(case, rng):
     ]
     common_target = rng.choice(common_candidates)
     common_position = rng.randint(0, len(occurrences))
+    common_override_position = None
+    if common_position < len(occurrences) and rng.random() < 0.75:
+        later_providers = [
+            position
+            for position, occurrence in enumerate(occurrences)
+            if position >= common_position and occurrence["dso"] == common_target
+        ]
+        if later_providers:
+            first_provider = later_providers[0]
+            # Split cases between a strong definition that closes COMMON
+            # before a provider and one that arrives only after COMMON has
+            # already retained it.
+            if first_provider > common_position and rng.random() < 0.5:
+                common_override_position = rng.randint(
+                    common_position + 1, first_provider
+                )
+            else:
+                common_override_position = rng.randint(
+                    first_provider + 1, len(occurrences)
+                )
 
     # The regular object carrying all executable DSO references is itself a
     # positional input. Keep at least one occurrence of every strongly needed
@@ -593,6 +699,14 @@ def generate(case, rng):
     )
     regular_position = rng.randint(0, last_provider)
     regular_archive = rng.random() < 0.5
+    # Like COMMON above, keep the naked demand's provider out of every input
+    # DT_NEEDED graph. Otherwise an early dropped provider that later becomes
+    # indirect is a deliberate "DSO missing from command line" error rather
+    # than a successful runtime oracle.
+    naked_target = rng.choice(common_candidates)
+    if naked_target in weak_roots:
+        weak_roots.remove(naked_target)
+    naked_position = rng.randint(0, len(occurrences))
 
     (
         retained,
@@ -608,21 +722,30 @@ def generate(case, rng):
         occurrences,
         regular_position,
         strong_roots,
+        naked_position,
+        naked_target,
+        weak_definition_position,
         definition_position,
         definition_target,
         common_position,
         common_target,
+        common_override_position,
     )
     plan = {
         "dsos": dsos,
         "occurrences": occurrences,
         "regular_position": regular_position,
         "regular_archive": regular_archive,
+        "naked_position": naked_position,
+        "naked_target": naked_target,
+        "weak_definition_position": weak_definition_position,
         "definition_position": definition_position,
         "definition_target": definition_target,
         "definition_source_dso": definition_source_dso,
+        "definition_weak": definition_weak,
         "common_position": common_position,
         "common_target": common_target,
+        "common_override_position": common_override_position,
         "build_order": build_order,
         "strong_roots": strong_roots,
         "weak_roots": weak_roots,
@@ -745,7 +868,38 @@ def generate(case, rng):
             for root in strong_roots
         ),
         "regular_archive": regular_archive,
+        "naked_strong_undefined": True,
+        "naked_undefined_after_provider": any(
+            occurrence["dso"] == naked_target
+            for occurrence in occurrences[:naked_position]
+        ),
+        "naked_undefined_retains_provider": (
+            naked_target in retained_at and retained_at[naked_target] >= naked_position
+        ),
+        "naked_undefined_resolved_later": (
+            definition_target == naked_target and naked_position < definition_position
+        ),
         "regular_definition": definition_target is not None,
+        "final_weak_definition": definition_target is not None and definition_weak,
+        "regular_reference_before_definition": (
+            definition_target is not None and regular_position < definition_position
+        ),
+        "regular_reference_retains_before_definition": (
+            definition_target is not None
+            and regular_position < retained_at.get(definition_target, -1)
+            < definition_position
+        ),
+        "weak_definition_before_strong": weak_definition_position is not None,
+        "weak_definition_suppresses_provider": (
+            weak_definition_position is not None
+            and any(
+                occurrence["dso"] == definition_target
+                for occurrence in occurrences[
+                    weak_definition_position:definition_position
+                ]
+            )
+            and definition_target not in retained_at
+        ),
         "definition_before_requester": definition_position == 0,
         "definition_between_requester_and_provider": (
             definition_target is not None
@@ -777,14 +931,33 @@ def generate(case, rng):
         "common_retains_provider": retention_reasons.get(common_target)
         in ("common", "mixed"),
         "common_fallback": common_target not in retained_at,
+        "common_displaced_by_strong": common_override_position is not None,
+        "displaced_common_retains_provider": (
+            common_override_position is not None
+            and retained_at.get(common_target, len(occurrences) + 1)
+            < common_override_position
+        ),
+        "strong_closes_common_before_provider": (
+            common_override_position is not None
+            and common_target not in retained_at
+            and any(
+                occurrence["dso"] == common_target
+                for occurrence in occurrences[common_override_position:]
+            )
+        ),
     }
     for dso in dsos:
         write(case / f"dso_{dso['index']}.s", dso_source(dso))
     write(case / "main.s", main_source())
     write(case / "regular.s", regular_source(plan))
+    write(case / "naked-reference.s", naked_reference_source(plan))
     if definition_target is not None:
         write(case / "definition.s", definition_source(plan))
+    if weak_definition_position is not None:
+        write(case / "weak-definition.s", weak_definition_source(plan))
     write(case / "common.s", common_source(plan))
+    if common_override_position is not None:
+        write(case / "common-override.s", common_override_source(plan))
     write(case / "manifest.json", json.dumps(plan, indent=2) + "\n")
     return plan
 
@@ -864,10 +1037,16 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
     for position, occurrence in enumerate(plan["occurrences"]):
         if position == plan["regular_position"]:
             command.append("libregular.a" if plan["regular_archive"] else "regular.o")
+        if position == plan["naked_position"]:
+            command.append("naked-reference.o")
+        if position == plan["weak_definition_position"]:
+            command.append("weak-definition.o")
         if position == plan["definition_position"]:
             command.append("definition.o")
         if position == plan["common_position"]:
             command.append("common.o")
+        if position == plan["common_override_position"]:
+            command.append("common-override.o")
         dso = plan["dsos"][occurrence["dso"]]
         command.extend(
             (
@@ -877,10 +1056,16 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         )
     if plan["regular_position"] == len(plan["occurrences"]):
         command.append("libregular.a" if plan["regular_archive"] else "regular.o")
+    if plan["naked_position"] == len(plan["occurrences"]):
+        command.append("naked-reference.o")
+    if plan["weak_definition_position"] == len(plan["occurrences"]):
+        command.append("weak-definition.o")
     if plan["definition_position"] == len(plan["occurrences"]):
         command.append("definition.o")
     if plan["common_position"] == len(plan["occurrences"]):
         command.append("common.o")
+    if plan["common_override_position"] == len(plan["occurrences"]):
+        command.append("common-override.o")
     result = run(command, cwd=case, candidate=candidate)
     require_success(
         result,
@@ -916,9 +1101,14 @@ def fuzz_case(case, bald, rng, loader):
     plan = generate(case, rng)
     assemble(case, "main.s", "main.o")
     assemble(case, "regular.s", "regular.o")
+    assemble(case, "naked-reference.s", "naked-reference.o")
     if plan["definition_target"] is not None:
         assemble(case, "definition.s", "definition.o")
+    if plan["weak_definition_position"] is not None:
+        assemble(case, "weak-definition.s", "weak-definition.o")
     assemble(case, "common.s", "common.o")
+    if plan["common_override_position"] is not None:
+        assemble(case, "common-override.s", "common-override.o")
     if plan["regular_archive"]:
         result = run(["ar", "rcs", "libregular.a", "regular.o"], cwd=case)
         require_success(result, "building regular-input archive")
