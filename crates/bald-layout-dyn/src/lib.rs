@@ -812,369 +812,6 @@ pub fn build_dynamic_shape(
     let mut dyn_info = if !shared && !pie && dsos.is_empty() {
         None
     } else {
-        let mut d = DynInfo {
-            arch: opts.arch,
-            shared,
-            preemptible: preemptible.clone(),
-            dt_flags: 0,
-            dt_flags_1: 0,
-            relacount: 0,
-            plt_syms: Vec::new(),
-            plt_map: FxHashMap::default(),
-            canonical_plts: GlobalSet::default(),
-            glob_dat: Vec::new(),
-            copies: Vec::new(),
-            exports: Vec::new(),
-            abs_imports: Vec::new(),
-            dynsyms: Vec::new(),
-            dynsym_hashes: Vec::new(),
-            dynsym_map: DynsymMap::default(),
-            dynstr: vec![0],
-            dynsym_name_offs: Vec::new(),
-            needed_off: Vec::new(),
-            copy_aliases: Vec::new(),
-            interp_sec: None,
-            init_name: None,
-            fini_name: None,
-            soname_off: None,
-            runpath_off: None,
-            dynsym_sec: 0,
-            dynstr_sec: 0,
-            hash_sec: None,
-            gnu_hash_sec: None,
-            gnu_hash_symoffset: 0,
-            gnu_hash_nexports: 0,
-            rela_dyn_sec: None,
-            relr_dyn_sec: None,
-            rela_plt_sec: None,
-            plt_sec: None,
-            got_plt_sec: None,
-            dynamic_sec: 0,
-            init_sec: None,
-            fini_sec: None,
-            init_array_sec: None,
-            fini_array_sec: None,
-            versym: Vec::new(),
-            verneeds: Vec::new(),
-            verdefs: Vec::new(),
-            gnu_version_sec: None,
-            gnu_version_r_sec: None,
-            gnu_version_d_sec: None,
-            dyn_count: 0,
-        };
-        let mut canonical: Vec<u32> = Vec::new();
-        for &gidx in &import_order {
-            let f = import_flags[&gidx];
-            let g = &resolution.globals[gidx as usize];
-            // A gidx lands here either as a DSO import or as a preemptible
-            // export of this shared library (interposable_gidx).
-            // A referenced weak undefined symbol earns its dynsym entry (the
-            // writer emits WEAK/NOTYPE/UND) and, for a GOT reference, a
-            // GLOB_DAT slot the loader fills if anything defines it. Calls
-            // are left alone: they resolve to zero as before, which is the
-            // one case a canonical PLT would turn into a published address
-            // for a symbol that has no definition.
-            if matches!(g.def, bald_resolve::Definition::WeakUndef) {
-                if f.got {
-                    d.glob_dat.push(gidx);
-                }
-                continue;
-            }
-            let (sym_type, size, is_import) = match g.def {
-                bald_resolve::Definition::Dynamic { sym_type, size, .. } => (sym_type, size, true),
-                bald_resolve::Definition::Section(r) => {
-                    let sym = &files[r.file as usize].symbols[r.sym as usize];
-                    (sym.sym_type(), sym.st_size, false)
-                }
-                bald_resolve::Definition::Common { size, .. } => (STT_OBJECT, size, false),
-                _ => continue,
-            };
-            if f.tls {
-                // Imported/preemptible thread-local: it needs only its dynsym
-                // entry (created below); the TPOFF64/DTPMOD64/DTPOFF64
-                // records are derived from the GOT entries directly.
-                continue;
-            }
-            if f.got {
-                d.glob_dat.push(gidx);
-            }
-            if shared {
-                // Shared library: calls go through a PLT (JUMP_SLOT), data
-                // pointers through a symbolic R_X86_64_64 (bare dynsym entry).
-                // No COPY relocations in a library.
-                if f.plt_call || f.direct {
-                    if sym_type == STT_OBJECT && f.direct {
-                        bail!(
-                            "direct reference to interposable data symbol `{}` cannot be \
-                             used when making a shared object (recompile with -fPIC, or \
-                             bind it locally with -Bsymbolic or a version script)",
-                            String::from_utf8_lossy(g.name)
-                        );
-                    }
-                    let i = d.plt_syms.len() as u32;
-                    d.plt_map.insert(gidx, i);
-                    d.plt_syms.push(gidx);
-                } else if f.abs_ref && is_import {
-                    d.abs_imports.push(gidx);
-                }
-            } else if f.direct || f.plt_call || f.abs_ref {
-                // Executable: canonical PLT for functions, COPY for data.
-                // (On x86-64 a call is R_X86_64_PLT32 → Direct; on aarch64 a
-                // CALL26 → PltCall. Data references are always Direct.)
-                //
-                // An absolute reference counts here too. x86-64 classifies one
-                // as Direct as well, but aarch64's ABS64 and RISC-V's
-                // R_RISCV_64 are AbsRef alone, and ignoring them left an
-                // address-taken import with no PLT entry and an imported data
-                // object with no copy: the executable resolved both against
-                // its own image while the library kept its definition, so
-                // pointer identity silently failed and a write through an
-                // imported data symbol faulted.
-                if sym_type == STT_OBJECT && (f.direct || f.abs_ref) {
-                    if size == 0 {
-                        bail!(
-                            "cannot copy-relocate zero-sized object {} from a shared library",
-                            String::from_utf8_lossy(g.name)
-                        );
-                    }
-                    d.copies.push((gidx, 0)); // address assigned below
-                } else {
-                    let i = d.plt_syms.len() as u32;
-                    d.plt_map.insert(gidx, i);
-                    d.plt_syms.push(gidx);
-                    // Only an address-taking reference needs this stub to be
-                    // the symbol's process-wide address; a call does not, and
-                    // publishing it there makes the library's own references
-                    // resolve back into this executable. GNU ld's aarch64
-                    // backend agrees with x86-64 here — a call-only import
-                    // carries st_value 0 — while its RISC-V backend publishes
-                    // the stub for any non-weak reference. Both were measured
-                    // against the real linkers rather than assumed.
-                    if f.abs_ref || opts.arch == Arch::Riscv64 {
-                        canonical.push(gidx);
-                    }
-                }
-            }
-        }
-        d.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
-        smark("import-classify");
-        // --version-script: assign a version index to each node. Named nodes
-        // get indices 2.. (index 1 is the base "filename" version, defined only
-        // when at least one named version exists); anonymous nodes map to
-        // VER_NDX_GLOBAL. export_ver records the version each exported gidx
-        // carries, consumed when the versym array is built below.
-        let mut export_ver: FxHashMap<u32, u16> = FxHashMap::default();
-        let mut node_ndx: Vec<u16> = Vec::new();
-        // Version name -> versym index, for resolving explicit .symver versions.
-        let mut ver_by_name: FxHashMap<Vec<u8>, u16> = FxHashMap::default();
-        if let Some(vs) = version_script {
-            if vs.has_named_version() {
-                // Base version (index 1): identifies this object; named after
-                // the soname, or the output file if none.
-                let base_name = soname.unwrap_or(output_basename);
-                let name_off = d.dynstr.len() as u32;
-                d.dynstr.extend_from_slice(base_name.as_bytes());
-                d.dynstr.push(0);
-                d.verdefs.push(VerDef {
-                    ndx: VER_NDX_GLOBAL,
-                    flags: VER_FLG_BASE,
-                    name_off,
-                    hash: elf_hash(base_name.as_bytes()),
-                    parent_name_off: None,
-                });
-                let mut next: u16 = 2;
-                // First pass: allocate indices + record name offsets by name.
-                let mut name_offs: FxHashMap<&str, u32> = FxHashMap::default();
-                for node in &vs.nodes {
-                    match &node.name {
-                        Some(n) => {
-                            let off = d.dynstr.len() as u32;
-                            d.dynstr.extend_from_slice(n.as_bytes());
-                            d.dynstr.push(0);
-                            name_offs.insert(n.as_str(), off);
-                            ver_by_name.insert(n.clone().into_bytes(), next);
-                            node_ndx.push(next);
-                            next += 1;
-                        }
-                        None => node_ndx.push(VER_NDX_GLOBAL),
-                    }
-                }
-                // Second pass: emit a Verdef per named node, resolving parents.
-                for (i, node) in vs.nodes.iter().enumerate() {
-                    if node.name.is_some() {
-                        let n = node.name.as_deref().unwrap();
-                        d.verdefs.push(VerDef {
-                            ndx: node_ndx[i],
-                            flags: 0,
-                            name_off: name_offs[n],
-                            hash: elf_hash(n.as_bytes()),
-                            parent_name_off: node
-                                .parent
-                                .as_deref()
-                                .and_then(|p| name_offs.get(p).copied()),
-                        });
-                    }
-                }
-            } else {
-                node_ndx = vec![VER_NDX_GLOBAL; vs.nodes.len()];
-            }
-        }
-
-        // Exported defined symbols were classified before the relocation
-        // scan (the preemptible set derives from them); attach each export's
-        // version-script node index here, where the Verdef table exists.
-        d.exports = exports.clone();
-        for (&gidx, &node) in &export_node {
-            let v = node_ndx.get(node).copied().unwrap_or(VER_NDX_GLOBAL);
-            if v != VER_NDX_GLOBAL {
-                export_ver.insert(gidx, v);
-            }
-        }
-        // An explicit `.symver` version wins over the node-derived one. A
-        // non-default (single-@) binding sets VERSYM_HIDDEN so the loader only
-        // matches it on an explicit version request; the default (@@) stays
-        // visible and satisfies unversioned references.
-        for (&gidx, (ver, default)) in &explicit_ver {
-            if let Some(&idx) = ver_by_name.get(ver) {
-                export_ver.insert(gidx, if *default { idx } else { idx | VERSYM_HIDDEN });
-            }
-        }
-        // dynsym: undefined imports first (plt, glob_dat, tls), then the
-        // symbols we define and export (copies). This keeps every exported
-        // symbol contiguous at the tail, which .gnu.hash requires (its symbol
-        // offset splits imports from the hashed exports). Aliases, also
-        // exports, are appended after in the writer.
-        // One dynsym entry per symbol: undefined imports first (a gidx may sit
-        // in several slot lists — plt and glob for one function — but is
-        // imported once), then the defined tail (copies for an executable /
-        // exports for a shared library) which .gnu.hash requires contiguous.
-        let copy_set: FxHashSet<u32> = d.copies.iter().map(|(g, _)| *g).collect();
-        // Preemptible exports appear in import_order too (their references
-        // are loader-mediated); their dynsym entry is the DEFINED export at
-        // the tail, not an extra UNDEF at the head.
-        let export_set = GlobalSet::from_slice(&d.exports, resolution.globals.len());
-        // A canonical PLT is undefined but still has to be *found*: the loader
-        // only searches the hashed region, so leaving one in the import prefix
-        // publishes an address nothing can look up, and every other object
-        // quietly keeps its own definition instead.
-        let tail_import = |g: &u32| {
-            d.canonical_plts.contains(g) && !copy_set.contains(g) && !export_set.contains(g)
-        };
-        let undef_imports: Vec<u32> = import_order
-            .iter()
-            .copied()
-            .filter(|g| !copy_set.contains(g) && !export_set.contains(g) && !tail_import(g))
-            .collect();
-        let canonical_imports: Vec<u32> =
-            import_order.iter().copied().filter(tail_import).collect();
-        let canonical_dynsyms = canonical_imports.len() as u32;
-        let dynsym_order: Vec<u32> = undef_imports
-            .iter()
-            .copied()
-            .chain(canonical_imports)
-            .chain(d.copies.iter().map(|(g, _)| *g))
-            .chain(d.exports.iter().copied())
-            .collect();
-        // At ordinary dynsym sizes the writer's hash walk overlaps the much
-        // larger content copy and retaining another vector is counter-
-        // productive. Export-dynamic Rust executables can publish hundreds
-        // of thousands of symbols, making the two serial name scans the
-        // write-phase tail; cache only that qualitatively different shape.
-        let cache_dynsym_hashes = d.copies.len() + d.exports.len() >= 4_096;
-        let dynsym_count = dynsym_order.len();
-        if cache_dynsym_hashes {
-            d.dynsym_map.make_dense(resolution.globals.len());
-        } else {
-            d.dynsyms.reserve(dynsym_count);
-            d.dynsym_name_offs.reserve(dynsym_count);
-            d.dynsym_map.reserve(dynsym_count);
-        }
-        if cache_dynsym_hashes {
-            // At this scale the names occupy many MiB. Determine their exact
-            // offsets in dynsym order, resize once, then copy and hash the
-            // disjoint strings in parallel. The serial fold below only fills
-            // the index table; it no longer scans or copies name bytes.
-            // For a shared or -E link, export classification already parsed
-            // every `.symver` spelling and populated `explicit_ver`. When that
-            // table is empty, the contiguous export tail is therefore known
-            // to contain no `@` suffixes: use its names directly instead of
-            // rescanning hundreds of thousands of byte strings. Imports, COPY
-            // definitions and executable auto-exports are not covered by that
-            // invariant and retain the general parser.
-            let names: Vec<&[u8]> = if (shared || opts.export_dynamic) && explicit_ver.is_empty() {
-                let export_start = dynsym_order.len() - d.exports.len();
-                let (prefix, exports) = dynsym_order.split_at(export_start);
-                prefix
-                    .par_iter()
-                    .map(|&gidx| split_symver(resolution.globals[gidx as usize].name).0)
-                    .chain(exports.par_iter().map(|&gidx| {
-                        let name = resolution.globals[gidx as usize].name;
-                        debug_assert!(!name.contains(&b'@'));
-                        name
-                    }))
-                    .collect()
-            } else {
-                dynsym_order
-                    .par_iter()
-                    .map(|&gidx| split_symver(resolution.globals[gidx as usize].name).0)
-                    .collect()
-            };
-            let mut name_offsets = Vec::with_capacity(names.len());
-            let mut next = d.dynstr.len();
-            for name in &names {
-                name_offsets.push(next as u32);
-                next += name.len() + 1;
-            }
-            // Leave room for DT_NEEDED/version strings appended below. An
-            // exact-capacity resize made the first small append reallocate
-            // and copy the entire multi-MiB dynstr.
-            d.dynstr.reserve(next - d.dynstr.len() + (64 << 10));
-            d.dynstr.resize(next, 0);
-            struct DynstrOut(*mut u8);
-            unsafe impl Sync for DynstrOut {}
-            impl DynstrOut {
-                unsafe fn write(&self, off: usize, name: &[u8]) {
-                    // SAFETY: guaranteed by the caller.
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(name.as_ptr(), self.0.add(off), name.len());
-                        *self.0.add(off + name.len()) = 0;
-                    }
-                }
-            }
-            let dynstr = DynstrOut(d.dynstr.as_mut_ptr());
-            d.dynsym_hashes = names
-                .par_iter()
-                .zip(name_offsets.par_iter())
-                .map(|(&name, &off)| {
-                    // SAFETY: the prefix sum assigns every name its own
-                    // in-bounds range, including one trailing NUL byte.
-                    unsafe {
-                        dynstr.write(off as usize, name);
-                    }
-                    dynamic_symbol_hashes(name, hash_style)
-                })
-                .collect();
-            let first_idx = d.dynsyms.len() as u32 + 1;
-            for (i, &gidx) in dynsym_order.iter().enumerate() {
-                d.dynsym_map.insert(gidx, first_idx + i as u32);
-            }
-            d.dynsyms = dynsym_order;
-            d.dynsym_name_offs = name_offsets;
-        } else {
-            for gidx in dynsym_order {
-                let idx = d.dynsyms.len() as u32 + 1;
-                d.dynsym_map.insert(gidx, idx);
-                d.dynsyms.push(gidx);
-                let off = d.dynstr.len() as u32;
-                d.dynsym_name_offs.push(off);
-                // .dynsym carries the base name; any .symver version lives in
-                // the parallel .gnu.version (versym) entry, not the string.
-                let base = split_symver(resolution.globals[gidx as usize].name).0;
-                d.dynstr.extend_from_slice(base);
-                d.dynstr.push(0);
-            }
-        }
-        smark("dynsym-names");
         // DT_NEEDED is positional. Merge strong regular-object imports and
         // definitions into the DSO occurrence walk at their original input
         // positions (a weak reference alone does not retain a DSO). Once
@@ -1750,32 +1387,48 @@ pub fn build_dynamic_shape(
         // the loader can place it in the process-wide lookup scope. Follow
         // explicit DT_NEEDED edges recursively here; positional availability
         // above is deliberately only one hop and answers a different question.
+        // Build the loader's breadth-first lookup scope in DT_NEEDED order for
+        // naked-name participation. Keep the direct prefix separately below:
+        // GNU takes output symbol metadata only from direct dependencies, not
+        // from their transitive closure.
+        let mut loaded_identities: FxHashSet<u32> = FxHashSet::default();
+        let mut retained_dsos = Vec::new();
+        let mut loaded_dsos = Vec::new();
+        let mut pending_dsos = std::collections::VecDeque::new();
+        for i in 0..dsos.len() {
+            let identity = dso_identities[i];
+            if used_dsos.contains(&(i as u32))
+                && !retained_dsos
+                    .iter()
+                    .any(|&retained| dso_identities[retained as usize] == identity)
+            {
+                retained_dsos.push(i as u32);
+                pending_dsos.push_back(i as u32);
+            }
+        }
+        while let Some(index) = pending_dsos.pop_front() {
+            let identity = dso_identities[index as usize];
+            if !loaded_identities.insert(identity) {
+                continue;
+            }
+            loaded_dsos.push(index);
+            for reference in &dsos[index as usize].refs {
+                if reference.kind != bald_dynamic::DsoRefKind::Needed {
+                    continue;
+                }
+                if let Some(provider) = dsos
+                    .iter()
+                    .position(|dso| dso.soname.as_bytes() == reference.name)
+                {
+                    pending_dsos.push_back(provider as u32);
+                }
+            }
+        }
         let participating_naked: Vec<u32> = if shared {
             naked_dynamic_imports.clone()
         } else if naked_dynamic_imports.is_empty() {
             Vec::new()
         } else {
-            let mut loaded_identities: FxHashSet<u32> = FxHashSet::default();
-            let mut loaded_dsos = Vec::new();
-            let mut pending_dsos: Vec<u32> = used_dsos.iter().copied().collect();
-            while let Some(index) = pending_dsos.pop() {
-                let identity = dso_identities[index as usize];
-                if !loaded_identities.insert(identity) {
-                    continue;
-                }
-                loaded_dsos.push(index);
-                for reference in &dsos[index as usize].refs {
-                    if reference.kind != bald_dynamic::DsoRefKind::Needed {
-                        continue;
-                    }
-                    if let Some(provider) = dsos
-                        .iter()
-                        .position(|dso| dso.soname.as_bytes() == reference.name)
-                    {
-                        pending_dsos.push(provider as u32);
-                    }
-                }
-            }
             naked_dynamic_imports
                 .iter()
                 .copied()
@@ -1792,6 +1445,489 @@ pub fn build_dynamic_shape(
                 })
                 .collect()
         };
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        struct EffectiveDynamic {
+            dso: u32,
+            sym_type: u8,
+            size: u64,
+        }
+        // Global resolution sees every DSO before positional --as-needed
+        // selection and therefore records the first definition on the link
+        // line. Rebind sparse import metadata to the retained direct
+        // dependencies before deciding PLT versus COPY. GNU takes type from
+        // their first definition, then their first typed undefined
+        // declaration, and finally from the regular object; transitive DSOs
+        // make a naked name participate but do not contribute its metadata.
+        let mut effective_dynamic: FxHashMap<u32, EffectiveDynamic> = FxHashMap::default();
+        for &gidx in import_order.iter().chain(&naked_dynamic_imports) {
+            if effective_dynamic.contains_key(&gidx) {
+                continue;
+            }
+            let g = &resolution.globals[gidx as usize];
+            if !matches!(
+                g.def,
+                Definition::Dynamic { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+            ) {
+                continue;
+            }
+            let original = match g.def {
+                Definition::Dynamic {
+                    dso,
+                    sym_type,
+                    size,
+                    ..
+                } => EffectiveDynamic {
+                    dso,
+                    sym_type,
+                    size,
+                },
+                Definition::WeakUndef | Definition::DeferredUndef => EffectiveDynamic {
+                    dso: bald_resolve::NO_DSO,
+                    sym_type: g.unresolved_type(),
+                    size: 0,
+                },
+                _ => unreachable!(),
+            };
+            let definition = retained_dsos.iter().find_map(|&index| {
+                dsos[index as usize]
+                    .defs
+                    .get(g.name)
+                    .map(|symbol| (index, *symbol))
+            });
+            let metadata = if let Some((dso, symbol)) = definition {
+                EffectiveDynamic {
+                    dso,
+                    sym_type: symbol.sym_type,
+                    size: symbol.size,
+                }
+            } else {
+                let sym_type = retained_dsos
+                    .iter()
+                    .find_map(|&index| {
+                        dsos[index as usize].refs.iter().find_map(|reference| {
+                            (reference.kind != bald_dynamic::DsoRefKind::Needed
+                                && reference.name == g.name)
+                                .then_some(reference.sym_type)
+                                .filter(|sym_type| *sym_type != STT_NOTYPE)
+                        })
+                    })
+                    .unwrap_or_else(|| g.unresolved_type());
+                EffectiveDynamic {
+                    dso: bald_resolve::NO_DSO,
+                    sym_type,
+                    size: 0,
+                }
+            };
+            if metadata != original {
+                effective_dynamic.insert(gidx, metadata);
+            }
+        }
+        let dynamic_metadata = |gidx: u32| {
+            effective_dynamic.get(&gidx).copied().or_else(|| {
+                let g = &resolution.globals[gidx as usize];
+                match g.def {
+                    Definition::Dynamic {
+                        dso,
+                        sym_type,
+                        size,
+                        ..
+                    } => Some(EffectiveDynamic {
+                        dso,
+                        sym_type,
+                        size,
+                    }),
+                    Definition::WeakUndef | Definition::DeferredUndef => {
+                        Some(EffectiveDynamic {
+                            dso: bald_resolve::NO_DSO,
+                            sym_type: g.unresolved_type(),
+                            size: 0,
+                        })
+                    }
+                    _ => None,
+                }
+            })
+        };
+        let mut d = DynInfo {
+            arch: opts.arch,
+            shared,
+            preemptible: preemptible.clone(),
+            dt_flags: 0,
+            dt_flags_1: 0,
+            relacount: 0,
+            plt_syms: Vec::new(),
+            plt_map: FxHashMap::default(),
+            canonical_plts: GlobalSet::default(),
+            glob_dat: Vec::new(),
+            copies: Vec::new(),
+            exports: Vec::new(),
+            abs_imports: Vec::new(),
+            dynsyms: Vec::new(),
+            dynsym_undef_overrides: FxHashMap::default(),
+            dynsym_hashes: Vec::new(),
+            dynsym_map: DynsymMap::default(),
+            dynstr: vec![0],
+            dynsym_name_offs: Vec::new(),
+            needed_off: Vec::new(),
+            copy_aliases: Vec::new(),
+            interp_sec: None,
+            init_name: None,
+            fini_name: None,
+            soname_off: None,
+            runpath_off: None,
+            dynsym_sec: 0,
+            dynstr_sec: 0,
+            hash_sec: None,
+            gnu_hash_sec: None,
+            gnu_hash_symoffset: 0,
+            gnu_hash_nexports: 0,
+            rela_dyn_sec: None,
+            relr_dyn_sec: None,
+            rela_plt_sec: None,
+            plt_sec: None,
+            got_plt_sec: None,
+            dynamic_sec: 0,
+            init_sec: None,
+            fini_sec: None,
+            init_array_sec: None,
+            fini_array_sec: None,
+            versym: Vec::new(),
+            verneeds: Vec::new(),
+            verdefs: Vec::new(),
+            gnu_version_sec: None,
+            gnu_version_r_sec: None,
+            gnu_version_d_sec: None,
+            dyn_count: 0,
+        };
+        for (&gidx, metadata) in &effective_dynamic {
+            let original = match resolution.globals[gidx as usize].def {
+                Definition::Dynamic { sym_type, size, .. } => (sym_type, size),
+                Definition::WeakUndef | Definition::DeferredUndef => {
+                    (resolution.globals[gidx as usize].unresolved_type(), 0)
+                }
+                _ => continue,
+            };
+            let effective = (metadata.sym_type, metadata.size);
+            if effective != original {
+                d.dynsym_undef_overrides.insert(gidx, effective);
+            }
+        }
+        let mut canonical: Vec<u32> = Vec::new();
+        for &gidx in &import_order {
+            let f = import_flags[&gidx];
+            let g = &resolution.globals[gidx as usize];
+            // A gidx lands here either as a DSO import or as a preemptible
+            // export of this shared library (interposable_gidx).
+            // A referenced weak undefined symbol earns its dynsym entry (the
+            // writer emits WEAK/NOTYPE/UND) and, for a GOT reference, a
+            // GLOB_DAT slot the loader fills if anything defines it. Calls
+            // are left alone: they resolve to zero as before, which is the
+            // one case a canonical PLT would turn into a published address
+            // for a symbol that has no definition.
+            if matches!(g.def, bald_resolve::Definition::WeakUndef) {
+                if f.got {
+                    d.glob_dat.push(gidx);
+                }
+                continue;
+            }
+            let (sym_type, size, is_import) = match dynamic_metadata(gidx) {
+                Some(metadata) => (metadata.sym_type, metadata.size, true),
+                None => match g.def {
+                    bald_resolve::Definition::Section(r) => {
+                        let sym = &files[r.file as usize].symbols[r.sym as usize];
+                        (sym.sym_type(), sym.st_size, false)
+                    }
+                    bald_resolve::Definition::Common { size, .. } => (STT_OBJECT, size, false),
+                    _ => continue,
+                },
+            };
+            if f.tls {
+                // Imported/preemptible thread-local: it needs only its dynsym
+                // entry (created below); the TPOFF64/DTPMOD64/DTPOFF64
+                // records are derived from the GOT entries directly.
+                continue;
+            }
+            if f.got {
+                d.glob_dat.push(gidx);
+            }
+            if shared {
+                // Shared library: calls go through a PLT (JUMP_SLOT), data
+                // pointers through a symbolic R_X86_64_64 (bare dynsym entry).
+                // No COPY relocations in a library.
+                if f.plt_call || f.direct {
+                    if sym_type == STT_OBJECT && f.direct {
+                        bail!(
+                            "direct reference to interposable data symbol `{}` cannot be \
+                             used when making a shared object (recompile with -fPIC, or \
+                             bind it locally with -Bsymbolic or a version script)",
+                            String::from_utf8_lossy(g.name)
+                        );
+                    }
+                    let i = d.plt_syms.len() as u32;
+                    d.plt_map.insert(gidx, i);
+                    d.plt_syms.push(gidx);
+                } else if f.abs_ref && is_import {
+                    d.abs_imports.push(gidx);
+                }
+            } else if f.direct || f.plt_call || f.abs_ref {
+                // Executable: canonical PLT for functions, COPY for data.
+                // (On x86-64 a call is R_X86_64_PLT32 → Direct; on aarch64 a
+                // CALL26 → PltCall. Data references are always Direct.)
+                //
+                // An absolute reference counts here too. x86-64 classifies one
+                // as Direct as well, but aarch64's ABS64 and RISC-V's
+                // R_RISCV_64 are AbsRef alone, and ignoring them left an
+                // address-taken import with no PLT entry and an imported data
+                // object with no copy: the executable resolved both against
+                // its own image while the library kept its definition, so
+                // pointer identity silently failed and a write through an
+                // imported data symbol faulted.
+                if sym_type == STT_OBJECT && (f.direct || f.abs_ref) {
+                    if size == 0 {
+                        bail!(
+                            "cannot copy-relocate zero-sized object {} from a shared library",
+                            String::from_utf8_lossy(g.name)
+                        );
+                    }
+                    d.copies.push((gidx, 0)); // address assigned below
+                } else {
+                    let i = d.plt_syms.len() as u32;
+                    d.plt_map.insert(gidx, i);
+                    d.plt_syms.push(gidx);
+                    // Only an address-taking reference needs this stub to be
+                    // the symbol's process-wide address; a call does not, and
+                    // publishing it there makes the library's own references
+                    // resolve back into this executable. GNU ld's aarch64
+                    // backend agrees with x86-64 here — a call-only import
+                    // carries st_value 0 — while its RISC-V backend publishes
+                    // the stub for any non-weak reference. Both were measured
+                    // against the real linkers rather than assumed.
+                    if f.abs_ref || opts.arch == Arch::Riscv64 {
+                        canonical.push(gidx);
+                    }
+                }
+            }
+        }
+        d.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
+        smark("import-classify");
+        // --version-script: assign a version index to each node. Named nodes
+        // get indices 2.. (index 1 is the base "filename" version, defined only
+        // when at least one named version exists); anonymous nodes map to
+        // VER_NDX_GLOBAL. export_ver records the version each exported gidx
+        // carries, consumed when the versym array is built below.
+        let mut export_ver: FxHashMap<u32, u16> = FxHashMap::default();
+        let mut node_ndx: Vec<u16> = Vec::new();
+        // Version name -> versym index, for resolving explicit .symver versions.
+        let mut ver_by_name: FxHashMap<Vec<u8>, u16> = FxHashMap::default();
+        if let Some(vs) = version_script {
+            if vs.has_named_version() {
+                // Base version (index 1): identifies this object; named after
+                // the soname, or the output file if none.
+                let base_name = soname.unwrap_or(output_basename);
+                let name_off = d.dynstr.len() as u32;
+                d.dynstr.extend_from_slice(base_name.as_bytes());
+                d.dynstr.push(0);
+                d.verdefs.push(VerDef {
+                    ndx: VER_NDX_GLOBAL,
+                    flags: VER_FLG_BASE,
+                    name_off,
+                    hash: elf_hash(base_name.as_bytes()),
+                    parent_name_off: None,
+                });
+                let mut next: u16 = 2;
+                // First pass: allocate indices + record name offsets by name.
+                let mut name_offs: FxHashMap<&str, u32> = FxHashMap::default();
+                for node in &vs.nodes {
+                    match &node.name {
+                        Some(n) => {
+                            let off = d.dynstr.len() as u32;
+                            d.dynstr.extend_from_slice(n.as_bytes());
+                            d.dynstr.push(0);
+                            name_offs.insert(n.as_str(), off);
+                            ver_by_name.insert(n.clone().into_bytes(), next);
+                            node_ndx.push(next);
+                            next += 1;
+                        }
+                        None => node_ndx.push(VER_NDX_GLOBAL),
+                    }
+                }
+                // Second pass: emit a Verdef per named node, resolving parents.
+                for (i, node) in vs.nodes.iter().enumerate() {
+                    if node.name.is_some() {
+                        let n = node.name.as_deref().unwrap();
+                        d.verdefs.push(VerDef {
+                            ndx: node_ndx[i],
+                            flags: 0,
+                            name_off: name_offs[n],
+                            hash: elf_hash(n.as_bytes()),
+                            parent_name_off: node
+                                .parent
+                                .as_deref()
+                                .and_then(|p| name_offs.get(p).copied()),
+                        });
+                    }
+                }
+            } else {
+                node_ndx = vec![VER_NDX_GLOBAL; vs.nodes.len()];
+            }
+        }
+
+        // Exported defined symbols were classified before the relocation
+        // scan (the preemptible set derives from them); attach each export's
+        // version-script node index here, where the Verdef table exists.
+        d.exports = exports.clone();
+        for (&gidx, &node) in &export_node {
+            let v = node_ndx.get(node).copied().unwrap_or(VER_NDX_GLOBAL);
+            if v != VER_NDX_GLOBAL {
+                export_ver.insert(gidx, v);
+            }
+        }
+        // An explicit `.symver` version wins over the node-derived one. A
+        // non-default (single-@) binding sets VERSYM_HIDDEN so the loader only
+        // matches it on an explicit version request; the default (@@) stays
+        // visible and satisfies unversioned references.
+        for (&gidx, (ver, default)) in &explicit_ver {
+            if let Some(&idx) = ver_by_name.get(ver) {
+                export_ver.insert(gidx, if *default { idx } else { idx | VERSYM_HIDDEN });
+            }
+        }
+        // dynsym: undefined imports first (plt, glob_dat, tls), then the
+        // symbols we define and export (copies). This keeps every exported
+        // symbol contiguous at the tail, which .gnu.hash requires (its symbol
+        // offset splits imports from the hashed exports). Aliases, also
+        // exports, are appended after in the writer.
+        // One dynsym entry per symbol: undefined imports first (a gidx may sit
+        // in several slot lists — plt and glob for one function — but is
+        // imported once), then the defined tail (copies for an executable /
+        // exports for a shared library) which .gnu.hash requires contiguous.
+        let copy_set: FxHashSet<u32> = d.copies.iter().map(|(g, _)| *g).collect();
+        // Preemptible exports appear in import_order too (their references
+        // are loader-mediated); their dynsym entry is the DEFINED export at
+        // the tail, not an extra UNDEF at the head.
+        let export_set = GlobalSet::from_slice(&d.exports, resolution.globals.len());
+        // A canonical PLT is undefined but still has to be *found*: the loader
+        // only searches the hashed region, so leaving one in the import prefix
+        // publishes an address nothing can look up, and every other object
+        // quietly keeps its own definition instead.
+        let tail_import = |g: &u32| {
+            d.canonical_plts.contains(g) && !copy_set.contains(g) && !export_set.contains(g)
+        };
+        let undef_imports: Vec<u32> = import_order
+            .iter()
+            .copied()
+            .filter(|g| !copy_set.contains(g) && !export_set.contains(g) && !tail_import(g))
+            .collect();
+        let canonical_imports: Vec<u32> =
+            import_order.iter().copied().filter(tail_import).collect();
+        let canonical_dynsyms = canonical_imports.len() as u32;
+        let dynsym_order: Vec<u32> = undef_imports
+            .iter()
+            .copied()
+            .chain(canonical_imports)
+            .chain(d.copies.iter().map(|(g, _)| *g))
+            .chain(d.exports.iter().copied())
+            .collect();
+        // At ordinary dynsym sizes the writer's hash walk overlaps the much
+        // larger content copy and retaining another vector is counter-
+        // productive. Export-dynamic Rust executables can publish hundreds
+        // of thousands of symbols, making the two serial name scans the
+        // write-phase tail; cache only that qualitatively different shape.
+        let cache_dynsym_hashes = d.copies.len() + d.exports.len() >= 4_096;
+        let dynsym_count = dynsym_order.len();
+        if cache_dynsym_hashes {
+            d.dynsym_map.make_dense(resolution.globals.len());
+        } else {
+            d.dynsyms.reserve(dynsym_count);
+            d.dynsym_name_offs.reserve(dynsym_count);
+            d.dynsym_map.reserve(dynsym_count);
+        }
+        if cache_dynsym_hashes {
+            // At this scale the names occupy many MiB. Determine their exact
+            // offsets in dynsym order, resize once, then copy and hash the
+            // disjoint strings in parallel. The serial fold below only fills
+            // the index table; it no longer scans or copies name bytes.
+            // For a shared or -E link, export classification already parsed
+            // every `.symver` spelling and populated `explicit_ver`. When that
+            // table is empty, the contiguous export tail is therefore known
+            // to contain no `@` suffixes: use its names directly instead of
+            // rescanning hundreds of thousands of byte strings. Imports, COPY
+            // definitions and executable auto-exports are not covered by that
+            // invariant and retain the general parser.
+            let names: Vec<&[u8]> = if (shared || opts.export_dynamic) && explicit_ver.is_empty() {
+                let export_start = dynsym_order.len() - d.exports.len();
+                let (prefix, exports) = dynsym_order.split_at(export_start);
+                prefix
+                    .par_iter()
+                    .map(|&gidx| split_symver(resolution.globals[gidx as usize].name).0)
+                    .chain(exports.par_iter().map(|&gidx| {
+                        let name = resolution.globals[gidx as usize].name;
+                        debug_assert!(!name.contains(&b'@'));
+                        name
+                    }))
+                    .collect()
+            } else {
+                dynsym_order
+                    .par_iter()
+                    .map(|&gidx| split_symver(resolution.globals[gidx as usize].name).0)
+                    .collect()
+            };
+            let mut name_offsets = Vec::with_capacity(names.len());
+            let mut next = d.dynstr.len();
+            for name in &names {
+                name_offsets.push(next as u32);
+                next += name.len() + 1;
+            }
+            // Leave room for DT_NEEDED/version strings appended below. An
+            // exact-capacity resize made the first small append reallocate
+            // and copy the entire multi-MiB dynstr.
+            d.dynstr.reserve(next - d.dynstr.len() + (64 << 10));
+            d.dynstr.resize(next, 0);
+            struct DynstrOut(*mut u8);
+            unsafe impl Sync for DynstrOut {}
+            impl DynstrOut {
+                unsafe fn write(&self, off: usize, name: &[u8]) {
+                    // SAFETY: guaranteed by the caller.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(name.as_ptr(), self.0.add(off), name.len());
+                        *self.0.add(off + name.len()) = 0;
+                    }
+                }
+            }
+            let dynstr = DynstrOut(d.dynstr.as_mut_ptr());
+            d.dynsym_hashes = names
+                .par_iter()
+                .zip(name_offsets.par_iter())
+                .map(|(&name, &off)| {
+                    // SAFETY: the prefix sum assigns every name its own
+                    // in-bounds range, including one trailing NUL byte.
+                    unsafe {
+                        dynstr.write(off as usize, name);
+                    }
+                    dynamic_symbol_hashes(name, hash_style)
+                })
+                .collect();
+            let first_idx = d.dynsyms.len() as u32 + 1;
+            for (i, &gidx) in dynsym_order.iter().enumerate() {
+                d.dynsym_map.insert(gidx, first_idx + i as u32);
+            }
+            d.dynsyms = dynsym_order;
+            d.dynsym_name_offs = name_offsets;
+        } else {
+            for gidx in dynsym_order {
+                let idx = d.dynsyms.len() as u32 + 1;
+                d.dynsym_map.insert(gidx, idx);
+                d.dynsyms.push(gidx);
+                let off = d.dynstr.len() as u32;
+                d.dynsym_name_offs.push(off);
+                // .dynsym carries the base name; any .symver version lives in
+                // the parallel .gnu.version (versym) entry, not the string.
+                let base = split_symver(resolution.globals[gidx as usize].name).0;
+                d.dynstr.extend_from_slice(base);
+                d.dynstr.push(0);
+            }
+        }
+        smark("dynsym-names");
         // Insert participating names at the end of the ordinary undefined
         // prefix, then rebuild the dynsym indices shifted by that insertion.
         if !participating_naked.is_empty() {
@@ -1859,9 +1995,13 @@ pub fn build_dynamic_shape(
         for ci in 0..d.copies.len() {
             let gidx = d.copies[ci].0;
             let g = &resolution.globals[gidx as usize];
-            let bald_resolve::Definition::Dynamic { dso, .. } = g.def else {
+            let Some(metadata) = dynamic_metadata(gidx) else {
                 continue;
             };
+            let dso = metadata.dso;
+            if dso == bald_resolve::NO_DSO {
+                continue;
+            }
             let src = &dsos[dso as usize];
             let Some(orig) = src.defs.get(g.name) else {
                 continue;
@@ -1909,15 +2049,16 @@ pub fn build_dynamic_shape(
                     continue;
                 }
                 let g = &resolution.globals[gidx as usize];
-                let ver = match g.def {
-                    // NO_DSO: a symbol left undefined in a shared library (no
-                    // owning DSO, hence no version) — bound at load time.
-                    Definition::Dynamic { dso, .. } if dso != bald_resolve::NO_DSO => dsos
-                        [dso as usize]
+                let ver = match dynamic_metadata(gidx) {
+                    // NO_DSO: a symbol left undefined in a shared library or
+                    // mentioned only by another DSO (no owning definition,
+                    // hence no version) — bound at load time.
+                    Some(metadata) if metadata.dso != bald_resolve::NO_DSO => dsos
+                        [metadata.dso as usize]
                         .defs
                         .get(g.name)
                         .and_then(|s| s.version)
-                        .map(|v| (dso, v)),
+                        .map(|v| (metadata.dso, v)),
                     _ => None,
                 };
                 match ver {
@@ -1985,11 +2126,11 @@ pub fn build_dynamic_shape(
             let mut by_src: FxHashMap<(u32, u64), u64> = FxHashMap::default();
             for i in 0..d.copies.len() {
                 let gidx = d.copies[i].0;
-                let bald_resolve::Definition::Dynamic { dso, size, .. } =
-                    resolution.globals[gidx as usize].def
-                else {
-                    unreachable!()
-                };
+                let metadata = dynamic_metadata(gidx)
+                    .expect("COPY relocation without a dynamic provider");
+                let dso = metadata.dso;
+                let size = metadata.size;
+                debug_assert_ne!(dso, bald_resolve::NO_DSO);
                 let src_val = dsos[dso as usize]
                     .defs
                     .get(resolution.globals[gidx as usize].name)

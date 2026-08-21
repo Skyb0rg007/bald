@@ -30,7 +30,10 @@ reference before that winner, so final global resolution cannot stand in for
 positional history.  A second naked entry is isolated from the ordinary graph
 and placed before, between, or after two distinct DSO providers of the same
 name.  This checks which provider survives and whether the import appears in
-`.dynsym`.
+`.dynsym`.  Its regular declaration is deliberately OBJECT while every DSO
+definition/reference is FUNC, so a retained direct DSO must supply the emitted
+type rather than resolution's first, possibly dropped provider. A transitive
+reference makes the name participate but leaves the regular OBJECT type.
 
 Every library otherwise exports a unique root, probe, and common candidate; a
 probe may call roots in later libraries through strong or weak references.
@@ -157,6 +160,7 @@ def dso_source(dso):
             lines.extend(
                 (
                     f"  .weak root_{target}",
+                    f"  .type root_{target}, @function",
                     f"  mov root_{target}@GOTPCREL(%rip), %rax",
                     "  test %rax, %rax",
                     f"  je .Lskip_{index}_{edge_index}",
@@ -166,7 +170,13 @@ def dso_source(dso):
                 )
             )
         else:
-            lines.extend((f"  call root_{target}@PLT", "  add %eax, %r12d"))
+            lines.extend(
+                (
+                    f"  .type root_{target}, @function",
+                    f"  call root_{target}@PLT",
+                    "  add %eax, %r12d",
+                )
+            )
     lines.extend(
         (
             "  mov %r12d, %eax",
@@ -301,6 +311,7 @@ common_{target}:
 def naked_reference_source(plan):
     return f"""\
 .globl root_{plan['naked_target']}
+.type root_{plan['naked_target']}, @object
 .section .note.GNU-stack,"",@progbits
 """
 
@@ -308,6 +319,7 @@ def naked_reference_source(plan):
 def duplicate_naked_reference_source(plan):
     return f"""\
 .globl root_{plan['duplicate_naked_target']}
+.type root_{plan['duplicate_naked_target']}, @object
 .section .note.GNU-stack,"",@progbits
 """
 
@@ -510,6 +522,19 @@ def checksum(plan):
 def loaded_dso_mentions_root(plan, target):
     """Whether the runtime DSO closure has a dynamic symbol named root_TARGET."""
     for index in plan["loaded"]:
+        dso = plan["dsos"][index]
+        if dso["index"] == target:
+            return True
+        if any(alias["target"] == target for alias in dso["aliases"]):
+            return True
+        if any(edge["target"] == target for edge in dso["edges"]):
+            return True
+    return False
+
+
+def direct_dso_mentions_root(plan, target):
+    """Whether a direct DT_NEEDED DSO has a dynamic symbol for root_TARGET."""
+    for index in plan["retained"]:
         dso = plan["dsos"][index]
         if dso["index"] == target:
             return True
@@ -1148,7 +1173,11 @@ def dynamic_symbols(path, case):
     for line in result.stdout.decode("utf-8", "replace").splitlines():
         fields = line.split()
         if len(fields) >= 8 and fields[0].endswith(":"):
-            symbols[fields[7].split("@", 1)[0]] = fields[6]
+            symbols[fields[7].split("@", 1)[0]] = (
+                fields[3],
+                fields[4],
+                fields[6],
+            )
     return symbols
 
 
@@ -1228,28 +1257,40 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         expected_naked_undefined = loaded_dso_mentions_root(
             plan, plan["naked_target"]
         )
-        actual_naked_index = actual_symbols.get(naked_name)
-        if (expected_naked_undefined and actual_naked_index != "UND") or (
-            not expected_naked_undefined and actual_naked_index is not None
+        actual_naked = actual_symbols.get(naked_name)
+        expected_naked = (
+            "FUNC" if direct_dso_mentions_root(plan, plan["naked_target"]) else "OBJECT",
+            "GLOBAL",
+            "UND",
+        )
+        if (expected_naked_undefined and actual_naked != expected_naked) or (
+            not expected_naked_undefined and actual_naked is not None
         ):
             error = Finding if candidate else HarnessError
             raise error(
                 f"{producer}-libs/{consumer}-link dynsym {naked_name} is "
-                f"{actual_naked_index!r}, expected "
-                f"{'UND' if expected_naked_undefined else 'omitted'}"
+                f"{actual_naked!r}, expected "
+                f"{repr(expected_naked) if expected_naked_undefined else 'omitted'}"
             )
     expected_undefined = loaded_dso_mentions_root(
         plan, plan["duplicate_naked_target"]
     )
-    actual_index = actual_symbols.get(duplicate_name)
-    if (expected_undefined and actual_index != "UND") or (
-        not expected_undefined and actual_index is not None
+    actual = actual_symbols.get(duplicate_name)
+    expected = (
+        "FUNC"
+        if direct_dso_mentions_root(plan, plan["duplicate_naked_target"])
+        else "OBJECT",
+        "GLOBAL",
+        "UND",
+    )
+    if (expected_undefined and actual != expected) or (
+        not expected_undefined and actual is not None
     ):
         error = Finding if candidate else HarnessError
         raise error(
             f"{producer}-libs/{consumer}-link dynsym {duplicate_name} is "
-            f"{actual_index!r}, expected "
-            f"{'UND' if expected_undefined else 'omitted'}"
+            f"{actual!r}, expected "
+            f"{repr(expected) if expected_undefined else 'omitted'}"
         )
 
     result = run([output], cwd=case, candidate=candidate)

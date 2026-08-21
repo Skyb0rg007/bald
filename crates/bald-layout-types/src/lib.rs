@@ -357,6 +357,10 @@ pub struct DynInfo {
     pub abs_imports: Vec<u32>,
     /// gidx per dynsym entry (dynsym index = position + 1).
     pub dynsyms: Vec<u32>,
+    /// Sparse (type, size) corrections for undefined dynsyms whose actual
+    /// retained provider differs from resolution's first DSO, or whose type
+    /// comes only from a retained direct DSO reference.
+    pub dynsym_undef_overrides: FxHashMap<u32, (u8, u64)>,
     /// Optional (SysV ELF hash, GNU hash) cache per non-null dynsym entry,
     /// including copy aliases. Large export tables build it while appending
     /// dynstr; ordinary dynamic links leave it empty.

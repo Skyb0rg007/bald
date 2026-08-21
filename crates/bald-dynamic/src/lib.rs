@@ -33,6 +33,9 @@ pub enum DsoRefKind {
 pub struct DsoRef {
     pub name: &'static [u8],
     pub kind: DsoRefKind,
+    /// ELF type from an undefined dynsym entry. DT_NEEDED records share this
+    /// compact representation and use STT_NOTYPE.
+    pub sym_type: u8,
 }
 
 pub struct SharedObject {
@@ -144,6 +147,7 @@ impl SharedObject {
                                     } else {
                                         DsoRefKind::Strong
                                     },
+                                    sym_type: sym.sym_type(),
                                 });
                             }
                             continue;
@@ -241,6 +245,7 @@ impl SharedObject {
                                     refs.push(DsoRef {
                                         name: needed,
                                         kind: DsoRefKind::Needed,
+                                        sym_type: STT_NOTYPE,
                                     });
                                 }
                             }

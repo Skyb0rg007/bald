@@ -50,6 +50,69 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 348): retained DSOs determine undefined-symbol metadata
+
+Round 347 made naked strong undefined names participate when a loaded DSO
+mentions them, but emitted every provider-less name as `NOTYPE`. GNU preserves
+the declaration's ELF type. For regular objects it ignores weak declarations
+once any strong declaration exists, upgrades an initial `NOTYPE` with the first
+typed declaration at that binding, and keeps the first non-`NOTYPE` type after
+that. Undefined size is normalized to zero. A direct retained DSO then has
+metadata precedence: its first definition supplies type and size, otherwise
+its first typed undefined dynsym supplies type. A transitive DSO reference
+makes a naked executable name participate but does not replace the regular
+object's type.
+
+The adjacent provider case was more serious than the original `readelf`
+mismatch. If an early as-needed DSO defined a name as `OBJECT`, a later regular
+input introduced a relocation, and a later DSO defined the name as `FUNC`,
+resolution retained the dropped `OBJECT` metadata. Bald emitted a COPY symbol
+pointing into `.bss` even though the actual dependency supplied a function;
+GNU emitted a normal undefined function plus PLT entry. The inverse mismatch
+could similarly misclassify data as a function.
+
+Resolution now records the unresolved type while it already streams symbol
+occurrences. The byte fits in `Global`'s existing tail padding, so the hot
+record remains 64 bytes. DSO parsing records undefined dynsym type in padding
+already present in `DsoRef`, which likewise does not grow. Dynamic dependency
+selection now precedes import classification. Layout keeps the retained direct
+dependencies distinct from the breadth-first runtime closure, derives the
+effective provider and PLT/COPY decision from the former, uses the latter only
+for naked-name participation, and hands the writer only sparse type/size
+overrides when effective metadata differs from resolution's original choice.
+Copy aliases, copy allocation and version needs use the same effective provider.
+
+Deterministic integration coverage pins typed strong and weak unresolved
+imports, `NOTYPE` upgrade and first-typed precedence, an OBJECT naked entry
+overridden by a direct FUNC observer, and the dropped-OBJECT/later-FUNC provider
+sequence including execution. The semantic as-needed oracle now deliberately
+declares its naked regular entries as OBJECT and every DSO-side mention as
+FUNC, checks type/binding/index in `.dynsym`, and distinguishes direct metadata
+from transitive participation. Four final campaigns against the exact PGO
+binary passed 1,028 generated graphs / 4,112 crossed executables: the isolated
+naked name retained the first provider 365 times, the alternate 357 times, and
+arrived after both 306 times; the ordinary naked name was emitted undefined
+857 times and omitted 86 times.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. Its 86-graph as-needed
+campaign exercised the typed oracle. The 77 macOS/SDK/lipo test omissions,
+both Mach-O differential skips, the unimplemented SECTIONS fuzzer, and missing
+SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `429b666` source/profile rebuild, the final candidate moves w1
++0.00%, w5 +0.02%, w6 +0.12%, w8 +0.10%, w10 +0.05%, musl -0.06% and
+w6null +0.00%; every row is inside the +1.50% ceiling. The shipping binary is
+`b16f4170f5458fdeb39a99b9b3d73a4e71c7fcd19d37a0f8fadc68c601198d0c`.
+The performance log is `/tmp/bald-as-needed-round348-final-perf-gate.txt`, the
+four final fuzz logs are `/tmp/bald-as-needed-round348-final-{412,413,414,415}.txt`,
+the default release-suite log is `/tmp/bald-as-needed-round348-full-test.txt`,
+and the full-gate log is `/tmp/bald-as-needed-round348-full-gate.txt`.
+
 ## Update - 2026-08-21 (round 347): loaded DSO references publish naked imports
 
 Round 346 made naked strong undefined symbol-table entries positional, but its

@@ -69,11 +69,16 @@ pub fn write_dynamic(
         // output section; imports (Dynamic) are UNDEF or COPY.
         let (st_info, shndx, size, value) = match g.def {
             bald_resolve::Definition::Dynamic {
-                sym_type,
+                sym_type: resolved_type,
                 size,
                 weak,
                 ..
             } => {
+                let (sym_type, size) = d
+                    .dynsym_undef_overrides
+                    .get(&gidx)
+                    .copied()
+                    .unwrap_or((resolved_type, size));
                 let copy = d.copies.iter().find(|(gi, _)| *gi == gidx);
                 let plt = d.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
@@ -140,7 +145,12 @@ pub fn write_dynamic(
                 } else {
                     STB_WEAK
                 };
-                ((bind << 4) | STT_NOTYPE, SHN_UNDEF, 0, 0)
+                let sym_type = d
+                    .dynsym_undef_overrides
+                    .get(&gidx)
+                    .map(|metadata| metadata.0)
+                    .unwrap_or_else(|| g.unresolved_type());
+                ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
             }
         };
         // Preserve the defining symbol's visibility (STV_DEFAULT vs
