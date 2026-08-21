@@ -50,6 +50,71 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 342): runtime reachability is not link-time availability
+
+Round 341 added input `DT_NEEDED` edges to the `--as-needed` oracle, but tied
+each dependency to a symbol reference and placed every provider later on the
+final command line. Real dependency graphs have neither restriction. A DSO may
+name an otherwise unused provider, and its dependencies have their own build
+order independent of the executable's link order.
+
+The oracle now generates the symbol-reference and input-dependency graphs
+independently. A randomized topological build order lets GNU and Bald produce
+valid DSOs whose `DT_NEEDED` edges point both forward and backward in final
+link order. Dependencies may be referenced, weakly referenced or entirely
+unreferenced. The model separately tracks the complete runtime loader closure,
+the positional link-time availability set, the exact direct `DT_NEEDED` list
+and the runtime checksum; all four GNU/Bald producer-consumer combinations
+still have to agree and execute.
+
+The expanded graph first disproved the model in four independent seeds, then
+exposed a real Bald defect. A retained command-line DSO makes its immediate
+dependencies available to later `--as-needed` decisions, but GNU does not
+recursively expose their dependencies at once. Bald followed the complete
+runtime closure and therefore omitted a provider GNU retained directly. The
+output ran either way, which is why runtime-only checking could not find it.
+
+A second reducer established the remaining positional rule. If an explicit
+DSO is encountered after it has become immediately available, it stays
+indirect but activates its own immediate dependencies for subsequent inputs.
+If it appeared before becoming available, GNU never revisits it. Thus the same
+two-hop graph can retain or omit its leaf solely because of command-line order.
+Dynamic layout now implements that one-hop activation state machine. Since an
+availability transition immediately clears every satisfied DSO-only demand,
+the provisional per-demand source vector and a redundant unresolved-map scan
+were removed as part of the fix.
+
+The deterministic compiler-driver fixture now covers four related cases with
+one shared link helper: an immediate dependency suppresses a duplicate direct
+entry, a regular executable reference promotes it, an unactivated second-hop
+provider remains direct, and an encountered indirect intermediate activates
+that provider without either library becoming direct.
+
+The final implementation passed 1,988 generated graphs / 7,952 crossed
+executables over nine seeds. They included 1,403 graphs with backward input
+dependencies, 1,789 with unreferenced dependencies, 1,200 with dependency
+chains, 112 positional indirect activations and 49 deep runtime providers that
+still had to remain direct. The full gate's own 147 graphs reached every new
+coverage state again.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-341 source/profile rebuild, the incumbent-profile candidate
+moves w1 +0.09%, w5 +0.01%, w6 -0.02%, w8 -0.02%, w10 +0.00%, musl +0.06%
+and w6null +0.19% — every row far inside the +1.50% ceiling. The shipping
+binary is
+`2313b93d9018956280c1e1e4c30dfd939e38397823b45081a0327acec9122e6c`.
+The deterministic gate is
+`/tmp/bald-as-needed-round342-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round342-full-test.txt`.
+
 ## Update - 2026-08-21 (round 341): an indirect dependency should not become direct twice
 
 Round 340 taught the `--as-needed` oracle about strong and weak imports, but

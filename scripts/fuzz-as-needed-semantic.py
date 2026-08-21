@@ -8,10 +8,12 @@ references can retain later DSOs, while its weak references still cannot.
 `--no-as-needed` retains a DSO unconditionally and makes its strong imports
 part of the same forward dependency graph.
 
-Some graph edges are already recorded in the source DSO's own DT_NEEDED list.
-Those providers are loaded transitively and must not also become direct
-dependencies merely because they are repeated later under --as-needed.  A
-strong executable reference still promotes one to a direct dependency.
+The symbol-reference graph and input DT_NEEDED graph are independent.  A DSO
+may carry an unreferenced dependency, and that dependency may occur before or
+after it on the final command line.  Its providers are loaded transitively and
+must not also become direct dependencies merely because they are repeated
+under --as-needed.  A strong executable reference still promotes one to a
+direct dependency.
 
 Each case generates several small libraries in link order.  Every library
 exports a unique root and probe; a probe may call roots in later libraries
@@ -185,9 +187,7 @@ def expand_loaded(dsos, loaded, start):
         if index in loaded:
             continue
         loaded.add(index)
-        pending.extend(
-            edge["target"] for edge in dsos[index]["edges"] if edge["prelinked"]
-        )
+        pending.extend(dsos[index]["needed"])
 
 
 def model(dsos, strong_roots):
@@ -196,13 +196,33 @@ def model(dsos, strong_roots):
     resolved = set()
     retained = []
     loaded = set()
+    available = set()
+    deep_promotions = []
+    activations = []
     reasons = {}
     for dso in dsos:
         definitions = {f"root_{dso['index']}", f"probe_{dso['index']}"}
         hits = definitions & unresolved
         keep = not dso["as_needed"] or bool(hits)
         if not keep:
+            # An explicit DSO that is already an immediate dependency does
+            # not become direct, but encountering it activates its own
+            # immediate DT_NEEDED list for subsequent positional decisions.
+            # GNU does not revisit one that appeared before it became
+            # available.
+            if dso["index"] in available:
+                newly_available = set(dso["needed"]) - available
+                available.update(dso["needed"])
+                if newly_available:
+                    activations.append(dso["index"])
+                for provider in available:
+                    name = f"root_{provider}"
+                    if causes.get(name) == "dso":
+                        unresolved.discard(name)
+                        causes.pop(name, None)
             continue
+        if hits and dso["index"] in loaded and dso["index"] not in available:
+            deep_promotions.append(dso["index"])
         retained.append(dso["index"])
         reasons[dso["index"]] = (
             "unconditional"
@@ -212,6 +232,8 @@ def model(dsos, strong_roots):
             else "program"
         )
         expand_loaded(dsos, loaded, dso["index"])
+        available.add(dso["index"])
+        available.update(dso["needed"])
         resolved.update(definitions)
         unresolved.difference_update(definitions)
         for name in definitions:
@@ -219,18 +241,25 @@ def model(dsos, strong_roots):
         # A provider newly reachable through this DSO's own DT_NEEDED list
         # satisfies prior DSO demands without becoming a direct dependency.
         # A program demand remains: GNU promotes that provider to direct.
-        for provider in loaded:
+        for provider in available:
             name = f"root_{provider}"
             if causes.get(name) == "dso":
                 unresolved.discard(name)
                 causes.pop(name, None)
         for edge in dso["edges"]:
-            if not edge["weak"] and not edge["prelinked"]:
+            if not edge["weak"] and edge["target"] not in available:
                 name = f"root_{edge['target']}"
-                if name not in resolved and edge["target"] not in loaded:
+                if name not in resolved:
                     unresolved.add(name)
                     causes.setdefault(name, "dso")
-    return retained, reasons, sorted(loaded)
+    return (
+        retained,
+        reasons,
+        sorted(loaded),
+        sorted(available),
+        deep_promotions,
+        activations,
+    )
 
 
 def checksum(plan):
@@ -267,50 +296,94 @@ def generate(case, rng):
                     {
                         "target": target,
                         "weak": rng.random() < 0.4,
-                        "prelinked": False,
                     }
                     for target in sorted(targets)
                 ],
+                "needed": [],
             }
         )
 
-    # A prelinked edge becomes a DT_NEEDED entry in the source DSO. It may be a
-    # weak reference: --no-as-needed can record that provider even though the
-    # reference alone would not retain it. If a transitively loaded target has
-    # strong imports of its own, prelink those too; GNU rejects an undeclared
-    # strong dependency there rather than deciding another --as-needed edge
-    # for the indirectly loaded library.
+    # The input dependency graph has its own topological order, independent of
+    # final command-line order. That admits both forward and backward
+    # DT_NEEDED edges while still letting each producer build providers first.
+    build_order = list(range(count))
+    rng.shuffle(build_order)
+    build_rank = {index: rank for rank, index in enumerate(build_order)}
+
+    # An indirectly loaded DSO must have every strong import declared through
+    # its own dependency closure; GNU rejects an undeclared strong dependency
+    # there rather than using some later final-link --as-needed candidate. A
+    # target is safe to load indirectly when all of its strong-reference
+    # providers precede it in the independent build order and are themselves
+    # safe. Weak references impose no such requirement.
+    indirect_safe = [False] * count
+    for index in build_order:
+        indirect_safe[index] = all(
+            build_rank[edge["target"]] < build_rank[index]
+            and indirect_safe[edge["target"]]
+            for edge in dsos[index]["edges"]
+            if not edge["weak"]
+        )
+
+    # Some dependencies coincide with symbol references; others are
+    # deliberately unreferenced. --no-as-needed records both kinds.
     for dso in dsos:
-        for edge in dso["edges"]:
-            edge["prelinked"] = rng.random() < 0.35
-    changed = True
-    while changed:
-        changed = False
-        indirect = {
+        index = dso["index"]
+        eligible = [
+            target
+            for target in range(count)
+            if build_rank[target] < build_rank[index] and indirect_safe[target]
+        ]
+        selected = {
             edge["target"]
-            for dso in dsos
             for edge in dso["edges"]
-            if edge["prelinked"]
+            if edge["target"] in eligible and rng.random() < 0.35
         }
-        for index in indirect:
-            for edge in dsos[index]["edges"]:
-                if not edge["weak"] and not edge["prelinked"]:
-                    edge["prelinked"] = True
-                    changed = True
+        extras = [target for target in eligible if target not in selected]
+        selected.update(rng.sample(extras, rng.randint(0, min(2, len(extras)))))
+        dso["needed"] = sorted(selected)
+
+    # Close strong imports for every indirect target. Safety above guarantees
+    # each added provider is earlier in build order, so this cannot form a
+    # dependency cycle.
+    pending = [target for dso in dsos for target in dso["needed"]]
+    expanded = set()
+    while pending:
+        index = pending.pop()
+        if index in expanded:
+            continue
+        expanded.add(index)
+        needed = set(dsos[index]["needed"])
+        needed.update(
+            edge["target"] for edge in dsos[index]["edges"] if not edge["weak"]
+        )
+        dsos[index]["needed"] = sorted(needed)
+        pending.extend(needed)
 
     strong_roots = sorted(rng.sample(range(count), rng.randint(1, min(3, count))))
     weak_candidates = [index for index in range(count) if index not in strong_roots]
     weak_roots = sorted(
         rng.sample(weak_candidates, rng.randint(0, min(3, len(weak_candidates))))
     )
-    retained, retention_reasons, loaded = model(dsos, strong_roots)
+    (
+        retained,
+        retention_reasons,
+        loaded,
+        available,
+        deep_promotions,
+        activations,
+    ) = model(dsos, strong_roots)
     plan = {
         "dsos": dsos,
+        "build_order": build_order,
         "strong_roots": strong_roots,
         "weak_roots": weak_roots,
         "retained": retained,
         "loaded": loaded,
+        "link_available": available,
         "retention_reasons": retention_reasons,
+        "deep_promotions": deep_promotions,
+        "activations": activations,
     }
     plan["expected_exit"] = checksum(plan)
     plan["coverage"] = {
@@ -336,30 +409,41 @@ def generate(case, rng):
             and any(edge["weak"] and edge["target"] not in loaded for edge in dso["edges"])
             for dso in dsos
         ),
-        "input_needed_edge": any(
-            edge["prelinked"] for dso in dsos for edge in dso["edges"]
+        "input_needed_edge": any(dso["needed"] for dso in dsos),
+        "referenced_input_needed_edge": any(
+            target in dso["needed"]
+            for dso in dsos
+            for target in (edge["target"] for edge in dso["edges"])
+        ),
+        "unreferenced_input_needed_edge": any(
+            target not in {edge["target"] for edge in dso["edges"]}
+            for dso in dsos
+            for target in dso["needed"]
+        ),
+        "backward_input_needed_edge": any(
+            target < dso["index"] for dso in dsos for target in dso["needed"]
+        ),
+        "forward_input_needed_edge": any(
+            target > dso["index"] for dso in dsos for target in dso["needed"]
         ),
         "weak_input_needed_edge": any(
-            edge["weak"] and edge["prelinked"]
+            edge["weak"] and edge["target"] in dso["needed"]
             for dso in dsos
             for edge in dso["edges"]
         ),
         "input_needed_chain": any(
-            edge["prelinked"]
-            and any(next_edge["prelinked"] for next_edge in dsos[edge["target"]]["edges"])
-            for dso in dsos
-            for edge in dso["edges"]
+            dsos[target]["needed"] for dso in dsos for target in dso["needed"]
         ),
+        "deep_provider_retained_directly": bool(deep_promotions),
+        "indirect_dependency_activated": bool(activations),
         "indirect_provider_not_direct": bool(set(loaded) - set(retained)),
         "program_promotes_indirect": any(
             index in strong_roots
             and index in retained
             and any(
                 source["index"] in loaded
-                and edge["prelinked"]
-                and edge["target"] == index
+                and index in source["needed"]
                 for source in dsos
-                for edge in source["edges"]
             )
             for index in range(count)
         ),
@@ -383,7 +467,8 @@ def build_libraries(case, bald, producer, plan):
     directory = case / producer
     directory.mkdir()
     linker = ["ld"] if producer == "gnu" else [bald, "--no-fork"]
-    for dso in reversed(plan["dsos"]):
+    for index in plan["build_order"]:
+        dso = plan["dsos"][index]
         index = dso["index"]
         output = directory / dso["soname"]
         command = [
@@ -398,10 +483,8 @@ def build_libraries(case, bald, producer, plan):
             f"dso_{index}.o",
         ]
         expected_needed = []
-        for edge in dso["edges"]:
-            if not edge["prelinked"]:
-                continue
-            provider = plan["dsos"][edge["target"]]
+        for target in dso["needed"]:
+            provider = plan["dsos"][target]
             command.extend(("--no-as-needed", directory / provider["soname"]))
             expected_needed.append(provider["soname"])
         result = run(

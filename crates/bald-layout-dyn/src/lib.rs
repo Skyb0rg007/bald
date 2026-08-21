@@ -636,32 +636,33 @@ pub fn scan_pre(
     })
 }
 
-/// Mark an explicitly supplied DSO and every explicitly supplied library its
-/// own DT_NEEDED list already loads. The latter are available to satisfy
-/// symbols at runtime but do not need duplicate direct DT_NEEDED entries in
-/// this output.
+/// Mark an explicitly retained DSO and the explicitly supplied libraries in
+/// its immediate DT_NEEDED list. GNU ld uses that one-hop set to decide whether
+/// a repeated --as-needed input needs a direct dependency; it does not recurse
+/// through the runtime loader's full dependency closure.
 fn mark_available_dsos(
     dsos: &[bald_dynamic::SharedObject],
     start: usize,
     available: &mut FxHashSet<u32>,
 ) -> Vec<u32> {
-    let mut pending = vec![start];
     let mut added = Vec::new();
-    while let Some(index) = pending.pop() {
-        if !available.insert(index as u32) {
+    if available.insert(start as u32) {
+        added.push(start as u32);
+    }
+    // Scan even when `start` was already available as somebody else's
+    // dependency. Encountering it explicitly now — whether it stays indirect
+    // or becomes direct — exposes its immediate dependencies to subsequent
+    // --as-needed decisions.
+    for reference in &dsos[start].refs {
+        if reference.kind != bald_dynamic::DsoRefKind::Needed {
             continue;
         }
-        added.push(index as u32);
-        for reference in &dsos[index].refs {
-            if reference.kind != bald_dynamic::DsoRefKind::Needed {
-                continue;
-            }
-            if let Some(provider) = dsos
-                .iter()
-                .position(|dso| dso.soname.as_bytes() == reference.name)
-            {
-                pending.push(provider);
-            }
+        if let Some(provider) = dsos
+            .iter()
+            .position(|dso| dso.soname.as_bytes() == reference.name)
+            && available.insert(provider as u32)
+        {
+            added.push(provider as u32);
         }
     }
     added
@@ -1173,7 +1174,6 @@ pub fn build_dynamic_shape(
         #[derive(Default)]
         struct Demand {
             regular: bool,
-            dsos: Vec<u32>,
         }
         let mut used_dsos: FxHashSet<u32> = FxHashSet::default();
         let mut available_dsos: FxHashSet<u32> = FxHashSet::default();
@@ -1189,36 +1189,22 @@ pub fn build_dynamic_shape(
             }
         }
         for (i, dso) in dsos.iter().enumerate() {
-            // A DSO-demand retains this candidate only when no already-needed
-            // library names the candidate as its own dependency. A regular
-            // object demand always makes the dependency direct. This is GNU
-            // ld's --as-needed rule and prevents A -> B from becoming both
-            // A -> B and executable -> B merely because B is repeated later
-            // on the executable's command line.
-            let demanded_directly = unresolved.iter().any(|(name, demand)| {
-                dso.defs.contains_key(*name)
-                    && (demand.regular
-                        || demand.dsos.iter().any(|source| {
-                            !dsos[*source as usize].refs.iter().any(|reference| {
-                                reference.kind == bald_dynamic::DsoRefKind::Needed
-                                    && reference.name == dso.soname.as_bytes()
-                            })
-                        }))
-            });
-            let supplied_transitively = unresolved.iter().any(|(name, demand)| {
-                dso.defs.contains_key(*name)
-                    && !demand.regular
-                    && !demand.dsos.is_empty()
-                    && demand.dsos.iter().all(|source| {
-                        dsos[*source as usize].refs.iter().any(|reference| {
-                            reference.kind == bald_dynamic::DsoRefKind::Needed
-                                && reference.name == dso.soname.as_bytes()
-                        })
-                    })
-            });
+            let already_available = available_dsos.contains(&(i as u32));
+            // Availability is applied when a direct DSO is retained or an
+            // already-available explicit DSO is encountered. Both operations
+            // clear every DSO-only demand they satisfy, so anything left in
+            // this map really does require a direct provider. Regular demands
+            // deliberately survive availability until their provider becomes
+            // direct.
+            let demanded_directly = unresolved.keys().any(|name| dso.defs.contains_key(*name));
             let keep = !dso.as_needed || demanded_directly;
             if !keep {
-                if supplied_transitively {
+                // An explicitly repeated DSO that is already an immediate
+                // dependency stays indirect, but encountering it activates
+                // its own immediate dependencies for later positional
+                // decisions. Inputs that appeared before becoming available
+                // are not revisited, matching GNU ld.
+                if already_available {
                     let added = mark_available_dsos(dsos, i, &mut available_dsos);
                     // A newly reachable dependency can satisfy demands from
                     // retained DSOs, including demands recorded before the
@@ -1266,10 +1252,7 @@ pub fn build_dynamic_shape(
                     .iter()
                     .any(|provider| dsos[*provider as usize].defs.contains_key(reference.name));
                 if !regular && !available_dso {
-                    let demand = unresolved.entry(reference.name).or_default();
-                    if !demand.dsos.contains(&(i as u32)) {
-                        demand.dsos.push(i as u32);
-                    }
+                    unresolved.entry(reference.name).or_default();
                 }
             }
         }
