@@ -642,12 +642,13 @@ pub fn scan_pre(
 /// through the runtime loader's full dependency closure.
 fn mark_available_dsos(
     dsos: &[bald_dynamic::SharedObject],
+    identities: &[u32],
     start: usize,
     available: &mut FxHashSet<u32>,
 ) -> Vec<u32> {
     let mut added = Vec::new();
-    if available.insert(start as u32) {
-        added.push(start as u32);
+    if available.insert(identities[start]) {
+        added.push(identities[start]);
     }
     // Scan even when `start` was already available as somebody else's
     // dependency. Encountering it explicitly now — whether it stays indirect
@@ -660,9 +661,9 @@ fn mark_available_dsos(
         if let Some(provider) = dsos
             .iter()
             .position(|dso| dso.soname.as_bytes() == reference.name)
-            && available.insert(provider as u32)
+            && available.insert(identities[provider])
         {
-            added.push(provider as u32);
+            added.push(identities[provider]);
         }
     }
     added
@@ -1177,6 +1178,22 @@ pub fn build_dynamic_shape(
         }
         let mut used_dsos: FxHashSet<u32> = FxHashSet::default();
         let mut available_dsos: FxHashSet<u32> = FxHashSet::default();
+        // The same library may occur more than once on the command line,
+        // possibly under different --as-needed modes. GNU treats occurrences
+        // with the same SONAME as one dependency identity: a later occurrence
+        // can retain or activate an earlier one, and DT_NEEDED is emitted at
+        // most once. Keep positional indices for retention, but canonicalize
+        // availability and output de-duplication by SONAME.
+        let mut identity_by_soname: FxHashMap<&str, u32> = FxHashMap::default();
+        let dso_identities: Vec<u32> = dsos
+            .iter()
+            .enumerate()
+            .map(|(i, dso)| {
+                *identity_by_soname
+                    .entry(dso.soname.as_str())
+                    .or_insert(i as u32)
+            })
+            .collect();
         let mut unresolved: FxHashMap<&'static [u8], Demand> = FxHashMap::default();
         for &gidx in &import_order {
             let g = &resolution.globals[gidx as usize];
@@ -1189,7 +1206,7 @@ pub fn build_dynamic_shape(
             }
         }
         for (i, dso) in dsos.iter().enumerate() {
-            let already_available = available_dsos.contains(&(i as u32));
+            let already_available = available_dsos.contains(&dso_identities[i]);
             // Availability is applied when a direct DSO is retained or an
             // already-available explicit DSO is encountered. Both operations
             // clear every DSO-only demand they satisfy, so anything left in
@@ -1205,7 +1222,7 @@ pub fn build_dynamic_shape(
                 // decisions. Inputs that appeared before becoming available
                 // are not revisited, matching GNU ld.
                 if already_available {
-                    let added = mark_available_dsos(dsos, i, &mut available_dsos);
+                    let added = mark_available_dsos(dsos, &dso_identities, i, &mut available_dsos);
                     // A newly reachable dependency can satisfy demands from
                     // retained DSOs, including demands recorded before the
                     // dependency path itself became reachable. Keep regular
@@ -1221,7 +1238,7 @@ pub fn build_dynamic_shape(
                 continue;
             }
             used_dsos.insert(i as u32);
-            let added = mark_available_dsos(dsos, i, &mut available_dsos);
+            let added = mark_available_dsos(dsos, &dso_identities, i, &mut available_dsos);
             unresolved.retain(|name, demand| {
                 // The direct DSO satisfies both regular and DSO demands. Its
                 // newly reachable dependencies satisfy only DSO demands;
@@ -1256,8 +1273,12 @@ pub fn build_dynamic_shape(
                 }
             }
         }
+        let mut emitted_dsos: FxHashSet<u32> = FxHashSet::default();
         for (i, dso) in dsos.iter().enumerate() {
             if dso.as_needed && !used_dsos.contains(&(i as u32)) {
+                continue;
+            }
+            if !emitted_dsos.insert(dso_identities[i]) {
                 continue;
             }
             d.needed_off.push(d.dynstr.len() as u32);

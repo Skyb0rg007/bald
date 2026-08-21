@@ -15,12 +15,16 @@ must not also become direct dependencies merely because they are repeated
 under --as-needed.  A strong executable reference still promotes one to a
 direct dependency.
 
-Each case generates several small libraries in link order.  Every library
-exports a unique root and probe; a probe may call roots in later libraries
-through strong or weak references.  The executable likewise calls some probes
-strongly and observes some roots weakly.  An independent one-pass model
-computes the exact retained-library set and runtime checksum.  GNU ld must
-match that model before Bald is judged against it.
+Each case generates several small libraries and an independent command-line
+occurrence sequence.  A library may appear more than once, with each
+occurrence independently switching --as-needed: a dropped early occurrence
+can be retained later, and an already-indirect occurrence can activate its own
+dependencies.  Every library exports a unique root and probe; a probe may call
+roots in later libraries through strong or weak references.  The executable
+likewise calls some probes strongly and observes some roots weakly.  An
+independent one-pass model computes the exact de-duplicated retained-library
+set and runtime checksum.  GNU ld must match that model before Bald is judged
+against it.
 
 Libraries are produced by both linkers, then consumed in all four GNU/Bald
 producer-consumer combinations.  This checks the candidate's DSO writer and
@@ -190,7 +194,7 @@ def expand_loaded(dsos, loaded, start):
         pending.extend(dsos[index]["needed"])
 
 
-def model(dsos, strong_roots):
+def model(dsos, occurrences, strong_roots):
     unresolved = {f"probe_{index}" for index in strong_roots}
     causes = {name: "program" for name in unresolved}
     resolved = set()
@@ -200,10 +204,13 @@ def model(dsos, strong_roots):
     deep_promotions = []
     activations = []
     reasons = {}
-    for dso in dsos:
+    retained_at = {}
+    repeated_direct = []
+    for position, occurrence in enumerate(occurrences):
+        dso = dsos[occurrence["dso"]]
         definitions = {f"root_{dso['index']}", f"probe_{dso['index']}"}
         hits = definitions & unresolved
-        keep = not dso["as_needed"] or bool(hits)
+        keep = not occurrence["as_needed"] or bool(hits)
         if not keep:
             # An explicit DSO that is already an immediate dependency does
             # not become direct, but encountering it activates its own
@@ -214,19 +221,23 @@ def model(dsos, strong_roots):
                 newly_available = set(dso["needed"]) - available
                 available.update(dso["needed"])
                 if newly_available:
-                    activations.append(dso["index"])
+                    activations.append(position)
                 for provider in available:
                     name = f"root_{provider}"
                     if causes.get(name) == "dso":
                         unresolved.discard(name)
                         causes.pop(name, None)
             continue
+        if dso["index"] in retained_at:
+            repeated_direct.append(position)
+            continue
         if hits and dso["index"] in loaded and dso["index"] not in available:
             deep_promotions.append(dso["index"])
         retained.append(dso["index"])
+        retained_at[dso["index"]] = position
         reasons[dso["index"]] = (
             "unconditional"
-            if not dso["as_needed"]
+            if not occurrence["as_needed"]
             else "dso"
             if all(causes[name] == "dso" for name in hits)
             else "program"
@@ -259,6 +270,8 @@ def model(dsos, strong_roots):
         sorted(available),
         deep_promotions,
         activations,
+        retained_at,
+        repeated_direct,
     )
 
 
@@ -289,7 +302,6 @@ def generate(case, rng):
             {
                 "index": index,
                 "soname": f"libneed_{index}.so",
-                "as_needed": rng.random() < 0.7,
                 "root_value": rng.randint(3, 40),
                 "probe_value": rng.randint(41, 90),
                 "edges": [
@@ -365,6 +377,56 @@ def generate(case, rng):
     weak_roots = sorted(
         rng.sample(weak_candidates, rng.randint(0, min(3, len(weak_candidates))))
     )
+
+    # Preserve one base pass in symbol-reference order so every strong import
+    # still has a possible later provider, then insert repeated occurrences at
+    # arbitrary positions. Modes belong to occurrences, not libraries.
+    occurrences = [
+        {"dso": index, "as_needed": rng.random() < 0.7}
+        for index in range(count)
+    ]
+    # Bias dependency chains toward the repeat-specific activation state. The
+    # prefix is always linkable: the parent is retained before its own ordered
+    # base occurrence, while every provider for its strong imports remains in
+    # the later base pass.
+    activation_candidates = [
+        (parent["index"], bridge)
+        for parent in dsos
+        for bridge in parent["needed"]
+        if bridge not in strong_roots
+        and set(dsos[bridge]["needed"]) - set(parent["needed"])
+    ]
+    if activation_candidates and rng.random() < 0.65:
+        parent, bridge = rng.choice(activation_candidates)
+        occurrences[0:0] = [
+            {"dso": bridge, "as_needed": True},
+            {"dso": parent, "as_needed": False},
+            {"dso": bridge, "as_needed": True},
+        ]
+    for _ in range(rng.randint(1, min(4, count))):
+        repeated = rng.randrange(count)
+        # A retained repeat introduces that DSO's strong imports again. Keep
+        # repeats with such imports before their ordered base occurrence, so
+        # the base occurrences of all providers remain later and GNU has a
+        # valid link. Import-free DSOs are safe to repeat anywhere.
+        limit = (
+            next(
+                position
+                for position, occurrence in enumerate(occurrences)
+                if occurrence["dso"] == repeated
+            )
+            + 1
+            if any(not edge["weak"] for edge in dsos[repeated]["edges"])
+            else len(occurrences) + 1
+        )
+        occurrences.insert(
+            rng.randrange(limit),
+            {
+                "dso": repeated,
+                "as_needed": rng.random() < 0.7,
+            },
+        )
+
     (
         retained,
         retention_reasons,
@@ -372,9 +434,12 @@ def generate(case, rng):
         available,
         deep_promotions,
         activations,
-    ) = model(dsos, strong_roots)
+        retained_at,
+        repeated_direct,
+    ) = model(dsos, occurrences, strong_roots)
     plan = {
         "dsos": dsos,
+        "occurrences": occurrences,
         "build_order": build_order,
         "strong_roots": strong_roots,
         "weak_roots": weak_roots,
@@ -384,11 +449,13 @@ def generate(case, rng):
         "retention_reasons": retention_reasons,
         "deep_promotions": deep_promotions,
         "activations": activations,
+        "retained_at": retained_at,
+        "repeated_direct": repeated_direct,
     }
     plan["expected_exit"] = checksum(plan)
     plan["coverage"] = {
-        "as_needed": any(dso["as_needed"] for dso in dsos),
-        "no_as_needed": any(not dso["as_needed"] for dso in dsos),
+        "as_needed": any(occurrence["as_needed"] for occurrence in occurrences),
+        "no_as_needed": any(not occurrence["as_needed"] for occurrence in occurrences),
         "weak_program_reference": bool(weak_roots),
         "weak_dso_reference": any(
             edge["weak"] for dso in dsos for edge in dso["edges"]
@@ -399,7 +466,8 @@ def generate(case, rng):
         "transitive_retention": "dso" in retention_reasons.values(),
         "dropped": len(retained) != count,
         "retained_only_by_no_as_needed": any(
-            not dso["as_needed"] and dso["index"] not in strong_roots for dso in dsos
+            reason == "unconditional" and index not in strong_roots
+            for index, reason in retention_reasons.items()
         ),
         "weak_program_provider_dropped": any(
             index not in retained for index in weak_roots
@@ -449,6 +517,32 @@ def generate(case, rng):
         ),
         "weak_program_resolved_indirectly": any(
             index in loaded and index not in retained for index in weak_roots
+        ),
+        "repeated_input": len({occurrence["dso"] for occurrence in occurrences})
+        != len(occurrences),
+        "mixed_mode_repeat": any(
+            len(
+                {
+                    occurrence["as_needed"]
+                    for occurrence in occurrences
+                    if occurrence["dso"] == index
+                }
+            )
+            > 1
+            for index in range(count)
+        ),
+        "dropped_then_retained": any(
+            retained_at.get(occurrence["dso"], position) > position
+            and occurrence["as_needed"]
+            for position, occurrence in enumerate(occurrences)
+        ),
+        "duplicate_direct_suppressed": bool(repeated_direct),
+        "repeat_activates_dependency": any(
+            sum(
+                prior["dso"] == occurrences[position]["dso"]
+                for prior in occurrences[:position]
+            )
+            for position in activations
         ),
     }
     for dso in dsos:
@@ -530,10 +624,11 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         output,
         "main.o",
     ]
-    for dso in plan["dsos"]:
+    for occurrence in plan["occurrences"]:
+        dso = plan["dsos"][occurrence["dso"]]
         command.extend(
             (
-                "--as-needed" if dso["as_needed"] else "--no-as-needed",
+                "--as-needed" if occurrence["as_needed"] else "--no-as-needed",
                 case / producer / dso["soname"],
             )
         )

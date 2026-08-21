@@ -50,6 +50,60 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 343): repeated DSOs are positional occurrences of one identity
+
+The `--as-needed` oracle still put every DSO on the final command line exactly
+once. Real links repeat libraries, sometimes first before a demand exists and
+again afterward, and can switch `--as-needed` mode between occurrences. Small
+GNU probes established three rules: a dropped occurrence can be retained later;
+repeated retained inputs produce one `DT_NEEDED`; and an occurrence of an
+already-indirect DSO activates its immediate dependencies even if an earlier
+occurrence was seen before that DSO became available. GNU also de-duplicates
+different input paths carrying the same SONAME.
+
+The oracle now generates a command-line occurrence sequence independently from
+the unique DSO and input-dependency graphs. Each occurrence has its own mode.
+The model tracks occurrence position separately from DSO identity, predicts
+the ordered de-duplicated direct dependency list and retains the existing
+runtime checksum oracle. Coverage now reports repeated inputs, mixed-mode
+repeats, dropped-then-retained libraries, duplicate direct suppression and
+repeat-driven dependency activation.
+
+This exposed two Bald defects. Repeating an unconditional DSO emitted duplicate
+`DT_NEEDED` tags, and an indirect DSO was considered available only at the
+particular command-line index first found for its SONAME. A later occurrence
+therefore failed to activate its dependencies and Bald retained a leaf that GNU
+kept indirect. Dynamic layout now assigns every occurrence a canonical SONAME
+identity for availability and output de-duplication while preserving positional
+indices for retention. The deterministic compiler-driver fixture covers an
+early dropped/later retained provider, repeat-driven activation, and duplicate
+input paths with the same SONAME.
+
+Nine disjoint campaigns passed 2,375 generated graphs / 9,500 crossed
+executables. They included 1,755 mixed-mode repeats, 1,044 duplicate-direct
+suppressions, 768 dropped-then-retained sequences, 410 repeat-driven
+activations, 1,662 backward input dependencies and 1,419 dependency chains.
+The full gate's own 147 graphs reached every new coverage state, including 33
+repeat-driven activations.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-342 source/profile rebuild, the incumbent-profile candidate
+moves w1 -0.14%, w5 -0.02%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl -0.10%
+and w6null -0.24% — every row inside the +1.50% ceiling, with no performance
+penalty. The shipping binary is
+`1f30968ad2f792ebc60d126e0327640712d2080124d3658d93e20284263e6b7b`.
+The deterministic gate is
+`/tmp/bald-as-needed-round343-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round343-full-test.txt`.
+
 ## Update - 2026-08-21 (round 342): runtime reachability is not link-time availability
 
 Round 341 added input `DT_NEEDED` edges to the `--as-needed` oracle, but tied
