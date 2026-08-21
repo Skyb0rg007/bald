@@ -131,7 +131,16 @@ pub fn write_dynamic(
                 ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v)
             }
             bald_resolve::Definition::WeakUndef | bald_resolve::Definition::DeferredUndef => {
-                ((STB_WEAK << 4) | STT_NOTYPE, SHN_UNDEF, 0, 0)
+                // A naked strong UND with no DSO definition ordinarily
+                // disappears, but layout publishes it when a participating
+                // DSO references the name. Preserve its original GLOBAL
+                // binding; genuine weak undefined imports remain WEAK.
+                let bind = if g.strong_reference().is_some() {
+                    STB_GLOBAL
+                } else {
+                    STB_WEAK
+                };
+                ((bind << 4) | STT_NOTYPE, SHN_UNDEF, 0, 0)
             }
         };
         // Preserve the defining symbol's visibility (STV_DEFAULT vs

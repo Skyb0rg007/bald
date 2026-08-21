@@ -793,19 +793,13 @@ pub fn build_dynamic_shape(
     }
     // A strong undefined symbol-table entry can retain an as-needed provider
     // even when no relocation names it. Keep those naked imports separate:
-    // unlike relocation-backed imports, GNU omits one from .dynsym if no
-    // provider is ultimately retained.
+    // unlike relocation-backed imports, GNU omits one from an executable when
+    // no loaded DSO defines or references it; shared outputs publish all.
     let naked_dynamic_imports: Vec<u32> = resolution
         .strong_dynamic_references
         .iter()
         .copied()
-        .filter(|gidx| {
-            !import_flags.contains_key(gidx)
-                && matches!(
-                    resolution.globals[*gidx as usize].def,
-                    Definition::Dynamic { .. }
-                )
-        })
+        .filter(|gidx| !import_flags.contains_key(gidx))
         .collect();
     smark("scan-fold");
 
@@ -1747,26 +1741,64 @@ pub fn build_dynamic_shape(
             );
         }
 
-        // A naked strong UND becomes a real dynamic import only if one of its
-        // provider's explicit occurrences survived the positional walk. GNU
-        // omits it entirely when every provider was dropped. Insert retained
-        // names at the end of the ordinary undefined prefix, then rebuild the
-        // dynsym indices shifted by that insertion.
-        let retained_naked: Vec<u32> = naked_dynamic_imports
-            .iter()
-            .copied()
-            .filter(|&gidx| {
-                let name = resolution.globals[gidx as usize].name;
-                used_dsos
-                    .iter()
-                    .any(|used| dsos[*used as usize].defs.contains_key(name))
-            })
-            .collect();
-        if !retained_naked.is_empty() {
+        // A shared library publishes all of its strong undefined entries: its
+        // loader is supplied only later, by whatever maps it. An executable's
+        // naked strong UND becomes a real dynamic import only if a DSO in its
+        // runtime closure defines OR references the name. The latter matters
+        // for a retained weak-UND observer after the resolver's first defining
+        // DSO was dropped: GNU still publishes the executable's GLOBAL/UND so
+        // the loader can place it in the process-wide lookup scope. Follow
+        // explicit DT_NEEDED edges recursively here; positional availability
+        // above is deliberately only one hop and answers a different question.
+        let participating_naked: Vec<u32> = if shared {
+            naked_dynamic_imports.clone()
+        } else if naked_dynamic_imports.is_empty() {
+            Vec::new()
+        } else {
+            let mut loaded_identities: FxHashSet<u32> = FxHashSet::default();
+            let mut loaded_dsos = Vec::new();
+            let mut pending_dsos: Vec<u32> = used_dsos.iter().copied().collect();
+            while let Some(index) = pending_dsos.pop() {
+                let identity = dso_identities[index as usize];
+                if !loaded_identities.insert(identity) {
+                    continue;
+                }
+                loaded_dsos.push(index);
+                for reference in &dsos[index as usize].refs {
+                    if reference.kind != bald_dynamic::DsoRefKind::Needed {
+                        continue;
+                    }
+                    if let Some(provider) = dsos
+                        .iter()
+                        .position(|dso| dso.soname.as_bytes() == reference.name)
+                    {
+                        pending_dsos.push(provider as u32);
+                    }
+                }
+            }
+            naked_dynamic_imports
+                .iter()
+                .copied()
+                .filter(|&gidx| {
+                    let name = resolution.globals[gidx as usize].name;
+                    loaded_dsos.iter().any(|loaded| {
+                        let dso = &dsos[*loaded as usize];
+                        dso.defs.contains_key(name)
+                            || dso.refs.iter().any(|reference| {
+                                reference.kind != bald_dynamic::DsoRefKind::Needed
+                                    && reference.name == name
+                            })
+                    })
+                })
+                .collect()
+        };
+        // Insert participating names at the end of the ordinary undefined
+        // prefix, then rebuild the dynsym indices shifted by that insertion.
+        if !participating_naked.is_empty() {
             let insertion = undef_imports.len();
-            let mut name_offsets = Vec::with_capacity(retained_naked.len());
-            let mut hashes = Vec::with_capacity(retained_naked.len());
-            for &gidx in &retained_naked {
+            let mut name_offsets = Vec::with_capacity(participating_naked.len());
+            let mut hashes = Vec::with_capacity(participating_naked.len());
+            for &gidx in &participating_naked {
                 let name = split_symver(resolution.globals[gidx as usize].name).0;
                 name_offsets.push(d.dynstr.len() as u32);
                 if cache_dynsym_hashes {
@@ -1776,7 +1808,7 @@ pub fn build_dynamic_shape(
                 d.dynstr.push(0);
             }
             d.dynsyms
-                .splice(insertion..insertion, retained_naked.iter().copied());
+                .splice(insertion..insertion, participating_naked.iter().copied());
             d.dynsym_name_offs
                 .splice(insertion..insertion, name_offsets);
             if cache_dynsym_hashes {

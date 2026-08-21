@@ -27,12 +27,17 @@ definition cannot undo an already-retained provider, while COMMON optionally
 retains a later real definition.  The generator also replaces early weak and
 COMMON definitions with later strong winners, and can put a strong regular
 reference before that winner, so final global resolution cannot stand in for
-positional history.  Every library exports a unique root, probe, and common
-candidate; a probe may call roots in later libraries through strong or weak
-references.  The executable likewise calls some probes strongly and observes
-some roots weakly.  An independent one-pass model computes the exact
-de-duplicated retained-library set and runtime checksum.  GNU ld must match
-that model before Bald is judged against it.
+positional history.  A second naked entry is isolated from the ordinary graph
+and placed before, between, or after two distinct DSO providers of the same
+name.  This checks which provider survives and whether the import appears in
+`.dynsym`.
+
+Every library otherwise exports a unique root, probe, and common candidate; a
+probe may call roots in later libraries through strong or weak references.
+The executable likewise calls some probes strongly and observes some roots
+weakly.  An independent one-pass model computes the exact de-duplicated
+retained-library set and runtime checksum.  GNU ld must match that model before
+Bald is judged against it.
 
 Libraries are produced by both linkers, then consumed in all four GNU/Bald
 producer-consumer combinations.  This checks the candidate's DSO writer and
@@ -113,21 +118,39 @@ def dso_source(dso):
         f"  mov ${dso['root_value']}, %eax",
         "  ret",
         f".size root_{index}, .-root_{index}",
-        ".data",
-        ".p2align 3",
-        f".globl common_{index}",
-        f".type common_{index}, @object",
-        f".size common_{index}, 8",
-        f"common_{index}:",
-        f"  .quad {dso['root_value']}",
-        ".section .text.probe,\"ax\",@progbits",
-        ".p2align 4",
-        f".globl probe_{index}",
-        f".type probe_{index}, @function",
-        f"probe_{index}:",
-        "  push %r12",
-        f"  mov ${dso['probe_value']}, %r12d",
     ]
+    for alias in dso["aliases"]:
+        target = alias["target"]
+        lines.extend(
+            (
+                ".section .text.root,\"ax\",@progbits",
+                ".p2align 4",
+                f".globl root_{target}",
+                f".type root_{target}, @function",
+                f"root_{target}:",
+                f"  mov ${alias['value']}, %eax",
+                "  ret",
+                f".size root_{target}, .-root_{target}",
+            )
+        )
+    lines.extend(
+        (
+            ".data",
+            ".p2align 3",
+            f".globl common_{index}",
+            f".type common_{index}, @object",
+            f".size common_{index}, 8",
+            f"common_{index}:",
+            f"  .quad {dso['root_value']}",
+            ".section .text.probe,\"ax\",@progbits",
+            ".p2align 4",
+            f".globl probe_{index}",
+            f".type probe_{index}, @function",
+            f"probe_{index}:",
+            "  push %r12",
+            f"  mov ${dso['probe_value']}, %r12d",
+        )
+    )
     for edge_index, edge in enumerate(dso["edges"]):
         target = edge["target"]
         if edge["weak"]:
@@ -282,6 +305,13 @@ def naked_reference_source(plan):
 """
 
 
+def duplicate_naked_reference_source(plan):
+    return f"""\
+.globl root_{plan['duplicate_naked_target']}
+.section .note.GNU-stack,"",@progbits
+"""
+
+
 def expand_loaded(dsos, loaded, start):
     pending = [start]
     while pending:
@@ -299,6 +329,8 @@ def model(
     strong_roots,
     naked_position,
     naked_target,
+    duplicate_naked_position,
+    duplicate_naked_target,
     weak_definition_position,
     definition_position,
     definition_target,
@@ -344,6 +376,10 @@ def model(
             name = f"root_{naked_target}"
             if name not in resolved:
                 add_cause(name, "program")
+        if position == duplicate_naked_position:
+            name = f"root_{duplicate_naked_target}"
+            if name not in resolved:
+                add_cause(name, "program")
         if definition_target is not None and position == weak_definition_position:
             name = f"root_{definition_target}"
             resolved.add(name)
@@ -376,6 +412,7 @@ def model(
             f"probe_{dso['index']}",
             f"common_{dso['index']}",
         }
+        definitions.update(f"root_{alias['target']}" for alias in dso["aliases"])
         hits = definitions & unresolved
         keep = not occurrence["as_needed"] or bool(hits)
         if not keep:
@@ -470,11 +507,29 @@ def checksum(plan):
     return total & 255
 
 
+def loaded_dso_mentions_root(plan, target):
+    """Whether the runtime DSO closure has a dynamic symbol named root_TARGET."""
+    for index in plan["loaded"]:
+        dso = plan["dsos"][index]
+        if dso["index"] == target:
+            return True
+        if any(alias["target"] == target for alias in dso["aliases"]):
+            return True
+        if any(edge["target"] == target for edge in dso["edges"]):
+            return True
+    return False
+
+
 def generate(case, rng):
-    count = rng.randint(4, 7)
+    # Four to seven DSOs participate in the arbitrary reference/dependency
+    # graph. One further ordinary DSO is reserved from incoming dependency
+    # edges so COMMON always has a provider that cannot become only indirect.
+    graph_count = rng.randint(5, 8)
+    dependency_count = graph_count - 1
+    count = graph_count + 2
     dsos = []
     for index in range(count):
-        later = list(range(index + 1, count))
+        later = list(range(index + 1, dependency_count))
         targets = rng.sample(later, rng.randint(0, min(2, len(later))))
         dsos.append(
             {
@@ -490,8 +545,22 @@ def generate(case, rng):
                     for target in sorted(targets)
                 ],
                 "needed": [],
+                "aliases": [],
             }
         )
+
+    # Keep one primary/alternate pair outside the ordinary reference and
+    # DT_NEEDED graphs. Both export the primary's root with the same value, so
+    # a naked UND between their occurrences isolates positional provider
+    # selection and dynsym emission without perturbing runtime checksums.
+    duplicate_naked_target = graph_count
+    duplicate_naked_provider = graph_count + 1
+    dsos[duplicate_naked_provider]["aliases"].append(
+        {
+            "target": duplicate_naked_target,
+            "value": dsos[duplicate_naked_target]["root_value"],
+        }
+    )
 
     # The input dependency graph has its own topological order, independent of
     # final command-line order. That admits both forward and backward
@@ -521,7 +590,7 @@ def generate(case, rng):
         index = dso["index"]
         eligible = [
             target
-            for target in range(count)
+            for target in range(dependency_count)
             if build_rank[target] < build_rank[index] and indirect_safe[target]
         ]
         selected = {
@@ -550,8 +619,12 @@ def generate(case, rng):
         dsos[index]["needed"] = sorted(needed)
         pending.extend(needed)
 
-    strong_roots = sorted(rng.sample(range(count), rng.randint(1, min(3, count))))
-    weak_candidates = [index for index in range(count) if index not in strong_roots]
+    strong_roots = sorted(
+        rng.sample(range(graph_count), rng.randint(1, min(3, graph_count)))
+    )
+    weak_candidates = [
+        index for index in range(graph_count) if index not in strong_roots
+    ]
     weak_roots = sorted(
         rng.sample(weak_candidates, rng.randint(0, min(3, len(weak_candidates))))
     )
@@ -560,7 +633,10 @@ def generate(case, rng):
     # still has a possible later provider, then insert repeated occurrences at
     # arbitrary positions. Modes belong to occurrences, not libraries.
     occurrences = [
-        {"dso": index, "as_needed": rng.random() < 0.7}
+        {
+            "dso": index,
+            "as_needed": True if index >= graph_count else rng.random() < 0.7,
+        }
         for index in range(count)
     ]
     # Bias dependency chains toward the repeat-specific activation state. The
@@ -582,7 +658,7 @@ def generate(case, rng):
             {"dso": bridge, "as_needed": True},
         ]
     for _ in range(rng.randint(1, min(4, count))):
-        repeated = rng.randrange(count)
+        repeated = rng.randrange(graph_count)
         # A retained repeat introduces that DSO's strong imports again. Keep
         # repeats with such imports before their ordered base occurrence, so
         # the base occurrences of all providers remain later and GNU has a
@@ -659,7 +735,7 @@ def generate(case, rng):
     # The executable oracle here varies successful retention and fallback.
     common_candidates = [
         index
-        for index in range(count)
+        for index in range(graph_count)
         if all(index not in dso["needed"] for dso in dsos)
     ]
     common_target = rng.choice(common_candidates)
@@ -707,6 +783,24 @@ def generate(case, rng):
     if naked_target in weak_roots:
         weak_roots.remove(naked_target)
     naked_position = rng.randint(0, len(occurrences))
+    duplicate_primary_position = next(
+        position
+        for position, occurrence in enumerate(occurrences)
+        if occurrence["dso"] == duplicate_naked_target
+    )
+    duplicate_provider_position = next(
+        position
+        for position, occurrence in enumerate(occurrences)
+        if occurrence["dso"] == duplicate_naked_provider
+    )
+    duplicate_naked_placement = rng.randrange(3)
+    duplicate_naked_position = (
+        duplicate_primary_position
+        if duplicate_naked_placement == 0
+        else duplicate_provider_position
+        if duplicate_naked_placement == 1
+        else len(occurrences)
+    )
 
     (
         retained,
@@ -724,6 +818,8 @@ def generate(case, rng):
         strong_roots,
         naked_position,
         naked_target,
+        duplicate_naked_position,
+        duplicate_naked_target,
         weak_definition_position,
         definition_position,
         definition_target,
@@ -738,6 +834,10 @@ def generate(case, rng):
         "regular_archive": regular_archive,
         "naked_position": naked_position,
         "naked_target": naked_target,
+        "duplicate_naked_position": duplicate_naked_position,
+        "duplicate_naked_target": duplicate_naked_target,
+        "duplicate_naked_provider": duplicate_naked_provider,
+        "duplicate_naked_placement": duplicate_naked_placement,
         "weak_definition_position": weak_definition_position,
         "definition_position": definition_position,
         "definition_target": definition_target,
@@ -879,6 +979,26 @@ def generate(case, rng):
         "naked_undefined_resolved_later": (
             definition_target == naked_target and naked_position < definition_position
         ),
+        "naked_dynsym_undefined": (
+            definition_target != naked_target
+            and loaded_dso_mentions_root(plan, naked_target)
+        ),
+        "naked_dynsym_omitted": (
+            definition_target != naked_target
+            and not loaded_dso_mentions_root(plan, naked_target)
+        ),
+        "naked_distinct_first_provider": (
+            duplicate_naked_target in retained_at
+            and duplicate_naked_provider not in retained_at
+        ),
+        "naked_distinct_alternate_provider": (
+            duplicate_naked_target not in retained_at
+            and duplicate_naked_provider in retained_at
+        ),
+        "naked_after_distinct_providers": (
+            duplicate_naked_target not in retained_at
+            and duplicate_naked_provider not in retained_at
+        ),
         "regular_definition": definition_target is not None,
         "final_weak_definition": definition_target is not None and definition_weak,
         "regular_reference_before_definition": (
@@ -951,6 +1071,10 @@ def generate(case, rng):
     write(case / "main.s", main_source())
     write(case / "regular.s", regular_source(plan))
     write(case / "naked-reference.s", naked_reference_source(plan))
+    write(
+        case / "duplicate-naked-reference.s",
+        duplicate_naked_reference_source(plan),
+    )
     if definition_target is not None:
         write(case / "definition.s", definition_source(plan))
     if weak_definition_position is not None:
@@ -1017,6 +1141,17 @@ def needed(path, case):
     return re.findall(r"\(NEEDED\).*?\[([^]]+)\]", text)
 
 
+def dynamic_symbols(path, case):
+    result = run(["readelf", "--dyn-syms", "-W", path], cwd=case)
+    require_success(result, f"reading dynamic symbols from {path}")
+    symbols = {}
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        fields = line.split()
+        if len(fields) >= 8 and fields[0].endswith(":"):
+            symbols[fields[7].split("@", 1)[0]] = fields[6]
+    return symbols
+
+
 def link_and_check(case, bald, plan, producer, consumer, loader):
     candidate = producer == "bald" or consumer == "bald"
     linker = ["ld"] if consumer == "gnu" else [bald, "--no-fork"]
@@ -1039,6 +1174,8 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
             command.append("libregular.a" if plan["regular_archive"] else "regular.o")
         if position == plan["naked_position"]:
             command.append("naked-reference.o")
+        if position == plan["duplicate_naked_position"]:
+            command.append("duplicate-naked-reference.o")
         if position == plan["weak_definition_position"]:
             command.append("weak-definition.o")
         if position == plan["definition_position"]:
@@ -1058,6 +1195,8 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         command.append("libregular.a" if plan["regular_archive"] else "regular.o")
     if plan["naked_position"] == len(plan["occurrences"]):
         command.append("naked-reference.o")
+    if plan["duplicate_naked_position"] == len(plan["occurrences"]):
+        command.append("duplicate-naked-reference.o")
     if plan["weak_definition_position"] == len(plan["occurrences"]):
         command.append("weak-definition.o")
     if plan["definition_position"] == len(plan["occurrences"]):
@@ -1082,6 +1221,37 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
             f"expected {expected_needed}"
         )
 
+    duplicate_name = f"root_{plan['duplicate_naked_target']}"
+    actual_symbols = dynamic_symbols(output, case)
+    if plan["definition_target"] != plan["naked_target"]:
+        naked_name = f"root_{plan['naked_target']}"
+        expected_naked_undefined = loaded_dso_mentions_root(
+            plan, plan["naked_target"]
+        )
+        actual_naked_index = actual_symbols.get(naked_name)
+        if (expected_naked_undefined and actual_naked_index != "UND") or (
+            not expected_naked_undefined and actual_naked_index is not None
+        ):
+            error = Finding if candidate else HarnessError
+            raise error(
+                f"{producer}-libs/{consumer}-link dynsym {naked_name} is "
+                f"{actual_naked_index!r}, expected "
+                f"{'UND' if expected_naked_undefined else 'omitted'}"
+            )
+    expected_undefined = loaded_dso_mentions_root(
+        plan, plan["duplicate_naked_target"]
+    )
+    actual_index = actual_symbols.get(duplicate_name)
+    if (expected_undefined and actual_index != "UND") or (
+        not expected_undefined and actual_index is not None
+    ):
+        error = Finding if candidate else HarnessError
+        raise error(
+            f"{producer}-libs/{consumer}-link dynsym {duplicate_name} is "
+            f"{actual_index!r}, expected "
+            f"{'UND' if expected_undefined else 'omitted'}"
+        )
+
     result = run([output], cwd=case, candidate=candidate)
     if result.returncode != plan["expected_exit"]:
         error = Finding if candidate else HarnessError
@@ -1102,6 +1272,7 @@ def fuzz_case(case, bald, rng, loader):
     assemble(case, "main.s", "main.o")
     assemble(case, "regular.s", "regular.o")
     assemble(case, "naked-reference.s", "naked-reference.o")
+    assemble(case, "duplicate-naked-reference.s", "duplicate-naked-reference.o")
     if plan["definition_target"] is not None:
         assemble(case, "definition.s", "definition.o")
     if plan["weak_definition_position"] is not None:

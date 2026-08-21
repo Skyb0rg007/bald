@@ -50,6 +50,70 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 347): loaded DSO references publish naked imports
+
+Round 346 made naked strong undefined symbol-table entries positional, but its
+dynamic-symbol rule was too narrow. It appended the executable's `GLOBAL/UND`
+entry only when an explicit defining DSO survived. GNU also publishes that
+entry when any DSO in the runtime dependency closure merely references the
+name, including a weak undefined reference. The defining DSO selected by final
+resolution may have been dropped earlier, or there may be no defining DSO at
+all. Conversely, a naked executable entry mentioned by no loaded DSO is still
+omitted. A shared-library output always publishes its own naked strong
+undefined entries because the process that will load it is not known yet;
+round 346 had incorrectly applied the executable omission rule there too.
+
+The expanded semantic oracle exposed the distinction by reserving two isolated
+DSOs that define the same name and placing a naked strong entry before, between
+or after them. It now checks `.dynsym` in all four GNU/Bald producer-consumer
+combinations as well as `DT_NEEDED` and runtime behavior. The first longer run
+correctly stopped as a harness error: a retained DSO weakly imported the
+ordinary naked name, so GNU emitted it even though its defining provider was
+dropped. Small direct and transitive GNU probes established the actual
+loaded-DSO rule before the oracle was corrected.
+
+Resolution now preserves the sparse set of unrelocated strong undefined
+symbol-table candidates even if no input DSO defines them. After positional
+dependency selection, dynamic layout follows explicit `DT_NEEDED` edges and
+intersects those candidates with both definitions and references in the
+runtime DSO closure. That closure walk is fully lazy: ordinary links with no
+naked candidates do not allocate or traverse it. The dynamic writer consults
+the retained strong-reference bit so a candidate without any DSO definition
+is emitted as `GLOBAL/UND`, not mistaken for a weak import.
+
+The deterministic integration fixture pins the dropped-first-provider plus
+retained-weak-observer order, an observer with no defining DSO anywhere, a
+weak observer reached only through another DSO's `DT_NEEDED`, and the distinct
+later-provider case from round 346. It also pins the unconditional naked import
+in a shared output. Four final campaigns against the exact PGO candidate passed
+2,494 generated graphs / 9,976 crossed executables. Across them, 875 naked
+entries retained the first isolated provider, 861 retained the alternate, and
+758 arrived after both providers. The ordinary naked name was emitted 2,045
+times and omitted 250 times; the remainder were resolved by later regular
+definitions.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. Its 86-graph as-needed
+campaign reached every new first/alternate/after-both and emitted/omitted
+state. The 77 macOS/SDK/lipo omissions remain loud skips; Mach-O differential
+and corpus runs are also loud on this non-macOS host, and the SECTIONS fuzzer
+remains an explicit skip for an unimplemented feature.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact round-346 source/profile rebuild, the final candidate moves w1
+-0.01%, w5 +0.01%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.00% and w6null
++0.57%; every row is inside the +1.50% ceiling. The shipping binary is
+`f44da5f8e8634031369dd296eed76c5b68409a09921217c6eb84f14cfd3337a4`.
+The performance log is
+`/tmp/bald-as-needed-round347-incumbent-perf-gate.txt`, the four final fuzz
+logs are `/tmp/bald-as-needed-round347-final-{406,407,408,409}.txt`, and the
+full-test log is `/tmp/bald-as-needed-round347-full-test.txt`.
+The exact final-source release-suite log is
+`/tmp/bald-as-needed-round347-post-audit-suite.txt`.
+
 ## Update - 2026-08-21 (round 346): preserve displaced positional symbol history
 
 The expanded `--as-needed` oracle found three more ways that final symbol
