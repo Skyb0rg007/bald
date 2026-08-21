@@ -1336,6 +1336,19 @@ pub fn build_dynamic_shape(
             &mut available_regular_defs,
             &mut unresolved,
         );
+        // A naked strong UND in the executable is enough for GNU ld to stop
+        // diagnosing the same strong UND from a retained DSO, even under
+        // -z defs / --unresolved-symbols=report-all. Keep the DSO demand live
+        // throughout the positional walk so it can still retain a provider
+        // encountered before the naked declaration; only forgive a demand
+        // which remains at the end. Relocation-backed regular imports are not
+        // in `naked_dynamic_imports` and retain their normal diagnostics.
+        for &gidx in &naked_dynamic_imports {
+            let name = resolution.globals[gidx as usize].name;
+            if let Some(demand) = unresolved.get_mut(name) {
+                demand.dso = false;
+            }
+        }
         let report_regular = opts.no_undefined
             || match opts.unresolved {
                 bald_args::Unresolved::Default => !shared,

@@ -50,6 +50,55 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 349): naked declarations close DSO diagnostics
+
+A retained DSO's strong undefined dynsym normally makes an executable link
+fail when no provider is available. GNU makes one narrow exception: a naked
+strong undefined declaration of the same name in a regular object suppresses
+that final DSO-origin diagnostic, even when the regular object follows the DSO
+and even under `-z defs` or `--unresolved-symbols=report-all`. The executable
+publishes the name as `GLOBAL/UND`. A weak regular declaration does not have
+that effect. Bald instead reported `undefined symbol after positional
+--as-needed processing` because the provider-less regular symbol remained a
+`WeakUndef` resolution record and was absent from the positional demand events.
+
+The exception applies only after selection. In the order `observer.so
+provider.so naked.o`, the observer's strong demand must still retain the
+as-needed provider before the later naked declaration forgives any demand left
+unresolved. Dynamic layout now keeps that demand active through the complete
+left-to-right walk and clears only its DSO diagnostic bit at the end. Regular
+relocation diagnostics and the existing indirect-provider / “DSO missing from
+command line” rule remain unchanged. The direct retained DSO still supplies
+metadata: an OBJECT declaration observed as FUNC is emitted as FUNC; focused
+GNU/Bald probes also matched for TLS and GNU-IFUNC declarations.
+
+The deterministic integration case puts the strong observer before the naked
+object, enables `--unresolved-symbols=report-all`, and checks the retained
+dependency plus `FUNC/GLOBAL/UND` dynsym entry. The semantic as-needed oracle
+now builds an isolated strong-FUNC observer with no provider in every graph,
+places a naked OBJECT declaration after it, crosses libraries and final links
+between GNU and Bald, checks the resulting symbol, and executes the output.
+Four final campaigns against the exact PGO candidate passed 1,165 generated
+graphs / 4,660 crossed executables; the new `orphan_strong_naked` state was
+exercised 1,165 times. The full gate's independent campaign added 79 graphs.
+
+The full repository gate is green with 218 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases executing
+under Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo test
+omissions, both Mach-O differential skips, the unimplemented SECTIONS fuzzer,
+and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `b75d359` source/profile rebuild, the final candidate moves w1
++0.00%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.02% and w6null
++0.00%; every row is inside the +1.50% ceiling. The shipping binary is
+`1153e2cecb939b814c10686bd4f371db1f7b947820a5ac27bada3d02f9217ac9`.
+The performance log is `/tmp/bald-as-needed-round349-perf-gate.txt`, the four
+final fuzz logs are `/tmp/bald-as-needed-round349-final-{418,419,420,421}.txt`,
+and the full-gate log is `/tmp/bald-as-needed-round349-full-gate.txt`.
+
 ## Update - 2026-08-21 (round 348): retained DSOs determine undefined-symbol metadata
 
 Round 347 made naked strong undefined names participate when a loaded DSO

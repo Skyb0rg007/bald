@@ -34,6 +34,10 @@ name.  This checks which provider survives and whether the import appears in
 definition/reference is FUNC, so a retained direct DSO must supply the emitted
 type rather than resolution's first, possibly dropped provider. A transitive
 reference makes the name participate but leaves the regular OBJECT type.
+Every case also retains an isolated DSO with a naked strong FUNC import, then
+supplies only a later naked OBJECT declaration from the executable. GNU keeps
+the DSO demand live for provider selection but forgives it if none exists and
+publishes the executable declaration with the direct DSO's type.
 
 Every library otherwise exports a unique root, probe, and common candidate; a
 probe may call roots in later libraries through strong or weak references.
@@ -320,6 +324,22 @@ def duplicate_naked_reference_source(plan):
     return f"""\
 .globl root_{plan['duplicate_naked_target']}
 .type root_{plan['duplicate_naked_target']}, @object
+.section .note.GNU-stack,"",@progbits
+"""
+
+
+def orphan_naked_reference_source():
+    return """\
+.globl orphan_naked
+.type orphan_naked, @object
+.section .note.GNU-stack,"",@progbits
+"""
+
+
+def orphan_observer_source():
+    return """\
+.globl orphan_naked
+.type orphan_naked, @function
 .section .note.GNU-stack,"",@progbits
 """
 
@@ -993,6 +1013,7 @@ def generate(case, rng):
             for root in strong_roots
         ),
         "regular_archive": regular_archive,
+        "orphan_strong_naked": True,
         "naked_strong_undefined": True,
         "naked_undefined_after_provider": any(
             occurrence["dso"] == naked_target
@@ -1100,6 +1121,8 @@ def generate(case, rng):
         case / "duplicate-naked-reference.s",
         duplicate_naked_reference_source(plan),
     )
+    write(case / "orphan-naked-reference.s", orphan_naked_reference_source())
+    write(case / "orphan-observer.s", orphan_observer_source())
     if definition_target is not None:
         write(case / "definition.s", definition_source(plan))
     if weak_definition_position is not None:
@@ -1157,6 +1180,25 @@ def build_libraries(case, bald, producer, plan):
                 f"{producer} {dso['soname']} DT_NEEDED {actual_needed}, "
                 f"expected {expected_needed}"
             )
+    orphan = directory / "liborphan-observer.so"
+    result = run(
+        [
+            *linker,
+            "-shared",
+            "-soname",
+            orphan.name,
+            "-o",
+            orphan,
+            "orphan-observer.o",
+        ],
+        cwd=case,
+        candidate=producer == "bald",
+    )
+    require_success(
+        result,
+        f"building {producer} {orphan.name}",
+        candidate=producer == "bald",
+    )
 
 
 def needed(path, case):
@@ -1234,6 +1276,13 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         command.append("common.o")
     if plan["common_override_position"] == len(plan["occurrences"]):
         command.append("common-override.o")
+    command.extend(
+        (
+            "--no-as-needed",
+            case / producer / "liborphan-observer.so",
+            "orphan-naked-reference.o",
+        )
+    )
     result = run(command, cwd=case, candidate=candidate)
     require_success(
         result,
@@ -1242,6 +1291,7 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
     )
 
     expected_needed = [plan["dsos"][index]["soname"] for index in plan["retained"]]
+    expected_needed.append("liborphan-observer.so")
     actual_needed = needed(output, case)
     if actual_needed != expected_needed:
         error = Finding if candidate else HarnessError
@@ -1252,6 +1302,14 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
 
     duplicate_name = f"root_{plan['duplicate_naked_target']}"
     actual_symbols = dynamic_symbols(output, case)
+    actual_orphan = actual_symbols.get("orphan_naked")
+    expected_orphan = ("FUNC", "GLOBAL", "UND")
+    if actual_orphan != expected_orphan:
+        error = Finding if candidate else HarnessError
+        raise error(
+            f"{producer}-libs/{consumer}-link dynsym orphan_naked is "
+            f"{actual_orphan!r}, expected {expected_orphan!r}"
+        )
     if plan["definition_target"] != plan["naked_target"]:
         naked_name = f"root_{plan['naked_target']}"
         expected_naked_undefined = loaded_dso_mentions_root(
@@ -1314,6 +1372,8 @@ def fuzz_case(case, bald, rng, loader):
     assemble(case, "regular.s", "regular.o")
     assemble(case, "naked-reference.s", "naked-reference.o")
     assemble(case, "duplicate-naked-reference.s", "duplicate-naked-reference.o")
+    assemble(case, "orphan-naked-reference.s", "orphan-naked-reference.o")
+    assemble(case, "orphan-observer.s", "orphan-observer.o")
     if plan["definition_target"] is not None:
         assemble(case, "definition.s", "definition.o")
     if plan["weak_definition_position"] is not None:
