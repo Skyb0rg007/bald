@@ -382,7 +382,7 @@ pub fn scan_prepare(
         // and libc), so per-DSO tasks cap out at 2-3x no matter how many cores
         // are free. Splitting WITHIN a DSO would need the names collected and
         // chunked first, which costs more than the 0.35 ms left to win.
-        let candidates: usize = dsos.iter().map(|d| d.defs.len() + d.undefs.len()).sum();
+        let candidates: usize = dsos.iter().map(|d| d.defs.len() + d.refs.len()).sum();
         if pdbg {
             eprintln!(
                 "scanpre.autoexport: globals={} dso_candidates={} bloom={}",
@@ -436,9 +436,9 @@ pub fn scan_prepare(
                         consider(name);
                     }
                 }
-                for undef in &dso.undefs {
-                    if hit(undef.name) {
-                        consider(undef.name);
+                for reference in &dso.refs {
+                    if reference.kind != bald_dynamic::DsoRefKind::Needed && hit(reference.name) {
+                        consider(reference.name);
                     }
                 }
             }
@@ -447,8 +447,10 @@ pub fn scan_prepare(
                 for name in dso.defs.keys() {
                     consider(name);
                 }
-                for undef in &dso.undefs {
-                    consider(undef.name);
+                for reference in &dso.refs {
+                    if reference.kind != bald_dynamic::DsoRefKind::Needed {
+                        consider(reference.name);
+                    }
                 }
             }
         }
@@ -632,6 +634,37 @@ pub fn scan_pre(
         global_flags: gflags,
         per_file_got,
     })
+}
+
+/// Mark an explicitly supplied DSO and every explicitly supplied library its
+/// own DT_NEEDED list already loads. The latter are available to satisfy
+/// symbols at runtime but do not need duplicate direct DT_NEEDED entries in
+/// this output.
+fn mark_available_dsos(
+    dsos: &[bald_dynamic::SharedObject],
+    start: usize,
+    available: &mut FxHashSet<u32>,
+) -> Vec<u32> {
+    let mut pending = vec![start];
+    let mut added = Vec::new();
+    while let Some(index) = pending.pop() {
+        if !available.insert(index as u32) {
+            continue;
+        }
+        added.push(index as u32);
+        for reference in &dsos[index].refs {
+            if reference.kind != bald_dynamic::DsoRefKind::Needed {
+                continue;
+            }
+            if let Some(provider) = dsos
+                .iter()
+                .position(|dso| dso.soname.as_bytes() == reference.name)
+            {
+                pending.push(provider);
+            }
+        }
+    }
+    added
 }
 
 pub fn build_dynamic_shape(
@@ -1137,8 +1170,14 @@ pub fn build_dynamic_shape(
         // cannot. This is deliberately separate from global symbol binding:
         // resolution still chooses the process-wide definition, while this
         // pass decides only which explicit libraries the loader must map.
+        #[derive(Default)]
+        struct Demand {
+            regular: bool,
+            dsos: Vec<u32>,
+        }
         let mut used_dsos: FxHashSet<u32> = FxHashSet::default();
-        let mut unresolved: FxHashSet<&'static [u8]> = FxHashSet::default();
+        let mut available_dsos: FxHashSet<u32> = FxHashSet::default();
+        let mut unresolved: FxHashMap<&'static [u8], Demand> = FxHashMap::default();
         for &gidx in &import_order {
             let g = &resolution.globals[gidx as usize];
             if let Definition::Dynamic {
@@ -1146,24 +1185,75 @@ pub fn build_dynamic_shape(
             } = g.def
                 && dso != bald_resolve::NO_DSO
             {
-                unresolved.insert(g.name);
+                unresolved.entry(g.name).or_default().regular = true;
             }
         }
         for (i, dso) in dsos.iter().enumerate() {
-            let keep = !dso.as_needed || unresolved.iter().any(|name| dso.defs.contains_key(*name));
+            // A DSO-demand retains this candidate only when no already-needed
+            // library names the candidate as its own dependency. A regular
+            // object demand always makes the dependency direct. This is GNU
+            // ld's --as-needed rule and prevents A -> B from becoming both
+            // A -> B and executable -> B merely because B is repeated later
+            // on the executable's command line.
+            let demanded_directly = unresolved.iter().any(|(name, demand)| {
+                dso.defs.contains_key(*name)
+                    && (demand.regular
+                        || demand.dsos.iter().any(|source| {
+                            !dsos[*source as usize].refs.iter().any(|reference| {
+                                reference.kind == bald_dynamic::DsoRefKind::Needed
+                                    && reference.name == dso.soname.as_bytes()
+                            })
+                        }))
+            });
+            let supplied_transitively = unresolved.iter().any(|(name, demand)| {
+                dso.defs.contains_key(*name)
+                    && !demand.regular
+                    && !demand.dsos.is_empty()
+                    && demand.dsos.iter().all(|source| {
+                        dsos[*source as usize].refs.iter().any(|reference| {
+                            reference.kind == bald_dynamic::DsoRefKind::Needed
+                                && reference.name == dso.soname.as_bytes()
+                        })
+                    })
+            });
+            let keep = !dso.as_needed || demanded_directly;
             if !keep {
+                if supplied_transitively {
+                    let added = mark_available_dsos(dsos, i, &mut available_dsos);
+                    // A newly reachable dependency can satisfy demands from
+                    // retained DSOs, including demands recorded before the
+                    // dependency path itself became reachable. Keep regular
+                    // object demands: those intentionally promote an
+                    // indirect dependency to a direct DT_NEEDED entry.
+                    unresolved.retain(|name, demand| {
+                        demand.regular
+                            || !added
+                                .iter()
+                                .any(|provider| dsos[*provider as usize].defs.contains_key(*name))
+                    });
+                }
                 continue;
             }
             used_dsos.insert(i as u32);
-            unresolved.retain(|name| !dso.defs.contains_key(*name));
+            let added = mark_available_dsos(dsos, i, &mut available_dsos);
+            unresolved.retain(|name, demand| {
+                // The direct DSO satisfies both regular and DSO demands. Its
+                // newly reachable dependencies satisfy only DSO demands;
+                // regular demands must still produce a direct dependency.
+                !dso.defs.contains_key(*name)
+                    && (demand.regular
+                        || !added
+                            .iter()
+                            .any(|provider| dsos[*provider as usize].defs.contains_key(*name)))
+            });
 
-            for undef in &dso.undefs {
-                if undef.weak {
+            for reference in &dso.refs {
+                if reference.kind != bald_dynamic::DsoRefKind::Strong {
                     continue;
                 }
                 // A definition in the output itself, or in an already-kept
                 // DSO, satisfies this import without retaining another DSO.
-                let regular = resolution.lookup(undef.name).is_some_and(|g| {
+                let regular = resolution.lookup(reference.name).is_some_and(|g| {
                     matches!(
                         g.def,
                         Definition::Section(_)
@@ -1172,11 +1262,14 @@ pub fn build_dynamic_shape(
                             | Definition::Absolute(_)
                     )
                 });
-                let earlier_dso = used_dsos
+                let available_dso = available_dsos
                     .iter()
-                    .any(|provider| dsos[*provider as usize].defs.contains_key(undef.name));
-                if !regular && !earlier_dso {
-                    unresolved.insert(undef.name);
+                    .any(|provider| dsos[*provider as usize].defs.contains_key(reference.name));
+                if !regular && !available_dso {
+                    let demand = unresolved.entry(reference.name).or_default();
+                    if !demand.dsos.contains(&(i as u32)) {
+                        demand.dsos.push(i as u32);
+                    }
                 }
             }
         }

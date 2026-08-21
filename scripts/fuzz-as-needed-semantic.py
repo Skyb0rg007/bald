@@ -8,6 +8,11 @@ references can retain later DSOs, while its weak references still cannot.
 `--no-as-needed` retains a DSO unconditionally and makes its strong imports
 part of the same forward dependency graph.
 
+Some graph edges are already recorded in the source DSO's own DT_NEEDED list.
+Those providers are loaded transitively and must not also become direct
+dependencies merely because they are repeated later under --as-needed.  A
+strong executable reference still promotes one to a direct dependency.
+
 Each case generates several small libraries in link order.  Every library
 exports a unique root and probe; a probe may call roots in later libraries
 through strong or weak references.  The executable likewise calls some probes
@@ -173,11 +178,24 @@ def main_source(plan):
     return "\n".join(lines) + "\n"
 
 
+def expand_loaded(dsos, loaded, start):
+    pending = [start]
+    while pending:
+        index = pending.pop()
+        if index in loaded:
+            continue
+        loaded.add(index)
+        pending.extend(
+            edge["target"] for edge in dsos[index]["edges"] if edge["prelinked"]
+        )
+
+
 def model(dsos, strong_roots):
     unresolved = {f"probe_{index}" for index in strong_roots}
     causes = {name: "program" for name in unresolved}
     resolved = set()
     retained = []
+    loaded = set()
     reasons = {}
     for dso in dsos:
         definitions = {f"root_{dso['index']}", f"probe_{dso['index']}"}
@@ -193,32 +211,41 @@ def model(dsos, strong_roots):
             if all(causes[name] == "dso" for name in hits)
             else "program"
         )
+        expand_loaded(dsos, loaded, dso["index"])
         resolved.update(definitions)
         unresolved.difference_update(definitions)
         for name in definitions:
             causes.pop(name, None)
+        # A provider newly reachable through this DSO's own DT_NEEDED list
+        # satisfies prior DSO demands without becoming a direct dependency.
+        # A program demand remains: GNU promotes that provider to direct.
+        for provider in loaded:
+            name = f"root_{provider}"
+            if causes.get(name) == "dso":
+                unresolved.discard(name)
+                causes.pop(name, None)
         for edge in dso["edges"]:
-            if not edge["weak"]:
+            if not edge["weak"] and not edge["prelinked"]:
                 name = f"root_{edge['target']}"
-                if name not in resolved:
+                if name not in resolved and edge["target"] not in loaded:
                     unresolved.add(name)
                     causes.setdefault(name, "dso")
-    return retained, reasons
+    return retained, reasons, sorted(loaded)
 
 
 def checksum(plan):
     dsos = plan["dsos"]
-    retained = set(plan["retained"])
+    loaded = set(plan["loaded"])
     total = 0
     for index in plan["strong_roots"]:
         dso = dsos[index]
         value = dso["probe_value"]
         for edge in dso["edges"]:
-            if not edge["weak"] or edge["target"] in retained:
+            if not edge["weak"] or edge["target"] in loaded:
                 value += dsos[edge["target"]]["root_value"]
         total += (index % 7 + 1) * value
     for index in plan["weak_roots"]:
-        if index in retained:
+        if index in loaded:
             total += (index % 5 + 3) * dsos[index]["root_value"]
     return total & 255
 
@@ -237,23 +264,52 @@ def generate(case, rng):
                 "root_value": rng.randint(3, 40),
                 "probe_value": rng.randint(41, 90),
                 "edges": [
-                    {"target": target, "weak": rng.random() < 0.4}
+                    {
+                        "target": target,
+                        "weak": rng.random() < 0.4,
+                        "prelinked": False,
+                    }
                     for target in sorted(targets)
                 ],
             }
         )
+
+    # A prelinked edge becomes a DT_NEEDED entry in the source DSO. It may be a
+    # weak reference: --no-as-needed can record that provider even though the
+    # reference alone would not retain it. If a transitively loaded target has
+    # strong imports of its own, prelink those too; GNU rejects an undeclared
+    # strong dependency there rather than deciding another --as-needed edge
+    # for the indirectly loaded library.
+    for dso in dsos:
+        for edge in dso["edges"]:
+            edge["prelinked"] = rng.random() < 0.35
+    changed = True
+    while changed:
+        changed = False
+        indirect = {
+            edge["target"]
+            for dso in dsos
+            for edge in dso["edges"]
+            if edge["prelinked"]
+        }
+        for index in indirect:
+            for edge in dsos[index]["edges"]:
+                if not edge["weak"] and not edge["prelinked"]:
+                    edge["prelinked"] = True
+                    changed = True
 
     strong_roots = sorted(rng.sample(range(count), rng.randint(1, min(3, count))))
     weak_candidates = [index for index in range(count) if index not in strong_roots]
     weak_roots = sorted(
         rng.sample(weak_candidates, rng.randint(0, min(3, len(weak_candidates))))
     )
-    retained, retention_reasons = model(dsos, strong_roots)
+    retained, retention_reasons, loaded = model(dsos, strong_roots)
     plan = {
         "dsos": dsos,
         "strong_roots": strong_roots,
         "weak_roots": weak_roots,
         "retained": retained,
+        "loaded": loaded,
         "retention_reasons": retention_reasons,
     }
     plan["expected_exit"] = checksum(plan)
@@ -277,8 +333,38 @@ def generate(case, rng):
         ),
         "weak_dso_provider_dropped": any(
             dso["index"] in retained
-            and any(edge["weak"] and edge["target"] not in retained for edge in dso["edges"])
+            and any(edge["weak"] and edge["target"] not in loaded for edge in dso["edges"])
             for dso in dsos
+        ),
+        "input_needed_edge": any(
+            edge["prelinked"] for dso in dsos for edge in dso["edges"]
+        ),
+        "weak_input_needed_edge": any(
+            edge["weak"] and edge["prelinked"]
+            for dso in dsos
+            for edge in dso["edges"]
+        ),
+        "input_needed_chain": any(
+            edge["prelinked"]
+            and any(next_edge["prelinked"] for next_edge in dsos[edge["target"]]["edges"])
+            for dso in dsos
+            for edge in dso["edges"]
+        ),
+        "indirect_provider_not_direct": bool(set(loaded) - set(retained)),
+        "program_promotes_indirect": any(
+            index in strong_roots
+            and index in retained
+            and any(
+                source["index"] in loaded
+                and edge["prelinked"]
+                and edge["target"] == index
+                for source in dsos
+                for edge in source["edges"]
+            )
+            for index in range(count)
+        ),
+        "weak_program_resolved_indirectly": any(
+            index in loaded and index not in retained for index in weak_roots
         ),
     }
     for dso in dsos:
@@ -297,19 +383,29 @@ def build_libraries(case, bald, producer, plan):
     directory = case / producer
     directory.mkdir()
     linker = ["ld"] if producer == "gnu" else [bald, "--no-fork"]
-    for dso in plan["dsos"]:
+    for dso in reversed(plan["dsos"]):
         index = dso["index"]
         output = directory / dso["soname"]
+        command = [
+            *linker,
+            "-shared",
+            "-soname",
+            dso["soname"],
+            "-rpath",
+            "$ORIGIN",
+            "-o",
+            output,
+            f"dso_{index}.o",
+        ]
+        expected_needed = []
+        for edge in dso["edges"]:
+            if not edge["prelinked"]:
+                continue
+            provider = plan["dsos"][edge["target"]]
+            command.extend(("--no-as-needed", directory / provider["soname"]))
+            expected_needed.append(provider["soname"])
         result = run(
-            [
-                *linker,
-                "-shared",
-                "-soname",
-                dso["soname"],
-                "-o",
-                output,
-                f"dso_{index}.o",
-            ],
+            command,
             cwd=case,
             candidate=producer == "bald",
         )
@@ -318,6 +414,13 @@ def build_libraries(case, bald, producer, plan):
             f"building {producer} {dso['soname']}",
             candidate=producer == "bald",
         )
+        actual_needed = needed(output, case)
+        if actual_needed != expected_needed:
+            error = Finding if producer == "bald" else HarnessError
+            raise error(
+                f"{producer} {dso['soname']} DT_NEEDED {actual_needed}, "
+                f"expected {expected_needed}"
+            )
 
 
 def needed(path, case):

@@ -22,10 +22,17 @@ pub struct DsoSym {
     pub version: Option<&'static [u8]>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DsoRefKind {
+    Strong,
+    Weak,
+    Needed,
+}
+
 #[derive(Clone, Copy)]
-pub struct DsoUndef {
+pub struct DsoRef {
     pub name: &'static [u8],
-    pub weak: bool,
+    pub kind: DsoRefKind,
 }
 
 pub struct SharedObject {
@@ -33,11 +40,10 @@ pub struct SharedObject {
     pub name: String,
     pub soname: String,
     pub defs: FxHashMap<&'static [u8], DsoSym>,
-    /// Names this library REFERENCES (undefined dynsym entries). An
-    /// executable linking against it must export its own regular
-    /// definitions of these names, or the runtime linker can't bind the
-    /// library's references to the executable's copy.
-    pub undefs: Vec<DsoUndef>,
+    /// Dynamic references: strong/weak undefined symbols and DT_NEEDED
+    /// library names. They share one vector so recording dependency edges
+    /// does not grow this hot per-DSO structure.
+    pub refs: Vec<DsoRef>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
     /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
@@ -86,7 +92,7 @@ impl SharedObject {
                 .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
-        let mut undefs: Vec<DsoUndef> = Vec::new();
+        let mut refs: Vec<DsoRef> = Vec::new();
         let mut soname: Option<String> = None;
 
         // Locate the version sections first so dynsym parsing can attach the
@@ -131,9 +137,13 @@ impl SharedObject {
                         if sym.is_undef() {
                             let nm = c_str(strtab, sym.st_name);
                             if !nm.is_empty() {
-                                undefs.push(DsoUndef {
+                                refs.push(DsoRef {
                                     name: nm,
-                                    weak: sym.binding() == STB_WEAK,
+                                    kind: if sym.binding() == STB_WEAK {
+                                        DsoRefKind::Weak
+                                    } else {
+                                        DsoRefKind::Strong
+                                    },
                                 });
                             }
                             continue;
@@ -218,10 +228,23 @@ impl SharedObject {
                         .and_then(|e| data.get(ds..e))
                         .with_context(|| format!("{name}: .dynamic strtab out of range"))?;
                     for d in dyns {
-                        if d.d_tag == DT_SONAME {
-                            soname = Some(
-                                String::from_utf8_lossy(c_str(strtab, d.d_val as u32)).into_owned(),
-                            );
+                        match d.d_tag {
+                            DT_SONAME => {
+                                soname = Some(
+                                    String::from_utf8_lossy(c_str(strtab, d.d_val as u32))
+                                        .into_owned(),
+                                );
+                            }
+                            DT_NEEDED => {
+                                let needed = c_str(strtab, d.d_val as u32);
+                                if !needed.is_empty() {
+                                    refs.push(DsoRef {
+                                        name: needed,
+                                        kind: DsoRefKind::Needed,
+                                    });
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -239,7 +262,7 @@ impl SharedObject {
             soname,
             provides_relr_ver,
             defs,
-            undefs,
+            refs,
             as_needed,
         })
     }

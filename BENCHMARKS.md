@@ -50,6 +50,68 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 341): an indirect dependency should not become direct twice
+
+Round 340 taught the `--as-needed` oracle about strong and weak imports, but
+every generated DSO still entered the final link without dependencies of its
+own. Real inputs already carry `DT_NEEDED` graphs. Repeating one of those
+providers later under `--as-needed` asks a different question: is a direct
+dependency necessary, or will a retained input load it transitively?
+
+The semantic fuzzer now prelinks randomized graph edges while building each
+input DSO. It verifies that both GNU and Bald producers wrote the exact input
+`DT_NEEDED` list, follows one- and multi-hop loaded-library closures, and still
+crosses both producers with both final linkers. Prelinked weak references are
+included too: `--no-as-needed` may record their providers even though the weak
+reference alone would retain nothing. Coverage distinguishes indirect-only
+providers, executable references that promote an indirect provider to direct,
+weak executable references resolved only because another DSO loads the
+provider, and multi-hop input dependency chains.
+
+The first two-library probe found a defect immediately. If retained `A`
+already named `B`, Bald repeated `B` as a direct dependency while GNU emitted
+only `A`; a strong reference from the executable correctly made both direct.
+The widened graph then found the second-order form in three independent seeds:
+a DSO-originated demand for `B` was recorded first, another retained library
+later made `B` transitively reachable, but the stale demand still retained the
+repeated `B` directly.
+
+DSO parsing now records strong undefined names, weak undefined names and input
+`DT_NEEDED` sonames in one tagged vector, preserving the size of the hot
+`SharedObject` structure. Dynamic layout follows explicitly supplied sonames
+through the input dependency closure and tracks whether each demand came from
+a regular object or a retained DSO. Newly reachable providers clear only DSO
+demands; a regular-object demand deliberately survives and promotes the
+provider to direct. A boundary probe also checked the tempting overreach: when
+the transitive provider is not on the final command line, GNU retains an
+explicit alternative exporting the same symbol, and Bald does too.
+
+A deterministic compiler-driver test pins both the stale-demand case and the
+regular-reference promotion. The final implementation passed 1,630 generated
+graphs / 6,520 crossed executables over nine seeds. Those runs included 1,091
+graphs with input dependency edges, 414 with dependency chains, 465 with an
+indirect-but-not-direct provider, 448 with an executable promotion, and 384
+with a weak prelinked edge. The full gate's own 149 graphs reached every
+coverage category again.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-340 source/profile rebuild, the incumbent-profile candidate
+moves w1 -0.08%, w5 -0.01%, w6 +0.04%, w8 +0.04%, w10 +0.01%, musl -0.04%
+and w6null -0.08% — every row far inside the +1.50% ceiling, with no measurable
+performance penalty and no reason to retrain. The shipping binary is
+`28663474162d704ca4be39e0173b5f7b60a4b90a50ce0e4cbcdd0177a7aa956e`.
+The deterministic gate is
+`/tmp/bald-as-needed-round341-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round341-full-test.txt`.
+
 ## Update - 2026-08-21 (round 340): a weak request retained too much, a strong dependency too little
 
 The next unmodelled dynamic-link seam was `--as-needed`. Its fixed test covered
