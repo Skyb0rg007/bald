@@ -21,10 +21,13 @@ occurrence independently switching --as-needed: a dropped early occurrence
 can be retained later, and an already-indirect occurrence can activate its own
 dependencies.  The executable's references live in another positional input,
 randomly either a named object or an extracted archive member, so an early DSO
-cannot see a demand introduced later.  Every library exports a unique root and
-probe; a probe may call roots in later libraries through strong or weak
-references.  The executable likewise calls some probes strongly and observes
-some roots weakly.  An independent one-pass model computes the exact
+cannot see a demand introduced later.  Other regular inputs define a DSO root
+or introduce a tentative COMMON symbol at independent positions.  A late real
+definition cannot undo an already-retained provider, while COMMON optionally
+retains a later real definition.  Every library exports a unique root, probe,
+and common candidate; a probe may call roots in later libraries through strong
+or weak references.  The executable likewise calls some probes strongly and
+observes some roots weakly.  An independent one-pass model computes the exact
 de-duplicated retained-library set and runtime checksum.  GNU ld must match
 that model before Bald is judged against it.
 
@@ -107,6 +110,13 @@ def dso_source(dso):
         f"  mov ${dso['root_value']}, %eax",
         "  ret",
         f".size root_{index}, .-root_{index}",
+        ".data",
+        ".p2align 3",
+        f".globl common_{index}",
+        f".type common_{index}, @object",
+        f".size common_{index}, 8",
+        f"common_{index}:",
+        f"  .quad {dso['root_value']}",
         ".section .text.probe,\"ax\",@progbits",
         ".p2align 4",
         f".globl probe_{index}",
@@ -203,6 +213,28 @@ def regular_source(plan):
     return "\n".join(lines) + "\n"
 
 
+def definition_source(plan):
+    target = plan["definition_target"]
+    return f"""\
+.text
+.p2align 4
+.globl root_{target}
+.type root_{target}, @function
+root_{target}:
+  mov ${plan['dsos'][target]['root_value']}, %eax
+  ret
+.size root_{target}, .-root_{target}
+.section .note.GNU-stack,"",@progbits
+"""
+
+
+def common_source(plan):
+    return f"""\
+.comm common_{plan['common_target']},8,8
+.section .note.GNU-stack,"",@progbits
+"""
+
+
 def expand_loaded(dsos, loaded, start):
     pending = [start]
     while pending:
@@ -213,7 +245,16 @@ def expand_loaded(dsos, loaded, start):
         pending.extend(dsos[index]["needed"])
 
 
-def model(dsos, occurrences, regular_position, strong_roots):
+def model(
+    dsos,
+    occurrences,
+    regular_position,
+    strong_roots,
+    definition_position,
+    definition_target,
+    common_position,
+    common_target,
+):
     unresolved = set()
     causes = {}
     resolved = set()
@@ -225,15 +266,47 @@ def model(dsos, occurrences, regular_position, strong_roots):
     reasons = {}
     retained_at = {}
     repeated_direct = []
-    for position, occurrence in enumerate(occurrences):
+
+    def add_cause(name, cause):
+        unresolved.add(name)
+        causes.setdefault(name, set()).add(cause)
+
+    def clear_cause(name, cause):
+        if name not in causes:
+            return
+        causes[name].discard(cause)
+        if not causes[name]:
+            causes.pop(name)
+            unresolved.discard(name)
+
+    def regular_events(position):
         if position == regular_position:
             for index in strong_roots:
                 name = f"probe_{index}"
                 if name not in resolved:
-                    unresolved.add(name)
-                    causes[name] = "program"
+                    add_cause(name, "program")
+        if definition_target is not None and position == definition_position:
+            name = f"root_{definition_target}"
+            resolved.add(name)
+            unresolved.discard(name)
+            causes.pop(name, None)
+        if position == common_position:
+            name = f"common_{common_target}"
+            if name not in resolved:
+                add_cause(name, "common")
+            # COMMON is a valid fallback for DSO imports after this point, even
+            # while its optional demand remains live for a later real provider.
+            clear_cause(name, "dso")
+            resolved.add(name)
+
+    for position, occurrence in enumerate(occurrences):
+        regular_events(position)
         dso = dsos[occurrence["dso"]]
-        definitions = {f"root_{dso['index']}", f"probe_{dso['index']}"}
+        definitions = {
+            f"root_{dso['index']}",
+            f"probe_{dso['index']}",
+            f"common_{dso['index']}",
+        }
         hits = definitions & unresolved
         keep = not occurrence["as_needed"] or bool(hits)
         if not keep:
@@ -249,9 +322,7 @@ def model(dsos, occurrences, regular_position, strong_roots):
                     activations.append(position)
                 for provider in available:
                     name = f"root_{provider}"
-                    if causes.get(name) == "dso":
-                        unresolved.discard(name)
-                        causes.pop(name, None)
+                    clear_cause(name, "dso")
             continue
         if dso["index"] in retained_at:
             repeated_direct.append(position)
@@ -260,13 +331,17 @@ def model(dsos, occurrences, regular_position, strong_roots):
             deep_promotions.append(dso["index"])
         retained.append(dso["index"])
         retained_at[dso["index"]] = position
-        reasons[dso["index"]] = (
-            "unconditional"
-            if not occurrence["as_needed"]
-            else "dso"
-            if all(causes[name] == "dso" for name in hits)
-            else "program"
-        )
+        hit_causes = set().union(*(causes[name] for name in hits)) if hits else set()
+        if not occurrence["as_needed"]:
+            reasons[dso["index"]] = "unconditional"
+        elif hit_causes == {"dso"}:
+            reasons[dso["index"]] = "dso"
+        elif hit_causes == {"common"}:
+            reasons[dso["index"]] = "common"
+        elif hit_causes == {"program"}:
+            reasons[dso["index"]] = "program"
+        else:
+            reasons[dso["index"]] = "mixed"
         expand_loaded(dsos, loaded, dso["index"])
         available.add(dso["index"])
         available.update(dso["needed"])
@@ -279,15 +354,13 @@ def model(dsos, occurrences, regular_position, strong_roots):
         # A program demand remains: GNU promotes that provider to direct.
         for provider in available:
             name = f"root_{provider}"
-            if causes.get(name) == "dso":
-                unresolved.discard(name)
-                causes.pop(name, None)
+            clear_cause(name, "dso")
         for edge in dso["edges"]:
             if not edge["weak"] and edge["target"] not in available:
                 name = f"root_{edge['target']}"
                 if name not in resolved:
-                    unresolved.add(name)
-                    causes.setdefault(name, "dso")
+                    add_cause(name, "dso")
+    regular_events(len(occurrences))
     return (
         retained,
         reasons,
@@ -303,16 +376,25 @@ def model(dsos, occurrences, regular_position, strong_roots):
 def checksum(plan):
     dsos = plan["dsos"]
     loaded = set(plan["loaded"])
+    regular_roots = (
+        {plan["definition_target"]}
+        if plan["definition_target"] is not None
+        else set()
+    )
     total = 0
     for index in plan["strong_roots"]:
         dso = dsos[index]
         value = dso["probe_value"]
         for edge in dso["edges"]:
-            if not edge["weak"] or edge["target"] in loaded:
+            if (
+                not edge["weak"]
+                or edge["target"] in loaded
+                or edge["target"] in regular_roots
+            ):
                 value += dsos[edge["target"]]["root_value"]
         total += (index % 7 + 1) * value
     for index in plan["weak_roots"]:
-        if index in loaded:
+        if index in loaded or index in regular_roots:
             total += (index % 5 + 3) * dsos[index]["root_value"]
     return total & 255
 
@@ -452,6 +534,51 @@ def generate(case, rng):
             },
         )
 
+    # Exercise regular definitions that arrive before a requester, between a
+    # requester and provider, or after the provider was already retained. A
+    # no-as-needed requester at the front makes the ordering observable; the
+    # generated definition returns the same value as the DSO root so runtime
+    # semantics stay comparable whichever definition wins.
+    definition_edges = [
+        (dso["index"], edge["target"])
+        for dso in dsos
+        for edge in dso["edges"]
+        if not edge["weak"] and edge["target"] not in dso["needed"]
+    ]
+    definition_target = None
+    definition_source_dso = None
+    definition_position = None
+    if definition_edges and rng.random() < 0.85:
+        definition_source_dso, definition_target = rng.choice(definition_edges)
+        occurrences.insert(
+            0, {"dso": definition_source_dso, "as_needed": False}
+        )
+        first_provider = next(
+            position
+            for position, occurrence in enumerate(occurrences)
+            if occurrence["dso"] == definition_target
+        )
+        placement = rng.randrange(3)
+        if placement == 0:
+            definition_position = 0
+        elif placement == 1:
+            definition_position = rng.randint(1, first_provider)
+        else:
+            definition_position = rng.randint(first_provider + 1, len(occurrences))
+
+    # COMMON is an independent optional demand for a real definition. Keep its
+    # provider out of the input DT_NEEDED graph: an early dropped provider that
+    # later becomes only indirect makes GNU reject the link as "DSO missing
+    # from command line", a deterministic error case covered by integration.
+    # The executable oracle here varies successful retention and fallback.
+    common_candidates = [
+        index
+        for index in range(count)
+        if all(index not in dso["needed"] for dso in dsos)
+    ]
+    common_target = rng.choice(common_candidates)
+    common_position = rng.randint(0, len(occurrences))
+
     # The regular object carrying all executable DSO references is itself a
     # positional input. Keep at least one occurrence of every strongly needed
     # provider at or after it so the final link is valid, while allowing
@@ -476,12 +603,26 @@ def generate(case, rng):
         activations,
         retained_at,
         repeated_direct,
-    ) = model(dsos, occurrences, regular_position, strong_roots)
+    ) = model(
+        dsos,
+        occurrences,
+        regular_position,
+        strong_roots,
+        definition_position,
+        definition_target,
+        common_position,
+        common_target,
+    )
     plan = {
         "dsos": dsos,
         "occurrences": occurrences,
         "regular_position": regular_position,
         "regular_archive": regular_archive,
+        "definition_position": definition_position,
+        "definition_target": definition_target,
+        "definition_source_dso": definition_source_dso,
+        "common_position": common_position,
+        "common_target": common_target,
         "build_order": build_order,
         "strong_roots": strong_roots,
         "weak_roots": weak_roots,
@@ -604,11 +745,46 @@ def generate(case, rng):
             for root in strong_roots
         ),
         "regular_archive": regular_archive,
+        "regular_definition": definition_target is not None,
+        "definition_before_requester": definition_position == 0,
+        "definition_between_requester_and_provider": (
+            definition_target is not None
+            and definition_position > 0
+            and any(
+                occurrence["dso"] == definition_target
+                for occurrence in occurrences[definition_position:]
+            )
+        ),
+        "definition_after_retained_provider": (
+            definition_target is not None
+            and retained_at.get(definition_target, len(occurrences) + 1)
+            < definition_position
+        ),
+        "definition_suppresses_provider": (
+            definition_target is not None
+            and definition_source_dso in retained_at
+            and retained_at[definition_source_dso] < definition_position
+            and definition_target not in retained_at
+        ),
+        "common_before_provider": any(
+            occurrence["dso"] == common_target
+            for occurrence in occurrences[common_position:]
+        ),
+        "common_after_provider": any(
+            occurrence["dso"] == common_target
+            for occurrence in occurrences[:common_position]
+        ),
+        "common_retains_provider": retention_reasons.get(common_target)
+        in ("common", "mixed"),
+        "common_fallback": common_target not in retained_at,
     }
     for dso in dsos:
         write(case / f"dso_{dso['index']}.s", dso_source(dso))
     write(case / "main.s", main_source())
     write(case / "regular.s", regular_source(plan))
+    if definition_target is not None:
+        write(case / "definition.s", definition_source(plan))
+    write(case / "common.s", common_source(plan))
     write(case / "manifest.json", json.dumps(plan, indent=2) + "\n")
     return plan
 
@@ -688,6 +864,10 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
     for position, occurrence in enumerate(plan["occurrences"]):
         if position == plan["regular_position"]:
             command.append("libregular.a" if plan["regular_archive"] else "regular.o")
+        if position == plan["definition_position"]:
+            command.append("definition.o")
+        if position == plan["common_position"]:
+            command.append("common.o")
         dso = plan["dsos"][occurrence["dso"]]
         command.extend(
             (
@@ -697,6 +877,10 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         )
     if plan["regular_position"] == len(plan["occurrences"]):
         command.append("libregular.a" if plan["regular_archive"] else "regular.o")
+    if plan["definition_position"] == len(plan["occurrences"]):
+        command.append("definition.o")
+    if plan["common_position"] == len(plan["occurrences"]):
+        command.append("common.o")
     result = run(command, cwd=case, candidate=candidate)
     require_success(
         result,
@@ -732,6 +916,9 @@ def fuzz_case(case, bald, rng, loader):
     plan = generate(case, rng)
     assemble(case, "main.s", "main.o")
     assemble(case, "regular.s", "regular.o")
+    if plan["definition_target"] is not None:
+        assemble(case, "definition.s", "definition.o")
+    assemble(case, "common.s", "common.o")
     if plan["regular_archive"]:
         result = run(["ar", "rcs", "libregular.a", "regular.o"], cwd=case)
         require_success(result, "building regular-input archive")

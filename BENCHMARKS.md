@@ -50,6 +50,72 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-21 (round 345): regular definitions and COMMON are positional too
+
+Round 344 made regular undefined references positional, but dynamic layout
+still consulted the final global resolution when a retained DSO introduced a
+strong import. That made a later regular definition visible too early. In the
+GNU ordering `requester.so --as-needed provider.so definition.o`, provider is
+retained because its symbol is demanded when it is encountered; the later
+definition cannot remove an already-emitted dependency. Moving `definition.o`
+between requester and provider suppresses the dependency. Bald incorrectly
+produced that dropped-provider result in both orderings.
+
+GNU probes also pinned the distinct tentative-definition rule. A COMMON symbol
+before an as-needed DSO is an optional demand for the DSO's real definition and
+retains it. COMMON after an already-dropped provider does not revisit it, and
+COMMON remains a valid fallback if no provider exists at all. Treating COMMON
+as either an ordinary definition or an ordinary undefined reference loses one
+of those three behaviours. There is one further diagnostic edge: if the
+dropped provider later becomes visible only through another retained DSO's
+DT_NEEDED, GNU rejects the link as “DSO missing from command line” rather than
+binding COMMON through the indirect path.
+
+The DSO walk now merges regular definitions with its existing positional
+demands. Section definitions are discovered lazily from strong references of
+DSOs that were actually retained; a min-heap schedules only definitions that
+occur later in the input stream. Tentative definitions carry a third,
+non-diagnostic demand cause: their event satisfies DSO-origin imports while
+still preferring a later direct provider. Resolution records one conservative
+per-link COMMON bit in its already-hot sharded pass, so ordinary links never
+scan DSO definitions or regular symbol tables for the uncommon rule. The hot
+DSO-reference path keeps its previous single resolution lookup.
+
+The deterministic fixture covers a definition before and after the provider,
+checks the resulting DT_NEEDED set and executes both outputs. It also pins
+COMMON before/after provider ordering, fallback and the rejected
+indirect-provider case. The semantic oracle now inserts a real root definition
+and an independent COMMON candidate at randomized positions, models program,
+DSO and tentative causes separately, and gives the regular root the same value
+as its DSO counterpart so all four GNU/Bald producer-consumer outputs remain
+executable runtime oracles.
+
+Seven disjoint campaigns passed 994 generated graphs / 3,976 crossed
+executables. They included 682 regular-definition cases: 231 definitions
+before the requester, 280 between requester and a later provider, 190 after an
+already-retained provider and 103 that suppressed the provider. COMMON appeared
+before a provider in 565 cases and after one in 627; it alone retained a
+provider 264 times and remained the final fallback 107 times. The full gate's
+124-graph campaign reached every new state.
+
+The final full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+the exact round-344 shipping binary, the final incumbent-profile candidate
+moves w1 +0.02%, w5 -0.02%, w6 +0.20%, w8 +0.15%, w10 -0.02%, musl +0.12%
+and w6null +0.31% — every row comfortably inside the +1.50% ceiling. The
+shipping binary is
+`7345712df878e4654030507cc2618b64d7c9662fd285cc6cef2b09f3758c299c`.
+The deterministic gate is
+`/tmp/bald-as-needed-round345-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round345-full-test.txt`.
+
 ## Update - 2026-08-21 (round 344): regular inputs introduce demands positionally
 
 Round 343 randomized repeated DSO occurrences, but the executable's references
