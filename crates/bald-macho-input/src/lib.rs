@@ -128,7 +128,7 @@ impl MachoObject {
             return b"";
         }
         let rest = &self.data[base..self.strtab_off + self.strtab_len];
-        let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+        let end = memchr::memchr(0, rest).unwrap_or(rest.len());
         &rest[..end]
     }
 
