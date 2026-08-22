@@ -731,6 +731,7 @@ pub fn write(
     //
     // First in the table because that is where ld64 puts them, and because
     // stabs count as local symbols to anything reading the grouping.
+    let oso_cwd = std::env::current_dir().ok();
     for (oi, obj) in objects.iter().enumerate() {
         if !obj.sections.iter().any(|s| s.segname == "__DWARF") {
             continue;
@@ -773,7 +774,10 @@ pub fn write(
         // N_OSO names the object to read DWARF from. Its value is a timestamp
         // ld64 uses to detect a stale object; 0 disables that check, which is
         // what keeps the output reproducible.
-        let oso = bald_macho_input::oso_path(&obj.name);
+        let oso = oso_cwd.as_deref().map_or_else(
+            || bald_macho_input::oso_path(&obj.name),
+            |cwd| bald_macho_input::oso_path_from_cwd(&obj.name, cwd),
+        );
         let strx = strtab.intern(oso.as_bytes());
         syms.push(Nlist64 {
             n_strx: strx,

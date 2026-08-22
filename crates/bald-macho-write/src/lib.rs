@@ -289,6 +289,7 @@ pub fn build_symtab(
     // against ld64's 17 KB for a two-line program), the sections landed in
     // __DATA while still naming __DWARF, and dsymutil had nothing to read.
     if debug_map && !discard_locals {
+        let oso_cwd = std::env::current_dir().ok();
         // Where an address in an input object's own space ends up here.
         let translate = |oi: usize, value: u64| -> Option<(u8, u64)> {
             let obj: &MachoObject = &objects[oi];
@@ -357,7 +358,10 @@ pub fn build_symtab(
             // N_OSO names the object to read DWARF from. Its value is a
             // timestamp ld64 uses to detect a stale object; 0 disables that
             // check, which is what keeps the output reproducible.
-            let oso = bald_macho_input::oso_path(&obj.name);
+            let oso = oso_cwd.as_deref().map_or_else(
+                || bald_macho_input::oso_path(&obj.name),
+                |cwd| bald_macho_input::oso_path_from_cwd(&obj.name, cwd),
+            );
             let strx = intern(&mut strtab, &mut interned, oso.as_bytes());
             nlists.push(Nlist64 {
                 n_strx: strx,

@@ -1397,6 +1397,23 @@ pub fn oso_path(name: &str) -> String {
     }
 }
 
+/// `oso_path` with a current directory the caller has already resolved.
+///
+/// Debug links emit one N_OSO per object. Resolving the working directory
+/// once avoids a `getcwd` syscall for every relative object name.
+pub fn oso_path_from_cwd(name: &str, cwd: &Path) -> String {
+    let (path, member) = match name.find('(') {
+        Some(i) if name.ends_with(')') => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    let path = Path::new(path);
+    if path.is_absolute() {
+        format!("{}{member}", path.display())
+    } else {
+        format!("{}{member}", cwd.join(path).display())
+    }
+}
+
 pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
     let sect = |name: &str| -> Option<&[u8]> {
         obj.sections
