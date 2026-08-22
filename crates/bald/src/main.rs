@@ -4820,7 +4820,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // pushing from the workers.
     let loaded: Vec<Loaded> = {
         use rayon::prelude::*;
-        paths
+        let pending = paths
             .par_iter()
             .map(|(path, whole, weak)| -> Result<Loaded> {
                 // mmap rather than read: bald_input maps larger files and
@@ -4866,11 +4866,11 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                         .into_iter()
                         .map(|m| (m.name.to_string(), m.data))
                         .collect();
-                    let parsed = mach
-                        .into_par_iter()
-                        // m.data already borrows the archive's mapping.
-                        .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data))
-                        .collect::<Result<Vec<_>>>()?;
+                    let parsed = input::par_collect_ok(
+                        mach.into_par_iter()
+                            // m.data already borrows the archive's mapping.
+                            .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data)),
+                    )?;
                     if !bc.is_empty() {
                         // Whole-archive and -ObjC take every member; otherwise
                         // the fixpoint below decides which are needed.
@@ -4898,8 +4898,8 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                         data,
                     )?))
                 }
-            })
-            .collect::<Result<Vec<_>>>()?
+            });
+        input::par_collect_ok(pending)?
     };
 
     let mut objects = Vec::with_capacity(loaded.len());
@@ -5203,7 +5203,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // position here IS its LC_LOAD_DYLIB ordinal and every bind refers to it.
     let dylibs: Vec<macho_input::MachoDylib> = {
         use rayon::prelude::*;
-        dylib_paths
+        let pending = dylib_paths
             .par_iter()
             .map(|(path, kind, _)| match kind {
                 DylibKind::Binary => macho_input::parse_dylib(path, target_cputype),
@@ -5242,8 +5242,8 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     }
                     Ok(d)
                 }
-            })
-            .collect::<Result<Vec<_>>>()?
+            });
+        input::par_collect_ok(pending)?
     };
     // -sectcreate contents, read before the link so a missing file fails here
     // rather than half way through writing the output.

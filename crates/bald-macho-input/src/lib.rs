@@ -758,6 +758,31 @@ pub fn parse_tbd(
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
+fn tbd_unquote(value: &str) -> &str {
+    let value = value.trim();
+    value
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+        .or_else(|| {
+            value
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+        })
+        .unwrap_or(value)
+}
+
+fn tbd_list(value: &str) -> impl Iterator<Item = &str> {
+    let inner = value
+        .trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(value);
+    inner
+        .split(',')
+        .map(tbd_unquote)
+        .filter(|item| !item.is_empty())
+}
+
 fn parse_tbd_text(
     text: &str,
     arch: Option<&str>,
@@ -789,33 +814,11 @@ fn parse_tbd_text(
     }
     joined.push_str(&text[last..]);
 
-    let unquote = |s: &str| -> String {
-        let s = s.trim();
-        s.strip_prefix('\'')
-            .and_then(|x| x.strip_suffix('\''))
-            .or_else(|| s.strip_prefix('"').and_then(|x| x.strip_suffix('"')))
-            .unwrap_or(s)
-            .to_string()
-    };
-    let list = |v: &str| -> Vec<String> {
-        let inner = v
-            .trim()
-            .strip_prefix('[')
-            .and_then(|x| x.strip_suffix(']'))
-            .unwrap_or(v);
-        inner
-            .split(',')
-            .map(unquote)
-            .filter(|s| !s.is_empty())
-            .collect()
-    };
     // v4 targets are "<arch>-<platform>"; v2/v3 archs are bare arch names.
-    let arch_matches = |entries: &[String]| -> bool {
+    let arch_matches = |entries: &str| -> bool {
         match arch {
             None => true,
-            Some(a) => entries
-                .iter()
-                .any(|t| t == a || t.split('-').next() == Some(a)),
+            Some(a) => tbd_list(entries).any(|t| t == a || t.split('-').next() == Some(a)),
         }
     };
 
@@ -880,10 +883,10 @@ fn parse_tbd_text(
                 .strip_prefix("targets:")
                 .or_else(|| trimmed.strip_prefix("archs:"))
             {
-                document_live = arch_matches(&list(v));
+                document_live = arch_matches(v);
             }
             if let Some(v) = trimmed.strip_prefix("install-name:") {
-                document_install_name = Some(unquote(v));
+                document_install_name = Some(tbd_unquote(v).to_string());
             }
             // A client records these in its LC_LOAD_DYLIB and dyld enforces
             // them at load time. Written dotted-decimal, and a stub may give
@@ -897,10 +900,10 @@ fn parse_tbd_text(
             // accept any version of it.
             if doc_index == 0 {
                 if let Some(v) = trimmed.strip_prefix("current-version:") {
-                    tbd_current = parse_dotted(&unquote(v));
+                    tbd_current = parse_dotted(tbd_unquote(v));
                 }
                 if let Some(v) = trimmed.strip_prefix("compatibility-version:") {
-                    tbd_compat = parse_dotted(&unquote(v));
+                    tbd_compat = parse_dotted(tbd_unquote(v));
                 }
             }
             continue;
@@ -909,8 +912,10 @@ fn parse_tbd_text(
             let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
             if let Some((key, value)) = body.split_once(':') {
                 match key.trim() {
-                    "targets" | "archs" => entry_live = arch_matches(&list(value)),
-                    "libraries" if entry_live => reexported.extend(list(value)),
+                    "targets" | "archs" => entry_live = arch_matches(value),
+                    "libraries" if entry_live => {
+                        reexported.extend(tbd_list(value).map(str::to_string))
+                    }
                     _ => {}
                 }
             }
@@ -926,29 +931,28 @@ fn parse_tbd_text(
             continue;
         };
         match key.trim() {
-            "targets" | "archs" => entry_live = arch_matches(&list(value)),
+            "targets" | "archs" => entry_live = arch_matches(value),
             "symbols" | "weak-symbols" | "weak-def-symbols" | "thread-local-symbols"
                 if entry_live =>
             {
-                exports.extend(
-                    list(value)
-                        .into_iter()
-                        .map(String::into_bytes)
-                        .filter(|n| keep(n)),
-                );
+                for name in tbd_list(value) {
+                    if keep(name.as_bytes()) {
+                        exports.push(name.as_bytes().to_vec());
+                    }
+                }
             }
             "objc-classes" if entry_live => {
-                for n in list(value) {
+                for name in tbd_list(value) {
                     // Only v2 attached the underscore; later versions mean it
                     // literally (see `tbd_version`).
-                    let n = if tbd_version <= 2 {
-                        n.strip_prefix('_').unwrap_or(&n).to_string()
+                    let name = if tbd_version <= 2 {
+                        name.strip_prefix('_').unwrap_or(name)
                     } else {
-                        n
+                        name
                     };
                     for v in [
-                        format!("_OBJC_CLASS_$_{n}").into_bytes(),
-                        format!("_OBJC_METACLASS_$_{n}").into_bytes(),
+                        format!("_OBJC_CLASS_$_{name}").into_bytes(),
+                        format!("_OBJC_METACLASS_$_{name}").into_bytes(),
                     ] {
                         if keep(&v) {
                             exports.push(v);
@@ -957,26 +961,26 @@ fn parse_tbd_text(
                 }
             }
             "objc-ivars" if entry_live => {
-                for n in list(value) {
-                    let n = if tbd_version <= 2 {
-                        n.strip_prefix('_').unwrap_or(&n).to_string()
+                for name in tbd_list(value) {
+                    let name = if tbd_version <= 2 {
+                        name.strip_prefix('_').unwrap_or(name)
                     } else {
-                        n
+                        name
                     };
-                    let v = format!("_OBJC_IVAR_$_{n}").into_bytes();
+                    let v = format!("_OBJC_IVAR_$_{name}").into_bytes();
                     if keep(&v) {
                         exports.push(v);
                     }
                 }
             }
             "objc-eh-types" if entry_live => {
-                for n in list(value) {
-                    let n = if tbd_version <= 2 {
-                        n.strip_prefix('_').unwrap_or(&n).to_string()
+                for name in tbd_list(value) {
+                    let name = if tbd_version <= 2 {
+                        name.strip_prefix('_').unwrap_or(name)
                     } else {
-                        n
+                        name
                     };
-                    let v = format!("_OBJC_EHTYPE_$_{n}").into_bytes();
+                    let v = format!("_OBJC_EHTYPE_$_{name}").into_bytes();
                     if keep(&v) {
                         exports.push(v);
                     }
