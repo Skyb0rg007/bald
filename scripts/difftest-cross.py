@@ -620,6 +620,39 @@ def dso_machine(t, d, stage):
     start_src, _ = static_sources(t)
     start = t.compile(d, "wrong-machine-start.c", start_src, flags=("-fno-pic",))
 
+    # ELF moves an extended section count into section header 0 and sets
+    # e_shnum to zero. This is required in the reserved-index range, and is
+    # valid for a smaller table too. Link and execute through the DSO so both
+    # linkers must recover its dynsym and the runtime loader maps that image.
+    extended_so = os.path.join(d, "libextended.so")
+    native.link_output(
+        d,
+        t.cc,
+        extended_so,
+        [target_obj],
+        ["-fuse-ld=bfd"],
+        ("-shared", "-nostdlib", "-Wl,-soname,libextended.so"),
+    )
+    with open(extended_so, "r+b") as f:
+        image = bytearray(f.read())
+        shoff = int.from_bytes(image[40:48], "little")
+        shnum = int.from_bytes(image[60:62], "little")
+        image[shoff + 32 : shoff + 40] = shnum.to_bytes(8, "little")
+        image[60:62] = b"\0\0"
+        f.seek(0)
+        f.write(image)
+    for linker, picker in linkers(stage):
+        out = os.path.join(d, f"extended-shnum.{linker}")
+        native.link_output(
+            d,
+            t.cc,
+            out,
+            [start, extended_so],
+            picker,
+            ("-nostdlib", "-no-pie", "-Wl,-e,_start"),
+        )
+        t.execute(out, "")
+
     # Classification only needs the ELF magic and e_type. Ensure the DSO
     # parser itself rejects an otherwise valid, same-machine ELF with an
     # unsupported class or byte order. The remaining ELF64 fields stay

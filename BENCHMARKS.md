@@ -50,6 +50,43 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 356): extended DSO section counts
+
+The DSO parser used the ELF header's `e_shnum` directly. ELF sets that field to
+zero when the real section count is stored in section header 0's `sh_size`;
+the extended representation is required once counts reach the reserved-index
+range and is valid for smaller tables too. Bald therefore treated a valid DSO
+using that encoding as sectionless, discarded its dynamic symbol table, and
+reported every imported definition as undefined. GNU linked the same image.
+
+Shared objects now recover an extended count before bounds-checking and casting
+the complete section-header table, matching the existing relocatable-object
+path. Errors while reading section header 0 retain the input name and context.
+
+The DSO cross-target case now constructs a second valid library, moves its real
+count into section header 0 and zeros `e_shnum`. GNU and Bald each link an
+executable through that DSO on AArch64 and RISC-V, and all four executables load
+the transformed library and pass their runtime oracle under qemu-user. A linker
+that merely accepts the file but loses its dynsym fails at link time. The exact
+shipping-PGO candidate passes all 16/16 cross-ELF semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `c464b24` source/profile rebuild, the final candidate moves w1
++0.00%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.01% and
+w6null +0.00%; every row is inside the +1.50% ceiling. The shipping binary is
+`5e581449c2fdc258df1ff46658ef1c37ef642cabc00774ea3ff143a43a397621`.
+The performance log is `/tmp/bald-dso-shnum-round356-perf-gate.txt`, the exact
+PGO cross-ELF log is `/tmp/bald-dso-shnum-round356-final.txt`, and the full-gate
+log is `/tmp/bald-dso-shnum-round356-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 355): shared-object ELF identity validation
 
 The shared-object parser accepted an ELF64 layout after checking only its

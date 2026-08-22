@@ -121,9 +121,18 @@ impl SharedObject {
             let machine = ehdr.e_machine;
             bail!("{name}: shared object has unsupported machine {machine}");
         }
-        let sections: &'static [Shdr] =
-            cast_slice(data, ehdr.e_shoff, ehdr.e_shnum as usize, "section headers")
-                .with_context(|| format!("{name}: bad section headers"))?;
+        // e_shnum == 0 means the real count is stored in section header 0.
+        // This is mandatory once the count reaches ELF's reserved-index
+        // range, but producers may use the extended encoding below it too.
+        let shnum = if ehdr.e_shnum == 0 && ehdr.e_shoff != 0 {
+            let first: &[Shdr] = cast_slice(data, ehdr.e_shoff, 1, "section header 0")
+                .with_context(|| format!("{name}: bad section header 0"))?;
+            first[0].sh_size as usize
+        } else {
+            ehdr.e_shnum as usize
+        };
+        let sections: &'static [Shdr] = cast_slice(data, ehdr.e_shoff, shnum, "section headers")
+            .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
         let mut refs: Vec<DsoRef> = Vec::new();
