@@ -22,8 +22,37 @@ pub struct DsoSym {
     pub version: Option<&'static [u8]>,
 }
 
+impl DsoSym {
+    /// An IFUNC is a resolver-bearing definition in its defining DSO, but a
+    /// consumer describes the undefined callable symbol as an ordinary FUNC.
+    /// The runtime linker discovers IFUNC semantics from the provider.
+    #[inline]
+    pub fn import_type(self) -> u8 {
+        if self.sym_type == STT_GNU_IFUNC {
+            STT_FUNC
+        } else {
+            self.sym_type
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DsoRefKind {
+    Strong,
+    Weak,
+    Needed,
+}
+
+#[derive(Clone, Copy)]
+pub struct DsoRef {
+    pub name: &'static [u8],
+    pub kind: DsoRefKind,
+    /// ELF type from an undefined dynsym entry. DT_NEEDED records share this
+    /// compact representation and use STT_NOTYPE.
+    pub sym_type: u8,
+}
+
 pub struct SharedObject {
-    #[allow(dead_code)]
     pub name: String,
     pub soname: String,
     pub defs: FxHashMap<&'static [u8], DsoSym>,
@@ -40,6 +69,9 @@ pub struct SharedObject {
     /// follow the dependency chain when checking it for undefined symbols.
     pub needed: Vec<&'static [u8]>,
     pub runpath: Vec<&'static [u8]>,
+    /// Dynamic references: strong/weak undefined symbols and DT_NEEDED
+    /// library names, including symbol types for positional DSO resolution.
+    pub refs: Vec<DsoRef>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
     /// Whether this DSO defines the GLIBC_ABI_DT_RELR version in its
@@ -49,6 +81,12 @@ pub struct SharedObject {
     /// full version-name list) keeps `SharedObject`'s layout minimal:
     /// growing this hot struct perturbs ThinLTO's whole-program codegen.
     pub provides_relr_ver: bool,
+    /// ELF machine used both to infer DSO-only output targets and to reject a
+    /// DSO from a different architecture than the regular inputs.
+    pub e_machine: u16,
+    /// Processor-specific ELF flags used when a DSO selects the target and to
+    /// enforce RISC-V ABI compatibility across every input kind.
+    pub e_flags: u32,
 }
 
 fn cast_slice<T: bytemuck::Pod>(
@@ -72,47 +110,91 @@ fn cast_slice<T: bytemuck::Pod>(
 impl SharedObject {
     pub fn parse(
         name: String,
-        path: &std::path::Path,
+        fallback_soname: &str,
         data: &'static [u8],
         as_needed: bool,
     ) -> Result<Self> {
         let ehdr: &Ehdr = &cast_slice(data, 0, 1, "ELF header")?[0];
+        if ehdr.e_ident[..4] != ELF_MAGIC {
+            bail!("{name}: not an ELF file");
+        }
+        if ehdr.e_ident[4] != ELFCLASS64 || ehdr.e_ident[5] != ELFDATA2LSB {
+            bail!("{name}: only 64-bit little-endian ELF shared objects are supported");
+        }
+        if ehdr.e_type != ET_DYN {
+            // Copied to a local: `ehdr` is a packed ELF record, so the field
+            // cannot be borrowed (which formatting would do).
+            let e_type = ehdr.e_type;
+            bail!("{name}: not a shared object (e_type={e_type})");
+        }
         if Arch::from_machine(ehdr.e_machine).is_none() {
             // Copied to a local: `ehdr` is a packed ELF record, so the field
             // cannot be borrowed (which formatting would do).
             let machine = ehdr.e_machine;
             bail!("{name}: shared object has unsupported machine {machine}");
         }
-        let sections: &'static [Shdr] =
-            cast_slice(data, ehdr.e_shoff, ehdr.e_shnum as usize, "section headers")
-                .with_context(|| format!("{name}: bad section headers"))?;
+        if !valid_section_header_entsize(ehdr.e_shoff, ehdr.e_shentsize) {
+            let size = ehdr.e_shentsize;
+            bail!(
+                "{name}: invalid ELF64 section header entry size {size} (expected {})",
+                std::mem::size_of::<Shdr>()
+            );
+        }
+        // e_shnum == 0 means the real count is stored in section header 0.
+        // This is mandatory once the count reaches ELF's reserved-index
+        // range, but producers may use the extended encoding below it too.
+        let shnum = if ehdr.e_shnum == 0 && ehdr.e_shoff != 0 {
+            let first: &[Shdr] = cast_slice(data, ehdr.e_shoff, 1, "section header 0")
+                .with_context(|| format!("{name}: bad section header 0"))?;
+            first[0].sh_size as usize
+        } else {
+            ehdr.e_shnum as usize
+        };
+        let sections: &'static [Shdr] = cast_slice(data, ehdr.e_shoff, shnum, "section headers")
+            .with_context(|| format!("{name}: bad section headers"))?;
 
         let mut defs: FxHashMap<&'static [u8], DsoSym> = FxHashMap::default();
         let mut undefs: Vec<&'static [u8]> = Vec::new();
         let mut strong_undefs: Vec<&'static [u8]> = Vec::new();
         let mut needed: Vec<&'static [u8]> = Vec::new();
         let mut runpath: Vec<&'static [u8]> = Vec::new();
+        let mut refs: Vec<DsoRef> = Vec::new();
         let mut soname: Option<String> = None;
 
         // Locate the version sections first so dynsym parsing can attach the
         // version name to each definition.
-        let verdef_names = parse_verdef(data, sections)?;
+        let verdef_names = parse_verdef(&name, data, sections)?;
         let provides_relr_ver = verdef_names.values().any(|v| *v == b"GLIBC_ABI_DT_RELR");
-        let versym: Option<&'static [u16]> = sections
-            .iter()
-            .find(|s| s.sh_type == SHT_GNU_VERSYM)
-            .map(|s| cast_slice(data, s.sh_offset, (s.sh_size / 2) as usize, "versym"))
-            .transpose()?;
+        let versym = parse_versym(&name, data, sections)?;
 
         for shdr in sections {
             match shdr.sh_type {
                 SHT_DYNSYM => {
-                    let count = (shdr.sh_size / 24) as usize;
+                    let entry_size = std::mem::size_of::<Sym>() as u64;
+                    if shdr.sh_entsize != entry_size {
+                        let size = shdr.sh_entsize;
+                        bail!(
+                            "{name}: invalid dynsym entry size {size} (expected {})",
+                            std::mem::size_of::<Sym>()
+                        );
+                    }
+                    let count = usize::try_from(shdr.sh_size / entry_size)
+                        .with_context(|| format!("{name}: dynsym has too many entries"))?;
+                    if shdr.sh_info as usize > count {
+                        let first_global = shdr.sh_info;
+                        bail!("{name}: dynsym sh_info {first_global} exceeds its {count} symbols");
+                    }
                     let syms: &[Sym] = cast_slice(data, shdr.sh_offset, count, "dynsym")
                         .with_context(|| format!("{name}: bad dynsym"))?;
                     let strtab_hdr = sections
                         .get(shdr.sh_link as usize)
                         .with_context(|| format!("{name}: bad dynsym strtab link"))?;
+                    if strtab_hdr.sh_type != SHT_STRTAB {
+                        let sh_type = strtab_hdr.sh_type;
+                        bail!(
+                            "{name}: dynsym string table has type {sh_type} (expected SHT_STRTAB)"
+                        );
+                    }
                     let start = strtab_hdr.sh_offset as usize;
                     let strtab = start
                         .checked_add(strtab_hdr.sh_size as usize)
@@ -134,16 +216,35 @@ impl SharedObject {
                             continue;
                         }
                         if sym.is_undef() {
-                            let nm = c_str(strtab, sym.st_name);
+                            let name_offset = sym.st_name;
+                            let nm = c_str(strtab, name_offset as u64).with_context(|| {
+                                format!(
+                                    "{name}: dynsym name offset {name_offset} is outside its string table"
+                                )
+                            })?;
                             if !nm.is_empty() {
                                 undefs.push(nm);
                                 if sym.binding() != STB_WEAK {
                                     strong_undefs.push(nm);
                                 }
+                                refs.push(DsoRef {
+                                    name: nm,
+                                    kind: if sym.binding() == STB_WEAK {
+                                        DsoRefKind::Weak
+                                    } else {
+                                        DsoRefKind::Strong
+                                    },
+                                    sym_type: sym.sym_type(),
+                                });
                             }
                             continue;
                         }
-                        let nm = c_str(strtab, sym.st_name);
+                        let name_offset = sym.st_name;
+                        let nm = c_str(strtab, name_offset as u64).with_context(|| {
+                            format!(
+                                "{name}: dynsym name offset {name_offset} is outside its string table"
+                            )
+                        })?;
                         if nm.is_empty() {
                             continue;
                         }
@@ -153,8 +254,13 @@ impl SharedObject {
                         let raw = versym.and_then(|v| v.get(i).copied()).unwrap_or(0);
                         let hidden = raw & VERSYM_HIDDEN != 0;
                         let vndx = raw & !VERSYM_HIDDEN;
-                        let version = if vndx > 1 {
-                            verdef_names.get(&vndx).copied()
+                        let version = if vndx > VER_NDX_GLOBAL {
+                            Some(verdef_names.get(&vndx).copied().with_context(|| {
+                                format!(
+                                    "{name}: dynsym definition `{}` uses version index {vndx} with no version definition",
+                                    String::from_utf8_lossy(nm)
+                                )
+                            })?)
                         } else {
                             None
                         };
@@ -225,17 +331,42 @@ impl SharedObject {
                     for d in dyns {
                         match d.d_tag {
                             DT_SONAME => {
-                                soname = Some(
-                                    String::from_utf8_lossy(c_str(strtab, d.d_val as u32))
-                                        .into_owned(),
-                                )
+                                let string_offset = d.d_val;
+                                let value = c_str(strtab, string_offset).with_context(|| {
+                                    format!(
+                                        "{name}: DT_SONAME string offset {string_offset} is outside .dynstr"
+                                    )
+                                })?;
+                                soname = Some(String::from_utf8_lossy(value).into_owned());
                             }
-                            DT_NEEDED => needed.push(c_str(strtab, d.d_val as u32)),
+                            DT_NEEDED => {
+                                let string_offset = d.d_val;
+                                let needed_name = c_str(strtab, string_offset).with_context(|| {
+                                    format!(
+                                        "{name}: DT_NEEDED string offset {string_offset} is outside .dynstr"
+                                    )
+                                })?;
+                                if !needed_name.is_empty() {
+                                    needed.push(needed_name);
+                                    refs.push(DsoRef {
+                                        name: needed_name,
+                                        kind: DsoRefKind::Needed,
+                                        sym_type: STT_NOTYPE,
+                                    });
+                                }
+                            }
                             // Either spelling names directories to look in;
                             // the difference between them is a runtime search
                             // order that does not apply to a link-time check.
-                            DT_RUNPATH | DT_RPATH => runpath
-                                .extend(c_str(strtab, d.d_val as u32).split(|&b| b == b':')),
+                            DT_RUNPATH | DT_RPATH => {
+                                let string_offset = d.d_val;
+                                let value = c_str(strtab, string_offset).with_context(|| {
+                                    format!(
+                                        "{name}: dynamic path string offset {string_offset} is outside .dynstr"
+                                    )
+                                })?;
+                                runpath.extend(value.split(|&b| b == b':'));
+                            }
                             _ => {}
                         }
                     }
@@ -244,29 +375,55 @@ impl SharedObject {
             }
         }
 
-        let soname = soname.unwrap_or_else(|| {
-            path.file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_else(|| name.clone())
-        });
+        // With no DT_SONAME the input's linker-visible name becomes its
+        // dependency identity. Direct files retain their exact path; a -l
+        // search retains the requested library filename rather than the
+        // filesystem path found through -L.
+        let soname = soname.unwrap_or_else(|| fallback_soname.to_string());
         Ok(SharedObject {
             name,
             soname,
             provides_relr_ver,
+            e_machine: ehdr.e_machine,
+            e_flags: ehdr.e_flags,
             defs,
             undefs,
             strong_undefs,
             needed,
             runpath,
+            refs,
             as_needed,
         })
     }
+}
+
+fn parse_versym(
+    name: &str,
+    data: &'static [u8],
+    sections: &'static [Shdr],
+) -> Result<Option<&'static [u16]>> {
+    let Some(hdr) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERSYM) else {
+        return Ok(None);
+    };
+    if hdr.sh_entsize != std::mem::size_of::<u16>() as u64 {
+        let size = hdr.sh_entsize;
+        bail!(
+            "{name}: invalid versym entry size {size} (expected {})",
+            std::mem::size_of::<u16>()
+        );
+    }
+    let count = usize::try_from(hdr.sh_size / std::mem::size_of::<u16>() as u64)
+        .with_context(|| format!("{name}: versym has too many entries"))?;
+    let entries = cast_slice(data, hdr.sh_offset, count, "versym")
+        .with_context(|| format!("{name}: bad versym"))?;
+    Ok(Some(entries))
 }
 
 /// Parse a DSO's .gnu.version_d into a map from version index to version
 /// name. The first Verdaux of each Verdef holds the name; index 1 is the
 /// library's own base version (treated as unversioned).
 fn parse_verdef(
+    name: &str,
     data: &'static [u8],
     sections: &'static [Shdr],
 ) -> Result<FxHashMap<u16, &'static [u8]>> {
@@ -276,37 +433,61 @@ fn parse_verdef(
     };
     let strtab_hdr = sections
         .get(vd_hdr.sh_link as usize)
-        .context("bad verdef strtab link")?;
+        .with_context(|| format!("{name}: bad verdef strtab link"))?;
     let vstart = strtab_hdr.sh_offset as usize;
     let strtab = vstart
         .checked_add(strtab_hdr.sh_size as usize)
         .and_then(|e| data.get(vstart..e))
-        .context("verdef strtab out of range")?;
+        .with_context(|| format!("{name}: verdef strtab out of range"))?;
     let base = vd_hdr.sh_offset as usize;
     let end = base
         .checked_add(vd_hdr.sh_size as usize)
         .filter(|&e| e <= data.len())
-        .context("verdef section out of range")?;
+        .with_context(|| format!("{name}: verdef section out of range"))?;
     let mut pos = base;
-    // Bounded by section size; vd_next==0 terminates.
+    // Every non-terminal vd_next must reach another complete record inside
+    // this section. Otherwise a corrupt graph could silently stop after the
+    // definitions parsed before an out-of-section edge.
     while pos + std::mem::size_of::<Verdef>() <= end {
         let vd: &Verdef = &cast_slice(data, pos as u64, 1, "verdef")?[0];
-        let aux_off = pos + vd.vd_aux as usize;
-        if aux_off + std::mem::size_of::<Verdaux>() <= data.len() {
+        let aux_off = pos.checked_add(vd.vd_aux as usize);
+        if let Some(aux_off) = aux_off
+            && aux_off
+                .checked_add(std::mem::size_of::<Verdaux>())
+                .is_some_and(|aux_end| aux_end <= end)
+        {
             let aux: &Verdaux = &cast_slice(data, aux_off as u64, 1, "verdaux")?[0];
-            names.insert(vd.vd_ndx, c_str(strtab, aux.vda_name));
+            let version_index = vd.vd_ndx;
+            let name_offset = aux.vda_name;
+            names.insert(
+                version_index,
+                c_str(strtab, name_offset as u64).unwrap_or(b""),
+            );
         }
         if vd.vd_next == 0 {
             break;
         }
-        pos += vd.vd_next as usize;
+        let next = pos
+            .checked_add(vd.vd_next as usize)
+            .with_context(|| format!("{name}: verdef vd_next overflows"))?;
+        if next
+            .checked_add(std::mem::size_of::<Verdef>())
+            .is_none_or(|next_end| next_end > end)
+        {
+            let offset = vd.vd_next;
+            bail!("{name}: verdef vd_next offset {offset} leaves its section");
+        }
+        pos = next;
     }
     Ok(names)
 }
 
-fn c_str(strtab: &[u8], off: u32) -> &[u8] {
-    let off = off as usize;
-    let rest = strtab.get(off..).unwrap_or(b"");
+fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
+    let off = usize::try_from(off).ok()?;
+    let rest = strtab.get(off..)?;
+    if rest.is_empty() {
+        return None;
+    }
     let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-    &rest[..end]
+    Some(&rest[..end])
 }

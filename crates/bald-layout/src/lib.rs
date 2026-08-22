@@ -1402,7 +1402,7 @@ fn assign_addresses(
                         Sym {
                             st_name: 0,
                             st_info: plain_binding(sym.st_info, gnu_unique),
-                            st_other: 0,
+                            st_other: g.visibility(),
                             st_shndx: shndx,
                             st_value: if sym.sym_type() == STT_TLS {
                                 g.value - tls_vaddr
@@ -1421,7 +1421,7 @@ fn assign_addresses(
                     Sym {
                         st_name: 0,
                         st_info: (STB_GLOBAL << 4) | STT_OBJECT,
-                        st_other: 0,
+                        st_other: g.visibility(),
                         st_shndx: bss_shndx,
                         st_value: g.value,
                         st_size: size,
@@ -1437,7 +1437,7 @@ fn assign_addresses(
                         Sym {
                             st_name: 0,
                             st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                            st_other: 0,
+                            st_other: g.visibility(),
                             st_shndx: SHN_ABS,
                             st_value: v,
                             st_size: 0,
@@ -1541,7 +1541,7 @@ fn assign_addresses(
                         Sym {
                             st_name: 0,
                             st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                            st_other: 0,
+                            st_other: g.visibility(),
                             // A linker-defined symbol belongs to the section
                             // its value falls in, as ld's does: `_text` is a
                             // `T`, `__bss_stop` a `B`. Absolute only when
@@ -1582,7 +1582,7 @@ fn assign_addresses(
                         Sym {
                             st_name: 0,
                             st_info: plain_binding(sym.st_info, gnu_unique),
-                            st_other: 0,
+                            st_other: g.visibility(),
                             st_shndx: sec_shndx[p.out_sec as usize],
                             st_value: if sym.sym_type() == STT_TLS {
                                 g.value - tls_vaddr

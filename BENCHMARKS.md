@@ -50,6 +50,1068 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 359): complete GNU version graphs
+
+The final confirmed batch from the systematic DSO audit resolves ELF-006.
+GNU versym sections now require exact two-byte entries. For every defined
+dynamic symbol covered by versym, an index above `VER_NDX_GLOBAL` must resolve
+through the DSO's verdef graph; an unknown index or missing verdef can no
+longer turn a corrupt versioned definition into an ordinary unversioned one.
+Each non-terminal `vd_next` edge must land on another complete record within
+the same verdef section, rather than silently ending traversal out of bounds.
+
+The validation remains scoped to GNU/LLD consensus. Short versym data and a
+missing versym section retain Bald's previous acceptance; undefined dynsyms use
+verneed rather than verdef; and malformed aux/string links remain tolerant
+where GNU and LLD disagree. A deterministic matrix builds a valid versioned
+control DSO and independently mutates both versym entry sizes, a definition's
+version index, the verdef section type and the first graph edge. All five
+malformed shapes must fail normally at link time with a contract-specific
+diagnostic.
+
+The exact shipping-PGO 46-case audit falls from 20 to 15 three-way mismatches,
+after the preceding batches moved it from 29 to 27 and then 20. All five
+ELF-006 consensus rows now agree with GNU and LLD. The remaining rows are the
+recorded reference-policy splits plus the deliberately deferred malformed
+`.dynamic` link lenience difference; the systematic ELF-001 through ELF-006
+backlog is complete.
+
+The full repository gate is green with 223 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were reported loudly. The
+exact PGO candidate also passes all 16/16 cross-ELF semantic cases.
+
+Against an exact `0c42125` source/profile control, the candidate moves w1
+-0.02%, w5 +0.00%, w6 +0.00%, w8 -0.01%, w10 +0.00%, musl -0.10% and
+w6null -0.29%; every row is inside the +1.50% ceiling. The committed PGO
+profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`,
+and the shipping binary is
+`7b7afd955587d03940c72afa93e37b6d040fe604b8c74d26950aaae443b28f5f`.
+The final audit log is `/tmp/bald-version-graph-round359-final-audit.txt`, the
+performance log is `/tmp/bald-version-graph-round359-perf-gate.txt`, the
+exact-PGO cross-ELF log is `/tmp/bald-version-graph-round359-cross.txt`, and
+the full-gate log is `/tmp/bald-version-graph-round359-full-gate.txt`.
+
+## Update - 2026-08-22 (round 358): systematic ELF table contracts
+
+The second batch from the 46-case DSO compatibility audit resolves ELF-003
+through ELF-005 together. ELF64 section tables are now rejected unless their
+records are exactly 64 bytes before the DSO parser, ordinary object parser or
+bytewise archive-member summary assumes a fixed `Shdr` layout. The DSO reader
+also requires 24-byte dynsym records, bounds `sh_info` by the symbol count,
+requires the linked dynstr section to be `SHT_STRTAB`, and checks every dynsym,
+`DT_SONAME` and `DT_NEEDED` string offset instead of turning an out-of-range
+value into an empty name.
+
+One integration mutation matrix builds a valid control library and then checks
+nine independent malformed DSO shapes, both invalid ordinary-object
+`e_shentsize` values and the archive-summary path. Each case must be a normal
+link-time error with the expected contract diagnostic, never a panic or
+loader-only failure. The exact shipping-PGO audit falls from 27 to 20
+three-way mismatches: all seven targeted consensus mutations now agree with
+GNU and LLD, while every recorded reference split retains its previous policy.
+The remaining consensus cluster is the separately planned version-graph batch.
+
+The first implementation placed two new rejection branches directly in the
+profile-hot full-object and archive-summary parsers. The exact A/B gate caught
+the resulting profile-hash invalidation at +1.98% on w6, +1.70% on w8 and
++4.06% on musl. The final layout runs the common validation immediately before
+those parsers in a non-inlined gate, retaining their existing control-flow
+graphs and committed profile data. Against the exact `d5677d7` source/profile
+control, the final candidate moves w1 +0.22%, w5 +0.03%, w6 +0.00%, w8 +0.00%,
+w10 +0.00%, musl +0.93% and w6null -0.22%; every row is inside the +1.50%
+ceiling.
+
+The final full repository gate is green with 222 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were reported loudly. The
+exact PGO candidate also passes all 16/16 cross-ELF semantic cases.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+The shipping binary is
+`2ef45fe755179eedbf573c6e0684ecd94707441c3c4475f86bb01bd9f49a9ad9`.
+The final audit log is
+`/tmp/bald-elf-table-contracts-round358-final-audit.txt`, the passing
+performance log is
+`/tmp/bald-elf-table-contracts-round358-perf-gate-v2.txt`, the exact-PGO
+cross-ELF log is `/tmp/bald-elf-table-contracts-round358-cross.txt`, and the
+final full-gate log is
+`/tmp/bald-elf-table-contracts-round358-final-full-gate.txt`.
+
+## Update - 2026-08-22 (round 357): systematic DSO output identity
+
+The new 46-case DSO compatibility audit exposed two valid-output defects as a
+single metadata/identity batch. First, a COPY relocation against
+`feature_data@@PROBE_1` inherited neither its provider version nor a clean alias
+set: Bald emitted an unversioned `feature_data` in addition to the versioned
+definition, while GNU and LLD emitted only `feature_data@PROBE_1`. DSO parsing
+indexes default definitions by both a base name and a synthetic
+`base@version` lookup key; the COPY-alias pass mistook that lookup key for an
+ELF alias. COPY definitions and genuine same-address aliases now receive their
+provider version, while synthetic lookup keys are excluded in both directions:
+ordinary base-name lookup and an explicit request for the default version.
+
+Second, a DSO without `DT_SONAME` used the basename of its filesystem path as
+`DT_NEEDED`. GNU and LLD preserve the exact linker input token, including a
+leading `./`, directory components and absolute paths. Bald now does the same,
+so the runtime loader sees the dependency identity the link requested rather
+than a potentially different library found by basename search. Library search
+is deliberately distinct: `-L /somewhere -lfoo` records `libfoo.so`, not the
+resolved `/somewhere/libfoo.so`. Input expansion now carries that
+linker-visible name separately from the path used to read the DSO.
+
+The ordinary integration suite adds two runtime and structural regressions:
+one requires a single versioned COPY dynsym, matching relocation and verneed,
+for both ordinary and explicit provider-version requests; the other checks and
+executes relative, absolute and `-l` no-SONAME dependencies. The exact
+shipping-PGO 46-case audit moves from 29 to 27 three-way
+mismatches: the two targeted valid cases now match GNU and LLD on link result,
+execution and normalized metadata, while every malformed case retains its
+pre-batch outcome. The remaining findings stay grouped in
+`CORRECTNESS-BACKLOG.md` rather than being repaired piecemeal.
+
+The full repository gate is green with 221 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+The exact PGO candidate also passes all 16/16 cross-ELF semantic cases.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `80d7f47` source/profile build, the candidate moves w1 +0.18%,
+w5 +0.02%, w6 +0.80%, w8 +0.70%, w10 +0.00%, musl +0.02% and w6null -0.08%;
+every row is inside the +1.50% ceiling. The shipping binary is
+`592737e59c2daa8d23ba6358b0914e4cdf246694f0ae5f10d74b5ce54096dc38`.
+The audit log is
+`/tmp/bald-dso-output-identity-round357-final-audit.txt`, the performance log is
+`/tmp/bald-dso-output-identity-round357-perf-gate.txt`, the exact-PGO cross-ELF
+log is `/tmp/bald-dso-output-identity-round357-cross.txt`, and the full-gate log
+is `/tmp/bald-dso-output-identity-round357-full-gate.txt`.
+
+## Update - 2026-08-22 (round 356): extended DSO section counts
+
+The DSO parser used the ELF header's `e_shnum` directly. ELF sets that field to
+zero when the real section count is stored in section header 0's `sh_size`;
+the extended representation is required once counts reach the reserved-index
+range and is valid for smaller tables too. Bald therefore treated a valid DSO
+using that encoding as sectionless, discarded its dynamic symbol table, and
+reported every imported definition as undefined. GNU linked the same image.
+
+Shared objects now recover an extended count before bounds-checking and casting
+the complete section-header table, matching the existing relocatable-object
+path. Errors while reading section header 0 retain the input name and context.
+
+The DSO cross-target case now constructs a second valid library, moves its real
+count into section header 0 and zeros `e_shnum`. GNU and Bald each link an
+executable through that DSO on AArch64 and RISC-V, and all four executables load
+the transformed library and pass their runtime oracle under qemu-user. A linker
+that merely accepts the file but loses its dynsym fails at link time. The exact
+shipping-PGO candidate passes all 16/16 cross-ELF semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `c464b24` source/profile rebuild, the final candidate moves w1
++0.00%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.01% and
+w6null +0.00%; every row is inside the +1.50% ceiling. The shipping binary is
+`5e581449c2fdc258df1ff46658ef1c37ef642cabc00774ea3ff143a43a397621`.
+The performance log is `/tmp/bald-dso-shnum-round356-perf-gate.txt`, the exact
+PGO cross-ELF log is `/tmp/bald-dso-shnum-round356-final.txt`, and the full-gate
+log is `/tmp/bald-dso-shnum-round356-full-gate.txt`.
+
+## Update - 2026-08-22 (round 355): shared-object ELF identity validation
+
+The shared-object parser accepted an ELF64 layout after checking only its
+machine. Input classification had already recognized the ELF magic and
+little-endian `ET_DYN` bytes, but neither layer rejected an unsupported
+`EI_CLASS` or `EI_DATA`. Changing a valid x86-64 DSO to advertise ELFCLASS32
+or big-endian encoding made GNU report an unrecognized file while Bald still
+completed the link by interpreting the remaining bytes as ELF64 little-endian.
+
+Shared objects now validate the ELF magic, ELF64 class, little-endian encoding
+and `ET_DYN` type before reading their section or dynamic-symbol tables. The
+ELF crate also names `ET_DYN` alongside the existing object and executable
+types, removing the classifier's remaining literal encoding.
+
+The existing DSO target-compatibility cross case now gives its valid target
+DSO enough definitions to complete a real executable link, copies it twice,
+and corrupts `EI_CLASS` and `EI_DATA` independently. GNU and Bald must reject
+both otherwise same-machine inputs on AArch64 and RISC-V; a Bald missing the
+new checks would complete those links. The exact shipping-PGO candidate passes
+all 16/16 cross-ELF semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `f64f3b4` source/profile rebuild, the final candidate moves w1
+-0.02%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl -0.07% and
+w6null +0.19%; every row is inside the +1.50% ceiling. The shipping binary is
+`fe8423f33073f492d9e98b39141bcec18a6a54a327341936beb80bb53e8b6a1a`.
+The performance log is `/tmp/bald-dso-ident-round355-perf-gate.txt`, the exact
+PGO cross-ELF log is `/tmp/bald-dso-ident-round355-final.txt`, and the full-gate
+log is `/tmp/bald-dso-ident-round355-full-gate.txt`.
+
+## Update - 2026-08-22 (round 354): DSO IFUNC consumer metadata
+
+The shared-object header audit led into dynamic symbol metadata. When a DSO
+defined an `STT_GNU_IFUNC`, Bald copied that definition type onto the
+consumer's undefined `.dynsym` entry. GNU instead emits an ordinary `STT_FUNC`
+import: IFUNC describes the resolver-bearing definition in the provider, while
+the consumer describes a callable function and lets the runtime lookup discover
+the provider's resolver semantics. Bald's executable also correctly retained
+System-V OSABI, so tools rendered its contradictory type as an undecodable
+`<OS specific>: 10`. Calls happened to load correctly, but the consumer ABI
+metadata disagreed with GNU.
+
+DSO definitions now expose a normalized import type. Resolution uses it when
+first binding a regular symbol to a DSO, and positional `--as-needed`
+rebinding uses the same normalization when a later retained provider replaces
+the preliminary one. Provider DSOs continue to publish GNU-OSABI IFUNC
+definitions; only their consumers publish System-V FUNC imports.
+
+The cross-ELF matrix adds an eighth semantic case for both architectures. GNU
+and Bald each produce an IFUNC DSO, each DSO is consumed by both linkers, and
+all eight resulting AArch64/RISC-V executables run under qemu-user. The case
+also requires every provider to expose a decoded GNU IFUNC and every consumer
+to expose a System-V FUNC import. The exact shipping-PGO candidate passes all
+16/16 cross-ELF semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `2759d26` source/profile rebuild, the final candidate moves w1
++0.00%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.10% and
+w6null +0.31%; every row is inside the +1.50% ceiling. The shipping binary is
+`9acbbc3f8b70cadc30ca23d5618a38feba1a74d55c3e0d00c1fb24eb250afe2f`.
+The performance log is `/tmp/bald-dso-ifunc-round354-perf-gate.txt`, the exact
+PGO cross-ELF log is `/tmp/bald-dso-ifunc-round354-final.txt`, and the full-gate
+log is `/tmp/bald-dso-ifunc-round354-full-gate.txt`.
+
+## Update - 2026-08-22 (round 353): shared-object target compatibility
+
+The processor-flag work exposed that shared objects participated in symbol
+resolution without participating in target selection or compatibility checks.
+Bald accepted an x86-64 DSO in an AArch64 or RISC-V link and emitted a target
+executable with a `DT_NEEDED` entry for that impossible dependency, where GNU
+rejected the DSO as the wrong format. With no regular object, Bald always
+defaulted the output to x86-64 even when its only input was an AArch64 or
+RISC-V DSO. A DSO-only RISC-V output also lost its processor flags, and a
+soft-float RISC-V DSO could silently satisfy a double-float regular object.
+
+The DSO parser now retains `e_machine` and `e_flags`. Those six bytes consume
+existing tail padding, so `SharedObject` remains exactly 112 bytes. A DSO can
+select the architecture when no regular object is present; every DSO must then
+match that architecture. RISC-V flag merging and the float-ABI/RVE compatibility
+checks now cover regular objects and DSOs together, while DSO-only links retain
+their target flags.
+
+The cross-ELF matrix adds a seventh semantic case for both architectures. It
+links a target DSO through GNU and Bald with no regular object and checks exact
+machine and processor flags, then requires both linkers to reject an x86-64
+DSO in the target link. The RISC-V case additionally requires rejection of a
+soft-float DSO beside a double-float regular object. The exact shipping-PGO
+candidate passes all 14/14 AArch64/RISC-V semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `fe36a2d` source/profile rebuild, the final candidate moves w1
++0.04%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.01% and
+w6null -0.07%; every row is inside the +1.50% ceiling. The shipping binary is
+`3fa3b1848e923bf30c240180c572c179b05c74bf85e4ba3b8aec0f0a12efde04`.
+The performance log is `/tmp/bald-dso-machine-round353-perf-gate.txt`, the
+exact PGO cross-ELF log is `/tmp/bald-dso-machine-round353-final.txt`, and the
+full-gate log is `/tmp/bald-dso-machine-round353-full-gate.txt`.
+
+## Update - 2026-08-22 (round 352): compatible RISC-V processor flags
+
+Round 351 made partial links preserve their target's ELF header, which exposed
+that Bald still chose RISC-V `e_flags` entirely from the first regular object.
+An `rv64imafd` object followed by an `rv64gc` object therefore lost the RVC
+capability bit, while reversing the inputs retained it. More seriously, Bald
+silently accepted soft-, single- and double-float objects in the same link and
+let input order select the output calling convention. GNU rejects those ABI
+mixtures because their calling conventions are incompatible.
+
+RISC-V flag resolution now treats RVC and TSO as cumulative while requiring
+every input to agree on the floating-point ABI and RVE convention. A mismatch
+identifies both the conflicting input and the first input that established the
+link's ABI. Other architectures retain their prior header behavior.
+
+The cross-ELF partial-link case now deliberately puts a non-RVC double-float
+object before several rv64gc inputs and requires both GNU and Bald outputs to
+carry the exact unioned flags. It crosses each partial producer through both
+final linkers and executes the results under qemu-user. The same case also
+builds soft- and single-float objects and requires both linkers to reject each
+when mixed with the double-float fixture. The exact shipping-PGO candidate
+passes all 12/12 AArch64/RISC-V semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `4e8db7c` source/profile rebuild, the final candidate moves w1
+-0.05%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl -0.05% and
+w6null -0.10%; every row is inside the +1.50% ceiling. The shipping binary is
+`35b19fb3951f12750611dc062a6b5a4dd04ab952c32cd2805c94624a860fc4a4`.
+The performance log is `/tmp/bald-riscv-flags-round352-perf-gate.txt`, the
+exact PGO cross-ELF log is `/tmp/bald-riscv-flags-round352-final.txt`, and the
+full-gate log is `/tmp/bald-riscv-flags-round352-full-gate.txt`.
+
+## Update - 2026-08-22 (round 351): cross-architecture partial-link headers
+
+The target-specific `st_other` audit at the end of round 350 exposed a more
+fundamental `-r` bug: Bald correctly inferred AArch64 or RISC-V from its input
+objects and used that architecture while laying out sections, but the
+relocatable writer unconditionally emitted `EM_X86_64` with `e_flags = 0`.
+The resulting object still looked internally plausible because relocations are
+opaque records in the partial writer, but an AArch64 or RISC-V final linker
+rejected it as the wrong machine. RISC-V additionally lost its RVC and
+floating-point ABI claims.
+
+Main already computes the authoritative architecture and processor flags for
+every ELF link. The partial-output call now passes both values to its writer,
+which emits `arch.e_machine()` and the resolved `e_flags` instead of x86-64
+constants. No layout record grows and the native x86-64 output is unchanged.
+
+The cross-ELF differential matrix now has a sixth semantic case for each
+architecture. It builds freestanding AArch64 and rv64gc objects, stages them
+through both GNU and Bald `-r`, verifies `ET_REL`, machine and exact processor
+flags, then crosses each partial producer with both GNU and Bald final linkers
+and executes all eight programs under qemu-user. The AArch64 fixture also
+carries a hidden variant-PCS function and checks that the partial symbol table
+retains `STO_AARCH64_VARIANT_PCS`. The exact shipping-PGO candidate passes all
+12/12 cross-ELF cases. A separate relocatable campaign passed 55 generated
+cases / 330 crossed executables before the full gate; the gate added 25 / 150.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `370667e` source/profile rebuild, the final candidate moves w1
++0.03%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.00% and
+w6null +0.03%; every row is inside the +1.50% ceiling. The shipping binary is
+`5368e802735174191ca7b8bcc541ce45cdf853df24ca29555f5e167d6eeb8bd4`.
+The performance log is `/tmp/bald-cross-rel-round351-perf-gate.txt`, the exact
+PGO cross-ELF log is `/tmp/bald-cross-rel-round351-final.txt`, and the full-gate
+log is `/tmp/bald-cross-rel-round351-full-gate.txt`.
+
+## Update - 2026-08-21 (round 350): declaration visibility controls binding
+
+Bald previously took ELF visibility only from the winning definition. A
+strong hidden, protected or internal undefined declaration could therefore
+bind to a default-visible DSO definition and appear as a default-visible
+runtime import. GNU rejects those declarations unconditionally when no regular
+definition exists: a naked symbol-table entry is enough, and neither
+`--unresolved-symbols=ignore-all` nor a loaded DSO makes it legal. Weak
+non-default undefined references have the opposite result: they bind locally
+to zero, while Bald made them interposable and emitted dynamic symbols and
+relocations. Partial links compounded both bugs by discarding unresolved
+binding, type or visibility metadata on paths that leave the symbol undefined.
+
+Resolution now merges visibility across every regular-object occurrence,
+independently of binding strength and object order. The constraint order is
+INTERNAL, HIDDEN, PROTECTED, DEFAULT, so even a weak hidden declaration
+constrains a later strong definition. The new byte fits in `Global`'s existing
+tail padding and the record remains 64 bytes. Final links consult DSOs only for
+default-visible unresolved names; strong non-default names receive GNU-style
+unconditional diagnostics and weak ones remain local zero. `-r` is explicitly
+exempt from the final-link diagnostic and preserves the merged binding, type
+and visibility for its consumer. Dynamic export selection, protected-symbol
+preemptibility, ordinary `.symtab` output and `.dynsym` output all use the same
+merged value. The partial writer replaces only the low visibility bits and
+retains target-specific `st_other` flags such as AArch64 variant-PCS. `-u`
+remains a default-visible strong command-line reference and therefore resets
+visibility accumulated only from weak undefined declarations.
+
+The deterministic integration case covers all three strong non-default
+diagnostics, including naked declarations under ignore-all; weak hidden and
+protected GOT references linked beside a defining DSO but observing zero at
+runtime; and strong plus weak visibility propagation through a Bald partial
+link into a shared library. The relocatable semantic fuzzer now includes the
+same fixture in every generated graph, checks GNU/Bald partial symbol metadata,
+crosses both partial-link producers with both final linkers, and executes all
+six resulting programs. Four final campaigns against the exact shipping-PGO
+candidate passed 356 generated cases / 2,136 crossed executables. The full
+gate's independent campaign added 25 cases / 150 executables.
+
+The full repository gate is green with 219 integration tests,
+native and cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE
+cases executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+A final post-gate `st_other` preservation audit passed all ten cross-ELF
+semantic cases plus another 38 relocatable cases / 228 crossed executables.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `de9f7db` source/profile rebuild, the final candidate moves w1
++0.05%, w5 +0.12%, w6 +0.20%, w8 +0.19%, w10 +0.14%, musl +0.13% and
+w6null +0.28%; every row is inside the +1.50% ceiling. The shipping binary is
+`824b537b1ac5f34e02b304ec2ff9bab511cbcfc800a35535a2878f10a7f58951`.
+The performance log is `/tmp/bald-visibility-round350-perf-gate.txt`, the four
+final fuzzer logs are `/tmp/bald-visibility-round350-final-{1300,1400,1500,1600}.txt`,
+and the full-gate log is `/tmp/bald-visibility-round350-full-gate.txt`.
+
+## Update - 2026-08-21 (round 349): naked declarations close DSO diagnostics
+
+A retained DSO's strong undefined dynsym normally makes an executable link
+fail when no provider is available. GNU makes one narrow exception: a naked
+strong undefined declaration of the same name in a regular object suppresses
+that final DSO-origin diagnostic, even when the regular object follows the DSO
+and even under `-z defs` or `--unresolved-symbols=report-all`. The executable
+publishes the name as `GLOBAL/UND`. A weak regular declaration does not have
+that effect. Bald instead reported `undefined symbol after positional
+--as-needed processing` because the provider-less regular symbol remained a
+`WeakUndef` resolution record and was absent from the positional demand events.
+
+The exception applies only after selection. In the order `observer.so
+provider.so naked.o`, the observer's strong demand must still retain the
+as-needed provider before the later naked declaration forgives any demand left
+unresolved. Dynamic layout now keeps that demand active through the complete
+left-to-right walk and clears only its DSO diagnostic bit at the end. Regular
+relocation diagnostics and the existing indirect-provider / “DSO missing from
+command line” rule remain unchanged. The direct retained DSO still supplies
+metadata: an OBJECT declaration observed as FUNC is emitted as FUNC; focused
+GNU/Bald probes also matched for TLS and GNU-IFUNC declarations.
+
+The deterministic integration case puts the strong observer before the naked
+object, enables `--unresolved-symbols=report-all`, and checks the retained
+dependency plus `FUNC/GLOBAL/UND` dynsym entry. The semantic as-needed oracle
+now builds an isolated strong-FUNC observer with no provider in every graph,
+places a naked OBJECT declaration after it, crosses libraries and final links
+between GNU and Bald, checks the resulting symbol, and executes the output.
+Four final campaigns against the exact PGO candidate passed 1,165 generated
+graphs / 4,660 crossed executables; the new `orphan_strong_naked` state was
+exercised 1,165 times. The full gate's independent campaign added 79 graphs.
+
+The full repository gate is green with 218 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases executing
+under Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo test
+omissions, both Mach-O differential skips, the unimplemented SECTIONS fuzzer,
+and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `b75d359` source/profile rebuild, the final candidate moves w1
++0.00%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.02% and w6null
++0.00%; every row is inside the +1.50% ceiling. The shipping binary is
+`1153e2cecb939b814c10686bd4f371db1f7b947820a5ac27bada3d02f9217ac9`.
+The performance log is `/tmp/bald-as-needed-round349-perf-gate.txt`, the four
+final fuzz logs are `/tmp/bald-as-needed-round349-final-{418,419,420,421}.txt`,
+and the full-gate log is `/tmp/bald-as-needed-round349-full-gate.txt`.
+
+## Update - 2026-08-21 (round 348): retained DSOs determine undefined-symbol metadata
+
+Round 347 made naked strong undefined names participate when a loaded DSO
+mentions them, but emitted every provider-less name as `NOTYPE`. GNU preserves
+the declaration's ELF type. For regular objects it ignores weak declarations
+once any strong declaration exists, upgrades an initial `NOTYPE` with the first
+typed declaration at that binding, and keeps the first non-`NOTYPE` type after
+that. Undefined size is normalized to zero. A direct retained DSO then has
+metadata precedence: its first definition supplies type and size, otherwise
+its first typed undefined dynsym supplies type. A transitive DSO reference
+makes a naked executable name participate but does not replace the regular
+object's type.
+
+The adjacent provider case was more serious than the original `readelf`
+mismatch. If an early as-needed DSO defined a name as `OBJECT`, a later regular
+input introduced a relocation, and a later DSO defined the name as `FUNC`,
+resolution retained the dropped `OBJECT` metadata. Bald emitted a COPY symbol
+pointing into `.bss` even though the actual dependency supplied a function;
+GNU emitted a normal undefined function plus PLT entry. The inverse mismatch
+could similarly misclassify data as a function.
+
+Resolution now records the unresolved type while it already streams symbol
+occurrences. The byte fits in `Global`'s existing tail padding, so the hot
+record remains 64 bytes. DSO parsing records undefined dynsym type in padding
+already present in `DsoRef`, which likewise does not grow. Dynamic dependency
+selection now precedes import classification. Layout keeps the retained direct
+dependencies distinct from the breadth-first runtime closure, derives the
+effective provider and PLT/COPY decision from the former, uses the latter only
+for naked-name participation, and hands the writer only sparse type/size
+overrides when effective metadata differs from resolution's original choice.
+Copy aliases, copy allocation and version needs use the same effective provider.
+
+Deterministic integration coverage pins typed strong and weak unresolved
+imports, `NOTYPE` upgrade and first-typed precedence, an OBJECT naked entry
+overridden by a direct FUNC observer, and the dropped-OBJECT/later-FUNC provider
+sequence including execution. The semantic as-needed oracle now deliberately
+declares its naked regular entries as OBJECT and every DSO-side mention as
+FUNC, checks type/binding/index in `.dynsym`, and distinguishes direct metadata
+from transitive participation. Four final campaigns against the exact PGO
+binary passed 1,028 generated graphs / 4,112 crossed executables: the isolated
+naked name retained the first provider 365 times, the alternate 357 times, and
+arrived after both 306 times; the ordinary naked name was emitted undefined
+857 times and omitted 86 times.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. Its 86-graph as-needed
+campaign exercised the typed oracle. The 77 macOS/SDK/lipo test omissions,
+both Mach-O differential skips, the unimplemented SECTIONS fuzzer, and missing
+SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `429b666` source/profile rebuild, the final candidate moves w1
++0.00%, w5 +0.02%, w6 +0.12%, w8 +0.10%, w10 +0.05%, musl -0.06% and
+w6null +0.00%; every row is inside the +1.50% ceiling. The shipping binary is
+`b16f4170f5458fdeb39a99b9b3d73a4e71c7fcd19d37a0f8fadc68c601198d0c`.
+The performance log is `/tmp/bald-as-needed-round348-final-perf-gate.txt`, the
+four final fuzz logs are `/tmp/bald-as-needed-round348-final-{412,413,414,415}.txt`,
+the default release-suite log is `/tmp/bald-as-needed-round348-full-test.txt`,
+and the full-gate log is `/tmp/bald-as-needed-round348-full-gate.txt`.
+
+## Update - 2026-08-21 (round 347): loaded DSO references publish naked imports
+
+Round 346 made naked strong undefined symbol-table entries positional, but its
+dynamic-symbol rule was too narrow. It appended the executable's `GLOBAL/UND`
+entry only when an explicit defining DSO survived. GNU also publishes that
+entry when any DSO in the runtime dependency closure merely references the
+name, including a weak undefined reference. The defining DSO selected by final
+resolution may have been dropped earlier, or there may be no defining DSO at
+all. Conversely, a naked executable entry mentioned by no loaded DSO is still
+omitted. A shared-library output always publishes its own naked strong
+undefined entries because the process that will load it is not known yet;
+round 346 had incorrectly applied the executable omission rule there too.
+
+The expanded semantic oracle exposed the distinction by reserving two isolated
+DSOs that define the same name and placing a naked strong entry before, between
+or after them. It now checks `.dynsym` in all four GNU/Bald producer-consumer
+combinations as well as `DT_NEEDED` and runtime behavior. The first longer run
+correctly stopped as a harness error: a retained DSO weakly imported the
+ordinary naked name, so GNU emitted it even though its defining provider was
+dropped. Small direct and transitive GNU probes established the actual
+loaded-DSO rule before the oracle was corrected.
+
+Resolution now preserves the sparse set of unrelocated strong undefined
+symbol-table candidates even if no input DSO defines them. After positional
+dependency selection, dynamic layout follows explicit `DT_NEEDED` edges and
+intersects those candidates with both definitions and references in the
+runtime DSO closure. That closure walk is fully lazy: ordinary links with no
+naked candidates do not allocate or traverse it. The dynamic writer consults
+the retained strong-reference bit so a candidate without any DSO definition
+is emitted as `GLOBAL/UND`, not mistaken for a weak import.
+
+The deterministic integration fixture pins the dropped-first-provider plus
+retained-weak-observer order, an observer with no defining DSO anywhere, a
+weak observer reached only through another DSO's `DT_NEEDED`, and the distinct
+later-provider case from round 346. It also pins the unconditional naked import
+in a shared output. Four final campaigns against the exact PGO candidate passed
+2,494 generated graphs / 9,976 crossed executables. Across them, 875 naked
+entries retained the first isolated provider, 861 retained the alternate, and
+758 arrived after both providers. The ordinary naked name was emitted 2,045
+times and omitted 250 times; the remainder were resolved by later regular
+definitions.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. Its 86-graph as-needed
+campaign reached every new first/alternate/after-both and emitted/omitted
+state. The 77 macOS/SDK/lipo omissions remain loud skips; Mach-O differential
+and corpus runs are also loud on this non-macOS host, and the SECTIONS fuzzer
+remains an explicit skip for an unimplemented feature.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact round-346 source/profile rebuild, the final candidate moves w1
+-0.01%, w5 +0.01%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl +0.00% and w6null
++0.57%; every row is inside the +1.50% ceiling. The shipping binary is
+`f44da5f8e8634031369dd296eed76c5b68409a09921217c6eb84f14cfd3337a4`.
+The performance log is
+`/tmp/bald-as-needed-round347-incumbent-perf-gate.txt`, the four final fuzz
+logs are `/tmp/bald-as-needed-round347-final-{406,407,408,409}.txt`, and the
+full-test log is `/tmp/bald-as-needed-round347-full-test.txt`.
+The exact final-source release-suite log is
+`/tmp/bald-as-needed-round347-post-audit-suite.txt`.
+
+## Update - 2026-08-21 (round 346): preserve displaced positional symbol history
+
+The expanded `--as-needed` oracle found three more ways that final symbol
+resolution loses information needed by the left-to-right DSO walk. An early
+weak regular definition suppresses a provider even if a later strong regular
+definition becomes the final winner. An early COMMON definition retains a
+provider even if a later strong definition displaces the COMMON. Conversely, a
+strong regular reference before a provider retains it even when a still-later
+regular definition ultimately resolves the symbol. Bald had remembered only
+the final winner and therefore made the wrong dependency decision in each
+case.
+
+A strong undefined symbol-table entry with no relocation exposed a separate
+edge. Before an as-needed provider it retains that provider and appears in the
+output dynamic symbol table; after the provider it does not retroactively
+retain it and is omitted from `.dynsym`. Such a naked entry may remain
+unresolved, but if its only definition is indirectly visible through a
+retained DSO, GNU applies the normal “DSO missing from command line” diagnostic
+policy. `-u symbol` remains distinct: GNU does not use it to retain this kind
+of provider.
+
+Resolution now records only the sparse events that final resolution would
+erase: a strong demand preceding the final regular definition, and displaced
+weak or COMMON definitions. The history lives in one side vector per shard,
+so the hot `Global` record does not grow. Dynamic layout intersects those
+events with names actually referenced or defined by input DSOs and merges only
+the relevant events into its positional walk. Naked strong undefined entries
+use the same walk without becoming relocation imports; only entries whose
+direct provider survives are appended to `.dynsym`. Ordinary links retain the
+existing lazy path.
+
+The deterministic integration fixture now pins all three displaced-history
+orders, naked undefined entries before and after a provider, direct dynamic
+symbol emission (including a distinct later provider after the resolver's
+first provider was dropped), and the complete indirect-provider
+diagnostic-mode matrix.
+The semantic oracle randomizes weak versus strong final definitions, prior weak
+definitions, COMMON displacement, strong reference/definition ordering, and a
+naked strong undefined entry at an independent input position. Seven focused
+campaigns passed 834 generated graphs / 3,336 crossed executables. They covered
+206 weak definitions preceding a strong one, 258 displaced COMMONs that
+retained a provider, 115 early strong references that retained a provider, 341
+naked entries that retained a provider, 505 naked entries after a provider,
+and 31 naked entries resolved by a later regular definition. A final campaign
+against the exact shipping PGO binary passed another 125 graphs / 500 crossed
+executables and reached every newly added state.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. Its 120-graph as-needed
+campaign also reached every new state. The 77 macOS/SDK/lipo omissions remain
+loud skips; the SECTIONS fuzzer remains an explicit skip for an unimplemented
+feature.
+
+Three fresh PGO candidates were slower than the incumbent, so the committed
+profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against the exact round-344 shipping binary, the final PGO build moves w1
++0.18%, w5 +0.36%, w6 +0.73%, w8 +0.62%, w10 +0.96%, musl +0.12% and
+w6null +0.15%; every row is inside the +1.50% ceiling. The shipping binary is
+`a06b60d6cd9135b848f36f302ebcc345b85802bb84377e6f7981750bf1b4b519`.
+The selector log is `/tmp/bald-as-needed-round346-final-pgo-select.txt`, the
+deterministic gate is
+`/tmp/bald-as-needed-round346-final-incumbent-perf-gate.txt`, the final fuzz log
+is `/tmp/bald-as-needed-round346-final-fuzz.txt`, and the full-test log is
+`/tmp/bald-as-needed-round346-postcommit-full-test.txt`.
+
+## Update - 2026-08-21 (round 345): regular definitions and COMMON are positional too
+
+Round 344 made regular undefined references positional, but dynamic layout
+still consulted the final global resolution when a retained DSO introduced a
+strong import. That made a later regular definition visible too early. In the
+GNU ordering `requester.so --as-needed provider.so definition.o`, provider is
+retained because its symbol is demanded when it is encountered; the later
+definition cannot remove an already-emitted dependency. Moving `definition.o`
+between requester and provider suppresses the dependency. Bald incorrectly
+produced that dropped-provider result in both orderings.
+
+GNU probes also pinned the distinct tentative-definition rule. A COMMON symbol
+before an as-needed DSO is an optional demand for the DSO's real definition and
+retains it. COMMON after an already-dropped provider does not revisit it, and
+COMMON remains a valid fallback if no provider exists at all. Treating COMMON
+as either an ordinary definition or an ordinary undefined reference loses one
+of those three behaviours. There is one further diagnostic edge: if the
+dropped provider later becomes visible only through another retained DSO's
+DT_NEEDED, GNU rejects the link as “DSO missing from command line” rather than
+binding COMMON through the indirect path.
+
+The DSO walk now merges regular definitions with its existing positional
+demands. Section definitions are discovered lazily from strong references of
+DSOs that were actually retained; a min-heap schedules only definitions that
+occur later in the input stream. Tentative definitions carry a third,
+non-diagnostic demand cause: their event satisfies DSO-origin imports while
+still preferring a later direct provider. Resolution records one conservative
+per-link COMMON bit in its already-hot sharded pass, so ordinary links never
+scan DSO definitions or regular symbol tables for the uncommon rule. The hot
+DSO-reference path keeps its previous single resolution lookup.
+
+The deterministic fixture covers a definition before and after the provider,
+checks the resulting DT_NEEDED set and executes both outputs. It also pins
+COMMON before/after provider ordering, fallback and the rejected
+indirect-provider case. The semantic oracle now inserts a real root definition
+and an independent COMMON candidate at randomized positions, models program,
+DSO and tentative causes separately, and gives the regular root the same value
+as its DSO counterpart so all four GNU/Bald producer-consumer outputs remain
+executable runtime oracles.
+
+Seven disjoint campaigns passed 994 generated graphs / 3,976 crossed
+executables. They included 682 regular-definition cases: 231 definitions
+before the requester, 280 between requester and a later provider, 190 after an
+already-retained provider and 103 that suppressed the provider. COMMON appeared
+before a provider in 565 cases and after one in 627; it alone retained a
+provider 264 times and remained the final fallback 107 times. The full gate's
+124-graph campaign reached every new state.
+
+The final full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+the exact round-344 shipping binary, the final incumbent-profile candidate
+moves w1 +0.02%, w5 -0.02%, w6 +0.20%, w8 +0.15%, w10 -0.02%, musl +0.12%
+and w6null +0.31% — every row comfortably inside the +1.50% ceiling. The
+shipping binary is
+`7345712df878e4654030507cc2618b64d7c9662fd285cc6cef2b09f3758c299c`.
+The deterministic gate is
+`/tmp/bald-as-needed-round345-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round345-full-test.txt`.
+
+## Update - 2026-08-21 (round 344): regular inputs introduce demands positionally
+
+Round 343 randomized repeated DSO occurrences, but the executable's references
+still all lived in `main.o` before every library. Real link lines interleave
+objects and archives with DSOs. GNU does not retroactively retain an early
+`--as-needed` library when a later named object introduces its undefined
+symbol; the link fails unless the provider appears again afterward. An archive
+member extracted later has the same rule. Bald instead succeeded with the
+early provider because dynamic layout seeded every regular import from the
+already-completed global resolution before scanning any DSO.
+
+The materializer already retained each live object's stable flattened-input
+index for archive, GC and merge pipelines. It now returns the corresponding
+DSO indices too. Dynamic dependency selection logically merges strong regular
+imports into the DSO walk at those original positions, while keeping the
+object and DSO storage split for downstream locality. A provider retained
+before a later reference satisfies it; an early dropped provider does not, and
+a later occurrence can retain it. Remaining positional demands are diagnosed
+according to the four `--unresolved-symbols` policies. An input DSO whose
+dependency is intentionally absent from the explicit command line is still
+left to the runtime loader rather than falsely diagnosed.
+
+Plugin-generated LTO objects do not retain a mapping to their original IR
+operand positions. LTO links therefore deliberately keep the previous
+conservative all-regular-input behavior; the change does not guess an order
+the plugin API has discarded. All ordinary named objects and extracted archive
+members use the exact positional path.
+
+The oracle now puts the executable's strong and weak DSO references in a
+regular input at a randomized point among library occurrences. Half are named
+objects and half are archive members extracted at that point. Its model adds
+program demands only when that input is encountered and distinguishes a late
+reference satisfied by an already-direct provider from one requiring a later
+repeat. The deterministic compiler-driver fixture pins the rejected early-only
+link, the successful repeated-provider form, the archive-member form and the
+explicit unresolved-policy escape hatch.
+
+Nine disjoint campaigns passed 2,094 generated graphs / 8,376 crossed
+executables. They included 1,040 archive-position inputs, 1,367 regular inputs
+after at least one DSO occurrence, 608 inputs after an occurrence of one of
+their providers, 374 links that required a later provider repeat, 273 inputs
+whose provider was already retained, 962 dropped-then-retained DSOs and 338
+repeat-driven dependency activations. The full gate's own 131 graphs reached
+every new state, including 78 archives and 24 required late repeats.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-343 source/profile rebuild, the incumbent-profile candidate
+moves w1 -0.05%, w5 +0.00%, w6 +0.02%, w8 +0.02%, w10 +0.00%, musl -0.01%
+and w6null +0.01% — every row inside the +1.50% ceiling, with no measurable
+performance penalty. The shipping binary is
+`003b61b3649ba4516dea30ab1f4fac3fb4eb7056c28c206d87e79396deef520a`.
+The deterministic gate is
+`/tmp/bald-as-needed-round344-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round344-full-test.txt`.
+
+## Update - 2026-08-21 (round 343): repeated DSOs are positional occurrences of one identity
+
+The `--as-needed` oracle still put every DSO on the final command line exactly
+once. Real links repeat libraries, sometimes first before a demand exists and
+again afterward, and can switch `--as-needed` mode between occurrences. Small
+GNU probes established three rules: a dropped occurrence can be retained later;
+repeated retained inputs produce one `DT_NEEDED`; and an occurrence of an
+already-indirect DSO activates its immediate dependencies even if an earlier
+occurrence was seen before that DSO became available. GNU also de-duplicates
+different input paths carrying the same SONAME.
+
+The oracle now generates a command-line occurrence sequence independently from
+the unique DSO and input-dependency graphs. Each occurrence has its own mode.
+The model tracks occurrence position separately from DSO identity, predicts
+the ordered de-duplicated direct dependency list and retains the existing
+runtime checksum oracle. Coverage now reports repeated inputs, mixed-mode
+repeats, dropped-then-retained libraries, duplicate direct suppression and
+repeat-driven dependency activation.
+
+This exposed two Bald defects. Repeating an unconditional DSO emitted duplicate
+`DT_NEEDED` tags, and an indirect DSO was considered available only at the
+particular command-line index first found for its SONAME. A later occurrence
+therefore failed to activate its dependencies and Bald retained a leaf that GNU
+kept indirect. Dynamic layout now assigns every occurrence a canonical SONAME
+identity for availability and output de-duplication while preserving positional
+indices for retention. The deterministic compiler-driver fixture covers an
+early dropped/later retained provider, repeat-driven activation, and duplicate
+input paths with the same SONAME.
+
+Nine disjoint campaigns passed 2,375 generated graphs / 9,500 crossed
+executables. They included 1,755 mixed-mode repeats, 1,044 duplicate-direct
+suppressions, 768 dropped-then-retained sequences, 410 repeat-driven
+activations, 1,662 backward input dependencies and 1,419 dependency chains.
+The full gate's own 147 graphs reached every new coverage state, including 33
+repeat-driven activations.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-342 source/profile rebuild, the incumbent-profile candidate
+moves w1 -0.14%, w5 -0.02%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl -0.10%
+and w6null -0.24% — every row inside the +1.50% ceiling, with no performance
+penalty. The shipping binary is
+`1f30968ad2f792ebc60d126e0327640712d2080124d3658d93e20284263e6b7b`.
+The deterministic gate is
+`/tmp/bald-as-needed-round343-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round343-full-test.txt`.
+
+## Update - 2026-08-21 (round 342): runtime reachability is not link-time availability
+
+Round 341 added input `DT_NEEDED` edges to the `--as-needed` oracle, but tied
+each dependency to a symbol reference and placed every provider later on the
+final command line. Real dependency graphs have neither restriction. A DSO may
+name an otherwise unused provider, and its dependencies have their own build
+order independent of the executable's link order.
+
+The oracle now generates the symbol-reference and input-dependency graphs
+independently. A randomized topological build order lets GNU and Bald produce
+valid DSOs whose `DT_NEEDED` edges point both forward and backward in final
+link order. Dependencies may be referenced, weakly referenced or entirely
+unreferenced. The model separately tracks the complete runtime loader closure,
+the positional link-time availability set, the exact direct `DT_NEEDED` list
+and the runtime checksum; all four GNU/Bald producer-consumer combinations
+still have to agree and execute.
+
+The expanded graph first disproved the model in four independent seeds, then
+exposed a real Bald defect. A retained command-line DSO makes its immediate
+dependencies available to later `--as-needed` decisions, but GNU does not
+recursively expose their dependencies at once. Bald followed the complete
+runtime closure and therefore omitted a provider GNU retained directly. The
+output ran either way, which is why runtime-only checking could not find it.
+
+A second reducer established the remaining positional rule. If an explicit
+DSO is encountered after it has become immediately available, it stays
+indirect but activates its own immediate dependencies for subsequent inputs.
+If it appeared before becoming available, GNU never revisits it. Thus the same
+two-hop graph can retain or omit its leaf solely because of command-line order.
+Dynamic layout now implements that one-hop activation state machine. Since an
+availability transition immediately clears every satisfied DSO-only demand,
+the provisional per-demand source vector and a redundant unresolved-map scan
+were removed as part of the fix.
+
+The deterministic compiler-driver fixture now covers four related cases with
+one shared link helper: an immediate dependency suppresses a duplicate direct
+entry, a regular executable reference promotes it, an unactivated second-hop
+provider remains direct, and an encountered indirect intermediate activates
+that provider without either library becoming direct.
+
+The final implementation passed 1,988 generated graphs / 7,952 crossed
+executables over nine seeds. They included 1,403 graphs with backward input
+dependencies, 1,789 with unreferenced dependencies, 1,200 with dependency
+chains, 112 positional indirect activations and 49 deep runtime providers that
+still had to remain direct. The full gate's own 147 graphs reached every new
+coverage state again.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-341 source/profile rebuild, the incumbent-profile candidate
+moves w1 +0.09%, w5 +0.01%, w6 -0.02%, w8 -0.02%, w10 +0.00%, musl +0.06%
+and w6null +0.19% — every row far inside the +1.50% ceiling. The shipping
+binary is
+`2313b93d9018956280c1e1e4c30dfd939e38397823b45081a0327acec9122e6c`.
+The deterministic gate is
+`/tmp/bald-as-needed-round342-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round342-full-test.txt`.
+
+## Update - 2026-08-21 (round 341): an indirect dependency should not become direct twice
+
+Round 340 taught the `--as-needed` oracle about strong and weak imports, but
+every generated DSO still entered the final link without dependencies of its
+own. Real inputs already carry `DT_NEEDED` graphs. Repeating one of those
+providers later under `--as-needed` asks a different question: is a direct
+dependency necessary, or will a retained input load it transitively?
+
+The semantic fuzzer now prelinks randomized graph edges while building each
+input DSO. It verifies that both GNU and Bald producers wrote the exact input
+`DT_NEEDED` list, follows one- and multi-hop loaded-library closures, and still
+crosses both producers with both final linkers. Prelinked weak references are
+included too: `--no-as-needed` may record their providers even though the weak
+reference alone would retain nothing. Coverage distinguishes indirect-only
+providers, executable references that promote an indirect provider to direct,
+weak executable references resolved only because another DSO loads the
+provider, and multi-hop input dependency chains.
+
+The first two-library probe found a defect immediately. If retained `A`
+already named `B`, Bald repeated `B` as a direct dependency while GNU emitted
+only `A`; a strong reference from the executable correctly made both direct.
+The widened graph then found the second-order form in three independent seeds:
+a DSO-originated demand for `B` was recorded first, another retained library
+later made `B` transitively reachable, but the stale demand still retained the
+repeated `B` directly.
+
+DSO parsing now records strong undefined names, weak undefined names and input
+`DT_NEEDED` sonames in one tagged vector, preserving the size of the hot
+`SharedObject` structure. Dynamic layout follows explicitly supplied sonames
+through the input dependency closure and tracks whether each demand came from
+a regular object or a retained DSO. Newly reachable providers clear only DSO
+demands; a regular-object demand deliberately survives and promotes the
+provider to direct. A boundary probe also checked the tempting overreach: when
+the transitive provider is not on the final command line, GNU retains an
+explicit alternative exporting the same symbol, and Bald does too.
+
+A deterministic compiler-driver test pins both the stale-demand case and the
+regular-reference promotion. The final implementation passed 1,630 generated
+graphs / 6,520 crossed executables over nine seeds. Those runs included 1,091
+graphs with input dependency edges, 414 with dependency chains, 465 with an
+indirect-but-not-direct provider, 448 with an executable promotion, and 384
+with a weak prelinked edge. The full gate's own 149 graphs reached every
+coverage category again.
+
+The full gate is green with 218 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases executing under
+Wine, all twenty-five subprocess fuzzers, the 595-cycle incremental soak,
+byte-identical self-host and the executable corpus. The 77 macOS/SDK/lipo
+omissions remain loud skips; the SECTIONS fuzzer remains an explicit skip for
+an unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-340 source/profile rebuild, the incumbent-profile candidate
+moves w1 -0.08%, w5 -0.01%, w6 +0.04%, w8 +0.04%, w10 +0.01%, musl -0.04%
+and w6null -0.08% — every row far inside the +1.50% ceiling, with no measurable
+performance penalty and no reason to retrain. The shipping binary is
+`28663474162d704ca4be39e0173b5f7b60a4b90a50ce0e4cbcdd0177a7aa956e`.
+The deterministic gate is
+`/tmp/bald-as-needed-round341-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round341-full-test.txt`.
+
+## Update - 2026-08-21 (round 340): a weak request retained too much, a strong dependency too little
+
+The next unmodelled dynamic-link seam was `--as-needed`. Its fixed test covered
+one used and one unused library; the DSO fuzzer corrupted bytes. Neither could
+ask the stateful question: after one library is retained, which later library
+must its own imports retain, and which weak requests must still retain nothing?
+
+`scripts/fuzz-as-needed-semantic.py` now generates four-to-seven-library graphs
+in command-line order. Every library exports a unique root and probe, and each
+probe may strongly or weakly reference roots in later libraries. The executable
+does the same, while `--as-needed`/`--no-as-needed` changes positionally around
+every DSO. An independent one-pass model computes the exact ordered
+`DT_NEEDED` list and runtime checksum. GNU ld must reproduce both before Bald
+is judged. GNU and Bald each produce the libraries, GNU and Bald each consume
+them, and all four producer/consumer combinations execute under the real
+loader, so the oracle covers the DSO writer, reader and final retention pass.
+
+It found two defects immediately. A weak executable reference was classified
+as a real dynamic import and retained its provider, adding a `DT_NEEDED` entry
+GNU omitted. In the other direction, Bald decided retention only from regular
+object imports: a `--no-as-needed` DSO's strong undefined reference did not
+retain the later `--as-needed` provider it required. One generated case did
+both at once — it added an unneeded weak provider and omitted the required
+strong one. Round 339's exact binary still fails both preserved seeds at case
+zero; the current one passes them.
+
+Undefined DSO symbols now retain their binding strength when parsed. Dynamic
+layout seeds its unresolved set only from strong regular imports, scans DSOs in
+command-line order, retains unconditional inputs, and lets each retained DSO's
+strong (but not weak) undefined names retain later providers. This pass decides
+only which libraries the loader maps; ordinary global symbol resolution stays
+unchanged. A deterministic integration test pins both halves in one real
+compiler-driver link.
+
+The final implementation passed 1,122 generated graphs / 4,488 crossed final
+executables over seven seeds. The 494 cases run with the tightened provenance
+counters included 216 libraries retained only by an earlier DSO, 262 dropped
+providers named only by weak executable references, and 135 dropped providers
+named only by weak DSO references. The full gate's own 176 cases reached all
+three states again.
+
+The full gate is green with 217 integration tests, native and cross-ELF
+differentials, the 262k-symbol scale corpus, all 38 PE cases under Wine, all
+twenty-four subprocess fuzzers, the 595-cycle incremental soak, byte-identical
+self-host and the executable corpus. The 77 macOS/SDK/lipo omissions remain
+loud skips; the SECTIONS fuzzer also remains an explicit skip for an
+unimplemented feature.
+
+The committed PGO profile is unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`. Against
+an exact round-339 source/profile rebuild, the incumbent-profile candidate
+moves w1 +0.06%, w5 -0.02%, w6 -0.20%, w8 -0.15%, w10 +0.00%, musl +0.07%
+and w6null +0.18% — every row far inside the +1.50% ceiling, so retraining
+would replace a proven profile without a performance reason. The shipping
+binary is
+`3dacc9b5de91cdb2b786c500f50a52c9be4c390b81151ab42c9d872dbb328e87`.
+The deterministic gate is
+`/tmp/bald-as-needed-round340-incumbent-perf-gate.txt` and the full-test log is
+`/tmp/bald-as-needed-round340-full-test.txt`.
+
 ## Update - 2026-08-18 (round 339): four seams checked, one fuzzer built
 
 The final-link differential ran out of findings this round, which is worth

@@ -1467,6 +1467,7 @@ pub struct ObjectFile {
 
 impl ObjectFile {
     pub fn parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut Self> {
+        validate_elf64_section_table(name, data)?;
         // The probe is off, so `parse_impl` never returns None.
         Ok(Self::parse_impl(name, data, false, false, None, None)?.unwrap())
     }
@@ -2329,6 +2330,7 @@ pub fn scan_member(
     name: &str,
     data: &'static [u8],
 ) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    validate_elf64_section_table(name, data)?;
     scan_member_impl(name, data, true)
 }
 
@@ -2339,7 +2341,31 @@ fn scan_elf_member(
     name: &str,
     data: &'static [u8],
 ) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    validate_elf64_section_table(name, data)?;
     scan_member_impl(name, data, false)
+}
+
+/// Validate the fixed-width ELF64 section-table contract outside the parser's
+/// profile-hot control-flow graph. The committed profile remains applicable
+/// to valid files while every object, including a lazy archive member, passes
+/// through this common gate before a 64-byte `Shdr` cast or bytewise walk.
+#[inline(never)]
+fn validate_elf64_section_table(name: &str, data: &[u8]) -> Result<()> {
+    if data.len() >= std::mem::size_of::<Ehdr>()
+        && data[..4] == ELF_MAGIC
+        && data[4] == ELFCLASS64
+        && data[5] == ELFDATA2LSB
+    {
+        let shoff = u64::from_le_bytes(data[0x28..0x30].try_into().unwrap());
+        let shentsize = u16::from_le_bytes(data[0x3a..0x3c].try_into().unwrap());
+        if !valid_section_header_entsize(shoff, shentsize) {
+            bail!(
+                "{name}: invalid ELF64 section header entry size {shentsize} (expected {})",
+                std::mem::size_of::<Shdr>()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn scan_member_impl(
@@ -2643,20 +2669,37 @@ fn expand_inputs_mode(
     prefer_known_len: bool,
     collect_stats: bool,
 ) -> Result<ExpandedInputs> {
-    let paths: Vec<(&'static str, bool, bool, bool, bool)> = inputs
+    let paths: Vec<(&'static str, Option<&'static str>, bool, bool, bool, bool)> = inputs
         .iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
             // -Bstatic region; a directly-named file is taken as given
             // (borrowed — no clone, no revalidation). Resolved library paths
             // (a handful per link) are leaked for the same 'static lifetime.
-            let p: &'static str = match &input.kind {
-                InputKind::File(p) => p,
-                InputKind::Lib(name) => leak_path(find_library(
-                    name,
-                    lib_dirs,
-                    static_mode || input.link_static,
-                )?),
+            let (p, dso_name): (&'static str, Option<&'static str>) = match &input.kind {
+                InputKind::File(p) => (p, None),
+                InputKind::Lib(name) => {
+                    let resolved = find_library(
+                        name,
+                        lib_dirs,
+                        static_mode || input.link_static,
+                    )?;
+                    // -lfoo and -l:filename name a searched library rather
+                    // than directly naming the path found below a -L entry.
+                    // If it is a DSO without DT_SONAME, GNU records
+                    // libfoo.so / filename in DT_NEEDED, not that resolved
+                    // path. Static archives never consume this identity.
+                    let identity = name.strip_prefix(':').map_or_else(
+                        || {
+                            resolved
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
+                        },
+                        str::to_string,
+                    );
+                    (leak_path(resolved), Some(String::leak(identity)))
+                }
                 // Frameworks are a Mach-O concept; reaching here means the
                 // link was routed to the ELF backend, which cannot use one.
                 InputKind::Framework(name) => {
@@ -2665,6 +2708,7 @@ fn expand_inputs_mode(
             };
             Ok((
                 p,
+                dso_name,
                 input.as_needed,
                 input.whole_archive,
                 input.binary,
@@ -2683,7 +2727,7 @@ fn expand_inputs_mode(
     // serial flatten below.
     let groups: Vec<Result<RawGroup>> = paths
         .par_iter()
-        .map(|&(path, as_needed, whole_archive, binary, lazy)| {
+        .map(|&(path, dso_name, as_needed, whole_archive, binary, lazy)| {
             if binary {
                 return binary_input(path);
             }
@@ -2692,6 +2736,7 @@ fn expand_inputs_mode(
             }
             expand_path(
                 path,
+                dso_name,
                 lib_dirs,
                 static_mode,
                 as_needed,
@@ -2834,6 +2879,7 @@ pub fn parse_object_or_lto(
     if is_bitcode(data) {
         return Ok(None);
     }
+    validate_elf64_section_table(name, data)?;
     ObjectFile::parse_impl(name, data, true, false, cache_key, None)
         .with_context(|| format!("failed to parse {name}"))
 }
@@ -2863,6 +2909,7 @@ pub fn parse_relocatable_lto_object(
     name: &'static str,
     data: &'static [u8],
 ) -> Result<&'static mut ObjectFile> {
+    validate_elf64_section_table(name, data)?;
     ObjectFile::parse_impl(name, data, false, true, None, None)?
         .with_context(|| format!("failed to parse relocatable LTO output {name}"))
 }
@@ -2882,6 +2929,7 @@ fn parse_object_prehashed(
              -flto / with -ffat-lto-objects"
         );
     }
+    validate_elf64_section_table(name, data)?;
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.
@@ -2969,20 +3017,27 @@ pub fn materialize_pre(
     live: &[bool],
     pre: Option<&PreParsed>,
 ) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>)> {
-    let (objects, dsos, _) = materialize_pre_indexed(loaded, live, pre)?;
+    let (objects, dsos, _, _) = materialize_pre_indexed(loaded, live, pre)?;
     Ok((objects, dsos))
 }
 
 /// `materialize_pre` plus the original loaded-file index of every returned
-/// object. The extraction pipeline uses those stable indices to attach
-/// per-member analyses prepared beside parsing without a pointer map or a
-/// second name lookup.
+/// object and DSO. The extraction pipeline uses object indices to attach
+/// per-member analyses prepared beside parsing; dynamic layout uses both
+/// vectors to preserve positional `--as-needed` decisions after the two input
+/// kinds have been split apart.
 pub fn materialize_pre_indexed(
     loaded: Vec<LoadedFile>,
     live: &[bool],
     pre: Option<&PreParsed>,
-) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>, Vec<usize>)> {
+) -> Result<(
+    Vec<FileRef>,
+    Vec<bald_dynamic::SharedObject>,
+    Vec<usize>,
+    Vec<usize>,
+)> {
     let mut dsos = Vec::new();
+    let mut dso_indices = Vec::new();
     // `LoadedFile` is ~100 bytes; letting this grow by doubling re-copies
     // the whole table log(n) times.
     let mut objs = Vec::with_capacity(loaded.len());
@@ -2991,7 +3046,10 @@ pub fn materialize_pre_indexed(
             continue;
         }
         match f {
-            LoadedFile::Dso(dso) => dsos.push(dso),
+            LoadedFile::Dso(dso) => {
+                dso_indices.push(i);
+                dsos.push(dso);
+            }
             other => objs.push((i, other)),
         }
     }
@@ -3036,7 +3094,7 @@ pub fn materialize_pre_indexed(
         indices.push(idx);
         objects.push(obj);
     }
-    Ok((objects, dsos, indices))
+    Ok((objects, dsos, indices, dso_indices))
 }
 
 /// Materialize the selected subset of a non-LTO raw input table directly.
@@ -3050,16 +3108,25 @@ pub fn materialize_selected_raw(
     raw: Vec<RawInput>,
     live: &[bool],
     pre: Option<&PreParsed>,
-) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>, Vec<usize>)> {
+) -> Result<(
+    Vec<FileRef>,
+    Vec<bald_dynamic::SharedObject>,
+    Vec<usize>,
+    Vec<usize>,
+)> {
     let selected = live.iter().filter(|&&keep| keep).count();
     let mut dsos = Vec::new();
+    let mut dso_indices = Vec::new();
     let mut objs = Vec::with_capacity(selected);
     for (i, (unit, &keep)) in raw.into_iter().zip(live).enumerate() {
         if !keep {
             continue;
         }
         match unit {
-            RawInput::Dso(dso) => dsos.push(dso),
+            RawInput::Dso(dso) => {
+                dso_indices.push(i);
+                dsos.push(dso);
+            }
             other => objs.push((i, other)),
         }
     }
@@ -3086,7 +3153,7 @@ pub fn materialize_selected_raw(
         indices.push(idx);
         objects.push(obj);
     }
-    Ok((objects, dsos, indices))
+    Ok((objects, dsos, indices, dso_indices))
 }
 
 /// Leak an owned path as a `'static` display/name string. Only for the few
@@ -3319,6 +3386,7 @@ fn binary_object(path: &str, data: &[u8]) -> &'static [u8] {
 
 fn expand_path(
     path: &'static str,
+    dso_name: Option<&'static str>,
     lib_dirs: &[PathBuf],
     static_mode: bool,
     as_needed: bool,
@@ -3450,7 +3518,7 @@ fn expand_path(
             Ok(RawGroup::One(
                 RawInput::Dso(bald_dynamic::SharedObject::parse(
                     path.to_string(),
-                    Path::new(path),
+                    dso_name.unwrap_or(path),
                     data,
                     as_needed,
                 )?),
@@ -3522,6 +3590,7 @@ fn expand_path(
                 };
                 let group = expand_path(
                     leak_path(p),
+                    None,
                     lib_dirs,
                     static_mode,
                     as_needed || entry.as_needed,
@@ -3608,7 +3677,7 @@ fn detect_kind(data: &[u8]) -> Kind {
         let e_type = u16::from_le_bytes([data[16], data[17]]);
         return match e_type {
             ET_REL => Kind::Object,
-            3 => Kind::SharedObject, // ET_DYN
+            ET_DYN => Kind::SharedObject,
             _ => Kind::Unknown,
         };
     }

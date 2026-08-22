@@ -1714,6 +1714,7 @@ struct PreparedLink {
     files: Vec<input::FileRef>,
     file_indices: Vec<usize>,
     dsos: Vec<bald_dynamic::SharedObject>,
+    dso_indices: Vec<usize>,
     merge_pipeline: Option<bald_layout_bin::MergePipeline>,
     gc_pipeline: Option<bald_gc::GcPipeline>,
     lto: Option<bald_lto::LtoPlugin>,
@@ -1808,7 +1809,8 @@ fn prepare_large_raw_archive(
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
-    let (files, dsos, file_indices) = input::materialize_selected_raw(raw, &live, pre.as_ref())?;
+    let (files, dsos, file_indices, dso_indices) =
+        input::materialize_selected_raw(raw, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
@@ -1825,6 +1827,7 @@ fn prepare_large_raw_archive(
         files,
         file_indices,
         dsos,
+        dso_indices,
         merge_pipeline,
         gc_pipeline,
         lto,
@@ -1985,7 +1988,8 @@ fn prepare_link_expanded(
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
-    let (files, dsos, file_indices) = input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
+    let (files, dsos, file_indices, dso_indices) =
+        input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
@@ -2002,6 +2006,7 @@ fn prepare_link_expanded(
         files,
         file_indices,
         dsos,
+        dso_indices,
         merge_pipeline,
         gc_pipeline,
         lto,
@@ -2024,6 +2029,7 @@ fn finish_link_expanded(
         excluded_lto_symbols,
         file_indices,
         dsos,
+        dso_indices,
         merge_pipeline,
         gc_pipeline,
         mut lto,
@@ -2117,11 +2123,16 @@ fn finish_link_expanded(
     }
     // Phase 3 inputs that need nothing from resolution, computed BEFORE it:
     // target architecture (from the parsed headers) and the layout options.
-    // Target architecture: inferred from the first object, and required to
-    // match across all inputs (no cross-arch links).
+    // Target architecture: inferred from the first regular object, or from a
+    // DSO when the link contains no regular objects, and required to match
+    // across all inputs (no cross-arch links).
     let arch = files
         .iter()
         .find_map(|f| bald_elf::Arch::from_machine(f.e_machine))
+        .or_else(|| {
+            dsos.iter()
+                .find_map(|dso| bald_elf::Arch::from_machine(dso.e_machine))
+        })
         .unwrap_or(bald_elf::Arch::X86_64);
     // lld: "--execute-only is only supported on AArch64 targets". The
     // permission bit exists in every ELF; the hardware that honours it does
@@ -2161,9 +2172,30 @@ fn finish_link_expanded(
             anyhow::bail!("the linker script is written for {want}, but this link is {arch:?}");
         }
     }
+    if let Some(bad) = dsos.iter().find(|dso| dso.e_machine != arch.e_machine()) {
+        anyhow::bail!(
+            "{}: shared object machine {} does not match the link's architecture {:?}",
+            bad.name,
+            bad.e_machine,
+            arch
+        );
+    }
     // Processor-specific header flags. RISC-V capability bits accumulate,
-    // while ABI selectors must agree; the shared helper is also used by -r.
-    let e_flags = bald_input::merged_e_flags(&files, arch)?;
+    // while ABI selectors must agree across regular objects and DSOs. The
+    // same helper validates relocatable links, which have no DSO inputs.
+    let object_flags = files
+        .iter()
+        .filter(|file| file.e_machine == arch.e_machine())
+        .map(|file| file.e_flags);
+    let dso_flags = dsos.iter().map(|dso| dso.e_flags);
+    let e_flags = if arch == bald_elf::Arch::Riscv64 {
+        bald_input::merge_riscv_eflags(object_flags.chain(dso_flags))?
+    } else {
+        object_flags
+            .chain(dso_flags)
+            .next()
+            .unwrap_or(0)
+    };
     // The GNU ABI claim travels from the inputs the way bfd merges it: one
     // object using a GNU extension makes the output claim it, so a reader can
     // decode the STB_/STT_ values that extension uses.
@@ -2231,6 +2263,12 @@ fn finish_link_expanded(
                 .collect()
         },
         shared: args.shared,
+        file_input_indices: &file_indices,
+        dso_input_indices: &dso_indices,
+        positional_input_order: lto.is_none(),
+        unresolved: args.unresolved,
+        no_undefined: args.no_undefined,
+        allow_shlib_undefined: args.allow_shlib_undefined,
         soname: args.soname.as_deref(),
         export_dynamic: args.export_dynamic,
         rpath: rpath_joined.as_deref(),
@@ -2311,6 +2349,7 @@ fn finish_link_expanded(
             // A relocatable link resolves like a shared library: undefined
             // symbols are legitimate and stay undefined in the output.
             args.shared || args.relocatable,
+            args.relocatable,
             &args.defsyms,
             &args.defsym_aliases,
             &undefined,
@@ -2663,7 +2702,7 @@ fn finish_link_expanded(
             None,
         )?;
         timer.phase("layout");
-        bald_output_rel::write(&args.output, &files, &resolution, &bin)?;
+        bald_output_rel::write(&args.output, &files, &resolution, &bin, arch, e_flags)?;
         timer.phase("write");
         if args.gdb_index || args.separate_debug_file.is_some() {
             post_process_debug(args)?;
@@ -2802,7 +2841,18 @@ fn finish_link_expanded(
     // on the line that needs a symbol nobody defines would fail to bind at
     // load time, so it fails here instead.
     if !args.allow_shlib_undefined && !args.shared && !args.relocatable && !dsos.is_empty() {
-        check_shlib_undefined(args, &dsos, &resolution)?;
+        let retained: rustc_hash::FxHashSet<&[u8]> = layout
+            .dynamic
+            .iter()
+            .flat_map(|dynamic| {
+                dynamic.needed_off.iter().filter_map(|&offset| {
+                    let tail = dynamic.dynstr.get(offset as usize..)?;
+                    let end = tail.iter().position(|&byte| byte == 0).unwrap_or(tail.len());
+                    tail.get(..end)
+                })
+            })
+            .collect();
+        check_shlib_undefined(args, &dsos, &resolution, &retained)?;
     }
 
     // A script's NOCROSSREFS: check it now that every section has an output
@@ -3137,17 +3187,50 @@ fn check_shlib_undefined(
     args: &args::Args,
     dsos: &[bald_dynamic::SharedObject],
     resolution: &resolve::Resolution,
+    retained: &rustc_hash::FxHashSet<&[u8]>,
 ) -> Result<()> {
     use std::path::{Path, PathBuf};
+
+    // GCC's libc linker script commonly lists the ELF interpreter as an
+    // AS_NEEDED input. Positional selection correctly omits a duplicate
+    // DT_NEEDED entry, but the interpreter is still in the process-wide
+    // lookup scope and satisfies libc's private `_dl_*` imports.
+    let interpreter_soname = Path::new(&args.dynamic_linker)
+        .file_name()
+        .map(|name| name.as_encoded_bytes());
+    let is_runtime_provider = |dso: &bald_dynamic::SharedObject| {
+        retained.contains(dso.soname.as_bytes())
+            || interpreter_soname == Some(dso.soname.as_bytes())
+    };
 
     // What is still unaccounted for after the cheap answers: a name another
     // library on the line defines, or one this link defines itself. Almost
     // every link ends here with nothing left, and then no dependency is
     // opened at all.
+    let naked_undefs: rustc_hash::FxHashSet<&[u8]> = resolution
+        .strong_dynamic_references
+        .iter()
+        .filter_map(|&gidx| {
+            let global = &resolution.globals[gidx as usize];
+            matches!(
+                global.def,
+                resolve::Definition::WeakUndef | resolve::Definition::DeferredUndef
+            )
+            .then_some(global.name)
+        })
+        .collect();
     let mut open: Vec<(&'static [u8], &str)> = Vec::new();
     for dso in dsos {
+        if !retained.contains(dso.soname.as_bytes()) {
+            continue;
+        }
         for &name in &dso.strong_undefs {
-            let satisfied = dsos.iter().any(|d| d.defs.contains_key(name))
+            if naked_undefs.contains(name) {
+                continue;
+            }
+            let satisfied = dsos
+                .iter()
+                .any(|d| is_runtime_provider(d) && d.defs.contains_key(name))
                 || resolution
                     .lookup(name)
                     .is_some_and(|g| !matches!(g.def, resolve::Definition::WeakUndef));
@@ -3172,8 +3255,13 @@ fn check_shlib_undefined(
             .iter()
             .map(PathBuf::from),
     );
-    let mut seen: rustc_hash::FxHashSet<Vec<u8>> =
-        dsos.iter().map(|d| d.soname.as_bytes().to_vec()).collect();
+    let mut seen: rustc_hash::FxHashSet<Vec<u8>> = retained
+        .iter()
+        .map(|name| name.to_vec())
+        .collect();
+    if let Some(name) = interpreter_soname {
+        seen.insert(name.to_vec());
+    }
     let mut queue: Vec<(Vec<u8>, Vec<PathBuf>, String)> = Vec::new();
     let enqueue = |queue: &mut Vec<(Vec<u8>, Vec<PathBuf>, String)>,
                    dso: &bald_dynamic::SharedObject,
@@ -3201,7 +3289,9 @@ fn check_shlib_undefined(
         }
     };
     for dso in dsos {
-        enqueue(&mut queue, dso, &dso.name);
+        if retained.contains(dso.soname.as_bytes()) {
+            enqueue(&mut queue, dso, &dso.name);
+        }
     }
     while let Some((name, search, from)) = queue.pop() {
         if open.is_empty() {
@@ -3228,7 +3318,7 @@ fn check_shlib_undefined(
             continue;
         };
         let name = path.display().to_string();
-        let Ok(dep) = bald_dynamic::SharedObject::parse(name.clone(), &path, data, true) else {
+        let Ok(dep) = bald_dynamic::SharedObject::parse(name.clone(), &text, data, true) else {
             continue;
         };
         open.retain(|(sym, _)| !dep.defs.contains_key(sym));

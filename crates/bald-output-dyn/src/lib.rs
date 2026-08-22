@@ -69,11 +69,16 @@ pub fn write_dynamic(
         // output section; imports (Dynamic) are UNDEF or COPY.
         let (st_info, shndx, size, value) = match g.def {
             bald_resolve::Definition::Dynamic {
-                sym_type,
+                sym_type: resolved_type,
                 size,
                 weak,
                 ..
             } => {
+                let (sym_type, size) = d
+                    .dynsym_undef_overrides
+                    .get(&gidx)
+                    .copied()
+                    .unwrap_or((resolved_type, size));
                 let copy = d.copies.iter().find(|(gi, _)| *gi == gidx);
                 let plt = d.plt_map.contains_key(&gidx);
                 let (shndx, value, size) = match copy {
@@ -136,22 +141,32 @@ pub fn write_dynamic(
                 ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v)
             }
             bald_resolve::Definition::WeakUndef | bald_resolve::Definition::DeferredUndef => {
-                ((STB_WEAK << 4) | STT_NOTYPE, SHN_UNDEF, 0, 0)
+                // A naked strong UND with no DSO definition ordinarily
+                // disappears, but layout publishes it when a participating
+                // DSO references the name. Preserve its original GLOBAL
+                // binding; genuine weak undefined imports remain WEAK.
+                let bind = if g.strong_reference().is_some() {
+                    STB_GLOBAL
+                } else {
+                    STB_WEAK
+                };
+                let sym_type = d
+                    .dynsym_undef_overrides
+                    .get(&gidx)
+                    .map(|metadata| metadata.0)
+                    .unwrap_or_else(|| g.unresolved_type());
+                ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
             }
         };
-        // Preserve the defining symbol's visibility (STV_DEFAULT vs
-        // STV_PROTECTED) so a protected export stays non-interposable in the
-        // output; imports and synthetic symbols are plain default.
-        let st_other = match g.def {
-            bald_resolve::Definition::Section(r) => {
-                files[r.file as usize].symbols[r.sym as usize].st_other & 0x3
-            }
-            _ => 0,
-        };
+        // Resolution has already merged declaration visibility at the winning
+        // binding. In particular, a protected declaration propagates to a
+        // later definition and hidden/internal declarations suppress export.
+        let st_other = g.visibility();
         if recording
-            && let bald_resolve::Definition::Section(r) = g.def {
-                dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
-            }
+            && let bald_resolve::Definition::Section(r) = g.def
+        {
+            dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
+        }
         dynsyms.push(Sym {
             st_name: name_off,
             st_info,

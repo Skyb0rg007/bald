@@ -22,7 +22,14 @@ fn align_up(v: u64, align: u64) -> u64 {
     (v + a - 1) & !(a - 1)
 }
 
-pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin) -> Result<()> {
+pub fn write(
+    path: &Path,
+    files: &[FileRef],
+    resolution: &Resolution,
+    bin: &Bin,
+    arch: Arch,
+    e_flags: u32,
+) -> Result<()> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
 
@@ -162,7 +169,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                 if sym.is_abs() {
                     (
                         sym.st_info,
-                        sym.st_other,
+                        (sym.st_other & !0x3) | g.visibility(),
                         SecIdx::Reserved(SHN_ABS),
                         sym.st_value,
                         sym.st_size,
@@ -172,7 +179,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                     if p.out_sec == DROPPED {
                         (
                             (STB_GLOBAL << 4) | STT_NOTYPE,
-                            0,
+                            g.visibility(),
                             SecIdx::Reserved(SHN_UNDEF),
                             0,
                             0,
@@ -180,7 +187,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
                     } else {
                         (
                             sym.st_info,
-                            sym.st_other,
+                            (sym.st_other & !0x3) | g.visibility(),
                             SecIdx::Real(shndx_of[p.out_sec as usize]),
                             p.offset + sym.st_value,
                             sym.st_size,
@@ -191,7 +198,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             Definition::Common { size, align } => {
                 (
                     (STB_GLOBAL << 4) | STT_OBJECT,
-                    0,
+                    g.visibility(),
                     SecIdx::Reserved(SHN_COMMON),
                     align,
                     size,
@@ -199,27 +206,38 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
             }
             Definition::Absolute(v) => (
                 (STB_GLOBAL << 4) | STT_NOTYPE,
-                0,
+                g.visibility(),
                 SecIdx::Reserved(SHN_ABS),
                 v,
                 0,
             ),
-            // Weak references keep weak binding so the final link may leave
-            // them undefined; everything else is a plain strong undef.
+            // Preserve the strongest unresolved binding and the declaration
+            // metadata so a later final link makes the same resolution choice.
             Definition::WeakUndef => (
-                (STB_WEAK << 4) | STT_NOTYPE,
-                0,
+                ((if g.strong_reference().is_some() {
+                    STB_GLOBAL
+                } else {
+                    STB_WEAK
+                }) << 4)
+                    | g.unresolved_type(),
+                g.visibility(),
                 SecIdx::Reserved(SHN_UNDEF),
                 0,
                 0,
             ),
             Definition::Dynamic { weak, sym_type, .. } => {
                 let bind = if weak { STB_WEAK } else { STB_GLOBAL };
-                ((bind << 4) | sym_type, 0, SecIdx::Reserved(SHN_UNDEF), 0, 0)
+                (
+                    (bind << 4) | sym_type,
+                    g.visibility(),
+                    SecIdx::Reserved(SHN_UNDEF),
+                    0,
+                    0,
+                )
             }
             Definition::LinkerDefined | Definition::DeferredUndef => (
-                (STB_GLOBAL << 4) | STT_NOTYPE,
-                0,
+                (STB_GLOBAL << 4) | g.unresolved_type(),
+                g.visibility(),
                 SecIdx::Reserved(SHN_UNDEF),
                 0,
                 0,
@@ -407,12 +425,8 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         shstrtab.extend_from_slice(osec.name);
         shstrtab.push(0);
     }
-    // The machine the inputs are for, settled before any offset is computed:
-    // a 32-bit output's every table is a different size.
-    let arch = files
-        .iter()
-        .find_map(|f| Arch::from_machine(f.e_machine))
-        .unwrap_or(Arch::X86_64);
+    // The target is settled before any offset is computed: a 32-bit output's
+    // every table is a different size.
     let class32 = arch.is_32bit();
     // i386 relocations are REL: eight bytes, and the addend stays in the
     // section content where it has been since the input was widened.
@@ -672,7 +686,7 @@ pub fn write(path: &Path, files: &[FileRef], resolution: &Resolution, bin: &Bin)
         e_entry: 0,
         e_phoff: 0,
         e_shoff: shoff,
-        e_flags: bald_input::merged_e_flags(files, arch)?,
+        e_flags,
         e_ehsize: ehdr_size(arch) as u16,
         e_phentsize: 0,
         e_phnum: 0,

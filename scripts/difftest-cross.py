@@ -3,9 +3,11 @@
 
 Identical cross-compiled objects are linked by bald and GNU ld.bfd. Both
 outputs must satisfy explicit runtime oracles, and normalized ELF metadata is
-compared where layout differences do not matter. The matrix covers static
-relocations, PIE function/data/TLS imports, lazy binding and interposition,
-IFUNC/IRELATIVE, and C++ exceptions across a DSO boundary.
+compared where layout differences do not matter. The matrix covers relocatable
+producer/consumer round trips, static relocations, PIE function/data/TLS
+imports, lazy binding and interposition, IFUNC/IRELATIVE, and C++ exceptions
+across a DSO boundary. It also verifies that DSOs select and match the link's
+target machine.
 
 Usage: difftest-cross.py [--target all|aarch64|riscv64] [--bald PATH]
 """
@@ -174,6 +176,110 @@ int (*feature_ptr)(int) = add7;
 __attribute__((noinline)) int verify(long x) { return feature_ptr((int)x) == 42 ? 0 : 1; }
 """
     return start, definitions
+
+
+def elf_flags(path):
+    with open(path, "rb") as f:
+        header_bytes = f.read(52)
+    if len(header_bytes) != 52 or header_bytes[:4] != b"\x7fELF":
+        raise native.SemanticFailure(f"{path}: truncated or non-ELF header")
+    return int.from_bytes(header_bytes[48:52], "little")
+
+
+def relocatable_roundtrip(t, d, stage):
+    start_src, defs_src = static_sources(t)
+    extra = ("-O1", "-ffreestanding", "-fno-pic", "-mrelax") if t.name == "riscv64" else (
+        "-O1",
+        "-ffreestanding",
+        "-fno-pic",
+    )
+    start = t.compile(d, "partial-start.c", start_src, flags=extra)
+    defs = t.compile(d, "partial-defs.c", defs_src, flags=extra)
+    inputs = [start, defs]
+    if t.name == "aarch64":
+        inputs.append(
+            t.compile(
+                d,
+                "variant-pcs.s",
+                ".text\n.global variant_target\n.hidden variant_target\n"
+                ".type variant_target, %function\n.variant_pcs variant_target\n"
+                "variant_target:\n  ret\n.size variant_target, .-variant_target\n"
+                ".section .note.GNU-stack,\"\",%progbits\n",
+            )
+        )
+    else:
+        # Put a non-RVC double-float object first. The output must union the
+        # later rv64gc inputs' RVC bit rather than copying this object's flags.
+        inputs.insert(
+            0,
+            t.compile(
+                d,
+                "non-rvc.s",
+                ".text\n.global non_rvc_marker\n.type non_rvc_marker, @function\n"
+                "non_rvc_marker:\n  ret\n.size non_rvc_marker, .-non_rvc_marker\n"
+                ".section .note.GNU-stack,\"\",@progbits\n",
+                flags=("-march=rv64imafd", "-mabi=lp64d"),
+            ),
+        )
+
+    input_flags = elf_flags(start)
+    for producer, producer_picker in linkers(stage):
+        partial = os.path.join(d, f"partial.{producer}.o")
+        native.link_output(
+            d,
+            t.cc,
+            partial,
+            inputs,
+            producer_picker,
+            ("-nostdlib", "-r"),
+        )
+        assert_machine(t, partial, "REL")
+        if elf_flags(partial) != input_flags:
+            raise native.SemanticFailure(
+                f"{t.name}/{producer}: partial-link flags {elf_flags(partial):#x} "
+                f"differ from input {input_flags:#x}"
+            )
+        if t.name == "aarch64" and "VARIANT_PCS" not in native.readelf(partial, "-sW"):
+            raise native.SemanticFailure(
+                f"{t.name}/{producer}: partial link lost STO_AARCH64_VARIANT_PCS"
+            )
+
+        for consumer, consumer_picker in linkers(stage):
+            exe = os.path.join(d, f"partial.{producer}-final.{consumer}")
+            native.link_output(
+                d,
+                t.cc,
+                exe,
+                [partial],
+                consumer_picker,
+                ("-nostdlib", "-static", "-no-pie", "-Wl,-e,_start"),
+            )
+            assert_machine(t, exe, "EXEC")
+            t.execute(exe, "")
+
+    if t.name == "riscv64":
+        # Float ABI is not a capability bit: soft/single/double objects use
+        # incompatible calling conventions, and both linkers must reject a
+        # mixed partial link instead of choosing whichever object came first.
+        for abi, march in (("soft", "rv64i"), ("single", "rv64imafc")):
+            incompatible = t.compile(
+                d,
+                f"{abi}-float.s",
+                ".section .note.GNU-stack,\"\",@progbits\n",
+                flags=("-march=" + march, "-mabi=lp64" + ("f" if abi == "single" else "")),
+            )
+            for linker, picker in linkers(stage):
+                out = os.path.join(d, f"incompatible-{abi}.{linker}.o")
+                result = subprocess.run(
+                    [t.cc, "-nostdlib", "-r", "-o", out, incompatible, start, *picker],
+                    cwd=d,
+                    capture_output=True,
+                    text=True,
+                )
+                if result.returncode == 0:
+                    raise native.SemanticFailure(
+                        f"riscv64/{linker}: accepted mixed {abi}/double-float objects"
+                    )
 
 
 def static_relocations(t, d, stage):
@@ -359,6 +465,73 @@ def ifunc_irelative(t, d, stage):
             raise native.SemanticFailure(f"{t.name}/{linker}: no target IRELATIVE relocation")
 
 
+def dso_ifunc_import(t, d, stage):
+    definition = t.compile(
+        d,
+        "dso-ifunc-def.c",
+        "static int real(int x){return x+200;}\n"
+        "static int (*resolve(void))(int){return real;}\n"
+        "int remote(int) __attribute__((ifunc(\"resolve\")));\n",
+        flags=("-O2", "-fPIC"),
+    )
+    use = t.compile(
+        d,
+        "dso-ifunc-main.c",
+        "#include <stdio.h>\nextern int remote(int);\n"
+        "int main(void){int v=remote(5);printf(\"dso-ifunc=%d\\n\",v);return v==205?0:1;}\n",
+        flags=("-O2",),
+    )
+
+    def symbol_type(path, name):
+        matches = {
+            typ
+            for typ, _bind, _ndx, symbol in native.dynamic_symbol_rows(path)
+            if symbol.split("@", 1)[0] == name
+        }
+        if len(matches) != 1:
+            raise native.SemanticFailure(
+                f"{t.name}/{os.path.basename(path)}: dynamic types for {name}: {matches}"
+            )
+        return matches.pop()
+
+    for producer, producer_picker in linkers(stage):
+        outdir = os.path.join(d, producer)
+        os.makedirs(outdir)
+        so = os.path.join(outdir, "libremote.so")
+        native.link_output(
+            d,
+            t.cc,
+            so,
+            [definition],
+            producer_picker,
+            ("-shared", "-Wl,-soname,libremote.so"),
+        )
+        if symbol_type(so, "remote") != "IFUNC" or "UNIX - GNU" not in header(so):
+            raise native.SemanticFailure(
+                f"{t.name}/{producer}: provider did not publish a GNU IFUNC"
+            )
+
+        for consumer, consumer_picker in linkers(stage):
+            exe = os.path.join(outdir, f"dso-ifunc.{consumer}")
+            native.link_output(
+                d,
+                t.cc,
+                exe,
+                [use, so],
+                consumer_picker,
+                ("-Wl,-rpath,$ORIGIN",),
+            )
+            t.execute(exe, "dso-ifunc=205\n")
+            if symbol_type(exe, "remote") != "FUNC":
+                raise native.SemanticFailure(
+                    f"{t.name}/{producer}-{consumer}: IFUNC import is not FUNC"
+                )
+            if "UNIX - System V" not in header(exe):
+                raise native.SemanticFailure(
+                    f"{t.name}/{producer}-{consumer}: consumer unnecessarily claims GNU OSABI"
+                )
+
+
 def cxx_exceptions(t, d, stage):
     thrower = t.compile(
         d,
@@ -400,12 +573,163 @@ def cxx_exceptions(t, d, stage):
             raise native.SemanticFailure(f"{t.name}/{linker}: libthrow DT_NEEDED missing")
 
 
+def dso_machine(t, d, stage):
+    target_obj = t.compile(
+        d,
+        "target-dso.c",
+        "int target_export(void){return 11;} "
+        "long feature_data=35; int verify(long x){return x==35?0:1;}\n",
+        flags=("-fPIC",),
+    )
+    target_so = os.path.join(d, "libtarget.so")
+    native.link_output(
+        d,
+        t.cc,
+        target_so,
+        [target_obj],
+        ["-fuse-ld=bfd"],
+        ("-shared", "-nostdlib", "-Wl,-soname,libtarget.so"),
+    )
+
+    # With no regular object, the first DSO still selects the output machine.
+    for linker, picker in linkers(stage):
+        out = os.path.join(d, f"dso-only.{linker}.so")
+        native.link_output(d, t.cc, out, [target_so], picker, ("-shared", "-nostdlib"))
+        assert_machine(t, out, "DYN")
+        if elf_flags(out) != elf_flags(target_so):
+            raise native.SemanticFailure(
+                f"{t.name}/{linker}: DSO-only flags {elf_flags(out):#x} "
+                f"differ from input {elf_flags(target_so):#x}"
+            )
+
+    wrong_obj = native.compile_source(
+        d,
+        "wrong-machine.c",
+        "long feature_data=35; int verify(long x){return x==35?0:1;}\n",
+        flags=("-fPIC",),
+    )
+    wrong_so = os.path.join(d, "libwrong-machine.so")
+    native.link_output(
+        d,
+        "gcc",
+        wrong_so,
+        [wrong_obj],
+        ["-fuse-ld=bfd"],
+        ("-shared", "-nostdlib", "-Wl,-soname,libwrong-machine.so"),
+    )
+    start_src, _ = static_sources(t)
+    start = t.compile(d, "wrong-machine-start.c", start_src, flags=("-fno-pic",))
+
+    # ELF moves an extended section count into section header 0 and sets
+    # e_shnum to zero. This is required in the reserved-index range, and is
+    # valid for a smaller table too. Link and execute through the DSO so both
+    # linkers must recover its dynsym and the runtime loader maps that image.
+    extended_so = os.path.join(d, "libextended.so")
+    native.link_output(
+        d,
+        t.cc,
+        extended_so,
+        [target_obj],
+        ["-fuse-ld=bfd"],
+        ("-shared", "-nostdlib", "-Wl,-soname,libextended.so"),
+    )
+    with open(extended_so, "r+b") as f:
+        image = bytearray(f.read())
+        shoff = int.from_bytes(image[40:48], "little")
+        shnum = int.from_bytes(image[60:62], "little")
+        image[shoff + 32 : shoff + 40] = shnum.to_bytes(8, "little")
+        image[60:62] = b"\0\0"
+        f.seek(0)
+        f.write(image)
+    for linker, picker in linkers(stage):
+        out = os.path.join(d, f"extended-shnum.{linker}")
+        native.link_output(
+            d,
+            t.cc,
+            out,
+            [start, extended_so],
+            picker,
+            ("-nostdlib", "-no-pie", "-Wl,-e,_start"),
+        )
+        t.execute(out, "")
+
+    # Classification only needs the ELF magic and e_type. Ensure the DSO
+    # parser itself rejects an otherwise valid, same-machine ELF with an
+    # unsupported class or byte order. The remaining ELF64 fields stay
+    # intact so a linker which misses this check can complete the link.
+    incompatible = []
+    for reason, offset, value in (
+        ("ELFCLASS32", 4, 1),
+        ("big-endian", 5, 2),
+    ):
+        malformed_so = os.path.join(d, f"lib{reason}.so")
+        shutil.copyfile(target_so, malformed_so)
+        with open(malformed_so, "r+b") as f:
+            image = bytearray(f.read())
+            image[offset] = value
+            f.seek(0)
+            f.write(image)
+        incompatible.append((reason, malformed_so))
+
+    incompatible.append(("x86-64", wrong_so))
+    if t.name == "riscv64":
+        soft_obj = t.compile(
+            d,
+            "soft-dso.c",
+            "long feature_data=35; int verify(long x){return x==35?0:1;}\n",
+            flags=("-march=rv64i", "-mabi=lp64", "-fPIC"),
+        )
+        soft_so = os.path.join(d, "libsoft.so")
+        native.link_output(
+            d,
+            t.cc,
+            soft_so,
+            [soft_obj],
+            ["-fuse-ld=bfd"],
+            (
+                "-shared",
+                "-nostdlib",
+                "-march=rv64i",
+                "-mabi=lp64",
+                "-Wl,-soname,libsoft.so",
+            ),
+        )
+        incompatible.append(("soft-float", soft_so))
+
+    for reason, incompatible_so in incompatible:
+        for linker, picker in linkers(stage):
+            out = os.path.join(d, f"incompatible-{reason}.{linker}")
+            result = subprocess.run(
+                [
+                    t.cc,
+                    "-nostdlib",
+                    "-no-pie",
+                    "-Wl,-e,_start",
+                    "-o",
+                    out,
+                    start,
+                    incompatible_so,
+                    *picker,
+                ],
+                cwd=d,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0:
+                raise native.SemanticFailure(
+                    f"{t.name}/{linker}: accepted an incompatible {reason} DSO"
+                )
+
+
 CASES = (
+    ("relocatable-producer-consumer-roundtrip", relocatable_roundtrip),
     ("static-relocations-and-relaxation", static_relocations),
     ("pie-function-data-tls-imports", dynamic_imports),
     ("shared-lazy-binding-interposition", lazy_interposition),
     ("ifunc-irelative", ifunc_irelative),
+    ("cross-dso-ifunc-import", dso_ifunc_import),
     ("cross-dso-cxx-exceptions", cxx_exceptions),
+    ("dso-machine-selection-and-rejection", dso_machine),
 )
 
 

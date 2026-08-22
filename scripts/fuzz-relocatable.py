@@ -10,7 +10,9 @@ prevents matching bugs in one linker from making its own output look healthy.
 The corpus varies compiler, optimization, PIC and debug policy while keeping
 COMDAT functions/data, C++ exceptions and unwind tables, COMMON, TLS,
 weak/strong resolution, merge strings, function/data sections, and transitive
-archive extraction live in every case.
+archive extraction live in every case. Strong and weak undefined declarations
+also carry hidden/protected/internal visibility across the partial link, so the
+final consumer can enforce local-zero binding and propagated export metadata.
 
 Usage: python3 scripts/fuzz-relocatable.py [seconds] [seed] [--bald PATH]
 """
@@ -423,6 +425,93 @@ def generate_case(
             )
         )
 
+    # Visibility is declaration metadata, not merely a property of the
+    # winning definition. Strong non-default declarations propagate to the
+    # later definitions; weak non-default undefined references stay local and
+    # resolve to zero. Both facts must survive either producer's -r output.
+    objects.append(
+        compile_source(
+            directory,
+            cc,
+            "visibility-declarations.s",
+            """\
+.text
+.globl visibility_probe
+.type visibility_probe,@function
+visibility_probe:
+  mov visibility_hidden(%rip),%eax
+  add visibility_protected(%rip),%eax
+  add visibility_internal(%rip),%eax
+  add visibility_weak_decl_defined(%rip),%eax
+  mov visibility_weak_hidden@GOTPCREL(%rip),%rdx
+  test %rdx,%rdx
+  setne %dl
+  movzbl %dl,%edx
+  add %edx,%eax
+  mov visibility_weak_protected@GOTPCREL(%rip),%rdx
+  test %rdx,%rdx
+  setne %dl
+  movzbl %dl,%edx
+  add %edx,%eax
+  ret
+.size visibility_probe,.-visibility_probe
+.globl visibility_hidden
+.hidden visibility_hidden
+.type visibility_hidden,@object
+.globl visibility_protected
+.protected visibility_protected
+.type visibility_protected,@object
+.globl visibility_internal
+.internal visibility_internal
+.type visibility_internal,@object
+.weak visibility_weak_hidden
+.hidden visibility_weak_hidden
+.type visibility_weak_hidden,@object
+.weak visibility_weak_protected
+.protected visibility_weak_protected
+.type visibility_weak_protected,@object
+.weak visibility_weak_decl_defined
+.hidden visibility_weak_decl_defined
+.type visibility_weak_decl_defined,@object
+.section .note.GNU-stack,"",@progbits
+""",
+            common_flags,
+        )
+    )
+    objects.append(
+        compile_source(
+            directory,
+            cc,
+            "visibility-definitions.s",
+            """\
+.data
+.globl visibility_hidden
+.type visibility_hidden,@object
+.size visibility_hidden,4
+visibility_hidden:
+  .long 1
+.globl visibility_protected
+.type visibility_protected,@object
+.size visibility_protected,4
+visibility_protected:
+  .long 2
+.globl visibility_internal
+.type visibility_internal,@object
+.size visibility_internal,4
+visibility_internal:
+  .long 3
+.globl visibility_weak_decl_defined
+.type visibility_weak_decl_defined,@object
+.size visibility_weak_decl_defined,4
+visibility_weak_decl_defined:
+  .long 4
+.section .note.GNU-stack,"",@progbits
+""",
+            common_flags,
+        )
+    )
+    expected += 10
+
     objects.append(
         compile_source(
             directory,
@@ -491,9 +580,11 @@ def generate_case(
         'extern "C" int read_tls_value(void);\n'
         'extern "C" int archived_value(int);\n'
         'extern "C" int maybe_throw(int);\n'
+        'extern "C" int visibility_probe(void);\n'
         "int main() {\n"
         f"  set_common_value({common_value});\n"
         "  int value = read_common_value() + read_tls_value();\n"
+        "  value += visibility_probe();\n"
         + unit_calls
         + "\n"
         f"  value += archived_value({archive_argument});\n"

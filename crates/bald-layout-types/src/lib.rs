@@ -438,6 +438,10 @@ pub struct DynInfo {
     pub abs_imports: Vec<u32>,
     /// gidx per dynsym entry (dynsym index = position + 1).
     pub dynsyms: Vec<u32>,
+    /// Sparse (type, size) corrections for undefined dynsyms whose actual
+    /// retained provider differs from resolution's first DSO, or whose type
+    /// comes only from a retained direct DSO reference.
+    pub dynsym_undef_overrides: FxHashMap<u32, (u8, u64)>,
     /// Optional (SysV ELF hash, GNU hash) cache per non-null dynsym entry,
     /// including copy aliases. Large export tables build it while appending
     /// dynstr; ordinary dynamic links leave it empty.
@@ -1199,6 +1203,20 @@ pub struct Options<'a> {
     /// over `--compress-debug-sections`.
     pub compress_sections: Vec<(bald_version_script::Pattern, bald_args::DebugCompress)>,
     pub shared: bool,
+    /// Original flattened-input ordinal for each entry in `files` and
+    /// `dsos`. The materializer splits those kinds for downstream locality;
+    /// dynamic dependency selection merges their positions logically again.
+    pub file_input_indices: &'a [usize],
+    pub dso_input_indices: &'a [usize],
+    /// A linker plugin replaces IR inputs with generated objects at the end
+    /// of the materialized list, so their original positions are unavailable.
+    /// Such links retain the conservative all-regular-input behavior.
+    pub positional_input_order: bool,
+    pub unresolved: bald_args::Unresolved,
+    pub no_undefined: bool,
+    /// `--allow-shlib-undefined`: retained DSOs may leave strong imports for
+    /// the runtime dependency graph to satisfy.
+    pub allow_shlib_undefined: bool,
     pub soname: Option<&'a str>,
     /// Export all defined globals from an executable's dynsym (-E).
     pub export_dynamic: bool,

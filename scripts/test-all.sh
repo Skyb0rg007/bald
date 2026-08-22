@@ -67,7 +67,7 @@ if [ "$FULL" = 1 ]; then
     echo "== differential sweep (7 semantic + 50 randomized vs GNU ld) =="
     python3 scripts/difftest.py 50 || exit 1
     echo
-    echo "== differential sweep (AArch64/RISC-V, 5 semantic each vs GNU ld) =="
+    echo "== differential sweep (AArch64/RISC-V, 8 semantic each vs GNU ld) =="
     python3 scripts/difftest-cross.py || exit 1
     echo
     echo "== differential scale corpus (262k globals vs GNU ld) =="
@@ -99,7 +99,7 @@ if [ "$FULL" = 1 ]; then
              fuzz-lto-resolution.py fuzz-incremental.py fuzz-tls-semantic.py \
              fuzz-script-sections.py fuzz-script-replace.py fuzz-script-lma.py \
              fuzz-emit-relocs.py fuzz-unwind-semantic.py \
-             fuzz-init-order.py fuzz-version-binding.py \
+             fuzz-init-order.py fuzz-version-binding.py fuzz-as-needed-semantic.py \
              fuzz-response.py fuzz-macho.py \
              fuzz-macho-semantic.py fuzz-coff.py; do
         printf '  %-24s ' "$f"
