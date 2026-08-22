@@ -4527,6 +4527,45 @@ fn link_pe(args: &args::Args) -> Result<()> {
     if args.pdb.as_ref().is_some_and(|pdb| pdb == &args.output) {
         anyhow::bail!("--pdb path must differ from the PE output path");
     }
+    // lld-link parses ordinary PE header options before `/DEF`, then applies
+    // each nonzero definition-file field independently. Thus a definition
+    // reserve can replace `--stack` while an omitted commit keeps the command
+    // line's commit, and VERSION 0.5 changes only the minor component.
+    let mut image_base = args.image_base;
+    let mut stack_reserve = args.pe_stack_reserve;
+    let mut stack_commit = args.pe_stack_commit;
+    let mut heap_reserve = args.pe_heap_reserve;
+    let mut heap_commit = args.pe_heap_commit;
+    let mut image_version = args.pe_image_version;
+    if let Some(definition) = &module_definition {
+        if let Some(value) = definition.image_base.filter(|&value| value != 0) {
+            image_base = Some(value);
+        }
+        if let Some((reserve, commit)) = definition.stack {
+            if reserve != 0 {
+                stack_reserve = reserve;
+            }
+            if let Some(commit) = commit.filter(|&value| value != 0) {
+                stack_commit = commit;
+            }
+        }
+        if let Some((reserve, commit)) = definition.heap {
+            if reserve != 0 {
+                heap_reserve = reserve;
+            }
+            if let Some(commit) = commit.filter(|&value| value != 0) {
+                heap_commit = commit;
+            }
+        }
+        if let Some((major, minor)) = definition.image_version {
+            if major != 0 {
+                image_version.0 = major;
+            }
+            if minor != 0 {
+                image_version.1 = minor;
+            }
+        }
+    }
     let mut opts = pe::PeOptions {
         entry,
         dll,
@@ -4535,12 +4574,12 @@ fn link_pe(args: &args::Args) -> Result<()> {
         machine,
         file_alignment: args.pe_file_alignment,
         section_alignment: args.pe_section_alignment,
-        stack_reserve: args.pe_stack_reserve,
-        stack_commit: args.pe_stack_commit,
-        heap_reserve: args.pe_heap_reserve,
-        heap_commit: args.pe_heap_commit,
+        stack_reserve,
+        stack_commit,
+        heap_reserve,
+        heap_commit,
         os_version: args.pe_os_version,
-        image_version: args.pe_image_version,
+        image_version,
         subsystem_version: args.pe_subsystem_version,
         pdb_path: args
             .pdb
@@ -4552,7 +4591,7 @@ fn link_pe(args: &args::Args) -> Result<()> {
         allow_multiple_definition: args.allow_multiple_def,
         ..Default::default()
     };
-    if let Some(image_base) = args.image_base {
+    if let Some(image_base) = image_base {
         opts.image_base = image_base;
     }
     let linked = pe::link_with_pdb(&objects, &imports, &opts)?;
