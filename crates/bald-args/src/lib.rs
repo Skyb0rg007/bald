@@ -1334,6 +1334,12 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // reads anyway, and a name for another target is refused rather
             // than silently ignored.
             "-b" | "--format" => binary_format = check_input_format(next(arg)?)?,
+            // This exact ld64 option must precede the joined `-bFORMAT`
+            // spelling below, or `-bundle` is misread as `-b undle`.
+            "-bundle" => {
+                shared = true;
+                bundle = true;
+            }
             s if s.starts_with("--format=") => {
                 binary_format = check_input_format(&s["--format=".len()..])?
             }
@@ -1448,12 +1454,6 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // ld64 spells the link map `-map <file>`; GNU spells it `-Map`.
             "-map" => map_file = Some(PathBuf::from(next(arg)?)),
             "-dylib" | "--dylib" => shared = true,
-            // A bundle is a dylib that nobody links against: same image
-            // structure, different filetype, and no install name is required.
-            "-bundle" => {
-                shared = true;
-                bundle = true;
-            }
             "-install_name" | "--install_name" | "-dylib_install_name" => {
                 soname = Some(next(arg)?.to_string())
             }
@@ -4131,6 +4131,8 @@ mod tests {
         assert!(p(&["-melf64lriscv", "o.o"]).is_ok());
         assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
         assert!(p(&["-b", "elf32-i386", "o.o"]).is_ok());
+        let bundle = p(&["-bundle", "o.o"]).unwrap();
+        assert!(bundle.shared && bundle.bundle);
         // Accepted no-ops don't error, including -X/-x (discard locals/all).
         assert!(
             p(&[

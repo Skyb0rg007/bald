@@ -224,6 +224,8 @@ pub fn seg_rank(seg: &str) -> u32 {
 #[derive(Default)]
 pub struct Imports {
     pub stub: FxHashMap<Vec<u8>, u64>,
+    /// arm64 Objective-C selector stub name → synthetic stub address.
+    pub objc_stub: FxHashMap<Vec<u8>, u64>,
     pub got: FxHashMap<Vec<u8>, u64>,
     pub names: rustc_hash::FxHashSet<Vec<u8>>,
     /// TLV descriptor name → its __thread_ptrs slot address.
@@ -299,6 +301,45 @@ pub fn write_stub(out: &mut [u8], arch: Arch, field: usize, stub_addr: u64, slot
             write32(out, field + 2, rel as u32);
         }
     }
+}
+
+/// Write an arm64 Objective-C selector stub.
+///
+/// Apple Clang names these undefined call targets `_objc_msgSend$selector`.
+/// The linker-defined stub loads the selector reference into x1, then jumps
+/// through `_objc_msgSend`'s GOT slot.
+pub fn write_objc_stub(
+    out: &mut [u8],
+    field: usize,
+    stub_addr: u64,
+    selector_ref_addr: u64,
+    msg_send_slot_addr: u64,
+) {
+    let write_adrp = |out: &mut [u8], field: usize, reg: u32, target: u64, pc: u64| {
+        let disp = (target & !0xfff) as i64 - (pc & !0xfff) as i64;
+        let imm = (disp >> 12) as u32;
+        write32(
+            out,
+            field,
+            0x9000_0000 | reg | ((imm & 3) << 29) | (((imm >> 2) & 0x7ffff) << 5),
+        );
+    };
+    write_adrp(out, field, 1, selector_ref_addr, stub_addr);
+    write32(
+        out,
+        field + 4,
+        0xf940_0021 | ((((selector_ref_addr & 0xfff) >> 3) as u32) << 10),
+    );
+    write_adrp(out, field + 8, 16, msg_send_slot_addr, stub_addr + 8);
+    write32(
+        out,
+        field + 12,
+        0xf940_0210 | ((((msg_send_slot_addr & 0xfff) >> 3) as u32) << 10),
+    );
+    write32(out, field + 16, 0xd61f_0200);
+    write32(out, field + 20, 0xd420_0020);
+    write32(out, field + 24, 0xd420_0020);
+    write32(out, field + 28, 0xd420_0020);
 }
 
 pub fn align_u32(v: u32, a: u32) -> u32 {

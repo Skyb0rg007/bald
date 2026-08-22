@@ -258,11 +258,12 @@ def main() -> int:
         # what an edit-compile-link loop sees — but it is not a link, and
         # putting it in the table above would compare it against linkers that
         # cannot do it.
-        warm = bench(cmds["bald --no-fork"], args.runs,
-                     Path(outs["bald --no-fork"]), expected_exit(args.n),
-                     fresh=False)
+        warm_samples = bench(cmds["bald --no-fork"], args.runs,
+                             Path(outs["bald --no-fork"]), expected_exit(args.n),
+                             fresh=False)
         print(f"\n== warm relink (unchanged inputs, cache on): "
-              f"best {min(warm):.2f}ms  median {statistics.median(warm):.2f}ms")
+              f"best {min(warm_samples):.2f}ms  "
+              f"median {statistics.median(warm_samples):.2f}ms")
         print("   This is the null-link fast path, NOT a link: no input is re-read.")
     finally:
         os.chdir(cwd)

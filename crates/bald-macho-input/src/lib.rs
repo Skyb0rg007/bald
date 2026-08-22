@@ -741,6 +741,9 @@ fn parse_tbd_text(
     };
 
     let mut install_name: Option<String> = None;
+    let mut embedded_install_names: Vec<String> = Vec::new();
+    let mut document_install_name: Option<String> = None;
+    let mut document_live = true;
     // None until the first document states one; a stub that says nothing
     // means 1.0.0, which is what ld64 records.
     let mut tbd_compat: Option<u32> = None;
@@ -766,9 +769,17 @@ fn parse_tbd_text(
     for raw in joined.lines() {
         let line = raw.trim_end();
         if line.starts_with("---") {
+            if let Some(name) = document_install_name.take() {
+                if doc_index == 0 {
+                    install_name = Some(name);
+                } else if document_live {
+                    embedded_install_names.push(name);
+                }
+            }
             in_exports = false; // new document; keep collecting symbols
             in_reex_libs = false;
             doc_index += 1;
+            document_live = true;
             // `--- !tapi-tbd-v2` / `-v3`; a bare `--- !tapi-tbd` carries its
             // version in the `tbd-version:` key below.
             if let Some(v) = line.split("!tapi-tbd-v").nth(1)
@@ -786,10 +797,15 @@ fn parse_tbd_text(
                 && let Ok(n) = v.trim().parse::<u32>() {
                     tbd_version = n;
                 }
-            if let Some(v) = trimmed.strip_prefix("install-name:")
-                && install_name.is_none() {
-                    install_name = Some(unquote(v));
-                }
+            if let Some(v) = trimmed
+                .strip_prefix("targets:")
+                .or_else(|| trimmed.strip_prefix("archs:"))
+            {
+                document_live = arch_matches(&list(v));
+            }
+            if let Some(v) = trimmed.strip_prefix("install-name:") {
+                document_install_name = Some(unquote(v));
+            }
             // A client records these in its LC_LOAD_DYLIB and dyld enforces
             // them at load time. Written dotted-decimal, and a stub may give
             // only a major ("1319").
@@ -891,6 +907,19 @@ fn parse_tbd_text(
         }
     }
 
+    if let Some(name) = document_install_name {
+        if doc_index <= 0 {
+            install_name = Some(name);
+        } else if document_live {
+            embedded_install_names.push(name);
+        }
+    }
+
+    reexported.retain(|name| {
+        !embedded_install_names
+            .iter()
+            .any(|embedded| embedded == name)
+    });
     let install_name =
         install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
     Ok(MachoDylib {
@@ -913,6 +942,9 @@ tbd-version:     4
 targets:         [ x86_64-macos, arm64-macos ]
 install-name:    '/usr/lib/libSystem.B.dylib'
 current-version: 1319
+reexported-libraries:
+  - targets:    [ x86_64-macos, arm64-macos ]
+    libraries:  [ '/usr/lib/system/libsystem_c.dylib' ]
 exports:
   - targets:  [ x86_64-macos, arm64-macos ]
     symbols:  [ _both, _also_both ]
@@ -934,6 +966,56 @@ exports:
         assert!(has("_both") && has("_also_both"));
         assert!(!has("_arm_only"), "arch filter failed");
         assert!(has("_printf") && has("_malloc"), "inlined reexport lost");
+        assert!(
+            d.reexported.is_empty(),
+            "inlined reexport would be reparsed"
+        );
+    }
+
+    #[test]
+    fn external_reexport_is_left_for_the_driver() {
+        let tbd = r#"--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/Parent.framework/Parent'
+reexported-libraries:
+  - targets:    [ arm64-macos ]
+    libraries:  [ '/System/Library/Frameworks/Child.framework/Child' ]
+exports:
+  - targets:    [ arm64-macos ]
+    symbols:    [ _parent ]
+...
+"#;
+        let d = parse_tbd_text(tbd, Some("arm64"), &|_| true).unwrap();
+        assert_eq!(
+            d.reexported,
+            ["/System/Library/Frameworks/Child.framework/Child"]
+        );
+    }
+
+    #[test]
+    fn reexport_embedded_only_for_another_arch_is_left_for_the_driver() {
+        let tbd = r#"--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/Parent.framework/Parent'
+reexported-libraries:
+  - targets:    [ arm64-macos ]
+    libraries:  [ '/System/Library/Frameworks/Child.framework/Child' ]
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos ]
+install-name:    '/System/Library/Frameworks/Child.framework/Child'
+exports:
+  - targets:    [ x86_64-macos ]
+    symbols:    [ _child ]
+...
+"#;
+        let d = parse_tbd_text(tbd, Some("arm64"), &|_| true).unwrap();
+        assert_eq!(
+            d.reexported,
+            ["/System/Library/Frameworks/Child.framework/Child"]
+        );
     }
 
     #[test]

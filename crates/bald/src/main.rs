@@ -5151,7 +5151,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // bytes, so building this set allocates nothing but the table.
     // Built in parallel and merged: on a C++ link this walks every symbol of
     // every object, which is the larger half of what this phase costs.
-    let wanted: rustc_hash::FxHashSet<&[u8]> = {
+    let mut wanted: rustc_hash::FxHashSet<&[u8]> = {
         use rayon::prelude::*;
         objects
             .par_iter()
@@ -5170,6 +5170,12 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 a
             })
     };
+    if wanted
+        .iter()
+        .any(|name| name.starts_with(b"_objc_msgSend$"))
+    {
+        wanted.insert(b"_objc_msgSend");
+    }
 
     // Each stub is hundreds of KB of text parsed independently, so parse them
     // in parallel — but collect into an ordered Vec, because a dylib's

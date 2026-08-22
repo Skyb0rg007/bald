@@ -560,6 +560,8 @@ pub fn link(
     // a GOT slot (that is what the stub loads).
     let mut stub_names: Vec<Vec<u8>> = Vec::new();
     let mut stub_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut objc_stub_names: Vec<Vec<u8>> = Vec::new();
+    let mut objc_stub_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     let mut got_names: Vec<Vec<u8>> = Vec::new();
     let mut got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     // Every referenced import (any ref kind), for the apply pass to recognize.
@@ -598,6 +600,19 @@ pub fn link(
                     // name the image itself defines — which is why rustc could
                     // not load a bald-linked proc-macro dylib.
                     if globals.contains_key(name) {
+                        continue;
+                    }
+                    if arch == Arch::Arm64
+                        && r.r_type() == ARM64_RELOC_BRANCH26
+                        && name.starts_with(b"_objc_msgSend$")
+                        && import_ord_of(b"_objc_msgSend").is_some()
+                    {
+                        if !objc_stub_idx.contains_key(name) {
+                            objc_stub_idx.insert(name.to_vec(), objc_stub_names.len());
+                            objc_stub_names.push(name.to_vec());
+                        }
+                        import_all.insert(b"_objc_msgSend".to_vec());
+                        add_got(b"_objc_msgSend", &mut got_names, &mut got_idx);
                         continue;
                     }
                     if import_ord_of(name).is_none() {
@@ -949,6 +964,63 @@ pub fn link(
         });
         out_secs.len() - 1
     });
+
+    const OBJC_STUB_SIZE: usize = 32;
+    let objc_methname_size: usize = objc_stub_names
+        .iter()
+        .map(|name| name.len() - b"_objc_msgSend$".len() + 1)
+        .sum();
+    let mut append_synthetic =
+        |segname: &str, sectname: &str, flags: u32, align_pow2: u32, size: u64| {
+            if objc_stub_names.is_empty() {
+                return (None, 0u64);
+            }
+            if let Some(index) = out_secs
+                .iter()
+                .position(|sec| sec.segname == segname && sec.sectname == sectname)
+            {
+                let base = out_secs[index].size;
+                out_secs[index].size += size;
+                out_secs[index].flags |= flags;
+                out_secs[index].align_pow2 = out_secs[index].align_pow2.max(align_pow2);
+                return (Some(index), base);
+            }
+            out_secs.push(OutSec {
+                segname: segname.into(),
+                sectname: sectname.into(),
+                flags,
+                align_pow2,
+                size,
+                addr: 0,
+                offset: 0,
+                zerofill: false,
+                reserved1: 0,
+                reserved2: 0,
+                parts: Vec::new(),
+            });
+            (Some(out_secs.len() - 1), 0)
+        };
+    let (objc_methname_sec, objc_methname_base) = append_synthetic(
+        "__TEXT",
+        "__objc_methname",
+        S_CSTRING_LITERALS,
+        0,
+        objc_methname_size as u64,
+    );
+    let (objc_stubs_sec, objc_stubs_base) = append_synthetic(
+        "__TEXT",
+        "__objc_stubs",
+        S_REGULAR | S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
+        5,
+        (objc_stub_names.len() * OBJC_STUB_SIZE) as u64,
+    );
+    let (objc_selrefs_sec, objc_selrefs_base) = append_synthetic(
+        "__DATA",
+        "__objc_selrefs",
+        S_LITERAL_POINTERS | S_ATTR_NO_DEAD_STRIP,
+        3,
+        (objc_stub_names.len() * 8) as u64,
+    );
 
     let stubs_sec = (!stub_names.is_empty()).then(|| {
         out_secs.push(OutSec {
@@ -1329,12 +1401,20 @@ pub fn link(
     // became a file byte.
     // --- Stub / GOT addresses and the import→address maps. -----------------
     let stubs_addr = stubs_sec.map(|i| out_secs[i].addr).unwrap_or(0);
+    let objc_stubs_addr = objc_stubs_sec
+        .map(|i| out_secs[i].addr + objc_stubs_base)
+        .unwrap_or(0);
     let got_addr = got_sec.map(|i| out_secs[i].addr).unwrap_or(0);
     let mut imports = Imports::default();
     for (n, name) in stub_names.iter().enumerate() {
         imports
             .stub
             .insert(name.clone(), stubs_addr + (n * stub_size) as u64);
+    }
+    for (n, name) in objc_stub_names.iter().enumerate() {
+        imports
+            .objc_stub
+            .insert(name.clone(), objc_stubs_addr + (n * OBJC_STUB_SIZE) as u64);
     }
     for (n, name) in got_names.iter().enumerate() {
         imports.got.insert(name.clone(), got_addr + (n * 8) as u64);
@@ -1436,6 +1516,8 @@ pub fn link(
         write32(&mut out[..], at, (addr - base) as u32);
     }
 
+    let mut local_got_rebases: Vec<u64> = Vec::new();
+
     // Emit stub entries (arm64: adrp x16, got@page; ldr x16, [x16, off]; br x16).
     if let Some(si) = stubs_sec {
         let base_off = out_secs[si].offset as u64;
@@ -1447,10 +1529,37 @@ pub fn link(
         }
     }
 
+    if let (Some(mi), Some(si), Some(ri)) = (objc_methname_sec, objc_stubs_sec, objc_selrefs_sec) {
+        let mut meth_offset = 0usize;
+        for (n, name) in objc_stub_names.iter().enumerate() {
+            let selector = &name[b"_objc_msgSend$".len()..];
+            let meth_field =
+                out_secs[mi].offset as usize + objc_methname_base as usize + meth_offset;
+            out[meth_field..meth_field + selector.len()].copy_from_slice(selector);
+
+            let meth_addr = out_secs[mi].addr + objc_methname_base + meth_offset as u64;
+            let selref_addr = out_secs[ri].addr + objc_selrefs_base + (n * 8) as u64;
+            let selref_field = out_secs[ri].offset as usize + objc_selrefs_base as usize + n * 8;
+            out[selref_field..selref_field + 8].copy_from_slice(&meth_addr.to_le_bytes());
+            local_got_rebases.push(selref_addr);
+
+            let stub_addr = objc_stubs_addr + (n * OBJC_STUB_SIZE) as u64;
+            let stub_field =
+                out_secs[si].offset as usize + objc_stubs_base as usize + n * OBJC_STUB_SIZE;
+            write_objc_stub(
+                &mut out,
+                stub_field,
+                stub_addr,
+                selref_addr,
+                imports.got[b"_objc_msgSend".as_slice()],
+            );
+            meth_offset += selector.len() + 1;
+        }
+    }
+
     // Fill the local GOT slots with their symbols' linked addresses. Like the
     // __thread_ptrs slots below they hold in-image pointers, so each one needs
     // a rebase — dyld has nothing to bind here.
-    let mut local_got_rebases: Vec<u64> = Vec::new(); // slot vmaddr
     if let Some(gi) = got_sec {
         let base_off = out_secs[gi].offset as u64 + (got_names.len() * 8) as u64;
         for (n, name) in local_got_names.iter().enumerate() {

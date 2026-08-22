@@ -185,6 +185,12 @@ pub fn apply_relocs_arm64(
             }
             _ => None,
         };
+        let objc_stub_target = if r.is_extern() && rtype == ARM64_RELOC_BRANCH26 {
+            let name = obj.sym_name(&obj.symbols[r.symbolnum() as usize]);
+            imports.objc_stub.get(name).copied()
+        } else {
+            None
+        };
         // A GOT-kind relocation against a symbol DEFINED in this image gets a
         // local GOT slot holding that symbol's address (see Imports::local_got).
         // Without this the relocation resolved to the symbol itself, which is a
@@ -210,7 +216,11 @@ pub fn apply_relocs_arm64(
             None
         };
 
-        let target = match import_target.or(local_got_target).or(tlv_target) {
+        let target = match import_target
+            .or(objc_stub_target)
+            .or(local_got_target)
+            .or(tlv_target)
+        {
             Some(t) => t,
             None => reloc_target(out_secs, placements, objects, globals, obj, r)?,
         };
