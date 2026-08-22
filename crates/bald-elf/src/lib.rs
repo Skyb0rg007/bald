@@ -557,6 +557,14 @@ pub struct Shdr {
     pub sh_entsize: u64,
 }
 
+/// An ELF64 section table is an array of complete `Elf64_Shdr` records.
+/// Keep the primitive form usable by the archive summary scanner, which reads
+/// the ELF header bytewise rather than casting an `Ehdr`.
+#[inline]
+pub fn valid_section_header_entsize(shoff: u64, shentsize: u16) -> bool {
+    (shoff == 0) | (shentsize as usize == std::mem::size_of::<Shdr>())
+}
+
 /// Elf64_Chdr: the compression header prepended to a `SHF_COMPRESSED`
 /// section's content. `ch_size`/`ch_addralign` are the section's ORIGINAL
 /// (uncompressed) size and alignment, so a loader/reader can allocate and

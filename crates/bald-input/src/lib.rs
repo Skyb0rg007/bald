@@ -1335,6 +1335,7 @@ pub struct ObjectFile {
 
 impl ObjectFile {
     pub fn parse(name: &'static str, data: &'static [u8]) -> Result<&'static mut Self> {
+        validate_elf64_section_table(name, data)?;
         // The probe is off, so `parse_impl` never returns None.
         Ok(Self::parse_impl(name, data, false, false, None, None)?.unwrap())
     }
@@ -2173,6 +2174,7 @@ pub fn scan_member(
     name: &str,
     data: &'static [u8],
 ) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    validate_elf64_section_table(name, data)?;
     scan_member_impl(name, data, true)
 }
 
@@ -2183,7 +2185,31 @@ fn scan_elf_member(
     name: &str,
     data: &'static [u8],
 ) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    validate_elf64_section_table(name, data)?;
     scan_member_impl(name, data, false)
+}
+
+/// Validate the fixed-width ELF64 section-table contract outside the parser's
+/// profile-hot control-flow graph. The committed profile remains applicable
+/// to valid files while every object, including a lazy archive member, passes
+/// through this common gate before a 64-byte `Shdr` cast or bytewise walk.
+#[inline(never)]
+fn validate_elf64_section_table(name: &str, data: &[u8]) -> Result<()> {
+    if data.len() >= std::mem::size_of::<Ehdr>()
+        && data[..4] == ELF_MAGIC
+        && data[4] == ELFCLASS64
+        && data[5] == ELFDATA2LSB
+    {
+        let shoff = u64::from_le_bytes(data[0x28..0x30].try_into().unwrap());
+        let shentsize = u16::from_le_bytes(data[0x3a..0x3c].try_into().unwrap());
+        if !valid_section_header_entsize(shoff, shentsize) {
+            bail!(
+                "{name}: invalid ELF64 section header entry size {shentsize} (expected {})",
+                std::mem::size_of::<Shdr>()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn scan_member_impl(
@@ -2674,6 +2700,7 @@ pub fn parse_object_or_lto(
     if is_bitcode(data) {
         return Ok(None);
     }
+    validate_elf64_section_table(name, data)?;
     ObjectFile::parse_impl(name, data, true, false, cache_key, None)
         .with_context(|| format!("failed to parse {name}"))
 }
@@ -2703,6 +2730,7 @@ pub fn parse_relocatable_lto_object(
     name: &'static str,
     data: &'static [u8],
 ) -> Result<&'static mut ObjectFile> {
+    validate_elf64_section_table(name, data)?;
     ObjectFile::parse_impl(name, data, false, true, None, None)?
         .with_context(|| format!("failed to parse relocatable LTO output {name}"))
 }
@@ -2722,6 +2750,7 @@ fn parse_object_prehashed(
              -flto / with -ffat-lto-objects"
         );
     }
+    validate_elf64_section_table(name, data)?;
     // No whole-member copy for 2-aligned archive members: parse borrows the
     // bulk section content in place and aligns only the small structural
     // tables (headers/symbols/relocations) via `aligned_slice`.

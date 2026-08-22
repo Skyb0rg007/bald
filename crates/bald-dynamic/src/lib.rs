@@ -121,6 +121,13 @@ impl SharedObject {
             let machine = ehdr.e_machine;
             bail!("{name}: shared object has unsupported machine {machine}");
         }
+        if !valid_section_header_entsize(ehdr.e_shoff, ehdr.e_shentsize) {
+            let size = ehdr.e_shentsize;
+            bail!(
+                "{name}: invalid ELF64 section header entry size {size} (expected {})",
+                std::mem::size_of::<Shdr>()
+            );
+        }
         // e_shnum == 0 means the real count is stored in section header 0.
         // This is mandatory once the count reaches ELF's reserved-index
         // range, but producers may use the extended encoding below it too.
@@ -151,12 +158,31 @@ impl SharedObject {
         for shdr in sections {
             match shdr.sh_type {
                 SHT_DYNSYM => {
-                    let count = (shdr.sh_size / 24) as usize;
+                    let entry_size = std::mem::size_of::<Sym>() as u64;
+                    if shdr.sh_entsize != entry_size {
+                        let size = shdr.sh_entsize;
+                        bail!(
+                            "{name}: invalid dynsym entry size {size} (expected {})",
+                            std::mem::size_of::<Sym>()
+                        );
+                    }
+                    let count = usize::try_from(shdr.sh_size / entry_size)
+                        .with_context(|| format!("{name}: dynsym has too many entries"))?;
+                    if shdr.sh_info as usize > count {
+                        let first_global = shdr.sh_info;
+                        bail!("{name}: dynsym sh_info {first_global} exceeds its {count} symbols");
+                    }
                     let syms: &[Sym] = cast_slice(data, shdr.sh_offset, count, "dynsym")
                         .with_context(|| format!("{name}: bad dynsym"))?;
                     let strtab_hdr = sections
                         .get(shdr.sh_link as usize)
                         .with_context(|| format!("{name}: bad dynsym strtab link"))?;
+                    if strtab_hdr.sh_type != SHT_STRTAB {
+                        let sh_type = strtab_hdr.sh_type;
+                        bail!(
+                            "{name}: dynsym string table has type {sh_type} (expected SHT_STRTAB)"
+                        );
+                    }
                     let start = strtab_hdr.sh_offset as usize;
                     let strtab = start
                         .checked_add(strtab_hdr.sh_size as usize)
@@ -178,7 +204,12 @@ impl SharedObject {
                             continue;
                         }
                         if sym.is_undef() {
-                            let nm = c_str(strtab, sym.st_name);
+                            let name_offset = sym.st_name;
+                            let nm = c_str(strtab, name_offset as u64).with_context(|| {
+                                format!(
+                                    "{name}: dynsym name offset {name_offset} is outside its string table"
+                                )
+                            })?;
                             if !nm.is_empty() {
                                 refs.push(DsoRef {
                                     name: nm,
@@ -192,7 +223,12 @@ impl SharedObject {
                             }
                             continue;
                         }
-                        let nm = c_str(strtab, sym.st_name);
+                        let name_offset = sym.st_name;
+                        let nm = c_str(strtab, name_offset as u64).with_context(|| {
+                            format!(
+                                "{name}: dynsym name offset {name_offset} is outside its string table"
+                            )
+                        })?;
                         if nm.is_empty() {
                             continue;
                         }
@@ -274,13 +310,21 @@ impl SharedObject {
                     for d in dyns {
                         match d.d_tag {
                             DT_SONAME => {
-                                soname = Some(
-                                    String::from_utf8_lossy(c_str(strtab, d.d_val as u32))
-                                        .into_owned(),
-                                );
+                                let string_offset = d.d_val;
+                                let value = c_str(strtab, string_offset).with_context(|| {
+                                    format!(
+                                        "{name}: DT_SONAME string offset {string_offset} is outside .dynstr"
+                                    )
+                                })?;
+                                soname = Some(String::from_utf8_lossy(value).into_owned());
                             }
                             DT_NEEDED => {
-                                let needed = c_str(strtab, d.d_val as u32);
+                                let string_offset = d.d_val;
+                                let needed = c_str(strtab, string_offset).with_context(|| {
+                                    format!(
+                                        "{name}: DT_NEEDED string offset {string_offset} is outside .dynstr"
+                                    )
+                                })?;
                                 if !needed.is_empty() {
                                     refs.push(DsoRef {
                                         name: needed,
@@ -346,7 +390,15 @@ fn parse_verdef(
         let aux_off = pos + vd.vd_aux as usize;
         if aux_off + std::mem::size_of::<Verdaux>() <= data.len() {
             let aux: &Verdaux = &cast_slice(data, aux_off as u64, 1, "verdaux")?[0];
-            names.insert(vd.vd_ndx, c_str(strtab, aux.vda_name));
+            // Version-graph validation is a separate batch. Preserve its
+            // current tolerance here while dynsym and DT_* consumers reject
+            // lossy string offsets explicitly.
+            let version_index = vd.vd_ndx;
+            let name_offset = aux.vda_name;
+            names.insert(
+                version_index,
+                c_str(strtab, name_offset as u64).unwrap_or(b""),
+            );
         }
         if vd.vd_next == 0 {
             break;
@@ -356,9 +408,12 @@ fn parse_verdef(
     Ok(names)
 }
 
-fn c_str(strtab: &[u8], off: u32) -> &[u8] {
-    let off = off as usize;
-    let rest = strtab.get(off..).unwrap_or(b"");
+fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
+    let off = usize::try_from(off).ok()?;
+    let rest = strtab.get(off..)?;
+    if rest.is_empty() {
+        return None;
+    }
     let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-    &rest[..end]
+    Some(&rest[..end])
 }

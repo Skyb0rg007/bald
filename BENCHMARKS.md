@@ -50,6 +50,56 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 358): systematic ELF table contracts
+
+The second batch from the 46-case DSO compatibility audit resolves ELF-003
+through ELF-005 together. ELF64 section tables are now rejected unless their
+records are exactly 64 bytes before the DSO parser, ordinary object parser or
+bytewise archive-member summary assumes a fixed `Shdr` layout. The DSO reader
+also requires 24-byte dynsym records, bounds `sh_info` by the symbol count,
+requires the linked dynstr section to be `SHT_STRTAB`, and checks every dynsym,
+`DT_SONAME` and `DT_NEEDED` string offset instead of turning an out-of-range
+value into an empty name.
+
+One integration mutation matrix builds a valid control library and then checks
+nine independent malformed DSO shapes, both invalid ordinary-object
+`e_shentsize` values and the archive-summary path. Each case must be a normal
+link-time error with the expected contract diagnostic, never a panic or
+loader-only failure. The exact shipping-PGO audit falls from 27 to 20
+three-way mismatches: all seven targeted consensus mutations now agree with
+GNU and LLD, while every recorded reference split retains its previous policy.
+The remaining consensus cluster is the separately planned version-graph batch.
+
+The first implementation placed two new rejection branches directly in the
+profile-hot full-object and archive-summary parsers. The exact A/B gate caught
+the resulting profile-hash invalidation at +1.98% on w6, +1.70% on w8 and
++4.06% on musl. The final layout runs the common validation immediately before
+those parsers in a non-inlined gate, retaining their existing control-flow
+graphs and committed profile data. Against the exact `d5677d7` source/profile
+control, the final candidate moves w1 +0.22%, w5 +0.03%, w6 +0.00%, w8 +0.00%,
+w10 +0.00%, musl +0.93% and w6null -0.22%; every row is inside the +1.50%
+ceiling.
+
+The final full repository gate is green with 222 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were reported loudly. The
+exact PGO candidate also passes all 16/16 cross-ELF semantic cases.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+The shipping binary is
+`2ef45fe755179eedbf573c6e0684ecd94707441c3c4475f86bb01bd9f49a9ad9`.
+The final audit log is
+`/tmp/bald-elf-table-contracts-round358-final-audit.txt`, the passing
+performance log is
+`/tmp/bald-elf-table-contracts-round358-perf-gate-v2.txt`, the exact-PGO
+cross-ELF log is `/tmp/bald-elf-table-contracts-round358-cross.txt`, and the
+final full-gate log is
+`/tmp/bald-elf-table-contracts-round358-final-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 357): systematic DSO output identity
 
 The new 46-case DSO compatibility audit exposed two valid-output defects as a
