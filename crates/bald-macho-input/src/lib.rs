@@ -304,9 +304,10 @@ fn parse_dotted(v: &str) -> Option<u32> {
 pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
     let whole = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let name = path.display().to_string();
-    // This one re-reads the file rather than taking the driver's mapping, so
-    // it has to unwrap a universal dylib itself — the caller's slice selection
-    // never reached these bytes.
+    parse_dylib_bytes(&name, &whole, cputype)
+}
+
+pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> Result<MachoDylib> {
     let data = if is_fat(&whole) {
         fat_slice(&name, &whole, cputype)?
     } else {
@@ -320,7 +321,7 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
     // guaranteed to be the head of a page-aligned mapping — and
     // from_bytes PANICS on a slice not aligned to the header's 4 bytes.
     let hdr: MachHeader64 = bytemuck::pod_read_unaligned(&data[..32]);
-    let mut install_name = name.clone();
+    let mut install_name = name.to_string();
     let mut compatibility_version = 0x1_0000u32;
     let mut current_version = 0x1_0000u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
@@ -755,6 +756,17 @@ pub fn parse_tbd(
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     parse_tbd_text(&text, arch, keep)
+        .with_context(|| format!("{}: cannot parse text stub", path.display()))
+}
+
+pub fn parse_tbd_bytes(
+    path: &Path,
+    data: &[u8],
+    arch: Option<&str>,
+    keep: &dyn Fn(&[u8]) -> bool,
+) -> Result<MachoDylib> {
+    let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
+    parse_tbd_text(text, arch, keep)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 

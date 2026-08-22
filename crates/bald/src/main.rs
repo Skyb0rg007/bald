@@ -4797,7 +4797,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
 
     enum Loaded {
         Object(macho_input::MachoObject),
-        Dylib(std::path::PathBuf, DylibKind, bool),
+        Dylib(std::path::PathBuf, DylibKind, bool, &'static [u8]),
         Archive(Vec<macho_input::MachoObject>),
         /// -force_load / -all_load: every member joins the link outright.
         WholeArchive(Vec<macho_input::MachoObject>),
@@ -4844,9 +4844,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     return Ok(Loaded::Bitcode(data));
                 }
                 if macho_input::is_tbd(data) {
-                    Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd, *weak))
+                    Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd, *weak, data))
                 } else if macho_input::filetype(data) == macho::MH_DYLIB {
-                    Ok(Loaded::Dylib(path.clone(), DylibKind::Binary, *weak))
+                    Ok(Loaded::Dylib(path.clone(), DylibKind::Binary, *weak, data))
                 } else if data.starts_with(input::archive::ARCHIVE_MAGIC)
                     || data.starts_with(input::archive::THIN_MAGIC)
                 {
@@ -4903,7 +4903,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     };
 
     let mut objects = Vec::with_capacity(loaded.len());
-    let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool)> = Vec::new();
+    let mut dylib_paths: Vec<(std::path::PathBuf, DylibKind, bool, &'static [u8])> = Vec::new();
     // Archive members are parsed but NOT linked in: which ones are pulled is
     // decided by the reachability fixpoint below.
     let mut archive_members: Vec<macho_input::MachoObject> = Vec::new();
@@ -4913,7 +4913,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     for l in loaded {
         match l {
             Loaded::Object(o) => objects.push(o),
-            Loaded::Dylib(p, k, w) => dylib_paths.push((p, k, w)),
+            Loaded::Dylib(p, k, w, d) => dylib_paths.push((p, k, w, d)),
             Loaded::Bitcode(d) => bitcode.push(d),
             Loaded::ArchiveBitcode(ms, bc, whole) => {
                 if whole {
@@ -4950,7 +4950,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     {
         let mut seen: rustc_hash::FxHashSet<String> = dylib_paths
             .iter()
-            .map(|(p, _, _)| p.display().to_string())
+            .map(|(p, _, _, _)| p.display().to_string())
             .collect();
         let mut wanted_opts: Vec<Vec<String>> = Vec::new();
         for o in objects.iter().chain(archive_members.iter()) {
@@ -4974,12 +4974,13 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             if let Some(p) = resolved
                 && seen.insert(p.display().to_string())
             {
-                let kind = if macho_input::is_tbd(input::mmap_input(&p)?) {
+                let data = input::mmap_input(&p)?;
+                let kind = if macho_input::is_tbd(data) {
                     DylibKind::Tbd
                 } else {
                     DylibKind::Binary
                 };
-                dylib_paths.push((p, kind, false));
+                dylib_paths.push((p, kind, false, data));
             }
         }
     }
@@ -5131,7 +5132,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         for o in &objects {
             println!("{}", o.name);
         }
-        for (p, _, _) in &dylib_paths {
+        for (p, _, _, _) in &dylib_paths {
             println!("{}", p.display());
         }
     }
@@ -5205,10 +5206,16 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         use rayon::prelude::*;
         let pending = dylib_paths
             .par_iter()
-            .map(|(path, kind, _)| match kind {
-                DylibKind::Binary => macho_input::parse_dylib(path, target_cputype),
+            .map(|(path, kind, _, data)| match kind {
+                DylibKind::Binary => macho_input::parse_dylib_bytes(
+                    &path.display().to_string(),
+                    data,
+                    target_cputype,
+                ),
                 DylibKind::Tbd => {
-                    let mut d = macho_input::parse_tbd(path, arch_name, &|n| wanted.contains(n))?;
+                    let mut d = macho_input::parse_tbd_bytes(path, data, arch_name, &|n| {
+                        wanted.contains(n)
+                    })?;
                     // Follow reexported-libraries. A re-exporting library
                     // publishes those symbols as its own, so they belong in
                     // THIS dylib's export set under THIS ordinal — which is
@@ -5330,7 +5337,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     }
 
     timer.phase("dylibs");
-    let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, w)| *w).collect();
+    let weak_dylibs: Vec<bool> = dylib_paths.iter().map(|(_, _, w, _)| *w).collect();
     macho_layout::link(
         &args.output,
         &opts,
