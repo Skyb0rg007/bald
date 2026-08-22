@@ -96,6 +96,7 @@ pub struct MachoObject {
     pub flags: u32,
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
+    sym_name_lens: Vec<u32>,
     /// Arguments from this object's `LC_LINKER_OPTION` commands, one Vec per
     /// command (`["-lswiftCore"]`, or `["-framework", "IOKit"]`).
     ///
@@ -128,7 +129,18 @@ impl MachoObject {
             return b"";
         }
         let rest = &self.data[base..self.strtab_off + self.strtab_len];
-        let end = memchr::memchr(0, rest).unwrap_or(rest.len());
+        let symbol_size = std::mem::size_of::<Nlist64>();
+        let symbol_offset =
+            (sym as *const Nlist64 as usize).wrapping_sub(self.symbols.as_ptr() as usize);
+        let end = if symbol_offset.is_multiple_of(symbol_size) {
+            self.sym_name_lens
+                .get(symbol_offset / symbol_size)
+                .copied()
+                .map(|len| len as usize)
+                .unwrap_or_else(|| memchr::memchr(0, rest).unwrap_or(rest.len()))
+        } else {
+            memchr::memchr(0, rest).unwrap_or(rest.len())
+        };
         &rest[..end]
     }
 
@@ -704,6 +716,19 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
         }
     }
 
+    let strtab_end = strtab_off + strtab_len;
+    let sym_name_lens = symbols
+        .iter()
+        .map(|sym| {
+            let base = strtab_off + sym.n_strx as usize;
+            if sym.n_strx == 0 || base >= strtab_end {
+                return 0;
+            }
+            let rest = &data[base..strtab_end];
+            memchr::memchr(0, rest).unwrap_or(rest.len()) as u32
+        })
+        .collect();
+
     Ok(MachoObject {
         name,
         data,
@@ -718,6 +743,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
             .collect(),
         sections,
         symbols,
+        sym_name_lens,
         strtab_off,
         strtab_len,
     })
