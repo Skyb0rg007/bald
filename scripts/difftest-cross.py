@@ -577,7 +577,8 @@ def dso_machine(t, d, stage):
     target_obj = t.compile(
         d,
         "target-dso.c",
-        "int target_export(void){return 11;}\n",
+        "int target_export(void){return 11;} "
+        "long feature_data=35; int verify(long x){return x==35?0:1;}\n",
         flags=("-fPIC",),
     )
     target_so = os.path.join(d, "libtarget.so")
@@ -618,7 +619,26 @@ def dso_machine(t, d, stage):
     )
     start_src, _ = static_sources(t)
     start = t.compile(d, "wrong-machine-start.c", start_src, flags=("-fno-pic",))
-    incompatible = [("x86-64", wrong_so)]
+
+    # Classification only needs the ELF magic and e_type. Ensure the DSO
+    # parser itself rejects an otherwise valid, same-machine ELF with an
+    # unsupported class or byte order. The remaining ELF64 fields stay
+    # intact so a linker which misses this check can complete the link.
+    incompatible = []
+    for reason, offset, value in (
+        ("ELFCLASS32", 4, 1),
+        ("big-endian", 5, 2),
+    ):
+        malformed_so = os.path.join(d, f"lib{reason}.so")
+        shutil.copyfile(target_so, malformed_so)
+        with open(malformed_so, "r+b") as f:
+            image = bytearray(f.read())
+            image[offset] = value
+            f.seek(0)
+            f.write(image)
+        incompatible.append((reason, malformed_so))
+
+    incompatible.append(("x86-64", wrong_so))
     if t.name == "riscv64":
         soft_obj = t.compile(
             d,

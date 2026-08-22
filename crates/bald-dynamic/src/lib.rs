@@ -103,6 +103,18 @@ impl SharedObject {
         as_needed: bool,
     ) -> Result<Self> {
         let ehdr: &Ehdr = &cast_slice(data, 0, 1, "ELF header")?[0];
+        if ehdr.e_ident[..4] != ELF_MAGIC {
+            bail!("{name}: not an ELF file");
+        }
+        if ehdr.e_ident[4] != ELFCLASS64 || ehdr.e_ident[5] != ELFDATA2LSB {
+            bail!("{name}: only 64-bit little-endian ELF shared objects are supported");
+        }
+        if ehdr.e_type != ET_DYN {
+            // Copied to a local: `ehdr` is a packed ELF record, so the field
+            // cannot be borrowed (which formatting would do).
+            let e_type = ehdr.e_type;
+            bail!("{name}: not a shared object (e_type={e_type})");
+        }
         if Arch::from_machine(ehdr.e_machine).is_none() {
             // Copied to a local: `ehdr` is a packed ELF record, so the field
             // cannot be borrowed (which formatting would do).

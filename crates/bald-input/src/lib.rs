@@ -3350,7 +3350,7 @@ fn detect_kind(data: &[u8]) -> Kind {
         let e_type = u16::from_le_bytes([data[16], data[17]]);
         return match e_type {
             ET_REL => Kind::Object,
-            3 => Kind::SharedObject, // ET_DYN
+            ET_DYN => Kind::SharedObject,
             _ => Kind::Unknown,
         };
     }

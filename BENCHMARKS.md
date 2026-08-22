@@ -50,6 +50,44 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 355): shared-object ELF identity validation
+
+The shared-object parser accepted an ELF64 layout after checking only its
+machine. Input classification had already recognized the ELF magic and
+little-endian `ET_DYN` bytes, but neither layer rejected an unsupported
+`EI_CLASS` or `EI_DATA`. Changing a valid x86-64 DSO to advertise ELFCLASS32
+or big-endian encoding made GNU report an unrecognized file while Bald still
+completed the link by interpreting the remaining bytes as ELF64 little-endian.
+
+Shared objects now validate the ELF magic, ELF64 class, little-endian encoding
+and `ET_DYN` type before reading their section or dynamic-symbol tables. The
+ELF crate also names `ET_DYN` alongside the existing object and executable
+types, removing the classifier's remaining literal encoding.
+
+The existing DSO target-compatibility cross case now gives its valid target
+DSO enough definitions to complete a real executable link, copies it twice,
+and corrupts `EI_CLASS` and `EI_DATA` independently. GNU and Bald must reject
+both otherwise same-machine inputs on AArch64 and RISC-V; a Bald missing the
+new checks would complete those links. The exact shipping-PGO candidate passes
+all 16/16 cross-ELF semantic cases.
+
+The full repository gate is green with 219 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `f64f3b4` source/profile rebuild, the final candidate moves w1
+-0.02%, w5 +0.00%, w6 +0.00%, w8 +0.00%, w10 +0.00%, musl -0.07% and
+w6null +0.19%; every row is inside the +1.50% ceiling. The shipping binary is
+`fe8423f33073f492d9e98b39141bcec18a6a54a327341936beb80bb53e8b6a1a`.
+The performance log is `/tmp/bald-dso-ident-round355-perf-gate.txt`, the exact
+PGO cross-ELF log is `/tmp/bald-dso-ident-round355-final.txt`, and the full-gate
+log is `/tmp/bald-dso-ident-round355-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 354): DSO IFUNC consumer metadata
 
 The shared-object header audit led into dynamic symbol metadata. When a DSO
