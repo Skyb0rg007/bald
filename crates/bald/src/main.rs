@@ -5164,24 +5164,35 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // Which imported names could this link possibly ask a dylib for?
     //
     // Every object (including any archive member already pulled above) is
-    // parsed by now, so the undefined externals are known exactly — and a
-    // stub's remaining ~10k symbols can never be consulted. Passing the set
-    // down means they are never allocated. `import_ordinal` is only ever
-    // queried for names undefined in these objects, so nothing downstream can
-    // notice the difference.
+    // parsed by now. On large stubs, subtracting their definitions leaves
+    // exactly the unresolved externals a dylib could satisfy; an empty result
+    // lets the parser skip export lists altogether. Small stubs keep the
+    // conservative undefined set because the subtraction costs more than the
+    // shorter list scan saves.
     // Borrowed, not owned: the names point into the objects' own mapped
     // bytes, so building this set allocates nothing but the table.
     // Built in parallel and merged: on a C++ link this walks every symbol of
     // every object, which is the larger half of what this phase costs.
+    let resolve_stub_imports = dylib_paths
+        .iter()
+        .filter(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd))
+        .map(|(_, _, _, data)| data.len())
+        .sum::<usize>()
+        >= 512 * 1024;
     let mut wanted: rustc_hash::FxHashSet<&[u8]> = {
         use rayon::prelude::*;
-        objects
+        let mut undefined = objects
             .par_iter()
             .map(|o| {
                 o.symbols
                     .iter()
-                    .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef())
-                    .map(|s| o.sym_name(s))
+                    .filter(|symbol| {
+                        !symbol.is_stab()
+                            && symbol.is_ext()
+                            && symbol.is_undef()
+                            && !symbol.is_common()
+                    })
+                    .map(|symbol| o.sym_name(symbol))
                     .collect::<rustc_hash::FxHashSet<&[u8]>>()
             })
             .reduce(rustc_hash::FxHashSet::default, |mut a, mut b| {
@@ -5190,7 +5201,17 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 }
                 a.extend(b);
                 a
-            })
+            });
+        if resolve_stub_imports {
+            for object in &objects {
+                for symbol in &object.symbols {
+                    if !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect() {
+                        undefined.remove(object.sym_name(symbol));
+                    }
+                }
+            }
+        }
+        undefined
     };
     if wanted
         .iter()
@@ -5198,6 +5219,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     {
         wanted.insert(b"_objc_msgSend");
     }
+    let metadata_only = wanted.is_empty();
 
     // Each stub is hundreds of KB of text parsed independently, so parse them
     // in parallel — but collect into an ordered Vec, because a dylib's
@@ -5213,9 +5235,13 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     target_cputype,
                 ),
                 DylibKind::Tbd => {
-                    let mut d = macho_input::parse_tbd_bytes(path, data, arch_name, &|n| {
-                        wanted.contains(n)
-                    })?;
+                    let mut d = if metadata_only {
+                        macho_input::parse_tbd_metadata_bytes(path, data, arch_name)?
+                    } else {
+                        macho_input::parse_tbd_bytes(path, data, arch_name, &|name| {
+                            wanted.contains(name)
+                        })?
+                    };
                     // Follow reexported-libraries. A re-exporting library
                     // publishes those symbols as its own, so they belong in
                     // THIS dylib's export set under THIS ordinal — which is
@@ -5239,9 +5265,12 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                         let Some(p) = tbd_for_install_name(&args.syslibroot, &install) else {
                             continue;
                         };
-                        let Ok(mut sub) =
-                            macho_input::parse_tbd(&p, arch_name, &|n| wanted.contains(n))
-                        else {
+                        let parsed = if metadata_only {
+                            macho_input::parse_tbd_metadata(&p, arch_name)
+                        } else {
+                            macho_input::parse_tbd(&p, arch_name, &|name| wanted.contains(name))
+                        };
+                        let Ok(mut sub) = parsed else {
                             continue;
                         };
                         d.exports.append(&mut sub.exports);

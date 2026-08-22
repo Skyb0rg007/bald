@@ -755,7 +755,7 @@ pub fn parse_tbd(
 ) -> Result<MachoDylib> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text(&text, arch, keep)
+    parse_tbd_text::<true>(&text, arch, keep)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
@@ -766,7 +766,24 @@ pub fn parse_tbd_bytes(
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
     let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text(text, arch, keep)
+    parse_tbd_text::<true>(text, arch, keep)
+        .with_context(|| format!("{}: cannot parse text stub", path.display()))
+}
+
+pub fn parse_tbd_metadata(path: &Path, arch: Option<&str>) -> Result<MachoDylib> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    parse_tbd_text::<false>(&text, arch, &|_| false)
+        .with_context(|| format!("{}: cannot parse text stub", path.display()))
+}
+
+pub fn parse_tbd_metadata_bytes(
+    path: &Path,
+    data: &[u8],
+    arch: Option<&str>,
+) -> Result<MachoDylib> {
+    let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
+    parse_tbd_text::<false>(text, arch, &|_| false)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
@@ -825,7 +842,7 @@ fn tbd_records(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn parse_tbd_text(
+fn parse_tbd_text<const EXPORTS: bool>(
     text: &str,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
@@ -949,7 +966,7 @@ fn parse_tbd_text(
         match key.trim() {
             "targets" | "archs" => entry_live = arch_matches(value),
             "symbols" | "weak-symbols" | "weak-def-symbols" | "thread-local-symbols"
-                if entry_live =>
+                if entry_live && EXPORTS =>
             {
                 for name in tbd_list(value) {
                     if keep(name.as_bytes()) {
@@ -957,7 +974,7 @@ fn parse_tbd_text(
                     }
                 }
             }
-            "objc-classes" if entry_live => {
+            "objc-classes" if entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     // Only v2 attached the underscore; later versions mean it
                     // literally (see `tbd_version`).
@@ -976,7 +993,7 @@ fn parse_tbd_text(
                     }
                 }
             }
-            "objc-ivars" if entry_live => {
+            "objc-ivars" if entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     let name = if tbd_version <= 2 {
                         name.strip_prefix('_').unwrap_or(name)
@@ -989,7 +1006,7 @@ fn parse_tbd_text(
                     }
                 }
             }
-            "objc-eh-types" if entry_live => {
+            "objc-eh-types" if entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     let name = if tbd_version <= 2 {
                         name.strip_prefix('_').unwrap_or(name)
@@ -1059,7 +1076,7 @@ exports:
                 _malloc ]
 ...
 "#;
-        let d = parse_tbd_text(tbd, Some("x86_64"), &|_| true).unwrap();
+        let d = parse_tbd_text::<true>(tbd, Some("x86_64"), &|_| true).unwrap();
         assert_eq!(d.install_name, "/usr/lib/libSystem.B.dylib");
         let has = |n: &str| d.exports.iter().any(|e| e == n.as_bytes());
         assert!(has("_both") && has("_also_both"));
@@ -1085,7 +1102,7 @@ exports:
     symbols:    [ _parent ]
 ...
 "#;
-        let d = parse_tbd_text(tbd, Some("arm64"), &|_| true).unwrap();
+        let d = parse_tbd_text::<true>(tbd, Some("arm64"), &|_| true).unwrap();
         assert_eq!(
             d.reexported,
             ["/System/Library/Frameworks/Child.framework/Child"]
@@ -1110,7 +1127,7 @@ exports:
     symbols:    [ _child ]
 ...
 "#;
-        let d = parse_tbd_text(tbd, Some("arm64"), &|_| true).unwrap();
+        let d = parse_tbd_text::<true>(tbd, Some("arm64"), &|_| true).unwrap();
         assert_eq!(
             d.reexported,
             ["/System/Library/Frameworks/Child.framework/Child"]
@@ -1128,11 +1145,31 @@ exports:
     objc-classes: [ NSObject ]
 ...
 "#;
-        let d = parse_tbd_text(tbd, Some("arm64"), &|_| true).unwrap();
+        let d = parse_tbd_text::<true>(tbd, Some("arm64"), &|_| true).unwrap();
         assert_eq!(d.install_name, "/usr/lib/libobjc.A.dylib");
         let has = |n: &str| d.exports.iter().any(|e| e == n.as_bytes());
         assert!(has("_objc_msgSend"));
         assert!(has("_OBJC_CLASS_$_NSObject") && has("_OBJC_METACLASS_$_NSObject"));
+    }
+
+    #[test]
+    fn metadata_mode_skips_exports() {
+        let tbd = r#"--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/usr/lib/libUnused.dylib'
+exports:
+  - targets:      [ arm64-macos ]
+    symbols:      [ _unused ]
+    objc-classes: [ Unused ]
+...
+"#;
+        let d = parse_tbd_text::<false>(tbd, Some("arm64"), &|_| {
+            panic!("metadata parser inspected an export")
+        })
+        .unwrap();
+        assert_eq!(d.install_name, "/usr/lib/libUnused.dylib");
+        assert!(d.exports.is_empty());
     }
 }
 
