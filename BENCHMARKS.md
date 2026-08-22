@@ -50,6 +50,52 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 359): complete GNU version graphs
+
+The final confirmed batch from the systematic DSO audit resolves ELF-006.
+GNU versym sections now require exact two-byte entries. For every defined
+dynamic symbol covered by versym, an index above `VER_NDX_GLOBAL` must resolve
+through the DSO's verdef graph; an unknown index or missing verdef can no
+longer turn a corrupt versioned definition into an ordinary unversioned one.
+Each non-terminal `vd_next` edge must land on another complete record within
+the same verdef section, rather than silently ending traversal out of bounds.
+
+The validation remains scoped to GNU/LLD consensus. Short versym data and a
+missing versym section retain Bald's previous acceptance; undefined dynsyms use
+verneed rather than verdef; and malformed aux/string links remain tolerant
+where GNU and LLD disagree. A deterministic matrix builds a valid versioned
+control DSO and independently mutates both versym entry sizes, a definition's
+version index, the verdef section type and the first graph edge. All five
+malformed shapes must fail normally at link time with a contract-specific
+diagnostic.
+
+The exact shipping-PGO 46-case audit falls from 20 to 15 three-way mismatches,
+after the preceding batches moved it from 29 to 27 and then 20. All five
+ELF-006 consensus rows now agree with GNU and LLD. The remaining rows are the
+recorded reference-policy splits plus the deliberately deferred malformed
+`.dynamic` link lenience difference; the systematic ELF-001 through ELF-006
+backlog is complete.
+
+The full repository gate is green with 223 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were reported loudly. The
+exact PGO candidate also passes all 16/16 cross-ELF semantic cases.
+
+Against an exact `0c42125` source/profile control, the candidate moves w1
+-0.02%, w5 +0.00%, w6 +0.00%, w8 -0.01%, w10 +0.00%, musl -0.10% and
+w6null -0.29%; every row is inside the +1.50% ceiling. The committed PGO
+profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`,
+and the shipping binary is
+`7b7afd955587d03940c72afa93e37b6d040fe604b8c74d26950aaae443b28f5f`.
+The final audit log is `/tmp/bald-version-graph-round359-final-audit.txt`, the
+performance log is `/tmp/bald-version-graph-round359-perf-gate.txt`, the
+exact-PGO cross-ELF log is `/tmp/bald-version-graph-round359-cross.txt`, and
+the full-gate log is `/tmp/bald-version-graph-round359-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 358): systematic ELF table contracts
 
 The second batch from the 46-case DSO compatibility audit resolves ELF-003

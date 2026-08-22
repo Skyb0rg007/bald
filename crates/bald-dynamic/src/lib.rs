@@ -147,13 +147,9 @@ impl SharedObject {
 
         // Locate the version sections first so dynsym parsing can attach the
         // version name to each definition.
-        let verdef_names = parse_verdef(data, sections)?;
+        let verdef_names = parse_verdef(&name, data, sections)?;
         let provides_relr_ver = verdef_names.values().any(|v| *v == b"GLIBC_ABI_DT_RELR");
-        let versym: Option<&'static [u16]> = sections
-            .iter()
-            .find(|s| s.sh_type == SHT_GNU_VERSYM)
-            .map(|s| cast_slice(data, s.sh_offset, (s.sh_size / 2) as usize, "versym"))
-            .transpose()?;
+        let versym = parse_versym(&name, data, sections)?;
 
         for shdr in sections {
             match shdr.sh_type {
@@ -238,8 +234,13 @@ impl SharedObject {
                         let raw = versym.and_then(|v| v.get(i).copied()).unwrap_or(0);
                         let hidden = raw & VERSYM_HIDDEN != 0;
                         let vndx = raw & !VERSYM_HIDDEN;
-                        let version = if vndx > 1 {
-                            verdef_names.get(&vndx).copied()
+                        let version = if vndx > VER_NDX_GLOBAL {
+                            Some(verdef_names.get(&vndx).copied().with_context(|| {
+                                format!(
+                                    "{name}: dynsym definition `{}` uses version index {vndx} with no version definition",
+                                    String::from_utf8_lossy(nm)
+                                )
+                            })?)
                         } else {
                             None
                         };
@@ -359,10 +360,33 @@ impl SharedObject {
     }
 }
 
+fn parse_versym(
+    name: &str,
+    data: &'static [u8],
+    sections: &'static [Shdr],
+) -> Result<Option<&'static [u16]>> {
+    let Some(hdr) = sections.iter().find(|s| s.sh_type == SHT_GNU_VERSYM) else {
+        return Ok(None);
+    };
+    if hdr.sh_entsize != std::mem::size_of::<u16>() as u64 {
+        let size = hdr.sh_entsize;
+        bail!(
+            "{name}: invalid versym entry size {size} (expected {})",
+            std::mem::size_of::<u16>()
+        );
+    }
+    let count = usize::try_from(hdr.sh_size / std::mem::size_of::<u16>() as u64)
+        .with_context(|| format!("{name}: versym has too many entries"))?;
+    let entries = cast_slice(data, hdr.sh_offset, count, "versym")
+        .with_context(|| format!("{name}: bad versym"))?;
+    Ok(Some(entries))
+}
+
 /// Parse a DSO's .gnu.version_d into a map from version index to version
 /// name. The first Verdaux of each Verdef holds the name; index 1 is the
 /// library's own base version (treated as unversioned).
 fn parse_verdef(
+    name: &str,
     data: &'static [u8],
     sections: &'static [Shdr],
 ) -> Result<FxHashMap<u16, &'static [u8]>> {
@@ -372,27 +396,30 @@ fn parse_verdef(
     };
     let strtab_hdr = sections
         .get(vd_hdr.sh_link as usize)
-        .context("bad verdef strtab link")?;
+        .with_context(|| format!("{name}: bad verdef strtab link"))?;
     let vstart = strtab_hdr.sh_offset as usize;
     let strtab = vstart
         .checked_add(strtab_hdr.sh_size as usize)
         .and_then(|e| data.get(vstart..e))
-        .context("verdef strtab out of range")?;
+        .with_context(|| format!("{name}: verdef strtab out of range"))?;
     let base = vd_hdr.sh_offset as usize;
     let end = base
         .checked_add(vd_hdr.sh_size as usize)
         .filter(|&e| e <= data.len())
-        .context("verdef section out of range")?;
+        .with_context(|| format!("{name}: verdef section out of range"))?;
     let mut pos = base;
-    // Bounded by section size; vd_next==0 terminates.
+    // Every non-terminal vd_next must reach another complete record inside
+    // this section. Otherwise a corrupt graph could silently stop after the
+    // definitions parsed before an out-of-section edge.
     while pos + std::mem::size_of::<Verdef>() <= end {
         let vd: &Verdef = &cast_slice(data, pos as u64, 1, "verdef")?[0];
-        let aux_off = pos + vd.vd_aux as usize;
-        if aux_off + std::mem::size_of::<Verdaux>() <= data.len() {
+        let aux_off = pos.checked_add(vd.vd_aux as usize);
+        if let Some(aux_off) = aux_off
+            && aux_off
+                .checked_add(std::mem::size_of::<Verdaux>())
+                .is_some_and(|aux_end| aux_end <= end)
+        {
             let aux: &Verdaux = &cast_slice(data, aux_off as u64, 1, "verdaux")?[0];
-            // Version-graph validation is a separate batch. Preserve its
-            // current tolerance here while dynsym and DT_* consumers reject
-            // lossy string offsets explicitly.
             let version_index = vd.vd_ndx;
             let name_offset = aux.vda_name;
             names.insert(
@@ -403,7 +430,17 @@ fn parse_verdef(
         if vd.vd_next == 0 {
             break;
         }
-        pos += vd.vd_next as usize;
+        let next = pos
+            .checked_add(vd.vd_next as usize)
+            .with_context(|| format!("{name}: verdef vd_next overflows"))?;
+        if next
+            .checked_add(std::mem::size_of::<Verdef>())
+            .is_none_or(|next_end| next_end > end)
+        {
+            let offset = vd.vd_next;
+            bail!("{name}: verdef vd_next offset {offset} leaves its section");
+        }
+        pos = next;
     }
     Ok(names)
 }
