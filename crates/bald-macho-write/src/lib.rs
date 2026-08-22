@@ -513,9 +513,6 @@ pub fn build_symtab(
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
                 continue;
             }
-            if !is_exported(obj.sym_name(sym)) {
-                continue; // demoted to a local above
-            }
             let sect = obj.sym_sect[syi] as usize;
             // A weak (vague-linkage) definition that lost coalescing must not
             // appear: every TU needing the entity emitted a copy, references
@@ -541,6 +538,9 @@ pub fn build_symtab(
             let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
             let name = obj.sym_name(sym);
             defined_at.insert(name.to_vec(), (n_sect_of(pl.out_sec), addr));
+            if !is_exported(name) {
+                continue; // demoted to a local above
+            }
             let strx = intern(&mut strtab, &mut interned, name);
             nlists.push(Nlist64 {
                 n_strx: strx,
@@ -553,6 +553,7 @@ pub fn build_symtab(
     }
     // Common (tentative) symbols, defined at their __common address.
     for (name, addr, nsect) in common_syms {
+        defined_at.insert(name.clone(), (*nsect, *addr));
         let strx = intern(&mut strtab, &mut interned, name);
         nlists.push(Nlist64 {
             n_strx: strx,
@@ -587,20 +588,36 @@ pub fn build_symtab(
     }
     // -alias entries, which must land in the DEFINED EXTERNAL region: they
     // are ordinary external definitions, just sharing an address with one
-    // already emitted. Anything the link did not define is skipped here and
-    // reported by the caller, which knows the whole symbol table.
-    for (real, as_name) in aliases {
-        if let Some(&(n_sect, addr)) = defined_at.get(real.as_bytes()) {
-            push(
-                &mut nlists,
-                &mut strtab,
-                &mut interned,
-                as_name.as_bytes(),
-                N_SECT | N_EXT,
-                n_sect,
-                addr,
-            );
+    // already emitted. Resolve them to a fixpoint because chains can be
+    // written in either command-line order.
+    let mut pending: Vec<(&str, &str)> = aliases
+        .iter()
+        .map(|(real, as_name)| (real.as_str(), as_name.as_str()))
+        .collect();
+    while !pending.is_empty() {
+        let mut next = Vec::new();
+        let mut progressed = false;
+        for (real, as_name) in pending {
+            if let Some(&(n_sect, addr)) = defined_at.get(real.as_bytes()) {
+                push(
+                    &mut nlists,
+                    &mut strtab,
+                    &mut interned,
+                    as_name.as_bytes(),
+                    N_SECT | N_EXT,
+                    n_sect,
+                    addr,
+                );
+                defined_at.insert(as_name.as_bytes().to_vec(), (n_sect, addr));
+                progressed = true;
+            } else {
+                next.push((real, as_name));
+            }
         }
+        if !progressed {
+            break;
+        }
+        pending = next;
     }
     let ndef = nlists.len() as u32 - nlocal;
 

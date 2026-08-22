@@ -273,6 +273,11 @@ pub fn link(
         if let Some(init) = opts.init {
             cands.push(init.as_bytes().to_vec());
         }
+        cands.extend(
+            opts.aliases
+                .iter()
+                .map(|(real, _)| real.as_bytes().to_vec()),
+        );
         bald_macho_icf::compute_live(&objects, &cands, dylib)
     });
     // With liveness known, the unwind tables can drop the entries describing
@@ -506,6 +511,55 @@ pub fn link(
             e.0 = e.0.max(sym.n_value);
             e.1 = e.1.max(sym.comm_align());
         }
+    }
+
+    // `-alias real alternate` defines `alternate` for this link too: an
+    // input relocation may name it, and aliases may chain in either command
+    // line order. A common does not have its final address yet, so give its
+    // aliases a placeholder and update them once __common is laid out.
+    let mut alias_common_targets: FxHashMap<Vec<u8>, Vec<u8>> = FxHashMap::default();
+    let mut alias_names: FxHashSet<&[u8]> = FxHashSet::default();
+    for (_, as_name) in opts.aliases {
+        if !alias_names.insert(as_name.as_bytes())
+            || globals.contains_key(as_name.as_bytes())
+            || commons.contains_key(as_name.as_bytes())
+        {
+            bail!("duplicate symbol: {as_name}");
+        }
+    }
+    let mut pending: Vec<(&str, &str)> = opts
+        .aliases
+        .iter()
+        .map(|(real, as_name)| (real.as_str(), as_name.as_str()))
+        .collect();
+    while !pending.is_empty() {
+        let mut next = Vec::new();
+        let mut progressed = false;
+        for (real, as_name) in pending {
+            let common_target = alias_common_targets
+                .get(real.as_bytes())
+                .cloned()
+                .or_else(|| {
+                    commons
+                        .contains_key(real.as_bytes())
+                        .then(|| real.as_bytes().to_vec())
+                });
+            if let Some(target) = common_target {
+                globals.insert(as_name.as_bytes().to_vec(), Def::Common { addr: 0 });
+                alias_common_targets.insert(as_name.as_bytes().to_vec(), target);
+                progressed = true;
+            } else if let Some(&def) = globals.get(real.as_bytes()) {
+                globals.insert(as_name.as_bytes().to_vec(), def);
+                progressed = true;
+            } else {
+                next.push((real, as_name));
+            }
+        }
+        if !progressed {
+            let (real, as_name) = next[0];
+            bail!("-alias {real} {as_name}: no definition of {real} in this link");
+        }
+        pending = next;
     }
 
     // WEAK IMPORTS. A symbol declared `__attribute__((weak_import))` may be
@@ -1450,6 +1504,12 @@ pub fn link(
             common_syms.push((name.clone(), addr, nsect));
         }
     }
+    for (alias, target) in alias_common_targets {
+        let Some(Def::Common { addr }) = globals.get(&target).copied() else {
+            unreachable!("resolved common alias has no allocated target")
+        };
+        globals.insert(alias, Def::Common { addr });
+    }
 
     // --- Resolve the entry symbol (executables only). ----------------------
     let entry_addr = if dylib {
@@ -2162,14 +2222,6 @@ pub fn link(
         );
         std::fs::write(path, text)
             .map_err(|e| anyhow::anyhow!("cannot write map file {}: {e}", path.display()))?;
-    }
-    // An alias naming something the link has no definition for is a mistake
-    // in the command line, not a symbol to quietly omit — the caller asked
-    // for a name that would then be missing from the image.
-    for (real, as_name) in opts.aliases {
-        if !globals.contains_key(real.as_bytes()) {
-            bail!("-alias {real} {as_name}: no definition of {real} in this link");
-        }
     }
     let symtab_bytes: &[u8] = bytemuck::cast_slice(&nlists);
 

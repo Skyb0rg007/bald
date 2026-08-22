@@ -4649,15 +4649,15 @@ fn extract_archive_members(
     // only knowable HERE — by the time the member is an ordinary object,
     // nothing records why it joined.
     why_load: bool,
-    // The ENTRY symbol, for an executable. It is a root even though no
-    // relocation names it: the linker itself is the thing that needs it.
+    // Symbols named directly by linker options. They are roots even though no
+    // relocation names them: the linker itself is the thing that needs them.
     //
     // Without this, `main` living in a static library — gtest_main, Catch2's
     // main, and every project whose test harness ships one, {fmt}'s among
     // them — is never pulled in, and the link dies with "entry symbol not
     // found" while the definition sits unexamined in an archive on the
     // command line.
-    entry_roots: &[String],
+    link_roots: &[String],
 ) -> Result<()> {
     if members.is_empty() {
         return Ok(());
@@ -4675,7 +4675,7 @@ fn extract_archive_members(
     }
 
     let mut eager = archive_extract::Symbols::default();
-    for name in entry_roots {
+    for name in link_roots {
         eager.undefined.push(name.as_bytes().to_vec());
     }
     for o in objects.iter() {
@@ -5018,6 +5018,14 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
                         .collect::<Vec<_>>()
                 })
                 .collect();
+            if let Some(init) = &args.init {
+                wanted.insert(init.as_bytes().to_vec());
+            }
+            wanted.extend(
+                args.aliases
+                    .iter()
+                    .map(|(real, _)| real.as_bytes().to_vec()),
+            );
             for d in &bitcode {
                 wanted.extend(bald_macho_lto::module_symbols(&lib, d)?.undefined);
             }
@@ -5066,6 +5074,14 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         }
         preserve.push(format!("_{}", args.entry).into_bytes());
         preserve.push(b"_main".to_vec());
+        if let Some(init) = &args.init {
+            preserve.push(init.as_bytes().to_vec());
+        }
+        preserve.extend(
+            args.aliases
+                .iter()
+                .map(|(real, _)| real.as_bytes().to_vec()),
+        );
         if args.shared {
             for d in &bitcode {
                 preserve.extend(bald_macho_lto::module_defined_symbols(&lib, d)?);
@@ -5088,8 +5104,9 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
 
     // The same candidates the Mach-O backend resolves the entry against, so
     // whichever of them a program actually uses is a root here too. A dylib,
-    // a bundle and -r have no entry point and seed nothing.
-    let entry_roots: Vec<String> = if args.shared || args.bundle || args.relocatable {
+    // a bundle and -r start without entry roots, but `-init` and `-alias`
+    // still name symbols the linker must pull from archives.
+    let mut link_roots: Vec<String> = if args.shared || args.bundle || args.relocatable {
         Vec::new()
     } else {
         vec![
@@ -5099,7 +5116,11 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             "main".to_string(),
         ]
     };
-    extract_archive_members(&mut objects, archive_members, args.why_load, &entry_roots)?;
+    if let Some(init) = &args.init {
+        link_roots.push(init.clone());
+    }
+    link_roots.extend(args.aliases.iter().map(|(real, _)| real.clone()));
+    extract_archive_members(&mut objects, archive_members, args.why_load, &link_roots)?;
     timer.phase("extract");
 
     // -t: name each input as it is read. Printed after archive extraction so
