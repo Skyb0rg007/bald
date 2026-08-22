@@ -815,22 +815,20 @@ fn tbd_list(value: &str) -> impl Iterator<Item = &str> {
 fn tbd_records(text: &str) -> impl Iterator<Item = &str> {
     let bytes = text.as_bytes();
     let mut start = 0usize;
-    let mut offset = 0usize;
     let mut depth = 0i32;
+    let mut specials = memchr::memchr3_iter(b'[', b']', b'\n', bytes);
     std::iter::from_fn(move || {
-        while offset < bytes.len() {
+        for offset in specials.by_ref() {
             match bytes[offset] {
                 b'[' => depth += 1,
                 b']' => depth = (depth - 1).max(0),
                 b'\n' if depth == 0 => {
                     let record = &text[start..offset];
-                    offset += 1;
-                    start = offset;
+                    start = offset + 1;
                     return Some(record);
                 }
                 _ => {}
             }
-            offset += 1;
         }
         if start < bytes.len() {
             let record = &text[start..];

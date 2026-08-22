@@ -7,3 +7,4 @@ edition.workspace = true
 bytemuck.workspace = true
 anyhow.workspace = true
 bald-macho = { path = "../bald-macho" }
+memchr.workspace = true
