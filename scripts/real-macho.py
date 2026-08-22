@@ -450,6 +450,10 @@ def main():
     sdk = sdk.stdout.strip()
 
     work = tempfile.mkdtemp(prefix="bald-realmacho-")
+    module_cache = os.path.join(work, "module-cache")
+    os.makedirs(module_cache)
+    os.environ.setdefault("CLANG_MODULE_CACHE_PATH", module_cache)
+    os.environ.setdefault("SWIFT_MODULECACHE_PATH", module_cache)
     tgts = targets(sdk)
     if only:
         tgts = {k: v for k, v in tgts.items() if k == only}

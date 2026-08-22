@@ -51,6 +51,17 @@ TARGET = "arm64-apple-macos11"
 LLD = ["ld64.lld", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
        "-e", "_main", "-ignore_optimization_hints"]
 
+
+def find_tool(name):
+    path = shutil.which(name)
+    if path or sys.platform != "darwin":
+        return path
+    found = subprocess.run(["xcrun", "--find", name], capture_output=True, text=True)
+    return found.stdout.strip() if found.returncode == 0 else None
+
+
+OBJDUMP = find_tool("llvm-objdump")
+
 LC_SEGMENT_64 = 0x19
 MH_MAGIC_64 = 0xFEEDFACF
 
@@ -113,7 +124,7 @@ def normalized_text(path):
                 return f"<{name}+{addr - a:#x}>"
         return f"<abs {addr:#x}>"
 
-    r = subprocess.run(["llvm-objdump", "--macho", "-d", "--no-show-raw-insn",
+    r = subprocess.run([OBJDUMP, "--macho", "-d", "--no-show-raw-insn",
                         "--no-symbolic-operands", "--section=__TEXT,__text", path],
                        capture_output=True)
     out, page = [], {}
@@ -211,8 +222,8 @@ def main():
     probe = subprocess.run(["clang", "-target", TARGET, "-c", "-x", "c", "-",
                             "-o", os.devnull], input=b"int f(void){return 0;}",
                            capture_output=True)
-    if probe.returncode != 0 or shutil.which("ld64.lld") is None:
-        print(f"skipping: needs clang -target {TARGET} and ld64.lld")
+    if probe.returncode != 0 or shutil.which("ld64.lld") is None or OBJDUMP is None:
+        print(f"skipping: needs clang -target {TARGET}, ld64.lld, and llvm-objdump")
         print("skipping: this is a loud skip, not a pass: no Mach-O links were compared")
         return 0
 

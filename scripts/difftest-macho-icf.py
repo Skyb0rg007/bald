@@ -46,6 +46,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
 
 
+def find_tool(name):
+    path = shutil.which(name)
+    if path or platform.system() != "Darwin":
+        return path
+    found = subprocess.run(["xcrun", "--find", name], capture_output=True, text=True)
+    return found.stdout.strip() if found.returncode == 0 else None
+
+
+OBJDUMP = find_tool("llvm-objdump")
+
+
 def gen_program(rng, d, use_cxx):
     """Several TUs with duplicated bodies, plus a main that exercises them."""
     ntu = rng.randint(2, 4)
@@ -109,7 +120,7 @@ def gen_program(rng, d, use_cxx):
 
 def text_size(path):
     """Size of __text, for confirming a fold actually happened."""
-    r = subprocess.run(["llvm-objdump", "--section-headers", path], capture_output=True)
+    r = subprocess.run([OBJDUMP, "--section-headers", path], capture_output=True)
     for line in r.stdout.decode("utf8", "replace").splitlines():
         f = line.split()
         if len(f) >= 3 and f[1] == "__text":
@@ -128,7 +139,7 @@ def main():
         print("skipping: needs a macOS arm64 host — the comparison is the program's behaviour")
         print("skipping: this is a loud skip, not a pass: no folded programs were run")
         return 0
-    if shutil.which("llvm-objdump") is None or shutil.which("clang++") is None:
+    if OBJDUMP is None or shutil.which("clang++") is None:
         print("skipping: needs clang++ and llvm-objdump")
         print("skipping: this is a loud skip, not a pass: no folded programs were run")
         return 0
