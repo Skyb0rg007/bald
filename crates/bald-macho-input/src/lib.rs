@@ -795,37 +795,41 @@ fn tbd_list(value: &str) -> impl Iterator<Item = &str> {
         .filter(|item| !item.is_empty())
 }
 
+fn tbd_records(text: &str) -> impl Iterator<Item = &str> {
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut offset = 0usize;
+    let mut depth = 0i32;
+    std::iter::from_fn(move || {
+        while offset < bytes.len() {
+            match bytes[offset] {
+                b'[' => depth += 1,
+                b']' => depth = (depth - 1).max(0),
+                b'\n' if depth == 0 => {
+                    let record = &text[start..offset];
+                    offset += 1;
+                    start = offset;
+                    return Some(record);
+                }
+                _ => {}
+            }
+            offset += 1;
+        }
+        if start < bytes.len() {
+            let record = &text[start..];
+            start = bytes.len();
+            Some(record)
+        } else {
+            None
+        }
+    })
+}
+
 fn parse_tbd_text(
     text: &str,
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
-    // Flow sequences ([ a, b, ... ]) may span lines; join them so every
-    // key: value pair sits on one line.
-    // Copy in RUNS, not per character. The previous version walked
-    // `text.chars()` and pushed one at a time, which decodes and re-encodes
-    // every byte of a 337 KB stub (libSystem's) on every link. The three
-    // bytes that matter are ASCII, and an ASCII byte cannot occur inside a
-    // multi-byte UTF-8 sequence, so scanning bytes is safe and the slices
-    // between them are always on character boundaries.
-    let bytes = text.as_bytes();
-    let mut joined = String::with_capacity(text.len());
-    let mut depth = 0i32;
-    let mut last = 0usize;
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'[' => depth += 1,
-            b']' => depth = (depth - 1).max(0),
-            b'\n' if depth > 0 => {
-                joined.push_str(&text[last..i]);
-                joined.push(' ');
-                last = i + 1;
-            }
-            _ => {}
-        }
-    }
-    joined.push_str(&text[last..]);
-
     // v4 targets are "<arch>-<platform>"; v2/v3 archs are bare arch names.
     let arch_matches = |entries: &str| -> bool {
         match arch {
@@ -860,7 +864,7 @@ fn parse_tbd_text(
     let mut in_reex_libs = false;
     let mut entry_live = true; // current "- targets/archs:" entry matches
 
-    for raw in joined.lines() {
+    for raw in tbd_records(text) {
         let line = raw.trim_end();
         if line.starts_with("---") {
             if let Some(name) = document_install_name.take() {
