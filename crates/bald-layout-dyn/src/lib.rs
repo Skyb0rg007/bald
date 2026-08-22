@@ -55,6 +55,18 @@ fn split_symver(name: &[u8]) -> (&[u8], Option<(&[u8], bool)>) {
     }
 }
 
+/// DSO parsing indexes a versioned definition twice: once by its base name
+/// (when it is the default version) and once by a synthetic `base@version`
+/// lookup key for explicit requests. The latter is not an ELF symbol alias
+/// and must never become an extra copy-relocation export.
+fn is_version_lookup_key(name: &[u8], version: Option<&[u8]>) -> bool {
+    version.is_some_and(|version| {
+        name.len() > version.len()
+            && name[name.len() - version.len() - 1] == b'@'
+            && name[name.len() - version.len()..] == *version
+    })
+}
+
 /// Compute the requested loader-visible name hashes while `name` is hot.
 #[inline]
 fn dynamic_symbol_hashes(name: &[u8], style: bald_args::HashStyle) -> (u32, u32) {
@@ -2008,6 +2020,7 @@ pub fn build_dynamic_shape(
         // same copy address: glibc writes environ through __environ, and both
         // live at one address in libc.so — every alias has to resolve to the
         // executable's copy or such writes land in the DSO's own storage.
+        let mut copy_alias_versions: Vec<Option<(u32, &'static [u8])>> = Vec::new();
         for ci in 0..d.copies.len() {
             let gidx = d.copies[ci].0;
             let g = &resolution.globals[gidx as usize];
@@ -2022,8 +2035,21 @@ pub fn build_dynamic_shape(
             let Some(orig) = src.defs.get(g.name) else {
                 continue;
             };
+            let (copy_base, explicit_version) = split_symver(g.name);
             for (name, ds) in &src.defs {
-                if ds.value == orig.value && *name != g.name && ds.sym_type == STT_OBJECT {
+                // If the regular object explicitly requested the provider's
+                // default version, g.name is itself the synthetic lookup key
+                // and the base-name entry is the other half of that same
+                // symbol. Neither direction is a genuine ELF alias.
+                let is_explicit_base = *name == copy_base
+                    && explicit_version
+                        .is_some_and(|(version, _)| ds.version == Some(version));
+                if ds.value == orig.value
+                    && *name != g.name
+                    && ds.sym_type == STT_OBJECT
+                    && !is_version_lookup_key(name, ds.version)
+                    && !is_explicit_base
+                {
                     let off = d.dynstr.len() as u32;
                     if cache_dynsym_hashes {
                         d.dynsym_hashes
@@ -2032,6 +2058,7 @@ pub fn build_dynamic_shape(
                     d.dynstr.extend_from_slice(name);
                     d.dynstr.push(0);
                     d.copy_aliases.push((off, ci as u32, ds.sym_type, ds.size));
+                    copy_alias_versions.push(ds.version.map(|version| (dso, version)));
                 }
             }
         }
@@ -2040,8 +2067,8 @@ pub fn build_dynamic_shape(
         // Symbol versioning: assign an index to each (DSO, version) an import
         // binds to, grouped into per-DSO Verneed entries, and build the
         // versym array (one u16 per .dynsym entry). Undefined imports carry
-        // their version; definitions we export (copies, aliases) are
-        // VER_NDX_GLOBAL — the main executable satisfies any versioned ref.
+        // their provider version. Ordinary definitions we export use their
+        // output version-script node (or VER_NDX_GLOBAL).
         {
             let mut versym: Vec<u16> = vec![VER_NDX_LOCAL]; // null dynsym entry
             let mut per_dso: FxHashMap<u32, Vec<(u32, u16, u32)>> = FxHashMap::default();
@@ -2059,11 +2086,6 @@ pub fn build_dynamic_shape(
                 .count() as u16;
             let dynsyms = d.dynsyms.clone();
             for gidx in dynsyms {
-                let is_copy = d.copies.iter().any(|(g, _)| *g == gidx);
-                if is_copy {
-                    versym.push(VER_NDX_GLOBAL);
-                    continue;
-                }
                 let g = &resolution.globals[gidx as usize];
                 let ver = match dynamic_metadata(gidx) {
                     // NO_DSO: a symbol left undefined in a shared library or
@@ -2098,7 +2120,26 @@ pub fn build_dynamic_shape(
                     None => versym.push(export_ver.get(&gidx).copied().unwrap_or(VER_NDX_GLOBAL)),
                 }
             }
-            versym.extend(std::iter::repeat_n(VER_NDX_GLOBAL, d.copy_aliases.len()));
+            for version in copy_alias_versions {
+                match version {
+                    Some((dso, v)) => {
+                        let idx = *seen.entry((dso, v)).or_insert_with(|| {
+                            let i = next_ver;
+                            next_ver += 1;
+                            let name_off = d.dynstr.len() as u32;
+                            d.dynstr.extend_from_slice(v);
+                            d.dynstr.push(0);
+                            per_dso
+                                .entry(dso)
+                                .or_default()
+                                .push((elf_hash(v), i, name_off));
+                            i
+                        });
+                        versym.push(idx);
+                    }
+                    None => versym.push(VER_NDX_GLOBAL),
+                }
+            }
             // RELR bare version dependency: add GLIBC_ABI_DT_RELR to the
             // providing DSO's verneed. No versym references it — it exists
             // only so the loader verifies DT_RELR support before mapping.

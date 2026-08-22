@@ -98,7 +98,7 @@ fn cast_slice<T: bytemuck::Pod>(
 impl SharedObject {
     pub fn parse(
         name: String,
-        path: &std::path::Path,
+        fallback_soname: &str,
         data: &'static [u8],
         as_needed: bool,
     ) -> Result<Self> {
@@ -297,11 +297,11 @@ impl SharedObject {
             }
         }
 
-        let soname = soname.unwrap_or_else(|| {
-            path.file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_else(|| name.clone())
-        });
+        // With no DT_SONAME the input's linker-visible name becomes its
+        // dependency identity. Direct files retain their exact path; a -l
+        // search retains the requested library filename rather than the
+        // filesystem path found through -L.
+        let soname = soname.unwrap_or_else(|| fallback_soname.to_string());
         Ok(SharedObject {
             name,
             soname,

@@ -50,6 +50,58 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-22 (round 357): systematic DSO output identity
+
+The new 46-case DSO compatibility audit exposed two valid-output defects as a
+single metadata/identity batch. First, a COPY relocation against
+`feature_data@@PROBE_1` inherited neither its provider version nor a clean alias
+set: Bald emitted an unversioned `feature_data` in addition to the versioned
+definition, while GNU and LLD emitted only `feature_data@PROBE_1`. DSO parsing
+indexes default definitions by both a base name and a synthetic
+`base@version` lookup key; the COPY-alias pass mistook that lookup key for an
+ELF alias. COPY definitions and genuine same-address aliases now receive their
+provider version, while synthetic lookup keys are excluded in both directions:
+ordinary base-name lookup and an explicit request for the default version.
+
+Second, a DSO without `DT_SONAME` used the basename of its filesystem path as
+`DT_NEEDED`. GNU and LLD preserve the exact linker input token, including a
+leading `./`, directory components and absolute paths. Bald now does the same,
+so the runtime loader sees the dependency identity the link requested rather
+than a potentially different library found by basename search. Library search
+is deliberately distinct: `-L /somewhere -lfoo` records `libfoo.so`, not the
+resolved `/somewhere/libfoo.so`. Input expansion now carries that
+linker-visible name separately from the path used to read the DSO.
+
+The ordinary integration suite adds two runtime and structural regressions:
+one requires a single versioned COPY dynsym, matching relocation and verneed,
+for both ordinary and explicit provider-version requests; the other checks and
+executes relative, absolute and `-l` no-SONAME dependencies. The exact
+shipping-PGO 46-case audit moves from 29 to 27 three-way
+mismatches: the two targeted valid cases now match GNU and LLD on link result,
+execution and normalized metadata, while every malformed case retains its
+pre-batch outcome. The remaining findings stay grouped in
+`CORRECTNESS-BACKLOG.md` rather than being repaired piecemeal.
+
+The full repository gate is green with 221 integration tests, native and
+cross-ELF differentials, the 262k-symbol scale corpus, all 38 PE cases
+executing under Wine, all twenty-five subprocess fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The 77
+macOS/SDK/lipo test omissions, both Mach-O differential skips, the unimplemented
+SECTIONS fuzzer and missing SQLite corpus fixtures were all reported loudly.
+The exact PGO candidate also passes all 16/16 cross-ELF semantic cases.
+
+The committed PGO profile remains unchanged at
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+Against an exact `80d7f47` source/profile build, the candidate moves w1 +0.18%,
+w5 +0.02%, w6 +0.80%, w8 +0.70%, w10 +0.00%, musl +0.02% and w6null -0.08%;
+every row is inside the +1.50% ceiling. The shipping binary is
+`592737e59c2daa8d23ba6358b0914e4cdf246694f0ae5f10d74b5ce54096dc38`.
+The audit log is
+`/tmp/bald-dso-output-identity-round357-final-audit.txt`, the performance log is
+`/tmp/bald-dso-output-identity-round357-perf-gate.txt`, the exact-PGO cross-ELF
+log is `/tmp/bald-dso-output-identity-round357-cross.txt`, and the full-gate log
+is `/tmp/bald-dso-output-identity-round357-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 356): extended DSO section counts
 
 The DSO parser used the ELF header's `e_shnum` directly. ELF sets that field to

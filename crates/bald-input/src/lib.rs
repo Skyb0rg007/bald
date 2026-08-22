@@ -2479,27 +2479,44 @@ fn expand_inputs_mode(
     prefer_known_len: bool,
     collect_stats: bool,
 ) -> Result<ExpandedInputs> {
-    let paths: Vec<(&'static str, bool, bool)> = inputs
+    let paths: Vec<(&'static str, Option<&'static str>, bool, bool)> = inputs
         .iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
             // -Bstatic region; a directly-named file is taken as given
             // (borrowed — no clone, no revalidation). Resolved library paths
             // (a handful per link) are leaked for the same 'static lifetime.
-            let p: &'static str = match &input.kind {
-                InputKind::File(p) => p,
-                InputKind::Lib(name) => leak_path(find_library(
-                    name,
-                    lib_dirs,
-                    static_mode || input.link_static,
-                )?),
+            let (p, dso_name): (&'static str, Option<&'static str>) = match &input.kind {
+                InputKind::File(p) => (p, None),
+                InputKind::Lib(name) => {
+                    let resolved = find_library(
+                        name,
+                        lib_dirs,
+                        static_mode || input.link_static,
+                    )?;
+                    // -lfoo and -l:filename name a searched library rather
+                    // than directly naming the path found below a -L entry.
+                    // If it is a DSO without DT_SONAME, GNU records
+                    // libfoo.so / filename in DT_NEEDED, not that resolved
+                    // path. Static archives never consume this identity.
+                    let identity = name.strip_prefix(':').map_or_else(
+                        || {
+                            resolved
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
+                        },
+                        str::to_string,
+                    );
+                    (leak_path(resolved), Some(String::leak(identity)))
+                }
                 // Frameworks are a Mach-O concept; reaching here means the
                 // link was routed to the ELF backend, which cannot use one.
                 InputKind::Framework(name) => {
                     anyhow::bail!("-framework {name} is a Mach-O option, but this is an ELF link")
                 }
             };
-            Ok((p, input.as_needed, input.whole_archive))
+            Ok((p, dso_name, input.as_needed, input.whole_archive))
         })
         .collect::<Result<_>>()?;
 
@@ -2511,9 +2528,10 @@ fn expand_inputs_mode(
     // serial flatten below.
     let groups: Vec<Result<RawGroup>> = paths
         .par_iter()
-        .map(|&(path, as_needed, whole_archive)| {
+        .map(|&(path, dso_name, as_needed, whole_archive)| {
             expand_path(
                 path,
+                dso_name,
                 lib_dirs,
                 static_mode,
                 as_needed,
@@ -2942,6 +2960,7 @@ fn leak_path(p: PathBuf) -> &'static str {
 
 fn expand_path(
     path: &'static str,
+    dso_name: Option<&'static str>,
     lib_dirs: &[PathBuf],
     static_mode: bool,
     as_needed: bool,
@@ -3066,7 +3085,7 @@ fn expand_path(
             Ok(RawGroup::One(
                 RawInput::Dso(bald_dynamic::SharedObject::parse(
                     path.to_string(),
-                    Path::new(path),
+                    dso_name.unwrap_or(path),
                     data,
                     as_needed,
                 )?),
@@ -3121,6 +3140,7 @@ fn expand_path(
                 };
                 let group = expand_path(
                     leak_path(p),
+                    None,
                     lib_dirs,
                     static_mode,
                     as_needed || entry.as_needed,
