@@ -261,7 +261,7 @@ pub fn link(
     // A dylib must keep every exported definition: its whole purpose is to be
     // called by name from outside, and nothing in this image refers to those.
     let live = opts.dead_strip.then(|| {
-        let cands: Vec<Vec<u8>> = [
+        let mut cands: Vec<Vec<u8>> = [
             format!("_{}", opts.entry),
             "_main".to_string(),
             opts.entry.to_string(),
@@ -270,6 +270,9 @@ pub fn link(
         .iter()
         .map(|s| s.as_bytes().to_vec())
         .collect();
+        if let Some(init) = opts.init {
+            cands.push(init.as_bytes().to_vec());
+        }
         bald_macho_icf::compute_live(&objects, &cands, dylib)
     });
     // With liveness known, the unwind tables can drop the entries describing

@@ -670,7 +670,7 @@ fn is_root_section(sec: &MachoSection) -> bool {
 ///
 pub fn compute_live(
     objects: &[MachoObject],
-    entry_candidates: &[Vec<u8>],
+    root_candidates: &[Vec<u8>],
     keep_all_globals: bool,
 ) -> Vec<Vec<bool>> {
     let mut live: Vec<Vec<bool>> = objects
@@ -859,12 +859,10 @@ pub fn compute_live(
             }
         }
     }
-    // The entry point. This takes the same CANDIDATE LIST the entry-address
-    // lookup uses (`_<entry>`, `_main`, the bare forms), not a single name:
-    // the default entry is `_start`, a Mach-O executable's entry is really
-    // `_main`, and rooting only the former marks nothing live and strips the
-    // entire program.
-    for cand in entry_candidates {
+    // Symbols named by load commands. This includes the entry-address
+    // candidates (`_<entry>`, `_main`, and the bare forms) and `-init`, whose
+    // only reference is the output's `__init_offsets` entry.
+    for cand in root_candidates {
         if let Some(v) = defs.get(cand.as_slice()) {
             for a in v.clone() {
                 mark(&mut live, &mut parent, &mut work, ROOT, a);
