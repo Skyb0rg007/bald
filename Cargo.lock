@@ -256,6 +256,7 @@ name = "bald-macho-dyld"
 version = "0.1.0"
 dependencies = [
  "bald-macho",
+ "rustc-hash",
 ]
 
 [[package]]

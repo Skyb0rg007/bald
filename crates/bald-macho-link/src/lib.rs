@@ -2592,14 +2592,14 @@ pub fn collect_direct_binds(
                 }
                 // Lifted from the INPUT's field: relocation has already
                 // replaced the output slot with the resolved address.
-                let auth = authed.then(|| {
+                let auth_and_addend = authed.then(|| {
                     let b = obj.section_bytes(sec);
                     let at = r.r_address as usize;
                     let f = b
                         .get(at..at + 8)
                         .map(|x| u64::from_le_bytes(x.try_into().unwrap()))
                         .unwrap_or(0);
-                    macho_dyld::chained::decode_auth(f).0
+                    macho_dyld::chained::decode_auth(f)
                 });
                 let Some(ord) = import_ord(obj, *r, imports) else {
                     continue;
@@ -2617,12 +2617,17 @@ pub fn collect_direct_binds(
                 // personality routine's type match ran two slots early and
                 // segfaulted — every C++ program that threw a class type
                 // crashed, while the unwind tables themselves were correct.
-                let bytes = obj.section_bytes(sec);
-                let off = r.r_address as usize;
-                let addend = bytes
-                    .get(off..off + 8)
-                    .map(|b| i64::from_le_bytes(b.try_into().unwrap()))
-                    .unwrap_or(0);
+                let addend = match auth_and_addend {
+                    Some((_, addend)) => addend,
+                    None => {
+                        let bytes = obj.section_bytes(sec);
+                        let off = r.r_address as usize;
+                        bytes
+                            .get(off..off + 8)
+                            .map(|b| i64::from_le_bytes(b.try_into().unwrap()))
+                            .unwrap_or(0)
+                    }
+                };
                 let field_addr = out_addr + r.r_address as u64;
                 // Same as for rebases: find the segment that actually holds
                 // the slot rather than assuming there is only one.
@@ -2641,7 +2646,7 @@ pub fn collect_direct_binds(
                     name: obj.sym_name(&obj.symbols[r.symbolnum() as usize]).to_vec(),
                     addend,
                     weak: weak.contains(obj.sym_name(&obj.symbols[r.symbolnum() as usize])),
-                    auth,
+                    auth: auth_and_addend.map(|(auth, _)| auth),
                 });
             }
         }
