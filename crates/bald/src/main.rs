@@ -193,6 +193,12 @@ fn main() {
     // here and then repeated both probes inside `link`.
     let input_format = detect_input_format(&parsed);
     let elf_input = input_format == InputFormat::Elf;
+    // Mach-O only consumes this estimate while sizing the initial pool. If
+    // the pool is explicit, or the machine has at most the four-worker floor,
+    // no byte total can change that decision. Avoid up to 64 path-based stats
+    // before opening the same object files on the hot macOS link path.
+    let fixed_macho_pool = input_format == InputFormat::Macho
+        && (!pool::allows_automatic_route(parsed.threads) || pool::threads(parsed.threads) <= 4);
     let route_bootstrap_workers = route::enabled()
         .then(pool::route_bootstrap_threads)
         .flatten()
@@ -200,7 +206,7 @@ fn main() {
     let allow_archive_rescue = elf_input
         && route_bootstrap_workers.is_none()
         && pool::allows_automatic_route(parsed.threads);
-    let input_estimate = if defer_pool {
+    let input_estimate = if defer_pool || fixed_macho_pool {
         None
     } else {
         Some(input_bytes_estimate(&parsed, allow_archive_rescue))
@@ -223,7 +229,9 @@ fn main() {
             })
             .flatten()
     });
-    if let Some(estimate) =
+    if fixed_macho_pool && !defer_pool {
+        pool::install(parsed.threads);
+    } else if let Some(estimate) =
         input_estimate.filter(|_| route_bootstrap_workers.is_none() && automatic_route.is_none())
     {
         pool::install_sized(
