@@ -124,6 +124,63 @@ fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
     Some(((pc & !0xfff) as i64).wrapping_add(pages << 12) as u64)
 }
 
+fn encode_adr(pc: u64, target: u64, register: u32) -> Option<u32> {
+    if register == 31 {
+        return None;
+    }
+    let displacement = i128::from(target) - i128::from(pc);
+    if !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
+        return None;
+    }
+    let encoded = displacement as u64 & 0x1f_ffff;
+    Some(
+        0x1000_0000
+            | (((encoded as u32) & 3) << 29)
+            | ((((encoded as u32) >> 2) & 0x7ffff) << 5)
+            | register,
+    )
+}
+
+fn encode_adrp_add(pc: u64, target: u64, register: u32) -> Option<(u32, u32)> {
+    if register == 31 {
+        return None;
+    }
+    let pages = (i128::from(target & !0xfff) - i128::from(pc & !0xfff)) >> 12;
+    if !(-(1i128 << 20)..(1i128 << 20)).contains(&pages) {
+        return None;
+    }
+    let encoded = pages as u64 & 0x1f_ffff;
+    let adrp = 0x9000_0000
+        | (((encoded as u32) & 3) << 29)
+        | ((((encoded as u32) >> 2) & 0x7ffff) << 5)
+        | register;
+    let add = 0x9100_0000 | (((target as u32) & 0xfff) << 10) | (register << 5) | register;
+    Some((adrp, add))
+}
+
+fn output_location(
+    out_len: usize,
+    out_secs: &[OutSec],
+    address: u64,
+    width: u64,
+) -> Option<(usize, &OutSec)> {
+    let address_end = address.checked_add(width)?;
+    let section = out_secs.iter().find(|section| {
+        !section.zerofill
+            && address >= section.addr
+            && section
+                .addr
+                .checked_add(section.size)
+                .is_some_and(|section_end| address_end <= section_end)
+    })?;
+    let field = u64::from(section.offset).checked_add(address - section.addr)?;
+    let field = usize::try_from(field).ok()?;
+    if field.checked_add(usize::try_from(width).ok()?)? > out_len {
+        return None;
+    }
+    Some((field, section))
+}
+
 fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field: usize) -> bool {
     let adrp = read32(out, adrp_field);
     let add = read32(out, add_field);
@@ -142,18 +199,29 @@ fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field: us
     let Some(target) = page.checked_add(((add >> 10) & 0xfff) as u64) else {
         return false;
     };
-    let displacement = i128::from(target) - i128::from(adrp_pc);
-    if !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
+    let Some(adr) = encode_adr(adrp_pc, target, adrp_register) else {
         return false;
-    }
-    let encoded = displacement as u64 & 0x1f_ffff;
-    let adr = 0x1000_0000
-        | (((encoded as u32) & 3) << 29)
-        | ((((encoded as u32) >> 2) & 0x7ffff) << 5)
-        | adrp_register;
+    };
     write32(out, adrp_field, adr);
     write32(out, add_field, 0xd503_201f);
     true
+}
+
+fn literal_load(instruction: u32, pc: u64, target: u64) -> Option<u32> {
+    let (scale, literal_opcode) = match instruction & 0xffc0_0000 {
+        0xb940_0000 => (2, 0x1800_0000),
+        0xf940_0000 => (3, 0x5800_0000),
+        0xb980_0000 => (2, 0x9800_0000),
+        _ => return None,
+    };
+    let effective_target =
+        target.checked_add((((instruction >> 10) & 0xfff) as u64).checked_shl(scale)?)?;
+    let displacement = i128::from(effective_target) - i128::from(pc);
+    if displacement & 3 != 0 || !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
+        return None;
+    }
+    let immediate = ((displacement >> 2) as u32) & 0x7ffff;
+    Some(literal_opcode | (immediate << 5) | (instruction & 31))
 }
 
 fn relax_adrp_ldr(
@@ -165,32 +233,84 @@ fn relax_adrp_ldr(
 ) -> bool {
     let adrp = read32(out, adrp_field);
     let load = read32(out, load_field);
-    let (scale, literal_opcode) = match load & 0xffc0_0000 {
-        0xb940_0000 => (2, 0x1800_0000),
-        0xf940_0000 => (3, 0x5800_0000),
-        0xb980_0000 => (2, 0x9800_0000),
-        _ => return false,
-    };
     if adrp & 31 == 31 || (load >> 5) & 31 != adrp & 31 {
         return false;
     }
     let Some(page) = adrp_page(adrp, adrp_pc) else {
         return false;
     };
-    let Some(target) = page.checked_add((((load >> 10) & 0xfff) as u64) << scale) else {
+    let Some(literal) = literal_load(load, load_pc, page) else {
         return false;
     };
-    let displacement = i128::from(target) - i128::from(load_pc);
-    if displacement & 3 != 0 || !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
+    write32(out, adrp_field, 0xd503_201f);
+    write32(out, load_field, literal);
+    true
+}
+
+fn got_target(
+    out: &[u8],
+    out_secs: &[OutSec],
+    adrp: u32,
+    adrp_pc: u64,
+    load: u32,
+) -> Option<(u32, u64)> {
+    if load & 0xffc0_0000 != 0xf940_0000 {
+        return None;
+    }
+    let adrp_register = adrp & 31;
+    let target_register = load & 31;
+    if adrp_register == 31 || target_register != adrp_register || (load >> 5) & 31 != adrp_register
+    {
+        return None;
+    }
+    let got_address =
+        adrp_page(adrp, adrp_pc)?.checked_add((((load >> 10) & 0xfff) as u64) << 3)?;
+    let (got_field, section) = output_location(out.len(), out_secs, got_address, 8)?;
+    if section.sectname != "__got" {
+        return None;
+    }
+    let target = read_field(out, got_field, 8);
+    (target != 0).then_some((target_register, target))
+}
+
+fn relax_adrp_ldr_got(
+    out: &mut [u8],
+    out_secs: &[OutSec],
+    adrp_field: usize,
+    adrp_pc: u64,
+    got_load_field: usize,
+    tail: Option<(usize, u64, bool)>,
+) -> bool {
+    let adrp = read32(out, adrp_field);
+    let got_load = read32(out, got_load_field);
+    let Some((target_register, target)) = got_target(out, out_secs, adrp, adrp_pc, got_load) else {
+        return false;
+    };
+
+    if let Some((tail_field, tail_pc, is_load)) = tail {
+        let tail_instruction = read32(out, tail_field);
+        if tail_instruction & 0x3a00_0000 != 0x3800_0000
+            || (tail_instruction >> 5) & 31 != target_register
+        {
+            return false;
+        }
+        if is_load && let Some(literal) = literal_load(tail_instruction, tail_pc, target) {
+            write32(out, adrp_field, 0xd503_201f);
+            write32(out, got_load_field, 0xd503_201f);
+            write32(out, tail_field, literal);
+            return true;
+        }
+    }
+
+    if let Some(adr) = encode_adr(adrp_pc, target, target_register) {
+        write32(out, adrp_field, adr);
+        write32(out, got_load_field, 0xd503_201f);
+    } else if let Some((adrp, add)) = encode_adrp_add(adrp_pc, target, target_register) {
+        write32(out, adrp_field, adrp);
+        write32(out, got_load_field, add);
+    } else {
         return false;
     }
-    let immediate = ((displacement >> 2) as u32) & 0x7ffff;
-    write32(out, adrp_field, 0xd503_201f);
-    write32(
-        out,
-        load_field,
-        literal_opcode | (immediate << 5) | (load & 31),
-    );
     true
 }
 
@@ -218,6 +338,28 @@ pub fn apply_optimization_hints_arm64(
                 LOH_ARM64_ADRP_ADD => relax_adrp_add(out, first_field, first_pc, second_field),
                 LOH_ARM64_ADRP_LDR => {
                     relax_adrp_ldr(out, first_field, first_pc, second_field, second_pc)
+                }
+                LOH_ARM64_ADRP_LDR_GOT => {
+                    relax_adrp_ldr_got(out, out_secs, first_field, first_pc, second_field, None)
+                }
+                LOH_ARM64_ADRP_LDR_GOT_LDR | LOH_ARM64_ADRP_LDR_GOT_STR => {
+                    let Some((third_field, third_pc)) =
+                        loh_location(out.len(), out_secs, placements, objects, oi, hint.args[2])
+                    else {
+                        continue;
+                    };
+                    relax_adrp_ldr_got(
+                        out,
+                        out_secs,
+                        first_field,
+                        first_pc,
+                        second_field,
+                        Some((
+                            third_field,
+                            third_pc,
+                            hint.kind == LOH_ARM64_ADRP_LDR_GOT_LDR,
+                        )),
+                    )
                 }
                 _ => false,
             };
@@ -759,5 +901,25 @@ pub fn reloc_target(
         let sect = (r.symbolnum() as usize).saturating_sub(1);
         section_out_addr(out_secs, placements, oi, sect)
             .ok_or_else(|| anyhow::anyhow!("{}: reloc to unplaced section", obj.name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn far_direct_address_uses_adrp_add() {
+        let pc = 0x1_0000_0400;
+        let target = 0x1_0030_0abc;
+        assert!(encode_adr(pc, target, 8).is_none());
+        let (adrp, add) = encode_adrp_add(pc, target, 8).unwrap();
+        assert_eq!(
+            adrp_page(adrp, pc).unwrap() + u64::from((add >> 10) & 0xfff),
+            target
+        );
+        assert_eq!(adrp & 31, 8);
+        assert_eq!((add >> 5) & 31, 8);
+        assert_eq!(add & 31, 8);
     }
 }
