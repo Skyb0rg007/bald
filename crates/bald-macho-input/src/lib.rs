@@ -55,6 +55,12 @@ pub struct MachoSection {
     pub rewritten: Option<Vec<u8>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct MachoLoh {
+    pub kind: u8,
+    pub args: [u64; 3],
+}
+
 impl MachoSection {
     pub fn sect_type(&self) -> u32 {
         self.flags & SECTION_TYPE
@@ -98,6 +104,9 @@ pub struct MachoObject {
     /// objects. Ignoring them left every Swift program with undefined
     /// `__swift_FORCE_LOAD_$_*` symbols.
     pub linker_options: Vec<Vec<String>>,
+    /// ARM64 linker optimization hints. Arguments are instruction addresses
+    /// in the object's section-address space.
+    pub optimization_hints: Vec<MachoLoh>,
     /// Which section each symbol is defined in, 0-based, parallel to
     /// `symbols`. Meaningful only where `is_defined_sect()`.
     ///
@@ -477,6 +486,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
 
     let mut sections: Vec<MachoSection> = Vec::new();
     let mut linker_options: Vec<Vec<String>> = Vec::new();
+    let mut optimization_hints: Vec<MachoLoh> = Vec::new();
     let mut symbols: Vec<Nlist64> = Vec::new();
     let mut strtab_off = 0usize;
     let mut strtab_len = 0usize;
@@ -558,6 +568,74 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
                     linker_options.push(args);
                 }
             }
+            LC_LINKER_OPTIMIZATION_HINT => {
+                let command: LinkeditDataCommand =
+                    read_at(data, off, "LC_LINKER_OPTIMIZATION_HINT")?;
+                let start = command.dataoff as usize;
+                let end = array_bounds(
+                    data,
+                    start,
+                    command.datasize as usize,
+                    1,
+                    "linker optimization hints",
+                )?;
+                let mut pos = start;
+                let read_uleb = |pos: &mut usize| -> Result<u64> {
+                    let mut value = 0u64;
+                    let mut shift = 0u32;
+                    loop {
+                        if *pos >= end {
+                            bail!("truncated ULEB in linker optimization hints");
+                        }
+                        let byte = data[*pos];
+                        *pos += 1;
+                        let payload = (byte & 0x7f) as u64;
+                        if shift > 63 || (shift == 63 && payload > 1) {
+                            bail!("overflowing ULEB in linker optimization hints");
+                        }
+                        value |= payload << shift;
+                        if byte & 0x80 == 0 {
+                            return Ok(value);
+                        }
+                        shift += 7;
+                    }
+                };
+                while pos < end {
+                    let kind = read_uleb(&mut pos)?;
+                    if kind == 0 {
+                        break;
+                    }
+                    let count = read_uleb(&mut pos)?;
+                    if count > 64 {
+                        bail!("too many arguments in linker optimization hint");
+                    }
+                    let count = count as usize;
+                    let mut args = [0u64; 3];
+                    for index in 0..count {
+                        let value = read_uleb(&mut pos)?;
+                        if index < args.len() {
+                            args[index] = value;
+                        }
+                    }
+                    let Ok(kind) = u8::try_from(kind) else {
+                        continue;
+                    };
+                    let expected = match kind {
+                        LOH_ARM64_ADRP_ADRP
+                        | LOH_ARM64_ADRP_LDR
+                        | LOH_ARM64_ADRP_ADD
+                        | LOH_ARM64_ADRP_LDR_GOT => 2,
+                        LOH_ARM64_ADRP_ADD_LDR
+                        | LOH_ARM64_ADRP_LDR_GOT_LDR
+                        | LOH_ARM64_ADRP_ADD_STR
+                        | LOH_ARM64_ADRP_LDR_GOT_STR => 3,
+                        _ => 0,
+                    };
+                    if expected != 0 && count == expected {
+                        optimization_hints.push(MachoLoh { kind, args });
+                    }
+                }
+            }
             LC_SYMTAB => {
                 let st: SymtabCommand = read_at(data, off, "LC_SYMTAB")?;
                 let nsyms = st.nsyms as usize;
@@ -632,6 +710,7 @@ pub fn parse_bytes(name: String, data: &'static [u8]) -> Result<MachoObject> {
         cpusubtype: hdr.cpusubtype,
         flags: hdr.flags,
         linker_options,
+        optimization_hints,
         sym_sect: symbols
             .iter()
             .map(|s| (s.n_sect as u32).saturating_sub(1))

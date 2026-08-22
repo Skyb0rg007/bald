@@ -727,6 +727,9 @@ pub struct Args {
     /// escape hatch, and the only thing that still exercises the opcode
     /// encoders.
     pub no_fixup_chains: bool,
+    /// ld64's `-ignore_optimization_hints`: leave ARM64 LOH instruction
+    /// sequences unrelaxed.
+    pub ignore_optimization_hints: bool,
     /// `-exported_symbols_list` contents: the only names to export.
     pub exported_symbols: Option<Vec<String>>,
     /// Colon-joined DT_RUNPATH loader search paths (-rpath / -R).
@@ -1148,6 +1151,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut export_dynamic = false;
     let mut rpath: Vec<String> = Vec::new();
     let mut no_fixup_chains = false;
+    let mut ignore_optimization_hints = false;
     let mut exported_symbols: Option<Vec<String>> = None;
     let mut syslibroot: Option<PathBuf> = None;
     let mut sysroot: Option<PathBuf> = None;
@@ -1675,6 +1679,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "-no_fixup_chains" => no_fixup_chains = true,
             "-fixup_chains" => no_fixup_chains = false,
+            "-ignore_optimization_hints" => ignore_optimization_hints = true,
             "-rpath" | "--rpath" => rpath.push(next(arg)?.to_string()),
             // -R is two flags wearing one name: an existing file is
             // --just-symbols, anything else (a directory, or a path that is
@@ -3119,6 +3124,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         discard_locals,
         rpath,
         no_fixup_chains,
+        ignore_optimization_hints,
         exported_symbols,
         syslibroot,
         sysroot,
@@ -3971,6 +3977,11 @@ mod tests {
         assert!(p(&["a.o"]).unwrap().fork); // fork on by default
         assert!(!p(&["--no-fork", "a.o"]).unwrap().fork);
         assert!(p(&["--gc-sections", "a.o"]).unwrap().gc_sections);
+        assert!(
+            p(&["-ignore_optimization_hints", "a.o"])
+                .unwrap()
+                .ignore_optimization_hints
+        );
     }
 
     #[test]

@@ -17,12 +17,10 @@ Two things make a naive comparison useless, both worth recording:
 
 2. LINKER OPTIMIZATION HINTS. clang emits LOHs, and ld64.lld applies them:
    an `adrp x8, page` + `ldr w0, [x8]` pair becomes `nop` + `ldr w0, _gdata`
-   (a PC-relative literal load) when the target is within +/-1MB. bald does
-   not implement that relaxation, so the two produce genuinely DIFFERENT
-   instructions — both correct. `-ignore_optimization_hints` turns it off and
-   the streams line up exactly. Without that flag this script would report a
-   mismatch on essentially every iteration, and the mismatch would be real
-   but not a bug.
+   (a PC-relative literal load) when the target is within +/-1MB. Both linkers
+   implement these relaxations, but this differential deliberately passes
+   `-ignore_optimization_hints` to each of them so relocation arithmetic is
+   compared independently of the optimizer.
 
 What this therefore does NOT test: bald's behaviour against an LOH-optimising
 linker. It tests symbol resolution, section placement and relocation
@@ -253,7 +251,8 @@ def main():
         if rl.returncode != 0:
             skipped += 1
             continue  # reference declined this shape
-        rb = subprocess.run([bald, "--no-fork", "-o", be] + objs, capture_output=True)
+        rb = subprocess.run([bald, "--no-fork", "-ignore_optimization_hints", "-o", be] + objs,
+                            capture_output=True)
         if rb.returncode != 0:
             print(f"[{it}] bald FAILED where ld64.lld succeeded ({opt})\n"
                   f"     {rb.stderr.decode('utf8', 'replace')[:200]}")

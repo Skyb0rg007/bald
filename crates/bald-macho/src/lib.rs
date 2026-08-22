@@ -63,6 +63,8 @@ pub const LC_LOAD_DYLIB: u32 = 0xc;
 /// library; the payload is a count followed by that many NUL-terminated
 /// argument strings, e.g. `-lswiftCore` or `-framework`, `IOKit`.
 pub const LC_LINKER_OPTION: u32 = 0x2d;
+/// ULEB128-encoded ARM64 linker optimization hints in an MH_OBJECT file.
+pub const LC_LINKER_OPTIMIZATION_HINT: u32 = 0x2e;
 pub const LC_LOAD_DYLINKER: u32 = 0xe;
 /// A dependency that may be ABSENT at runtime. dyld loads the image anyway
 /// and binds every symbol from it to zero, which is what lets a program test
@@ -186,6 +188,17 @@ pub const ARM64_RELOC_POINTER_TO_GOT: u8 = 7;
 pub const ARM64_RELOC_TLVP_LOAD_PAGE21: u8 = 8;
 pub const ARM64_RELOC_TLVP_LOAD_PAGEOFF12: u8 = 9;
 pub const ARM64_RELOC_ADDEND: u8 = 10;
+
+// --- ARM64 linker optimization hints --------------------------------------
+
+pub const LOH_ARM64_ADRP_ADRP: u8 = 1;
+pub const LOH_ARM64_ADRP_LDR: u8 = 2;
+pub const LOH_ARM64_ADRP_ADD_LDR: u8 = 3;
+pub const LOH_ARM64_ADRP_LDR_GOT_LDR: u8 = 4;
+pub const LOH_ARM64_ADRP_ADD_STR: u8 = 5;
+pub const LOH_ARM64_ADRP_LDR_GOT_STR: u8 = 6;
+pub const LOH_ARM64_ADRP_ADD: u8 = 7;
+pub const LOH_ARM64_ADRP_LDR_GOT: u8 = 8;
 
 // --- x86-64 relocation types -----------------------------------------------
 

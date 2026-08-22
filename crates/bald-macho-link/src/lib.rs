@@ -1686,6 +1686,10 @@ pub fn link(
             })?;
     }
 
+    if opts.optimize_hints && arch == Arch::Arm64 {
+        apply_optimization_hints_arm64(&mut out, &out_secs, &placements, &objects);
+    }
+
     // Rewrite each thread-local descriptor's third word from an ADDRESS to an
     // OFFSET within the thread-local region.
     //

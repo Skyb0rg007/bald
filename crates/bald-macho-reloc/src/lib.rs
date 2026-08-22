@@ -74,6 +74,159 @@ pub fn section_out_addr(
     Some(out_secs[pl.out_sec].addr + pl.offset)
 }
 
+fn loh_location(
+    out_len: usize,
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    oi: usize,
+    address: u64,
+) -> Option<(usize, u64)> {
+    if address & 3 != 0 {
+        return None;
+    }
+    let obj = objects.get(oi)?;
+    let address_end = address.checked_add(4)?;
+    let (si, sec) = obj.sections.iter().enumerate().find(|(_, sec)| {
+        sec.is_code()
+            && address >= sec.addr
+            && sec
+                .addr
+                .checked_add(sec.size)
+                .is_some_and(|section_end| address_end <= section_end)
+    })?;
+    let placement = placements.get(oi)?.get(si).copied().flatten()?;
+    let output = out_secs.get(placement.out_sec)?;
+    if output.zerofill {
+        return None;
+    }
+    let offset = address - sec.addr;
+    let field = u64::from(output.offset)
+        .checked_add(placement.offset)?
+        .checked_add(offset)?;
+    let field = usize::try_from(field).ok()?;
+    if field.checked_add(4)? > out_len {
+        return None;
+    }
+    let pc = output
+        .addr
+        .checked_add(placement.offset)?
+        .checked_add(offset)?;
+    Some((field, pc))
+}
+
+fn adrp_page(instruction: u32, pc: u64) -> Option<u64> {
+    if instruction & 0x9f00_0000 != 0x9000_0000 {
+        return None;
+    }
+    let encoded = (((instruction >> 5) & 0x7ffff) << 2) | ((instruction >> 29) & 3);
+    let pages = ((encoded as i64) << 43) >> 43;
+    Some(((pc & !0xfff) as i64).wrapping_add(pages << 12) as u64)
+}
+
+fn relax_adrp_add(out: &mut [u8], adrp_field: usize, adrp_pc: u64, add_field: usize) -> bool {
+    let adrp = read32(out, adrp_field);
+    let add = read32(out, add_field);
+    if add & 0xffc0_0000 != 0x9100_0000 {
+        return false;
+    }
+    let adrp_register = adrp & 31;
+    let add_source = (add >> 5) & 31;
+    let add_dest = add & 31;
+    if adrp_register == 31 || add_source != adrp_register || add_dest != adrp_register {
+        return false;
+    }
+    let Some(page) = adrp_page(adrp, adrp_pc) else {
+        return false;
+    };
+    let Some(target) = page.checked_add(((add >> 10) & 0xfff) as u64) else {
+        return false;
+    };
+    let displacement = i128::from(target) - i128::from(adrp_pc);
+    if !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
+        return false;
+    }
+    let encoded = displacement as u64 & 0x1f_ffff;
+    let adr = 0x1000_0000
+        | (((encoded as u32) & 3) << 29)
+        | ((((encoded as u32) >> 2) & 0x7ffff) << 5)
+        | adrp_register;
+    write32(out, adrp_field, adr);
+    write32(out, add_field, 0xd503_201f);
+    true
+}
+
+fn relax_adrp_ldr(
+    out: &mut [u8],
+    adrp_field: usize,
+    adrp_pc: u64,
+    load_field: usize,
+    load_pc: u64,
+) -> bool {
+    let adrp = read32(out, adrp_field);
+    let load = read32(out, load_field);
+    let (scale, literal_opcode) = match load & 0xffc0_0000 {
+        0xb940_0000 => (2, 0x1800_0000),
+        0xf940_0000 => (3, 0x5800_0000),
+        0xb980_0000 => (2, 0x9800_0000),
+        _ => return false,
+    };
+    if adrp & 31 == 31 || (load >> 5) & 31 != adrp & 31 {
+        return false;
+    }
+    let Some(page) = adrp_page(adrp, adrp_pc) else {
+        return false;
+    };
+    let Some(target) = page.checked_add((((load >> 10) & 0xfff) as u64) << scale) else {
+        return false;
+    };
+    let displacement = i128::from(target) - i128::from(load_pc);
+    if displacement & 3 != 0 || !(-(1i128 << 20)..(1i128 << 20)).contains(&displacement) {
+        return false;
+    }
+    let immediate = ((displacement >> 2) as u32) & 0x7ffff;
+    write32(out, adrp_field, 0xd503_201f);
+    write32(
+        out,
+        load_field,
+        literal_opcode | (immediate << 5) | (load & 31),
+    );
+    true
+}
+
+/// Apply safe ARM64 linker optimization hints after ordinary relocations.
+pub fn apply_optimization_hints_arm64(
+    out: &mut [u8],
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+) -> usize {
+    let mut applied = 0usize;
+    for (oi, object) in objects.iter().enumerate() {
+        for hint in &object.optimization_hints {
+            let Some((first_field, first_pc)) =
+                loh_location(out.len(), out_secs, placements, objects, oi, hint.args[0])
+            else {
+                continue;
+            };
+            let Some((second_field, second_pc)) =
+                loh_location(out.len(), out_secs, placements, objects, oi, hint.args[1])
+            else {
+                continue;
+            };
+            let changed = match hint.kind {
+                LOH_ARM64_ADRP_ADD => relax_adrp_add(out, first_field, first_pc, second_field),
+                LOH_ARM64_ADRP_LDR => {
+                    relax_adrp_ldr(out, first_field, first_pc, second_field, second_pc)
+                }
+                _ => false,
+            };
+            applied += usize::from(changed);
+        }
+    }
+    applied
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn apply_relocs_arm64(
     out: &mut [u8],

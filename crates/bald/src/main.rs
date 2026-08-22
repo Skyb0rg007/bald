@@ -5254,6 +5254,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         platform_version: args.platform_version,
         install_name: args.soname.as_deref(),
         chained_fixups: !args.no_fixup_chains,
+        optimize_hints: !args.ignore_optimization_hints,
         exported_symbols: args.exported_symbols.as_deref(),
         unexported_symbols: args.unexported_symbols.as_deref(),
         order_file: args.order_file.as_deref(),

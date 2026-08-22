@@ -88,6 +88,8 @@ pub struct MachoOpts<'a> {
     /// classic `LC_DYLD_INFO_ONLY` opcode streams. ld64's default for years;
     /// `-no_fixup_chains` turns it off.
     pub chained_fixups: bool,
+    /// Apply ARM64 linker optimization hints after relocation.
+    pub optimize_hints: bool,
     /// `-exported_symbols_list`: when present, only these names are exported.
     /// Entries may end in `*`, which ld64 treats as a prefix wildcard.
     ///
