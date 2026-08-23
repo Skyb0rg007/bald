@@ -72,16 +72,36 @@ fn gcc_file(gcc: &str, what: &str) -> PathBuf {
 }
 
 fn tools() -> bool {
-    // `.output().is_ok()` only says the process SPAWNED; readelf is checked
-    // through the picker so a host with neither binutils nor llvm-readelf
-    // skips visibly instead of panicking on NotFound mid-test.
-    Command::new("clang").arg("--version").output().is_ok()
-        && Command::new("llvm-objdump")
-            .arg("--version")
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        // A clang executable can be present without the RISC-V backend (the
+        // native LLVM-MinGW distribution is one such build). Probe the exact
+        // target instead of mistaking process creation for target support.
+        let Ok(probe) = tempfile::tempdir() else {
+            return false;
+        };
+        let clang = Command::new("clang")
+            .args([
+                "-target",
+                "riscv64-linux-gnu",
+                "-c",
+                "-x",
+                "c",
+                "-",
+                "-o",
+            ])
+            .arg(probe.path().join("probe.o"))
+            .stdin(std::process::Stdio::null())
             .output()
-            .is_ok()
-        && Command::new("llvm-nm").arg("--version").output().is_ok()
-        && Command::new(readelf()).arg("--version").output().is_ok()
+            .is_ok_and(|output| output.status.success());
+        let available = |tool: &str| {
+            Command::new(tool)
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
+        };
+        clang && available("llvm-objdump") && available("llvm-nm") && available(readelf())
+    })
 }
 
 struct R {
