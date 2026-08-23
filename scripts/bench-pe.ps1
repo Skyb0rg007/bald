@@ -56,10 +56,14 @@ function Invoke-Process {
     $process.StartInfo = $start
     $clock = [Diagnostics.Stopwatch]::StartNew()
     [void]$process.Start()
+    # Drain both pipes while the child runs. Waiting first can deadlock when a
+    # diagnostic exceeds Windows' small anonymous-pipe buffer.
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
     $process.WaitForExit()
     $clock.Stop()
-    $stdout = $process.StandardOutput.ReadToEnd()
-    $stderr = $process.StandardError.ReadToEnd()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
     if ($process.ExitCode -ne 0) {
         throw "$File failed with exit $($process.ExitCode):`n$stdout$stderr"
     }
@@ -70,24 +74,37 @@ function Invoke-Process {
 
 function Remove-Output {
     param([Parameter(Mandatory)] [string]$Path)
-    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath "$Path.bald-cache" -Force -ErrorAction SilentlyContinue
+
+    foreach ($target in @($Path, "$Path.bald-cache")) {
+        Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $target) {
+            throw "could not remove stale output $target (scanner or indexer lock?)"
+        }
+    }
 }
 
 function Measure-Link {
     param([Parameter(Mandatory)] [ValidateSet('bald', 'lld')] [string]$Linker)
 
     if ($Linker -eq 'bald') {
-        Remove-Output $baldOut
-        return Invoke-Process -Timed -File $Bald -Arguments @(
-            '--no-fork', '-e', 'mainCRTStartup', '-o', $baldOut, "@$inputsRsp"
+        $output = $baldOut
+        Remove-Output $output
+        $elapsed = Invoke-Process -Timed -File $Bald -Arguments @(
+            '--no-fork', '-e', 'mainCRTStartup', '-o', $output, "@$inputsRsp"
+        )
+    } else {
+        $output = $lldOut
+        Remove-Output $output
+        $elapsed = Invoke-Process -Timed -File $lld -Arguments @(
+            '/entry:mainCRTStartup', '/subsystem:console', '/nodefaultlib',
+            "/out:$output", "@$inputsRsp"
         )
     }
-    Remove-Output $lldOut
-    return Invoke-Process -Timed -File $lld -Arguments @(
-        '/entry:mainCRTStartup', '/subsystem:console', '/nodefaultlib',
-        "/out:$lldOut", "@$inputsRsp"
-    )
+    if (-not (Test-Path -LiteralPath $output -PathType Leaf) -or
+        (Get-Item -LiteralPath $output).Length -eq 0) {
+        throw "$Linker exited successfully without leaving a nonempty output (scanner quarantine?)"
+    }
+    return $elapsed
 }
 
 function Confirm-Image {
@@ -110,6 +127,14 @@ function Median {
         return $sorted[$middle]
     }
     return ($sorted[$middle - 1] + $sorted[$middle]) / 2
+}
+
+function Percentile90 {
+    param([Parameter(Mandatory)] [double[]]$Values)
+
+    $sorted = @($Values | Sort-Object)
+    $index = [Math]::Max(0, [Math]::Ceiling(0.9 * $sorted.Count) - 1)
+    return $sorted[$index]
 }
 
 $oldCache = [Environment]::GetEnvironmentVariable('BALD_CACHE', 'Process')
@@ -189,10 +214,19 @@ try {
     $lldBest = ($lldTimes | Measure-Object -Minimum).Minimum
     $baldMedian = Median @($baldTimes)
     $lldMedian = Median @($lldTimes)
-    Write-Host ("bald     best {0,8:N3} ms   median {1,8:N3} ms" -f $baldBest, $baldMedian)
-    Write-Host ("lld-link best {0,8:N3} ms   median {1,8:N3} ms" -f $lldBest, $lldMedian)
-    Write-Host ("speedup  best {0,8:N2}x     median {1,8:N2}x" -f `
-        ($lldBest / $baldBest), ($lldMedian / $baldMedian))
+    $baldP90 = Percentile90 @($baldTimes)
+    $lldP90 = Percentile90 @($lldTimes)
+    $pairedSpeedups = for ($i = 0; $i -lt $Runs; $i++) {
+        $lldTimes[$i] / $baldTimes[$i]
+    }
+    Write-Host ("bald     best {0,8:N3} ms   median {1,8:N3} ms   p90 {2,8:N3} ms" -f `
+        $baldBest, $baldMedian, $baldP90)
+    Write-Host ("lld-link best {0,8:N3} ms   median {1,8:N3} ms   p90 {2,8:N3} ms" -f `
+        $lldBest, $lldMedian, $lldP90)
+    Write-Host ("speedup  best {0,8:N2}x     paired median {1,8:N2}x" -f `
+        ($lldBest / $baldBest), (Median @($pairedSpeedups)))
+    Write-Host ("spread   bald p90/best {0:N2}x   lld p90/best {1:N2}x" -f `
+        ($baldP90 / $baldBest), ($lldP90 / $lldBest))
 } finally {
     [Environment]::SetEnvironmentVariable('BALD_CACHE', $oldCache, 'Process')
     $resolvedWork = [IO.Path]::GetFullPath($work)
