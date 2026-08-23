@@ -58,6 +58,7 @@ dependencies = [
  "rustc-hash",
  "ruzstd",
  "tempfile",
+ "windows-sys",
 ]
 
 [[package]]
@@ -146,12 +147,14 @@ dependencies = [
  "bald-elf",
  "bald-script",
  "bytemuck",
+ "getrandom",
  "libc",
  "memmap2",
  "miniz_oxide",
  "rayon",
  "rustc-hash",
  "ruzstd",
+ "windows-sys",
 ]
 
 [[package]]
@@ -383,6 +386,7 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "ruzstd",
+ "windows-sys",
 ]
 
 [[package]]

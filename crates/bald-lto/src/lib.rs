@@ -7,11 +7,22 @@
 //! LLVMgold implement. Callbacks arrive on the linker thread while we are
 //! inside a plugin call, so a global mutex-guarded state block is safe.
 
+#![cfg_attr(windows, allow(dead_code))]
+
 use anyhow::{Result, bail};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Mutex;
+
+// The GNU plugin ABI is a Unix file-descriptor interface. Windows PE links
+// never enter it; retaining an uninhabited private placeholder keeps the
+// public LtoPlugin type available without pulling Unix APIs into the build.
+#[cfg(windows)]
+struct OwnedFd;
 
 // --- plugin-api.h constants -------------------------------------------------
 
@@ -277,32 +288,40 @@ unsafe extern "C" fn cb_get_input_file(
     handle: *const c_void,
     file: *mut LdPluginInputFile,
 ) -> c_int {
-    let idx = handle as usize;
-    let guard = STATE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(state) = guard.as_ref() else {
-        return LDPS_ERR;
-    };
-    let (Some(name), Some(&fd), Some(&size)) = (
-        state.input_names.get(idx),
-        state.input_fds.get(idx),
-        state.input_sizes.get(idx),
-    ) else {
-        return LDPS_ERR;
-    };
-    if fd < 0 {
+    #[cfg(windows)]
+    {
+        let _ = (handle, file);
         return LDPS_ERR;
     }
-    unsafe {
-        libc::lseek(fd, 0, libc::SEEK_SET);
-        (*file).name = name.as_ptr();
-        (*file).fd = fd;
-        (*file).offset = 0;
-        (*file).filesize = size;
-        (*file).handle = idx as *mut c_void;
+    #[cfg(unix)]
+    {
+        let idx = handle as usize;
+        let guard = STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(state) = guard.as_ref() else {
+            return LDPS_ERR;
+        };
+        let (Some(name), Some(&fd), Some(&size)) = (
+            state.input_names.get(idx),
+            state.input_fds.get(idx),
+            state.input_sizes.get(idx),
+        ) else {
+            return LDPS_ERR;
+        };
+        if fd < 0 {
+            return LDPS_ERR;
+        }
+        unsafe {
+            libc::lseek(fd, 0, libc::SEEK_SET);
+            (*file).name = name.as_ptr();
+            (*file).fd = fd;
+            (*file).offset = 0;
+            (*file).filesize = size;
+            (*file).handle = idx as *mut c_void;
+        }
+        LDPS_OK
     }
-    LDPS_OK
 }
 
 /// Counterpart to get_input_file. We keep the fd open for the plugin's whole
@@ -380,6 +399,7 @@ fn anon_fd() -> Result<OwnedFd> {
 /// that file directly. Archive members may retain a display name such as
 /// `libfoo.a(member.o)`; the memfd fallback gives those bytes an independent
 /// descriptor without requiring a filesystem extraction.
+#[cfg(unix)]
 fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
     if let Ok(file) = std::fs::File::open(Path::new(name))
         && file
@@ -408,7 +428,7 @@ fn claim_fd(name: &str, data: &[u8]) -> Result<OwnedFd> {
     Ok(fd)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn anon_fd() -> Result<OwnedFd> {
     let mut tmpl: Vec<u8> = b"/tmp/bald-lto-input.XXXXXX\0".to_vec();
     let raw = unsafe { libc::mkstemp(tmpl.as_mut_ptr() as *mut c_char) };
@@ -450,6 +470,7 @@ pub struct LtoPlugin {
 
 impl LtoPlugin {
     /// dlopen the plugin and run its onload with the transfer vector.
+    #[cfg(unix)]
     pub fn load(
         path: &str,
         options: &[String],
@@ -588,7 +609,24 @@ impl LtoPlugin {
         })
     }
 
+    /// The GNU linker-plugin ABI exchanges Unix file descriptors and its
+    /// production implementations are shared objects. PE/COFF links do not
+    /// use it; diagnose an explicitly requested ELF LTO plugin instead of
+    /// compromising the native Windows linker path with emulation.
+    #[cfg(windows)]
+    pub fn load(
+        path: &str,
+        _options: &[String],
+        _output_name: &str,
+        _output_type: c_int,
+        input_fd_policy: InputFdPolicy,
+    ) -> Result<LtoPlugin> {
+        let _ = input_fd_policy;
+        bail!("GNU LTO plugin {path} is unavailable on Windows")
+    }
+
     /// Offer one file to the plugin. Returns the claim handle if claimed.
+    #[cfg(unix)]
     pub fn claim(&mut self, name: &str, data: &'static [u8]) -> Result<Option<usize>> {
         let idx;
         {
@@ -660,6 +698,12 @@ impl LtoPlugin {
             self._fds.push(fd);
         }
         Ok(is_claimed.then_some(idx))
+    }
+
+    #[cfg(windows)]
+    pub fn claim(&mut self, name: &str, _data: &'static [u8]) -> Result<Option<usize>> {
+        let _ = self;
+        bail!("GNU LTO input {name} is unavailable on Windows")
     }
 
     /// Move a claimed file's symbol summary into the linker-side resolver.
@@ -836,6 +880,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
     fn staging_descriptor_is_close_on_exec() {
         let fd = anon_fd().expect("create LTO staging descriptor");
         let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };

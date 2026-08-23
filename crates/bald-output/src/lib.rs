@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use memmap2::MmapMut;
 use rayon::prelude::*;
 use std::fs::OpenOptions;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 #[cfg(target_os = "linux")]
 use std::os::unix::io::AsRawFd;
@@ -366,6 +367,7 @@ pub fn write(
     // end across three independent many-object links). The measured winners
     // start at 146 MiB, so keep a little margin below them without charging
     // the moderate-output class.
+    #[cfg(target_os = "linux")]
     const LATE_FALLOCATE_MIN_BYTES: u64 = 128 << 20;
     #[cfg(target_os = "linux")]
     if !reused
@@ -2717,19 +2719,19 @@ impl LayoutPrepopulate {
     /// Returns `None` when the output already exists or the filesystem cannot
     /// reserve the estimate. Those cases retain the ordinary late-open path.
     pub fn start(path: &Path, len: usize, workers: usize) -> Result<Option<Self>> {
-        let file = match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o755)
-            .open(path)
-        {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o755);
+        let file = match options.open(path) {
             Ok(file) => file,
             Err(_) => return Ok(None),
         };
         let metadata = file.metadata()?;
-        let dev = metadata.dev();
-        let ino = metadata.ino();
+        let Some((dev, ino)) = file_identity(&file, &metadata) else {
+            drop(file);
+            return Ok(None);
+        };
         let cleanup = || remove_if_same_file(path, dev, ino);
         if file.set_len(len as u64).is_err() {
             cleanup();
@@ -2754,7 +2756,7 @@ impl LayoutPrepopulate {
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(workers)
             .clamp(1, 32);
-        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize;
+        let page_size = system_page_size();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread_stop = stop.clone();
         let handle = std::thread::spawn(move || {
@@ -2834,9 +2836,11 @@ impl Drop for LayoutPrepopulate {
 }
 
 fn remove_if_same_file(path: &Path, dev: u64, ino: u64) {
-    if std::fs::symlink_metadata(path)
-        .is_ok_and(|metadata| metadata.dev() == dev && metadata.ino() == ino)
-    {
+    let same = std::fs::File::open(path).is_ok_and(|file| {
+        file.metadata()
+            .is_ok_and(|metadata| file_identity(&file, &metadata) == Some((dev, ino)))
+    });
+    if same {
         drop(std::fs::remove_file(path));
     }
 }
@@ -2846,6 +2850,7 @@ fn remove_if_same_file(path: &Path, dev: u64, ino: u64) {
 /// is deleted after the parent process has been released (see
 /// DEFERRED_UNLINK). See the caller's join: this runs concurrently with
 /// symbol collection.
+#[cfg(unix)]
 fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
     // Relink fast path: REUSE the existing output inode. Its page cache is
     // already allocated, so the mapping faults in without page allocation
@@ -2866,16 +2871,16 @@ fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
         {
             return Ok((f, true));
         }
-        if m.is_file() {
+        if !m.is_dir() {
             let mut tmp = path.as_os_str().to_owned();
             tmp.push(format!(".bald-old-{}", std::process::id()));
             let tmp = std::path::PathBuf::from(tmp);
-            if std::fs::rename(path, &tmp).is_ok() {
-                DEFERRED_UNLINK
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .push(tmp);
-            }
+            std::fs::rename(path, &tmp)
+                .with_context(|| format!("cannot replace output file {}", path.display()))?;
+            DEFERRED_UNLINK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(tmp);
         }
     }
     let f = OpenOptions::new()
@@ -2887,6 +2892,87 @@ fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
         .open(path)
         .with_context(|| format!("cannot create output file {}", path.display()))?;
     Ok((f, false))
+}
+
+#[cfg(windows)]
+fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        if metadata.is_file()
+            && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            && let Ok(file) = OpenOptions::new().read(true).write(true).open(path)
+            && windows_single_link(&file)
+        {
+            return Ok((file, true));
+        }
+        if !metadata.is_dir() {
+            let mut temporary = path.as_os_str().to_owned();
+            temporary.push(format!(".bald-old-{}", std::process::id()));
+            let temporary = std::path::PathBuf::from(temporary);
+            std::fs::rename(path, &temporary)
+                .with_context(|| format!("cannot replace output file {}", path.display()))?;
+            DEFERRED_UNLINK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(temporary);
+        }
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .with_context(|| format!("cannot create output file {}", path.display()))?;
+    Ok((file, false))
+}
+
+#[cfg(unix)]
+fn file_identity(_file: &std::fs::File, metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn windows_file_information(
+    file: &std::fs::File,
+) -> Option<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+
+    let mut information = unsafe { std::mem::zeroed() };
+    let ok = unsafe {
+        GetFileInformationByHandle(file.as_raw_handle() as _, &mut information)
+    };
+    (ok != 0).then_some(information)
+}
+
+#[cfg(windows)]
+fn file_identity(file: &std::fs::File, _metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    windows_file_information(file).map(|information| {
+        let index = ((information.nFileIndexHigh as u64) << 32)
+            | information.nFileIndexLow as u64;
+        (information.dwVolumeSerialNumber as u64, index)
+    })
+}
+
+#[cfg(windows)]
+fn windows_single_link(file: &std::fs::File) -> bool {
+    windows_file_information(file).is_some_and(|information| information.nNumberOfLinks == 1)
+}
+
+#[cfg(unix)]
+fn system_page_size() -> usize {
+    unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize
+}
+
+#[cfg(windows)]
+fn system_page_size() -> usize {
+    use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+    let mut information = unsafe { std::mem::zeroed::<SYSTEM_INFO>() };
+    unsafe { GetSystemInfo(&mut information) };
+    (information.dwPageSize as usize).max(1)
 }
 
 /// Collect copy jobs (one per non-empty PROGBITS input section), bucketed
@@ -3327,6 +3413,40 @@ fn align_up(v: u64, align: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn output_hard_link_is_replaced_without_truncating_its_peer() {
+        use std::io::Write;
+
+        let nonce = std::time::SystemTime::UNIX_EPOCH
+            .elapsed()
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "bald-output-hardlink-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let peer = dir.join("peer.exe");
+        let output = dir.join("output.exe");
+        std::fs::write(&peer, b"peer must survive").unwrap();
+        std::fs::hard_link(&peer, &output).unwrap();
+
+        let (mut file, reused) = open_output(&output).unwrap();
+        assert!(!reused);
+        file.write_all(b"new output").unwrap();
+        drop(file);
+        assert_eq!(std::fs::read(&peer).unwrap(), b"peer must survive");
+        assert_eq!(std::fs::read(&output).unwrap(), b"new output");
+
+        for aside in take_deferred_unlinks() {
+            drop(std::fs::remove_file(aside));
+        }
+        drop(std::fs::remove_file(output));
+        drop(std::fs::remove_file(peer));
+        drop(std::fs::remove_dir(dir));
+    }
 
     #[test]
     fn streaming_write_shape_routes_by_size_and_merge_work() {

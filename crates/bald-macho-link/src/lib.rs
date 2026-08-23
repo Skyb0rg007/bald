@@ -2492,12 +2492,13 @@ fn find_uuid_field(out: &[u8]) -> Option<usize> {
 /// assuming otherwise.
 fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o755)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o755);
+    let mut f = options
         // Named, because the bare io::Error is not actionable: a link whose
         // output directory does not exist reported only "No such file or
         // directory (os error 2)", which reads like a missing INPUT.
@@ -2505,6 +2506,7 @@ fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
         .with_context(|| format!("cannot create output file {}", output.display()))?;
     f.write_all(out)
         .with_context(|| format!("cannot write {}", output.display()))?;
+    #[cfg(unix)]
     f.set_permissions(std::fs::Permissions::from_mode(0o755))
         .with_context(|| format!("cannot set permissions on {}", output.display()))?;
     Ok(())

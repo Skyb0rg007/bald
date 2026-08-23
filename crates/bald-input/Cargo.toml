@@ -17,3 +17,11 @@ bald-script = { path = "../bald-script" }
 bald-dynamic = { path = "../bald-dynamic" }
 libc.workspace = true
 allocator-api2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+getrandom = "0.4.3"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Memory",
+] }

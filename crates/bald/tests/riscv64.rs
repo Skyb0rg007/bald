@@ -13,6 +13,17 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn make_file_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(original, link)
+    }
+    #[cfg(windows)]
+    {
+        std::fs::hard_link(original, link)
+    }
+}
+
 /// GNU `readelf`, or LLVM's drop-in when the GNU binutils are absent — macOS
 /// ships neither, so every `readelf` call here died with NotFound. Both
 /// accept the `-h/-l/-S/-r/-d/-W` flags used below and print the same tables.
@@ -1238,7 +1249,7 @@ fn dynamic_tls_index_carries_the_dtv_bias() {
     .unwrap();
     let driver = t.path("driver");
     std::fs::create_dir_all(&driver).unwrap();
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), driver.join("ld")).unwrap();
+    make_file_link(env!("CARGO_BIN_EXE_bald"), driver.join("ld")).unwrap();
     let exe = t.path("gd.elf");
     let out = Command::new(cc)
         .arg(format!("-B{}", driver.display()))

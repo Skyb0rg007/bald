@@ -20,3 +20,9 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }
 bald-output-dyn = { path = "../bald-output-dyn" }
 bald-resolve = { path = "../bald-resolve" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+] }

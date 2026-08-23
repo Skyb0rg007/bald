@@ -137,10 +137,22 @@ fn main() {
         // getting the previous binary's output — happened on every macOS
         // build. Cost several debugging sessions before it was spotted.
         if let Ok(m) = std::env::current_exe().and_then(std::fs::metadata) {
-            use std::os::unix::fs::MetadataExt;
-            for v in [m.size(), m.mtime() as u64, m.mtime_nsec() as u64] {
-                for b in v.to_le_bytes() {
-                    byte(b);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                for v in [m.size(), m.mtime() as u64, m.mtime_nsec() as u64] {
+                    for b in v.to_le_bytes() {
+                        byte(b);
+                    }
+                }
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                for v in [m.file_size(), m.last_write_time() * 100, m.creation_time()] {
+                    for b in v.to_le_bytes() {
+                        byte(b);
+                    }
                 }
             }
         }
@@ -151,9 +163,13 @@ fn main() {
     // fork. RUSAGE_SELF resets in the child, although the phase wall clock
     // deliberately starts at process entry. Without this offset the first
     // phase omitted argument parsing and other pre-fork CPU/fault work.
+    #[cfg(unix)]
     let capture_resources =
         parsed.stats || std::env::var_os("BALD_STATS").is_some() || route::enabled();
-    let pre_fork_usage = (parsed.fork && capture_resources).then(|| usage(libc::RUSAGE_SELF));
+    #[cfg(unix)]
+    let pre_fork_usage = (parsed.fork && capture_resources).then(|| usage(USAGE_SELF));
+    #[cfg(windows)]
+    let pre_fork_usage: Option<Usage> = None;
 
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
@@ -297,6 +313,7 @@ fn main() {
                 // process spawn, exec and pre-`main` loading to the exit and
                 // reads as a 1.5-4.75 ms gap that does not exist. Difference
                 // the monotonic stamps, not the phase clock.
+                #[cfg(unix)]
                 if std::env::var_os("BALD_FORK_STATS").is_some() {
                     let mut ts = libc::timespec {
                         tv_sec: 0,
@@ -4071,8 +4088,19 @@ fn coff_local_export_target(value: &[u8]) -> Option<&[u8]> {
 
 fn coff_archive_symbols(o: &coff::CoffObject) -> archive_extract::Symbols<Vec<u8>> {
     let mut symbols = archive_extract::Symbols::default();
-    for s in &o.symbols {
+    for (index, s) in o.symbols.iter().enumerate() {
         if s.storage_class != coff::IMAGE_SYM_CLASS_EXTERNAL {
+            // A weak external is an alias record, not an ordinary definition.
+            // Once its member is selected, its auxiliary target becomes a
+            // reachability root (LLVM-MinGW UCRT import libraries rely on
+            // this to pull the underlying short-import member).
+            if s.storage_class == coff::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                && let Some(fallback) = o
+                    .weak_fallback_index(index)
+                    .and_then(|raw| o.symbols.get(raw as usize))
+            {
+                symbols.undefined.push(o.symbol_name(fallback).to_vec());
+            }
             continue;
         }
         if s.section_number > 0 || s.common_size().is_some() {
@@ -4734,11 +4762,15 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
         // for Mach-O that bit is load-bearing: a 0644 image cannot be run at
         // all. Restoring it costs one stat and keeps the fast path's contract
         // honest — the file on disk IS what this invocation would produce.
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(md) = std::fs::metadata(&args.output)
-            && md.permissions().mode() & 0o111 != 0o111
+        #[cfg(unix)]
         {
-            let _ = std::fs::set_permissions(&args.output, std::fs::Permissions::from_mode(0o755));
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(md) = std::fs::metadata(&args.output)
+                && md.permissions().mode() & 0o111 != 0o111
+            {
+                let _ =
+                    std::fs::set_permissions(&args.output, std::fs::Permissions::from_mode(0o755));
+            }
         }
         timer.phase("null-link");
         return Ok(());
@@ -5618,7 +5650,17 @@ static PRE_FORK_USAGE: std::sync::OnceLock<Usage> = std::sync::OnceLock::new();
 /// CPU and faults charged so far to either this process or its reaped
 /// descendants. GCC's LTO plugin runs its backend in child processes; looking
 /// only at RUSAGE_SELF made a many-core LTO phase appear almost CPU-idle.
-fn usage(who: libc::c_int) -> Usage {
+#[cfg(unix)]
+const USAGE_SELF: i32 = libc::RUSAGE_SELF;
+#[cfg(unix)]
+const USAGE_CHILDREN: i32 = libc::RUSAGE_CHILDREN;
+#[cfg(windows)]
+const USAGE_SELF: i32 = 0;
+#[cfg(windows)]
+const USAGE_CHILDREN: i32 = -1;
+
+#[cfg(unix)]
+fn usage(who: i32) -> Usage {
     unsafe {
         let mut ru: libc::rusage = std::mem::zeroed();
         libc::getrusage(who, &mut ru);
@@ -5630,14 +5672,62 @@ fn usage(who: libc::c_int) -> Usage {
     }
 }
 
+#[cfg(windows)]
+fn usage(who: i32) -> Usage {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+
+    // Windows has no fork descendants in this process model. Keep the same
+    // two-bucket interface so diagnostic collection adds no runtime branch to
+    // the linker proper.
+    if who != USAGE_SELF {
+        return Usage::default();
+    }
+    unsafe {
+        let process = GetCurrentProcess();
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let cpu_secs = if GetProcessTimes(
+            process,
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        ) != 0
+        {
+            let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
+            (ticks(kernel) + ticks(user)) as f64 * 1e-7
+        } else {
+            0.0
+        };
+
+        let mut memory = PROCESS_MEMORY_COUNTERS::default();
+        memory.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let minor_faults = if K32GetProcessMemoryInfo(process, &mut memory, memory.cb) != 0 {
+            memory.PageFaultCount as i64
+        } else {
+            0
+        };
+        Usage {
+            cpu_secs,
+            minor_faults,
+        }
+    }
+}
+
 fn process_cpu_secs() -> f64 {
-    usage(libc::RUSAGE_SELF).cpu_secs
+    usage(USAGE_SELF).cpu_secs
 }
 
 fn resource_usage() -> ResourceUsage {
     ResourceUsage {
-        own: usage(libc::RUSAGE_SELF),
-        children: usage(libc::RUSAGE_CHILDREN),
+        own: usage(USAGE_SELF),
+        children: usage(USAGE_CHILDREN),
     }
 }
 

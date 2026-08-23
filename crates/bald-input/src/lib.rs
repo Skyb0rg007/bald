@@ -267,6 +267,7 @@ impl AlignArena {
     /// pressure this hint relieves is a sixteenth of what it is on x86-64.
     /// The alignment itself still helps locality, so the caller keeps it.
     #[inline]
+    #[cfg(unix)]
     fn advise_huge(_addr: *mut libc::c_void, _size: usize) {
         #[cfg(target_os = "linux")]
         unsafe {
@@ -274,6 +275,7 @@ impl AlignArena {
         }
     }
 
+    #[cfg(unix)]
     fn map_block(bytes: usize) -> &'static mut [u8] {
         const HUGE: usize = 2 * 1024 * 1024;
         // Sub-huge requests (the staging buffer) skip the alignment dance:
@@ -322,6 +324,35 @@ impl AlignArena {
             std::slice::from_raw_parts_mut(addr as *mut u8, size)
         }
     }
+
+    /// Windows equivalent of the anonymous mmap path above. `VirtualAlloc`
+    /// returns committed, demand-zero memory without eagerly touching it, so
+    /// the arena keeps the same one-pass behavior as Unix instead of paying
+    /// for `vec![0; size]` before the parser writes into the block.
+    #[cfg(windows)]
+    fn map_block(bytes: usize) -> &'static mut [u8] {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+        };
+
+        let size = bytes.next_multiple_of(64 * 1024);
+        let raw = unsafe {
+            VirtualAlloc(
+                std::ptr::null_mut(),
+                size,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        if raw.is_null() {
+            let words: &'static mut [u64] = Vec::leak(vec![0u64; size.div_ceil(8)]);
+            return &mut bytemuck::cast_slice_mut(words)[..size];
+        }
+        // SAFETY: VirtualAlloc returned a private, writable, demand-zero
+        // allocation of exactly `size` bytes. The linker intentionally leaks
+        // arena blocks on every platform.
+        unsafe { std::slice::from_raw_parts_mut(raw.cast::<u8>(), size) }
+    }
 }
 
 /// Total bytes ever handed out by all arenas (diagnostic; see BALD_MEM).
@@ -353,21 +384,7 @@ pub fn configure_random_mmap_input(enabled: bool) {
 /// nor reclamation. This turns one mmap per lightly used worker into one mmap
 /// for the whole wide pool.
 fn compact_arena_block() -> Option<&'static mut [u8]> {
-    let base = *COMPACT_ARENA_BASE.get_or_init(|| unsafe {
-        let raw = libc::mmap(
-            std::ptr::null_mut(),
-            COMPACT_ARENA_REGION,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-            -1,
-            0,
-        );
-        if raw == libc::MAP_FAILED {
-            0
-        } else {
-            raw as usize
-        }
-    });
+    let base = *COMPACT_ARENA_BASE.get_or_init(map_compact_arena);
     if base == 0 {
         return None;
     }
@@ -390,6 +407,40 @@ fn compact_arena_block() -> Option<&'static mut [u8]> {
             (base + offset) as *mut u8,
             COMPACT_ARENA_BLOCK,
         ))
+    }
+}
+
+#[cfg(unix)]
+fn map_compact_arena() -> usize {
+    unsafe {
+        let raw = libc::mmap(
+            std::ptr::null_mut(),
+            COMPACT_ARENA_REGION,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        );
+        if raw == libc::MAP_FAILED {
+            0
+        } else {
+            raw as usize
+        }
+    }
+}
+
+#[cfg(windows)]
+fn map_compact_arena() -> usize {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
+    };
+    unsafe {
+        VirtualAlloc(
+            std::ptr::null_mut(),
+            COMPACT_ARENA_REGION,
+            MEM_RESERVE | MEM_COMMIT,
+            PAGE_READWRITE,
+        ) as usize
     }
 }
 
@@ -615,14 +666,7 @@ fn mmap_input_meta_mode(path: &Path, prefer_known_len: bool) -> Result<(&'static
         .then(|| file.metadata().ok())
         .flatten();
     let mtime_ns = if cache::enabled() {
-        meta.as_ref()
-            .map(|m| {
-                use std::os::unix::fs::MetadataExt;
-                (m.mtime() as u64)
-                    .wrapping_mul(1_000_000_000)
-                    .wrapping_add(m.mtime_nsec() as u64)
-            })
-            .unwrap_or(0)
+        meta.as_ref().map(|m| metadata_identity(m).1).unwrap_or(0)
     } else {
         0
     };
@@ -800,10 +844,18 @@ fn read_full(file: &File, buf: &mut [u8]) -> std::io::Result<usize> {
 /// pread into `buf` starting at file offset `off` until full or EOF,
 /// returning the byte count. Tolerates short reads.
 fn read_at_full(file: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
-    use std::os::unix::fs::FileExt;
     let mut done = 0usize;
     while done < buf.len() {
-        let n = file.read_at(&mut buf[done..], off + done as u64)?;
+        #[cfg(unix)]
+        let n = {
+            use std::os::unix::fs::FileExt;
+            file.read_at(&mut buf[done..], off + done as u64)?
+        };
+        #[cfg(windows)]
+        let n = {
+            use std::os::windows::fs::FileExt;
+            file.seek_read(&mut buf[done..], off + done as u64)?
+        };
         if n == 0 {
             break;
         }
@@ -1223,7 +1275,7 @@ fn os_random(buf: *mut libc::c_void, bytes: usize) -> bool {
     // Darwin has no getrandom(2). getentropy(2) is the equivalent, capped at
     // 256 bytes per call — far above the key size, but chunked so the cap can
     // never silently truncate if NH_KEY_WORDS grows.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
     {
         let mut done = 0usize;
         while done < bytes {
@@ -1235,6 +1287,64 @@ fn os_random(buf: *mut libc::c_void, bytes: usize) -> bool {
         }
         true
     }
+    #[cfg(windows)]
+    {
+        // SAFETY: the caller supplies a live writable region of `bytes`
+        // bytes. `getrandom` delegates to the Windows system RNG.
+        let out = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), bytes) };
+        getrandom::fill(out).is_ok()
+    }
+}
+
+/// Stable stat identity used by both cold input loading and the warm-relink
+/// cache. Platform-specific implementations are compile-time selected so the
+/// established Unix hot path remains unchanged.
+#[cfg(unix)]
+pub(crate) fn metadata_identity(md: &std::fs::Metadata) -> (u64, u64, u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    let mtime_ns = (md.mtime() as u64)
+        .wrapping_mul(1_000_000_000)
+        .wrapping_add(md.mtime_nsec() as u64);
+    (md.len(), mtime_ns, md.ino(), md.dev())
+}
+
+#[cfg(windows)]
+pub(crate) fn metadata_identity(md: &std::fs::Metadata) -> (u64, u64, u64, u64) {
+    use std::os::windows::fs::MetadataExt;
+    (
+        md.len(),
+        md.last_write_time().wrapping_mul(100),
+        // Keep this cheap: the unchanged-input sweep uses metadata only.
+        // Race-sensitive proofs upgrade to the by-handle identity below.
+        md.creation_time(),
+        md.file_attributes() as u64,
+    )
+}
+
+/// Strong by-handle identity for race-sensitive cache proofs. The ordinary
+/// metadata helper above stays cheap for mtime-only input bookkeeping.
+#[cfg(windows)]
+pub(crate) fn file_identity(
+    file: &std::fs::File,
+    md: &std::fs::Metadata,
+) -> Option<(u64, u64, u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) } == 0 {
+        return None;
+    }
+    let file_index =
+        ((information.nFileIndexHigh as u64) << 32) | information.nFileIndexLow as u64;
+    Some((
+        md.len(),
+        metadata_identity(md).1,
+        file_index,
+        information.dwVolumeSerialNumber as u64,
+    ))
 }
 
 fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
