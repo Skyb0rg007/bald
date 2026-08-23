@@ -2140,6 +2140,8 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // threshold on architectures with no small data, the driver's own
             // -fuse-ld/-flto leaking through, debug flags ld also ignores.
             | "-g" | "-Qy" | "-qmagic" | "--support-old-code" | "--traditional-format"
+            // PE output is NX-compatible unconditionally.
+            | "--nxcompat"
             | "--ld-generated-unwind-info" | "--map-whole-files" | "--no-map-whole-files"
             | "--ctf-share-types" | "--ctf-variables" | "--no-ctf-variables"
             | "--print-map-locals" | "--no-print-map-locals"
@@ -3400,8 +3402,10 @@ fn parse_dylib_version(v: &str) -> Result<u32> {
 /// Accept a linker emulation name for one of bald's supported targets.
 fn check_emulation(emu: &str) -> Result<()> {
     match emu {
-        "elf_x86_64" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386" => Ok(()),
-        other => bail!("unsupported emulation {other} (x86-64, aarch64, riscv64, i386)"),
+        "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386" => {
+            Ok(())
+        }
+        other => bail!("unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, i386)"),
     }
 }
 
@@ -4131,6 +4135,7 @@ mod tests {
     #[test]
     fn emulation_and_unknown_flags() {
         assert!(p(&["-m", "elf_x86_64", "o.o"]).is_ok());
+        assert!(p(&["-m", "i386pep", "o.o"]).is_ok());
         // The 32-bit target is real now; what it does not do (dynamic
         // linking) is refused later, where the link knows it is dynamic.
         assert!(p(&["-m", "elf_i386", "o.o"]).is_ok());
@@ -4148,6 +4153,7 @@ mod tests {
         assert!(
             p(&[
                 "-O2",
+                "--nxcompat",
                 "--warn-common",
                 "--sort-common",
                 "-znoexecstack",
