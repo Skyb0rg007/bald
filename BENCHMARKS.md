@@ -50,6 +50,69 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-25 (round 368): start exact compact prefaulting after COMDAT
+
+Round 367's late sparse mapping removed most output faults, but on the non-GC
+W6 link it still started only when final layout began. The writer consequently
+arrived before the four fault workers had covered the output. Moving the same
+work earlier was initially unsafe as a general route: before discard processing
+there was no proof that a 50-MiB speculative mapping fit the live output, and a
+fully faulted 64-MiB mapping cost up to 5.8 ms to shrink.
+
+Non-GC, non-ICF, non-incremental links now get an exact earlier decision just
+after COMDAT dedup, the last pass that can discard their ordinary sections.
+The existing file-backed-section estimator is evaluated there and reused by
+the late gate. A fresh link with at least 256 files, 96 MiB of input and 24-32
+MiB of live file-backed content starts a sparse 50-MiB mapping while resolution
+and layout run. The established four-times-free-space check still applies.
+GC, ICF, incremental, configured and existing-output links retain their prior
+route; larger live sets retain round 367's post-GC 64-MiB mapping.
+
+On exact W6 phase instrumentation, `copy+reloc+tail` fell from roughly 9.36 ms
+to 4.65 ms, with only 545 write-phase faults remaining. The executable remains
+byte-identical at
+`f5b7b8839fca4c85d11ecfa6fe318efd3edd506bafb92a7ffe967d4504020235`.
+A final 51-pair production-PGO comparison against round 367 measured
+candidate/control **0.914** (`0.893-0.944`), or **8.6% lower latency**. The
+gain survives worker width: 0.888 (`0.873-0.908`) at four workers and 0.919
+(`0.890-0.941`) at ten. W8 and W10, which deliberately retain the late route,
+were neutral in 51-pair checks; W1, W5 and musl were neutral in 31-pair
+controls.
+
+Two plausible writer redesigns were rejected. Splitting a 3,917-section,
+11.6-MiB Rust object into unconstrained section jobs regressed W10 by 2.7%;
+forcing the established output-ordered chunk route regressed it by 8.6%.
+Both destroyed the useful page locality between the copy and fault streams,
+confirming that the remaining long-file tail is not safely parallelized merely
+by exposing more tasks.
+
+The final exact one-worker gate against round 367 is:
+
+| workload | round 367 | round 368 | delta |
+|---|---:|---:|---:|
+| W1 | 38,320,697 | 38,315,939 | -0.01% |
+| W5 | 44,909,505 | 44,901,379 | -0.01% |
+| W6 | 386,978,022 | 386,962,285 | +0.00% |
+| W8 | 488,393,551 | 488,414,955 | +0.00% |
+| W10 | 545,204,417 | 545,198,536 | +0.00% |
+| musl | 5,327,537 | 5,322,965 | -0.08% |
+| W6 null | 1,826,667 | 1,822,007 | -0.25% |
+
+The complete workspace and routing suite is green. Native differential tests
+passed 7/7 semantic and 50/50 randomized cases; AArch64/RISC-V passed 16/16;
+the 262k-global scale case matched GNU ld; focused GC, ICF and unwind fuzzing
+passed; self-host was byte-identical; and the executable corpus passed.
+SQLite and the unavailable macOS ICF corpus were loud skips.
+
+The final production-PGO binary is
+`c54404f82a4661f0e5eefb57f1af45899527045b67663e210fdcbc401cb26562`,
+built with profile
+`d89e6705205d94317c80e3d92a39eae340c841c353fc08afb107c0449275789f`.
+The final logs are
+`/tmp/bald-linux-perf-20260824-r368-final-w6-ab51.txt`,
+`/tmp/bald-linux-perf-20260824-r368-release-perf-gate.txt`, and
+`/tmp/bald-linux-perf-20260824-r368-test-all.txt`.
+
 ## Update - 2026-08-24 (round 367): fault moderate outputs during final layout
 
 The cold-output profile had reached a balanced floor: on W8 the content writer

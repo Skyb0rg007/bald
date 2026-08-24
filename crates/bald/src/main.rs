@@ -1115,6 +1115,22 @@ mod input_estimate_tests {
             None
         );
     }
+
+    #[test]
+    fn early_sparse_prepopulation_requires_exact_compact_liveness() {
+        assert_eq!(
+            early_sparse_prepopulate_mib(false, 761, 118 << 20, 30 << 20),
+            None
+        );
+        assert_eq!(
+            early_sparse_prepopulate_mib(true, 761, 118 << 20, 30 << 20),
+            Some(50)
+        );
+        assert_eq!(
+            early_sparse_prepopulate_mib(true, 761, 118 << 20, (32 << 20) + 1),
+            None
+        );
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1510,6 +1526,52 @@ fn late_sparse_prepopulate_mib(
         && total_file_bytes >= 96 << 20
         && (24 << 20..=64 << 20).contains(&live_file_bytes))
     .then_some(64)
+}
+
+fn early_sparse_prepopulate_mib(
+    exact_liveness: bool,
+    files: usize,
+    total_file_bytes: u64,
+    live_file_bytes: u64,
+) -> Option<usize> {
+    (exact_liveness
+        && files >= 256
+        && total_file_bytes >= 96 << 20
+        && (24 << 20..=32 << 20).contains(&live_file_bytes))
+    .then_some(50)
+}
+
+fn live_file_section_bytes(files: &[input::FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {
+    files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            obj.sections
+                .iter()
+                .enumerate()
+                .filter(|(si, _)| {
+                    !discarded[fi]
+                        .as_ref()
+                        .is_some_and(|mask| mask.get(*si).copied().unwrap_or(false))
+                })
+                .filter(|(_, shdr)| {
+                    !matches!(
+                        shdr.sh_type,
+                        bald_elf::SHT_NULL
+                            | bald_elf::SHT_NOBITS
+                            | bald_elf::SHT_SYMTAB
+                            | bald_elf::SHT_STRTAB
+                            | bald_elf::SHT_REL
+                            | bald_elf::SHT_RELA
+                            | bald_elf::SHT_GROUP
+                            | bald_elf::SHT_SYMTAB_SHNDX
+                            | bald_elf::SHT_LLVM_ADDRSIG
+                    )
+                })
+                .map(|(_, shdr)| shdr.sh_size)
+                .sum::<u64>()
+        })
+        .sum()
 }
 
 fn layout_prepopulate_input_bytes(
@@ -2144,6 +2206,18 @@ fn finish_link_expanded(
         resolve_started: rt,
         mut layout_prepopulate,
     } = prepared;
+    let total_file_bytes = files.iter().fold(0u64, |total, obj| {
+        total.saturating_add(obj.data.len() as u64)
+    });
+    let automatic_sparse_candidate = layout_prepopulate.is_none()
+        && cfg!(target_os = "linux")
+        && !args.output.exists()
+        && files.len() >= 256
+        && total_file_bytes >= 96 << 20;
+    let configured_sparse = std::env::var("BALD_LATE_SPARSE_PREPOPULATE_MIB")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok());
+    let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
     // the symbol table, or vague-linkage STB_GNU_UNIQUE duplicates would be
@@ -2220,6 +2294,26 @@ fn finish_link_expanded(
     let gc_pre: Option<bald_gc::GcPre> = match gc_pre {
         Some(r) => Some(r?),
         None => None,
+    };
+    // With neither section GC nor ICF, COMDAT dedup above is the last pass
+    // that can discard ordinary input sections. Price that exact live set now
+    // and start the sparse mapping while resolve and layout are still ahead.
+    // Other links retain the post-GC route below.
+    let exact_early_liveness = automatic_sparse_candidate
+        && configured_sparse.is_none()
+        && !args.relocatable
+        && !args.incremental
+        && !args.gc_sections
+        && args.icf == bald_args::IcfArg::None;
+    let early_live_file_bytes =
+        exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
+    let early_sparse_mib = early_live_file_bytes.and_then(|live| {
+        early_sparse_prepopulate_mib(exact_early_liveness, files.len(), total_file_bytes, live)
+    });
+    let mut early_sparse_prepopulate = if let Some(mib) = early_sparse_mib {
+        output::LayoutPrepopulate::start_sparse(&args.output, mib << 20, sparse_workers)?
+    } else {
+        None
     };
     if rdbg {
         eprintln!(
@@ -2831,52 +2925,13 @@ fn finish_link_expanded(
     // Moderate debug-heavy links are too small for the speculative reserved
     // mapping started before input expansion, but still pay thousands of
     // serialized write faults. At this point GC has finalized the live input
-    // set and the remaining layout is long enough to hide a sparse 64-MiB
-    // mapping's fault work. Count only section types that can contribute bytes
-    // to the output; relocation/symbol/string metadata is consumed, not copied.
-    let configured_sparse = std::env::var("BALD_LATE_SPARSE_PREPOPULATE_MIB")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok());
-    let total_file_bytes = files.iter().fold(0u64, |total, obj| {
-        total.saturating_add(obj.data.len() as u64)
-    });
-    let price_sparse = configured_sparse.is_none()
-        && layout_prepopulate.is_none()
-        && cfg!(target_os = "linux")
-        && !args.output.exists()
-        && files.len() >= 256
-        && total_file_bytes >= 96 << 20;
+    // set and the remaining layout is long enough to hide a sparse mapping's
+    // fault work. Count only section types that can contribute bytes to the
+    // output; relocation/symbol/string metadata is consumed, not copied.
+    let price_sparse =
+        configured_sparse.is_none() && layout_prepopulate.is_none() && automatic_sparse_candidate;
     let live_file_bytes: u64 = if price_sparse {
-        files
-            .par_iter()
-            .enumerate()
-            .map(|(fi, obj)| {
-                obj.sections
-                    .iter()
-                    .enumerate()
-                    .filter(|(si, _)| {
-                        !discarded[fi]
-                            .as_ref()
-                            .is_some_and(|mask| mask.get(*si).copied().unwrap_or(false))
-                    })
-                    .filter(|(_, shdr)| {
-                        !matches!(
-                            shdr.sh_type,
-                            bald_elf::SHT_NULL
-                                | bald_elf::SHT_NOBITS
-                                | bald_elf::SHT_SYMTAB
-                                | bald_elf::SHT_STRTAB
-                                | bald_elf::SHT_REL
-                                | bald_elf::SHT_RELA
-                                | bald_elf::SHT_GROUP
-                                | bald_elf::SHT_SYMTAB_SHNDX
-                                | bald_elf::SHT_LLVM_ADDRSIG
-                        )
-                    })
-                    .map(|(_, shdr)| shdr.sh_size)
-                    .sum::<u64>()
-            })
-            .sum()
+        early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded))
     } else {
         0
     };
@@ -2890,22 +2945,24 @@ fn finish_link_expanded(
     };
     if std::env::var_os("BALD_WRITE_STATS").is_some() {
         eprintln!(
-            "layout.sparse-prepopulate: files={} input_bytes={} live_bytes={} mib={:?}",
+            "layout.sparse-prepopulate: files={} input_bytes={} live_bytes={} mib={:?} early_mib={:?}",
             files.len(),
             total_file_bytes,
             live_file_bytes,
-            sparse_mib
+            sparse_mib,
+            early_sparse_mib
         );
     }
     if layout_prepopulate.is_none()
         && let Some(mib) = sparse_mib
     {
-        layout_prepopulate = output::LayoutPrepopulate::start_sparse(
-            &args.output,
-            mib << 20,
-            rayon::current_num_threads().div_ceil(2).min(4),
-        )?;
+        layout_prepopulate = early_sparse_prepopulate.take();
+        if layout_prepopulate.is_none() {
+            layout_prepopulate =
+                output::LayoutPrepopulate::start_sparse(&args.output, mib << 20, sparse_workers)?;
+        }
     }
+    drop(early_sparse_prepopulate);
     let mut layout = layout::compute(
         &files,
         &dsos,
