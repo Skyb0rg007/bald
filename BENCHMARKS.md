@@ -50,6 +50,77 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-24 (round 367): fault moderate outputs during final layout
+
+The cold-output profile had reached a balanced floor: on W8 the content writer
+and the 18-MiB static-symbol tail each took about 12 ms, almost entirely in
+shared-mapping write faults. The existing output prepopulation routes did not
+cover this 50-MiB class. Starting the reserved route early did reduce write to
+about 4.5 ms, but `fallocate` synchronously materialized a speculative 64-MiB
+tmpfs file and slowed the complete link by roughly 50%. Starting it immediately
+before layout did not help; reservation, rather than its start time, was the
+hidden cost.
+
+Fresh moderate outputs now take a separate Linux route just before final
+layout. It creates and maps a sparse 64-MiB file without `fallocate`, then up to
+four background workers fault its pages while the independent 12-14 ms layout
+runs. The exact mapping is handed to the established writer. This moves page
+allocation out of both the content and static-symbol critical paths without
+adding a serialized reservation phase. A 4x-free-space guard declines the
+speculation on a nearly-full filesystem. The route is deliberately narrow: no
+existing output or earlier prepared mapping, at least 256 extracted files and
+96 MiB of object bytes, and 24-64 MiB of live file-backed section bytes after
+GC. W6/W8/W10 select it; W1, W5 and musl do not even pay the section-size walk.
+
+On exact instrumented links the write join fell from 14.50 to 9.83 ms on W6,
+13.56 to 6.88 ms on W8, and 13.97 to 9.15 ms on W10. All outputs remain
+byte-identical (W8
+`cbddc7d0709f962ea4717fa8d80f9e765e82d8cf3e62bee463144d281bdbcedd`,
+W10 `eb3378e2f368552112bcf27061ec071a8efe20518c2483a757706b081e20c327`).
+
+A 51-pair production-PGO cold gate at eight workers measured:
+
+| workload | candidate/control | paired 95% interval | latency change |
+|---|---:|---:|---:|
+| W6 | 0.891 | 0.865-0.910 | **-10.9%** |
+| W8 | 0.868 | 0.844-0.924 | **-13.2%** |
+| W10 | 0.887 | 0.853-0.919 | **-11.3%** |
+| W5 | 1.007 | 0.979-1.063 | neutral |
+| W1 | 0.989 | 0.965-1.037 | neutral |
+| musl | 1.023 | 0.979-1.098 | neutral |
+
+The gain survives width and filesystem changes: W8 measured 0.911
+(`0.881-0.921`) at four workers and 0.860 (`0.809-0.926`) at ten; putting the
+fresh output under `/tmp` measured 0.832 (`0.820-0.843`). W10 remained positive
+at both widths (0.980 at four, 0.915 at ten).
+
+The exact one-worker instruction gate against round 366 is:
+
+| workload | round 366 | round 367 | delta |
+|---|---:|---:|---:|
+| W1 | 38,316,803 | 38,321,082 | +0.01% |
+| W5 | 44,900,765 | 44,904,585 | +0.00% |
+| W6 | 383,483,510 | 386,970,225 | +0.90% |
+| W8 | 484,857,509 | 488,371,115 | +0.72% |
+| W10 | 543,482,574 | 545,220,801 | +0.31% |
+| musl | 5,326,858 | 5,328,174 | +0.02% |
+| W6 null | 1,827,056 | 1,826,838 | -0.01% |
+
+The complete workspace suite is green. Native differential testing passed 7/7
+semantic and 50/50 randomized cases; AArch64/RISC-V passed 16/16; the 262k-
+global scale case matched GNU ld; focused GC, ICF and unwind fuzzing passed;
+all 595 incremental edit cycles remained byte-identical; self-host was
+byte-identical; and the executable corpus passed. SQLite fixtures and the
+unavailable macOS ICF corpus were reported as skips.
+
+The final production-PGO binary is
+`b791d7eb1a5a89f94694d3fdbe651287cc19cab6bc089c36ccd7415ef8142a75`,
+built with profile
+`d89e6705205d94317c80e3d92a39eae340c841c353fc08afb107c0449275789f`.
+The final deterministic gate is
+`/tmp/bald-linux-perf-20260824-r367-final-perf-gate.txt`; the complete-suite
+log is `/tmp/bald-linux-perf-20260824-r367-test-all.txt`.
+
 ## Update - 2026-08-24 (round 366): carry merge-fragment roots out of section GC
 
 The next cold-link profile found a second full relocation walk in fragment GC.

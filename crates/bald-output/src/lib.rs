@@ -2719,6 +2719,20 @@ impl LayoutPrepopulate {
     /// Returns `None` when the output already exists or the filesystem cannot
     /// reserve the estimate. Those cases retain the ordinary late-open path.
     pub fn start(path: &Path, len: usize, workers: usize) -> Result<Option<Self>> {
+        Self::start_impl(path, len, workers, true)
+    }
+
+    /// Moderate-output route: create the estimated sparse mapping without
+    /// synchronously reserving every extent first. A generous free-space check
+    /// keeps the speculative page touches away from nearly-full filesystems.
+    pub fn start_sparse(path: &Path, len: usize, workers: usize) -> Result<Option<Self>> {
+        if !cfg!(target_os = "linux") {
+            return Ok(None);
+        }
+        Self::start_impl(path, len, workers, false)
+    }
+
+    fn start_impl(path: &Path, len: usize, workers: usize, reserve: bool) -> Result<Option<Self>> {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
@@ -2733,14 +2747,30 @@ impl LayoutPrepopulate {
             return Ok(None);
         };
         let cleanup = || remove_if_same_file(path, dev, ino);
+        #[cfg(target_os = "linux")]
+        if !reserve {
+            let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+            let rc = unsafe { libc::fstatvfs(file.as_raw_fd(), stat.as_mut_ptr()) };
+            let available = if rc == 0 {
+                let stat = unsafe { stat.assume_init() };
+                (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64)
+            } else {
+                0
+            };
+            if available < (len as u64).saturating_mul(4) {
+                cleanup();
+                return Ok(None);
+            }
+        }
         if file.set_len(len as u64).is_err() {
             cleanup();
             return Ok(None);
         }
-        // Direct stores can turn a sparse optimistic mapping into SIGBUS on a
-        // full filesystem. Only start once the entire estimate is reserved.
+        // The early giant-output route reserves the entire estimate before its
+        // direct stores. The sparse moderate route instead passed the 4x
+        // free-space guard above; repeating fallocate would erase its advantage.
         #[cfg(target_os = "linux")]
-        if unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, len as libc::off_t) } != 0 {
+        if reserve && unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, len as libc::off_t) } != 0 {
             cleanup();
             return Ok(None);
         }
