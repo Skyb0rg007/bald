@@ -127,9 +127,19 @@ pub fn compute(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     pre: Option<bald_layout_bin::PreLayout>,
+    merge_roots: Option<&[MergeRoot]>,
     folds: &[((u32, u32), (u32, u32))],
 ) -> Result<Layout> {
-    let l0 = compute_inner(files, dsos, resolution, discarded, opts, pre, folds)?;
+    let l0 = compute_inner(
+        files,
+        dsos,
+        resolution,
+        discarded,
+        opts,
+        pre,
+        merge_roots,
+        folds,
+    )?;
     if !opts.pack_relative_relocs || l0.dynamic.as_ref().and_then(|d| d.relr_dyn_sec).is_none() {
         return Ok(l0);
     }
@@ -139,7 +149,16 @@ pub fn compute(
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
     opts.relr_hint
         .store(relr_bytes, std::sync::atomic::Ordering::Relaxed);
-    let l1 = compute_inner(files, dsos, resolution, discarded, opts, None, folds);
+    let l1 = compute_inner(
+        files,
+        dsos,
+        resolution,
+        discarded,
+        opts,
+        None,
+        merge_roots,
+        folds,
+    );
     opts.relr_hint
         .store(0, std::sync::atomic::Ordering::Relaxed);
     l1
@@ -152,6 +171,7 @@ fn compute_inner(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     pre: Option<bald_layout_bin::PreLayout>,
+    merge_roots: Option<&[MergeRoot]>,
     folds: &[((u32, u32), (u32, u32))],
 ) -> Result<Layout> {
     // Fast path: lay out once, with no relaxation or range-extension thunks.
@@ -160,11 +180,28 @@ fn compute_inner(
     // with resolution in main) — relax/thunk re-layouts change its inputs.
     let empty = Deletions::default();
     let layout = build(
-        files, dsos, resolution, discarded, opts, None, &empty, pre, folds,
+        files,
+        dsos,
+        resolution,
+        discarded,
+        opts,
+        None,
+        &empty,
+        pre,
+        merge_roots,
+        folds,
     )?;
     if opts.arch == Arch::Riscv64 {
         return match opts.relax {
-            true => relax_layout(files, dsos, resolution, discarded, opts, layout),
+            true => relax_layout(
+                files,
+                dsos,
+                resolution,
+                discarded,
+                opts,
+                layout,
+                merge_roots,
+            ),
             false => Ok(layout),
         };
     }
@@ -204,6 +241,7 @@ fn compute_inner(
             Some(&islands),
             &empty,
             None,
+            merge_roots,
             folds,
         )?;
         let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
@@ -234,6 +272,7 @@ fn relax_layout(
     discarded: &[Option<Vec<bool>>],
     opts: &Options,
     unrelaxed: Layout,
+    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Layout> {
     let mut dels = relax::plan(files, &unrelaxed)?;
     if dels.is_empty() {
@@ -250,6 +289,7 @@ fn relax_layout(
             None,
             &dels,
             None,
+            merge_roots,
             &[],
         )?;
         let next = relax::plan(files, &layout)?;
@@ -275,6 +315,7 @@ fn relax_layout(
         None,
         &dels,
         None,
+        merge_roots,
         &[],
     )
 }
@@ -291,6 +332,7 @@ fn build(
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
     pre: Option<bald_layout_bin::PreLayout>,
+    merge_roots: Option<&[MergeRoot]>,
     folds: &[((u32, u32), (u32, u32))],
 ) -> Result<Layout> {
     let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
@@ -338,7 +380,14 @@ fn build(
         let (bin_res, scan_res) = rayon::join(
             || {
                 let t = std::time::Instant::now();
-                let r = bald_layout_bin::bin_finish(files, resolution, opts, deletions, core);
+                let r = bald_layout_bin::bin_finish(
+                    files,
+                    resolution,
+                    opts,
+                    deletions,
+                    core,
+                    merge_roots,
+                );
                 (r, t.elapsed())
             },
             || {
@@ -367,7 +416,15 @@ fn build(
     } else {
         debug_assert!(pre.is_none());
         let bin =
-            bald_layout_bin::bin_sections(files, resolution, discarded, opts, deletions, None)?;
+            bald_layout_bin::bin_sections(
+                files,
+                resolution,
+                discarded,
+                opts,
+                deletions,
+                None,
+                merge_roots,
+            )?;
         (bin, None)
     };
     mark("bin");

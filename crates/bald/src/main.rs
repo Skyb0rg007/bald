@@ -2565,7 +2565,7 @@ fn finish_link_expanded(
         (args.print_gc_sections && args.gc_sections && !args.relocatable)
             .then(|| discarded.clone());
     let mut resolution;
-    if fused_gc {
+    let merge_roots = if fused_gc {
         resolution = resolution_done.expect("fused arm returns a resolution");
         timer.phase("resolve");
         let early = early_done.expect("fused arm returns the mark state");
@@ -2578,7 +2578,7 @@ fn finish_link_expanded(
             &undefined,
             args.shared || args.gc_keep_exported,
             args.script_sections.as_deref(),
-        );
+        )
     } else {
         resolution = resolve_finish(mid.expect("non-fused arm returns mid"))?;
         timer.phase("resolve");
@@ -2592,9 +2592,11 @@ fn finish_link_expanded(
                 gc_pre.as_ref(),
                 args.shared || args.gc_keep_exported,
                 args.script_sections.as_deref(),
-            )?;
+            )?
+        } else {
+            None
         }
-    }
+    };
     if let Some(before) = pre_gc_masks {
         for (fi, obj) in files.iter().enumerate() {
             // A file with no COMDAT groups has no mask at all going in; gc
@@ -2770,6 +2772,7 @@ fn finish_link_expanded(
             &opts,
             &Default::default(),
             None,
+            None,
         )?;
         timer.phase("layout");
         bald_output_rel::write(&args.output, &files, &resolution, &bin, arch, e_flags)?;
@@ -2796,6 +2799,7 @@ fn finish_link_expanded(
         &discarded,
         &opts,
         pre_core,
+        merge_roots.as_deref(),
         &icf_folds,
     )?;
     timer.phase("layout");

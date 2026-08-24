@@ -44,6 +44,20 @@ pub const EH_FRAME_SEC: u32 = u32::MAX - 1;
 /// fragment granularity; addresses go through Layout::merge maps.
 pub const MERGE_SEC: u32 = u32::MAX - 2;
 
+/// A relocation root for one input fragment of an SHF_MERGE section.
+///
+/// Section GC discovers these while it is already streaming relocations.
+/// The source pair is retained until binning so COMDAT/GC/ICF-discarded
+/// relocation sites can be filtered against the final placements.
+#[derive(Clone, Copy)]
+pub struct MergeRoot {
+    /// Owning file for both the relocation site and local target symbol.
+    pub file: u32,
+    pub source_section: u32,
+    pub target_section: u32,
+    pub offset: u32,
+}
+
 #[derive(Clone, Copy)]
 pub struct Placement {
     /// Index into `Layout::outsecs`, or `DROPPED`.

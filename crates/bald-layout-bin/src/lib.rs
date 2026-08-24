@@ -2714,9 +2714,10 @@ pub fn bin_sections(
     opts: &Options,
     deletions: &Deletions,
     pre: Option<PreClass>,
+    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
     let core = bin_core(files, discarded, opts, deletions, pre, None)?;
-    bin_finish(files, resolution, opts, deletions, core)
+    bin_finish(files, resolution, opts, deletions, core, merge_roots)
 }
 
 /// Passes A–C of binning (classify, fold, scatter) plus the concurrent
@@ -3840,6 +3841,7 @@ pub fn bin_finish(
     opts: &Options,
     deletions: &Deletions,
     core: BinCore,
+    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
     let BinCore {
         outsecs,
@@ -3870,6 +3872,7 @@ pub fn bin_finish(
         stack_exec,
         has_eh_frame,
         prescanned,
+        merge_roots,
     )
 }
 
@@ -3900,6 +3903,7 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
     placements: &[&'static mut [Placement]],
     merge_inputs: &[(u32, u32)],
     opts: &Options,
+    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let mut merge_index: Vec<Vec<u32>> = files
@@ -3974,71 +3978,108 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
             mark_merge_fragment(frags, &mut live[si as usize], sym.st_value);
         }
     }
-
     // Relocations in discarded allocated sections do not keep their target;
-    // every other allocated site does. Resolve globals to the winning input
-    // definition, then use S+A to select the input fragment exactly as the
-    // relocation applier will later do.
-    for (fi, obj) in files.iter().enumerate() {
-        for (source, placement) in placements[fi].iter().enumerate() {
-            if placement.out_sec == DROPPED || obj.sections[source].sh_flags & SHF_ALLOC == 0 {
+    // every other allocated site does. Section GC has already streamed these
+    // relocations into a compact root list; consume that list when available
+    // instead of resolving and reparsing the whole link here. The GC
+    // precompute carries `.eh_frame` roots alongside its FDE skeleton too, so
+    // the raw scan remains only as a fallback for callers without a precompute.
+    let mut mark_root =
+        |source_obj: &ObjectFile, target_file: u32, target_sec: u32, in_off: i128| {
+            if !(0..=u64::MAX as i128).contains(&in_off) {
+                return Ok(());
+            }
+            let si = merge_index[target_file as usize][target_sec as usize];
+            if si == u32::MAX || wholly_live_names[pd.sec_ni[si as usize] as usize] {
+                return Ok(());
+            }
+            let rep = pd.representatives[si as usize] as usize;
+            let frags = pd.frag_tables[rep]
+                .as_deref()
+                .expect("merge representative has fragments");
+            if !mark_merge_fragment(frags, &mut live[si as usize], in_off as u64) {
+                let target_obj = files[target_file as usize];
+                bail!(
+                    "{}: live relocation references offset {:#x} outside merge section {}",
+                    source_obj.name,
+                    in_off,
+                    String::from_utf8_lossy(
+                        target_obj.section_name(&target_obj.sections[target_sec as usize])
+                    )
+                );
+            }
+            Ok(())
+        };
+    if let Some(roots) = merge_roots {
+        for root in roots {
+            let source_obj = files[root.file as usize];
+            let source = root.source_section as usize;
+            let Some(placement) = placements[root.file as usize].get(source) else {
+                continue;
+            };
+            if placement.out_sec == DROPPED
+                || source_obj.sections[source].sh_flags & SHF_ALLOC == 0
+            {
                 continue;
             }
-            for rela in obj.relas_for(source)? {
-                let input_sym = rela.sym() as usize;
-                let target = if input_sym < obj.first_global {
-                    Some((fi as u32, input_sym as u32))
-                } else {
-                    let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global)
-                    else {
-                        continue;
-                    };
-                    match resolution.globals[gidx as usize].def {
-                        Definition::Section(r) => Some((r.file, r.sym)),
-                        _ => None,
-                    }
-                };
-                let Some((target_file, target_sym)) = target else {
+            mark_root(
+                source_obj,
+                root.file,
+                root.target_section,
+                root.offset as i128,
+            )?;
+        }
+    }
+    let mut scan_source = |fi: usize, obj: &ObjectFile, source: usize| -> Result<()> {
+        for rela in obj.relas_for(source)? {
+            let input_sym = rela.sym() as usize;
+            let target = if input_sym < obj.first_global {
+                Some((fi as u32, input_sym as u32))
+            } else {
+                let Some(&gidx) = resolution.file_globals[fi].get(input_sym - obj.first_global)
+                else {
                     continue;
                 };
-                let target_obj = files[target_file as usize];
-                let Some(sym) = target_obj.symbols.get(target_sym as usize) else {
-                    continue;
-                };
-                let Some(target_sec) = target_obj.sym_real_shndx(target_sym as usize) else {
-                    continue;
-                };
-                let si = merge_index[target_file as usize][target_sec as usize];
-                if si == u32::MAX {
+                match resolution.globals[gidx as usize].def {
+                    Definition::Section(r) => Some((r.file, r.sym)),
+                    _ => None,
+                }
+            };
+            let Some((target_file, target_sym)) = target else {
+                continue;
+            };
+            let target_obj = files[target_file as usize];
+            let Some(sym) = target_obj.symbols.get(target_sym as usize) else {
+                continue;
+            };
+            let Some(target_sec) = target_obj.sym_real_shndx(target_sym as usize) else {
+                continue;
+            };
+            if merge_index[target_file as usize][target_sec as usize] == u32::MAX {
+                continue;
+            }
+            // Only a section-symbol relocation uses its addend to select the
+            // merge fragment. A named symbol's value was already mapped as a
+            // unit; PC-relative encoding biases such as -4 must not move
+            // liveness to the preceding string.
+            let in_off = if sym.sym_type() == STT_SECTION {
+                sym.st_value as i128 + rela.r_addend as i128
+            } else {
+                sym.st_value as i128
+            };
+            mark_root(obj, target_file, target_sec, in_off)?;
+        }
+        Ok(())
+    };
+    if merge_roots.is_none() {
+        for (fi, obj) in files.iter().enumerate() {
+            for (source, placement) in placements[fi].iter().enumerate() {
+                if placement.out_sec == DROPPED
+                    || obj.sections[source].sh_flags & SHF_ALLOC == 0
+                {
                     continue;
                 }
-                // Only a section-symbol relocation uses its addend to select
-                // the merge fragment. A named symbol's value was already
-                // mapped as a unit; PC-relative relocations commonly carry
-                // an encoding bias such as -4, which must not move liveness
-                // to the preceding string.
-                let in_off = if sym.sym_type() == STT_SECTION {
-                    sym.st_value as i128 + rela.r_addend as i128
-                } else {
-                    sym.st_value as i128
-                };
-                if !(0..=u64::MAX as i128).contains(&in_off) {
-                    continue;
-                }
-                let rep = pd.representatives[si as usize] as usize;
-                let frags = pd.frag_tables[rep]
-                    .as_deref()
-                    .expect("merge representative has fragments");
-                if !mark_merge_fragment(frags, &mut live[si as usize], in_off as u64) {
-                    bail!(
-                        "{}: live relocation references offset {:#x} outside merge section {}",
-                        obj.name,
-                        in_off,
-                        String::from_utf8_lossy(target_obj.section_name(
-                            &target_obj.sections[target_sec as usize]
-                        ))
-                    );
-                }
+                scan_source(fi, obj, source)?;
             }
         }
     }
@@ -4184,6 +4225,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
     merge_inputs: &[(u32, u32)],
     merge: &mut Vec<FragMap>,
     fmark: &mut impl FnMut(&str),
+    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<(bool, Vec<MergeWriteGroup>)> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let filtered_names = if opts.gc_sections {
@@ -4194,6 +4236,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
             placements,
             merge_inputs,
             opts,
+            merge_roots,
         )?
     } else {
         None
@@ -4377,6 +4420,7 @@ fn finish_bin(
     stack_exec: bool,
     has_eh_frame: bool,
     prescanned: Option<PreDedup>,
+    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
     let relocatable = opts.relocatable;
     let build_id = opts.build_id.clone();
@@ -4743,6 +4787,7 @@ fn finish_bin(
                 &merge_inputs,
                 &mut merge,
                 &mut fmark,
+                merge_roots,
             )?,
             PreDedup::Large(pd) => finish_merge_dedup::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                 pd,
@@ -4754,6 +4799,7 @@ fn finish_bin(
                 &merge_inputs,
                 &mut merge,
                 &mut fmark,
+                merge_roots,
             )?,
         };
     }

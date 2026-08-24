@@ -50,6 +50,74 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-24 (round 366): carry merge-fragment roots out of section GC
+
+The next cold-link profile found a second full relocation walk in fragment GC.
+Ordinary section GC had already parsed every allocated relocation to build its
+reachability graph, but after resolution and placement the merge finalizer
+reopened all of those relocation streams, resolved their symbols again and
+selected the referenced fragments. On W8 that late scan alone took 10.832 ms.
+It also ran serially in the final layout tail, after the earlier pipeline work
+had joined, so its latency could not be hidden.
+
+GC precompute now encodes a local SHF_MERGE target as `(section << 32) |
+fragment_offset` in the existing 64-bit edge word. It simultaneously builds a
+compact 16-byte root record for each such edge while the relocation and symbol
+are already hot. `.eh_frame` references are captured during the existing FDE
+parse and retained in that same edge table, which lets a warm incremental link
+reconstruct the side index from its persistent GC cache. Once ordinary GC has
+swept sections, the surviving records cross the GC/layout boundary. Final
+placements still filter COMDAT, GC and ICF losers before fragment marking, so
+the old liveness rule is unchanged. Global definitions need no carried record:
+the established named-symbol walk already roots them, while ELF section
+symbols, whose addends select fragments, are local. Callers without a GC
+precompute retain the complete old relocation scan as a correctness fallback.
+
+An exact final instrumented W8 link spends 0.718 ms materializing 46,135 live
+roots and 4.974 ms in `merge_2a`, versus 10.832 ms in the old late scan. W10
+spends 0.393 ms on 14,016 roots and 3.846 ms in `merge_2a`, versus 4.636 ms.
+The output bytes remain identical: W8 is
+`cbddc7d0709f962ea4717fa8d80f9e765e82d8cf3e62bee463144d281bdbcedd`
+and W10 is
+`eb3378e2f368552112bcf27061ec071a8efe20518c2483a757706b081e20c327`.
+
+Two 51-pair production-PGO cold-link runs reversed binary orientation. For W8,
+candidate/control was **0.932** (`0.865-0.957`); the reverse run reported
+control/candidate **1.069** (`1.032-1.109`), whose reciprocal is 0.935
+(`0.902-0.969`). Thus W8 direct-link latency is about **6.5-6.8% lower**. For
+W10, candidate/control was **0.939** (`0.906-0.973`) and the reciprocal of the
+reverse result was 0.941 (`0.929-0.971`), or about **5.9-6.1% lower**. Both
+workloads' intervals exclude neutral in both orientations.
+
+The final exact one-worker gate against round 365 is:
+
+| workload | round 365 | round 366 | delta |
+|---|---:|---:|---:|
+| W1 | 38,204,623 | 38,317,271 | +0.29% |
+| W5 | 44,899,456 | 44,904,164 | +0.01% |
+| W6 | 383,313,804 | 383,476,320 | +0.04% |
+| W8 | 492,104,662 | 484,860,861 | **-1.47%** |
+| W10 | 548,132,148 | 543,483,075 | **-0.84%** |
+| musl | 5,318,480 | 5,326,809 | +0.15% |
+| W6 null | 1,807,925 | 1,826,748 | +1.04% |
+
+The exact-source validation is green: the complete workspace test suite; 7/7
+semantic and 50/50 randomized native ELF comparisons; 16/16 AArch64/RISC-V
+semantic cases; the 262k-global scale corpus; 222 GC reachability graphs; 200
+ICF graphs; 61 unwind cases producing 427 checked images; all 595 incremental
+edit cycles byte-identical to cache-disabled links; byte-identical self-host;
+and the executable corpus. Missing SQLite fixtures and the unavailable macOS
+ICF corpus were reported as skips.
+
+The retained PGO profile is
+`d89e6705205d94317c80e3d92a39eae340c841c353fc08afb107c0449275789f`;
+the final binary is
+`efca1e1941838566c924fb278f0256af8ad65f095faddb822028091953f1d73b`.
+The deterministic log is
+`/tmp/bald-linux-perf-20260824-r366-final2-perf-gate.txt`; the wall logs are
+`/tmp/bald-linux-perf-20260824-r366-final2-ab51.txt` and
+`/tmp/bald-linux-perf-20260824-r366-final2-reverse-ab51.txt`.
+
 ## Update - 2026-08-24 (round 365): preserve wholly-live merge write streams through GC
 
 A fresh cold-link audit followed both user-space cycles and kernel output

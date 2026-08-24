@@ -117,6 +117,7 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-input",
+ "bald-layout-types",
  "bald-resolve",
  "bald-script",
  "bald-version-script",
