@@ -50,6 +50,90 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-24 (round 364): follow Rust's positional object renames
+
+The largest remaining measured opportunity was not inside a cold-link phase.
+It was the phase-selection boundary itself. After one Rust source edit, rustc
+changes the hash-bearing filename of nearly every codegen object even though
+almost all of those objects are byte-identical. The existing incremental cache
+keyed its records and strict command identity by path, so 257 renamed objects
+looked like an unrelated input graph and Bald discarded the cache before its
+content and shape proofs could run. This was visible in the old benchmark
+ledger as 258 of 314 paths becoming new after an edit, but the cache had no
+safe identity across that rename.
+
+The cache now stores a second command identity in which only plain positional
+file tokens are replaced by markers, plus their expanded-argv-order manifest.
+A relaxed match is not trusted as content: it only admits a conservative proof.
+The old and new manifests must have equal counts, every corresponding path
+must have equal length, the mapping must be one-to-one, and every renamed file
+is stable-read and content-hashed. All non-file arguments, script inputs,
+special file-taking options, auxiliary-input contents, linker identity, missed
+library probes and output identity retain their existing exact checks. Any
+ambiguity, race, size/cap violation, unsupported shape change or failed write
+falls through to a full link.
+
+Equal path lengths allow the proven mapping to retarget the cache in place.
+The relaxed header is invalidated first and restored last, so a torn rewrite
+can only disable the fast path. Note and entry paths, mtimes, content hashes,
+patch fingerprints and the strict argv identity move as one commit around the
+existing output-identity marker. Hundreds of Rust candidates take a parallel
+content-classification pass first; only the genuinely changed minority enters
+the bounded patch-fingerprint proof. The ordinary strict null path does not
+decode the manifest or allocate a duplicate input vector: paths are collected
+lazily only after a relaxed match or in full-link cache persistence.
+
+The production-PGO W10 reproduction contains 257 renamed Rust objects totaling
+28,679,608 bytes. In the edit case 256 are byte-identical and one 356,656-byte
+object has a real same-size `.debug_abbrev` change. Eleven alternating links
+on the settled fixture give:
+
+| Rust rebuild shape | full-link median | new median | reduction | speedup |
+|---|---:|---:|---:|---:|
+| 257 renames, identical bytes | 61.743 ms | 7.601 ms null | **87.7%** | **8.12x** |
+| 257 renames, one real edit | 69.206 ms | 13.513 ms patch | **80.5%** | **5.12x** |
+
+The rename-plus-edit patch range was 9.663-15.239 ms; its full-link range was
+59.811-74.183 ms. The patched 58,383,200-byte ripgrep executable is byte-for-
+byte identical to a cache-disabled scratch link (SHA-256
+`5e0c2734f9eee42767941504244e40654032fbdcefebbf1d0fc04ed6e9e5fdbe`)
+and executes as ripgrep 14.1.1.
+
+The initial implementation paid for a hash set and manifest decode on every
+ordinary null link, which the gate correctly rejected at +14.35%. Recording a
+plain positional bit during argument parsing, hashing both command identities
+in one pass, lazily materializing current paths, and skipping the manifest on
+strict hits reduced the matched-plain source cost to +0.50% (1,829,893 to
+1,839,026 instructions). The selected shipping artifact's exact gate against
+round 363 is:
+
+| workload | round 363 | round 364 | delta |
+|---|---:|---:|---:|
+| W1 | 38,229,703 | 38,209,635 | -0.05% |
+| W5 | 45,013,160 | 44,902,093 | -0.24% |
+| W6 | 384,049,408 | 383,336,107 | -0.18% |
+| W8 | 492,054,961 | 491,806,929 | -0.05% |
+| W10 | 572,174,671 | 567,395,920 | **-0.83%** |
+| musl | 5,599,665 | 5,319,048 | **-5.01%** |
+| W6 null | 1,801,691 | 1,804,451 | +0.15% |
+
+PGO selection compared the incumbent (worst gate row +1.42%) with three fresh
+source-matched draws (+0.25%, +0.49%, +0.83%) and adopted candidate 1. The
+complete release gate is green: native and cross-ELF differentials, the
+262k-global scale corpus, all PE comparisons and Wine executions, all
+twenty-eight 20-second fuzzers, the 595-cycle incremental soak, byte-identical
+self-host and the executable corpus. The randomized incremental fuzzer alone
+ran 162 relinks (66 patch, 5 null, 91 full), and every result matched a scratch
+link. Unavailable macOS and SQLite fixtures were reported loudly.
+
+The selected PGO profile is
+`d89e6705205d94317c80e3d92a39eae340c841c353fc08afb107c0449275789f`;
+the final binary is
+`a9fce2ee2416964537f6e12ee7d0d968c635d03ce69e663477ee5a35f0d62271`.
+The retained W10 fixtures/results are `/tmp/bald-r364-w10.RyJ4m2` and
+`/tmp/bald-r364-w10-null.5P1iVK`; the matched-plain null-link Callgrind pair is
+`/tmp/bald-r364-plaincg`.
+
 ## Update - 2026-08-24 (round 363): retain archive symbol summaries in the parser arena
 
 The small archive profile exposed an ownership cost rather than more parsing

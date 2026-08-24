@@ -100,9 +100,33 @@ fn main() {
     if parsed.time_trace.is_some() {
         TRACING.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    let args_hash = {
-        let mut h = 0xCBF2_9CE4_8422_2325u64;
-        let mut byte = |b: u8| h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+    // Rust gives every codegen object a fresh hash-bearing path after an
+    // edit. Keep a second command identity which replaces only DIRECT input
+    // path tokens with an impossible UTF-8 marker. The cache still proves
+    // every renamed file's bytes before using it; this identity merely proves
+    // that all non-file arguments and every input position stayed fixed.
+    let exe_arg_identity = std::env::current_exe()
+        .and_then(std::fs::metadata)
+        .ok()
+        .map(|m| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                [m.size(), m.mtime() as u64, m.mtime_nsec() as u64]
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                [m.file_size(), m.last_write_time() * 100, m.creation_time()]
+            }
+        });
+    let (args_hash, rename_args_hash) = {
+        let mut strict = 0xCBF2_9CE4_8422_2325u64;
+        let mut rename = strict;
+        let hash_byte =
+            |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+        let mut direct_inputs = direct_input_paths(&parsed);
+        let mut next_direct = direct_inputs.next();
         for a in &argv {
             // GCC's driver passes the LTO plugin a fresh temp path every
             // invocation (-plugin-opt=-fresolution=/tmp/ccXXXXXX.res). The
@@ -112,10 +136,26 @@ fn main() {
             if a.starts_with("-plugin-opt=-fresolution=") {
                 continue;
             }
-            for &b in a.as_bytes() {
-                byte(b);
+            let is_direct = next_direct
+                .is_some_and(|input| input.as_ptr() == a.as_ptr() && input.len() == a.len());
+            if is_direct {
+                next_direct = direct_inputs.next();
             }
-            byte(0);
+            for &b in a.as_bytes() {
+                hash_byte(&mut strict, b);
+            }
+            if is_direct {
+                // 0xff cannot occur in a UTF-8 command argument, so this is
+                // unambiguous with a literal path. Input count and position
+                // remain represented by one marker and terminator per token.
+                hash_byte(&mut rename, 0xff);
+            } else {
+                for &b in a.as_bytes() {
+                    hash_byte(&mut rename, b);
+                }
+            }
+            hash_byte(&mut strict, 0);
+            hash_byte(&mut rename, 0);
         }
         // The LINKER is an input to the link. Without this, upgrading bald
         // and relinking unchanged sources takes the null path — the stored
@@ -136,29 +176,18 @@ fn main() {
         // comment above describes — relinking with an upgraded bald and
         // getting the previous binary's output — happened on every macOS
         // build. Cost several debugging sessions before it was spotted.
-        if let Ok(m) = std::env::current_exe().and_then(std::fs::metadata) {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                for v in [m.size(), m.mtime() as u64, m.mtime_nsec() as u64] {
-                    for b in v.to_le_bytes() {
-                        byte(b);
-                    }
-                }
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                for v in [m.file_size(), m.last_write_time() * 100, m.creation_time()] {
-                    for b in v.to_le_bytes() {
-                        byte(b);
-                    }
+        if let Some(identity) = exe_arg_identity {
+            for v in identity {
+                for b in v.to_le_bytes() {
+                    hash_byte(&mut strict, b);
+                    hash_byte(&mut rename, b);
                 }
             }
         }
-        h ^ parsed.aux_hash
+        (strict ^ parsed.aux_hash, rename ^ parsed.aux_hash)
     };
     bald_input::cache::set_args_hash(args_hash);
+    bald_input::cache::set_rename_identity(rename_args_hash);
     // Preserve the coordinator's startup resources before a measurement-enabled
     // fork. RUSAGE_SELF resets in the child, although the phase wall clock
     // deliberately starts at process entry. Without this offset the first
@@ -337,6 +366,9 @@ fn main() {
             // lingering teardown child, invisible to the build.
             for p in output::take_deferred_unlinks() {
                 let _ = std::fs::remove_file(p);
+            }
+            if bald_input::cache::needs_direct_inputs() {
+                bald_input::cache::set_direct_inputs(direct_input_paths(&parsed).collect());
             }
             // Refresh the warm-relink hash cache — also in the lingering
             // child, so no link ever pays the write on its critical path.
@@ -1124,6 +1156,19 @@ fn complete_fast_relink(
     }
 }
 
+fn direct_input_paths(args: &args::Args) -> impl Iterator<Item = &'static str> + '_ {
+    args.inputs
+        .iter()
+        .filter_map(|input| match (&input.kind, input.direct) {
+            (args::InputKind::File(path), true) => Some(*path),
+            _ => None,
+        })
+}
+
+fn cached_fast_relink(args: &args::Args) -> input::cache::FastVerdict {
+    input::cache::fast_relink(&|| direct_input_paths(args).collect())
+}
+
 fn link(
     args: &args::Args,
     input_format: InputFormat,
@@ -1228,7 +1273,7 @@ fn link(
     // Both cost milliseconds where the full link costs tens to hundreds;
     // a patch that fails midway falls through to the full link, which
     // rewrites the output from scratch.
-    if let Some(result) = complete_fast_relink(input::cache::fast_relink(), args, &mut timer) {
+    if let Some(result) = complete_fast_relink(cached_fast_relink(args), args, &mut timer) {
         return result;
     }
     // The fast path declined, so the link is real: the pool is worth its
@@ -1619,7 +1664,7 @@ fn link_full_two_stage(
         let verdict = precreated_post_pool
             .as_ref()
             .expect("automatic deferred bootstrap requires a precreated post pool")
-            .install(input::cache::fast_relink);
+            .install(|| cached_fast_relink(args));
         if let Some(result) = complete_fast_relink(verdict, args, timer) {
             if let Some(post_pool) = precreated_post_pool.take() {
                 std::mem::forget(post_pool);
@@ -1635,7 +1680,7 @@ fn link_full_two_stage(
     // initialisation from masquerading as faster expansion.
     timer.phase("bootstrap-pool");
     if check_fast_relink && !defer_bootstrap {
-        let verdict = bootstrap_pool.install(input::cache::fast_relink);
+        let verdict = bootstrap_pool.install(|| cached_fast_relink(args));
         if let Some(result) = complete_fast_relink(verdict, args, timer) {
             // These are one-shot process resources. Teardown before the main
             // process notifies its caller would put an executor implementation
@@ -3490,6 +3535,7 @@ fn dependent_library_inputs(
             } else {
                 bald_args::InputKind::Lib(name.to_string())
             },
+            direct: false,
             as_needed: false,
             weak: false,
             whole_archive: false,
@@ -4755,7 +4801,7 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // ELF-shaped in-place edit of the output and there is no Mach-O patcher,
     // so it falls through to the full link.
     input::cache::init_for_output(&args.output);
-    if matches!(input::cache::fast_relink(), input::cache::FastVerdict::Null) {
+    if matches!(cached_fast_relink(args), input::cache::FastVerdict::Null) {
         // The verdict rests on the output's size, mtime, inode and device —
         // none of which a `chmod` touches, since that moves ctime only. So an
         // output whose executable bit was cleared would be left that way, and

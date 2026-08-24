@@ -172,6 +172,10 @@ pub enum InputKind {
 
 pub struct Input {
     pub kind: InputKind,
+    /// A plain positional file token from the expanded command line. Inputs
+    /// synthesized by scripts or special options stay false, which keeps the
+    /// rename-tolerant cache identity deliberately narrow.
+    pub direct: bool,
     /// --as-needed was in effect: a resulting shared object is recorded as
     /// DT_NEEDED only if the link actually binds to one of its symbols.
     pub as_needed: bool,
@@ -1281,6 +1285,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             pe_definitions.push(PathBuf::from(value));
             inputs.push(Input {
                 kind: InputKind::File(value),
+                direct: false,
                 as_needed,
                 weak: false,
                 whole_archive,
@@ -1298,6 +1303,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         if !arg.starts_with('-') {
             inputs.push(Input {
                 kind: InputKind::File(arg),
+                direct: true,
                 as_needed,
                 weak: false,
                 whole_archive,
@@ -1326,6 +1332,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // yet distinguish weak imports here.
             "-framework" | "-weak_framework" => inputs.push(Input {
                 kind: InputKind::Framework(next(arg)?.to_string()),
+                direct: false,
                 as_needed,
                 weak: arg == "-weak_framework",
                 whole_archive,
@@ -1352,6 +1359,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }
             "-l" | "--library" => inputs.push(Input {
                 kind: InputKind::Lib(next("-l")?.to_string()),
+                direct: false,
                 as_needed,
                 weak: false,
                 whole_archive,
@@ -1406,6 +1414,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // A library whose absence at runtime is tolerated.
             "-weak_library" => inputs.push(Input {
                 kind: InputKind::File(next("-weak_library")?),
+                direct: false,
                 as_needed,
                 weak: true,
                 whole_archive,
@@ -1415,6 +1424,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             }),
             s2 if s2.starts_with("-weak-l") => inputs.push(Input {
                 kind: InputKind::Lib(s2["-weak-l".len()..].to_string()),
+                direct: false,
                 as_needed,
                 weak: true,
                 whole_archive,
@@ -1433,6 +1443,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 let p = next("-force_load")?;
                 inputs.push(Input {
                     kind: InputKind::File(p),
+                    direct: false,
                     as_needed,
                 weak: false,
                     whole_archive: true,
@@ -2899,6 +2910,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with("-L") => lib_dirs.push(PathBuf::from(&s[2..])),
             s if s.starts_with("-l") => inputs.push(Input {
                 kind: InputKind::Lib(s[2..].to_string()),
+                direct: false,
                 as_needed,
                 weak: false,
                 whole_archive,
@@ -2912,6 +2924,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 for rest in argv.by_ref() {
                     inputs.push(Input {
                         kind: InputKind::File(rest),
+                        direct: true,
                         as_needed,
                         weak: false,
                         whole_archive,
@@ -2924,6 +2937,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             s if s.starts_with('-') => bail!("unknown flag: {s}"),
             _ => inputs.push(Input {
                 kind: InputKind::File(arg),
+                direct: true,
                 as_needed,
                 weak: false,
                 whole_archive,
@@ -2940,6 +2954,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             0,
             Input {
                 kind: InputKind::File(String::leak(file)),
+                direct: false,
                 as_needed: false,
                 weak: false,
                 whole_archive: false,
@@ -3623,6 +3638,7 @@ fn apply_linker_script(
         // directory, then the search path) and keeps AS_NEEDED scoped.
         ScriptInputs::WholeScript => inputs.push(Input {
             kind: InputKind::File(path),
+            direct: false,
             as_needed,
             weak: false,
             whole_archive,
@@ -3773,6 +3789,7 @@ fn push_script_inputs(
         };
         inputs.push(Input {
             kind,
+            direct: false,
             as_needed: e.as_needed,
             weak: false,
             whole_archive,
