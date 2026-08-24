@@ -1148,9 +1148,24 @@ fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) -> boo
 /// are in ld's own script: their `.ctors` holds the terminators of the old
 /// list, and folding those in would put a 0 and a -1 among the function
 /// pointers.
+#[inline(always)]
+fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
+    name == prefix
+        || (name.len() > prefix.len()
+            && name.starts_with(prefix)
+            && name[prefix.len()] == b'.')
+}
+
 fn output_name_from(obj_name: &str, name: &'static [u8]) -> &'static [u8] {
-    let legacy = |p: &[u8]| name == p || (name.len() > p.len() && name.starts_with(p) && name[p.len()] == b'.');
-    if (legacy(b".ctors") || legacy(b".dtors")) && !is_crt_list_file(obj_name) {
+    // Almost every section starts with '.', so route the two legacy names on
+    // their distinguishing second byte instead of comparing both prefixes on
+    // every ordinary input section.
+    let legacy = match name.get(1) {
+        Some(b'c') => section_prefix(name, b".ctors"),
+        Some(b'd') => section_prefix(name, b".dtors"),
+        _ => false,
+    };
+    if legacy && !is_crt_list_file(obj_name) {
         return if name[1] == b'c' {
             b".init_array"
         } else {
@@ -1246,25 +1261,50 @@ fn named_by_default_script(name: &[u8]) -> bool {
 }
 
 fn output_name(name: &'static [u8]) -> &'static [u8] {
-    const PREFIXES: &[&[u8]] = &[
-        b".text",
-        b".data.rel.ro",
-        b".data",
-        b".rodata",
-        b".bss",
-        b".init_array",
-        b".fini_array",
-        b".tbss",
-        b".tdata",
-        b".gcc_except_table",
-        b".ldata",
-        b".lrodata",
-        b".lbss",
-    ];
-    for &p in PREFIXES {
-        if name == p || (name.len() > p.len() && name.starts_with(p) && name[p.len()] == b'.') {
-            return p;
+    // Dispatch on the first byte after '.', then preserve the old order
+    // within each bucket. In particular `.data.rel.ro` must precede `.data`
+    // because both prefixes match `.data.rel.ro.*`.
+    let canonical: Option<&'static [u8]> = match name.get(1) {
+        Some(b't') => {
+            if section_prefix(name, b".text") {
+                Some(b".text")
+            } else if section_prefix(name, b".tbss") {
+                Some(b".tbss")
+            } else if section_prefix(name, b".tdata") {
+                Some(b".tdata")
+            } else {
+                None
+            }
         }
+        Some(b'd') => {
+            if section_prefix(name, b".data.rel.ro") {
+                Some(b".data.rel.ro")
+            } else if section_prefix(name, b".data") {
+                Some(b".data")
+            } else {
+                None
+            }
+        }
+        Some(b'r') if section_prefix(name, b".rodata") => Some(b".rodata"),
+        Some(b'b') if section_prefix(name, b".bss") => Some(b".bss"),
+        Some(b'i') if section_prefix(name, b".init_array") => Some(b".init_array"),
+        Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),
+        Some(b'g') if section_prefix(name, b".gcc_except_table") => Some(b".gcc_except_table"),
+        Some(b'l') => {
+            if section_prefix(name, b".ldata") {
+                Some(b".ldata")
+            } else if section_prefix(name, b".lrodata") {
+                Some(b".lrodata")
+            } else if section_prefix(name, b".lbss") {
+                Some(b".lbss")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    if let Some(name) = canonical {
+        return name;
     }
     // `.gnu.linkonce.t.foo` is a vague-linkage definition from before section
     // groups, and the letter after the prefix says what kind it is. ld's
@@ -3913,15 +3953,18 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
             if sym.sym_type() == STT_SECTION || sym.is_undef() || sym.is_abs() {
                 continue;
             }
-            let name = obj.sym_name(sym);
-            if sym.binding() == STB_LOCAL && (name.is_empty() || name.starts_with(b".L")) {
-                continue;
-            }
             let Some(shndx) = obj.sym_real_shndx(sym_idx) else {
                 continue;
             };
             let si = merge_index[fi][shndx as usize];
             if si == u32::MAX {
+                continue;
+            }
+            // A name is relevant only after the symbol has proved to belong
+            // to one of the few merge inputs. Decoding every ordinary symbol
+            // here made fragment GC rescan the complete symbol-name corpus.
+            let name = obj.sym_name(sym);
+            if sym.binding() == STB_LOCAL && (name.is_empty() || name.starts_with(b".L")) {
                 continue;
             }
             let rep = pd.representatives[si as usize] as usize;
@@ -5578,6 +5621,40 @@ fn write_symbol_order(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_name_dispatch_preserves_prefix_rules() {
+        let cases: &[(&[u8], &[u8])] = &[
+            (b".text", b".text"),
+            (b".text.hot", b".text"),
+            (b".tbss.foo", b".tbss"),
+            (b".tdata.foo", b".tdata"),
+            (b".data.rel.ro", b".data.rel.ro"),
+            (b".data.rel.ro.local", b".data.rel.ro"),
+            (b".data.foo", b".data"),
+            (b".rodata.str1.1", b".rodata"),
+            (b".bss.foo", b".bss"),
+            (b".init_array.101", b".init_array"),
+            (b".fini_array.101", b".fini_array"),
+            (b".gcc_except_table.foo", b".gcc_except_table"),
+            (b".ldata.foo", b".ldata"),
+            (b".lrodata.foo", b".lrodata"),
+            (b".lbss.foo", b".lbss"),
+            (b".gnu.linkonce.t.foo", b".text"),
+            (b".gnu.linkonce.wi.foo", b".debug_info"),
+            (b".debug_info", b".debug_info"),
+            (b".textual", b".textual"),
+            (b"", b""),
+        ];
+        for &(input, expected) in cases {
+            assert_eq!(output_name(input), expected, "{input:?}");
+        }
+
+        assert_eq!(output_name_from("ordinary.o", b".ctors.101"), b".init_array");
+        assert_eq!(output_name_from("ordinary.o", b".dtors.101"), b".fini_array");
+        assert_eq!(output_name_from("crtbegin.o", b".ctors"), b".ctors");
+        assert_eq!(output_name_from("lib.a(crtendS.o)", b".dtors"), b".dtors");
+    }
 
     #[test]
     fn long_merge_equality_covers_full_range() {

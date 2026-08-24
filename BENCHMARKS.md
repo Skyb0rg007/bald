@@ -50,6 +50,83 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-24 (round 361): route sparse GC and section-name work before decoding
+
+The fresh profile after round 360 exposed two smaller versions of the same
+mistake. Fragment GC's named-symbol root walk decoded every eligible symbol
+name before asking whether the symbol belonged to an `SHF_MERGE` input. W10
+has roughly 147,000 symbols but only a few hundred which can reach that tail.
+The section/merge-index checks now run first, so ordinary symbol names never
+enter this correctness-only path.
+
+Section canonicalization had independently accumulated a linear prefix chain.
+Every placed section checked both legacy `.ctors`/`.dtors` names and then as
+many as thirteen ordinary output prefixes. It now dispatches on the first byte
+after `.` and performs only the comparisons possible for that bucket. The old
+longest-prefix rule remains explicit: `.data.rel.ro` precedes `.data`.
+`.gnu.linkonce` handling is unchanged, and a unit matrix covers every
+canonical family, boundary near-misses, legacy priorities and the crtbegin/
+crtend exceptions.
+
+On matched plain builds, the sparse GC ordering alone changes W10 from
+585,273,424 to 582,898,074 instructions (**-0.41%**); adding section-name
+dispatch reaches 581,928,943 (**-0.57%** total). The final shipping-PGO gate
+against round 360 is:
+
+| workload | round 360 | round 361 | delta |
+|---|---:|---:|---:|
+| W1 | 42,240,623 | 42,152,992 | -0.20% |
+| W5 | 48,350,963 | 48,189,620 | -0.33% |
+| W6 | 427,940,251 | 427,308,617 | -0.14% |
+| W8 | 548,058,861 | 540,079,741 | **-1.45%** |
+| W10 | 609,719,463 | 607,681,394 | -0.33% |
+| musl | 5,915,271 | 5,915,295 | +0.00% |
+| W6 null | 1,829,031 | 1,824,690 | -0.23% |
+
+Cache simulation agrees with the retired-work result. W8 falls from
+549,349,022 to 541,346,964 instructions (-1.46%), 13,064,050 to 12,739,490
+L1 data misses (-2.48%), and 3,596,684 to 3,489,897 branch mispredicts
+(-2.97%); last-level data misses are flat (-0.07%). W10 falls from
+610,223,502 to 608,185,201 instructions (-0.33%), 13,847,532 to 13,771,175
+L1 data misses (-0.55%), and 4,856,616 to 4,840,287 branch mispredicts
+(-0.34%), again with flat last-level traffic (-0.08%). Both output pairs are
+byte-identical.
+
+Two 51-pair production-default W8 runs reversed binary orientation. Direct
+candidate/control was `0.956` with paired 95% interval `0.928-0.985`; reverse
+control/candidate was `1.085` (`1.038-1.154`), whose reciprocal is `0.922`
+(`0.867-0.963`). Thus the measured direct-link latency is about **4-8% lower**.
+W10's forward run was `0.962` (`0.936-0.985`), but the reversed run was
+neutral at control/candidate `1.001` (`0.966-1.033`), so only its deterministic
+work reduction is claimed.
+
+Two adjacent probes were rejected and removed. A one-entry cache for the last
+relocation's merge target raised W10 from 582,898,074 to 588,192,442
+instructions (+0.91%); avoiding liveness allocation for wholly-live names
+raised it to 583,135,219 (+0.04%). Both added enough branching/code-layout
+cost to erase their local savings.
+
+The complete release suite, 7/7 native plus 50/50 randomized ELF
+differentials, 16/16 cross-ELF semantics, the 262k-global scale corpus, 8/8
+semantic plus 30/30 randomized PE comparisons, all 38 PE executions under
+Wine, all twenty-eight 20-second fuzzer campaigns, the 595-cycle incremental
+soak,
+byte-identical self-host and the executable corpus are green. The 82
+platform-dependent test-body skips, both unavailable Mach-O differentials and
+missing SQLite fixtures were reported loudly.
+
+The committed PGO profile remains
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+The exact round-360 control binary is
+`78eb71aac7e584062fee44b9225dc25601f4c625819ebedd386dc617cb40e86f`;
+the final candidate is
+`328ad91480f796202d47a5e7611a7755b59301e13578cb9a29c7a1da07c0bee6`.
+The deterministic log is
+`/tmp/bald-linux-perf-20260824-r361-final-perf-gate.txt`, the wall logs are
+`/tmp/bald-linux-perf-20260824-r361-final-ab51.txt` and
+`/tmp/bald-linux-perf-20260824-r361-final-reverse-ab51.txt`, and the full gate
+is `/tmp/bald-linux-perf-20260824-r361-full-gate.txt`.
+
 ## Update - 2026-08-24 (round 360): keep wholly-live merge groups out of GC compaction
 
 Fragment-level GC for `SHF_MERGE` sections conservatively built one global
