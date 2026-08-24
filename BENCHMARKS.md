@@ -50,6 +50,93 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-24 (round 362): remove per-pair hash checks and refresh stale PGO
+
+The round-361 profile put keyed symbol-name hashing back near the top of W8.
+`c_str_hash2` already knew the complete name length before its NH pair loop,
+but still tested the 8 KiB chunk limit for every 16 bytes. Normal names are
+shorter than that limit, while an over-limit name discards the partial state
+and invokes the recursive producer. The length check now selects those paths
+once: the normal loop uses its proven key bounds directly, and the rare long
+name no longer receives a throwaway first walk.
+
+W10's relocation applier exposed a similar proof which LLVM could not recover.
+A repeated merge symbol guarantees that the cached `FragMap` was installed,
+but the dominant hit path still unpacked and tested an `Option` on every
+reference. The cache now represents its state with an explicit section
+sentinel, immutable map pointer and base. The pointer is installed together
+with the symbol and remains borrowed from `Layout` for the whole call; debug
+assertions and safety comments state that invariant at both dereferences.
+
+Matched plain builds establish the source contribution without PGO movement.
+Removing the inner name-hash limit checks changes W8 from 510,442,723 to
+508,336,014 instructions (**-0.41%**) and W10 from 581,869,069 to 580,841,707
+(-0.18%). On top of that result, the explicit merge-cache state changes W8
+from 508,359,242 to 507,664,806 (-0.14%) and W10 from 580,871,627 to
+577,908,835 (**-0.51%**). Every pair produced the established byte-identical
+output.
+
+The old shipping profile reversed the relocation win and moved musl +1.03%,
+so it was not accepted by inspection. `pgo-select.sh` put that incumbent
+against three independent full-corpus training draws. All three fresh draws
+left every deterministic gate row nonpositive at the selector's precision;
+candidate 1 displaced the incumbent. This is substantially larger than the
+source edits: recent rounds had changed hot control flow enough that the
+retained round-361 profile was materially stale. The exact final gate against
+round 361 is:
+
+| workload | round 361 | round 362 | delta |
+|---|---:|---:|---:|
+| W1 | 42,152,452 | 38,162,840 | **-9.46%** |
+| W5 | 48,188,561 | 45,002,877 | **-6.61%** |
+| W6 | 427,341,246 | 383,474,498 | **-10.26%** |
+| W8 | 540,063,629 | 491,520,710 | **-8.98%** |
+| W10 | 607,684,300 | 571,003,226 | **-6.03%** |
+| musl | 5,915,840 | 5,686,274 | **-3.88%** |
+| W6 null | 1,824,981 | 1,797,204 | **-1.52%** |
+
+At one worker, 31 balanced pairs translate part of that deterministic saving
+into a clear direct-link latency reduction: W6 candidate/control is `0.965`
+with paired 95% interval `0.953-0.978`, W8 is `0.961` (`0.949-0.970`), and
+W10 is `0.977` (`0.972-0.984`). These are respectively about **3.5%, 3.9%
+and 2.3% lower latency**.
+
+Production-default 51-pair runs are honestly neutral. Candidate/control is
+W6 `1.004` (`0.971-1.028`), W8 `0.997` (`0.967-1.025`) and W10 `0.995`
+(`0.972-1.016`); reversing binary orientation also leaves every interval
+crossing one. W8 and W10 minimums favor the candidate in both orientations,
+but no default-parallel wall percentage is claimed. Cache simulation explains
+the weaker translation: W8 instructions fall 8.99%, while last-level and L1
+data misses and page faults remain below their measured resolution floors.
+Simulated branch misses increase 1.94%; the measured one-worker wall result
+already includes that trade.
+
+Two adjacent probes were rejected and completely removed. Recording the
+non-empty relocation-section indices and scanning that sparse list instead of
+dense placements added 0.63% on W8 and 0.35% on W10: the extra index stream
+and sparse accesses cost more than the skipped tests. Replacing the symbol
+section-index validator's slice iterator with an explicitly unchecked indexed
+loop added 0.07% and 0.04%, confirming that LLVM's existing loop was better.
+
+The complete release suite, 7/7 native plus 50/50 randomized ELF
+differentials, 16/16 cross-ELF semantics, the 262k-global scale corpus, 8/8
+semantic plus 30/30 randomized PE comparisons, all 38 PE executions under
+Wine, all twenty-eight 20-second fuzzer campaigns, the 595-cycle incremental
+soak, byte-identical self-host and the executable corpus are green. The 82
+platform-dependent test-body skips, unavailable Mach-O differentials and
+missing SQLite fixtures were reported loudly.
+
+The selected PGO profile is
+`6347bbcdd3ea3d020b6eea7545bc55b73ef40e1b219849697368cf3fb511dfac`;
+the final binary is
+`30cd83cb42dade12595af1d26a62524995879083bb597cf66ee1185f073187f3`.
+The exact deterministic log is `/tmp/bald-r362-post-suite-pgo-gate.txt`, the
+default wall logs are `/tmp/bald-r362-final-ab51.txt` and
+`/tmp/bald-r362-final-reverse-ab51.txt`, the one-worker wall log is
+`/tmp/bald-r362-final-ab31-t1.txt`, the cache simulation is
+`/tmp/bald-r362-final-det-w8.txt`, and the full gate is
+`/tmp/bald-r362-full-gate.txt`.
+
 ## Update - 2026-08-24 (round 361): route sparse GC and section-name work before decoding
 
 The fresh profile after round 360 exposed two smaller versions of the same

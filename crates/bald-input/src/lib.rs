@@ -1160,44 +1160,44 @@ pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
     // length is known instead of multiplying every word a second time.
     let len = nul_len(rest);
     let name = &rest[..len];
-    // NH state. Data words are only fed while they fit one chunk; a longer
-    // name discards this state and takes the fallback, so the guard can
-    // never desync a short name.
-    let mut acc: u128 = 0;
-    let mut wi = 0usize;
-    let mut pending: Option<u64> = None;
-    let mut i = 0;
-    unsafe {
-        let p = rest.as_ptr();
-        // SAFETY: `i + 16 <= len <= rest.len()` bounds both reads.
-        while i + 16 <= len {
-            let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-            let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
-            if wi < NH_CHUNK_WORDS {
-                let a = w0.wrapping_add(keys[wi]);
-                let b = w1.wrapping_add(keys[wi + 1]);
+    let confirm = if len <= NH_CHUNK_WORDS * 8 {
+        // The length check proves every complete pair indexes `keys`; keep
+        // that invariant outside the hot loop instead of rechecking it for
+        // each 16 bytes. Over-limit names discard this state and use the
+        // recursive producer below, so do not walk them twice.
+        let mut acc: u128 = 0;
+        let mut wi = 0usize;
+        let mut pending: Option<u64> = None;
+        let mut i = 0;
+        unsafe {
+            let p = rest.as_ptr();
+            // SAFETY: `i + 16 <= len <= rest.len()` bounds both reads, and
+            // `len <= NH_CHUNK_WORDS * 8` bounds both key indices.
+            while i + 16 <= len {
+                let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+                let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
+                let a = w0.wrapping_add(*keys.get_unchecked(wi));
+                let b = w1.wrapping_add(*keys.get_unchecked(wi + 1));
                 acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
                 wi += 2;
+                i += 16;
             }
-            i += 16;
-        }
-        // SAFETY: `i + 8 <= len <= rest.len()` bounds the read.
-        if i + 8 <= len {
-            let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
-            if wi < NH_CHUNK_WORDS {
+            // SAFETY: `i + 8 <= len <= rest.len()` bounds the read.
+            if i + 8 <= len {
+                let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
                 nh_push(x, &mut wi, &mut pending, &mut acc, keys);
+                i += 8;
             }
-            i += 8;
-        }
-        let n = len - i;
-        if n > 0 {
-            let x = load_partial_word(name, i);
-            if len <= NH_CHUNK_WORDS * 8 {
-                nh_push(x, &mut wi, &mut pending, &mut acc, keys);
+            if i < len {
+                nh_push(
+                    load_partial_word(name, i),
+                    &mut wi,
+                    &mut pending,
+                    &mut acc,
+                    keys,
+                );
             }
         }
-    }
-    let confirm = if len <= NH_CHUNK_WORDS * 8 {
         nh_push(len as u64, &mut wi, &mut pending, &mut acc, keys);
         if pending.is_some() {
             nh_push(0, &mut wi, &mut pending, &mut acc, keys);

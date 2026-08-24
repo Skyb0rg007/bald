@@ -137,7 +137,9 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls.map(|t| t.vaddr).unwrap_or(0) as i64;
 
-    let mut last_merge: Option<(u32, &bald_layout_types::FragMap, u64)> = None;
+    let mut last_merge_shndx = u32::MAX;
+    let mut last_merge_map: *const bald_layout_types::FragMap = std::ptr::null();
+    let mut last_merge_base = 0;
     let mut last_merge_bucket: Option<&'static [u32]> = None;
     let mut last_merge_sym = usize::MAX;
     let mut last_merge_sym_value = 0;
@@ -295,25 +297,33 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
             // symbol's value with them: repeated references can then form the
             // fragment offset without returning to the ELF symbol table.
             let (fm, base, sym_value) = if MERGE_FIRST && last_merge_sym == sym_idx {
-                let Some((_, fm, base)) = last_merge else {
-                    unreachable!("a cached merge symbol must have a cached section")
-                };
-                (fm, base, last_merge_sym_value)
+                debug_assert!(!last_merge_map.is_null());
+                // SAFETY: `last_merge_sym` is installed only together with
+                // `last_merge_map`, which points into immutable `layout`.
+                (
+                    unsafe { &*last_merge_map },
+                    last_merge_base,
+                    last_merge_sym_value,
+                )
             } else {
                 let shndx = obj.sym_shndx(sym_idx);
-                let cached = match last_merge {
-                    Some((s, fm, base)) if s == shndx => (fm, base),
-                    _ => {
-                        let p = &layout.placements[job.file as usize][shndx as usize];
-                        let fm = &layout.merge[p.offset as usize];
-                        let base = layout.outsecs[fm.outsec as usize].addr;
-                        last_merge = Some((shndx, fm, base));
-                        if MERGE_FIRST {
-                            last_merge_bucket = Some(fm.prepare_offset_map());
-                            merge_cache_keys.write([0; 32]);
-                        }
-                        (fm, base)
+                let cached = if last_merge_shndx == shndx {
+                    debug_assert!(!last_merge_map.is_null());
+                    // SAFETY: a matching section index was installed with
+                    // this pointer, which points into immutable `layout`.
+                    (unsafe { &*last_merge_map }, last_merge_base)
+                } else {
+                    let p = &layout.placements[job.file as usize][shndx as usize];
+                    let fm = &layout.merge[p.offset as usize];
+                    let base = layout.outsecs[fm.outsec as usize].addr;
+                    last_merge_shndx = shndx;
+                    last_merge_map = fm;
+                    last_merge_base = base;
+                    if MERGE_FIRST {
+                        last_merge_bucket = Some(fm.prepare_offset_map());
+                        merge_cache_keys.write([0; 32]);
                     }
+                    (fm, base)
                 };
                 last_merge_sym = sym_idx;
                 last_merge_sym_value = obj.symbols[sym_idx].st_value;
