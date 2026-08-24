@@ -3900,7 +3900,7 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
     placements: &[&'static mut [Placement]],
     merge_inputs: &[(u32, u32)],
     opts: &Options,
-) -> Result<bool> {
+) -> Result<Option<Vec<bool>>> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let mut merge_index: Vec<Vec<u32>> = files
         .iter()
@@ -4088,7 +4088,7 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
         }
     }
     if kept == owners {
-        return Ok(false);
+        return Ok(None);
     }
 
     // Reassign compact shard-local offsets in the original owner order, then
@@ -4156,11 +4156,22 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
     }
     for (sh, sizes) in new_sizes.into_iter().enumerate() {
         pd.shards[sh].sizes = sizes;
-        // Coalesced old write runs cannot be filtered safely. The finalizer
-        // rebuilds owner streams from the compact fragment maps below.
-        pd.shards[sh].writes = None;
+        // Coalesced runs for a compacted name cannot be filtered safely, but
+        // wholly-live names were not touched above and their original streams
+        // remain exact. Keep those large debug-string streams and clear only
+        // the names the finalizer must rebuild from the compact fragment maps.
+        if let Some(writes) = pd.shards[sh].writes.as_mut() {
+            for (ni, writes) in writes.iter_mut().enumerate() {
+                if !wholly_live_names[ni] {
+                    writes.clear();
+                }
+            }
+        }
     }
-    Ok(true)
+    for whole in &mut wholly_live_names {
+        *whole = !*whole;
+    }
+    Ok(Some(wholly_live_names))
 }
 
 fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
@@ -4175,7 +4186,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
     fmark: &mut impl FnMut(&str),
 ) -> Result<(bool, Vec<MergeWriteGroup>)> {
     debug_assert_eq!(OFFSETS, SHARDS + 1);
-    let filtered = if opts.gc_sections {
+    let filtered_names = if opts.gc_sections {
         gc_merge_fragments::<SHARDS, OFFSETS>(
             &mut pd,
             files,
@@ -4185,7 +4196,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
             opts,
         )?
     } else {
-        false
+        None
     };
     let PreDedupN {
         scanned,
@@ -4282,12 +4293,16 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
             }
         });
 
-    // GC invalidates the deduplicator's possibly-coalesced write streams.
-    // Rebuild the large-link optimization from the compact owner maps; the
-    // small-link writer already walks those maps directly.
-    if filtered && many_merge_frags {
+    // GC compaction invalidates the deduplicator's possibly-coalesced stream
+    // only for the names it remapped. Rebuild those from their compact owner
+    // maps; wholly-live streams already entered `merge_writes` above, and the
+    // small-link writer walks fragment maps directly.
+    if let Some(filtered_names) = filtered_names.filter(|_| many_merge_frags) {
         for sh in 0..SHARDS {
             for (ni, &outsec) in osec_of.iter().enumerate() {
+                if !filtered_names[ni] {
+                    continue;
+                }
                 let mut writes: Vec<MergeWrite> = Vec::new();
                 for (si, &(file_idx, shndx)) in merge_inputs.iter().enumerate() {
                     if representatives[si] as usize != si || sec_ni[si] as usize != ni {

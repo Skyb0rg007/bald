@@ -50,6 +50,85 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-24 (round 365): preserve wholly-live merge write streams through GC
+
+A fresh cold-link audit followed both user-space cycles and kernel output
+faults rather than assuming that the remaining time was one bottleneck. The
+largest actionable W10 tail was not fragment deduplication itself. Fragment GC
+correctly left wholly-live canonical names such as non-allocated
+`.debug_str` unchanged, but one compacted allocated merge name made it discard
+the deduplicator's write streams for *every* name. The finalizer then rebuilt
+all owner streams from 3,227 input sections and roughly 418,000 fragment-map
+records. The maps and sizes for wholly-live names had deliberately remained
+unchanged; throwing away their equally valid write plans was unnecessary.
+
+GC now clears a coalesced write stream only for a canonical name whose
+fragments it remapped. It returns that compacted-name mask to the finalizer,
+which rebuilds only those names from their owner maps. Untouched streams enter
+the existing rebase/write path directly. The proof is name-level rather than
+input-section-level because deduplication can share one owner across multiple
+contributors to the same canonical output name. If no owner is collected,
+the established no-compaction path remains unchanged.
+
+On instrumented W10 links the post-GC `merge_2cd` tail fell from 12.789 to
+2.336 ms (**-81.7%**). The complete output is byte-identical at
+`eb3378e2f368552112bcf27061ec071a8efe20518c2483a757706b081e20c327`
+and executes. Two 51-pair production-PGO cold-link runs reversed binary
+orientation. Candidate/control was **0.873** with paired 95% interval
+`0.845-0.902`; the reverse run reported control/candidate **1.118**
+(`1.052-1.146`), whose reciprocal is `0.894` (`0.873-0.951`). Thus the
+measured W10 direct-link latency is about **10.6-12.7% lower**. W8, which does
+not carry the same wholly-live rebuild population, remained neutral at 1.026
+(`0.983-1.083`).
+
+The final exact one-worker gate against round 364 is:
+
+| workload | round 364 | round 365 | delta |
+|---|---:|---:|---:|
+| W1 | 38,209,144 | 38,203,187 | -0.01% |
+| W5 | 44,902,082 | 44,899,892 | +0.00% |
+| W6 | 383,320,524 | 383,328,259 | +0.00% |
+| W8 | 491,793,875 | 492,090,294 | +0.06% |
+| W10 | 567,408,819 | 548,128,495 | **-3.39%** |
+| musl | 5,318,527 | 5,318,320 | +0.00% |
+| W6 null | 1,804,570 | 1,805,016 | +0.02% |
+
+Three source-matched PGO draws had worst gate rows of +0.51%, +0.38% and
++0.38%, versus +0.26% for the incumbent, so selection retained the committed
+profile. Several larger cold-output/archive experiments were also measured
+and removed:
+
+- A GNU archive-symbol-map prepass cut musl instructions by 4.25%, but
+  serialized work that the extraction pipeline already hid. The allocation-
+  free form regressed paired musl wall time by 2.6%, and its fresh profile
+  regressed W10 by 3.25%. A real armap win needs to feed the extraction
+  worklist directly rather than run before it.
+- Anonymous output staging made copy/relocation 3-4x faster, but a serial
+  flush cost 43-57 ms. Parallel 2 MiB writes contended inside ext4; 64 MiB
+  writes improved the flush to 31-32 ms but still left the complete write at
+  42-44 ms versus 35-38 ms. A memfd plus `sendfile` was slower again.
+- Forcing `fallocate` on the moderate 81-107 MiB outputs was neutral on ext4:
+  W8 0.985 (`0.949-1.029`) and W10 1.003 (`0.959-1.071`). It regressed tmpfs
+  by 23-32%, so the established 128 MiB production threshold remains.
+
+The complete release gate is green: native tests, 7/7 semantic plus 50/50
+randomized ELF comparisons, 16/16 cross-ELF semantic cases, the 262k-global
+scale corpus, 8/8 semantic plus 30/30 randomized PE comparisons, all 38 PE
+executions under Wine, all twenty-eight 20-second fuzzers, the 595-cycle
+incremental soak, byte-identical self-host and the executable corpus. The
+targeted GC fuzzer added 133 clean reachability graphs. The 82
+platform-dependent test-body skips, both unavailable Mach-O differentials and
+missing SQLite fixtures were reported loudly.
+
+The retained PGO profile is
+`d89e6705205d94317c80e3d92a39eae340c841c353fc08afb107c0449275789f`;
+the final binary is
+`0de181c2c7a6ac6507ff66a8858b73f862083cefcff89371feb20afa85aae803`.
+The deterministic log is
+`/tmp/bald-linux-perf-20260824-r365-final-perf-gate.txt`; the wall logs are
+`/tmp/bald-linux-perf-20260824-r365-final-ab51.txt` and
+`/tmp/bald-linux-perf-20260824-r365-final-reverse-ab51.txt`.
+
 ## Update - 2026-08-24 (round 364): follow Rust's positional object renames
 
 The largest remaining measured opportunity was not inside a cold-link phase.
