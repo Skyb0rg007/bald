@@ -50,6 +50,76 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-24 (round 360): keep wholly-live merge groups out of GC compaction
+
+Fragment-level GC for `SHF_MERGE` sections conservatively built one global
+live-key hash set, counted every surviving owner, and—when any owner anywhere
+was dead—rebuilt offsets and fragment maps for every canonical output name.
+That is necessary for allocated merge groups such as `.rodata`, where one
+discarded relocation can make an individual string or constant dead. It is
+pure overhead for a group whose every contributing input section is retained
+as a unit. Non-allocated debug strings, `SHF_GNU_RETAIN` sections and explicit
+script `KEEP` sections establish exactly that whole-section proof.
+
+The GC tail now carries the proof at the canonical-output-name level. A name
+is wholly live only when every contributor is whole-section live; one partial
+contributor makes the complete dedup group take the established hash/remap
+path. Wholly-live groups skip the live-key build and owner count. If another
+group does need compaction, their original per-shard sizes and fragment maps
+remain unchanged while only the partial groups are rebased. The name-level
+gate matters because equal fragments can share an owner across input sections;
+a per-section shortcut would be unsound.
+
+W10 exposed the cost sharply. Its GC pass prunes only 669 merge owners, but the
+old global compaction still walked and rewrote roughly 417,000 fragments,
+mostly non-allocated Rust debug strings. Exact one-worker Callgrind falls from
+713,821,661 to 609,721,646 instructions (**-14.58%**). Cache simulation on a
+separate verified W10 pair reports 18,003,552 -> 13,848,460 L1 data misses
+(-23.08%), 3,991,057 -> 3,839,000 last-level data misses (-3.81%), and
+5,446,708 -> 4,886,854 branch mispredictions (-10.28%). The control and
+candidate outputs are byte-identical at
+`eb3378e2f368552112bcf27061ec071a8efe20518c2483a757706b081e20c327`
+and both execute.
+
+Two 51-pair cache-off wall runs on the quiet 48-core EPYC host reversed binary
+orientation. Candidate/control was `0.668` with paired 95% interval
+`0.642-0.691`; the reverse run reported control/candidate `1.471`
+(`1.437-1.509`), whose reciprocal is `0.680` (`0.663-0.696`). Thus the
+measured W10 direct-link interval is about **32-33% lower latency**, well beyond
+the host's noise floor. Raw reports are
+`/tmp/bald-linux-perf-20260824-wholly-live-ab51.txt` and
+`/tmp/bald-linux-perf-20260824-wholly-live-reverse-ab51.txt`.
+
+The exact full one-worker gate confines the change to its intended population:
+w1 +0.00%, w5 +0.00%, w6 +0.00%, w8 +0.07%, W10 -14.58%, musl +0.02%, and
+w6null -0.23%; every non-target row is far inside the +1.50% ceiling. The
+focused merge-GC integration test now combines an allocated group that loses a
+unique fragment with a wholly-live non-allocated `.debug_str` group and checks
+both preservation and collection. The complete release suite, 7/7 native plus
+50/50 randomized ELF differentials, 16/16 cross-ELF semantics, the 262k-global
+scale corpus, 8/8 semantic plus 30/30 randomized PE comparisons, all 38 PE
+executions under Wine, all twenty-eight five-second fuzzer campaigns, the
+595-cycle incremental soak, byte-identical self-host and the executable corpus
+are green. A separate 30-second targeted campaign added 201 clean semantic GC
+reachability cases. The 82 platform-dependent test-body skips, both unavailable
+Mach-O differentials, and missing SQLite fixtures were reported loudly.
+
+An earlier SSE2 probe was rejected and removed. Returning raw 16-byte zero
+masks from the fused merge-string scanner looked like it would eliminate
+redundant boundary decisions, but W10 rose from 713,812,630 to 718,597,927
+instructions (+0.67%) and branch mispredictions rose from 5,446,708 to
+5,844,944 while cache traffic stayed flat.
+
+The committed PGO profile remains
+`861980acedc05a95312f40c27b201176feee9bc81f93b5c0d893a2c7bdff4555`.
+The exact `422ffdb` control binary is
+`203a80c7df4d4de07177eb9363da909c9142c62d5e6600e35e5b3bf216d320d2`;
+the final candidate is
+`78eb71aac7e584062fee44b9225dc25601f4c625819ebedd386dc617cb40e86f`.
+The deterministic log is
+`/tmp/bald-linux-perf-20260824-wholly-live-final-perf-gate.txt` and the full
+gate log is `/tmp/bald-linux-perf-20260824-wholly-live-full-gate.txt`.
+
 ## Update - 2026-08-22 (round 359): complete GNU version graphs
 
 The final confirmed batch from the systematic DSO audit resolves ELF-006.

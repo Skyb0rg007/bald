@@ -3874,6 +3874,13 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
         .iter()
         .map(|(scan, _)| vec![false; scan.len()])
         .collect();
+    // A canonical output name is wholly live only when every input section
+    // contributing to it is retained as a unit. Such a group cannot lose a
+    // deduplicated fragment, so it can stay out of the hash/remap passes
+    // below. Keep this proof per output name rather than per input section:
+    // deduplication may make a fragment in one section share an owner with a
+    // different section carrying the same canonical name.
+    let mut wholly_live_names = vec![true; pd.names.len()];
 
     // Non-allocated merge sections are debug/string-table material, not part
     // of the section-GC graph. Retain them exactly as before. Explicit KEEP
@@ -3889,7 +3896,11 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
                 Some(bald_script::Place::Into { keep: true, .. })
             )
         });
-        if shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep {
+        let whole = shdr.sh_flags & SHF_ALLOC == 0
+            || shdr.sh_flags & SHF_GNU_RETAIN != 0
+            || keep;
+        wholly_live_names[pd.sec_ni[si] as usize] &= whole;
+        if whole {
             live[si].fill(true);
         }
     }
@@ -3994,6 +4005,9 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
     // live duplicate therefore keeps its single shared output copy.
     let mut live_unique: FxHashSet<(u32, u32, u32)> = FxHashSet::default();
     for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
+        if wholly_live_names[pd.sec_ni[si] as usize] {
+            continue;
+        }
         let rep = pd.representatives[si] as usize;
         let frags = pd.frag_tables[rep]
             .as_deref()
@@ -4013,6 +4027,10 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
         if pd.representatives[si] as usize != si {
             continue;
         }
+        let ni = pd.sec_ni[si] as usize;
+        if wholly_live_names[ni] {
+            continue;
+        }
         let frags = pd.frag_tables[si]
             .as_deref()
             .expect("merge representative has fragments");
@@ -4021,7 +4039,7 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
                 let f = frags[e.fi as usize];
                 if f.owned {
                     owners += 1;
-                    kept += live_unique.contains(&(pd.sec_ni[si], sh as u32, f.out_off)) as usize;
+                    kept += live_unique.contains(&(ni as u32, sh as u32, f.out_off)) as usize;
                 }
             }
         }
@@ -4033,12 +4051,22 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
     // Reassign compact shard-local offsets in the original owner order, then
     // rewrite every duplicate's map through the same table.
     let mut remap: FxHashMap<(u32, u32, u32), u32> = FxHashMap::default();
-    let mut new_sizes = vec![vec![0u64; pd.names.len()]; SHARDS];
+    let mut new_sizes: Vec<Vec<u64>> = pd.shards.iter().map(|s| s.sizes.clone()).collect();
+    for sizes in &mut new_sizes {
+        for (ni, size) in sizes.iter_mut().enumerate() {
+            if !wholly_live_names[ni] {
+                *size = 0;
+            }
+        }
+    }
     for (si, &(scan, offsets)) in pd.scanned.iter().enumerate() {
         if pd.representatives[si] as usize != si {
             continue;
         }
         let ni = pd.sec_ni[si];
+        if wholly_live_names[ni as usize] {
+            continue;
+        }
         let align = files[merge_inputs[si].0 as usize].sections[merge_inputs[si].1 as usize]
             .sh_addralign
             .max(1);
@@ -4064,6 +4092,9 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
             continue;
         }
         let ni = pd.sec_ni[si];
+        if wholly_live_names[ni as usize] {
+            continue;
+        }
         let frags = pd.frag_tables[si]
             .as_deref_mut()
             .expect("merge representative has fragments");
