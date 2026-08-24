@@ -2339,7 +2339,7 @@ pub enum LazySym {
 /// visibility, size, and slot fields. Decode the subset archive extraction
 /// needs. Returning `None` is deliberate: an unfamiliar future encoding must
 /// make early LTO extraction fail closed rather than discard a live member.
-fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(Vec<LazySym>, &'static [GsymMeta])> {
+fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(&'static [LazySym], &'static [GsymMeta])> {
     const RECORD_TAIL: usize = 1 + 1 + 8 + 4;
     const DEF: u8 = 0;
     const WEAK_DEF: u8 = 1;
@@ -2373,9 +2373,9 @@ fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(Vec<LazySym>, &'static [
         count += 1;
     }
     let meta = arena_slice_zeroed::<GsymMeta>(count);
-    let mut syms = Vec::with_capacity(count);
+    let syms = arena_slice_uninit::<LazySym>(count);
     pos = 0;
-    for row in meta.iter_mut() {
+    for (row, slot) in meta.iter_mut().zip(syms.iter_mut()) {
         let (name, kind) = next(&mut pos)?;
         let h = name_bytes_hash(name);
         let c = name_confirm(name);
@@ -2385,7 +2385,7 @@ fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(Vec<LazySym>, &'static [
             h,
             c,
         };
-        syms.push(match kind {
+        slot.write(match kind {
             DEF => LazySym::StrongDef(name),
             WEAK_DEF => LazySym::Def(name),
             UNDEF => LazySym::StrongUndef(name),
@@ -2394,6 +2394,9 @@ fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(Vec<LazySym>, &'static [
             _ => unreachable!(),
         });
     }
+    // SAFETY: the validation pass counted exactly `count` records, and the
+    // second pass initialized one slot for every metadata row.
+    let syms = unsafe { std::slice::from_raw_parts(syms.as_ptr().cast::<LazySym>(), syms.len()) };
     Some((syms, meta))
 }
 
@@ -2418,16 +2421,6 @@ pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>
     Ok(scan_member(name, data)?.0)
 }
 
-/// Keep a lazy member's summary for the lifetime of the linker process.
-///
-/// Input bytes and parser metadata already have this lifetime. Keeping the
-/// parallel symbol row beside them also avoids tens of thousands of serial
-/// allocator frees when a large archive selects only a small fraction of its
-/// members; the OS reclaims the linker's arenas together at process exit.
-fn retain_lazy_symbols(syms: Vec<LazySym>) -> &'static [LazySym] {
-    Box::leak(syms.into_boxed_slice())
-}
-
 /// Archive-member probe: returns the extraction-fixpoint symbol summary,
 /// row-aligned parser-native metadata, and whether the member is LTO input
 /// (bitcode, or ELF carrying `.gnu.lto_*` sections), plus whether an LTO
@@ -2440,6 +2433,16 @@ pub fn scan_member(
     name: &str,
     data: &'static [u8],
 ) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    let (syms, meta, lto, summary_known) = scan_member_retained(name, data)?;
+    Ok((syms.to_vec(), meta, lto, summary_known))
+}
+
+/// Internal archive-member probe whose immutable summary already has the
+/// process lifetime required by `MemberUnit` and `LtoUnit`.
+fn scan_member_retained(
+    name: &str,
+    data: &'static [u8],
+) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
     validate_elf64_section_table(name, data)?;
     scan_member_impl(name, data, true)
 }
@@ -2450,7 +2453,7 @@ pub fn scan_member(
 fn scan_elf_member(
     name: &str,
     data: &'static [u8],
-) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
     validate_elf64_section_table(name, data)?;
     scan_member_impl(name, data, false)
 }
@@ -2482,7 +2485,7 @@ fn scan_member_impl(
     name: &str,
     data: &'static [u8],
     prefer_lto_symbols: bool,
-) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
     // The summary reads the same tables the parser does, so a 32-bit member
     // is widened here too — and the widened bytes are what a later full
     // parse of the same member sees, since it goes through the same door.
@@ -2508,7 +2511,7 @@ fn scan_member_impl(
     };
 
     if is_bitcode(data) {
-        return Ok((Vec::new(), &[], true, false));
+        return Ok((&[], &[], true, false));
     }
     if data.len() < 64 || data[..4] != ELF_MAGIC {
         bail!("{name}: not an ELF object");
@@ -2592,7 +2595,7 @@ fn scan_member_impl(
         return Ok((summary.0, summary.1, true, true));
     }
 
-    let mut syms = Vec::new();
+    let mut syms: &'static [LazySym] = &[];
     let mut meta: &'static [GsymMeta] = &[];
     if let Some(i) = symtab_shndx {
         let sh = shdr(i);
@@ -2629,7 +2632,7 @@ fn scan_member_impl(
         // over the globals of every archive member, so the saving compounds.
         let symtab = &data[sym_off..sym_off + sym_count * 24];
         let nglobals = sym_count.saturating_sub(first_global);
-        syms.reserve(nglobals);
+        let sym_slots = arena_slice_uninit::<LazySym>(nglobals);
         let globals = arena_slice_zeroed::<GsymMeta>(nglobals);
         for (gi, e) in symtab.chunks_exact(24).skip(first_global).enumerate() {
             let e: &[u8; 24] = e.try_into().unwrap();
@@ -2646,20 +2649,27 @@ fn scan_member_impl(
                 c,
             };
             let binding = st_info >> 4;
-            if st_shndx == SHN_UNDEF {
+            let summary = if st_shndx == SHN_UNDEF {
                 if binding == STB_WEAK {
-                    syms.push(LazySym::WeakUndef(nm));
+                    LazySym::WeakUndef(nm)
                 } else {
-                    syms.push(LazySym::StrongUndef(nm));
+                    LazySym::StrongUndef(nm)
                 }
             } else if st_shndx == SHN_COMMON {
-                syms.push(LazySym::Common(nm));
+                LazySym::Common(nm)
             } else if binding == STB_WEAK {
-                syms.push(LazySym::Def(nm));
+                LazySym::Def(nm)
             } else {
-                syms.push(LazySym::StrongDef(nm));
-            }
+                LazySym::StrongDef(nm)
+            };
+            sym_slots[gi].write(summary);
         }
+        // SAFETY: `chunks_exact(24)` has `sym_count` entries, skipping the
+        // clamped `first_global` leaves exactly `nglobals`, and the loop
+        // initialized the correspondingly indexed slot on every iteration.
+        syms = unsafe {
+            std::slice::from_raw_parts(sym_slots.as_ptr().cast::<LazySym>(), sym_slots.len())
+        };
         meta = globals;
     }
     Ok((syms, meta, lto, !lto || !prefer_lto_symbols))
@@ -2948,7 +2958,7 @@ fn materialize_one(raw: RawInput) -> Result<LoadedFile> {
                 Ok(LoadedFile::Lazy {
                     name,
                     data,
-                    syms: retain_lazy_symbols(syms),
+                    syms,
                     meta,
                 })
             } else {
@@ -3286,12 +3296,12 @@ fn leak_path(p: PathBuf) -> &'static str {
 /// members.
 fn lazy_object_input(path: &'static str, prefer_known_len: bool) -> Result<RawGroup> {
     let (data, _) = mmap_input_meta_mode(Path::new(path), prefer_known_len)?;
-    let (syms, meta, lto, summary_known) = scan_member(path, data)?;
+    let (syms, meta, lto, summary_known) = scan_member_retained(path, data)?;
     let unit = if lto {
         RawInput::Lto(arena_box(LtoUnit {
             name: path,
             data,
-            syms: summary_known.then(|| retain_lazy_symbols(syms)),
+            syms: summary_known.then_some(syms),
             meta,
             lazy: true,
         }))
@@ -3299,7 +3309,7 @@ fn lazy_object_input(path: &'static str, prefer_known_len: bool) -> Result<RawGr
         RawInput::Member(arena_box(MemberUnit {
             name: path,
             data,
-            syms: retain_lazy_symbols(syms),
+            syms,
             meta,
         }))
     };
@@ -3527,11 +3537,11 @@ fn expand_path(
             Some(obj) => Ok(RawGroup::One(RawInput::Object(obj), data.len() as u64)),
             None => Ok(RawGroup::One(
                 {
-                    let (syms, meta, _, summary_known) = scan_member(path, data)?;
+                    let (syms, meta, _, summary_known) = scan_member_retained(path, data)?;
                     RawInput::Lto(arena_box(LtoUnit {
                         name: path,
                         data,
-                        syms: summary_known.then(|| retain_lazy_symbols(syms)),
+                        syms: summary_known.then_some(syms),
                         meta,
                         lazy: false,
                     }))
@@ -3567,11 +3577,12 @@ fn expand_path(
                         return Ok(match parse_object_or_lto(m.name, m.data, None)? {
                             Some(obj) => RawInput::Object(obj),
                             None => {
-                                let (syms, meta, _, summary_known) = scan_member(m.name, m.data)?;
+                                let (syms, meta, _, summary_known) =
+                                    scan_member_retained(m.name, m.data)?;
                                 RawInput::Lto(arena_box(LtoUnit {
                                     name: m.name,
                                     data: m.data,
-                                    syms: summary_known.then(|| retain_lazy_symbols(syms)),
+                                    syms: summary_known.then_some(syms),
                                     meta,
                                     lazy: false,
                                 }))
@@ -3594,12 +3605,13 @@ fn expand_path(
                     }
                     // One header walk yields both the LTO verdict and the
                     // extraction-fixpoint summary.
-                    let (syms, meta, lto, summary_known) = scan_member(m.name, m.data)?;
+                    let (syms, meta, lto, summary_known) =
+                        scan_member_retained(m.name, m.data)?;
                     if lto {
                         return Ok(RawInput::Lto(arena_box(LtoUnit {
                             name: m.name,
                             data: m.data,
-                            syms: summary_known.then(|| retain_lazy_symbols(syms)),
+                            syms: summary_known.then_some(syms),
                             meta,
                             lazy: true,
                         })));
@@ -3607,7 +3619,7 @@ fn expand_path(
                     Ok(RawInput::Member(arena_box(MemberUnit {
                         name: m.name,
                         data: m.data,
-                        syms: retain_lazy_symbols(syms),
+                        syms,
                         meta,
                     })))
                 })

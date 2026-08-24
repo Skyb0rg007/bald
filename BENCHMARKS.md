@@ -50,6 +50,96 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-24 (round 363): retain archive symbol summaries in the parser arena
+
+The small archive profile exposed an ownership cost rather than more parsing
+work. `scan_member_impl` knows the exact number of global symbols, reserves a
+`Vec<LazySym>`, initializes one entry per global, and then immediately turns
+that Vec into a leaked boxed slice. Musl paid that heap allocation and
+ownership conversion for 1,342 archive members. The summary is immutable and
+already has the same process lifetime as its arena-backed `GsymMeta` rows, so
+the heap was not buying reclamation or mutability.
+
+The internal archive path now allocates exactly sized `MaybeUninit<LazySym>`
+slots from the existing thread-local parser arena and writes every slot during
+the symbol-table walk. Only after that complete walk does it expose the slice.
+The local safety proof follows directly from the earlier validation: the
+bounded symbol table has `sym_count` 24-byte entries, `first_global` is clamped,
+and skipping it leaves exactly `sym_count - first_global` iterations. GCC's
+LTO summary decoder uses its existing validation/count pass for the equivalent
+proof. The public `scan_member` API retains its owned-Vec result for external
+callers; Bald's `MemberUnit`/`LtoUnit` path uses the retained slice directly.
+
+Matched plain builds isolate the source contribution. The many-object W1
+control is flat, while both archive-bearing rows improve and every pair is
+byte-identical:
+
+| workload | round 362 | arena summaries | delta |
+|---|---:|---:|---:|
+| W1 | 38,736,709 | 38,707,516 | -0.08% |
+| W10 | 577,918,340 | 576,984,330 | -0.16% |
+| musl | 5,948,707 | 5,480,992 | **-7.86%** |
+
+The retained round-362 profile discards the changed archive-scanner counters,
+so the shipping build captures less of that source win but remains clean over
+the complete deterministic gate:
+
+| workload | round 362 | arena summaries | delta |
+|---|---:|---:|---:|
+| W1 | 38,162,677 | 38,232,148 | +0.18% |
+| W5 | 45,003,191 | 45,013,378 | +0.02% |
+| W6 | 383,478,884 | 384,122,285 | +0.16% |
+| W8 | 491,494,315 | 492,056,737 | +0.11% |
+| W10 | 570,993,109 | 572,158,236 | +0.20% |
+| musl | 5,685,182 | 5,599,248 | **-1.51%** |
+| W6 null | 1,795,861 | 1,797,319 | +0.08% |
+
+Cache/fault simulation on the final PGO source confirms that this is the
+allocator mechanism, not a lucky instruction-layout movement. Musl retires
+1.50% fewer instructions, with last-level misses down 1.49%, L1 data misses
+down 4.89%, branch misses down 9.91%, and measured page faults down 7.94%
+(554 to 510). All exceed the same-session A/A floors. Two 101-pair native
+musl runs reversed binary roles and were neutral: candidate/control was 1.001
+(`0.967-1.026`), while control/candidate was 1.003 (`0.962-1.030`). At roughly
+7 ms, no wall-time percentage is claimed.
+
+The profile was not replaced by assumption. `pgo-select.sh` scored the
+incumbent's worst row at +0.20% and three independent source-matched draws at
++0.65%, +0.58%, and +0.82%; the incumbent won and remains committed. A nearby
+hash-loop probe was also rejected and removed. Consuming two `c_str_hash2` NH
+pairs per iteration improved matched plain W8 by 0.13% and W10 by 0.05%, but
+the unchanged shipping profile reversed every major row (+0.28% to +0.83%)
+and regressed musl 2.35%. Retraining solely to rescue that small edit was not
+justified.
+
+The complete release gate is green: 7/7 native plus 50/50 randomized ELF
+differentials, 16/16 cross-ELF semantics, the 262k-global scale corpus, 8/8
+semantic plus 30/30 randomized PE comparisons, all 38 PE executions under
+Wine, all twenty-eight 20-second fuzzer campaigns, the 595-cycle incremental
+soak, byte-identical self-host and the executable corpus. The archive fuzzer
+alone exercised 4,858 malformed inputs and the LTO-resolution fuzzer covered
+106 generated cases. The 82 platform-dependent test-body skips, two
+unavailable Mach-O differential sweeps and missing SQLite fixtures were
+reported loudly. After adding the owned public compatibility wrapper, the
+exact final source repeated the complete release workspace suite plus 4,810
+archive-fuzzer inputs and 107 LTO-resolution cases, again with zero findings.
+
+The retained PGO profile is
+`6347bbcdd3ea3d020b6eea7545bc55b73ef40e1b219849697368cf3fb511dfac`;
+the final binary is
+`5315be98da2e4770bc26fc03be8cbe8c44e68bab2f764436697ac469ca181790`.
+The final deterministic log is
+`/tmp/bald-r363-arena-syms-post-suite-pgo-gate.txt`, the plain Callgrind pair
+is `/tmp/bald-r363-arena-final-plain.eCcP73`, cache/fault simulation is
+`/tmp/bald-r363-arena-syms-final-det-musl.txt`, native wall logs are
+`/tmp/bald-r363-arena-syms-final-wall101.txt` and
+`/tmp/bald-r363-arena-syms-final-wall101-reverse.txt`, profile selection is
+`/tmp/bald-r363-arena-syms-pgo-select.txt`, and the full validation log is
+`/tmp/bald-r363-arena-syms-full-test.txt`. The final-source release rerun and
+focused fuzz logs are `/tmp/bald-r363-arena-syms-final-release-test.txt`,
+`/tmp/bald-r363-arena-syms-final-fuzz-archive.txt`, and
+`/tmp/bald-r363-arena-syms-final-fuzz-lto.txt`.
+
 ## Update - 2026-08-24 (round 362): remove per-pair hash checks and refresh stale PGO
 
 The round-361 profile put keyed symbol-name hashing back near the top of W8.
