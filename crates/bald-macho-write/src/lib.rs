@@ -179,8 +179,6 @@ pub fn write_unwind_info(
     Ok(())
 }
 
-/// Is this extern relocation a reference to a dylib import?
-#[allow(clippy::too_many_arguments)]
 /// One offset per distinct name in the string table.
 ///
 /// The empty name is index 0, which the table already starts with.

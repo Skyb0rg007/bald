@@ -353,10 +353,6 @@ pub fn check_i32(v: i64) -> Result<()> {
     }
 }
 
-/// Collect the internal absolute-pointer locations dyld must rebase: every
-/// 8-byte UNSIGNED relocation whose target is in-image (i.e. not an import,
-/// which is bound instead).
-#[allow(clippy::too_many_arguments)]
 pub fn put_load_dylib(out: &mut [u8], off: &mut usize, name: &str) {
     put_load_dylib_kind(out, off, name, false, (0x1_0000, 0x1_0000))
 }

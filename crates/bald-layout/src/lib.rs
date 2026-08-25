@@ -2408,7 +2408,6 @@ where
     (syms, origins)
 }
 
-#[allow(clippy::too_many_arguments)]
 // Callers already need the effective section and its placement for dropped,
 // merge, or symtab handling. Passing that matched pair through keeps this hot
 // helper from decoding the section index and indexing the placement table a

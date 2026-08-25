@@ -950,7 +950,6 @@ pub fn interposable_gidx(
     is_interposable(resolution, preemptible, gidx).then_some(gidx)
 }
 
-#[allow(clippy::too_many_arguments)]
 // Per-type class byte, so the x86-64 scan settles most relocations with
 // one table load: the overwhelming majority of relocations (PC32, PLT32,
 // plain 64 outside the abs64/pie cases...) contribute nothing to the

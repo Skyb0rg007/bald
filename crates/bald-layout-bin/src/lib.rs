@@ -2482,7 +2482,6 @@ struct FileBin {
 
 /// Classify one file's sections and pack its placed sections into per-output-
 /// name chunks. Pure per-file work — runs in parallel across files.
-#[allow(clippy::too_many_arguments)]
 fn classify_file(
     file_idx: usize,
     obj: &ObjectFile,
