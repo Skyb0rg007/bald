@@ -1,0 +1,8 @@
+[package]
+name = "bald-pool"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libc.workspace = true
+rayon.workspace = true

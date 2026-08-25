@@ -46,10 +46,12 @@ dependencies = [
  "bald-output",
  "bald-output-rel",
  "bald-pe-write",
+ "bald-pool",
  "bald-reloc",
  "bald-reproduce",
  "bald-resolve",
  "bald-response",
+ "bald-route",
  "bald-timing",
  "bald-version-script",
  "bytemuck",
@@ -444,6 +446,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pool"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rayon",
+]
+
+[[package]]
 name = "bald-reloc"
 version = "0.1.0"
 dependencies = [
@@ -483,6 +493,19 @@ name = "bald-response"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "bald-route"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "bald-pool",
+ "bald-timing",
 ]
 
 [[package]]

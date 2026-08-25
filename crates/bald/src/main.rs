@@ -8,12 +8,12 @@ use bald_macho_input as macho_input;
 use bald_macho_link as macho_layout;
 use bald_output as output;
 use bald_pe_write as pe;
+use bald_pool as pool;
 use bald_resolve as resolve;
 use bald_response::cmdline_args;
+use bald_route as route;
 use bald_timing::{Timer, process_cpu_secs};
 mod lto;
-mod pool;
-mod route;
 mod subprocess;
 
 mod bumpalloc;

@@ -10,6 +10,7 @@ bald-version-script = { path = "../bald-version-script" }
 bald-macho = { path = "../bald-macho" }
 bald-coff = { path = "../bald-coff" }
 bald-pe-write = { path = "../bald-pe-write" }
+bald-pool = { path = "../bald-pool" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-args = { path = "../bald-args" }
 bald-input = { path = "../bald-input" }
@@ -29,6 +30,7 @@ bald-macho-lto = { path = "../bald-macho-lto" }
 bald-macho-rel = { path = "../bald-macho-rel" }
 bald-response = { path = "../bald-response" }
 bald-reproduce = { path = "../bald-reproduce" }
+bald-route = { path = "../bald-route" }
 bald-timing = { path = "../bald-timing" }
 anyhow.workspace = true
 bytemuck.workspace = true
