@@ -1084,6 +1084,42 @@ mod input_estimate_tests {
     }
 
     #[test]
+    fn moderate_gc_fallback_covers_the_restored_corpus_gap() {
+        assert_eq!(
+            moderate_gc_prepopulate_mib_for_shape(184, 461_455_822, 224_143_250),
+            Some(144)
+        );
+        assert_eq!(
+            moderate_gc_prepopulate_mib_for_shape(198, 467_520_102, 180_560_622),
+            Some(144)
+        );
+        assert_eq!(
+            moderate_gc_prepopulate_mib_for_shape(482, 487_135_910, 4_783_208),
+            Some(128)
+        );
+        assert_eq!(
+            moderate_gc_prepopulate_mib_for_shape(198, 460_863_182, 170_503_774),
+            Some(144)
+        );
+        assert_eq!(
+            moderate_gc_prepopulate_mib_for_shape(197, 382_808_574, 121_243_032),
+            Some(128)
+        );
+        assert_eq!(
+            moderate_gc_prepopulate_mib_for_shape(176, 460 << 20, 160 << 20),
+            None
+        );
+        assert_eq!(
+            moderate_gc_prepopulate_mib_for_shape(513, 460 << 20, 160 << 20),
+            None
+        );
+        assert_eq!(
+            moderate_gc_prepopulate_mib_for_shape(198, (320 << 20) - 1, 160 << 20),
+            None
+        );
+    }
+
+    #[test]
     fn compact_archive_links_use_a_bounded_reservation() {
         assert_eq!(compact_archive_prepopulate_mib((192 << 20) - 1), None);
         assert_eq!(compact_archive_prepopulate_mib(268 << 20), Some(128));
@@ -1378,6 +1414,20 @@ fn start_layout_prepopulate(
     link_workers: usize,
 ) -> Result<Option<output::LayoutPrepopulate>> {
     input::configure_random_mmap_input(false);
+    if std::env::var_os("BALD_WRITE_STATS").is_some() {
+        let sizes: Vec<u64> = args.inputs.iter().map(input_size_estimate).collect();
+        let total = sizes.iter().copied().sum::<u64>();
+        let head = sizes.iter().take(64).copied().sum::<u64>();
+        let tail = sizes.iter().rev().take(96).copied().sum::<u64>();
+        eprintln!(
+            "layout.prepopulate-shape: inputs={} gc={} total_bytes={} head64_bytes={} tail96_bytes={}",
+            args.inputs.len(),
+            args.gc_sections,
+            total,
+            head,
+            tail,
+        );
+    }
     if !cfg!(target_os = "linux") || args.relocatable {
         return Ok(None);
     }
@@ -1390,6 +1440,11 @@ fn start_layout_prepopulate(
         None => {
             if let Some(mib) = compact_layout_prepopulate_mib(args) {
                 mib
+            } else if args.inputs.len() < 200 {
+                let Some(mib) = moderate_gc_prepopulate_mib(args) else {
+                    return Ok(None);
+                };
+                mib
             } else {
                 // Starting early reserves disk space and adds faulting traffic to
                 // every phase. It pays when a long many-object layout can hide
@@ -1399,7 +1454,7 @@ fn start_layout_prepopulate(
                 // enough output work far better than the old first-64 sample.
                 // Only a positive endpoint gate pays to price the middle.
                 let mut head_input_bytes = 0u64;
-                let Some(total_input_bytes) =
+                if let Some(total_input_bytes) =
                     layout_prepopulate_input_bytes(args.inputs.len(), |index| {
                         let bytes = input_size_estimate(&args.inputs[index]);
                         if index < 64 {
@@ -1407,17 +1462,24 @@ fn start_layout_prepopulate(
                         }
                         bytes
                     })
-                else {
-                    return Ok(None);
-                };
-                layout_prepopulate_mib_for_shape(
-                    args.inputs.len(),
-                    total_input_bytes,
-                    head_input_bytes,
-                )
+                {
+                    layout_prepopulate_mib_for_shape(
+                        args.inputs.len(),
+                        total_input_bytes,
+                        head_input_bytes,
+                    )
+                } else {
+                    let Some(mib) = moderate_gc_prepopulate_mib(args) else {
+                        return Ok(None);
+                    };
+                    mib
+                }
             }
         }
     };
+    if std::env::var_os("BALD_WRITE_STATS").is_some() {
+        eprintln!("layout.prepopulate-mib: {mib}");
+    }
     // At this point the predicted mapping is large enough that output-order
     // copying no longer resembles archive-order input access. Disable input
     // readahead, and spend otherwise-idle layout cores prefaulting more of the
@@ -1503,6 +1565,85 @@ fn compact_gc_prepopulate_mib(inputs: usize, total_input_bytes: u64) -> Option<u
         .saturating_add(headroom)
         .div_ceil(1 << 20);
     Some(predicted_mib.next_multiple_of(16).clamp(32, 192) as usize)
+}
+
+/// GC links just above the compact route can still emit 100-140 MiB while
+/// missing the giant route's runtime-tail gate. The restored application
+/// corpus has five such links: their direct input volume predicts the output
+/// tightly, and their extraction/layout work is long enough to hide a bounded
+/// reservation. Keep this as a fallback after both established routes decline
+/// so it cannot resize an already-covered population.
+fn moderate_gc_prepopulate_mib(args: &args::Args) -> Option<usize> {
+    if !args.gc_sections {
+        return None;
+    }
+    let inputs = args.inputs.len();
+    let (mut total_input_bytes, head_input_bytes) = if (177..200).contains(&inputs) {
+        // The four compact misses have dense direct objects at the front;
+        // nearby Delta/Kondo-sized links fail this endpoint without pricing
+        // their remaining inputs.
+        let head = args.inputs.iter().take(64).fold(0u64, |total, input| {
+            total.saturating_add(input_size_estimate(input))
+        });
+        if head < 96 << 20 {
+            return None;
+        }
+        (head, head)
+    } else if (300..=512).contains(&inputs) {
+        // The established giant route already accepts tails of 128 MiB or
+        // more. Fnm sits immediately below it; a 112-MiB lower bound keeps
+        // this fallback away from sparse-runtime commands.
+        let tail = args
+            .inputs
+            .iter()
+            .rev()
+            .take(96)
+            .fold(0u64, |total, input| {
+                total.saturating_add(input_size_estimate(input))
+            });
+        if !(112 << 20..128 << 20).contains(&tail) {
+            return None;
+        }
+        (tail, 0)
+    } else {
+        return None;
+    };
+    for (index, input) in args.inputs.iter().enumerate() {
+        if (177..200).contains(&inputs) && index < 64
+            || (300..=512).contains(&inputs) && index >= inputs - 96
+        {
+            continue;
+        }
+        total_input_bytes = total_input_bytes.saturating_add(input_size_estimate(input));
+    }
+    moderate_gc_prepopulate_mib_for_shape(inputs, total_input_bytes, head_input_bytes)
+}
+
+fn moderate_gc_prepopulate_mib_for_shape(
+    inputs: usize,
+    total_input_bytes: u64,
+    head_input_bytes: u64,
+) -> Option<usize> {
+    const MIN_INPUTS: usize = COMPACT_GC_MAX_INPUTS + 1;
+    const MAX_INPUTS: usize = 512;
+    const MIN_TOTAL_BYTES: u64 = 320 << 20;
+    if !(MIN_INPUTS..=MAX_INPUTS).contains(&inputs) || total_input_bytes < MIN_TOTAL_BYTES {
+        return None;
+    }
+    // A nearly empty front is the fnm shape: one quarter of total input is
+    // already an accurate output estimate. Dense-front links need another
+    // 24 MiB to cover their observed 29-31% output ratio. Sixteen-MiB buckets
+    // bound both the unused truncate tail and sensitivity to input drift.
+    let headroom = if head_input_bytes <= 8 << 20 {
+        8 << 20
+    } else {
+        24 << 20
+    };
+    let predicted_mib = total_input_bytes
+        .saturating_div(4)
+        .saturating_add(headroom)
+        .div_ceil(1 << 20);
+    Some(predicted_mib.next_multiple_of(16).clamp(112, 192) as usize)
 }
 
 fn compact_archive_prepopulate_mib(archive_bytes: u64) -> Option<usize> {

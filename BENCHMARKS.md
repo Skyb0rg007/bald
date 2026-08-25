@@ -50,6 +50,67 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-25 (round 370): prefault the moderate GC outputs missed by the synthetic gate
+
+Restoring the full application corpus exposed a large hole between the compact
+and giant output-prefault routes. Five non-LTO Rust applications emitted
+112-145 MiB executables, but their 177-198 direct inputs sat just above the
+compact route or, for Fnm, their 482-input runtime tail sat just below the giant
+route. They therefore paid output allocation faults synchronously even though
+GC and layout provided enough independent work to hide them.
+
+The fallback is deliberately narrower than a general input-size prediction.
+It runs only after the established routes decline and requires GC, at least
+320 MiB of direct input, and one of two endpoint shapes: 177-199 inputs with at
+least 96 MiB in the first 64, or 300-512 inputs with 112-128 MiB in the last
+96. Only a positive endpoint check prices the remaining inputs. One quarter of
+total input plus bounded headroom, rounded to a 16-MiB bucket and clamped to
+112-192 MiB, selects the early sparse reservation. The five observed choices
+are 144 MiB for Xplr, cargo-rdme, and cargo-bisect-rustc, and 128 MiB for Fnm
+and cargo-atcoder. Nearby Delta, Kondo, and cargo-auditable links fail before a
+full scan and retain their old path. `BALD_WRITE_STATS` now reports the direct-
+input shape and chosen reservation for future corpus calibration.
+
+A 21-pair production-PGO comparison against the exact round-368 linker (round
+369 changed only benchmark infrastructure) confirmed every intended win.
+Ratios are candidate/control:
+
+| application | output bytes | ratio (95% interval) | lower latency |
+|---|---:|---:|---:|
+| cargo-rdme | 138,134,528 | 0.68056 (0.64873-0.70622) | 31.9% |
+| cargo-bisect-rustc | 118,918,040 | 0.68109 (0.66231-0.69605) | 31.9% |
+| Fnm | 120,633,800 | 0.68223 (0.64265-0.68890) | 31.8% |
+| cargo-atcoder | 112,223,416 | 0.68366 (0.67495-0.73479) | 31.6% |
+| Xplr | 144,574,848 | 0.71751 (0.67374-0.78215) | 28.2% |
+| **equal-workload geomean** | | **0.68886 (0.67357-0.71125)** | **31.1%** |
+
+The cached-invocation regression screen then linked all **144/144** applications
+for five pairs. The 135 non-LTO rows aggregated to 0.97501
+(0.97043-0.98806); the nine full-LTO rows were neutral at 0.99320
+(0.98832-1.00617). Cargo-modules was the only individual five-pair interval
+above one; a dedicated 31-pair rerun was neutral at 0.99880
+(0.94987-1.02445). No application regression remained. The exact PGO candidate
+SHA-256 is
+`ad61529d976a0fd371416dc64946378ce07e5ef710bd990efa554839f4ab93ac`.
+
+Several broader output-fault approaches were measured and rejected before the
+shape fallback was selected: fewer early fault workers, batched
+`MADV_POPULATE_WRITE`, tail-first or bidirectional population,
+`POSIX_FADV_WILLNEED`, and disabling early population were all neutral or
+worse. Disabling the established route cost 25-40%, reinforcing that the win
+comes from extending overlap to a proven gap rather than changing the faulting
+mechanism.
+
+The final deterministic one-worker gate stayed between -0.01% and +0.16%
+instructions across W1, W5, W6, W8, W10, musl, and W6-null. `scripts/test-all.sh`
+is green, including benchmark/routing harness checks and the full workspace
+suite. The three final raw reports are
+`bald-focus-r369-final-21.json`,
+`bald-session-corpus-r369-final-vs-r368-5.json`, and
+`bald-cargo-modules-r369-final-31.json` under the durable session report
+directory; their pre-commit `r369` candidate label denotes the binary identified
+by the SHA-256 above.
+
 ## Update - 2026-08-25 (round 369): make the 144-link corpus durable and audit every session commit
 
 The broad captured-application corpus had remained in historical `/tmp`
