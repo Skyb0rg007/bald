@@ -46,6 +46,7 @@ dependencies = [
  "bald-output-rel",
  "bald-pe-write",
  "bald-reloc",
+ "bald-reproduce",
  "bald-resolve",
  "bald-response",
  "bald-version-script",
@@ -442,6 +443,14 @@ dependencies = [
  "bald-layout-types",
  "bald-resolve",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reproduce"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "rustc-hash",
 ]
 

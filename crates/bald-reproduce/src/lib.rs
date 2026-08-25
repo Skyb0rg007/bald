@@ -1,0 +1,230 @@
+//! Deterministic linker reproduction archives.
+
+use anyhow::{Context, Result};
+use std::path::{Path, PathBuf};
+
+/// Write a tar holding every file the link read and a response file that
+/// re-runs it. The layout matches lld because tooling and bug-report habits
+/// already assume that shape.
+pub fn write(
+    path: &Path,
+    output: &Path,
+    aux_files: &[PathBuf],
+    dependencies: impl IntoIterator<Item = PathBuf>,
+    argv: &[&str],
+    version: &str,
+    mut warn_unreadable: impl FnMut(&Path, &std::io::Error),
+) -> Result<()> {
+    let stem = path
+        .file_name()
+        .map(|n| {
+            let n = n.to_string_lossy();
+            n.strip_suffix(".tar").unwrap_or(&n).to_string()
+        })
+        .unwrap_or_else(|| "repro".to_string());
+    // Everything the link opened, plus the files the argument parser read
+    // itself (linker scripts, version scripts, symbol lists): those never
+    // reach the input layer's recorder.
+    let mut files = aux_files.to_vec();
+    files.extend(dependencies);
+    let mut seen = rustc_hash::FxHashSet::default();
+    files.retain(|f| f != output && seen.insert(f.clone()));
+
+    // In-tar path for a file: absolute paths lose their leading slash, and a
+    // relative path stays as it is. `..` would escape the directory, so it is
+    // canonicalized away first.
+    let stored = |f: &Path| -> String {
+        let f = if f.components().any(|c| c == std::path::Component::ParentDir) {
+            std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf())
+        } else {
+            f.to_path_buf()
+        };
+        let text = f.to_string_lossy().into_owned();
+        text.trim_start_matches('/').to_string()
+    };
+    let rewritten: rustc_hash::FxHashMap<String, String> = files
+        .iter()
+        .map(|f| (f.to_string_lossy().into_owned(), stored(f)))
+        .collect();
+
+    // The command line, with every path that names one of those files
+    // pointed at the copy in the tar. A `-L` directory is rewritten the same
+    // way, so a `-l` still finds what the link found.
+    let mut response = String::new();
+    let mut skip_value = false;
+    for arg in argv {
+        if skip_value {
+            skip_value = false;
+            response.push_str(arg);
+            response.push('\n');
+            continue;
+        }
+        // Options whose value is a name in the output, a directory to
+        // search at RUNTIME, or another report's path — never a file this
+        // link read. Some of them (the dynamic linker especially) ARE opened
+        // by the link, so matching the recorded path alone would rewrite
+        // `-dynamic-linker /lib64/ld-linux-x86-64.so.2` into a relative path
+        // and produce a program the loader cannot start.
+        const KEEPS_ITS_VALUE: &[&str] = &[
+            "-o",
+            "--output",
+            "-dynamic-linker",
+            "--dynamic-linker",
+            "-I",
+            "-soname",
+            "-h",
+            "--soname",
+            "-rpath",
+            "--rpath",
+            "-R",
+            "-rpath-link",
+            "--rpath-link",
+            "-Map",
+            "--Map",
+            "--dependency-file",
+            "--why-extract",
+            "--print-archive-stats",
+            "--print-symbol-counts",
+            "--time-trace",
+            "--separate-debug-file",
+            "--package-metadata",
+            "-e",
+            "--entry",
+            "-init",
+            "-fini",
+        ];
+        if KEEPS_ITS_VALUE.contains(arg) {
+            skip_value = true;
+            response.push_str(arg);
+            response.push('\n');
+            continue;
+        }
+        if arg.starts_with("--reproduce") {
+            if *arg == "--reproduce" {
+                skip_value = true;
+            }
+            continue;
+        }
+        let out = if let Some(dir) = arg.strip_prefix("-L").filter(|d| !d.is_empty()) {
+            format!("-L{}", stored(Path::new(dir)))
+        } else if let Some(dir) = arg.strip_prefix("--library-path=") {
+            format!("--library-path={}", stored(Path::new(dir)))
+        } else if let Some(replacement) = rewritten.get(*arg) {
+            replacement.clone()
+        } else if let Some((flag, value)) = arg.split_once('=')
+            && !KEEPS_ITS_VALUE.contains(&flag)
+            && let Some(replacement) = rewritten.get(value)
+        {
+            format!("{flag}={replacement}")
+        } else {
+            (*arg).to_string()
+        };
+        response.push_str(&out);
+        response.push('\n');
+    }
+    // A bare `-L dir` (value in the next argument) has to follow the same
+    // rewrite; walk once more with that one-argument lookahead.
+    let mut fixed = String::new();
+    let mut lines = response.lines();
+    while let Some(line) = lines.next() {
+        fixed.push_str(line);
+        fixed.push('\n');
+        if (line == "-L" || line == "--library-path")
+            && let Some(dir) = lines.next()
+        {
+            fixed.push_str(&stored(Path::new(dir)));
+            fixed.push('\n');
+        }
+    }
+
+    let mut tar = Vec::new();
+    tar_append(&mut tar, &format!("{stem}/response.txt"), fixed.as_bytes())?;
+    tar_append(
+        &mut tar,
+        &format!("{stem}/version.txt"),
+        format!("bald {version}\n").as_bytes(),
+    )?;
+    for file in &files {
+        let data = match std::fs::read(file) {
+            Ok(data) => data,
+            // A file that vanished between the link and the report is worth
+            // a note, not a failed link: the output is already written.
+            Err(e) => {
+                warn_unreadable(file, &e);
+                continue;
+            }
+        };
+        tar_append(&mut tar, &format!("{stem}/{}", stored(file)), &data)?;
+    }
+    // Two zero blocks end a tar archive.
+    tar.extend_from_slice(&[0u8; 1024]);
+    std::fs::write(path, &tar)
+        .with_context(|| format!("cannot write --reproduce {}", path.display()))?;
+    Ok(())
+}
+
+/// One ustar member. Names too long for the 100-byte field use the ustar
+/// prefix split first and a GNU long-name record only when even that is not
+/// enough — a 155/100 split covers nearly every real path, and GNU's
+/// extension covers the rest without inventing a third convention.
+fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) -> Result<()> {
+    fn header(tar: &mut Vec<u8>, name: &str, prefix: &str, size: usize, kind: u8) {
+        let start = tar.len();
+        tar.resize(start + 512, 0);
+        let block = &mut tar[start..start + 512];
+        block[..name.len()].copy_from_slice(name.as_bytes());
+        // Mode 0644, uid/gid 0, mtime 0: a reproduction is about content, and
+        // a fixed stamp makes two tars of the same link compare equal.
+        block[100..108].copy_from_slice(b"0000644\0");
+        block[108..116].copy_from_slice(b"0000000\0");
+        block[116..124].copy_from_slice(b"0000000\0");
+        let size_field = format!("{size:011o}\0");
+        block[124..136].copy_from_slice(size_field.as_bytes());
+        block[136..148].copy_from_slice(b"00000000000\0");
+        block[148..156].copy_from_slice(b"        ");
+        block[156] = kind;
+        block[257..263].copy_from_slice(b"ustar\0");
+        block[263..265].copy_from_slice(b"00");
+        block[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
+        let sum: u32 = block.iter().map(|&b| b as u32).sum();
+        let chksum = format!("{sum:06o}\0 ");
+        block[148..156].copy_from_slice(chksum.as_bytes());
+    }
+    fn body(tar: &mut Vec<u8>, data: &[u8]) {
+        tar.extend_from_slice(data);
+        let pad = (512 - data.len() % 512) % 512;
+        tar.resize(tar.len() + pad, 0);
+    }
+    if name.len() <= 100 {
+        header(tar, name, "", data.len(), b'0');
+    } else if let Some((prefix, rest)) = split_tar_name(name) {
+        header(tar, rest, prefix, data.len(), b'0');
+    } else {
+        // GNU long name: the name is the payload of an 'L' record, and the
+        // real header follows with a truncated stand-in.
+        let mut long = name.as_bytes().to_vec();
+        long.push(0);
+        header(tar, "././@LongLink", "", long.len(), b'L');
+        body(tar, &long);
+        header(tar, &name[..100], "", data.len(), b'0');
+    }
+    body(tar, data);
+    Ok(())
+}
+
+/// ustar splits a path at a `/` so that the tail fits in 100 bytes and the
+/// head in 155.
+fn split_tar_name(name: &str) -> Option<(&str, &str)> {
+    let bytes = name.as_bytes();
+    let mut best = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'/' {
+            continue;
+        }
+        let (prefix, rest) = (&name[..i], &name[i + 1..]);
+        if prefix.len() <= 155 && !rest.is_empty() && rest.len() <= 100 {
+            best = Some((prefix, rest));
+        }
+    }
+    best
+}
