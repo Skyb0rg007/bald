@@ -1,0 +1,770 @@
+//! Parallel input-section classification and packing.
+
+use anyhow::{Result, bail};
+use rayon::prelude::*;
+
+use bald_elf::*;
+use bald_input::{FileRef, ObjectFile};
+use bald_layout_bin_merge_core::PARALLEL_BIN_SECTION_CUTOFF;
+use bald_layout_bin_merge_scan::is_mergeable;
+use bald_layout_bin_names::{
+    incremental_pad_eligible, incremental_slot, is_placed, name_irrelevant_type, output_name_from,
+};
+use bald_layout_bin_script::ORPHAN_RANK;
+use bald_layout_types::*;
+
+/// Per-section binning verdict from the parallel classification pass.
+#[derive(Clone, Copy)]
+pub enum SecClass {
+    Dropped,
+    Merge,
+    EhFrame,
+    Property,
+    /// `.riscv.attributes`: consumed into one synthetic merged section.
+    RiscvAttrs,
+    /// Placed in the file-local chunk `chunk` at `rel` bytes past its base.
+    /// `rel` is u32 — one FILE's sections of one output name summing past
+    /// 4GiB is rejected at pack time with a clear error — which keeps the
+    /// per-section entry at 8 bytes instead of 16 (~300k sections on a
+    /// mold-scale link; every fresh table page is a fault on the
+    /// THP-less machines this linker targets).
+    Normal {
+        chunk: u32,
+        rel: u32,
+    },
+}
+
+/// One file's contribution to one output section: every same-named placed
+/// section of the file, laid out relative to a base the serial fold aligns
+/// to `align` (the members' max, so member-level `align_up`s stay exact).
+#[derive(Clone, Copy)]
+pub struct Chunk {
+    pub name: &'static [u8],
+    /// The script input spec that claimed these sections; ORPHAN_RANK when
+    /// no script did. Chunks split on it so one output section's
+    /// contributions can be replayed in the script's order.
+    pub rank: u32,
+    /// sh_flags of the file's first contributor (creation flags for get_sec).
+    pub first_flags: u64,
+    /// OR of SHF_WRITE|SHF_EXECINSTR over all contributors.
+    pub wx: u64,
+    pub sh_type: u32,
+    pub size: u64,
+    pub align: u64,
+}
+
+/// Fixed-capacity chunk list: files contribute to a handful of output names,
+/// so an inline array covers virtually every object without a heap Vec per
+/// file; the occasional exotic file spills to a Vec.
+/// The inline slots are `MaybeUninit`: only `..n` is ever read, and stamping
+/// an EMPTY template into all 8 slots (~450 bytes) at construction — plus
+/// copying it again when the parent `FileBin` moves into the arena — showed
+/// up as a per-file memcpy on the profile.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "inline storage avoids a measured heap allocation and copy for nearly every input file"
+)]
+pub enum Chunks {
+    Inline([std::mem::MaybeUninit<Chunk>; Chunks::INLINE], usize),
+    Spilled(Vec<Chunk>),
+}
+
+impl Chunks {
+    const INLINE: usize = 8;
+
+    fn new() -> Self {
+        Chunks::Inline([const { std::mem::MaybeUninit::uninit() }; Self::INLINE], 0)
+    }
+
+    pub fn as_slice(&self) -> &[Chunk] {
+        match self {
+            // SAFETY: `push` initialized every slot below `n`.
+            Chunks::Inline(arr, n) => unsafe {
+                std::slice::from_raw_parts(arr.as_ptr().cast::<Chunk>(), *n)
+            },
+            Chunks::Spilled(v) => v,
+        }
+    }
+
+    pub fn as_mut_slice(&mut self) -> &mut [Chunk] {
+        match self {
+            // SAFETY: `push` initialized every slot below `n`.
+            Chunks::Inline(arr, n) => unsafe {
+                std::slice::from_raw_parts_mut(arr.as_mut_ptr().cast::<Chunk>(), *n)
+            },
+            Chunks::Spilled(v) => v,
+        }
+    }
+
+    fn push(&mut self, c: Chunk) -> usize {
+        match self {
+            Chunks::Inline(arr, n) => {
+                if *n < Self::INLINE {
+                    arr[*n].write(c);
+                    *n += 1;
+                    return *n - 1;
+                }
+                // SAFETY: all `INLINE` slots are initialized (`n` is full).
+                let full = unsafe { std::slice::from_raw_parts(arr.as_ptr().cast::<Chunk>(), *n) };
+                let mut v = Vec::with_capacity(Self::INLINE * 2);
+                v.extend_from_slice(full);
+                v.push(c);
+                let idx = v.len() - 1;
+                *self = Chunks::Spilled(v);
+                idx
+            }
+            Chunks::Spilled(v) => {
+                v.push(c);
+                v.len() - 1
+            }
+        }
+    }
+}
+
+/// Pre-computed per-file classification (pass A of parallel binning),
+/// produced OUTSIDE layout so it can overlap symbol resolution: classify
+/// reads only the parsed sections, the comdat masks, and --strip-debug —
+/// nothing resolution computes. Valid for exactly one bin_sections call
+/// with empty deletions and the same discard masks (gc-sections and riscv
+/// relaxation both invalidate it; callers pass None there).
+pub struct PreClass {
+    pub per_file: Vec<PreFile>,
+}
+
+/// One file's name-heavy classification. `active` is the compact stream of
+/// (section index, class) records which survived the classification pre-pass.
+/// No dense table is needed: every consumer walks only this stream.
+#[derive(Clone, Copy)]
+pub struct PreFile {
+    pub active: ActiveSet,
+    pub stack_exec: bool,
+    /// Distinct (output name, script spec rank) pairs of this file, in
+    /// first-use order; `PreSec::Place` entries index it. Without a script
+    /// every rank is ORPHAN_RANK and this is just the names.
+    pub names: &'static [(&'static [u8], u32)],
+    /// Init/fini-array contributors. GC pins these sections by name, so a
+    /// list built before the mark remains valid afterwards.
+    pub priority_secs: &'static [u32],
+    /// SHF_LINK_ORDER sections (see `FileBin::link_order_secs`).
+    pub link_order_secs: &'static [u32],
+}
+
+/// What layout will do with a section, decided by the name-heavy half of
+/// classification (name decode, output_name mapping, mergeability probe).
+/// Everything here depends only on the parsed section and the COMDAT
+/// masks — which are final BEFORE resolution — never on gc-sections'
+/// later discards, so the pre-pass overlaps resolve even for gc links;
+/// only the cheap chunk PACKING (`pack_file`) waits for the final masks.
+#[derive(Clone, Copy)]
+pub enum PreSec {
+    Merge,
+    Property,
+    RiscvAttrs,
+    EhFrame,
+    /// Placed under the output name at this index in the file's name
+    /// table. The packed active stream carries the first 251 indices
+    /// directly; its overflow code makes packing recompute `output_name`
+    /// for later distinct names instead of limiting valid inputs.
+    Place(u8),
+}
+
+impl PreSec {
+    const PACKED_PLACE_MAX: u8 = 250;
+    const PACKED_PLACE_OVERFLOW: u8 = 251;
+    const PACKED_MERGE: u8 = 252;
+    const PACKED_PROPERTY: u8 = 253;
+    const PACKED_RISCV_ATTRS: u8 = 254;
+    const PACKED_EH_FRAME: u8 = 255;
+
+    #[inline]
+    fn packed(self) -> u8 {
+        match self {
+            PreSec::Place(ni) if ni <= Self::PACKED_PLACE_MAX => ni,
+            PreSec::Place(_) => Self::PACKED_PLACE_OVERFLOW,
+            PreSec::Merge => Self::PACKED_MERGE,
+            PreSec::Property => Self::PACKED_PROPERTY,
+            PreSec::RiscvAttrs => Self::PACKED_RISCV_ATTRS,
+            PreSec::EhFrame => Self::PACKED_EH_FRAME,
+        }
+    }
+
+    #[inline]
+    fn unpacked(code: u8) -> Self {
+        match code {
+            Self::PACKED_PLACE_OVERFLOW => PreSec::Place(PLACE_OVERFLOW),
+            Self::PACKED_MERGE => PreSec::Merge,
+            Self::PACKED_PROPERTY => PreSec::Property,
+            Self::PACKED_RISCV_ATTRS => PreSec::RiscvAttrs,
+            Self::PACKED_EH_FRAME => PreSec::EhFrame,
+            ni => PreSec::Place(ni),
+        }
+    }
+}
+
+/// Compact preclassification stream. Normal ELF files use one 32-bit word
+/// per placeable section: 24 bits of section index and eight bits of class.
+/// The wide form preserves support for extreme files with 16M+ sections.
+#[derive(Clone, Copy)]
+pub enum ActiveSet {
+    Packed(&'static [u32]),
+    Wide(&'static [u64]),
+}
+
+impl ActiveSet {
+    #[inline]
+    pub fn iter(&self) -> ActiveIter<'_> {
+        match self {
+            ActiveSet::Packed(words) => ActiveIter::Packed(words.iter()),
+            ActiveSet::Wide(words) => ActiveIter::Wide(words.iter()),
+        }
+    }
+}
+
+pub enum ActiveIter<'a> {
+    Packed(std::slice::Iter<'a, u32>),
+    Wide(std::slice::Iter<'a, u64>),
+}
+
+impl Iterator for ActiveIter<'_> {
+    type Item = (usize, PreSec);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let word = match self {
+            ActiveIter::Packed(words) => *words.next()? as u64,
+            ActiveIter::Wide(words) => *words.next()?,
+        };
+        Some(((word >> 8) as usize, PreSec::unpacked(word as u8)))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            ActiveIter::Packed(words) => words.size_hint(),
+            ActiveIter::Wide(words) => words.size_hint(),
+        }
+    }
+}
+
+impl ExactSizeIterator for ActiveIter<'_> {}
+
+/// In-memory `Place` payload used to request an output-name recomputation.
+pub const PLACE_OVERFLOW: u8 = u8::MAX;
+
+/// Run the name-heavy classification pre-pass ahead of time (parallel per
+/// file). Returns None below the parallel-binning cutoff — the serial walk
+/// re-derives everything anyway.
+pub fn classify_all(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+    strip_debug: bool,
+    script: Option<&bald_script::Sections>,
+) -> Result<Option<PreClass>> {
+    let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
+    let forced = std::env::var("BALD_BIN_PATH").ok();
+    if total_sections < PARALLEL_BIN_SECTION_CUTOFF && forced.as_deref() != Some("parallel") {
+        return Ok(None);
+    }
+    let per_file = bald_input::par_collect_ok(
+        files
+            .par_iter()
+            .enumerate()
+            .map(|(fi, obj)| prepass_file(obj, discarded[fi].as_deref(), strip_debug, script)),
+    )?;
+    Ok(Some(PreClass { per_file }))
+}
+
+/// The name-heavy half of classify: decide each section's PreSec. Reads
+/// only the parsed object, the COMDAT mask, and --strip-debug.
+fn prepass_file(
+    obj: &ObjectFile,
+    comdat_mask: Option<&[bool]>,
+    strip_debug: bool,
+    script: Option<&bald_script::Sections>,
+) -> Result<PreFile> {
+    const PACKED_SECTION_LIMIT: usize = 1 << 24;
+    let mut packed_buf = (obj.sections.len() <= PACKED_SECTION_LIMIT)
+        .then(|| bald_input::arena_slice_uninit::<u32>(obj.sections.len()));
+    let mut wide_buf = packed_buf
+        .is_none()
+        .then(|| bald_input::arena_slice_uninit::<u64>(obj.sections.len()));
+    let mut active_n = 0usize;
+    let mut stack_exec = false;
+    let mut priority_secs: Vec<u32> = Vec::new();
+    let mut link_order_secs: Vec<u32> = Vec::new();
+    // Distinct output names of this file, in first-use order; Place
+    // entries index it. A file rarely has more than a dozen.
+    let mut onames: Vec<(&'static [u8], u32)> = Vec::new();
+    for (shndx, shdr) in obj.sections.iter().enumerate() {
+        // These types are never placed, and their names are deliberately
+        // left lazy by the parser. Test the structural verdict before asking
+        // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
+        if name_irrelevant_type(shdr.sh_type) {
+            continue;
+        }
+        if comdat_mask.is_some_and(|m| m[shndx]) {
+            // Preserve the old ordering's executable-stack side effect even
+            // for the pathological case where the marker is a COMDAT loser.
+            // The flags gate makes real COMDAT data skip even this O(1)
+            // cached-name lookup.
+            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
+                stack_exec = true;
+            }
+            continue;
+        }
+        let in_name = match obj.section_name(shdr) {
+            n if n.starts_with(b".zdebug_")
+                && obj
+                    .decompressed
+                    .is_some_and(|m| m.contains_key(&(shndx as u32))) =>
+            {
+                let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
+                Box::leak(renamed.into_boxed_slice()) as &'static [u8]
+            }
+            n => n,
+        };
+        if !is_placed(shdr, in_name, strip_debug) {
+            if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                stack_exec = true;
+            }
+            continue;
+        }
+        // Where a script sends this section, asked once. `/DISCARD/`
+        // outranks every special case below it, and a section a spec claims
+        // is placed whole rather than merge-deduplicated (see the serial
+        // walk for why).
+        let placed = match script {
+            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            None => None,
+        };
+        if placed == Some(bald_script::Place::Discard) {
+            continue;
+        }
+        let claimed = matches!(placed, Some(bald_script::Place::Into { .. }));
+        let class = if !claimed
+            && shdr.sh_flags & SHF_MERGE != 0
+            && is_mergeable(
+                shdr,
+                obj.section_bytes(shndx)?,
+                !obj.relas_for(shndx)?.is_empty(),
+            ) {
+            PreSec::Merge
+        } else if in_name == b".note.gnu.property" {
+            PreSec::Property
+        } else if in_name == b".riscv.attributes" {
+            PreSec::RiscvAttrs
+        } else if in_name == b".eh_frame"
+            || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
+        {
+            PreSec::EhFrame
+        } else {
+            let (oname, rank) = match placed {
+                Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+                _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
+            };
+            // Under a script the priority sort does not run: the script's
+            // own SORT_BY_INIT_PRIORITY is what orders these.
+            if script.is_none() && (oname == b".init_array" || oname == b".fini_array") {
+                priority_secs.push(shndx as u32);
+            }
+            if shdr.sh_flags & SHF_LINK_ORDER != 0 {
+                link_order_secs.push(shndx as u32);
+            }
+            let ni = match onames
+                .iter()
+                .position(|n| (std::ptr::eq(n.0, oname) || n.0 == oname) && n.1 == rank)
+            {
+                Some(i) => i,
+                None => {
+                    onames.push((oname, rank));
+                    onames.len() - 1
+                }
+            };
+            PreSec::Place(if ni >= PLACE_OVERFLOW as usize {
+                PLACE_OVERFLOW
+            } else {
+                ni as u8
+            })
+        };
+        let code = class.packed();
+        if let Some(buf) = &mut packed_buf {
+            buf[active_n].write(((shndx as u32) << 8) | code as u32);
+        } else {
+            wide_buf.as_mut().unwrap()[active_n].write(((shndx as u64) << 8) | code as u64);
+        }
+        active_n += 1;
+    }
+    let names: &'static [(&'static [u8], u32)] = {
+        let m = bald_input::arena_slice(onames.len(), (b"" as &'static [u8], ORPHAN_RANK));
+        m.copy_from_slice(&onames);
+        &*m
+    };
+    let link_order_secs: &'static [u32] = {
+        let m = bald_input::arena_slice_zeroed(link_order_secs.len());
+        m.copy_from_slice(&link_order_secs);
+        m
+    };
+    let priority_secs: &'static [u32] = {
+        let m = bald_input::arena_slice_zeroed(priority_secs.len());
+        m.copy_from_slice(&priority_secs);
+        &*m
+    };
+    // SAFETY: exactly `active_n` consecutive slots were initialised above;
+    // the arena owns the allocation for the duration of the link.
+    let active = if let Some(buf) = packed_buf {
+        ActiveSet::Packed(unsafe {
+            std::slice::from_raw_parts(buf.as_ptr().cast::<u32>(), active_n)
+        })
+    } else {
+        let buf = wide_buf.unwrap();
+        ActiveSet::Wide(unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u64>(), active_n) })
+    };
+    Ok(PreFile {
+        active,
+        stack_exec,
+        names,
+        priority_secs,
+        link_order_secs,
+    })
+}
+
+/// The cheap half of classify: pack a file's placed sections into chunks
+/// from its pre-pass, consulting the CURRENT discard mask (which by now
+/// may include gc-sections' additions — a superset of what the pre-pass
+/// saw, so re-dropping here is exactly classify-after-gc). No name is
+/// decoded: chunk keys compare by output_name's interned pointers.
+pub fn pack_file(
+    file_idx: usize,
+    obj: &ObjectFile,
+    script: Option<&bald_script::Sections>,
+    pre: PreFile,
+    comdat_mask: Option<&[bool]>,
+    deletions: &Deletions,
+    incremental: bool,
+) -> Result<&'static mut FileBin> {
+    let PreFile {
+        active,
+        stack_exec,
+        names,
+        priority_secs,
+        link_order_secs,
+    } = pre;
+    let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
+    let fb = bald_input::arena_box(FileBin {
+        classes: &[],
+        active_secs: Some(active),
+        chunks: Chunks::new(),
+        stack_exec,
+        merge_secs: &[],
+        special_secs: &[],
+        priority_secs,
+        link_order_secs,
+        has_eh_frame: false,
+    });
+    let merge_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
+    let mut merge_n = 0usize;
+    let special_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
+    let mut special_n = 0usize;
+    for (shndx, p) in active.iter() {
+        if comdat_mask.is_some_and(|m| m[shndx]) {
+            continue; // gc-sections addition; classes[shndx] stays Dropped
+        }
+        match p {
+            PreSec::Merge => {
+                classes[shndx] = SecClass::Merge;
+                merge_buf[merge_n] = shndx as u32;
+                merge_n += 1;
+            }
+            PreSec::Property => {
+                classes[shndx] = SecClass::Property;
+                special_buf[special_n] = shndx as u32;
+                special_n += 1;
+            }
+            PreSec::RiscvAttrs => {
+                classes[shndx] = SecClass::RiscvAttrs;
+                special_buf[special_n] = shndx as u32;
+                special_n += 1;
+            }
+            PreSec::EhFrame => {
+                classes[shndx] = SecClass::EhFrame;
+                fb.has_eh_frame = true;
+            }
+            PreSec::Place(ni) => {
+                let (name, rank) = if ni == PLACE_OVERFLOW {
+                    // Past the packed index range: recompute what
+                    // classification decided, script and all.
+                    let in_name = obj.section_name(&obj.sections[shndx]);
+                    match script
+                        .and_then(|sc| sc.place(obj.name, in_name, obj.sections[shndx].sh_flags))
+                    {
+                        Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+                        _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
+                    }
+                } else {
+                    names[ni as usize]
+                };
+                let shdr = &obj.sections[shndx];
+                let (sec_size, align) = obj.section_geometry(shndx);
+                let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
+                if !align.is_power_of_two() {
+                    bail!(
+                        "{}: section alignment {} is not a power of two",
+                        obj.name,
+                        align
+                    );
+                }
+                let ci =
+                    match fb.chunks.as_slice().iter().position(|c| {
+                        (std::ptr::eq(c.name, name) || c.name == name) && c.rank == rank
+                    }) {
+                        Some(ci) => ci,
+                        None => fb.chunks.push(Chunk {
+                            name,
+                            rank,
+                            first_flags: shdr.sh_flags,
+                            wx: 0,
+                            sh_type: shdr.sh_type,
+                            size: 0,
+                            align: 1,
+                        }),
+                    };
+                let c = &mut fb.chunks.as_mut_slice()[ci];
+                c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+                if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
+                    c.sh_type = shdr.sh_type;
+                }
+                c.align = c.align.max(align);
+                c.size = align_up(c.size, align);
+                anyhow::ensure!(
+                    c.size <= u32::MAX as u64,
+                    "{}: sections named {} exceed 4GiB in one object",
+                    obj.name,
+                    String::from_utf8_lossy(c.name)
+                );
+                classes[shndx] = SecClass::Normal {
+                    chunk: ci as u32,
+                    rel: c.size as u32,
+                };
+                c.size +=
+                    if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name) {
+                        incremental_slot(sec_size)
+                    } else {
+                        sec_size
+                    };
+            }
+        }
+    }
+    fb.classes = classes;
+    fb.merge_secs = &merge_buf[..merge_n];
+    fb.special_secs = &special_buf[..special_n];
+    Ok(fb)
+}
+
+pub struct FileBin {
+    pub classes: &'static [SecClass],
+    /// Compact classification stream from `PreClass`. When present, the
+    /// placement scatter can leave the pre-filled Dropped entries alone and
+    /// visit only sections which classification said could be placed.
+    pub active_secs: Option<ActiveSet>,
+    pub chunks: Chunks,
+    pub stack_exec: bool,
+    /// Section indices classified Merge / Property / RiscvAttrs, so the
+    /// serial fold visits them directly instead of re-scanning every class
+    /// of every file (a full pass over all sections in the link).
+    pub merge_secs: &'static [u32],
+    pub special_secs: &'static [u32],
+    /// Init/fini-array contributors compacted during classification.
+    pub priority_secs: &'static [u32],
+    /// Sections with SHF_LINK_ORDER: their output order has to follow the
+    /// order of the sections they point at, so layout needs to know which
+    /// they are.
+    pub link_order_secs: &'static [u32],
+    pub has_eh_frame: bool,
+}
+
+/// Classify one file's sections and pack its placed sections into per-output-
+/// name chunks. Pure per-file work — runs in parallel across files.
+pub fn classify_file(
+    file_idx: usize,
+    obj: &ObjectFile,
+    comdat_mask: Option<&[bool]>,
+    strip_debug: bool,
+    deletions: &Deletions,
+    incremental: bool,
+    script: Option<&bald_script::Sections>,
+) -> Result<&'static mut FileBin> {
+    let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
+    // The FileBin is built IN the arena from the start: its inline chunk
+    // array makes it ~500 bytes, and building it on the stack then moving it
+    // into `arena_box` at the end was a per-file memcpy on the profile.
+    // `classes` stays a local mutable slice during the loop (the field would
+    // alias it) and is attached at the end.
+    let fb = bald_input::arena_box(FileBin {
+        classes: &[],
+        active_secs: None,
+        chunks: Chunks::new(),
+        stack_exec: false,
+        merge_secs: &[],
+        special_secs: &[],
+        priority_secs: &[],
+        link_order_secs: &[],
+        has_eh_frame: false,
+    });
+    // Arena-backed at full section capacity (a few dozen bytes of slack per
+    // file) instead of heap Vecs: these are 0–2 entries for almost every
+    // file, and the empty-Vec first-push malloc plus the eventual free was a
+    // measurable per-file cost. The slices live as long as the link, like
+    // every other arena table.
+    let merge_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
+    let mut merge_n = 0usize;
+    let special_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
+    let mut special_n = 0usize;
+    let mut priority_secs: Vec<u32> = Vec::new();
+    let mut link_order_secs: Vec<u32> = Vec::new();
+    for (shndx, shdr) in obj.sections.iter().enumerate() {
+        if name_irrelevant_type(shdr.sh_type) {
+            continue;
+        }
+        if comdat_mask.is_some_and(|m| m[shndx]) {
+            if shdr.sh_flags & SHF_EXECINSTR != 0 && obj.section_name(shdr) == b".note.GNU-stack" {
+                fb.stack_exec = true;
+            }
+            continue;
+        }
+        let in_name = match obj.section_name(shdr) {
+            n if n.starts_with(b".zdebug_")
+                && obj
+                    .decompressed
+                    .is_some_and(|m| m.contains_key(&(shndx as u32))) =>
+            {
+                let renamed = [b".debug_", &n[b".zdebug_".len()..]].concat();
+                Box::leak(renamed.into_boxed_slice()) as &'static [u8]
+            }
+            n => n,
+        };
+        if !is_placed(shdr, in_name, strip_debug) {
+            if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                fb.stack_exec = true;
+            }
+            classes[shndx] = SecClass::Dropped;
+            continue;
+        }
+        // Where a script sends this section (see `prepass_file`).
+        let placed = match script {
+            Some(sc) => sc.place(obj.name, in_name, shdr.sh_flags),
+            None => None,
+        };
+        if placed == Some(bald_script::Place::Discard) {
+            classes[shndx] = SecClass::Dropped;
+            continue;
+        }
+        let claimed = matches!(placed, Some(bald_script::Place::Into { .. }));
+        if !claimed
+            && shdr.sh_flags & SHF_MERGE != 0
+            && is_mergeable(
+                shdr,
+                obj.section_bytes(shndx)?,
+                !obj.relas_for(shndx)?.is_empty(),
+            )
+        {
+            classes[shndx] = SecClass::Merge;
+            merge_buf[merge_n] = shndx as u32;
+            merge_n += 1;
+            continue;
+        }
+        if in_name == b".note.gnu.property" {
+            classes[shndx] = SecClass::Property;
+            special_buf[special_n] = shndx as u32;
+            special_n += 1;
+            continue;
+        }
+        if in_name == b".riscv.attributes" {
+            classes[shndx] = SecClass::RiscvAttrs;
+            special_buf[special_n] = shndx as u32;
+            special_n += 1;
+            continue;
+        }
+        if in_name == b".eh_frame"
+            || (in_name.starts_with(b".eh_frame") && in_name.get(9) == Some(&b'.'))
+        {
+            classes[shndx] = SecClass::EhFrame;
+            fb.has_eh_frame = true;
+            continue;
+        }
+        let (name, rank) = match placed {
+            Some(bald_script::Place::Into { name, rank, .. }) => (name, rank),
+            _ => (output_name_from(obj.name, in_name), ORPHAN_RANK),
+        };
+        if script.is_none() && (name == b".init_array" || name == b".fini_array") {
+            priority_secs.push(shndx as u32);
+        }
+        if shdr.sh_flags & SHF_LINK_ORDER != 0 {
+            link_order_secs.push(shndx as u32);
+        }
+        let (sec_size, align) = obj.section_geometry(shndx);
+        let sec_size = sec_size - deletions.total(file_idx as u32, shndx as u32);
+        if !align.is_power_of_two() {
+            bail!(
+                "{}: section alignment {} is not a power of two",
+                obj.name,
+                align
+            );
+        }
+        // Files contribute to a handful of output names; a linear scan beats
+        // a hash map at this size.
+        // Pointer identity first: `output_name` returns interned constants,
+        // so repeat names in a file compare in two instructions.
+        let ci = match fb
+            .chunks
+            .as_slice()
+            .iter()
+            .position(|c| (std::ptr::eq(c.name, name) || c.name == name) && c.rank == rank)
+        {
+            Some(ci) => ci,
+            None => fb.chunks.push(Chunk {
+                name,
+                rank,
+                first_flags: shdr.sh_flags,
+                wx: 0,
+                sh_type: shdr.sh_type,
+                size: 0,
+                align: 1,
+            }),
+        };
+        let c = &mut fb.chunks.as_mut_slice()[ci];
+        c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+        if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
+            c.sh_type = shdr.sh_type;
+        }
+        c.align = c.align.max(align);
+        c.size = align_up(c.size, align);
+        anyhow::ensure!(
+            c.size <= u32::MAX as u64,
+            "{}: sections named {} exceed 4GiB in one object",
+            obj.name,
+            String::from_utf8_lossy(c.name)
+        );
+        classes[shndx] = SecClass::Normal {
+            chunk: ci as u32,
+            rel: c.size as u32,
+        };
+        c.size += if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, c.name) {
+            incremental_slot(sec_size)
+        } else {
+            sec_size
+        };
+    }
+    // Arena-boxed: FileBin carries an inline chunk array, and letting the
+    // fallible parallel collect shuffle ~half-KB values through its merge
+    // buffers measured as megabytes of memcpy.
+    fb.classes = classes;
+    fb.merge_secs = &merge_buf[..merge_n];
+    fb.special_secs = &special_buf[..special_n];
+    let priority_buf = bald_input::arena_slice_zeroed(priority_secs.len());
+    priority_buf.copy_from_slice(&priority_secs);
+    fb.priority_secs = priority_buf;
+    let link_order_buf = bald_input::arena_slice_zeroed(link_order_secs.len());
+    link_order_buf.copy_from_slice(&link_order_secs);
+    fb.link_order_secs = link_order_buf;
+    Ok(fb)
+}

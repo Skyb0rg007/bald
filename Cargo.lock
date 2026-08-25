@@ -489,6 +489,7 @@ dependencies = [
  "bald-elf",
  "bald-input",
  "bald-layout-bin-attrs",
+ "bald-layout-bin-classify",
  "bald-layout-bin-merge-core",
  "bald-layout-bin-merge-scan",
  "bald-layout-bin-names",
@@ -510,6 +511,22 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-input",
+]
+
+[[package]]
+name = "bald-layout-bin-classify"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-bin-merge-core",
+ "bald-layout-bin-merge-scan",
+ "bald-layout-bin-names",
+ "bald-layout-bin-script",
+ "bald-layout-types",
+ "bald-script",
+ "rayon",
 ]
 
 [[package]]
