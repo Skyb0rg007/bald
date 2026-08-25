@@ -320,10 +320,10 @@ pub fn parse_dylib(path: &Path, cputype: i32) -> Result<MachoDylib> {
 }
 
 pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> Result<MachoDylib> {
-    let data = if is_fat(&whole) {
-        fat_slice(&name, &whole, cputype)?
+    let data = if is_fat(whole) {
+        fat_slice(name, whole, cputype)?
     } else {
-        &whole[..]
+        whole
     };
     if filetype(data) != MH_DYLIB {
         bail!("{name}: not a Mach-O dylib");

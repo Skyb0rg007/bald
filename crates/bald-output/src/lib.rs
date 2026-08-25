@@ -2753,7 +2753,7 @@ impl LayoutPrepopulate {
             let rc = unsafe { libc::fstatvfs(file.as_raw_fd(), stat.as_mut_ptr()) };
             let available = if rc == 0 {
                 let stat = unsafe { stat.assume_init() };
-                (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64)
+                stat.f_bavail.saturating_mul(stat.f_frsize)
             } else {
                 0
             };

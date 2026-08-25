@@ -454,7 +454,7 @@ pub fn link(
                     globals.insert(name, def);
                 }
                 Some(_) => {
-                    bail!("duplicate symbol: {}", String::from_utf8_lossy(&name));
+                    bail!("duplicate symbol: {}", String::from_utf8_lossy(name));
                 }
                 None => {
                     if sym.is_weak_def() {
@@ -542,7 +542,7 @@ pub fn link(
                 .or_else(|| {
                     commons
                         .contains_key(real.as_bytes())
-                        .then(|| real.as_bytes())
+                        .then_some(real.as_bytes())
                 });
             if let Some(target) = common_target {
                 globals.insert(as_name.as_bytes(), Def::Common { addr: 0 });
