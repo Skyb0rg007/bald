@@ -797,6 +797,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin",
  "bald-layout-dyn",
+ "bald-layout-emit-relocs",
  "bald-layout-script-order",
  "bald-layout-script-pass",
  "bald-layout-types",
@@ -1076,6 +1077,17 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-layout-types",
  "bald-resolve",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-emit-relocs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-types",
  "rustc-hash",
 ]
 

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -7,6 +7,7 @@ use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
 use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
+pub use bald_layout_assign_sections::validate_elf_program_header_count;
 use bald_layout_assign_sections::{Prepared, prepare};
 use bald_layout_assign_symbols::{
     GlobalPrep, GlobalPrepRequest, collect_global_records, compact_global_records, prepare_globals,
@@ -18,15 +19,6 @@ use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
 pub type SectionFold = ((u32, u32), (u32, u32));
-
-pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
-    if program_headers >= u64::from(u16::MAX) {
-        bail!(
-            "too many program headers ({program_headers}); extended program-header numbering is not supported"
-        );
-    }
-    Ok(())
-}
 
 pub fn assign_addresses(
     files: &[FileRef],

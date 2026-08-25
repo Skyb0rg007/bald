@@ -1,0 +1,78 @@
+//! Plan the output relocation sections requested by `--emit-relocs`.
+
+use anyhow::Result;
+use rustc_hash::FxHashMap;
+
+use bald_elf::{Arch, REL32_SIZE, Rela, SHF_INFO_LINK, SHT_REL, SHT_RELA};
+use bald_input_types::FileRef;
+use bald_layout_types::{Deletions, MERGE_SEC, OutputSection, Placement};
+
+pub fn plan_sections(
+    enabled: bool,
+    arch: Arch,
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+    outsecs: &mut Vec<OutputSection>,
+    deletions: &Deletions,
+) -> Result<Vec<(u32, u32, usize)>> {
+    if !enabled {
+        return Ok(Vec::new());
+    }
+
+    let mut counts: FxHashMap<u32, usize> = FxHashMap::default();
+    for (fi, obj) in files.iter().enumerate() {
+        for (shndx, placement) in placements[fi].iter().enumerate() {
+            // Merged and rebuilt sections have no linear input-to-output
+            // offset map, so their relocation records cannot be rewritten.
+            if placement.out_sec >= MERGE_SEC {
+                continue;
+            }
+            let relas = obj.relas_for(shndx)?;
+            let count = match deletions.section(fi as u32, shndx as u32) {
+                None => relas.len(),
+                Some(section) => relas
+                    .iter()
+                    .filter(|rela| !section.erased(rela.r_offset))
+                    .count(),
+            };
+            if count != 0 {
+                *counts.entry(placement.out_sec).or_default() += count;
+            }
+        }
+    }
+
+    let mut targets: Vec<(u32, usize)> = counts.into_iter().collect();
+    targets.sort_unstable();
+    Ok(targets
+        .into_iter()
+        .map(|(target, count)| {
+            // i386 emits REL. Calling the section `.rela.*` while filling it
+            // with eight-byte entries would mislead every downstream reader.
+            let (prefix, entsize, sh_type) = if arch.is_32bit() {
+                (b".rel".as_slice(), REL32_SIZE, SHT_REL)
+            } else {
+                (b".rela".as_slice(), size_of::<Rela>() as u64, SHT_RELA)
+            };
+            let name: &'static [u8] = Box::leak(
+                [prefix, outsecs[target as usize].name]
+                    .concat()
+                    .into_boxed_slice(),
+            );
+            let index = outsecs.len() as u32;
+            outsecs.push(OutputSection {
+                name,
+                // SHF_INFO_LINK: sh_info names the section these relocate.
+                flags: SHF_INFO_LINK,
+                sh_type,
+                align: arch.word_size(),
+                size: count as u64 * entsize,
+                entsize,
+                addr: 0,
+                lma: 0,
+                offset: 0,
+                rank: 0,
+            });
+            (index, target, count)
+        })
+        .collect())
+}

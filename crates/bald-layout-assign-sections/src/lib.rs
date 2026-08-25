@@ -82,7 +82,7 @@ fn is_relro(name: &[u8], now: bool) -> bool {
     ) || (now && name == b".got.plt")
 }
 
-fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
+pub fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     if program_headers >= u64::from(u16::MAX) {
         bail!(
             "too many program headers ({program_headers}); extended program-header numbering is not supported"
@@ -166,74 +166,16 @@ pub fn prepare(
         eh_hdr_sec,
         got_sec,
     } = shape;
-    // --- `--emit-relocs`: one `.rela.<name>` per output section that had
-    // relocated input in it. They are created here, before the ordering, so
-    // they take file offsets and section headers like any other non-alloc
-    // section; the entries themselves are built once the addresses and the
-    // symbol table are final.
-    let emit_reloc_secs: Vec<(u32, u32, usize)> = if opts.emit_relocs {
-        let mut counts: FxHashMap<u32, usize> = FxHashMap::default();
-        for (fi, obj) in files.iter().enumerate() {
-            for (shndx, p) in placements[fi].iter().enumerate() {
-                // A merged or rebuilt section (SHF_MERGE, .eh_frame) has no
-                // linear map from input offset to output offset, so its
-                // relocations cannot be rewritten; ld's own output for them
-                // is not reproducible here either.
-                if p.out_sec >= MERGE_SEC {
-                    continue;
-                }
-                let relas = obj.relas_for(shndx)?;
-                // A relocation whose instruction relaxation deleted has
-                // nothing left to describe, and is not emitted; the section
-                // is sized without it (see the entry loop below).
-                let n = match deletions.section(fi as u32, shndx as u32) {
-                    None => relas.len(),
-                    Some(sd) => relas.iter().filter(|r| !sd.erased(r.r_offset)).count(),
-                };
-                if n != 0 {
-                    *counts.entry(p.out_sec).or_default() += n;
-                }
-            }
-        }
-        let mut targets: Vec<(u32, usize)> = counts.into_iter().collect();
-        targets.sort_unstable();
-        targets
-            .into_iter()
-            .map(|(target, n)| {
-                // i386 emits REL, and the name has to say so: a reader that
-                // finds `.rela.text` holding eight-byte entries is being
-                // lied to, and `arch/x86/tools/relocs` is exactly such a
-                // reader.
-                let (prefix, entsize, sh_type) = if arch.is_32bit() {
-                    (b".rel".as_slice(), bald_elf::REL32_SIZE, SHT_REL)
-                } else {
-                    (b".rela".as_slice(), size_of::<Rela>() as u64, SHT_RELA)
-                };
-                let name: &'static [u8] = Box::leak(
-                    [prefix, outsecs[target as usize].name]
-                        .concat()
-                        .into_boxed_slice(),
-                );
-                let idx = outsecs.len() as u32;
-                outsecs.push(OutputSection {
-                    name,
-                    // SHF_INFO_LINK: sh_info names the section these relocate.
-                    flags: SHF_INFO_LINK,
-                    sh_type,
-                    align: arch.word_size(),
-                    size: n as u64 * entsize,
-                    entsize,
-                    addr: 0,
-                    lma: 0,
-                    offset: 0,
-                    rank: 0,
-                });
-                (idx, target, n)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // Create relocation output sections before ordering so they receive file
+    // offsets and section headers like every other non-allocated section.
+    let emit_reloc_secs = bald_layout_emit_relocs::plan_sections(
+        opts.emit_relocs,
+        arch,
+        files,
+        &placements,
+        &mut outsecs,
+        deletions,
+    )?;
 
     // --- Order sections and group into segments.
     for osec in &mut outsecs {
