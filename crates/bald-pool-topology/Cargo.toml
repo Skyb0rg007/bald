@@ -1,0 +1,7 @@
+[package]
+name = "bald-pool-topology"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libc.workspace = true

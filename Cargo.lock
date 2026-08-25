@@ -548,8 +548,15 @@ dependencies = [
 name = "bald-pool"
 version = "0.1.0"
 dependencies = [
- "libc",
+ "bald-pool-topology",
  "rayon",
+]
+
+[[package]]
+name = "bald-pool-topology"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

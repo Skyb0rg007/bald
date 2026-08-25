@@ -4,5 +4,5 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-libc.workspace = true
+bald-pool-topology = { path = "../bald-pool-topology" }
 rayon.workspace = true
