@@ -471,6 +471,7 @@ dependencies = [
  "bald-eh-frame",
  "bald-elf",
  "bald-input",
+ "bald-layout-assign",
  "bald-layout-bin",
  "bald-layout-dyn",
  "bald-layout-relax",
@@ -480,6 +481,25 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-types",
  "bald-layout-veneer",
+ "bald-resolve",
+ "bald-script",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-assign"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-bin",
+ "bald-layout-dyn",
+ "bald-layout-script-order",
+ "bald-layout-script-pass",
+ "bald-layout-types",
  "bald-resolve",
  "bald-script",
  "rayon",
