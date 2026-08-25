@@ -891,7 +891,7 @@ impl OutputSection {
 #[derive(Debug)]
 pub enum Command {
     Assign(Assign),
-    Output(OutputSection),
+    Output(Box<OutputSection>),
     /// `/DISCARD/ : { ... }`
     Discard(Vec<InputSpec>),
     /// `ASSERT(cond, "message");` between output sections.
@@ -1242,7 +1242,7 @@ impl Sections {
     /// The output section description of this name, if the script has one.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
         self.commands.iter().find_map(|c| match c {
-            Command::Output(os) if os.name_bytes == name => Some(os),
+            Command::Output(os) if os.name_bytes == name => Some(os.as_ref()),
             _ => None,
         })
     }
@@ -1270,6 +1270,9 @@ pub struct NoCrossRefs {
     pub to_only: bool,
     pub sections: Vec<String>,
 }
+
+/// Callback used to load a file named by an `INCLUDE` command.
+pub type IncludeLoader<'a> = dyn Fn(&str) -> Result<String, String> + 'a;
 
 /// A parsed linker script.
 #[derive(Debug, Default)]
@@ -1310,7 +1313,7 @@ impl Script {
     /// Parse a script, resolving `INCLUDE "file"` through `load`.
     pub fn parse_with(
         text: &str,
-        load: Option<&dyn Fn(&str) -> Result<String, String>>,
+        load: Option<&IncludeLoader<'_>>,
     ) -> Result<Script, String> {
         let mut st = State::default();
         let mut acc = Acc::default();
@@ -1494,7 +1497,7 @@ struct Parser<'a> {
     st: &'a mut State,
     /// How to read an INCLUDEd file. None refuses INCLUDE, which is what a
     /// caller with no filesystem to resolve against wants.
-    load: Option<&'a dyn Fn(&str) -> Result<String, String>>,
+    load: Option<&'a IncludeLoader<'a>>,
     /// This parser is an INCLUDE inside a SECTIONS block: its commands end
     /// with the file, not with a closing brace.
     include_eof: bool,
@@ -2115,7 +2118,7 @@ impl<'a> Parser<'a> {
                     }
                     self.pos = save;
                     let name = self.word()?;
-                    out.push(Command::Output(self.output_section(name)?));
+                    out.push(Command::Output(Box::new(self.output_section(name)?)));
                 }
             }
         }
@@ -2193,7 +2196,7 @@ impl<'a> Parser<'a> {
             });
         }
         for m in members {
-            out.push(Command::Output(m));
+            out.push(Command::Output(Box::new(m)));
         }
         // The symbols ld provides for copying an overlay into place.
         for name in names {
