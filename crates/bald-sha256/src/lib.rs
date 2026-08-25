@@ -139,7 +139,6 @@ pub fn sha256(msg: &[u8]) -> [u8; 32] {
 #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
 #[target_feature(enable = "sha,sse2,ssse3,sse4.1")]
 // The whole body is SHA/SSE intrinsics; the caller guarantees the features.
-#[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     #[cfg(target_arch = "x86")]
     use std::arch::x86::*;
@@ -172,8 +171,13 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     ];
 
     // Load H0 and shuffle into the {a,b,e,f} / {c,d,g,h} layout.
-    let abcd = _mm_loadu_si128(H0.as_ptr() as *const __m128i);
-    let efgh = _mm_loadu_si128(H0.as_ptr().add(4) as *const __m128i);
+    // SAFETY: H0 contains both complete 128-bit lanes.
+    let (abcd, efgh) = unsafe {
+        (
+            _mm_loadu_si128(H0.as_ptr() as *const __m128i),
+            _mm_loadu_si128(H0.as_ptr().add(4) as *const __m128i),
+        )
+    };
     let tmp = _mm_shuffle_epi32(abcd, 0xB1); // CDAB
     let shuf_efgh = _mm_shuffle_epi32(efgh, 0x1B); // HGFE
     let mut state0 = _mm_alignr_epi8(tmp, shuf_efgh, 8); // ABEF
@@ -182,12 +186,15 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     let block = |state0: &mut __m128i, state1: &mut __m128i, p: *const u8| {
         let save0 = *state0;
         let save1 = *state1;
-        let mut m = [
-            _mm_shuffle_epi8(_mm_loadu_si128(p as *const __m128i), mask),
-            _mm_shuffle_epi8(_mm_loadu_si128(p.add(16) as *const __m128i), mask),
-            _mm_shuffle_epi8(_mm_loadu_si128(p.add(32) as *const __m128i), mask),
-            _mm_shuffle_epi8(_mm_loadu_si128(p.add(48) as *const __m128i), mask),
-        ];
+        // SAFETY: every invocation supplies a complete 64-byte block.
+        let mut m = unsafe {
+            [
+                _mm_shuffle_epi8(_mm_loadu_si128(p as *const __m128i), mask),
+                _mm_shuffle_epi8(_mm_loadu_si128(p.add(16) as *const __m128i), mask),
+                _mm_shuffle_epi8(_mm_loadu_si128(p.add(32) as *const __m128i), mask),
+                _mm_shuffle_epi8(_mm_loadu_si128(p.add(48) as *const __m128i), mask),
+            ]
+        };
         for (g, &round_constant) in k.iter().enumerate() {
             let c = g & 3;
             let msg = _mm_add_epi32(m[c], round_constant);
@@ -213,7 +220,8 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     let full = msg.len() & !63;
     let mut off = 0;
     while off < full {
-        block(&mut state0, &mut state1, msg.as_ptr().add(off));
+        // SAFETY: `off` starts a complete block within `msg`.
+        block(&mut state0, &mut state1, unsafe { msg.as_ptr().add(off) });
         off += 64;
     }
     // Tail + padding in a stack buffer (see the scalar path).
@@ -227,7 +235,8 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     tail[total - 8..total].copy_from_slice(&bitlen.to_be_bytes());
     let mut t = 0;
     while t < total {
-        block(&mut state0, &mut state1, tail.as_ptr().add(t));
+        // SAFETY: `total` is one or two complete blocks in `tail`.
+        block(&mut state0, &mut state1, unsafe { tail.as_ptr().add(t) });
         t += 64;
     }
 
@@ -237,8 +246,11 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
     let abcd = _mm_blend_epi16(tmp, s1, 0xF0); // DCBA -> a b c d
     let efgh = _mm_alignr_epi8(s1, tmp, 8); // e f g h
     let mut h = [0u32; 8];
-    _mm_storeu_si128(h.as_mut_ptr() as *mut __m128i, abcd);
-    _mm_storeu_si128(h.as_mut_ptr().add(4) as *mut __m128i, efgh);
+    // SAFETY: h contains both complete 128-bit lanes.
+    unsafe {
+        _mm_storeu_si128(h.as_mut_ptr() as *mut __m128i, abcd);
+        _mm_storeu_si128(h.as_mut_ptr().add(4) as *mut __m128i, efgh);
+    }
     let mut out = [0u8; 32];
     for (i, v) in h.iter().enumerate() {
         out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
@@ -254,28 +266,34 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "sha2,neon")]
 // The whole body is SHA/NEON intrinsics; the caller guarantees the features.
-#[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
     use std::arch::aarch64::*;
 
-    let mut state0 = vld1q_u32(H0.as_ptr()); // a b c d
-    let mut state1 = vld1q_u32(H0.as_ptr().add(4)); // e f g h
+    // SAFETY: H0 contains both complete 128-bit lanes.
+    let (mut state0, mut state1) =
+        unsafe { (vld1q_u32(H0.as_ptr()), vld1q_u32(H0.as_ptr().add(4))) }; // a b c d / e f g h
 
     let block = |state0: &mut uint32x4_t, state1: &mut uint32x4_t, p: *const u8| {
         let abcd = *state0;
         let efgh = *state1;
         // Load each 16-byte lane and byte-swap to big-endian words.
-        let mut m = [
-            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p))),
-            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(16)))),
-            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(32)))),
-            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(48)))),
-        ];
+        // SAFETY: every invocation supplies a complete 64-byte block.
+        let mut m = unsafe {
+            [
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(16)))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(32)))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(48)))),
+            ]
+        };
         // Two round-constant buffers, consumed two groups after being produced.
-        let mut tmp = [
-            vaddq_u32(m[0], vld1q_u32(K.as_ptr())),
-            vaddq_u32(m[1], vld1q_u32(K.as_ptr().add(4))),
-        ];
+        // SAFETY: K contains all 64 round constants.
+        let mut tmp = unsafe {
+            [
+                vaddq_u32(m[0], vld1q_u32(K.as_ptr())),
+                vaddq_u32(m[1], vld1q_u32(K.as_ptr().add(4))),
+            ]
+        };
         for g in 0..16usize {
             let t = tmp[g & 1];
             // Groups 0..12 schedule the words used four groups later.
@@ -294,7 +312,9 @@ unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
             // Prepare the constant buffer for the group two ahead (until then).
             if g < 14 {
                 let cur = g & 3;
-                tmp[g & 1] = vaddq_u32(m[(cur + 2) & 3], vld1q_u32(K.as_ptr().add((g + 2) * 4)));
+                // SAFETY: g < 14 keeps this four-word load within K.
+                let constants = unsafe { vld1q_u32(K.as_ptr().add((g + 2) * 4)) };
+                tmp[g & 1] = vaddq_u32(m[(cur + 2) & 3], constants);
             }
         }
         *state0 = vaddq_u32(*state0, abcd);
@@ -304,7 +324,8 @@ unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
     let full = msg.len() & !63;
     let mut off = 0;
     while off < full {
-        block(&mut state0, &mut state1, msg.as_ptr().add(off));
+        // SAFETY: `off` starts a complete block within `msg`.
+        block(&mut state0, &mut state1, unsafe { msg.as_ptr().add(off) });
         off += 64;
     }
     // Tail + padding in a stack buffer (see the scalar path).
@@ -318,13 +339,17 @@ unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
     tail[total - 8..total].copy_from_slice(&bitlen.to_be_bytes());
     let mut t = 0;
     while t < total {
-        block(&mut state0, &mut state1, tail.as_ptr().add(t));
+        // SAFETY: `total` is one or two complete blocks in `tail`.
+        block(&mut state0, &mut state1, unsafe { tail.as_ptr().add(t) });
         t += 64;
     }
 
     let mut h = [0u32; 8];
-    vst1q_u32(h.as_mut_ptr(), state0);
-    vst1q_u32(h.as_mut_ptr().add(4), state1);
+    // SAFETY: h contains both complete 128-bit lanes.
+    unsafe {
+        vst1q_u32(h.as_mut_ptr(), state0);
+        vst1q_u32(h.as_mut_ptr().add(4), state1);
+    }
     let mut out = [0u8; 32];
     for (i, v) in h.iter().enumerate() {
         out[i * 4..i * 4 + 4].copy_from_slice(&v.to_be_bytes());
