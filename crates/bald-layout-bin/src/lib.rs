@@ -5526,6 +5526,8 @@ fn place_first(
     }
 }
 
+type InputSectionId = (u32, u32);
+type CallGraphEdge = (InputSectionId, InputSectionId, u64);
 
 /// The call graph over input SECTIONS, aggregated from every source the link
 /// was given.
@@ -5539,11 +5541,11 @@ fn collect_call_graph(
     resolution: &bald_resolve::Resolution,
     opts: &Options,
     placements: &[&'static mut [Placement]],
-) -> Vec<((u32, u32), (u32, u32), u64)> {
+) -> Vec<CallGraphEdge> {
     // A symbol's defining section, following the resolution for globals: a
     // profile records the call as the compiler saw it, and the definition
     // that won may be in another object entirely.
-    let section_of_sym = |file: usize, sym: usize| -> Option<(u32, u32)> {
+    let section_of_sym = |file: usize, sym: usize| -> Option<InputSectionId> {
         let obj = &files[file];
         let sym_ref = if sym >= obj.first_global {
             let slot = sym - obj.first_global;
@@ -5558,14 +5560,14 @@ fn collect_call_graph(
         let shndx = files[sym_ref.0].sym_real_shndx(sym_ref.1)?;
         Some((sym_ref.0 as u32, shndx))
     };
-    let live = |sec: (u32, u32)| -> bool {
+    let live = |sec: InputSectionId| -> bool {
         placements
             .get(sec.0 as usize)
             .and_then(|f| f.get(sec.1 as usize))
             .is_some_and(|p| p.out_sec < MERGE_SEC)
     };
-    let mut edges: FxHashMap<((u32, u32), (u32, u32)), u64> = FxHashMap::default();
-    let mut add = |from: (u32, u32), to: (u32, u32), weight: u64| {
+    let mut edges: FxHashMap<(InputSectionId, InputSectionId), u64> = FxHashMap::default();
+    let mut add = |from: InputSectionId, to: InputSectionId, weight: u64| {
         if from == to || weight == 0 || !live(from) || !live(to) {
             return;
         }
@@ -5627,7 +5629,7 @@ fn collect_call_graph(
     // The text form, which a build without instrumented objects can write by
     // hand or generate from a profile.
     for (from, to, weight) in &opts.call_graph_order {
-        let lookup = |name: &str| -> Option<(u32, u32)> {
+        let lookup = |name: &str| -> Option<InputSectionId> {
             match resolution.lookup(name.as_bytes())?.def {
                 bald_resolve::Definition::Section(r) => {
                     let shndx = files[r.file as usize].sym_real_shndx(r.sym as usize)?;
@@ -5642,7 +5644,7 @@ fn collect_call_graph(
     }
     // Deterministic order in, deterministic order out: the clustering reads
     // the edges in sequence and its merges depend on it.
-    let mut out: Vec<((u32, u32), (u32, u32), u64)> =
+    let mut out: Vec<CallGraphEdge> =
         edges.into_iter().map(|((f, t), w)| (f, t, w)).collect();
     out.sort_unstable_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
     out
@@ -5654,12 +5656,12 @@ fn collect_call_graph(
 /// answer.
 fn write_symbol_order(
     path: &std::path::Path,
-    order: &[(u32, u32)],
+    order: &[InputSectionId],
     files: &[FileRef],
     resolution: &bald_resolve::Resolution,
 ) -> Result<()> {
     use std::io::Write as _;
-    let mut by_section: FxHashMap<(u32, u32), Vec<&[u8]>> = FxHashMap::default();
+    let mut by_section: FxHashMap<InputSectionId, Vec<&[u8]>> = FxHashMap::default();
     for global in &resolution.globals {
         if let bald_resolve::Definition::Section(r) = global.def
             && let Some(shndx) = files[r.file as usize].sym_real_shndx(r.sym as usize)
