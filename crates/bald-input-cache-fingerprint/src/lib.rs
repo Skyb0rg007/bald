@@ -86,7 +86,6 @@ pub struct SecFp {
     pub rela: Option<(usize, usize)>,
 }
 
-/// One FDE's pc_range field in an input .eh_frame section.
 /// One FDE record's boundaries in an input .eh_frame section.
 #[derive(Clone, Copy, PartialEq)]
 pub struct FdeRec {
@@ -121,10 +120,10 @@ pub fn eh_records(sec: &[u8]) -> Option<(u64, Vec<FdeRec>)> {
         if len == 0 {
             break; // terminator
         }
-        if len == u32::MAX as usize || pos + 4 + len > sec.len() || len < 4 {
+        let end = pos.checked_add(4)?.checked_add(len)?;
+        if len == u32::MAX as usize || end > sec.len() || len < 4 {
             return None;
         }
-        let end = pos + 4 + len;
         let is_cie = rd_u32(sec, pos + 4) == 0;
         h = fnv1a_bytes(h ^ (pos as u64) ^ ((end as u64) << 32), &[is_cie as u8]);
         if is_cie {
@@ -196,7 +195,12 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
     if e_type != 1 || matches!(arch, Arch::Riscv64 | Arch::X86) {
         return None;
     }
-    let shoff = rd_u64(data, 0x28) as usize;
+    if u16::from_le_bytes([data[0x3a], data[0x3b]]) as usize
+        != std::mem::size_of::<bald_elf::Shdr>()
+    {
+        return None;
+    }
+    let shoff = usize::try_from(rd_u64(data, 0x28)).ok()?;
     let shnum = u16::from_le_bytes([data[0x3c], data[0x3d]]) as usize;
     let shstrndx = u16::from_le_bytes([data[0x3e], data[0x3f]]) as usize;
     let sh_bytes = shnum.checked_mul(64).and_then(|n| shoff.checked_add(n))?;
@@ -208,8 +212,8 @@ pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
         let sh = shdr(i);
         let sh_type = u32::from_le_bytes(sh[4..8].try_into().unwrap());
         let sh_flags = rd_u64(sh, 8);
-        let off = rd_u64(sh, 24) as usize;
-        let size = rd_u64(sh, 32) as usize;
+        let off = usize::try_from(rd_u64(sh, 24)).ok()?;
+        let size = usize::try_from(rd_u64(sh, 32)).ok()?;
         if sh_type == SHT_NOBITS_ {
             return Some((sh_type, sh_flags, 0, 0));
         }
@@ -694,4 +698,30 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         jobs,
         blob,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_elf64(shentsize: u16) -> Vec<u8> {
+        let mut data = vec![0; 128];
+        data[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        data[16..18].copy_from_slice(&(1u16).to_le_bytes());
+        data[18..20].copy_from_slice(&(62u16).to_le_bytes());
+        data[0x28..0x30].copy_from_slice(&(64u64).to_le_bytes());
+        data[0x3a..0x3c].copy_from_slice(&shentsize.to_le_bytes());
+        data[0x3c..0x3e].copy_from_slice(&(1u16).to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn accepts_fixed_width_elf64_section_headers() {
+        assert!(fingerprint(&minimal_elf64(64)).is_some());
+    }
+
+    #[test]
+    fn rejects_wrong_elf64_section_header_size() {
+        assert!(fingerprint(&minimal_elf64(32)).is_none());
+    }
 }

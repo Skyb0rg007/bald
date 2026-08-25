@@ -179,7 +179,14 @@ fn scan_member_impl(
     if data.len() < 64 || data[..4] != ELF_MAGIC {
         bail!("{name}: not an ELF object");
     }
-    let shoff = rd_u64(0x28)? as usize;
+    if data[4] != ELFCLASS64 {
+        bail!("{name}: unsupported ELF class {}", data[4]);
+    }
+    if data[5] != ELFDATA2LSB {
+        bail!("{name}: only little-endian ELF is supported");
+    }
+    let shoff = usize::try_from(rd_u64(0x28)?)
+        .with_context(|| format!("{name}: section table offset is too large"))?;
     // e_shnum == 0 means the real count is in section 0's sh_size (the
     // >64k-section extension) — same rule the full parse applies; without
     // it a giant member would summarize as having no symbols and surface
@@ -262,9 +269,25 @@ fn scan_member_impl(
     let mut meta: &'static [GsymMeta] = &[];
     if let Some(i) = symtab_shndx {
         let sh = shdr(i);
-        let sym_off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
-        let sym_count = (u64::from_le_bytes(sh[32..40].try_into().unwrap()) / 24) as usize;
+        let sym_off = usize::try_from(u64::from_le_bytes(sh[24..32].try_into().unwrap()))
+            .with_context(|| format!("{name}: symbol table offset is too large"))?;
+        let sym_size = usize::try_from(u64::from_le_bytes(sh[32..40].try_into().unwrap()))
+            .with_context(|| format!("{name}: symbol table size is too large"))?;
+        let sym_entsize = u64::from_le_bytes(sh[56..64].try_into().unwrap());
+        if sym_entsize != std::mem::size_of::<Sym>() as u64 {
+            bail!(
+                "{name}: invalid symbol table entry size {sym_entsize} (expected {})",
+                std::mem::size_of::<Sym>()
+            );
+        }
+        if !sym_size.is_multiple_of(std::mem::size_of::<Sym>()) {
+            bail!("{name}: symbol table is not a whole number of entries");
+        }
+        let sym_count = sym_size / std::mem::size_of::<Sym>();
         let first_global = u32::from_le_bytes(sh[44..48].try_into().unwrap()) as usize;
+        if first_global > sym_count {
+            bail!("{name}: symbol table first-global index out of range");
+        }
         // The whole symbol table must fit in the member, or a malformed
         // sh_size would drive `reserve` (below) into a multi-terabyte
         // allocation that aborts the process instead of erroring.
@@ -294,7 +317,7 @@ fn scan_member_impl(
         // slice bounds checks the byte-at-offset reads incurred. This loop runs
         // over the globals of every archive member, so the saving compounds.
         let symtab = &data[sym_off..sym_off + sym_count * 24];
-        let nglobals = sym_count.saturating_sub(first_global);
+        let nglobals = sym_count - first_global;
         let sym_slots = arena_slice_uninit::<LazySym>(nglobals);
         let globals = arena_slice_zeroed::<GsymMeta>(nglobals);
         for (gi, e) in symtab.chunks_exact(24).skip(first_global).enumerate() {
@@ -328,7 +351,7 @@ fn scan_member_impl(
             sym_slots[gi].write(summary);
         }
         // SAFETY: `chunks_exact(24)` has `sym_count` entries, skipping the
-        // clamped `first_global` leaves exactly `nglobals`, and the loop
+        // validated `first_global` leaves exactly `nglobals`, and the loop
         // initialized the correspondingly indexed slot on every iteration.
         syms = unsafe {
             std::slice::from_raw_parts(sym_slots.as_ptr().cast::<LazySym>(), sym_slots.len())
@@ -336,4 +359,67 @@ fn scan_member_impl(
         meta = globals;
     }
     Ok((syms, meta, lto, !lto || !prefer_lto_symbols))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error_message(data: &'static [u8]) -> String {
+        match scan_member_retained("bad.o", data) {
+            Ok(_) => panic!("malformed object was accepted"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    fn elf_with_symtab(first_global: u32, sym_size: u64, sym_entsize: u64) -> &'static [u8] {
+        const SHOFF: usize = 64;
+        const SHNUM: usize = 3;
+        const SYMOFF: usize = SHOFF + SHNUM * 64;
+        let mut data = vec![0; SYMOFF + sym_size as usize + 1];
+        data[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
+        data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
+        data[0x3c..0x3e].copy_from_slice(&(SHNUM as u16).to_le_bytes());
+
+        let sym = SHOFF + 64;
+        data[sym + 4..sym + 8].copy_from_slice(&SHT_SYMTAB.to_le_bytes());
+        data[sym + 24..sym + 32].copy_from_slice(&(SYMOFF as u64).to_le_bytes());
+        data[sym + 32..sym + 40].copy_from_slice(&sym_size.to_le_bytes());
+        data[sym + 40..sym + 44].copy_from_slice(&(2u32).to_le_bytes());
+        data[sym + 44..sym + 48].copy_from_slice(&first_global.to_le_bytes());
+        data[sym + 56..sym + 64].copy_from_slice(&sym_entsize.to_le_bytes());
+
+        let strtab = SHOFF + 128;
+        data[strtab + 4..strtab + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
+        data[strtab + 24..strtab + 32]
+            .copy_from_slice(&((SYMOFF + sym_size as usize) as u64).to_le_bytes());
+        data[strtab + 32..strtab + 40].copy_from_slice(&(1u64).to_le_bytes());
+        Box::leak(data.into_boxed_slice())
+    }
+
+    #[test]
+    fn accepts_well_formed_empty_global_symbol_table() {
+        let data = elf_with_symtab(1, 24, 24);
+        let (symbols, _, _, _) = scan_member_retained("valid.o", data).unwrap();
+        assert!(symbols.is_empty());
+    }
+
+    #[test]
+    fn rejects_first_global_past_symbol_table() {
+        let data = elf_with_symtab(2, 24, 24);
+        assert!(error_message(data).contains("first-global index out of range"));
+    }
+
+    #[test]
+    fn rejects_partial_symbol_entry() {
+        let data = elf_with_symtab(1, 25, 24);
+        assert!(error_message(data).contains("whole number of entries"));
+    }
+
+    #[test]
+    fn rejects_wrong_symbol_entry_size() {
+        let data = elf_with_symtab(1, 24, 16);
+        assert!(error_message(data).contains("invalid symbol table entry size"));
+    }
 }
