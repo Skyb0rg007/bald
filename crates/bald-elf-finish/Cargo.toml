@@ -15,7 +15,7 @@ bald-elf-post = { path = "../bald-elf-post" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-gc = { path = "../bald-gc" }
 bald-icf = { path = "../bald-icf" }
-bald-input = { path = "../bald-input" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout = { path = "../bald-layout" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-types = { path = "../bald-layout-types" }

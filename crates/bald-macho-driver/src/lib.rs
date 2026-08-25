@@ -4,7 +4,10 @@ use anyhow::Result;
 use bald_archive_extract as archive_extract;
 use bald_args as args;
 use bald_fast_relink::cached_fast_relink;
-use bald_input as input;
+use bald_input_archive as archive;
+use bald_input_cache as cache;
+use bald_input_load::{mmap_input, mmap_input_meta};
+use bald_input_storage::par_collect_ok;
 use bald_macho as macho;
 use bald_macho_input as macho_input;
 use bald_macho_link as macho_layout;
@@ -52,7 +55,7 @@ fn find_lib(
             if p.exists() {
                 return Some(p);
             }
-            input::cache::note_miss(&p);
+            cache::note_miss(&p);
         }
     }
     None
@@ -85,7 +88,7 @@ fn find_framework(
             if cand.exists() {
                 return Some(cand);
             }
-            input::cache::note_miss(&cand);
+            cache::note_miss(&cand);
         }
     }
     None
@@ -299,8 +302,8 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
     // Only the Null verdict is honoured. A Patch verdict describes an
     // ELF-shaped in-place edit of the output and there is no Mach-O patcher,
     // so it falls through to the full link.
-    input::cache::init_for_output(&args.output);
-    if matches!(cached_fast_relink(args), input::cache::FastVerdict::Null) {
+    cache::init_for_output(&args.output);
+    if matches!(cached_fast_relink(args), cache::FastVerdict::Null) {
         // The verdict rests on the output's size, mtime, inode and device —
         // none of which a `chmod` touches, since that moves ctime only. So an
         // output whose executable bit was cleared would be left that way, and
@@ -415,7 +418,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                 // _meta rather than plain mmap: it records the file in the
                 // null-link ledger with the identity the next invocation
                 // re-checks. Without that the fast path above can never fire.
-                let data: &'static [u8] = input::mmap_input_meta(path)?.0;
+                let data: &'static [u8] = mmap_input_meta(path)?.0;
                 // A universal file is an index, not an input: unwrap it to the
                 // slice for this target and classify THAT. The slice may be an
                 // object, a dylib, or (as in libclang_rt.osx.a) a whole ar
@@ -432,14 +435,14 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     Ok(Loaded::Dylib(path.clone(), DylibKind::Tbd, *weak, data))
                 } else if macho_input::filetype(data) == macho::MH_DYLIB {
                     Ok(Loaded::Dylib(path.clone(), DylibKind::Binary, *weak, data))
-                } else if data.starts_with(input::archive::ARCHIVE_MAGIC)
-                    || data.starts_with(input::archive::THIN_MAGIC)
+                } else if data.starts_with(archive::ARCHIVE_MAGIC)
+                    || data.starts_with(archive::THIN_MAGIC)
                 {
                     // A linker leaks by design (see bald-input): the members
                     // borrow the archive's bytes for the rest of the process.
-                    let thin = data.starts_with(input::archive::THIN_MAGIC);
+                    let thin = data.starts_with(archive::THIN_MAGIC);
                     let name: &'static str = String::leak(path.display().to_string());
-                    let members = input::archive::parse_archive(name, data, thin)?;
+                    let members = archive::parse_archive(name, data, thin)?;
                     // A member built with -flto is BITCODE, not Mach-O. Parsing
                     // it as Mach-O fails the whole link ("not a 64-bit Mach-O
                     // object"), which is what any static library built with LTO
@@ -451,7 +454,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                         .into_iter()
                         .map(|m| (m.name.to_string(), m.data))
                         .collect();
-                    let parsed = input::par_collect_ok(
+                    let parsed = par_collect_ok(
                         mach.into_par_iter()
                             // m.data already borrows the archive's mapping.
                             .map(|m| macho_input::parse_bytes(m.name.to_string(), m.data)),
@@ -484,7 +487,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     )?))
                 }
             });
-        input::par_collect_ok(pending)?
+        par_collect_ok(pending)?
     };
 
     let mut objects = Vec::with_capacity(loaded.len());
@@ -558,7 +561,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
             if let Some(p) = resolved
                 && seen.insert(p.display().to_string())
             {
-                let data = input::mmap_input(&p)?;
+                let data = mmap_input(&p)?;
                 let kind = if macho_input::is_tbd(data) {
                     DylibKind::Tbd
                 } else {
@@ -863,7 +866,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
                     Ok(d)
                 }
             });
-        input::par_collect_ok(pending)?
+        par_collect_ok(pending)?
     };
     // -sectcreate contents, read before the link so a missing file fails here
     // rather than half way through writing the output.

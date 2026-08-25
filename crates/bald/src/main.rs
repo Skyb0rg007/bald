@@ -43,7 +43,7 @@ fn main() {
     // --verbose: the banner first, then every open the link attempts.
     if parsed.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
-        bald_input::verbose_opens();
+        bald_input_load::verbose_opens();
     }
     // --print-output-format: the name of what this link would write.
     // -w/--no-warnings, before anything can warn.
@@ -54,7 +54,7 @@ fn main() {
     // a -l resolved to, so the recording starts before any input is opened.
     // --reproduce needs the same list, for the same reason.
     if parsed.dependency_file.is_some() || parsed.reproduce.is_some() {
-        bald_input::record_dependencies();
+        bald_input_load::record_dependencies();
     }
     // --remap-inputs: installed before the first open, since that is what it
     // rewrites. The glob is the same matcher version scripts and
@@ -71,7 +71,7 @@ fn main() {
                 )
             })
             .collect();
-        bald_input::set_input_remap(Box::new(move |path: &std::path::Path| {
+        bald_input_load::set_input_remap(Box::new(move |path: &std::path::Path| {
             let name = path.to_string_lossy();
             rules
                 .iter()
@@ -170,8 +170,8 @@ fn main() {
         }
         (strict ^ parsed.aux_hash, rename ^ parsed.aux_hash)
     };
-    bald_input::cache::set_args_hash(args_hash);
-    bald_input::cache::set_rename_identity(rename_args_hash);
+    bald_input_cache::set_args_hash(args_hash);
+    bald_input_cache::set_rename_identity(rename_args_hash);
     // Preserve the coordinator's startup resources before a measurement-enabled
     // fork. RUSAGE_SELF resets in the child, although the phase wall clock
     // deliberately starts at process entry. Without this offset the first
@@ -354,15 +354,15 @@ fn main() {
             for p in output::take_deferred_unlinks() {
                 let _ = std::fs::remove_file(p);
             }
-            if bald_input::cache::needs_direct_inputs() {
-                bald_input::cache::set_direct_inputs(direct_input_paths(&parsed).collect());
+            if bald_input_cache::needs_direct_inputs() {
+                bald_input_cache::set_direct_inputs(direct_input_paths(&parsed).collect());
             }
             // Refresh the warm-relink hash cache — also in the lingering
             // child, so no link ever pays the write on its critical path.
             // persist() rewrites when inputs or args changed; otherwise it
             // just re-stamps the output's identity for the null-link path.
-            bald_input::cache::persist();
-            bald_input::cache::finalize_output();
+            bald_input_cache::persist();
+            bald_input_cache::finalize_output();
         }
         Err(e) => {
             eprintln!("bald: {e:#}");
@@ -415,7 +415,7 @@ fn link(
             let mut timer = Timer::new(
                 args.stats || std::env::var_os("BALD_STATS").is_some(),
                 false,
-                &bald_input::ARENA_TOTAL,
+                &bald_input_storage::ARENA_TOTAL,
             );
             return bald_macho_driver::link(args, &mut timer);
         }
@@ -459,7 +459,7 @@ fn write_side_reports(args: &args::Args, argv: &[&'static str]) -> Result<()> {
             path,
             &args.output,
             &args.aux_files,
-            bald_input::dependencies(),
+            bald_input_load::dependencies(),
             argv,
             env!("CARGO_PKG_VERSION"),
             |file, error| {

@@ -217,7 +217,7 @@ pub fn finish_link_expanded(
         .map(|file| file.e_flags);
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
     let e_flags = if arch == bald_elf::Arch::Riscv64 {
-        bald_input::merge_riscv_eflags(object_flags.chain(dso_flags))?
+        bald_input_types::merge_riscv_eflags(object_flags.chain(dso_flags))?
     } else {
         object_flags.chain(dso_flags).next().unwrap_or(0)
     };

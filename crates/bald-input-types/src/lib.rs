@@ -3,6 +3,37 @@ use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use bald_input_name::{c_str, c_str_hash, c_str_hash2};
 
+/// Merge RISC-V processor flags according to the ELF psABI. Capability bits
+/// accumulate, while fields that select an incompatible calling convention
+/// must match. Unknown bits are deliberately treated as ABI selectors: until
+/// their merge rule is known, accepting a disagreement would be unsafe.
+pub fn merge_riscv_eflags(flags: impl IntoIterator<Item = u32>) -> Result<u32> {
+    let union_mask = EF_RISCV_RVC | EF_RISCV_TSO;
+    let abi_mask = EF_RISCV_FLOAT_ABI | EF_RISCV_RVE | EF_RISCV_RV64ILP32;
+    let mut flags = flags.into_iter();
+    let Some(first) = flags.next() else {
+        return Ok(0);
+    };
+    let mut merged = first;
+    for next in flags {
+        if (first ^ next) & EF_RISCV_FLOAT_ABI != 0 {
+            bail!("incompatible RISC-V floating-point ABIs in input files");
+        }
+        if (first ^ next) & EF_RISCV_RVE != 0 {
+            bail!("cannot link RISC-V base and embedded ABIs together");
+        }
+        if (first ^ next) & EF_RISCV_RV64ILP32 != 0 {
+            bail!("cannot link RISC-V LP64 and RV64ILP32 ABIs together");
+        }
+        let known = union_mask | abi_mask;
+        if (first ^ next) & !known != 0 {
+            bail!("incompatible unknown RISC-V ELF header flags");
+        }
+        merged |= next & union_mask;
+    }
+    Ok(merged)
+}
+
 /// The --incremental slot rule (see bald-layout-bin::incremental_slot,
 /// which delegates here). Lives in this lowest-layer crate because the
 /// cache's size-drift patcher must recompute the exact same quantized

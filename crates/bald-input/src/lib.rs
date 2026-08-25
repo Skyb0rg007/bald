@@ -28,50 +28,6 @@ use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 use bald_args::{Input, InputKind};
 use bald_elf::*;
 
-/// Merge RISC-V processor flags according to the ELF psABI. Capability bits
-/// accumulate, while fields that select an incompatible calling convention
-/// must match. Unknown bits are deliberately treated as ABI selectors: until
-/// their merge rule is known, accepting a disagreement would be unsafe.
-pub fn merge_riscv_eflags(flags: impl IntoIterator<Item = u32>) -> Result<u32> {
-    let union_mask = EF_RISCV_RVC | EF_RISCV_TSO;
-    let abi_mask = EF_RISCV_FLOAT_ABI | EF_RISCV_RVE | EF_RISCV_RV64ILP32;
-    let mut flags = flags.into_iter();
-    let Some(first) = flags.next() else {
-        return Ok(0);
-    };
-    let mut merged = first;
-    for next in flags {
-        if (first ^ next) & EF_RISCV_FLOAT_ABI != 0 {
-            bail!("incompatible RISC-V floating-point ABIs in input files");
-        }
-        if (first ^ next) & EF_RISCV_RVE != 0 {
-            bail!("cannot link RISC-V base and embedded ABIs together");
-        }
-        if (first ^ next) & EF_RISCV_RV64ILP32 != 0 {
-            bail!("cannot link RISC-V LP64 and RV64ILP32 ABIs together");
-        }
-        let known = union_mask | abi_mask;
-        if (first ^ next) & !known != 0 {
-            bail!("incompatible unknown RISC-V ELF header flags");
-        }
-        merged |= next & union_mask;
-    }
-    Ok(merged)
-}
-
-/// Processor-specific flags for the output image/object.
-pub fn merged_e_flags(files: &[FileRef], arch: Arch) -> Result<u32> {
-    let matching = files
-        .iter()
-        .filter(|f| f.e_machine == arch.e_machine())
-        .map(|f| f.e_flags);
-    if arch == Arch::Riscv64 {
-        merge_riscv_eflags(matching)
-    } else {
-        Ok(matching.into_iter().next().unwrap_or(0))
-    }
-}
-
 /// Cast a byte range of `data` to a slice of `T`, validating bounds. Never
 /// fails on alignment: if the range is already naturally aligned (the common
 /// case, and always so for command-line objects and aligned archive members)
