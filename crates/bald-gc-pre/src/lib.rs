@@ -10,7 +10,9 @@ use rayon::prelude::*;
 use std::sync::atomic::Ordering;
 
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input_cache as cache;
+use bald_input_storage::{arena_slice_zeroed, par_collect_ok};
+use bald_input_types::{FileRef, ObjectFile};
 
 pub const SHF_GNU_RETAIN: u64 = 1 << 21;
 
@@ -43,7 +45,7 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
 /// the same bitmap in their existing section walk, so only cache hits pay this
 /// pass (and avoid serially repeating it after resolution).
 fn collectable_sections(obj: &ObjectFile) -> &'static [u64] {
-    let out = bald_input::arena_slice_zeroed::<u64>(obj.sections.len().div_ceil(64));
+    let out = arena_slice_zeroed::<u64>(obj.sections.len().div_ceil(64));
     for (si, shdr) in obj.sections.iter().enumerate() {
         if shdr.sh_flags & (SHF_ALLOC | SHF_MERGE) != SHF_ALLOC {
             continue;
@@ -270,9 +272,9 @@ fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
         collectable: &'static [u64],
         merge_refs: Vec<MergeRef>,
     }
-    let decode = |obj: &bald_input::ObjectFile| -> Option<FilePre> {
-        let blob = bald_input::cache::gcpre(obj.name)?;
-        let p = bald_input::cache::GcPreParts::decode(
+    let decode = |obj: &ObjectFile| -> Option<FilePre> {
+        let blob = cache::gcpre(obj.name)?;
+        let p = cache::GcPreParts::decode(
             blob,
             obj.sections.len(),
             obj.symbols.len().div_ceil(64),
@@ -300,11 +302,11 @@ fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
         })
     };
     let per_file: Vec<FilePre> =
-        bald_input::par_collect_ok(files.par_iter().map(|obj| -> Result<FilePre> {
+        par_collect_ok(files.par_iter().map(|obj| -> Result<FilePre> {
             if let Some(fp) = decode(obj) {
-                bald_input::cache::record_gcpre(
+                cache::record_gcpre(
                     obj.name,
-                    bald_input::cache::GcPreParts {
+                    cache::GcPreParts {
                         edges: fp.edges.0,
                         offsets: fp.edges.1,
                         referenced: fp.referenced,
@@ -317,18 +319,18 @@ fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
                 return Ok(fp);
             }
             let nsec = obj.sections.len();
-            let offsets = bald_input::arena_slice_zeroed::<u32>(nsec + 1);
-            let referenced = bald_input::arena_slice_zeroed::<u64>(obj.symbols.len().div_ceil(64));
+            let offsets = arena_slice_zeroed::<u32>(nsec + 1);
+            let referenced = arena_slice_zeroed::<u64>(obj.symbols.len().div_ceil(64));
             let total = obj.alloc_rela_count;
             if dbg {
                 edge_capacity.fetch_add(total, Ordering::Relaxed);
             }
-            let edges = bald_input::arena_slice_zeroed::<u64>(total);
+            let edges = arena_slice_zeroed::<u64>(total);
             let mut n = 0usize;
             let mut merge_refs: Vec<MergeRef> = Vec::new();
             let mut fdes: Vec<u32> = Vec::new();
             let mut pinned: Vec<u32> = Vec::new();
-            let collectable = bald_input::arena_slice_zeroed::<u64>(nsec.div_ceil(64));
+            let collectable = arena_slice_zeroed::<u64>(nsec.div_ceil(64));
             let mut filt_keys = [std::mem::MaybeUninit::<u64>::uninit(); 32];
             let mut filt_stamps = [usize::MAX; 32];
             for (si, shdr) in obj.sections.iter().enumerate() {
@@ -573,15 +575,15 @@ fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
             // one slot per referenced global — a couple of MB, cache-resident
             // in the drain — instead of one per symbol (16MB of sparse,
             // fault-heavy slots on a mold-scale link).
-            let rank = bald_input::arena_slice_zeroed::<u32>(referenced.len() + 1);
+            let rank = arena_slice_zeroed::<u32>(referenced.len() + 1);
             rank_and_renumber(referenced, rank, &mut edges[..n]);
             let fdes_flat: &'static [u32] = {
-                let m = bald_input::arena_slice_zeroed::<u32>(fdes.len());
+                let m = arena_slice_zeroed::<u32>(fdes.len());
                 m.copy_from_slice(&fdes);
                 m
             };
             let pinned_flat: &'static [u32] = {
-                let m = bald_input::arena_slice_zeroed::<u32>(pinned.len());
+                let m = arena_slice_zeroed::<u32>(pinned.len());
                 m.copy_from_slice(&pinned);
                 m
             };
@@ -594,9 +596,9 @@ fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
                 collectable,
                 merge_refs,
             };
-            bald_input::cache::record_gcpre(
+            cache::record_gcpre(
                 obj.name,
-                bald_input::cache::GcPreParts {
+                cache::GcPreParts {
                     edges: fp.edges.0,
                     offsets: fp.edges.1,
                     referenced: fp.referenced,

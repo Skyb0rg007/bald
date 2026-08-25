@@ -9,7 +9,11 @@ use rayon::prelude::*;
 use rustc_hash::FxHasher;
 
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input_cache as cache;
+use bald_input_storage::{
+    arena_box, arena_slice_sparse_prefault, arena_slice_zeroed, par_collect_ok,
+};
+use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_merge_core::*;
 use bald_layout_bin_names::{is_placed, name_irrelevant_type, output_name};
 
@@ -101,7 +105,7 @@ fn bucket_by_shard<const SHARDS: usize, const OFFSETS: usize>(
     // every record merely to overwrite them below. At most one unaligned
     // trailing page remains for the scatter to touch. Volatile keeps these
     // deliberately dead byte stores from being removed before the scatter.
-    let sorted = bald_input::arena_slice_sparse_prefault::<FragScan>(v.len());
+    let sorted = arena_slice_sparse_prefault::<FragScan>(v.len());
     let mut cursor = offsets;
     let mut in_off = 0u32;
     for (fi, &FragStage { h, len }) in v.iter().enumerate() {
@@ -128,7 +132,7 @@ fn bucket_by_shard<const SHARDS: usize, const OFFSETS: usize>(
     // SAFETY: the counting scatter above initializes every slot exactly once.
     let sorted =
         unsafe { std::slice::from_raw_parts(sorted.as_ptr().cast::<FragScan>(), sorted.len()) };
-    (sorted, &*bald_input::arena_box(offsets))
+    (sorted, &*arena_box(offsets))
 }
 
 /// Phase 1 of SHF_MERGE dedup (parallel): split each mergeable section into
@@ -146,7 +150,7 @@ fn cached_merge_scan<const OFFSETS: usize>(
     obj: &ObjectFile,
     shndx: u32,
 ) -> Option<ScanSec<OFFSETS>> {
-    let blob = bald_input::cache::mergescan(obj.name)?;
+    let blob = cache::mergescan(obj.name)?;
     let section_len = obj.section_bytes(shndx as usize).ok()?.len() as u64;
     if blob.len() < 8 {
         return None;
@@ -458,7 +462,7 @@ fn scan_merge_section_obj<const SHARDS: usize, const OFFSETS: usize>(
     } else {
         let entsize = (shdr.sh_entsize as usize).max(1);
         let count = data.len() / entsize;
-        let v = bald_input::arena_slice_zeroed::<FragStage>(count);
+        let v = arena_slice_zeroed::<FragStage>(count);
         let mut counts = [0u32; SHARDS];
         for (i, slot) in v.iter_mut().enumerate() {
             let pos = i * entsize;
@@ -530,7 +534,7 @@ fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
             );
         }
         let sections =
-            bald_input::par_collect_ok(merge_inputs.par_iter().map(|&(file_idx, shndx)| {
+            par_collect_ok(merge_inputs.par_iter().map(|&(file_idx, shndx)| {
                 scan_merge_section_obj::<SHARDS, OFFSETS>(files[file_idx as usize], shndx)
             }))?;
         return Ok(ScannedSections {
@@ -540,7 +544,7 @@ fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
     }
 
     let (representatives, unique) = {
-        let keys: Vec<WholeKey> = bald_input::par_collect_ok(merge_inputs.par_iter().map(
+        let keys: Vec<WholeKey> = par_collect_ok(merge_inputs.par_iter().map(
             |&(file_idx, shndx)| -> Result<WholeKey> {
                 let obj = &files[file_idx as usize];
                 let shdr = &obj.sections[shndx as usize];
@@ -605,7 +609,7 @@ fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
     }
 
     let unique_scans: Vec<(ScanSec<OFFSETS>, bool)> =
-        bald_input::par_collect_ok(unique.par_iter().map(|&si| {
+        par_collect_ok(unique.par_iter().map(|&si| {
             let (file_idx, shndx) = merge_inputs[si as usize];
             scan_merge_section_obj::<SHARDS, OFFSETS>(files[file_idx as usize], shndx)
         }))?;
@@ -655,7 +659,7 @@ fn scan_merge_sections_large_pipelined(
             total_bytes as f64 / 1e6,
         );
     }
-    let sections = bald_input::par_collect_ok(merge_inputs.par_iter().map(
+    let sections = par_collect_ok(merge_inputs.par_iter().map(
         |&(file_idx, shndx)| -> Result<LargeScan> {
             if let Some(&loaded_idx) = loaded_indices.get(file_idx as usize)
                 && let Some(scan) = pipeline.get(loaded_idx, shndx)

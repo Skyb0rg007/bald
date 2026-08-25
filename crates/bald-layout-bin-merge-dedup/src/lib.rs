@@ -4,7 +4,9 @@ use anyhow::Result;
 use hashbrown::HashTable;
 use rayon::prelude::*;
 
-use bald_input::FileRef;
+use bald_input_cache as cache;
+use bald_input_storage::arena_slice_sparse_prefault;
+use bald_input_types::FileRef;
 use bald_layout_bin_classify::{PreClass, PreSec};
 use bald_layout_bin_merge_core::*;
 use bald_layout_bin_merge_scan::{
@@ -112,12 +114,12 @@ fn record_and_strip<const OFFSETS: usize>(
     merge_inputs: &[(u32, u32)],
     scanned: ScannedSections<OFFSETS>,
 ) -> DedupScans<OFFSETS> {
-    bald_input::cache::record_mergescan_batch(
+    cache::record_mergescan_batch(
         merge_inputs.iter().zip(scanned.sections.iter()).map(
             |(&(file_idx, shndx), &(sec, hit))| {
                 (
                     files[file_idx as usize].name,
-                    bald_input::cache::MergeScanSec {
+                    cache::MergeScanSec {
                         shndx,
                         nfrags: sec.0.len() as u32,
                         offsets: bytemuck::cast_slice(&sec.1[..]),
@@ -265,7 +267,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
             // The shard writers below scatter by content hash. Prefault the
             // destination sequentially without filling values that every
             // fragment write will replace.
-            Some(bald_input::arena_slice_sparse_prefault::<MergeFrag>(
+            Some(arena_slice_sparse_prefault::<MergeFrag>(
                 scanned[si].0.len(),
             ))
         })

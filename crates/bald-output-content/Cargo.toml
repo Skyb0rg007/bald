@@ -9,7 +9,8 @@ bytemuck.workspace = true
 libc.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-input = { path = "../bald-input" }
+bald-input-cache = { path = "../bald-input-cache" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }
 bald-output-build = { path = "../bald-output-build" }
@@ -17,4 +18,3 @@ bald-output-code-fill = { path = "../bald-output-code-fill" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-resolve = { path = "../bald-resolve" }
-

@@ -1,4 +1,4 @@
-use bald_input as input;
+use bald_input_types as input;
 use bald_link_lto as lto;
 use bald_output as output;
 use bald_route as route;

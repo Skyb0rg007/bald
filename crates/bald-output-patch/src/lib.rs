@@ -231,7 +231,7 @@ fn patched_exec_ranges(map: &[u8]) -> (Arch, Vec<(usize, usize)>) {
 }
 
 /// Incremental stage 2: apply a shape-preserving patch to the existing
-/// output (see bald_input::cache's fingerprint section). For each drifted
+/// output (see bald_input_cache's fingerprint section). For each drifted
 /// section: save the previously APPLIED bytes over every relocation
 /// window, copy the new input bytes into the section's recorded slot, and
 /// restore the windows — with the link-visible state byte-identical, the
@@ -239,7 +239,7 @@ fn patched_exec_ranges(map: &[u8]) -> (Arch, Vec<(usize, usize)>) {
 /// there. A content-hash build-id is then recomputed over the whole file
 /// with the descriptor zeroed, replicating the full link's hash-then-write
 /// order.
-pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan) -> Result<()> {
+pub fn patch_output(path: &std::path::Path, plan: &bald_input_cache::PatchPlan) -> Result<()> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -263,7 +263,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
             map[from..to].fill(0);
         }
     };
-    use bald_input::cache::PatchMode;
+    use bald_input_cache::PatchMode;
     for pf in &plan.files {
         for sec in &pf.secs {
             if sec.out_off == u64::MAX && !matches!(sec.mode, PatchMode::FieldWrites { .. }) {
@@ -332,7 +332,7 @@ pub fn patch_output(path: &std::path::Path, plan: &bald_input::cache::PatchPlan)
                     // has already reduced target relocation numbers to raw
                     // integer semantics; instruction relocations never get
                     // here.
-                    use bald_input::cache::PatchReloc;
+                    use bald_input_cache::PatchReloc;
                     let mut writes: Vec<(usize, u64, u32)> = Vec::with_capacity(transplants.len());
                     for &(old_off, new_off, kind) in transplants {
                         let delta = old_off as i64 - new_off as i64;

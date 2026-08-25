@@ -2,7 +2,8 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_cache as cache;
+use bald_input_types::FileRef;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, FragMap, GotTarget, Layout, MERGE_SEC};
 use bald_output_apply::{Job, apply_relocations, write32};
 use bald_output_build::align_up;
@@ -372,7 +373,7 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
                 // it now overlaps the independent dynamic/eh and metadata arms,
                 // and stages 2/3 plus the temporary flat job vector disappear.
                 let run_fresh_jobs = || {
-                    let record = bald_input::cache::enabled();
+                    let record = cache::enabled();
                     let run_file = |file_idx: usize, obj: FileRef| {
                         let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
                         for (shndx, shdr) in obj.sections.iter().enumerate() {
@@ -407,7 +408,7 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
                             run_job(&job, None);
                         }
                         if record && !file_jobs.is_empty() {
-                            bald_input::cache::record_jobs(obj.name, file_jobs);
+                            cache::record_jobs(obj.name, file_jobs);
                         }
                     };
                     // The indexed walk preserves useful output-page locality, but a

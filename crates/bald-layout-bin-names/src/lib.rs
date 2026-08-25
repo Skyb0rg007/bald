@@ -1,7 +1,7 @@
 //! Input-section naming, filtering, and warning policy.
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::{FileRef, incremental_slot_of};
 
 /// Map an input section name to its output section name (mold-style binning).
 /// --incremental: the padded slot a section of `size` bytes occupies, so a
@@ -14,7 +14,7 @@ use bald_input::FileRef;
 /// honest full relink. Deterministic: repeated incremental links are
 /// byte-identical.
 pub fn incremental_slot(size: u64) -> u64 {
-    bald_input::incremental_slot_of(size)
+    incremental_slot_of(size)
 }
 
 /// Which sections get incremental slack: executable PROGBITS whose OUTPUT

@@ -5,7 +5,8 @@
 use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_cache as cache;
+use bald_input_types::FileRef;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, Layout, MERGE_SEC};
 use bald_output_apply::{write32, write64};
 use bald_output_dyn_meta::{write_hash_tables, write_version_tables};
@@ -59,7 +60,7 @@ pub fn write_dynamic(
     // symbol gets an (input sym -> dynsym entry) slot, so the patcher can
     // repair an exported symbol's st_size in place — and treat absence as
     // proof a symbol isn't exported.
-    let recording = bald_input::cache::incremental_recording();
+    let recording = cache::incremental_recording();
     let mut dynsym_slots: Vec<Vec<(u32, u32)>> = if recording {
         vec![Vec::new(); files.len()]
     } else {
@@ -202,10 +203,10 @@ pub fn write_dynamic(
     };
     out[dynsym.offset as usize..dynsym.offset as usize + bytes.len()].copy_from_slice(bytes);
     if recording {
-        bald_input::cache::record_dynsym_base(dynsym.offset);
+        cache::record_dynsym_base(dynsym.offset);
         for (i, slots) in dynsym_slots.into_iter().enumerate() {
             if !slots.is_empty() {
-                bald_input::cache::record_dynsym_slots(files[i].name, slots);
+                cache::record_dynsym_slots(files[i].name, slots);
             }
         }
     }

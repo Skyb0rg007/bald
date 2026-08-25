@@ -3,7 +3,8 @@
 use rayon::prelude::*;
 
 use bald_elf::*;
-use bald_input::{GsymMeta, LazySym, LoadedFile, RawInput};
+use bald_input_materialize::PreParsed;
+use bald_input_types::{GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
 use bald_resolve_types::{NSHARDS, build_wrap_rename, name_confirm, name_hash, same_name};
 
 /// Archive member extraction as a reachability fixpoint (mold's model).
@@ -32,7 +33,7 @@ pub fn select_live(files: &[LoadedFile], undefined: &[String], wrap: &[String]) 
 /// archive extraction or the pre-plugin raw inputs used to decide which lazy
 /// LTO members should ever reach the compiler.
 enum ExtractionView<'a> {
-    Object(&'a bald_input::ObjectFile),
+    Object(&'a ObjectFile),
     Summary {
         name: &'static str,
         data: &'static [u8],
@@ -130,8 +131,8 @@ pub fn select_live_raw_pipelined(
     files: &[RawInput],
     undefined: &[String],
     wrap: &[String],
-    pre: Option<&bald_input::PreParsed>,
-    on_parsed: Option<&(dyn Fn(usize, &'static bald_input::ObjectFile) + Sync)>,
+    pre: Option<&PreParsed>,
+    on_parsed: Option<&(dyn Fn(usize, &'static ObjectFile) + Sync)>,
     why: Option<&mut Vec<WhyExtract>>,
 ) -> Vec<bool> {
     debug_assert!(!files.iter().any(|file| matches!(file, RawInput::Lto(_))));
@@ -152,8 +153,8 @@ pub fn select_live_pipelined(
     files: &[LoadedFile],
     undefined: &[String],
     wrap: &[String],
-    pre: Option<&bald_input::PreParsed>,
-    on_parsed: Option<&(dyn Fn(usize, &'static bald_input::ObjectFile) + Sync)>,
+    pre: Option<&PreParsed>,
+    on_parsed: Option<&(dyn Fn(usize, &'static ObjectFile) + Sync)>,
     why: Option<&mut Vec<WhyExtract>>,
 ) -> Vec<bool> {
     select_live_inputs(files, undefined, wrap, pre, on_parsed, why)
@@ -163,8 +164,8 @@ fn select_live_inputs<T: ExtractionInput>(
     files: &[T],
     undefined: &[String],
     wrap: &[String],
-    pre: Option<&bald_input::PreParsed>,
-    on_parsed: Option<&(dyn Fn(usize, &'static bald_input::ObjectFile) + Sync)>,
+    pre: Option<&PreParsed>,
+    on_parsed: Option<&(dyn Fn(usize, &'static ObjectFile) + Sync)>,
     mut why: Option<&mut Vec<WhyExtract>>,
 ) -> Vec<bool> {
     // --why-extract. Off, this is one bool the branch predictor sees once

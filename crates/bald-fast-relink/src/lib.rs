@@ -2,38 +2,38 @@
 
 use anyhow::Result;
 use bald_args as args;
-use bald_input as input;
+use bald_input_cache as cache;
 use bald_output as output;
 use bald_timing::Timer;
 
 /// Finish a null/patch verdict, or return `None` when a full link is needed.
 pub fn complete_fast_relink(
-    verdict: input::cache::FastVerdict,
+    verdict: cache::FastVerdict,
     args: &args::Args,
     timer: &mut Timer,
 ) -> Option<Result<()>> {
     match verdict {
-        input::cache::FastVerdict::Null => {
-            input::cache::mark_recent_fast_relink();
+        cache::FastVerdict::Null => {
+            cache::mark_recent_fast_relink();
             timer.phase("null-link");
             Some(Ok(()))
         }
-        input::cache::FastVerdict::Patch(plan) => match output::patch_output(&args.output, &plan) {
+        cache::FastVerdict::Patch(plan) => match output::patch_output(&args.output, &plan) {
             Ok(()) => {
-                input::cache::commit_patch(&plan);
-                input::cache::mark_recent_fast_relink();
+                cache::commit_patch(&plan);
+                cache::mark_recent_fast_relink();
                 timer.phase("patch-link");
                 Some(Ok(()))
             }
             Err(error) => {
-                input::cache::cancel_fast_relink();
+                cache::cancel_fast_relink();
                 if args.stats {
                     eprintln!("bald: patch fell back to full link: {error}");
                 }
                 None
             }
         },
-        input::cache::FastVerdict::Full => None,
+        cache::FastVerdict::Full => None,
     }
 }
 
@@ -46,6 +46,6 @@ pub fn direct_input_paths(args: &args::Args) -> impl Iterator<Item = &'static st
         })
 }
 
-pub fn cached_fast_relink(args: &args::Args) -> input::cache::FastVerdict {
-    input::cache::fast_relink(&|| direct_input_paths(args).collect())
+pub fn cached_fast_relink(args: &args::Args) -> cache::FastVerdict {
+    cache::fast_relink(&|| direct_input_paths(args).collect())
 }

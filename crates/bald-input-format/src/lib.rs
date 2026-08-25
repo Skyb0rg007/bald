@@ -2,7 +2,7 @@
 
 use bald_args as args;
 use bald_coff as coff;
-use bald_input as input;
+use bald_input_archive as archive;
 use bald_macho_input as macho_input;
 #[cfg(test)]
 use bald_macho as macho;
@@ -43,10 +43,10 @@ fn recognized_input_format(data: &[u8]) -> Option<InputFormat> {
 /// names use the linker's process-lifetime borrowing model.
 fn archive_input_format(path: &std::path::Path) -> Option<InputFormat> {
     let data = std::fs::read(path).ok()?;
-    let thin = data.starts_with(input::archive::THIN_MAGIC);
+    let thin = data.starts_with(archive::THIN_MAGIC);
     let archive_path = String::leak(path.display().to_string());
     let data = Box::leak(data.into_boxed_slice());
-    if let Ok(members) = input::archive::parse_archive(archive_path, data, thin) {
+    if let Ok(members) = archive::parse_archive(archive_path, data, thin) {
         for member in members {
             if let Some(format) = recognized_input_format(member.data) {
                 return Some(format);
@@ -109,8 +109,8 @@ pub fn detect(args: &args::Args) -> InputFormat {
             continue;
         };
         let header = &header[..n];
-        if header.starts_with(input::archive::ARCHIVE_MAGIC)
-            || header.starts_with(input::archive::THIN_MAGIC)
+        if header.starts_with(archive::ARCHIVE_MAGIC)
+            || header.starts_with(archive::THIN_MAGIC)
         {
             first_archive.get_or_insert_with(|| path.to_path_buf());
             continue;
@@ -129,7 +129,7 @@ mod input_format_tests {
     use super::*;
 
     fn ar_with_member(body: &[u8]) -> Vec<u8> {
-        let mut archive = input::archive::ARCHIVE_MAGIC.to_vec();
+        let mut archive = archive::ARCHIVE_MAGIC.to_vec();
         let mut header = [b' '; 60];
         header[..4].copy_from_slice(b"x.o/");
         let size = body.len().to_string();

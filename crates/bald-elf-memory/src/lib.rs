@@ -1,7 +1,8 @@
 use anyhow::Result;
 use bald_args as args;
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
-use bald_input as input;
+use bald_input_storage as input_storage;
+use bald_input_types::FileRef;
 use bald_output as output;
 use bald_pool as pool;
 use rayon::prelude::*;
@@ -12,7 +13,7 @@ pub fn configure_compact_wide_arena(
     estimate: InputEstimate,
     expansion_workers: usize,
 ) {
-    input::configure_compact_wide_arena(
+    input_storage::configure_compact_wide_arena(
         expansion_workers > 32
             && args.inputs.len() <= 64
             && estimate
@@ -25,7 +26,7 @@ pub fn start_layout_prepopulate(
     args: &args::Args,
     link_workers: usize,
 ) -> Result<Option<output::LayoutPrepopulate>> {
-    input::configure_random_mmap_input(false);
+    input_storage::configure_random_mmap_input(false);
     if std::env::var_os("BALD_WRITE_STATS").is_some() {
         let sizes: Vec<u64> = args.inputs.iter().map(input_size_estimate).collect();
         let total = sizes.iter().copied().sum::<u64>();
@@ -109,7 +110,7 @@ pub fn start_layout_prepopulate(
         link_workers.min(8)
     };
     let prepared = output::LayoutPrepopulate::start(&args.output, mib << 20, prepopulate_workers)?;
-    input::configure_random_mmap_input(streaming_write && prepared.is_some());
+    input_storage::configure_random_mmap_input(streaming_write && prepared.is_some());
     Ok(prepared)
 }
 
@@ -294,7 +295,7 @@ pub fn early_sparse_prepopulate_mib(
     .then_some(50)
 }
 
-pub fn live_file_section_bytes(files: &[input::FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {
+pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>]) -> u64 {
     files
         .par_iter()
         .enumerate()

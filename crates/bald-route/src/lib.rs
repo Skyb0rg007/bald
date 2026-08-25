@@ -8,7 +8,7 @@
 
 use bald_args::{Args, DebugCompress, IcfArg, InputKind};
 use bald_elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHT_NOBITS, SHT_RELA};
-use bald_input::{FileRef, LoadedFile, RawInput};
+use bald_input_types::{FileRef, LoadedFile, RawInput};
 use bald_timing::PhaseSample;
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};

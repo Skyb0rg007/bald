@@ -8,7 +8,9 @@ anyhow.workspace = true
 bytemuck.workspace = true
 hashbrown.workspace = true
 rayon.workspace = true
-bald-input = { path = "../bald-input" }
+bald-input-cache = { path = "../bald-input-cache" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }

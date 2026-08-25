@@ -8,7 +8,8 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input_storage::par_collect_ok;
+use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_types::*;
 
 pub type InputSymbolId = (u32, u32);
@@ -26,7 +27,7 @@ pub fn relocation_globals(
     resolution: &bald_resolve::Resolution,
 ) -> Result<Vec<bool>> {
     let per_file: Vec<Vec<u32>> =
-        bald_input::par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
+        par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
             let mut named = Vec::new();
             for (shndx, p) in placements[fi].iter().enumerate() {
                 if p.out_sec == DROPPED {

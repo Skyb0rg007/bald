@@ -3,7 +3,9 @@
 use rayon::prelude::*;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_cache as cache;
+use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
+use bald_input_types::FileRef;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
 use bald_output_apply::{Job, apply_relocations};
 use bald_output_io::copy_bytes;
@@ -230,7 +232,7 @@ pub fn build_jobs(
     in_place_cursors: bool,
 ) -> (Vec<Job>, Vec<(u32, u32, u32)>) {
     let nsec = layout.outsecs.len();
-    let record = record && bald_input::cache::enabled();
+    let record = record && cache::enabled();
     #[derive(Clone, Copy)]
     struct StagedJob {
         shndx: u32,
@@ -247,8 +249,8 @@ pub fn build_jobs(
             // Most input sections do not become copy jobs. Leave the backing
             // table uninitialized and write the compact prefix once instead
             // of filling a slot per section before overwriting it.
-            let out = bald_input::arena_slice_uninit::<StagedJob>(obj.sections.len());
-            let counts = bald_input::arena_slice_zeroed::<u32>(nsec);
+            let out = arena_slice_uninit::<StagedJob>(obj.sections.len());
+            let counts = arena_slice_zeroed::<u32>(nsec);
             let mut n = 0usize;
             let mut file_jobs: Vec<(u32, u64, u64)> = Vec::new();
             for (shndx, shdr) in obj.sections.iter().enumerate() {
@@ -298,7 +300,7 @@ pub fn build_jobs(
                 }
             }
             if record && !file_jobs.is_empty() {
-                bald_input::cache::record_jobs(obj.name, file_jobs);
+                cache::record_jobs(obj.name, file_jobs);
             }
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.

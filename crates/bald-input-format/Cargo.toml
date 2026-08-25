@@ -7,7 +7,7 @@ edition.workspace = true
 bald-args = { path = "../bald-args" }
 bald-coff = { path = "../bald-coff" }
 bald-elf = { path = "../bald-elf" }
-bald-input = { path = "../bald-input" }
+bald-input-archive = { path = "../bald-input-archive" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-lto = { path = "../bald-macho-lto" }
 

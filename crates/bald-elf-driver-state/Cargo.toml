@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-dynamic = { path = "../bald-dynamic" }
 bald-gc = { path = "../bald-gc" }
-bald-input = { path = "../bald-input" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-link-lto = { path = "../bald-link-lto" }
 bald-lto = { path = "../bald-lto" }

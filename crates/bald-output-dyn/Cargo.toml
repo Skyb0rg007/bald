@@ -7,7 +7,8 @@ edition.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-input = { path = "../bald-input" }
+bald-input-cache = { path = "../bald-input-cache" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }
 bald-output-dyn-meta = { path = "../bald-output-dyn-meta" }

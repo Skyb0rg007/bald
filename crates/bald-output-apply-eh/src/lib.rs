@@ -2,7 +2,8 @@
 
 use anyhow::{Context, Result, bail};
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_cache as cache;
+use bald_input_types::FileRef;
 use bald_layout_types::Layout;
 use bald_output_apply_util::{check_i32, write32, write64};
 
@@ -96,7 +97,7 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
     // Incremental recording: remember where each FDE record landed in the
     // output so a later relink can copy a drifted FDE body (pc_range, CFI
     // deltas) in place.
-    let recording = bald_input::cache::incremental_recording();
+    let recording = cache::incremental_recording();
     let mut fde_slots: Vec<Vec<(u32, u64)>> = if recording {
         vec![Vec::new(); files.len()]
     } else {
@@ -196,7 +197,7 @@ pub fn write_eh_frame(out: &mut [u8], files: &[FileRef], layout: &Layout) -> Res
     if recording {
         for (i, slots) in fde_slots.into_iter().enumerate() {
             if !slots.is_empty() {
-                bald_input::cache::record_fde_slots(files[i].name, slots);
+                cache::record_fde_slots(files[i].name, slots);
             }
         }
     }

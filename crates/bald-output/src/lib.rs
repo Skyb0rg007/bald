@@ -8,7 +8,8 @@ use std::os::unix::io::AsRawFd;
 use std::path::Path;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_cache as cache;
+use bald_input_types::FileRef;
 use bald_layout_types::{Layout, shdr_size, sym_size};
 use bald_output_apply::write_eh_frame;
 pub use bald_output_build::compress_sections;
@@ -355,8 +356,8 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     // Patch support (--incremental): record where each input symbol's
     // output symtab entry lives, so a size-drift patch can repair st_size
     // in place. Only standalone objects with cache records keep theirs.
-    if bald_input::cache::incremental_recording() && !strip {
-        bald_input::cache::record_symtab_base(symtab_off, layout.dynamic.is_some());
+    if cache::incremental_recording() && !strip {
+        cache::record_symtab_base(symtab_off, layout.dynamic.is_some());
         let mut per_file: Vec<Vec<(u32, u32)>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {
@@ -372,7 +373,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         }
         for (fi, slots) in per_file.into_iter().enumerate() {
             if !slots.is_empty() {
-                bald_input::cache::record_symtab_slots(files[fi].name, slots);
+                cache::record_symtab_slots(files[fi].name, slots);
             }
         }
     }
@@ -806,7 +807,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
             .build_id
             .as_ref()
             .map_or(0, |b| b.len().min(bald_layout_types::BUILD_ID_LEN));
-        bald_input::cache::record_build_id(desc as u64, len as u32, kind);
+        cache::record_build_id(desc as u64, len as u32, kind);
         match &layout.build_id {
             // An explicit id is emitted verbatim; a hash id is a content hash
             // of the finished output, truncated to the style's length.

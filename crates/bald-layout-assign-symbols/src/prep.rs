@@ -115,7 +115,7 @@ pub fn prepare_globals(
     // repair a symbol in place, and --emit-relocs needs them to rewrite a
     // relocation against the output's symbol table.
     let record_origins =
-        emit_symtab && (bald_input::cache::incremental_recording() || opts.emit_relocs);
+        emit_symtab && (bald_input_cache::incremental_recording() || opts.emit_relocs);
     let mut sec_shndx = Vec::new();
     if emit_symtab {
         sec_shndx.resize(outsecs.len(), 0u16);
