@@ -5,9 +5,7 @@
 //! and sizes match `<mach-o/loader.h>` and `<mach-o/nlist.h>`; sizes are
 //! asserted in the tests at the bottom of this module.
 //!
-//! This is a reference table of the format's constants; some are not yet
-//! consumed by the (growing) Mach-O backend.
-#![allow(dead_code)]
+//! This is a reference table of the format's constants.
 
 use bytemuck::{Pod, Zeroable};
 

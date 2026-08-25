@@ -5,8 +5,6 @@
 //! relocations, CodeView/PDB debugging information, and MinGW-compatible
 //! import-library side outputs.
 
-#![allow(dead_code)]
-
 use bald_pe_import as import;
 pub use bald_pe_write_types::ExportSymbol;
 

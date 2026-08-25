@@ -4,8 +4,8 @@
 
 //! `__unwind_info` table. Dylibs may themselves import from other dylibs
 //! (two-level or flat load-time lookup). Thread-local variables are supported
-//! via a `__thread_ptrs` table and `__tlv_bootstrap` binds. Still to come:
-//! dyld chained fixups.
+//! via a `__thread_ptrs` table and `__tlv_bootstrap` binds. Modern arm64e
+//! outputs use dyld chained fixups.
 
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;

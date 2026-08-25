@@ -6,8 +6,6 @@
 //! are read field-by-field instead of cast, so no `repr(packed)` references
 //! are ever formed.
 
-#![allow(dead_code)]
-
 use anyhow::{Context, Result, bail};
 use bytemuck::{Pod, Zeroable};
 
