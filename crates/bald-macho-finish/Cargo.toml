@@ -19,3 +19,4 @@ bald-macho-reloc = { path = "../bald-macho-reloc" }
 bald-macho-sign = { path = "../bald-macho-sign" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }
 bald-macho-write = { path = "../bald-macho-write" }
+bald-output-view = { path = "../bald-output-view" }

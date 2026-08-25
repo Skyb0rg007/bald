@@ -9,18 +9,10 @@ use bald_output_apply::{Job, apply_relocations};
 use bald_output_io::copy_bytes;
 use bald_output_patch::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 use bald_output_synthetic::write as write_synthetic;
+use bald_output_view::SharedOutput;
 use bald_resolve::Resolution;
 
 const MERGE_OVERLAP_MIN_BYTES: u64 = 40 << 20;
-
-struct ContentView(*mut u8, usize);
-unsafe impl Sync for ContentView {}
-
-impl ContentView {
-    fn raw_parts(&self) -> (*mut u8, usize) {
-        (self.0, self.1)
-    }
-}
 
 pub struct ContentRequest<'a> {
     pub files: &'a [FileRef],
@@ -59,7 +51,7 @@ pub fn write_content(request: ContentRequest<'_>, out: &mut [u8]) -> Result<()> 
         dbg,
     } = request;
     let copy_err = std::sync::Mutex::new(None);
-    let content_view = ContentView(out.as_mut_ptr(), out.len());
+    let content_view = SharedOutput::new(out);
     let ct0 = std::time::Instant::now();
     let (ptr, len) = content_view.raw_parts();
     // SAFETY: this arm owns input content and its padding ranges.

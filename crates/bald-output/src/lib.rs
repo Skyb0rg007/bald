@@ -592,16 +592,9 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     // excluded from jobs (EH_FRAME_SEC). Both writers only read their own
     // output regions, so they can run CONCURRENTLY with the parallel copy:
     // serialized after it they added ~4-5 ms of one-core tail on a large
-    // link. The raw-pointer view hands each arm of the join its own full
+    // link. The shared output view hands each arm of the join its own full
     // slice; disjointness of the touched ranges is what makes this sound.
-    struct ContentView(*mut u8, usize);
-    unsafe impl Sync for ContentView {}
-    impl ContentView {
-        fn raw_parts(&self) -> (*mut u8, usize) {
-            (self.0, self.1)
-        }
-    }
-    let content_view = ContentView(content.as_mut_ptr(), content.len());
+    let content_view = bald_output_view::SharedOutput::new(content);
     let dyn_eh_side = || -> Result<()> {
         let (ptr, len) = content_view.raw_parts();
         // SAFETY: this arm writes only synthetic dynamic and EH sections.

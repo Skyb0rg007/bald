@@ -86,19 +86,15 @@ pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<Diges
         // explicitly (free on a fresh mapping, required on reuse).
         sym_region[..stride].fill(0);
         str_region[0] = 0;
-        struct TailView(*mut u8, *mut u8);
-        unsafe impl Sync for TailView {}
-        impl TailView {
-            fn ptrs(&self) -> (*mut u8, *mut u8) {
-                (self.0, self.1)
-            }
-        }
         struct SymtabUnit<'a> {
             entries: &'a [(Sym, &'static [u8])],
             symbol_index: usize,
             string_offset: usize,
         }
-        let view = TailView(sym_region.as_mut_ptr(), str_region.as_mut_ptr());
+        let view = (
+            bald_output_view::SharedOutput::new(sym_region),
+            bald_output_view::SharedOutput::new(str_region),
+        );
         let mut units = Vec::with_capacity(local_chunks.len() + global_meta.len());
         let (mut si, mut so) = (1usize, 1usize);
         for (i, chunk) in local_chunks.iter().enumerate() {
@@ -120,7 +116,8 @@ pub fn write_tail(request: TailRequest<'_>, tail: &mut [u8]) -> Option<Vec<Diges
             so += global_meta[i];
         }
         units.par_iter().for_each(|unit| {
-            let (symp, strp) = view.ptrs();
+            let (symp, _) = view.0.raw_parts();
+            let (strp, _) = view.1.raw_parts();
             let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
             for &(mut sym, name) in unit.entries {
                 sym.st_name = so as u32;

@@ -135,7 +135,7 @@ pub fn finish(input: FinishInput<'_, '_>) -> Result<()> {
     //
     // Each input section patches only its own slot in the output, so the
     // writes are disjoint and a raw-pointer view can hand every job the whole
-    // slice — the same argument the ELF writer's ContentView rests on.
+    // slice — the same argument the ELF writer's shared view rests on.
     //
     // Note this is NOT the section copy, which measured 8.9% SLOWER when
     // parallelised (round 158): that one runs over a FRESH buffer, and its
@@ -145,17 +145,7 @@ pub fn finish(input: FinishInput<'_, '_>) -> Result<()> {
     // memory and has nothing to serialise on.
     {
         use rayon::prelude::*;
-        struct OutView(*mut u8, usize);
-        // SAFETY: jobs write disjoint ranges — one per placed input section.
-        unsafe impl Sync for OutView {}
-        impl OutView {
-            fn raw_parts(&self) -> (*mut u8, usize) {
-                (self.0, self.1)
-            }
-        }
-        let view = OutView(out.as_mut_ptr(), out.len());
-        // Borrow the STRUCT, not its fields: disjoint closure capture would
-        // otherwise take the raw pointer directly and lose the Sync impl.
+        let view = bald_output_view::SharedOutput::new(&mut out);
         let view = &view;
         // Built with plain loops: a `move` closure over `placements`/`out_secs`
         // would try to take them by value.

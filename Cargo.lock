@@ -1334,6 +1334,7 @@ dependencies = [
  "bald-macho-sign",
  "bald-macho-unwind",
  "bald-macho-write",
+ "bald-output-view",
  "bytemuck",
  "rayon",
  "rustc-hash",
@@ -1563,6 +1564,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-patch",
  "bald-output-tail",
+ "bald-output-view",
  "bald-resolve",
  "bald-version-script",
  "bytemuck",
@@ -1693,6 +1695,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-patch",
  "bald-output-synthetic",
+ "bald-output-view",
  "bald-resolve",
  "libc",
  "rayon",
@@ -1835,10 +1838,15 @@ dependencies = [
  "bald-elf",
  "bald-layout-types",
  "bald-output-patch",
+ "bald-output-view",
  "bytemuck",
  "libc",
  "rayon",
 ]
+
+[[package]]
+name = "bald-output-view"
+version = "0.1.0"
 
 [[package]]
 name = "bald-pe-definition"
