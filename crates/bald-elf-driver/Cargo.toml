@@ -1,0 +1,34 @@
+[package]
+name = "bald-elf-driver"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args = { path = "../bald-args" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf = { path = "../bald-elf" }
+bald-fast-relink = { path = "../bald-fast-relink" }
+bald-gc = { path = "../bald-gc" }
+bald-icf = { path = "../bald-icf" }
+bald-input = { path = "../bald-input" }
+bald-layout = { path = "../bald-layout" }
+bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-link-lto = { path = "../bald-link-lto" }
+bald-lto = { path = "../bald-lto" }
+bald-output = { path = "../bald-output" }
+bald-output-rel = { path = "../bald-output-rel" }
+bald-pool = { path = "../bald-pool" }
+bald-reloc = { path = "../bald-reloc" }
+bald-resolve = { path = "../bald-resolve" }
+bald-route = { path = "../bald-route" }
+bald-timing = { path = "../bald-timing" }
+bald-version-script = { path = "../bald-version-script" }
+bytemuck.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

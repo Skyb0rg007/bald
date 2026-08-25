@@ -27,36 +27,23 @@ dependencies = [
  "anyhow",
  "bald-args",
  "bald-bumpalloc",
- "bald-dynamic",
- "bald-elf",
+ "bald-elf-driver",
  "bald-fast-relink",
- "bald-gc",
- "bald-icf",
  "bald-input",
  "bald-input-format",
- "bald-layout",
- "bald-layout-bin",
- "bald-layout-types",
  "bald-link-lto",
- "bald-lto",
  "bald-macho-driver",
  "bald-output",
- "bald-output-rel",
  "bald-pe-driver",
  "bald-pool",
- "bald-reloc",
  "bald-reproduce",
- "bald-resolve",
  "bald-response",
  "bald-route",
  "bald-subprocess",
  "bald-timing",
  "bald-version-script",
- "bytemuck",
  "libc",
- "memmap2",
  "rayon",
- "rustc-hash",
  "tempfile",
 ]
 
@@ -122,6 +109,38 @@ name = "bald-elf"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "bald-elf-driver"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-fast-relink",
+ "bald-gc",
+ "bald-icf",
+ "bald-input",
+ "bald-layout",
+ "bald-layout-bin",
+ "bald-layout-types",
+ "bald-link-lto",
+ "bald-lto",
+ "bald-output",
+ "bald-output-rel",
+ "bald-pool",
+ "bald-reloc",
+ "bald-resolve",
+ "bald-route",
+ "bald-timing",
+ "bald-version-script",
+ "bytemuck",
+ "memmap2",
+ "rayon",
+ "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
