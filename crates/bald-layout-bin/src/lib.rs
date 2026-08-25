@@ -3112,7 +3112,7 @@ pub fn bin_core(
                 for v in &per_file {
                     contribs.extend_from_slice(v);
                 }
-                apply_script_order(sc, &mut outsecs, contribs, opts, files, &link_order_inputs)?
+                apply_script_order(sc, &mut outsecs, &contribs, opts, files, &link_order_inputs)?
             }
         };
         mark("script_plans");
@@ -3417,7 +3417,7 @@ pub fn bin_core(
         Some(sc) => apply_script_order(
             sc,
             &mut outsecs,
-            contribs,
+            &contribs,
             opts,
             files,
             &link_order_inputs,
@@ -3556,7 +3556,7 @@ fn splitmix64(x: u64) -> u64 {
 fn apply_script_order(
     sc: &bald_script::Sections,
     outsecs: &mut OutSecs,
-    contribs: Vec<Contrib>,
+    contribs: &[Contrib],
     opts: &Options,
     files: &[FileRef],
     link_order_inputs: &[(u32, u32)],
@@ -3575,7 +3575,7 @@ fn apply_script_order(
     let nspecs = sc.spec_count();
     let mut orphan_slot = vec![usize::MAX; outsecs.len()];
     let mut nslots = 0usize;
-    for c in &contribs {
+    for c in contribs {
         if c.rank == ORPHAN_RANK && orphan_slot[c.out_sec as usize] == usize::MAX {
             orphan_slot[c.out_sec as usize] = nslots;
             nslots += 1;
@@ -3590,7 +3590,7 @@ fn apply_script_order(
     };
     let nbuckets = nspecs + nslots;
     let mut at = vec![0u32; nbuckets + 1];
-    for c in &contribs {
+    for c in contribs {
         at[bucket(c) + 1] += 1;
     }
     for i in 0..nbuckets {
@@ -3603,7 +3603,7 @@ fn apply_script_order(
     let mut sorted = vec![first; contribs.len()];
     // Input order within a bucket: the walk visited files in command-line
     // order and sections in index order, and the scatter preserves it.
-    for c in &contribs {
+    for c in contribs {
         let b = bucket(c);
         sorted[at[b] as usize] = *c;
         at[b] += 1;

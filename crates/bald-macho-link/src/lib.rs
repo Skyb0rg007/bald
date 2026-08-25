@@ -39,8 +39,8 @@ struct MapInputs<'a> {
 /// Sizes come from the gap to the next symbol in the same output section,
 /// which is what an atom occupies — there is no size field in a Mach-O symbol
 /// table to read one from.
-fn render_map(inputs: MapInputs<'_>) -> String {
-    let MapInputs {
+fn render_map(inputs: &MapInputs<'_>) -> String {
+    let &MapInputs {
         output,
         arch,
         objects,
@@ -1858,7 +1858,7 @@ pub fn link(
             .unwrap_or_default();
         write_unwind_info(
             &mut out,
-            UnwindInfoInputs {
+            &UnwindInfoInputs {
                 unwind_sec: ui,
                 out_secs: &out_secs,
                 placements: &placements,
@@ -1947,7 +1947,7 @@ pub fn link(
 
     if dylib || dynamic_exe {
         // Rebase internal absolute pointers (both dylibs and PIE executables).
-        let mut rebases = collect_rebases(RebaseInputs {
+        let mut rebases = collect_rebases(&RebaseInputs {
             out_sections: &out_secs,
             placements: &placements,
             objects: &objects,
@@ -2194,7 +2194,7 @@ pub fn link(
         import_index,
         nlocal,
         ndef,
-    } = build_symtab(SymtabInputs {
+    } = build_symtab(&SymtabInputs {
         out_secs: &out_secs,
         sec_order: &sec_order,
         placements: &placements,
@@ -2215,7 +2215,7 @@ pub fn link(
     // -map: written from here because this is the only place that has the
     // inputs, the final addresses and the placements at once.
     if let Some(path) = opts.map_file {
-        let text = render_map(MapInputs {
+        let text = render_map(&MapInputs {
             output,
             arch,
             objects: &objects,
@@ -2529,8 +2529,8 @@ struct RebaseInputs<'a> {
     text_vmsize: u64,
 }
 
-fn collect_rebases(input: RebaseInputs<'_>) -> Result<Vec<Rebase>> {
-    let RebaseInputs {
+fn collect_rebases(input: &RebaseInputs<'_>) -> Result<Vec<Rebase>> {
+    let &RebaseInputs {
         out_sections,
         placements,
         objects,

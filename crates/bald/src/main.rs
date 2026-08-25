@@ -447,7 +447,7 @@ fn post_process_debug(args: &args::Args) -> Result<()> {
                         b".gdb_index",
                     ],
                     b".gdb_index",
-                    index,
+                    &index,
                 )?;
                 rewritten = true;
             }

@@ -671,7 +671,7 @@ fn mmap_input_meta_mode(path: &Path, prefer_known_len: bool) -> Result<(&'static
         0
     };
     let known_len = meta.and_then(|m| usize::try_from(m.len()).ok());
-    let data = mmap_opened(path, file, known_len)?;
+    let data = mmap_opened(path, &file, known_len)?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
     cache::note_input(&path.to_string_lossy(), data, mtime_ns);
@@ -743,10 +743,10 @@ pub fn dependencies() -> Vec<PathBuf> {
 pub fn mmap_input(path: &Path) -> Result<&'static [u8]> {
     let path = &*remapped(path);
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    mmap_opened(path, file, None)
+    mmap_opened(path, &file, None)
 }
 
-fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'static [u8]> {
+fn mmap_opened(path: &Path, file: &File, known_len: Option<usize>) -> Result<&'static [u8]> {
     if RECORD_DEPS.load(std::sync::atomic::Ordering::Relaxed) {
         DEPS.lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -762,7 +762,7 @@ fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'st
         Some(len) if len <= KNOWN_READ_LIMIT => {
             ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
                 let buf = a.alloc(len);
-                let n = read_full(&file, buf)?;
+                let n = read_full(file, buf)?;
                 if n != len {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -778,7 +778,7 @@ fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'st
         // just dirtied before the arena can safely reuse them.
         None => ALIGN_ARENA.with(|a| -> std::io::Result<Option<&'static [u8]>> {
             let buf = a.alloc(PROBE + 1);
-            let n = read_full(&file, buf)?;
+            let n = read_full(file, buf)?;
             if n <= PROBE {
                 return Ok(Some(a.shrink_last(buf, n, n)));
             }
@@ -815,8 +815,8 @@ fn mmap_opened(path: &Path, file: File, known_len: Option<usize>) -> Result<&'st
     // SAFETY: standard mmap caveat — the mapping is UB if the file is
     // concurrently truncated. Every linker accepts this.
     let mmap = match known_len {
-        Some(len) => unsafe { memmap2::MmapOptions::new().len(len).map(&file) },
-        None => unsafe { Mmap::map(&file) },
+        Some(len) => unsafe { memmap2::MmapOptions::new().len(len).map(file) },
+        None => unsafe { Mmap::map(file) },
     }
     .with_context(|| format!("cannot mmap {}", path.display()))?;
     #[cfg(target_os = "linux")]
@@ -2009,7 +2009,7 @@ impl ObjectFile {
         if let Some(key) = cache_key
             && symbols.len() > first_global
         {
-            cache::record(cache::ParsedFileRecord {
+            cache::record(&cache::ParsedFileRecord {
                 key,
                 data,
                 nsyms: symbols.len() as u32,

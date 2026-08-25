@@ -72,8 +72,8 @@ pub struct UnwindInfoInputs<'a> {
 
 /// Build and write the `__unwind_info` section from every object's
 /// `__compact_unwind` records.
-pub fn write_unwind_info(out: &mut [u8], inputs: UnwindInfoInputs<'_>) -> Result<()> {
-    let UnwindInfoInputs {
+pub fn write_unwind_info(out: &mut [u8], inputs: &UnwindInfoInputs<'_>) -> Result<()> {
+    let &UnwindInfoInputs {
         unwind_sec,
         out_secs,
         placements,
@@ -270,8 +270,8 @@ pub struct BuiltSymtab {
     pub ndef: u32,
 }
 
-pub fn build_symtab(input: SymtabInputs<'_, '_>) -> BuiltSymtab {
-    let SymtabInputs {
+pub fn build_symtab(input: &SymtabInputs<'_, '_>) -> BuiltSymtab {
+    let &SymtabInputs {
         out_secs,
         sec_order,
         placements,
@@ -918,7 +918,7 @@ pub fn write_header_and_commands(
         out,
         &mut off,
         out_secs,
-        SegmentInputs {
+        &SegmentInputs {
             name: "__TEXT",
             vmaddr: c.base,
             vmsize: c.text_vmsize,
@@ -937,7 +937,7 @@ pub fn write_header_and_commands(
             out,
             &mut off,
             out_secs,
-            SegmentInputs {
+            &SegmentInputs {
                 name: &seg.name,
                 vmaddr: seg.vmaddr,
                 vmsize: seg.vmsize,
@@ -1229,9 +1229,9 @@ pub fn write_segment_with_sects(
     out: &mut [u8],
     off: &mut usize,
     out_secs: &[OutSec],
-    segment: SegmentInputs<'_>,
+    segment: &SegmentInputs<'_>,
 ) {
-    let SegmentInputs {
+    let &SegmentInputs {
         name,
         vmaddr,
         vmsize,
