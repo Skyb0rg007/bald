@@ -6,7 +6,7 @@ pub use bald_output_apply_i386 as i386;
 use anyhow::{Result, bail};
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input_types::ObjectFile;
 use bald_layout_types::GotEntry;
 use bald_layout_types::{DEFERRED_VALUE, GlobalSet, Layout, PreparedOffsetMap};
 use bald_output_apply_aarch64 as aarch64;

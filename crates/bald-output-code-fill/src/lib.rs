@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 
 use bald_elf::SHF_EXECINSTR;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_types::{Layout, MERGE_SEC};
 
 pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: &Layout) {

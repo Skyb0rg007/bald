@@ -9,7 +9,7 @@ bytemuck.workspace = true
 memmap2.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-input = { path = "../bald-input" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve = { path = "../bald-resolve" }

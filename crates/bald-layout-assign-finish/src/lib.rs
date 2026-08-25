@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_assign_sections::Prepared;
 use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_types::*;

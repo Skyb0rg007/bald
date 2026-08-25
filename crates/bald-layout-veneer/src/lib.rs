@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_bin::Bin;
 use bald_layout_types::*;
 

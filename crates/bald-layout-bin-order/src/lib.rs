@@ -6,7 +6,7 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 
 use bald_elf::{SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL};
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_types::{Deletions, MERGE_SEC, Options, OutputSection, Placement, align_up};
 
 /// Move the sections in `wanted` to the front of their output sections, in

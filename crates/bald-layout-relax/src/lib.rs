@@ -32,7 +32,7 @@
 //! sees its true post-deletion position.
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_types::*;
 use rustc_hash::FxHashMap;
 

@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use rustc_hash::FxHasher;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_bin_attrs::{
     is_and_property, is_or_property, merge_riscv_attributes, parse_gnu_properties,
 };

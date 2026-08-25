@@ -7,5 +7,5 @@ edition.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-input = { path = "../bald-input" }
+bald-input-types = { path = "../bald-input-types" }
 bald-resolve = { path = "../bald-resolve" }

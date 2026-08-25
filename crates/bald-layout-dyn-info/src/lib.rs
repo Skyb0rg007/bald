@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_dyn_common::{dynamic_symbol_hashes, is_version_lookup_key, split_symver};
 use bald_layout_dyn_select::{DynamicSelection, EffectiveDynamic, RefFlags};
 use bald_layout_types::*;

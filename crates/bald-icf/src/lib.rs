@@ -19,7 +19,7 @@
 //! the documented contract of the flag everywhere it exists.
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::{FileRef, ObjectFile};
 use bald_resolve::{Definition, Resolution};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -105,7 +105,7 @@ struct Cand {
 /// Address-significant section set for one file under `safe`: sections
 /// containing any symbol listed in SHT_LLVM_ADDRSIG. Files WITHOUT the
 /// table return None — every section is treated address-significant.
-fn addrsig_sections(obj: &bald_input::ObjectFile) -> Option<Vec<bool>> {
+fn addrsig_sections(obj: &ObjectFile) -> Option<Vec<bool>> {
     let (idx, _) = obj
         .sections
         .iter()
@@ -159,7 +159,7 @@ struct FdeRef {
 /// Files whose .eh_frame does not parse cleanly return None — their
 /// sections are then ineligible (an FDE we cannot attribute could belong
 /// to any of them).
-fn fde_index(obj: &bald_input::ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
+fn fde_index(obj: &ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>> {
     let mut map: FxHashMap<u32, Vec<FdeRef>> = FxHashMap::default();
     for (ei, shdr) in obj.sections.iter().enumerate() {
         if shdr.sh_type != SHT_PROGBITS
@@ -220,7 +220,7 @@ fn fde_index(obj: &bald_input::ObjectFile) -> Option<FxHashMap<u32, Vec<FdeRef>>
 /// fragments, so two references are output-equivalent iff fragment CONTENT
 /// and delta both match — never by suffix (bald does not suffix-merge).
 fn merge_fragment(
-    obj: &bald_input::ObjectFile,
+    obj: &ObjectFile,
     shndx: u32,
     off: u64,
 ) -> Option<(&'static [u8], u64)> {
@@ -635,7 +635,7 @@ pub fn compute(
             return false;
         }
         let masked_record =
-            |o: &bald_input::ObjectFile, f: &FdeRef, roff: u32, rlen: u32, is_fde: bool| {
+            |o: &ObjectFile, f: &FdeRef, roff: u32, rlen: u32, is_fde: bool| {
                 let mut v: Vec<u8> = Vec::new();
                 let (Ok(ebytes), Ok(erelas)) = (
                     o.section_bytes(f.eh_shndx as usize),

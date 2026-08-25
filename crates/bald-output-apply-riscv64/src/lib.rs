@@ -15,7 +15,7 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
-use bald_input::ObjectFile;
+use bald_input_types::ObjectFile;
 use bald_layout_types::{DEFERRED_VALUE, GotEntry, Layout};
 use bald_reloc::got_target;
 use bald_resolve::Resolution;

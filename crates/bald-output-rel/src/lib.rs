@@ -11,7 +11,7 @@
 use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use rustc_hash::FxHashMap;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_bin::Bin;
 use bald_layout_types::{DROPPED, EHDR_SIZE, ehdr_size, shdr_size, sym_size};
 use bald_resolve::{Definition, Resolution};

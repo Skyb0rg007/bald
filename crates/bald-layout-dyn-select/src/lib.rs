@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_dyn_common::mark_available_dsos;
 use bald_layout_types::Options;
 use bald_resolve::{Definition, Resolution};

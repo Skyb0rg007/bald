@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RiscvAttributeValue {

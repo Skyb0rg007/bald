@@ -5,7 +5,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_merge_dedup::PreDedupN;
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_bin::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_script_order::section_rank;

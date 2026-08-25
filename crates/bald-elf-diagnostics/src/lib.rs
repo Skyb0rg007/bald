@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 pub fn check_and_compress(
     args: &args::Args,
-    files: &[bald_input::FileRef],
+    files: &[bald_input_types::FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &bald_resolve::Resolution,
     layout: &mut bald_layout::Layout,

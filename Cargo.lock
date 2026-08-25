@@ -192,7 +192,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-types",
  "bald-resolve",
  "rayon",
@@ -225,7 +225,7 @@ dependencies = [
  "bald-elf",
  "bald-elf-driver-inputs",
  "bald-elf-reports",
- "bald-input",
+ "bald-input-types",
  "bald-layout",
  "bald-layout-bin",
  "bald-output",
@@ -457,7 +457,7 @@ name = "bald-icf"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-resolve",
  "rayon",
  "rustc-hash",
@@ -734,7 +734,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-assign-sections",
  "bald-layout-assign-symbols",
  "bald-layout-types",
@@ -749,7 +749,7 @@ dependencies = [
  "anyhow",
  "bald-args",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-bin",
  "bald-layout-dyn",
  "bald-layout-script-order",
@@ -780,7 +780,7 @@ dependencies = [
  "anyhow",
  "bald-args",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-bin-attrs",
  "bald-layout-bin-classify",
  "bald-layout-bin-core",
@@ -807,7 +807,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
 ]
 
 [[package]]
@@ -879,7 +879,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-bin-merge-core",
  "bald-layout-bin-merge-dedup",
  "bald-layout-types",
@@ -918,7 +918,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-types",
  "bald-resolve",
  "rustc-hash",
@@ -930,7 +930,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-types",
  "bald-script",
  "rustc-hash",
@@ -984,7 +984,7 @@ dependencies = [
  "bald-args",
  "bald-dynamic",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-dyn-select",
  "bald-layout-types",
@@ -1018,7 +1018,7 @@ dependencies = [
  "bald-args",
  "bald-dynamic",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-types",
  "bald-resolve",
@@ -1051,7 +1051,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-types",
  "rustc-hash",
 ]
@@ -1132,7 +1132,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-bin",
  "bald-layout-types",
 ]
@@ -1499,7 +1499,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-aarch64",
  "bald-output-apply-eh",
@@ -1546,7 +1546,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
  "bald-reloc",
@@ -1589,7 +1589,7 @@ name = "bald-output-code-fill"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-types",
  "rayon",
 ]
@@ -1695,7 +1695,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-bin",
  "bald-layout-types",
  "bald-resolve",
@@ -1887,7 +1887,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input",
+ "bald-input-types",
  "bald-layout-types",
  "bald-resolve",
  "rustc-hash",
