@@ -954,11 +954,74 @@ dependencies = [
  "bald-dynamic",
  "bald-elf",
  "bald-input",
+ "bald-layout-dyn-common",
+ "bald-layout-dyn-info",
+ "bald-layout-dyn-scan",
+ "bald-layout-dyn-select",
  "bald-layout-types",
  "bald-reloc",
  "bald-resolve",
  "bald-script",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-common"
+version = "0.1.0"
+dependencies = [
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-info"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-dyn-common",
+ "bald-layout-dyn-select",
+ "bald-layout-types",
+ "bald-resolve",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-scan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-dyn-common",
+ "bald-layout-types",
+ "bald-reloc",
+ "bald-resolve",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-dyn-select"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-dyn-common",
+ "bald-layout-types",
+ "bald-resolve",
  "rustc-hash",
 ]
 

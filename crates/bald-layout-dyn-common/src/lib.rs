@@ -1,0 +1,126 @@
+use bald_elf::{elf_hash, gnu_hash};
+use rustc_hash::FxHashSet;
+
+/// O(1) name tag for the auto-export Bloom prescreen: length plus the
+/// boundary bytes, mixed with one multiply. Deliberately NOT a full-name
+/// hash — avoiding that scan for the ~99% of DSO names that cannot match
+/// a regular definition is the whole point.
+#[inline]
+pub fn quick_tag(name: &[u8]) -> u64 {
+    let n = name.len();
+    let (a, b) = if n >= 8 {
+        (
+            u64::from_le_bytes(name[..8].try_into().unwrap()),
+            u64::from_le_bytes(name[n - 8..].try_into().unwrap()),
+        )
+    } else {
+        let mut buf = [0u8; 8];
+        buf[..n].copy_from_slice(name);
+        (u64::from_le_bytes(buf), 0)
+    };
+    (a ^ b.rotate_left(32) ^ n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// Split a possibly-versioned symbol name produced by `.symver`. GNU as
+/// encodes the version directly in the name: `foo@VER` is a non-default
+/// binding (matched only by an explicit version request), `foo@@VER` is the
+/// default (what an unversioned reference binds to). Returns the base name and,
+/// when versioned, `(version, is_default)`. The base name is what goes in
+/// .dynsym / .gnu.hash and what a version-script pattern matches; the version
+/// drives the .gnu.version (versym) index.
+pub fn split_symver(name: &[u8]) -> (&[u8], Option<(&[u8], bool)>) {
+    match name.iter().position(|&b| b == b'@') {
+        Some(at) => {
+            let base = &name[..at];
+            let rest = &name[at + 1..];
+            match rest.split_first() {
+                Some((b'@', ver)) => (base, Some((ver, true))),
+                _ => (base, Some((rest, false))),
+            }
+        }
+        None => (name, None),
+    }
+}
+
+/// DSO parsing indexes a versioned definition twice: once by its base name
+/// (when it is the default version) and once by a synthetic `base@version`
+/// lookup key for explicit requests. The latter is not an ELF symbol alias
+/// and must never become an extra copy-relocation export.
+pub fn is_version_lookup_key(name: &[u8], version: Option<&[u8]>) -> bool {
+    version.is_some_and(|version| {
+        name.len() > version.len()
+            && name[name.len() - version.len() - 1] == b'@'
+            && name[name.len() - version.len()..] == *version
+    })
+}
+
+/// Compute the requested loader-visible name hashes while `name` is hot.
+#[inline]
+pub fn dynamic_symbol_hashes(name: &[u8], style: bald_args::HashStyle) -> (u32, u32) {
+    match style {
+        bald_args::HashStyle::Sysv => (elf_hash(name), 0),
+        bald_args::HashStyle::Gnu => (0, gnu_hash(name)),
+        bald_args::HashStyle::Both => {
+            let mut elf: u32 = 0;
+            let mut gnu: u32 = 5381;
+            for &b in name {
+                elf = (elf << 4).wrapping_add(b as u32);
+                let high = elf & 0xf000_0000;
+                elf ^= high >> 24;
+                elf &= !high;
+                gnu = gnu.wrapping_mul(33).wrapping_add(b as u32);
+            }
+            (elf, gnu)
+        }
+    }
+}
+
+/// Mark an explicitly retained DSO and the explicitly supplied libraries in
+/// its immediate DT_NEEDED list. GNU ld uses that one-hop set to decide whether
+/// a repeated --as-needed input needs a direct dependency; it does not recurse
+/// through the runtime loader's full dependency closure.
+pub fn mark_available_dsos(
+    dsos: &[bald_dynamic::SharedObject],
+    identities: &[u32],
+    start: usize,
+    available: &mut FxHashSet<u32>,
+) -> Vec<u32> {
+    let mut added = Vec::new();
+    if available.insert(identities[start]) {
+        added.push(identities[start]);
+    }
+    // Scan even when `start` was already available as somebody else's
+    // dependency. Encountering it explicitly now — whether it stays indirect
+    // or becomes direct — exposes its immediate dependencies to subsequent
+    // --as-needed decisions.
+    for reference in &dsos[start].refs {
+        if reference.kind != bald_dynamic::DsoRefKind::Needed {
+            continue;
+        }
+        if let Some(provider) = dsos
+            .iter()
+            .position(|dso| dso.soname.as_bytes() == reference.name)
+            && available.insert(identities[provider])
+        {
+            added.push(identities[provider]);
+        }
+    }
+    added
+}
+/// Does this input file's name identify an archive member from a library
+/// listed in --exclude-libs? Member names carry their origin as
+/// "path/libfoo.a(member.o)"; entries match the archive basename with or
+/// without the lib prefix / .a suffix, and "ALL" matches every archive.
+pub fn excluded_from_exports(file_name: &str, exclude_libs: &[String]) -> bool {
+    if exclude_libs.is_empty() {
+        return false;
+    }
+    let Some(paren) = file_name.rfind('(') else {
+        return false; // not an archive member
+    };
+    let archive = &file_name[..paren];
+    let base = archive.rsplit('/').next().unwrap_or(archive);
+    exclude_libs
+        .iter()
+        .any(|e| e == "ALL" || base == e || base == format!("lib{e}.a") || base == format!("{e}.a"))
+}
