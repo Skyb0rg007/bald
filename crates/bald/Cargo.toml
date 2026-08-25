@@ -15,6 +15,7 @@ bald-pool = { path = "../bald-pool" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-args = { path = "../bald-args" }
 bald-input = { path = "../bald-input" }
+bald-input-format = { path = "../bald-input-format" }
 bald-resolve = { path = "../bald-resolve" }
 bald-gc = { path = "../bald-gc" }
 bald-layout = { path = "../bald-layout" }

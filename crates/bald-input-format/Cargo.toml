@@ -1,0 +1,16 @@
+[package]
+name = "bald-input-format"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args = { path = "../bald-args" }
+bald-coff = { path = "../bald-coff" }
+bald-elf = { path = "../bald-elf" }
+bald-input = { path = "../bald-input" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-lto = { path = "../bald-macho-lto" }
+
+[dev-dependencies]
+bald-macho = { path = "../bald-macho" }
+tempfile.workspace = true

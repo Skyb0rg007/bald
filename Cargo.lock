@@ -34,6 +34,7 @@ dependencies = [
  "bald-gc",
  "bald-icf",
  "bald-input",
+ "bald-input-format",
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-types",
@@ -174,6 +175,20 @@ dependencies = [
  "rustc-hash",
  "ruzstd",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-input-format"
+version = "0.1.0"
+dependencies = [
+ "bald-args",
+ "bald-coff",
+ "bald-elf",
+ "bald-input",
+ "bald-macho",
+ "bald-macho-input",
+ "bald-macho-lto",
+ "tempfile",
 ]
 
 [[package]]
