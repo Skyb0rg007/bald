@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_args as args;
+use bald_args_types as args;
 use bald_output as output;
 
 /// Apply debug transformations which need the completed output image.
@@ -26,12 +26,12 @@ pub fn post_process_debug(args: &args::Args) -> Result<()> {
             pubtypes: section(b".debug_gnu_pubtypes")?,
         };
         if sections.info.is_empty() {
-            bald_args::warn(format_args!(
+            bald_args_diagnostics::warn(format_args!(
                 "--gdb-index: no .debug_info in the output, so no index was built"
             ));
         } else {
             if sections.pubnames.is_empty() && sections.pubtypes.is_empty() {
-                bald_args::warn(format_args!(
+                bald_args_diagnostics::warn(format_args!(
                     "--gdb-index: the inputs have no .debug_gnu_pubnames \
                      (compile with -ggnu-pubnames); the index has no symbol table"
                 ));

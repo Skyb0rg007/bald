@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_args as args;
+use bald_args_types as args;
 use bald_elf_driver_inputs::check_shlib_undefined;
 use bald_elf_reports::{render_map, report_symbol_uses};
 use bald_output as output;
@@ -75,7 +75,7 @@ pub fn check_and_compress(
         if args.error_execstack {
             anyhow::bail!("{what}");
         }
-        bald_args::warn(format_args!("{what}"));
+        bald_args_diagnostics::warn(format_args!("{what}"));
     }
     if args.warn_rwx_segments {
         for seg in &layout.segments {
@@ -90,7 +90,7 @@ pub fn check_and_compress(
             if args.error_rwx_segments {
                 anyhow::bail!("{what}");
             }
-            bald_args::warn(format_args!("{what}"));
+            bald_args_diagnostics::warn(format_args!("{what}"));
         }
     }
 
@@ -115,7 +115,7 @@ pub fn check_and_compress(
                     })
             });
             if referenced {
-                bald_args::warn(format_args!("{}", text.trim_end_matches('\0')));
+                bald_args_diagnostics::warn(format_args!("{}", text.trim_end_matches('\0')));
             }
         }
     }

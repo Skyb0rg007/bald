@@ -496,8 +496,8 @@ pub struct ResolveInputs<'a> {
     pub defsym_aliases: &'a [(String, String)],
     pub undefined: &'a [String],
     pub no_undefined: bool,
-    pub unresolved: bald_args::Unresolved,
-    pub undef_action: bald_args::UndefAction,
+    pub unresolved: bald_args_types::Unresolved,
+    pub undef_action: bald_args_types::UndefAction,
     /// Names whose absence `--ignore-unresolved-symbol` suppresses.
     pub ignore_unresolved: &'a [String],
     /// `--just-symbols` names and addresses borrowed from another program.
@@ -771,7 +771,8 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
                 // shared library otherwise has: GNU ld fails such a link
                 // under either mode, which is where the second one stops
                 // being a no-op.
-                bald_args::Unresolved::ReportAll | bald_args::Unresolved::IgnoreInSharedLibs
+                bald_args_types::Unresolved::ReportAll
+                    | bald_args_types::Unresolved::IgnoreInSharedLibs
             )
         {
             // A shared library may leave symbols undefined; they become
@@ -902,8 +903,8 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
             // the link was told to require. ignore-in-shared-libs leaves them
             // alone, matching GNU ld, whose link still fails in that mode.
             let ignored = match unresolved {
-                bald_args::Unresolved::IgnoreAll => true,
-                bald_args::Unresolved::IgnoreInObjectFiles => file != FORCED_REF,
+                bald_args_types::Unresolved::IgnoreAll => true,
+                bald_args_types::Unresolved::IgnoreInObjectFiles => file != FORCED_REF,
                 _ => false,
                 // --ignore-unresolved-symbol names one symbol whose absence is
                 // neither an error nor a warning: the link knows something the
@@ -925,9 +926,9 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
             // zero either way, which is what makes the output "still usable"
             // in ld's phrase and no more than that.
             match undef_action {
-                bald_args::UndefAction::Fail => errors.push(text),
-                bald_args::UndefAction::Warn => warnings.push(text),
-                bald_args::UndefAction::ReportOnly => reports.push(text),
+                bald_args_types::UndefAction::Fail => errors.push(text),
+                bald_args_types::UndefAction::Warn => warnings.push(text),
+                bald_args_types::UndefAction::ReportOnly => reports.push(text),
             }
         }
     }
@@ -936,7 +937,7 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
     // Sorted for the same reason the errors are: shards resolve in parallel.
     warnings.sort();
     for text in warnings {
-        bald_args::warn(format_args!("{text}"));
+        bald_args_diagnostics::warn(format_args!("{text}"));
     }
     reports.sort();
     for text in reports {
@@ -946,7 +947,10 @@ pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Reso
         // Shards resolve in parallel, so duplicate-symbol diagnostics can be
         // produced in any order; sort for a stable, reproducible message.
         errors.sort();
-        bail!("{}", bald_args::apply_error_limit(errors).join("\n"));
+        bail!(
+            "{}",
+            bald_args_diagnostics::apply_error_limit(errors).join("\n")
+        );
     }
 
     Ok(Resolution {

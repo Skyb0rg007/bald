@@ -192,7 +192,7 @@ fn finish_bin(
                 None => {
                     missing += 1;
                     if opts.warn_symbol_ordering {
-                        bald_args::warn(format_args!(
+                        bald_args_diagnostics::warn(format_args!(
                             "symbol ordering file: no section defines `{}`",
                             String::from_utf8_lossy(name)
                         ));
@@ -266,9 +266,9 @@ fn finish_bin(
     // promised and is re-derived after this; the constructor arrays are left
     // alone for the same reason — their order is a contract, not an
     // accident.
-    if opts.section_order != bald_args::SectionOrder::Input && !relocatable {
+    if opts.section_order != bald_args_types::SectionOrder::Input && !relocatable {
         if opts.script.is_some() {
-            bald_args::warn(format_args!(
+            bald_args_diagnostics::warn(format_args!(
                 "--reverse-sections/--shuffle-sections: the script's order governs, leaving it alone"
             ));
         } else {
@@ -306,12 +306,12 @@ fn finish_bin(
                 let mut list = members.remove(&out_idx).unwrap();
                 list.sort_unstable();
                 match opts.section_order {
-                    bald_args::SectionOrder::Reverse => list.reverse(),
+                    bald_args_types::SectionOrder::Reverse => list.reverse(),
                     // A seeded shuffle: the same seed gives the same link, so
                     // a program that misbehaves under one can be relinked
                     // exactly. splitmix64 over (seed, section, position) —
                     // no state to thread, and deterministic per element.
-                    bald_args::SectionOrder::Shuffle(seed) => {
+                    bald_args_types::SectionOrder::Shuffle(seed) => {
                         let n = list.len();
                         for i in (1..n).rev() {
                             let j = (splitmix64(
@@ -320,7 +320,7 @@ fn finish_bin(
                             list.swap(i, j);
                         }
                     }
-                    bald_args::SectionOrder::Input => {}
+                    bald_args_types::SectionOrder::Input => {}
                 }
                 let mut size = 0u64;
                 for &(_, fi, shndx) in &list {
@@ -373,7 +373,7 @@ fn finish_bin(
             let mut contribs = by_out.remove(&out_idx).unwrap();
             let name = String::from_utf8_lossy(outsecs[out_idx as usize].name).into_owned();
             if total[&out_idx] != contribs.len() {
-                bald_args::warn(format_args!(
+                bald_args_diagnostics::warn(format_args!(
                     "{name}: mixes SHF_LINK_ORDER sections with ordinary ones; \
                      leaving the input order alone"
                 ));
@@ -402,7 +402,7 @@ fn finish_bin(
                 }
             }
             if mixed {
-                bald_args::warn(format_args!(
+                bald_args_diagnostics::warn(format_args!(
                     "{name}: its SHF_LINK_ORDER sections point into several output sections"
                 ));
             } else if let Some(t) = target_sec {

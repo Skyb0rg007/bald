@@ -8,7 +8,8 @@ anyhow.workspace = true
 rustc-hash.workspace = true
 hashbrown.workspace = true
 rayon.workspace = true
-bald-args = { path = "../bald-args" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-types = { path = "../bald-args-types" }
 bald-elf = { path = "../bald-elf" }
 bald-input-types = { path = "../bald-input-types" }
 bytemuck.workspace = true

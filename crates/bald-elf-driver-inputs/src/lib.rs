@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_args as args;
+use bald_args_types as args;
 use bald_input as input;
 use bald_resolve as resolve;
 
@@ -220,7 +220,7 @@ pub fn check_shlib_undefined(
         let Some(path) = found else {
             // ld warns and carries on; whatever it could not rule out is
             // reported below on its own.
-            bald_args::warn(format_args!(
+            bald_args_diagnostics::warn(format_args!(
                 "{text}, needed by {from}, not found (try -rpath)"
             ));
             continue;
@@ -250,7 +250,10 @@ pub fn check_shlib_undefined(
         .collect();
     missing.sort();
     missing.dedup();
-    anyhow::bail!("{}", bald_args::apply_error_limit(missing).join("\n"));
+    anyhow::bail!(
+        "{}",
+        bald_args_diagnostics::apply_error_limit(missing).join("\n")
+    );
 }
 
 /// `--undefined-glob=<pattern>`: every symbol an archive member DEFINES that
@@ -306,7 +309,7 @@ pub fn expand_undefined_globs(
 pub fn dependent_library_inputs(
     args: &args::Args,
     raw: &[input::RawInput],
-) -> Result<Vec<bald_args::Input>> {
+) -> Result<Vec<bald_args_types::Input>> {
     if !args.dependent_libraries
         || !raw
             .iter()
@@ -355,8 +358,8 @@ pub fn dependent_library_inputs(
     // command line gave it.
     let already = |name: &str| -> bool {
         args.inputs.iter().any(|input| match &input.kind {
-            bald_args::InputKind::Lib(lib) => lib == name,
-            bald_args::InputKind::File(path) => {
+            bald_args_types::InputKind::Lib(lib) => lib == name,
+            bald_args_types::InputKind::File(path) => {
                 std::path::Path::new(path).file_name().is_some_and(|f| {
                     let f = f.to_string_lossy();
                     f == name || f.starts_with(&format!("lib{name}."))
@@ -368,13 +371,13 @@ pub fn dependent_library_inputs(
     Ok(named
         .into_iter()
         .filter(|name| !already(name))
-        .map(|name| bald_args::Input {
+        .map(|name| bald_args_types::Input {
             // An absolute or relative path is used as given; anything else
             // is a `-l` name.
             kind: if name.contains('/') {
-                bald_args::InputKind::File(name)
+                bald_args_types::InputKind::File(name)
             } else {
-                bald_args::InputKind::Lib(name.to_string())
+                bald_args_types::InputKind::Lib(name.to_string())
             },
             direct: false,
             as_needed: false,
@@ -397,8 +400,8 @@ pub fn append_dependent_libraries(args: &args::Args, raw: &mut Vec<input::RawInp
     if args.verbose {
         for input in &extra {
             let what = match &input.kind {
-                bald_args::InputKind::Lib(name) => format!("-l{name}"),
-                bald_args::InputKind::File(path) => (*path).to_string(),
+                bald_args_types::InputKind::Lib(name) => format!("-l{name}"),
+                bald_args_types::InputKind::File(path) => (*path).to_string(),
                 _ => continue,
             };
             eprintln!("bald: adding {what}, asked for through .deplibs");

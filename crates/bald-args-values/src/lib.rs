@@ -1,67 +1,15 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail};
+pub use bald_args_diagnostics::{
+    apply_error_limit, set_error_limit, silence_warnings, warn, warnings,
+};
 use bald_args_state::ZOptions;
 use bald_args_types::*;
 use bald_elf::{
     DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
     DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
 };
-
-/// Warnings issued so far. `--fatal-warnings` turns a non-zero count into a
-/// failed link, which only works if every warning goes through one place —
-/// so they do, including the ones the parallel phases raise.
-static WARNINGS: AtomicU64 = AtomicU64::new(0);
-
-/// Report something the link survived. Prefer this over `eprintln!`: a
-/// warning nobody counted cannot be made fatal.
-pub fn warn(what: std::fmt::Arguments) {
-    // -w/--no-warnings: not shown, and not counted either — a warning the
-    // link line asked not to hear about cannot be what --fatal-warnings
-    // fails on.
-    if QUIET.load(Ordering::Relaxed) {
-        return;
-    }
-    WARNINGS.fetch_add(1, Ordering::Relaxed);
-    eprintln!("bald: warning: {what}");
-}
-
-static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// `-w`/`--no-warnings`: stop displaying (and counting) warnings.
-pub fn silence_warnings() {
-    QUIET.store(true, Ordering::Relaxed);
-}
-
-/// How many warnings the link has issued.
-pub fn warnings() -> u64 {
-    WARNINGS.load(Ordering::Relaxed)
-}
-
-/// `--error-limit`: how many messages of a list to print before saying how
-/// many more there were. Zero means all of them, as it does in lld.
-static ERROR_LIMIT: AtomicU64 = AtomicU64::new(20);
-
-pub fn set_error_limit(limit: usize) {
-    ERROR_LIMIT.store(limit as u64, Ordering::Relaxed);
-}
-
-/// Trim a list of diagnostics to the limit, adding the line that says what
-/// was left out. A build reading the first error does not want the other
-/// four thousand, and a build that does can ask with `--error-limit=0`.
-pub fn apply_error_limit(mut messages: Vec<String>) -> Vec<String> {
-    let limit = ERROR_LIMIT.load(Ordering::Relaxed) as usize;
-    if limit == 0 || messages.len() <= limit {
-        return messages;
-    }
-    let dropped = messages.len() - limit;
-    messages.truncate(limit);
-    messages.push(format!(
-        "too many errors emitted, stopping now (use --error-limit=0 to see all {dropped} more)"
-    ));
-    messages
-}
 
 /// One `--compress-sections` rule: the glob and what to do with what it
 /// matches.

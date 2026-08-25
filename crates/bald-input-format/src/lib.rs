@@ -1,6 +1,6 @@
 //! Object-format detection for linker backend dispatch.
 
-use bald_args as args;
+use bald_args_types as args;
 use bald_coff as coff;
 use bald_input_archive as archive;
 use bald_macho_input as macho_input;
@@ -199,7 +199,7 @@ mod input_format_tests {
         let definition = dir.path().join("exports.DEF");
         std::fs::write(&definition, "EXPORTS forwarded=KERNEL32.Sleep\n").unwrap();
         let def_arg: &'static str = Box::leak(definition.display().to_string().into_boxed_str());
-        let args = args::parse([def_arg].into_iter()).unwrap();
+        let args = bald_args::parse([def_arg].into_iter()).unwrap();
         assert_eq!(detect(&args), InputFormat::Coff);
 
         let object = dir.path().join("input.obj");
@@ -207,7 +207,7 @@ mod input_format_tests {
         coff_header[..2].copy_from_slice(&coff::IMAGE_FILE_MACHINE_AMD64.to_le_bytes());
         std::fs::write(&object, coff_header).unwrap();
         let object_arg: &'static str = Box::leak(object.display().to_string().into_boxed_str());
-        let args = args::parse([def_arg, object_arg].into_iter()).unwrap();
+        let args = bald_args::parse([def_arg, object_arg].into_iter()).unwrap();
         assert_eq!(detect(&args), InputFormat::Coff);
     }
 }

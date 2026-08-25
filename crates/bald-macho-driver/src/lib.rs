@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use bald_archive_extract as archive_extract;
-use bald_args as args;
+use bald_args_types as args;
 use bald_fast_relink::cached_fast_relink;
 use bald_input_archive as archive;
 use bald_input_cache as cache;
@@ -733,7 +733,7 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
         if explicit_dylibs > 0 {
             // What ld64 does, and worth saying: naming a dylib in a partial
             // link is almost always a command line meant for a final one.
-            bald_args::warn(format_args!(
+            bald_args_diagnostics::warn(format_args!(
                 "-r ignores dynamic libraries on the command line"
             ));
         }
@@ -920,9 +920,9 @@ pub fn link(args: &args::Args, timer: &mut Timer) -> Result<()> {
         // -s implies dropping locals too.
         discard_locals: args.discard_locals || args.strip_all,
         icf: match args.icf {
-            bald_args::IcfArg::None => bald_macho_icf::IcfMode::None,
-            bald_args::IcfArg::Safe => bald_macho_icf::IcfMode::Safe,
-            bald_args::IcfArg::All => bald_macho_icf::IcfMode::All,
+            bald_args_types::IcfArg::None => bald_macho_icf::IcfMode::None,
+            bald_args_types::IcfArg::Safe => bald_macho_icf::IcfMode::Safe,
+            bald_args_types::IcfArg::All => bald_macho_icf::IcfMode::All,
         },
     };
     // Xcode passes -dependency_info on every link and reads the file back to

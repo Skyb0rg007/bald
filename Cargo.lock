@@ -75,6 +75,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-args-diagnostics"
+version = "0.1.0"
+
+[[package]]
 name = "bald-args-parse-a"
 version = "0.1.0"
 dependencies = [
@@ -149,6 +153,7 @@ name = "bald-args-values"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-state",
  "bald-args-types",
  "bald-elf",
@@ -222,7 +227,8 @@ name = "bald-elf-diagnostics"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args",
+ "bald-args-diagnostics",
+ "bald-args-types",
  "bald-dynamic",
  "bald-elf",
  "bald-elf-driver-inputs",
@@ -280,7 +286,8 @@ name = "bald-elf-driver-inputs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args",
+ "bald-args-diagnostics",
+ "bald-args-types",
  "bald-dynamic",
  "bald-elf",
  "bald-input",
@@ -319,7 +326,8 @@ name = "bald-elf-finish"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args",
+ "bald-args-diagnostics",
+ "bald-args-types",
  "bald-elf",
  "bald-elf-diagnostics",
  "bald-elf-driver-inputs",
@@ -363,7 +371,8 @@ name = "bald-elf-post"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args",
+ "bald-args-diagnostics",
+ "bald-args-types",
  "bald-input-storage",
  "bald-output",
 ]
@@ -588,6 +597,7 @@ name = "bald-input-format"
 version = "0.1.0"
 dependencies = [
  "bald-args",
+ "bald-args-types",
  "bald-coff",
  "bald-elf",
  "bald-input-archive",
@@ -753,7 +763,8 @@ name = "bald-layout-assign-sections"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args",
+ "bald-args-diagnostics",
+ "bald-args-types",
  "bald-elf",
  "bald-input-types",
  "bald-layout-bin",
@@ -786,7 +797,8 @@ name = "bald-layout-bin"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args",
+ "bald-args-diagnostics",
+ "bald-args-types",
  "bald-elf",
  "bald-input-types",
  "bald-layout-bin-attrs",
@@ -1232,7 +1244,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-archive-extract",
- "bald-args",
+ "bald-args-diagnostics",
+ "bald-args-types",
  "bald-fast-relink",
  "bald-input-archive",
  "bald-input-cache",
@@ -1965,7 +1978,8 @@ name = "bald-resolve-run"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-args",
+ "bald-args-diagnostics",
+ "bald-args-types",
  "bald-dynamic",
  "bald-elf",
  "bald-input-storage",

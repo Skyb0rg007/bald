@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_args as args;
+use bald_args_types as args;
 use bald_elf_driver_inputs::load_just_symbols;
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_memory::{
@@ -132,7 +132,7 @@ pub fn finish_link_expanded(
         && !args.relocatable
         && !args.incremental
         && !args.gc_sections
-        && args.icf == bald_args::IcfArg::None;
+        && args.icf == bald_args_types::IcfArg::None;
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
@@ -469,7 +469,7 @@ pub fn finish_link_expanded(
             // the name-heavy pre-pass is safe to keep; packing and the rest
             // of binning run inside layout against the final masks. Non-gc
             // links carry the whole BinCore straight through.
-            if args.gc_sections || args.icf != bald_args::IcfArg::None {
+            if args.gc_sections || args.icf != bald_args_types::IcfArg::None {
                 // The merge-fragment scan+dedup is gc-invariant AND
                 // resolution-independent, so it also fits this arm's
                 // window; the staged gc keeps its own window for the mark.
@@ -598,7 +598,7 @@ pub fn finish_link_expanded(
     // that are actually in the output.
     if !args.why_live.is_empty() {
         if !args.gc_sections {
-            bald_args::warn(format_args!(
+            bald_args_diagnostics::warn(format_args!(
                 "--why-live: nothing was collected, so everything is live (--gc-sections)"
             ));
         }
@@ -637,14 +637,14 @@ pub fn finish_link_expanded(
     // placement to the representative afterwards. x86-64 only for now
     // (relax/thunk re-layouts on other arches re-bin without fold state).
     let mut icf_folds: Vec<((u32, u32), (u32, u32))> = Vec::new();
-    if args.icf != bald_args::IcfArg::None
+    if args.icf != bald_args_types::IcfArg::None
         && matches!(arch, bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64)
         && !args.relocatable
     {
         let mode = match args.icf {
-            bald_args::IcfArg::Safe => bald_icf::IcfMode::Safe,
-            bald_args::IcfArg::All => bald_icf::IcfMode::All,
-            bald_args::IcfArg::None => unreachable!(),
+            bald_args_types::IcfArg::Safe => bald_icf::IcfMode::Safe,
+            bald_args_types::IcfArg::All => bald_icf::IcfMode::All,
+            bald_args_types::IcfArg::None => unreachable!(),
         };
         // --keep-unique: the sections defining those symbols keep their own
         // addresses, whatever they are identical to.
