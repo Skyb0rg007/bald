@@ -1678,11 +1678,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-input-cache",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply",
  "bald-output-dyn-meta",
+ "bald-output-dyn-symbols",
  "bald-output-plt",
  "bald-reloc",
  "bald-resolve",
@@ -1696,6 +1696,18 @@ dependencies = [
  "bald-elf",
  "bald-layout-types",
  "bald-output-apply",
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-output-dyn-symbols"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-input-cache",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-resolve",
  "bytemuck",
 ]
 

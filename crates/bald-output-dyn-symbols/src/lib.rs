@@ -1,0 +1,180 @@
+//! Dynamic string and symbol table emission.
+
+use bald_elf::*;
+use bald_input_cache as cache;
+use bald_input_types::FileRef;
+use bald_layout_types::{DROPPED, EH_FRAME_SEC, Layout, MERGE_SEC};
+use bald_resolve::Resolution;
+
+pub fn write_symbols(
+    out: &mut [u8],
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: &Layout,
+    interp_path: &str,
+) -> Vec<Sym> {
+    let d = layout
+        .dynamic
+        .as_ref()
+        .expect("dynamic symbols without a dynamic layout");
+    let sec = |i: u32| &layout.outsecs[i as usize];
+
+    if let Some(is) = d.interp_sec {
+        let interp = sec(is);
+        out[interp.offset as usize..interp.offset as usize + interp_path.len()]
+            .copy_from_slice(interp_path.as_bytes());
+    }
+
+    let dynstr = sec(d.dynstr_sec);
+    out[dynstr.offset as usize..dynstr.offset as usize + d.dynstr.len()].copy_from_slice(&d.dynstr);
+
+    // Output section index (in the section header table) per outsec.
+    let mut sec_shndx = vec![0u16; layout.outsecs.len()];
+    for (pos, &i) in layout.order.iter().enumerate() {
+        sec_shndx[i as usize] = (pos + 1) as u16;
+    }
+    let bss_shndx = layout
+        .outsecs
+        .iter()
+        .position(|s| s.name == b".bss")
+        .map(|i| sec_shndx[i])
+        .unwrap_or(0);
+    let tls_vaddr = layout.tls.map(|t| t.vaddr).unwrap_or(0);
+    // .dynsym: null entry, then imports. Canonical-PLT functions are UNDEF
+    // with st_value = their PLT entry; COPY symbols are defined at the copy.
+    let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
+    // Incremental recording: every dynsym entry defined by a regular object
+    // symbol gets an (input sym -> dynsym entry) slot.
+    let recording = cache::incremental_recording();
+    let mut dynsym_slots: Vec<Vec<(u32, u32)>> = if recording {
+        vec![Vec::new(); files.len()]
+    } else {
+        Vec::new()
+    };
+    debug_assert_eq!(d.dynsyms.len(), d.dynsym_name_offs.len());
+    for (&gidx, &name_off) in d.dynsyms.iter().zip(&d.dynsym_name_offs) {
+        let g = &resolution.globals[gidx as usize];
+        let (st_info, shndx, size, value) = match g.def {
+            bald_resolve::Definition::Dynamic {
+                sym_type: resolved_type,
+                size,
+                weak,
+                ..
+            } => {
+                let (sym_type, size) = d
+                    .dynsym_undef_overrides
+                    .get(&gidx)
+                    .copied()
+                    .unwrap_or((resolved_type, size));
+                let copy = d.copies.iter().find(|(gi, _)| *gi == gidx);
+                let plt = d.plt_map.contains_key(&gidx);
+                let (shndx, value, size) = match copy {
+                    Some(&(_, addr)) => (bss_shndx, addr, size),
+                    // A canonical PLT address is published only for imports
+                    // whose address is taken in a dynamic executable.
+                    None if plt && !layout.shared && d.canonical_plts.contains(&gidx) => {
+                        (SHN_UNDEF, g.value, 0)
+                    }
+                    None => (SHN_UNDEF, 0, 0),
+                };
+                let bind = if weak { STB_WEAK } else { STB_GLOBAL };
+                ((bind << 4) | sym_type, shndx, size, value)
+            }
+            bald_resolve::Definition::Section(r) => {
+                let obj = &files[r.file as usize];
+                let sym = &obj.symbols[r.sym as usize];
+                let eff = obj.sym_shndx(r.sym as usize);
+                let shndx = if sym.is_abs() {
+                    SHN_ABS
+                } else {
+                    let p = &layout.placements[r.file as usize][eff as usize];
+                    if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+                        SHN_ABS
+                    } else if p.out_sec == MERGE_SEC {
+                        let fm = &layout.merge[p.offset as usize];
+                        sec_shndx[fm.outsec as usize]
+                    } else {
+                        sec_shndx[p.out_sec as usize]
+                    }
+                };
+                let value = if sym.sym_type() == STT_TLS {
+                    g.value - tls_vaddr
+                } else {
+                    g.value
+                };
+                (
+                    plain_binding(sym.st_info, layout.gnu_unique),
+                    shndx,
+                    sym.st_size,
+                    value,
+                )
+            }
+            bald_resolve::Definition::Common { size, .. } => {
+                ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
+            }
+            bald_resolve::Definition::LinkerDefined => {
+                ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value)
+            }
+            bald_resolve::Definition::Absolute(v) => {
+                ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v)
+            }
+            bald_resolve::Definition::WeakUndef | bald_resolve::Definition::DeferredUndef => {
+                // Preserve the original GLOBAL binding for a naked strong
+                // undefined symbol; genuine weak imports remain WEAK.
+                let bind = if g.strong_reference().is_some() {
+                    STB_GLOBAL
+                } else {
+                    STB_WEAK
+                };
+                let sym_type = d
+                    .dynsym_undef_overrides
+                    .get(&gidx)
+                    .map(|metadata| metadata.0)
+                    .unwrap_or_else(|| g.unresolved_type());
+                ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
+            }
+        };
+        // Resolution already merged declaration visibility at the winner.
+        let st_other = g.visibility();
+        if recording && let bald_resolve::Definition::Section(r) = g.def {
+            dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
+        }
+        dynsyms.push(Sym {
+            st_name: name_off,
+            st_info,
+            st_other,
+            st_shndx: shndx,
+            st_value: value,
+            st_size: size,
+        });
+    }
+    // DSO-side aliases of copy-relocated symbols, exported at the copy.
+    for &(name_off, copy_idx, sym_type, size) in &d.copy_aliases {
+        dynsyms.push(Sym {
+            st_name: name_off,
+            st_info: (STB_GLOBAL << 4) | sym_type,
+            st_other: 0,
+            st_shndx: bss_shndx,
+            st_value: d.copies[copy_idx as usize].1,
+            st_size: size,
+        });
+    }
+    let dynsym = sec(d.dynsym_sec);
+    let narrowed_dynsyms: Vec<Sym32>;
+    let bytes: &[u8] = if layout.arch.is_32bit() {
+        narrowed_dynsyms = dynsyms.iter().map(Sym32::from).collect();
+        bytemuck::cast_slice(&narrowed_dynsyms)
+    } else {
+        bytemuck::cast_slice(&dynsyms)
+    };
+    out[dynsym.offset as usize..dynsym.offset as usize + bytes.len()].copy_from_slice(bytes);
+    if recording {
+        cache::record_dynsym_base(dynsym.offset);
+        for (i, slots) in dynsym_slots.into_iter().enumerate() {
+            if !slots.is_empty() {
+                cache::record_dynsym_slots(files[i].name, slots);
+            }
+        }
+    }
+    dynsyms
+}

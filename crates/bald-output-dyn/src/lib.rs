@@ -5,11 +5,11 @@
 use anyhow::{Context, Result, bail};
 
 use bald_elf::*;
-use bald_input_cache as cache;
 use bald_input_types::FileRef;
-use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, Layout, MERGE_SEC};
+use bald_layout_types::{GotEntry, GotTarget, Layout, MERGE_SEC};
 use bald_output_apply::{write32, write64};
 use bald_output_dyn_meta::{write_hash_tables, write_version_tables};
+use bald_output_dyn_symbols::write_symbols;
 use bald_output_plt::{
     put_reloc, write_plt_aarch64, write_plt_i386, write_plt_riscv64, write_word,
 };
@@ -29,188 +29,8 @@ pub fn write_dynamic(
     };
     let sec = |i: u32| &layout.outsecs[i as usize];
 
-    // .interp
-    if let Some(is) = d.interp_sec {
-        let interp = sec(is);
-        out[interp.offset as usize..interp.offset as usize + interp_path.len()]
-            .copy_from_slice(interp_path.as_bytes());
-    }
-
-    // .dynstr
-    let dynstr = sec(d.dynstr_sec);
-    out[dynstr.offset as usize..dynstr.offset as usize + d.dynstr.len()].copy_from_slice(&d.dynstr);
-
-    // .dynsym: null entry, then imports. Canonical-PLT functions are
-    // UNDEF with st_value = their PLT entry (pointer-equality protocol);
-    // COPY symbols are defined at their .bss copy.
-    // Output section index (in the section header table) per outsec.
-    let mut sec_shndx = vec![0u16; layout.outsecs.len()];
-    for (pos, &i) in layout.order.iter().enumerate() {
-        sec_shndx[i as usize] = (pos + 1) as u16;
-    }
-    let bss_shndx = layout
-        .outsecs
-        .iter()
-        .position(|s| s.name == b".bss")
-        .map(|i| sec_shndx[i])
-        .unwrap_or(0);
-    let tls_vaddr = layout.tls.map(|t| t.vaddr).unwrap_or(0);
-    let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed()];
-    // Incremental recording: every dynsym entry defined by a regular object
-    // symbol gets an (input sym -> dynsym entry) slot, so the patcher can
-    // repair an exported symbol's st_size in place — and treat absence as
-    // proof a symbol isn't exported.
-    let recording = cache::incremental_recording();
-    let mut dynsym_slots: Vec<Vec<(u32, u32)>> = if recording {
-        vec![Vec::new(); files.len()]
-    } else {
-        Vec::new()
-    };
-    debug_assert_eq!(d.dynsyms.len(), d.dynsym_name_offs.len());
-    for (&gidx, &name_off) in d.dynsyms.iter().zip(&d.dynsym_name_offs) {
-        let g = &resolution.globals[gidx as usize];
-        // Exports (defined symbols we publish for a shared library or to
-        // satisfy versioned refs) get DEFINED entries pointing at their
-        // output section; imports (Dynamic) are UNDEF or COPY.
-        let (st_info, shndx, size, value) = match g.def {
-            bald_resolve::Definition::Dynamic {
-                sym_type: resolved_type,
-                size,
-                weak,
-                ..
-            } => {
-                let (sym_type, size) = d
-                    .dynsym_undef_overrides
-                    .get(&gidx)
-                    .copied()
-                    .unwrap_or((resolved_type, size));
-                let copy = d.copies.iter().find(|(gi, _)| *gi == gidx);
-                let plt = d.plt_map.contains_key(&gidx);
-                let (shndx, value, size) = match copy {
-                    Some(&(_, addr)) => (bss_shndx, addr, size),
-                    // Canonical PLT address: an executable publishes its
-                    // PLT entry as the symbol's value so &func compares equal
-                    // across the boundary. Executable-only — a shared
-                    // library's UND imports must carry 0 — and only for the
-                    // imports whose address is actually taken. To the loader
-                    // an undefined symbol with a non-zero value *is* a
-                    // definition, so publishing one for an ordinary call
-                    // redirects every other object's reference to that symbol
-                    // into this executable's stub.
-                    None if plt && !layout.shared && d.canonical_plts.contains(&gidx) => {
-                        (SHN_UNDEF, g.value, 0)
-                    }
-                    None => (SHN_UNDEF, 0, 0),
-                };
-                // Weakly-referenced imports are STB_WEAK so the loader binds
-                // them to 0 instead of failing when undefined at runtime.
-                let bind = if weak { STB_WEAK } else { STB_GLOBAL };
-                ((bind << 4) | sym_type, shndx, size, value)
-            }
-            bald_resolve::Definition::Section(r) => {
-                let obj = &files[r.file as usize];
-                let sym = &obj.symbols[r.sym as usize];
-                let eff = obj.sym_shndx(r.sym as usize);
-                let shndx = if sym.is_abs() {
-                    SHN_ABS
-                } else {
-                    let p = &layout.placements[r.file as usize][eff as usize];
-                    if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
-                        SHN_ABS
-                    } else if p.out_sec == MERGE_SEC {
-                        let fm = &layout.merge[p.offset as usize];
-                        sec_shndx[fm.outsec as usize]
-                    } else {
-                        sec_shndx[p.out_sec as usize]
-                    }
-                };
-                let value = if sym.sym_type() == STT_TLS {
-                    g.value - tls_vaddr
-                } else {
-                    g.value
-                };
-                (
-                    plain_binding(sym.st_info, layout.gnu_unique),
-                    shndx,
-                    sym.st_size,
-                    value,
-                )
-            }
-            bald_resolve::Definition::Common { size, .. } => {
-                ((STB_GLOBAL << 4) | STT_OBJECT, bss_shndx, size, g.value)
-            }
-            bald_resolve::Definition::LinkerDefined => {
-                ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, g.value)
-            }
-            bald_resolve::Definition::Absolute(v) => {
-                ((STB_GLOBAL << 4) | STT_NOTYPE, SHN_ABS, 0, v)
-            }
-            bald_resolve::Definition::WeakUndef | bald_resolve::Definition::DeferredUndef => {
-                // A naked strong UND with no DSO definition ordinarily
-                // disappears, but layout publishes it when a participating
-                // DSO references the name. Preserve its original GLOBAL
-                // binding; genuine weak undefined imports remain WEAK.
-                let bind = if g.strong_reference().is_some() {
-                    STB_GLOBAL
-                } else {
-                    STB_WEAK
-                };
-                let sym_type = d
-                    .dynsym_undef_overrides
-                    .get(&gidx)
-                    .map(|metadata| metadata.0)
-                    .unwrap_or_else(|| g.unresolved_type());
-                ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
-            }
-        };
-        // Resolution has already merged declaration visibility at the winning
-        // binding. In particular, a protected declaration propagates to a
-        // later definition and hidden/internal declarations suppress export.
-        let st_other = g.visibility();
-        if recording && let bald_resolve::Definition::Section(r) = g.def {
-            dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
-        }
-        dynsyms.push(Sym {
-            st_name: name_off,
-            st_info,
-            st_other,
-            st_shndx: shndx,
-            st_value: value,
-            st_size: size,
-        });
-    }
-    // DSO-side aliases of copy-relocated symbols, exported at the copy.
-    for &(name_off, copy_idx, sym_type, size) in &d.copy_aliases {
-        dynsyms.push(Sym {
-            st_name: name_off,
-            st_info: (STB_GLOBAL << 4) | sym_type,
-            st_other: 0,
-            st_shndx: bss_shndx,
-            st_value: d.copies[copy_idx as usize].1,
-            st_size: size,
-        });
-    }
-    let dynsym = sec(d.dynsym_sec);
-    // Narrowed at the point the table becomes bytes, like every other
-    // structure the 32-bit target writes.
+    let dynsyms = write_symbols(out, files, resolution, layout, interp_path);
     let class32 = layout.arch.is_32bit();
-    let narrowed_dynsyms: Vec<Sym32>;
-    let bytes: &[u8] = if class32 {
-        narrowed_dynsyms = dynsyms.iter().map(Sym32::from).collect();
-        bytemuck::cast_slice(&narrowed_dynsyms)
-    } else {
-        bytemuck::cast_slice(&dynsyms)
-    };
-    out[dynsym.offset as usize..dynsym.offset as usize + bytes.len()].copy_from_slice(bytes);
-    if recording {
-        cache::record_dynsym_base(dynsym.offset);
-        for (i, slots) in dynsym_slots.into_iter().enumerate() {
-            if !slots.is_empty() {
-                cache::record_dynsym_slots(files[i].name, slots);
-            }
-        }
-    }
-
     write_hash_tables(out, d, layout, &dynsyms);
     // PLT + .got.plt + .rela.plt (lazy binding).
     if let (Some(plt_sec), Some(gp_sec), Some(rp_sec)) = (d.plt_sec, d.got_plt_sec, d.rela_plt_sec)
