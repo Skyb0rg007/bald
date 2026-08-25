@@ -1,0 +1,9 @@
+[package]
+name = "bald-pe-pdb"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+

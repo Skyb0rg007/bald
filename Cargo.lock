@@ -775,6 +775,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-definition"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "bald-pe-driver"
 version = "0.1.0"
 dependencies = [
@@ -788,13 +795,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-export"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-implib"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-pe-write-types",
+]
+
+[[package]]
+name = "bald-pe-import"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-pdb"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-write"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-pe-definition",
+ "bald-pe-export",
+ "bald-pe-implib",
+ "bald-pe-import",
+ "bald-pe-pdb",
+ "bald-pe-write-types",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-pe-write-types"
+version = "0.1.0"
 
 [[package]]
 name = "bald-pool"

@@ -1,0 +1,378 @@
+//! A deterministic MSF 7.0/PDB writer.
+//!
+//! The linker-facing contract is deliberately small: callers provide linked
+//! public symbols plus relocated C13 line/checksum subsections per object. The
+//! writer supplies the MSF container, DBI module/file tables, module streams,
+//! and the global `/names` table those checksums reference. Type merging is a
+//! separate concern; TPI and IPI remain valid empty streams for now.
+
+use anyhow::{Context, Result, bail};
+use rustc_hash::FxHashMap;
+
+const BLOCK: usize = 4096;
+
+const TYPE_STREAM: [u8; 56] = [
+    0x0b, 0xca, 0x31, 0x01, 0x38, 0, 0, 0, 0, 0x10, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0xff, 0xff,
+    0xff, 0xff, 4, 0, 0, 0, 0xff, 0xff, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0,
+];
+
+#[derive(Clone)]
+pub struct PublicSymbol {
+    pub name: String,
+    pub section: u16,
+    pub offset: u32,
+    pub function: bool,
+}
+
+pub struct Module {
+    pub name: String,
+    pub symbols: Vec<PublicSymbol>,
+    /// Relocated DEBUG_S_LINES / DEBUG_S_FILECHKSMS records, including their
+    /// eight-byte subsection headers and four-byte padding.
+    pub c13: Vec<u8>,
+    /// `(offset in c13, source path)` patches. Object-file checksum records
+    /// name their local string table; PDB records name the global `/names`
+    /// table, so the four-byte ID at each offset is rewritten by the writer.
+    pub checksum_names: Vec<(usize, String)>,
+    pub sources: Vec<String>,
+}
+
+/// Compatibility entry point for callers that only need an identity PDB.
+pub fn minimal_pdb(guid: [u8; 16], machine: u16) -> Vec<u8> {
+    build_pdb(guid, machine, &[]).expect("an empty PDB is always representable")
+}
+
+pub fn build_pdb(guid: [u8; 16], machine: u16, modules: &[Module]) -> Result<Vec<u8>> {
+    if modules.len() > u16::MAX as usize - 6 {
+        bail!("too many COFF modules for a PDB DBI stream");
+    }
+
+    let (names_stream, name_ids) = build_names(modules)?;
+    let mut module_streams = Vec::with_capacity(modules.len());
+    let mut sym_sizes = Vec::with_capacity(modules.len());
+    let mut c13_sizes = Vec::with_capacity(modules.len());
+    for module in modules {
+        let symbols = build_module_symbols(module)?;
+        let mut c13 = module.c13.clone();
+        for (at, name) in &module.checksum_names {
+            let id = *name_ids.get(name.as_str()).with_context(|| {
+                format!("source file `{name}` is absent from the PDB name table")
+            })?;
+            let dst = c13
+                .get_mut(*at..*at + 4)
+                .with_context(|| format!("bad checksum-name patch in module `{}`", module.name))?;
+            dst.copy_from_slice(&id.to_le_bytes());
+        }
+        let sym_size = u32::try_from(symbols.len()).context("PDB module symbols are too large")?;
+        let c13_size = u32::try_from(c13.len()).context("PDB module lines are too large")?;
+        let mut stream = symbols;
+        stream.extend_from_slice(&c13);
+        stream.extend_from_slice(&0u32.to_le_bytes()); // global-reference byte count
+        module_streams.push(stream);
+        sym_sizes.push(sym_size);
+        c13_sizes.push(c13_size);
+    }
+
+    // Fixed streams retain the conventional indices. Module streams begin at
+    // seven, which keeps the named-stream map in stream 1 stable.
+    let mut streams = vec![
+        Vec::new(),
+        info_stream(guid),
+        TYPE_STREAM.to_vec(),
+        Vec::new(), // DBI is filled once module stream indices are known.
+        TYPE_STREAM.to_vec(),
+        Vec::new(), // /LinkInfo
+        names_stream,
+    ];
+    streams.extend(module_streams);
+    streams[3] = dbi_stream(machine, modules, &sym_sizes, &c13_sizes)?;
+    build_msf(&streams)
+}
+
+fn info_stream(guid: [u8; 16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(89);
+    push32(&mut out, 20_000_404); // VC70
+    push32(&mut out, 0); // deterministic signature
+    push32(&mut out, 1); // age
+    out.extend_from_slice(&guid);
+    // Named-stream map for /LinkInfo => 5 and /names => 6.
+    out.extend_from_slice(&[
+        0x11, 0, 0, 0, b'/', b'L', b'i', b'n', b'k', b'I', b'n', b'f', b'o', 0, b'/', b'n', b'a',
+        b'm', b'e', b's', 0, 2, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0x0a, 0,
+        0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    out
+}
+
+fn build_module_symbols(module: &Module) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    push32(&mut out, 4); // CV_SIGNATURE_C13
+
+    let mut obj = Vec::new();
+    push32(&mut obj, 0); // signature
+    obj.extend_from_slice(module.name.as_bytes());
+    obj.push(0);
+    push_symbol_record(&mut out, 0x1101, &obj)?; // S_OBJNAME
+
+    for symbol in &module.symbols {
+        let mut body = Vec::new();
+        push32(&mut body, if symbol.function { 2 } else { 0 });
+        push32(&mut body, symbol.offset);
+        push16(&mut body, symbol.section);
+        body.extend_from_slice(symbol.name.as_bytes());
+        body.push(0);
+        push_symbol_record(&mut out, 0x110e, &body)?; // S_PUB32
+    }
+    Ok(out)
+}
+
+fn push_symbol_record(out: &mut Vec<u8>, kind: u16, body: &[u8]) -> Result<()> {
+    if body.len() > u16::MAX as usize - 6 {
+        bail!("CodeView symbol record is too large");
+    }
+    let start = out.len();
+    out.extend_from_slice(&[0, 0]);
+    push16(out, kind);
+    out.extend_from_slice(body);
+    while !(out.len() - start).is_multiple_of(4) {
+        out.push(0);
+    }
+    let len = (out.len() - start - 2) as u16;
+    out[start..start + 2].copy_from_slice(&len.to_le_bytes());
+    Ok(())
+}
+
+fn dbi_stream(
+    machine: u16,
+    modules: &[Module],
+    sym_sizes: &[u32],
+    c13_sizes: &[u32],
+) -> Result<Vec<u8>> {
+    let mut modi = Vec::new();
+    for (i, module) in modules.iter().enumerate() {
+        let start = modi.len();
+        modi.resize(start + 64, 0);
+        put16(&mut modi, start + 34, 7 + i as u16); // module stream
+        put32(&mut modi, start + 36, sym_sizes[i]);
+        put32(&mut modi, start + 44, c13_sizes[i]);
+        put16(
+            &mut modi,
+            start + 48,
+            u16::try_from(module.sources.len())
+                .context("too many source files in one PDB module")?,
+        );
+        modi.extend_from_slice(module.name.as_bytes());
+        modi.push(0);
+        modi.extend_from_slice(module.name.as_bytes());
+        modi.push(0);
+        pad4(&mut modi);
+    }
+
+    let file_info = build_file_info(modules)?;
+    let mut out = vec![0u8; 64];
+    put32(&mut out, 0, u32::MAX); // version signature
+    put32(&mut out, 4, 19_990_903); // V70 DBI
+    put32(&mut out, 8, 1); // age
+    put16(&mut out, 12, u16::MAX); // globals stream
+    put16(&mut out, 16, u16::MAX); // publics stream
+    put16(&mut out, 20, u16::MAX); // symbol-record stream
+    put32(
+        &mut out,
+        24,
+        u32::try_from(modi.len()).context("PDB module table is too large")?,
+    );
+    put32(
+        &mut out,
+        36,
+        u32::try_from(file_info.len()).context("PDB file table is too large")?,
+    );
+    put32(&mut out, 48, 22); // eleven absent optional-debug streams
+    put32(&mut out, 52, 25); // empty EC name table (module NIs address it)
+    put16(&mut out, 58, machine);
+    out.extend_from_slice(&modi);
+    out.extend_from_slice(&file_info);
+    out.extend_from_slice(&[
+        0xfe, 0xef, 0xfe, 0xef, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    for _ in 0..11 {
+        push16(&mut out, u16::MAX);
+    }
+    Ok(out)
+}
+
+fn build_file_info(modules: &[Module]) -> Result<Vec<u8>> {
+    let total: usize = modules.iter().map(|m| m.sources.len()).sum();
+    if total > u16::MAX as usize {
+        bail!("too many source files for a PDB DBI file table");
+    }
+    let mut out = Vec::new();
+    push16(&mut out, modules.len() as u16);
+    push16(&mut out, total as u16);
+    let mut first = 0usize;
+    for module in modules {
+        push16(&mut out, first as u16);
+        first += module.sources.len();
+    }
+    for module in modules {
+        push16(&mut out, module.sources.len() as u16);
+    }
+    let offsets_at = out.len();
+    out.resize(offsets_at + total * 4, 0);
+    let mut name_bytes = Vec::new();
+    let mut index = 0usize;
+    for module in modules {
+        for source in &module.sources {
+            put32(&mut out, offsets_at + index * 4, name_bytes.len() as u32);
+            name_bytes.extend_from_slice(source.as_bytes());
+            name_bytes.push(0);
+            index += 1;
+        }
+    }
+    out.extend_from_slice(&name_bytes);
+    pad4(&mut out);
+    Ok(out)
+}
+
+fn build_names(modules: &[Module]) -> Result<(Vec<u8>, FxHashMap<&str, u32>)> {
+    let mut ids: FxHashMap<&str, u32> = FxHashMap::default();
+    let mut buffer = vec![0u8];
+    for module in modules {
+        for source in &module.sources {
+            if ids.contains_key(source.as_str()) {
+                continue;
+            }
+            let id = u32::try_from(buffer.len()).context("PDB name table exceeds 4 GiB")?;
+            ids.insert(source, id);
+            buffer.extend_from_slice(source.as_bytes());
+            buffer.push(0);
+        }
+    }
+    let capacity = (ids.len().saturating_mul(2)).next_power_of_two().max(1);
+    let mut buckets = vec![0u32; capacity];
+    for (&name, &id) in &ids {
+        let mut i = hash_string_v1(name.as_bytes()) as usize & (capacity - 1);
+        while buckets[i] != 0 {
+            i = (i + 1) & (capacity - 1);
+        }
+        buckets[i] = id;
+    }
+    let mut out = Vec::new();
+    push32(&mut out, 0xeffe_effe);
+    push32(&mut out, 1);
+    push32(
+        &mut out,
+        u32::try_from(buffer.len()).context("PDB name buffer exceeds 4 GiB")?,
+    );
+    out.extend_from_slice(&buffer);
+    push32(&mut out, capacity as u32);
+    for bucket in buckets {
+        push32(&mut out, bucket);
+    }
+    push32(&mut out, ids.len() as u32 + 1); // include the empty string
+    Ok((out, ids))
+}
+
+fn hash_string_v1(mut bytes: &[u8]) -> u32 {
+    let mut hash = 0u32;
+    while bytes.len() >= 4 {
+        hash ^= u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        bytes = &bytes[4..];
+    }
+    if bytes.len() >= 2 {
+        hash ^= u16::from_le_bytes(bytes[..2].try_into().unwrap()) as u32;
+        bytes = &bytes[2..];
+    }
+    if let Some(&byte) = bytes.first() {
+        hash ^= byte as u32;
+    }
+    hash |= 0x2020_2020;
+    hash ^= hash >> 11;
+    hash ^ (hash >> 16)
+}
+
+fn build_msf(streams: &[Vec<u8>]) -> Result<Vec<u8>> {
+    let mut next_block = 4u32; // superblock, two FPM blocks, directory map
+    let mut stream_blocks = Vec::with_capacity(streams.len());
+    for stream in streams {
+        let count = stream.len().div_ceil(BLOCK);
+        let blocks: Vec<u32> = (next_block..next_block + count as u32).collect();
+        next_block += count as u32;
+        stream_blocks.push(blocks);
+    }
+
+    let directory_size =
+        4 + streams.len() * 4 + stream_blocks.iter().map(Vec::len).sum::<usize>() * 4;
+    let directory_count = directory_size.div_ceil(BLOCK);
+    if directory_count > BLOCK / 4 {
+        bail!("PDB stream directory is too large for one block map");
+    }
+    let directory_blocks: Vec<u32> = (next_block..next_block + directory_count as u32).collect();
+    next_block += directory_count as u32;
+    let block_count = next_block as usize;
+    if block_count > BLOCK * 8 {
+        bail!("PDB exceeds the single free-page-map capacity");
+    }
+
+    let mut out = vec![0u8; block_count * BLOCK];
+    out[..32].copy_from_slice(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
+    put32(&mut out, 32, BLOCK as u32);
+    put32(&mut out, 36, 2); // active free-block map
+    put32(&mut out, 40, block_count as u32);
+    put32(&mut out, 44, directory_size as u32);
+    put32(&mut out, 52, 3); // directory block-map block
+
+    for fpm_block in [1usize, 2] {
+        out[fpm_block * BLOCK..(fpm_block + 1) * BLOCK].fill(0xff);
+        for block in 0..block_count {
+            out[fpm_block * BLOCK + block / 8] &= !(1 << (block % 8));
+        }
+    }
+    for (i, &block) in directory_blocks.iter().enumerate() {
+        put32(&mut out, 3 * BLOCK + i * 4, block);
+    }
+    for (stream, blocks) in streams.iter().zip(&stream_blocks) {
+        for (chunk, &block) in stream.chunks(BLOCK).zip(blocks) {
+            let at = block as usize * BLOCK;
+            out[at..at + chunk.len()].copy_from_slice(chunk);
+        }
+    }
+
+    let mut directory = Vec::with_capacity(directory_size);
+    push32(&mut directory, streams.len() as u32);
+    for stream in streams {
+        push32(&mut directory, stream.len() as u32);
+    }
+    for blocks in &stream_blocks {
+        for &block in blocks {
+            push32(&mut directory, block);
+        }
+    }
+    for (chunk, &block) in directory.chunks(BLOCK).zip(&directory_blocks) {
+        let at = block as usize * BLOCK;
+        out[at..at + chunk.len()].copy_from_slice(chunk);
+    }
+    Ok(out)
+}
+
+fn pad4(out: &mut Vec<u8>) {
+    while !out.len().is_multiple_of(4) {
+        out.push(0);
+    }
+}
+
+fn push16(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put16(out: &mut [u8], at: usize, value: u16) {
+    out[at..at + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put32(out: &mut [u8], at: usize, value: u32) {
+    out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}

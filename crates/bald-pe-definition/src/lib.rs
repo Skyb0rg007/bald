@@ -1,0 +1,351 @@
+//! Parser for the export-bearing subset of Windows module-definition files.
+//!
+//! The image writer already has one `/EXPORT:` grammar. This module translates
+//! `.def` export lines into that grammar so aliases, forwarders, ordinals and
+//! attributes have exactly one implementation.
+
+use anyhow::{Context, Result, bail};
+
+#[derive(Debug, Default, Eq, PartialEq)]
+pub struct ModuleDefinition {
+    /// `LIBRARY` or `NAME` argument, used as the export-directory/import name.
+    pub name: Option<String>,
+    /// Nonzero values override command-line/default PE settings, matching
+    /// lld-link's field-by-field application of module definitions.
+    pub image_base: Option<u64>,
+    pub stack: Option<(u64, Option<u64>)>,
+    pub heap: Option<(u64, Option<u64>)>,
+    pub image_version: Option<(u16, u16)>,
+    /// `/EXPORT:`-compatible specifications.
+    pub exports: Vec<String>,
+}
+
+#[derive(Debug)]
+enum Token {
+    Word { text: String, quoted: bool },
+    Equal,
+    Comma,
+}
+
+impl Token {
+    fn word(&self) -> Option<(&str, bool)> {
+        match self {
+            Token::Word { text, quoted } => Some((text, *quoted)),
+            _ => None,
+        }
+    }
+}
+
+fn lex_line(source: &str, line_number: usize, line: &str) -> Result<Vec<Token>> {
+    let bytes = line.as_bytes();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at].is_ascii_whitespace() {
+            at += 1;
+            continue;
+        }
+        match bytes[at] {
+            b'=' => {
+                tokens.push(Token::Equal);
+                at += 1;
+            }
+            b',' => {
+                tokens.push(Token::Comma);
+                at += 1;
+            }
+            b'"' => {
+                at += 1;
+                let start = at;
+                while at < bytes.len() && bytes[at] != b'"' {
+                    at += 1;
+                }
+                if at == bytes.len() {
+                    bail!("{source}:{line_number}: unterminated quoted identifier");
+                }
+                tokens.push(Token::Word {
+                    text: line[start..at].to_string(),
+                    quoted: true,
+                });
+                at += 1;
+            }
+            _ => {
+                let start = at;
+                while at < bytes.len()
+                    && !bytes[at].is_ascii_whitespace()
+                    && !matches!(bytes[at], b'=' | b',')
+                {
+                    at += 1;
+                }
+                tokens.push(Token::Word {
+                    text: line[start..at].to_string(),
+                    quoted: false,
+                });
+            }
+        }
+    }
+    Ok(tokens)
+}
+
+fn is_keyword(token: &Token, keyword: &str) -> bool {
+    token
+        .word()
+        .is_some_and(|(word, quoted)| !quoted && word.eq_ignore_ascii_case(keyword))
+}
+
+fn parse_number(source: &str, line: usize, what: &str, text: &str) -> Result<u64> {
+    let parsed = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16)
+    } else {
+        text.parse::<u64>()
+    };
+    parsed.with_context(|| format!("{source}:{line}: invalid {what} `{text}`"))
+}
+
+fn size_pair(
+    source: &str,
+    line: usize,
+    directive: &str,
+    tokens: &[Token],
+) -> Result<(u64, Option<u64>)> {
+    let Some((reserve, _)) = tokens.first().and_then(Token::word) else {
+        bail!("{source}:{line}: {directive} reserve size expected");
+    };
+    let reserve = parse_number(source, line, &format!("{directive} reserve size"), reserve)?;
+    let commit = match tokens.get(1) {
+        None => None,
+        Some(Token::Comma) => {
+            let Some((commit, _)) = tokens.get(2).and_then(Token::word) else {
+                bail!("{source}:{line}: {directive} commit size expected after comma");
+            };
+            if tokens.len() != 3 {
+                bail!("{source}:{line}: unexpected tokens after {directive} commit size");
+            }
+            Some(parse_number(
+                source,
+                line,
+                &format!("{directive} commit size"),
+                commit,
+            )?)
+        }
+        Some(_) => bail!("{source}:{line}: comma expected before {directive} commit size"),
+    };
+    Ok((reserve, commit))
+}
+
+fn image_version(source: &str, line: usize, tokens: &[Token]) -> Result<(u16, u16)> {
+    let Some((version, _)) = tokens.first().and_then(Token::word) else {
+        bail!("{source}:{line}: VERSION number expected");
+    };
+    if tokens.len() != 1 {
+        bail!("{source}:{line}: unexpected tokens after VERSION");
+    }
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    let major = major
+        .parse::<u16>()
+        .with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))?;
+    let minor = minor
+        .parse::<u16>()
+        .with_context(|| format!("{source}:{line}: invalid VERSION `{version}`"))?;
+    Ok((major, minor))
+}
+
+fn export_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
+    let Some((public, _)) = tokens.first().and_then(Token::word) else {
+        bail!("{source}:{line}: export name expected");
+    };
+    if public.is_empty() {
+        bail!("{source}:{line}: export name is empty");
+    }
+    let mut out = public.to_string();
+    let mut at = 1;
+    if matches!(tokens.get(at), Some(Token::Equal)) {
+        at += 1;
+        let Some((target, _)) = tokens.get(at).and_then(Token::word) else {
+            bail!("{source}:{line}: export target expected after `=`");
+        };
+        if target.is_empty() {
+            bail!("{source}:{line}: export target is empty");
+        }
+        out.push('=');
+        out.push_str(target);
+        at += 1;
+    }
+    while at < tokens.len() {
+        if matches!(tokens[at], Token::Comma) {
+            at += 1;
+            continue;
+        }
+        let Some((option, quoted)) = tokens[at].word() else {
+            bail!("{source}:{line}: unexpected `=` in export definition");
+        };
+        if quoted
+            || !(option.starts_with('@')
+                || option.eq_ignore_ascii_case("NONAME")
+                || option.eq_ignore_ascii_case("DATA")
+                || option.eq_ignore_ascii_case("PRIVATE"))
+        {
+            bail!("{source}:{line}: unsupported export attribute `{option}`");
+        }
+        out.push(',');
+        out.push_str(option);
+        at += 1;
+    }
+    Ok(out)
+}
+
+/// Parse the `.def` constructs whose semantics the PE backend can currently
+/// preserve. Unsupported image-setting directives are diagnosed rather than
+/// silently ignored.
+pub fn parse_module_definition(source: &str, data: &[u8]) -> Result<ModuleDefinition> {
+    let text = std::str::from_utf8(data).with_context(|| format!("{source}: not UTF-8"))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.as_bytes().contains(&0) {
+        bail!("{source}: module-definition file contains a NUL byte");
+    }
+    let mut result = ModuleDefinition::default();
+    let mut in_exports = false;
+    for (index, raw_line) in text.lines().enumerate() {
+        let line_number = index + 1;
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+        let tokens = lex_line(source, line_number, line)?;
+        if tokens.is_empty() {
+            continue;
+        }
+        if is_keyword(&tokens[0], "EXPORTS") {
+            in_exports = true;
+            if tokens.len() > 1 {
+                result
+                    .exports
+                    .push(export_spec(source, line_number, &tokens[1..])?);
+            }
+            continue;
+        }
+        if is_keyword(&tokens[0], "LIBRARY") || is_keyword(&tokens[0], "NAME") {
+            in_exports = false;
+            let name = match tokens.get(1).and_then(Token::word) {
+                Some((name, _)) if !name.is_empty() => Some(name.to_string()),
+                Some(_) => bail!("{source}:{line_number}: module name is empty"),
+                None => None,
+            };
+            let mut at = usize::from(name.is_some()) + 1;
+            if at < tokens.len() {
+                if !is_keyword(&tokens[at], "BASE") {
+                    bail!("{source}:{line_number}: unsupported module-name attribute");
+                }
+                at += 1;
+                if !matches!(tokens.get(at), Some(Token::Equal)) {
+                    bail!("{source}:{line_number}: `=` expected after BASE");
+                }
+                at += 1;
+                let Some((base, _)) = tokens.get(at).and_then(Token::word) else {
+                    bail!("{source}:{line_number}: image base expected after BASE=");
+                };
+                result.image_base = Some(parse_number(source, line_number, "image base", base)?);
+                at += 1;
+                if at != tokens.len() {
+                    bail!("{source}:{line_number}: unexpected tokens after image base");
+                }
+            }
+            if let Some(name) = name {
+                if let Some(previous) = &result.name
+                    && previous != &name
+                {
+                    bail!(
+                        "{source}:{line_number}: conflicting module names `{previous}` and `{name}`"
+                    );
+                }
+                result.name = Some(name);
+            }
+            continue;
+        }
+        if is_keyword(&tokens[0], "STACKSIZE") {
+            in_exports = false;
+            result.stack = Some(size_pair(source, line_number, "STACKSIZE", &tokens[1..])?);
+            continue;
+        }
+        if is_keyword(&tokens[0], "HEAPSIZE") {
+            in_exports = false;
+            result.heap = Some(size_pair(source, line_number, "HEAPSIZE", &tokens[1..])?);
+            continue;
+        }
+        if is_keyword(&tokens[0], "VERSION") {
+            in_exports = false;
+            result.image_version = Some(image_version(source, line_number, &tokens[1..])?);
+            continue;
+        }
+        for directive in [
+            "SECTIONS",
+            "IMPORTS",
+            "DESCRIPTION",
+            "CODE",
+            "DATA",
+            "SEGMENTS",
+            "STUB",
+            "EXETYPE",
+        ] {
+            if is_keyword(&tokens[0], directive) {
+                bail!("{source}:{line_number}: {directive} is not implemented in .def inputs");
+            }
+        }
+        if !in_exports {
+            let word = tokens[0].word().map(|value| value.0).unwrap_or("=");
+            bail!("{source}:{line_number}: unknown module-definition directive `{word}`");
+        }
+        result
+            .exports
+            .push(export_spec(source, line_number, &tokens)?);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_names_exports_aliases_and_attributes() {
+        let parsed = parse_module_definition(
+            "api.def",
+            b"; comment\nLIBRARY \"api name.dll\" BASE=0x1a0000000\n\
+              STACKSIZE 0x300000,0x8000\n\
+              HEAPSIZE 4194304,36864\n\
+              VERSION 7.5\n\
+              EXPORTS first=internal @7 NONAME PRIVATE\n\
+              forwarded = KERNEL32.GetCurrentProcessId\n\
+              value DATA\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.name.as_deref(), Some("api name.dll"));
+        assert_eq!(parsed.image_base, Some(0x1a0000000));
+        assert_eq!(parsed.stack, Some((0x300000, Some(0x8000))));
+        assert_eq!(parsed.heap, Some((4_194_304, Some(36_864))));
+        assert_eq!(parsed.image_version, Some((7, 5)));
+        assert_eq!(
+            parsed.exports,
+            [
+                "first=internal,@7,NONAME,PRIVATE",
+                "forwarded=KERNEL32.GetCurrentProcessId",
+                "value,DATA",
+            ]
+        );
+    }
+
+    #[test]
+    fn accepts_an_export_on_the_exports_line_and_rejects_ignored_state() {
+        let parsed =
+            parse_module_definition("api.def", "\u{feff}EXPORTS answer @1\n".as_bytes()).unwrap();
+        assert_eq!(parsed.exports, ["answer,@1"]);
+        assert_eq!(
+            parse_module_definition("api.def", b"STACKSIZE 4096\n")
+                .unwrap()
+                .stack,
+            Some((4096, None))
+        );
+        assert!(parse_module_definition("api.def", b"STACKSIZE 4096,\n").is_err());
+        assert!(parse_module_definition("api.def", b"LIBRARY api BASE=oops\n").is_err());
+    }
+}

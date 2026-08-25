@@ -1,0 +1,9 @@
+[package]
+name = "bald-pe-implib"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
