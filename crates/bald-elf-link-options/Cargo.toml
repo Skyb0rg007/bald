@@ -1,0 +1,14 @@
+[package]
+name = "bald-elf-link-options"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-args-types = { path = "../bald-args-types" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-version-script = { path = "../bald-version-script" }

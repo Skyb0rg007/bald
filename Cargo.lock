@@ -332,12 +332,12 @@ dependencies = [
  "bald-elf-diagnostics",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
+ "bald-elf-link-options",
  "bald-elf-memory",
  "bald-elf-post",
  "bald-elf-reports",
  "bald-gc",
  "bald-icf",
- "bald-input-types",
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-types",
@@ -346,8 +346,21 @@ dependencies = [
  "bald-reloc",
  "bald-resolve",
  "bald-timing",
- "bald-version-script",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-link-options"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-types",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-version-script",
  "rustc-hash",
 ]
 

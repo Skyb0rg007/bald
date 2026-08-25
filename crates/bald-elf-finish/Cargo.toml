@@ -12,11 +12,11 @@ bald-elf-diagnostics = { path = "../bald-elf-diagnostics" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-elf-memory = { path = "../bald-elf-memory" }
+bald-elf-link-options = { path = "../bald-elf-link-options" }
 bald-elf-post = { path = "../bald-elf-post" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-gc = { path = "../bald-gc" }
 bald-icf = { path = "../bald-icf" }
-bald-input-types = { path = "../bald-input-types" }
 bald-layout = { path = "../bald-layout" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-types = { path = "../bald-layout-types" }
@@ -25,6 +25,5 @@ bald-output-rel = { path = "../bald-output-rel" }
 bald-reloc = { path = "../bald-reloc" }
 bald-resolve = { path = "../bald-resolve" }
 bald-timing = { path = "../bald-timing" }
-bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 rustc-hash.workspace = true
