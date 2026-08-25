@@ -1085,7 +1085,6 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut static_mode = false;
     let mut dynamic_linker = String::from("/lib64/ld-linux-x86-64.so.2");
     let mut pie = false;
-    let mut execstack: Option<bool> = None;
     let mut as_needed = false;
     let mut whole_archive = false;
     let mut link_static = false;
@@ -1094,10 +1093,9 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut retain_symbols: Option<Vec<Vec<u8>>> = None;
     let mut undef_action = UndefAction::default();
     let mut fatal_warnings = false;
-    let mut no_section_headers = false;
     let mut allow_shlib_undefined = false;
     let mut just_symbols: Vec<String> = Vec::new();
-    let mut z_flags = ZFlags::default();
+    let mut z = ZOptions::default();
     let mut print_gc_sections = false;
     let mut orphan_handling = OrphanHandling::default();
     let mut dependency_file: Option<PathBuf> = None;
@@ -1125,10 +1123,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut depaudit: Vec<String> = Vec::new();
     let mut filter: Vec<String> = Vec::new();
     let mut auxiliary: Vec<String> = Vec::new();
-    let mut relro = true;
     let mut eh_frame_hdr = true;
-    let mut now = false;
-    let mut pack_relative_relocs = false;
     let mut hash_style = HashStyle::Both;
     let mut compress_debug = DebugCompress::None;
     let mut shared = false;
@@ -1184,13 +1179,11 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut separate_debug_file: Option<PathBuf> = None;
     let mut separate_debug_on = false;
     let mut wrap: Vec<String> = Vec::new();
-    let mut allow_multiple_def = false;
     let mut defsyms: Vec<(String, u64)> = Vec::new();
     let mut defsym_aliases: Vec<(String, String)> = Vec::new();
     let mut bsymbolic = Bsymbolic::Off;
     let mut undefined: Vec<String> = Vec::new();
     let mut exclude_libs: Vec<String> = Vec::new();
-    let mut no_undefined = false;
     // GNU ld reserves five by default, and tools like patchelf rely on
     // finding room there.
     let mut spare_dynamic_tags: u64 = 5;
@@ -1203,7 +1196,6 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
     let mut print_map = false;
     let mut trace = false;
     let mut why_load = false;
-    let mut max_page_size: Option<u64> = None;
     let mut image_base: Option<u64> = None;
     let mut script_sections: Option<std::sync::Arc<bald_script::Sections>> = None;
     let mut script_format: Option<String> = None;
@@ -1768,7 +1760,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--Bsymbolic-non-weak-functions" | "-Bsymbolic-non-weak-functions" => {
                 bsymbolic = Bsymbolic::NonWeakFunctions
             }
-            "--no-undefined" | "-no-undefined" => no_undefined = true,
+            "--no-undefined" | "-no-undefined" => z.no_undefined = true,
             s if s.starts_with("--section-start=") => {
                 section_start.push(parse_section_start(&s["--section-start=".len()..])?)
             }
@@ -1963,7 +1955,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             "--no-omagic" => magic = Magic::Normal,
             // -Bgroup: the loader resolves this object's references inside
             // its own dependency group first.
-            "-Bgroup" => z_flags.dt_flags_1 |= bald_elf::DF_1_GROUP,
+            "-Bgroup" => z.flags.dt_flags_1 |= bald_elf::DF_1_GROUP,
             // A linker optimization level; bald has one setting, its best.
             "-O" => {
                 next("-O")?;
@@ -2054,39 +2046,17 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // the `-m <emu>` or joined `-m<emu>` spelling).
             "-m" => check_emulation(next("-m")?)?,
             s if s.starts_with("-m") && s.len() > 2 => check_emulation(&s[2..])?,
-            "-z" => handle_z(
-                next("-z")?,
-                &mut execstack,
-                &mut relro,
-                &mut now,
-                &mut pack_relative_relocs,
-                &mut no_undefined,
-                &mut allow_multiple_def,
-                &mut max_page_size,
-                &mut no_section_headers,
-                &mut z_flags,
-            )?,
+            "-z" => handle_z(next("-z")?, &mut z)?,
             // Glued -z form (`-znoexecstack`) some drivers emit.
-            s if s.starts_with("-z") && s.len() > 2 => handle_z(
-                &s[2..],
-                &mut execstack,
-                &mut relro,
-                &mut now,
-                &mut pack_relative_relocs,
-                &mut no_undefined,
-                &mut allow_multiple_def,
-                &mut max_page_size,
-                &mut no_section_headers,
-                &mut z_flags,
-            )?,
+            s if s.starts_with("-z") && s.len() > 2 => handle_z(&s[2..], &mut z)?,
             "--pack-dyn-relocs" => match next(arg)? {
-                "relr" => pack_relative_relocs = true,
-                "none" => pack_relative_relocs = false,
+                "relr" => z.pack_relative_relocs = true,
+                "none" => z.pack_relative_relocs = false,
                 other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
             },
             s if s.starts_with("--pack-dyn-relocs=") => match &s["--pack-dyn-relocs=".len()..] {
-                "relr" => pack_relative_relocs = true,
-                "none" => pack_relative_relocs = false,
+                "relr" => z.pack_relative_relocs = true,
+                "none" => z.pack_relative_relocs = false,
                 other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
             },
             "-u" | "--undefined" | "--require-defined" => undefined.push(next(arg)?.to_string()),
@@ -2105,7 +2075,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             // ld64: name the symbol that pulled each archive member in.
             "-why_load" | "-whyload" => why_load = true,
             "-r" | "--relocatable" | "-i" => relocatable = true,
-            "--allow-multiple-definition" | "-z,muldefs" => allow_multiple_def = true,
+            "--allow-multiple-definition" | "-z,muldefs" => z.allow_multiple_def = true,
             "--defsym" => match parse_defsym(next(arg)?)? {
                 (n, DefsymRhs::Abs(v)) => defsyms.push((n, v)),
                 (n, DefsymRhs::Alias(a)) => defsym_aliases.push((n, a)),
@@ -2275,7 +2245,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                     .map_err(|e| anyhow::anyhow!("--error-limit: {e}"))? as usize
             }
             // ---- semantics bald can carry out
-            "--no-allow-multiple-definition" => allow_multiple_def = false,
+            "--no-allow-multiple-definition" => z.allow_multiple_def = false,
             "--no-nmagic" => magic = Magic::Normal,
             "--dependent-libraries" => dependent_libraries = true,
             "--no-dependent-libraries" => dependent_libraries = false,
@@ -3058,7 +3028,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         // A section header table is the only way to reach `.symtab` and the
         // rest; without one they are bytes nothing can name, so ld drops
         // them and so does this.
-        strip_all: strip_all || no_section_headers,
+        strip_all: strip_all || z.no_section_headers,
         strip_debug,
         stats,
         fork,
@@ -3068,16 +3038,16 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         static_mode,
         dynamic_linker,
         pie,
-        execstack,
+        execstack: z.execstack,
         build_id,
         package_metadata,
         retain_symbols,
         undef_action,
         fatal_warnings,
-        no_section_headers,
+        no_section_headers: z.no_section_headers,
         allow_shlib_undefined,
         just_symbols,
-        z_flags,
+        z_flags: z.flags,
         print_gc_sections,
         orphan_handling,
         dependency_file,
@@ -3112,10 +3082,10 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         depaudit,
         filter,
         auxiliary,
-        relro,
+        relro: z.relro,
         eh_frame_hdr,
-        now,
-        pack_relative_relocs,
+        now: z.now,
+        pack_relative_relocs: z.pack_relative_relocs,
         hash_style,
         compress_debug,
         shared,
@@ -3160,13 +3130,13 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         no_undefined_version,
         aux_hash,
         wrap,
-        allow_multiple_def,
+        allow_multiple_def: z.allow_multiple_def,
         defsyms,
         defsym_aliases,
         bsymbolic,
         undefined,
         exclude_libs,
-        no_undefined,
+        no_undefined: z.no_undefined,
         spare_dynamic_tags,
         section_start,
         unresolved,
@@ -3177,7 +3147,7 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
         print_map,
         trace,
         why_load,
-        max_page_size,
+        max_page_size: z.max_page_size,
         image_base,
         script_sections,
         script_format,
@@ -3247,31 +3217,48 @@ pub struct ZFlags {
     pub stack_size: Option<u64>,
 }
 
-fn handle_z(
-    kw: &str,
-    execstack: &mut Option<bool>,
-    relro: &mut bool,
-    now: &mut bool,
-    pack_relative_relocs: &mut bool,
-    no_undefined: &mut bool,
-    allow_multiple_def: &mut bool,
-    max_page_size: &mut Option<u64>,
-    no_section_headers: &mut bool,
-    z: &mut ZFlags,
-) -> Result<()> {
+struct ZOptions {
+    execstack: Option<bool>,
+    relro: bool,
+    now: bool,
+    pack_relative_relocs: bool,
+    no_undefined: bool,
+    allow_multiple_def: bool,
+    max_page_size: Option<u64>,
+    no_section_headers: bool,
+    flags: ZFlags,
+}
+
+impl Default for ZOptions {
+    fn default() -> Self {
+        Self {
+            execstack: None,
+            relro: true,
+            now: false,
+            pack_relative_relocs: false,
+            no_undefined: false,
+            allow_multiple_def: false,
+            max_page_size: None,
+            no_section_headers: false,
+            flags: ZFlags::default(),
+        }
+    }
+}
+
+fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
-        "execstack" => *execstack = Some(true),
-        "noexecstack" => *execstack = Some(false),
-        "relro" => *relro = true,
-        "norelro" => *relro = false,
-        "now" => *now = true,
-        "pack-relative-relocs" => *pack_relative_relocs = true,
-        "lazy" => *now = false,
-        "defs" => *no_undefined = true,
-        "undefs" => *no_undefined = false,
-        "muldefs" => *allow_multiple_def = true,
-        "nosectionheader" => *no_section_headers = true,
-        "sectionheader" => *no_section_headers = false,
+        "execstack" => z.execstack = Some(true),
+        "noexecstack" => z.execstack = Some(false),
+        "relro" => z.relro = true,
+        "norelro" => z.relro = false,
+        "now" => z.now = true,
+        "pack-relative-relocs" => z.pack_relative_relocs = true,
+        "lazy" => z.now = false,
+        "defs" => z.no_undefined = true,
+        "undefs" => z.no_undefined = false,
+        "muldefs" => z.allow_multiple_def = true,
+        "nosectionheader" => z.no_section_headers = true,
+        "sectionheader" => z.no_section_headers = false,
         s if s.starts_with("max-page-size=") => {
             let v = parse_u64(&s["max-page-size=".len()..])
                 .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
@@ -3280,27 +3267,27 @@ fn handle_z(
             if !v.is_power_of_two() || !(0x1000..=0x40_0000).contains(&v) {
                 bail!("-z max-page-size={v:#x}: must be a power of two between 4KiB and 4MiB");
             }
-            *max_page_size = Some(v);
+            z.max_page_size = Some(v);
         }
         // Bits the loader reads, and nothing for the linker to decide: the
         // link line is asking for a promise about this object's lifetime,
         // binding or search behaviour, and the tag carries it.
-        "global" => z.dt_flags_1 |= DF_1_GLOBAL,
-        "initfirst" => z.dt_flags_1 |= DF_1_INITFIRST,
-        "interpose" => z.dt_flags_1 |= DF_1_INTERPOSE,
-        "loadfltr" => z.dt_flags_1 |= DF_1_LOADFLTR,
-        "nodefaultlib" => z.dt_flags_1 |= DF_1_NODEFLIB,
-        "nodelete" => z.dt_flags_1 |= DF_1_NODELETE,
-        "nodlopen" => z.dt_flags_1 |= DF_1_NOOPEN,
-        "nodump" => z.dt_flags_1 |= DF_1_NODUMP,
+        "global" => z.flags.dt_flags_1 |= DF_1_GLOBAL,
+        "initfirst" => z.flags.dt_flags_1 |= DF_1_INITFIRST,
+        "interpose" => z.flags.dt_flags_1 |= DF_1_INTERPOSE,
+        "loadfltr" => z.flags.dt_flags_1 |= DF_1_LOADFLTR,
+        "nodefaultlib" => z.flags.dt_flags_1 |= DF_1_NODEFLIB,
+        "nodelete" => z.flags.dt_flags_1 |= DF_1_NODELETE,
+        "nodlopen" => z.flags.dt_flags_1 |= DF_1_NOOPEN,
+        "nodump" => z.flags.dt_flags_1 |= DF_1_NODUMP,
         // ld sets the old flag as well: a loader that predates DT_FLAGS_1
         // still has to know it must expand $ORIGIN.
         "origin" => {
-            z.dt_flags_1 |= DF_1_ORIGIN;
-            z.dt_flags |= DF_ORIGIN;
+            z.flags.dt_flags_1 |= DF_1_ORIGIN;
+            z.flags.dt_flags |= DF_ORIGIN;
         }
         s if s.starts_with("stack-size=") => {
-            z.stack_size = Some(
+            z.flags.stack_size = Some(
                 parse_u64(&s["stack-size=".len()..])
                     .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?,
             );
@@ -4030,6 +4017,32 @@ mod tests {
         assert_eq!(p(&["-zexecstack", "a.o"]).unwrap().execstack, Some(true));
         assert!(!p(&["-z", "norelro", "a.o"]).unwrap().relro);
         assert!(p(&["a.o"]).unwrap().relro); // relro on by default
+        let a = p(&[
+            "-Bgroup",
+            "-z",
+            "defs",
+            "-zmuldefs",
+            "-zpack-relative-relocs",
+            "-z",
+            "nosectionheader",
+            "-z",
+            "max-page-size=8192",
+            "-z",
+            "stack-size=16384",
+            "-zorigin",
+            "a.o",
+        ])
+        .unwrap();
+        assert!(a.no_undefined);
+        assert!(a.allow_multiple_def);
+        assert!(a.pack_relative_relocs);
+        assert!(a.no_section_headers);
+        assert!(a.strip_all);
+        assert_eq!(a.max_page_size, Some(8192));
+        assert_eq!(a.z_flags.stack_size, Some(16384));
+        assert_ne!(a.z_flags.dt_flags_1 & bald_elf::DF_1_GROUP, 0);
+        assert_ne!(a.z_flags.dt_flags_1 & DF_1_ORIGIN, 0);
+        assert_ne!(a.z_flags.dt_flags & DF_ORIGIN, 0);
         // Unknown -z keyword is accepted and ignored, not an error.
         assert!(p(&["-z", "somethingelse", "a.o"]).is_ok());
     }
