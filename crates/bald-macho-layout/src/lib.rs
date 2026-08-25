@@ -19,21 +19,36 @@ pub struct ImageLayout {
     pub linkedit_fileoff: u64,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn layout(
-    output: &Path,
-    opts: &MachoOpts<'_>,
-    objects: &[MachoObject],
-    dylibs: &[MachoDylib],
-    out_secs: &mut [OutSec],
-    arch: Arch,
-    page: u64,
-    base: u64,
-    dylib: bool,
-    bundle: bool,
-    dynamic_exe: bool,
-    has_dyld: bool,
-) -> ImageLayout {
+pub struct LayoutRequest<'a, 'opts> {
+    pub output: &'a Path,
+    pub opts: &'a MachoOpts<'opts>,
+    pub objects: &'a [MachoObject],
+    pub dylibs: &'a [MachoDylib],
+    pub out_secs: &'a mut [OutSec],
+    pub arch: Arch,
+    pub page: u64,
+    pub base: u64,
+    pub dylib: bool,
+    pub bundle: bool,
+    pub dynamic_exe: bool,
+    pub has_dyld: bool,
+}
+
+pub fn layout(request: LayoutRequest<'_, '_>) -> ImageLayout {
+    let LayoutRequest {
+        output,
+        opts,
+        objects,
+        dylibs,
+        out_secs,
+        arch,
+        page,
+        base,
+        dylib,
+        bundle,
+        dynamic_exe,
+        has_dyld,
+    } = request;
     // -sectalign raises a section's alignment. It is applied after every
     // section exists (including the synthetic ones) and before addresses are
     // assigned, which is the only window where it can still take effect.

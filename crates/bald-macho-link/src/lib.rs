@@ -15,7 +15,7 @@ use bald_macho::*;
 use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
 use bald_macho_finish::{FinishInput, finish};
 use bald_macho_input::{MachoDylib, MachoObject};
-use bald_macho_layout::{ImageLayout, layout as layout_image};
+use bald_macho_layout::{ImageLayout, LayoutRequest, layout as layout_image};
 pub use bald_macho_link_util::collect_direct_binds;
 use bald_macho_prepare::{Prepared, prepare};
 
@@ -329,12 +329,12 @@ pub fn link(
         data_fileoff,
         data_segs,
         linkedit_fileoff,
-    } = layout_image(
+    } = layout_image(LayoutRequest {
         output,
         opts,
-        &objects,
-        &dylibs,
-        &mut out_secs,
+        objects: &objects,
+        dylibs: &dylibs,
+        out_secs: &mut out_secs,
         arch,
         page,
         base,
@@ -342,7 +342,7 @@ pub fn link(
         bundle,
         dynamic_exe,
         has_dyld,
-    );
+    });
     // --- Stub / GOT addresses and the import→address maps. -----------------
     let stubs_addr = stubs_sec.map(|i| out_secs[i].addr).unwrap_or(0);
     let objc_stubs_addr = objc_stubs_sec

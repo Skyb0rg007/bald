@@ -18,24 +18,36 @@ pub struct GlobalPrep {
     pub tls_vaddr: u64,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "phase boundary keeps assignment state explicit"
-)]
-pub fn prepare_globals(
-    vaddr: u64,
-    base: u64,
-    outsecs: &[OutputSection],
-    by_name: &FxHashMap<&'static [u8], u32>,
-    opts: &Options,
-    resolution: &mut Resolution,
-    dyn_info: &mut Option<DynInfo>,
-    common_sec: Option<u32>,
-    common_sec_base: Option<(u32, u64)>,
-    common_offsets: &[(u32, u64)],
-    order: &[u32],
-    tls: Option<TlsInfo>,
-) -> GlobalPrep {
+pub struct GlobalPrepRequest<'a, 'opts> {
+    pub vaddr: u64,
+    pub base: u64,
+    pub outsecs: &'a [OutputSection],
+    pub by_name: &'a FxHashMap<&'static [u8], u32>,
+    pub opts: &'a Options<'opts>,
+    pub resolution: &'a mut Resolution,
+    pub dyn_info: &'a mut Option<DynInfo>,
+    pub common_sec: Option<u32>,
+    pub common_sec_base: Option<(u32, u64)>,
+    pub common_offsets: &'a [(u32, u64)],
+    pub order: &'a [u32],
+    pub tls: Option<TlsInfo>,
+}
+
+pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
+    let GlobalPrepRequest {
+        vaddr,
+        base,
+        outsecs,
+        by_name,
+        opts,
+        resolution,
+        dyn_info,
+        common_sec,
+        common_sec_base,
+        common_offsets,
+        order,
+        tls,
+    } = request;
     let arch = opts.arch;
     // --- Compute values for globals.
     let image_end = vaddr;

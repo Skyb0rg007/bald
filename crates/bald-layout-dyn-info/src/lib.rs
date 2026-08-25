@@ -8,23 +8,41 @@ use bald_resolve::{Definition, Resolution};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-#[allow(clippy::too_many_arguments)]
+pub struct DynInfoRequest<'a, 'opts> {
+    pub files: &'a [FileRef],
+    pub dsos: &'a [bald_dynamic::SharedObject],
+    pub resolution: &'a Resolution,
+    pub outsecs: &'a mut OutSecs,
+    pub opts: &'a Options<'opts>,
+    pub import_flags: &'a FxHashMap<u32, RefFlags>,
+    pub import_order: &'a [u32],
+    pub exports: Vec<u32>,
+    pub export_node: FxHashMap<u32, usize>,
+    pub explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
+    pub preemptible: &'a GlobalSet,
+    pub selection: DynamicSelection,
+    pub relr_provider: Option<u32>,
+}
+
 pub fn build_dyn_info(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
-    resolution: &Resolution,
-    outsecs: &mut OutSecs,
-    opts: &Options<'_>,
-    import_flags: &FxHashMap<u32, RefFlags>,
-    import_order: &[u32],
-    exports: Vec<u32>,
-    export_node: FxHashMap<u32, usize>,
-    explicit_ver: FxHashMap<u32, (Vec<u8>, bool)>,
-    preemptible: &GlobalSet,
-    selection: DynamicSelection,
-    relr_provider: Option<u32>,
+    request: DynInfoRequest<'_, '_>,
     smark: &mut impl FnMut(&str),
 ) -> Result<DynInfo> {
+    let DynInfoRequest {
+        files,
+        dsos,
+        resolution,
+        outsecs,
+        opts,
+        import_flags,
+        import_order,
+        exports,
+        export_node,
+        explicit_ver,
+        preemptible,
+        selection,
+        relr_provider,
+    } = request;
     let Options {
         hash_style,
         shared,

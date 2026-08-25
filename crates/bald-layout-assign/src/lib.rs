@@ -9,7 +9,7 @@ use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::{Prepared, prepare};
 use bald_layout_assign_symbols::{
-    GlobalPrep, collect_global_records, compact_global_records, prepare_globals,
+    GlobalPrep, GlobalPrepRequest, collect_global_records, compact_global_records, prepare_globals,
     relocation_globals, section_sym_value,
 };
 use bald_layout_bin::Bin;
@@ -107,20 +107,20 @@ pub fn assign_addresses(
         sec_shndx,
         bss_shndx,
         tls_vaddr,
-    } = prepare_globals(
+    } = prepare_globals(GlobalPrepRequest {
         vaddr,
         base,
-        &outsecs,
-        &by_name,
+        outsecs: &outsecs,
+        by_name: &by_name,
         opts,
         resolution,
-        &mut dyn_info,
+        dyn_info: &mut dyn_info,
         common_sec,
         common_sec_base,
-        &common_offsets,
-        &order,
+        common_offsets: &common_offsets,
+        order: &order,
         tls,
-    );
+    });
     let array_bounds = |name: &[u8]| -> (u64, u64) {
         by_name
             .get(name)
