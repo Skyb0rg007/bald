@@ -11,7 +11,9 @@ use bald_elf::*;
 use bald_input::FileRef;
 use bald_layout_types::*;
 pub use bald_reloc::relr_addresses;
-use bald_reloc::{ScanResult, base_relative_target_cached, interposable_gidx, scan_file};
+use bald_reloc::{
+    ScanContext, ScanResult, base_relative_target_cached, interposable_gidx, scan_file,
+};
 use bald_resolve::{Definition, Resolution};
 
 /// O(1) name tag for the auto-export Bloom prescreen: length plus the
@@ -603,14 +605,23 @@ pub fn scan_pre(
     // numerous and small relative to the worker count, and rayon steals.
     // Indexed collect + serial unwrap; see `par_collect_ok` for why the
     // direct `Result<Vec<_>>` collect is avoided.
+    let scan_context = ScanContext {
+        arch: opts.arch,
+        files,
+        resolution,
+        section_flags: sec_flags,
+        global_flags: &gflags,
+        has_interposable,
+        pie: pic,
+        shared: opts.shared,
+        has_ifuncs,
+    };
     let per_file_got: Vec<ScanResult> =
         bald_input::par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
             scan_file(
-                opts.arch,
+                &scan_context,
                 file_idx as u32,
                 obj,
-                files,
-                resolution,
                 {
                     let (addr, len) = placements[file_idx];
                     // SAFETY: the caller guarantees the slices stay alive for
@@ -618,12 +629,6 @@ pub fn scan_pre(
                     // the `offset` field (the scan reads only `out_sec`).
                     unsafe { std::slice::from_raw_parts(addr as *const Placement, len) }
                 },
-                sec_flags,
-                &gflags,
-                has_interposable,
-                pic,
-                opts.shared,
-                has_ifuncs,
             )
         }))?;
 

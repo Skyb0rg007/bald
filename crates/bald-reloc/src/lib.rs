@@ -24,6 +24,20 @@ pub type ScanResult = (
     Vec<(u32, u32)>,
 );
 
+/// Link-wide state shared by every per-file relocation scan.
+#[derive(Clone, Copy)]
+pub struct ScanContext<'a> {
+    pub arch: Arch,
+    pub files: &'a [FileRef],
+    pub resolution: &'a Resolution,
+    pub section_flags: &'a [u64],
+    pub global_flags: &'a [u8],
+    pub has_interposable: bool,
+    pub pie: bool,
+    pub shared: bool,
+    pub has_ifuncs: bool,
+}
+
 /// Instruction-relaxation decision for GOT-relative relocations.
 /// Must be a pure function of the input bytes so the scan pass (deciding GOT
 /// slot allocation) and the apply pass agree.
@@ -205,18 +219,21 @@ fn ifunc_target(
 /// aarch64 phase-1 scan: a static link needs no GOT/PLT/imports, so this
 /// only validates that every relocation is in the implemented static set,
 /// rejecting the dynamic/GOT/TLS forms with a clear "not yet" message.
-#[allow(clippy::too_many_arguments)]
 fn scan_file_aarch64(
+    context: &ScanContext<'_>,
     file_idx: u32,
     obj: &ObjectFile,
-    files: &[FileRef],
-    resolution: &Resolution,
     placements: &[Placement],
-    sec_flags: &[u64],
-    gflags: &[u8],
-    shared: bool,
-    has_ifuncs: bool,
 ) -> Result<ScanResult> {
+    let ScanContext {
+        files,
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+        ..
+    } = *context;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -416,16 +433,20 @@ fn scan_file_aarch64(
 /// relocation the writer has to get right, and an i386 image with a
 /// mis-applied GOT reference is a program that runs until it does not.
 fn scan_file_i386(
+    context: &ScanContext<'_>,
     file_idx: u32,
     obj: &ObjectFile,
-    files: &[FileRef],
-    resolution: &Resolution,
     placements: &[Placement],
-    sec_flags: &[u64],
-    gflags: &[u8],
-    shared: bool,
-    has_ifuncs: bool,
 ) -> Result<ScanResult> {
+    let ScanContext {
+        files,
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+        ..
+    } = *context;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -537,16 +558,20 @@ fn scan_file_i386(
 }
 
 fn scan_file_riscv64(
+    context: &ScanContext<'_>,
     file_idx: u32,
     obj: &ObjectFile,
-    files: &[FileRef],
-    resolution: &Resolution,
     placements: &[Placement],
-    sec_flags: &[u64],
-    gflags: &[u8],
-    shared: bool,
-    has_ifuncs: bool,
 ) -> Result<ScanResult> {
+    let ScanContext {
+        files,
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        shared,
+        has_ifuncs,
+        ..
+    } = *context;
     let mut keys = Vec::new();
     let mut itargets = Vec::new();
     let mut imports = Vec::new();
@@ -1129,33 +1154,30 @@ pub fn check_no_cross_refs(
 }
 
 pub fn scan_file(
-    arch: Arch,
+    context: &ScanContext<'_>,
     file_idx: u32,
     obj: &ObjectFile,
-    files: &[FileRef],
-    resolution: &Resolution,
     placements: &[Placement],
-    sec_flags: &[u64],
-    gflags: &[u8],
-    has_interposable: bool,
-    pie: bool,
-    shared: bool,
-    has_ifuncs: bool,
 ) -> Result<ScanResult> {
+    let ScanContext {
+        arch,
+        resolution,
+        section_flags: sec_flags,
+        global_flags: gflags,
+        has_interposable,
+        pie,
+        shared,
+        has_ifuncs,
+        ..
+    } = *context;
     if arch == Arch::Aarch64 {
-        return scan_file_aarch64(
-            file_idx, obj, files, resolution, placements, sec_flags, gflags, shared, has_ifuncs,
-        );
+        return scan_file_aarch64(context, file_idx, obj, placements);
     }
     if arch == Arch::X86 {
-        return scan_file_i386(
-            file_idx, obj, files, resolution, placements, sec_flags, gflags, shared, has_ifuncs,
-        );
+        return scan_file_i386(context, file_idx, obj, placements);
     }
     if arch == Arch::Riscv64 {
-        return scan_file_riscv64(
-            file_idx, obj, files, resolution, placements, sec_flags, gflags, shared, has_ifuncs,
-        );
+        return scan_file_riscv64(context, file_idx, obj, placements);
     }
     // Per-type class byte (see build_rclass): the loop below settles most
     // relocations with one table load. The table depends only on
