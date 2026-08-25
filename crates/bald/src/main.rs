@@ -1,4 +1,5 @@
 use bald_args as args;
+use bald_archive_extract as archive_extract;
 use bald_coff as coff;
 use bald_input as input;
 use bald_layout as layout;
@@ -10,7 +11,6 @@ use bald_pe_write as pe;
 use bald_resolve as resolve;
 use bald_response::cmdline_args;
 use bald_timing::{Timer, process_cpu_secs};
-mod archive_extract;
 mod lto;
 mod pool;
 mod route;

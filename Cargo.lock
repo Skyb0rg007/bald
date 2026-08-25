@@ -25,6 +25,7 @@ name = "bald"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-archive-extract",
  "bald-args",
  "bald-coff",
  "bald-dynamic",
@@ -58,6 +59,14 @@ dependencies = [
  "rustc-hash",
  "tempfile",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-archive-extract"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rustc-hash",
 ]
 
 [[package]]
