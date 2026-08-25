@@ -1,0 +1,13 @@
+[package]
+name = "bald-resolve-extract"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+hashbrown.workspace = true
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf = { path = "../bald-elf" }
+bald-input = { path = "../bald-input" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+

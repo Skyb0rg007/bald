@@ -1,0 +1,11 @@
+[package]
+name = "bald-resolve-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+hashbrown.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input = { path = "../bald-input" }
+

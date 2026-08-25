@@ -1,0 +1,358 @@
+//! Global symbol resolution.
+//!
+//! Builds a global symbol table with ELF precedence rules: strong definitions
+//! beat common symbols, which beat weak definitions. While resolving we also
+//! build, for each file, a dense map from its global symbol indices to
+//! global-table indices, so the hot relocation path never hashes a symbol
+//! name — it's a single array index.
+//!
+//! Resolution runs in parallel, sharded by a deterministic name route. Every
+//! occurrence of a name lands in the same shard, and each shard walks them in
+//! (file, symbol) command-line order, so the precedence outcome — including
+//! "first-of-equal-rank wins" and duplicate-strong diagnostics — is identical
+//! to a single serial pass, just split across cores. The interning table stays
+//! sharded in the result so `lookup` never rebuilds a monolithic map.
+
+use rustc_hash::FxHashMap;
+
+use bald_elf::*;
+
+/// Number of interning shards. Global symbol resolution partitions names into
+/// this many independent shards by deterministic name route, so shards
+/// resolve in parallel with no cross-talk (every occurrence of a name lands
+/// in the same shard). A power of two so the shard index is a mask, not a
+/// modulo. Kept modest so each shard's map stays small (cache-resident) and
+/// the S passes the workers make over the occurrence lists stay cheap.
+pub const NSHARDS: usize = bald_input::NAME_SHARDS;
+
+/// One interning-table entry: (keyed identity hash, name length, global
+/// index). The deterministic route has already selected this shard, so
+/// retaining all 64 route bits per entry would be redundant. No name pointer
+/// rides along: nothing ever reads bytes out of the table (`Global` carries
+/// the name), and 16-byte entries keep fresh arena pages and probe cache lines
+/// down.
+pub type Shard = hashbrown::HashTable<(u64, u32, u32), bald_input::ArenaAlloc>;
+
+/// Keyed confirmation for by-name entries (lookup, --defsym, drain names).
+#[inline]
+pub fn name_confirm(name: &[u8]) -> u64 {
+    bald_input::name_confirm(name)
+}
+
+/// The equality decision used by every name table after routing: keyed
+/// identity hash and length must agree.
+#[inline]
+pub fn same_name(ec: u64, elen: usize, c: u64, len: usize) -> bool {
+    ec == c && elen == len
+}
+
+/// Deterministic route sample of a symbol name, for the handful of by-name
+/// entries into the sharded table (lookup, --defsym, linker-defined names).
+/// The bulk path — every real symbol — gets the same value from parse-time
+/// metadata and never calls this.
+#[inline]
+pub fn name_hash(name: &[u8]) -> u64 {
+    bald_input::name_bytes_hash(name)
+}
+
+#[inline]
+pub fn shard_of_hash(h: u64) -> usize {
+    (h as usize) & (NSHARDS - 1)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SymRef {
+    pub file: u32,
+    pub sym: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Definition {
+    /// Defined relative to a section (or SHN_ABS) in an input file.
+    Section(SymRef),
+    /// Tentative definition; allocated in .bss during layout.
+    Common { size: u64, align: u64 },
+    /// Provided by the linker itself (e.g. __bss_start); value set after layout.
+    LinkerDefined,
+    /// An absolute value injected via --defsym name=value (SHN_ABS).
+    Absolute(u64),
+    /// Weakly referenced but never defined; resolves to address 0.
+    WeakUndef,
+    /// Strongly referenced but undefined, where we expect every reference to
+    /// be consumed by relocation relaxation (__tls_get_addr when all
+    /// GD/LD TLS sequences relax to LE). Any surviving reference is an error
+    /// at relocation time.
+    DeferredUndef,
+    /// Defined by a shared object; bound at runtime. The link-time value is
+    /// the canonical PLT entry (functions) or the .bss copy (data with
+    /// direct references), assigned during layout. `dso == NO_DSO` marks a
+    /// symbol left undefined in a shared library (resolved at load from
+    /// wherever): an import with no source DSO, no version, never copied.
+    Dynamic {
+        dso: u32,
+        sym_type: u8,
+        size: u64,
+        /// The symbol was only ever weakly referenced: its .dynsym entry is
+        /// STB_WEAK, so the loader binds it to 0 rather than erroring when no
+        /// definition is found (e.g. crtbeginS's `__gmon_start__`).
+        weak: bool,
+    },
+}
+
+/// Sentinel `dso` for an undefined import in a shared library (no source DSO).
+pub const NO_DSO: u32 = u32::MAX;
+
+pub struct Global {
+    pub name: &'static [u8],
+    pub def: Definition,
+    /// Absolute address, filled in after layout.
+    pub value: u64,
+    pub rank: u8,
+    /// Some(file index) if a non-weak undefined reference was seen.
+    pub strong_ref: Option<u32>,
+    /// Type of the undefined regular-object declaration that determines an
+    /// unresolved import's dynsym metadata. GNU keeps the first non-NOTYPE
+    /// declaration at the strongest binding seen; a first strong declaration
+    /// therefore replaces metadata accumulated from weak declarations.
+    pub undef_type: u8,
+    /// Effective ELF visibility after merging every occurrence independently
+    /// of binding strength. Non-default undefined symbols cannot bind through
+    /// the dynamic symbol scope.
+    pub visibility: u8,
+}
+
+#[derive(Clone, Copy)]
+pub enum StrongReference {
+    File(u32),
+    Forced,
+}
+
+/// Sparse regular-object history that final global resolution deliberately
+/// forgets but positional `--as-needed` selection still needs.
+#[derive(Clone, Copy, Debug)]
+pub enum PositionalHistory {
+    /// A strong reference preceded the name's first regular definition.
+    Demand { global: u32, file: u32 },
+    /// A winning weak definition was later displaced by a stronger one.
+    WeakDefinition { global: u32, file: u32 },
+    /// A winning COMMON definition was later displaced by a strong one.
+    /// COMMON does not retain a source SymRef; its file is recovered lazily.
+    CommonDefinition { global: u32 },
+}
+
+impl Global {
+    /// Earliest strong regular-object reference, or a command-line `-u`
+    /// reference. Dynamic dependency selection uses the file ordinal to keep
+    /// `--as-needed` decisions positional after global resolution completes.
+    pub fn strong_reference(&self) -> Option<StrongReference> {
+        self.strong_ref.map(|file| {
+            if file == FORCED_REF {
+                StrongReference::Forced
+            } else {
+                StrongReference::File(file)
+            }
+        })
+    }
+
+    /// ELF type carried by an unresolved regular-object declaration.
+    pub fn unresolved_type(&self) -> u8 {
+        self.undef_type
+    }
+
+    /// ELF visibility after merging every declaration and definition.
+    pub fn visibility(&self) -> u8 {
+        self.visibility
+    }
+}
+
+pub const RANK_UNDEF: u8 = 0;
+pub const RANK_WEAK: u8 = 1;
+pub const RANK_COMMON: u8 = 2;
+pub const RANK_STRONG: u8 = 3;
+
+/// ELF combines visibility by constraint rather than by binding strength or
+/// numeric encoding: INTERNAL is strongest, then HIDDEN, PROTECTED and
+/// DEFAULT.
+pub fn merge_visibility(current: u8, incoming: u8) -> u8 {
+    let strength = |visibility| match visibility {
+        1 => 3, // STV_INTERNAL
+        2 => 2, // STV_HIDDEN
+        3 => 1, // STV_PROTECTED
+        _ => 0, // STV_DEFAULT
+    };
+    if strength(incoming) > strength(current) {
+        incoming
+    } else {
+        current
+    }
+}
+
+pub fn visibility_name(visibility: u8) -> &'static str {
+    match visibility {
+        1 => "internal",
+        2 => "hidden",
+        3 => "protected",
+        _ => "default-visible",
+    }
+}
+
+pub struct Resolution {
+    pub globals: Vec<Global>,
+    /// For each file, maps (symbol index - first_global) to a global index.
+    pub file_globals: Vec<&'static mut [u32]>,
+    /// Interning table, sharded by deterministic name route: each shard maps
+    /// a name to its index in `globals`. Sharding is what lets resolution run
+    /// in parallel; `lookup` recomputes the shard from the name.
+    pub shards: Vec<Shard>,
+    /// Indices of `__start_`/`__stop_` encapsulation globals that resolved
+    /// to LinkerDefined, recorded at assignment so gc-sections reads a
+    /// short list instead of scanning every global for its roots.
+    pub start_stop_defined: Vec<u32>,
+    /// True when at least one regular definition is tentative COMMON. Dynamic
+    /// dependency selection uses this to keep its uncommon positional-common
+    /// scan completely off ordinary links.
+    pub has_common: bool,
+    /// Empty for ordinary one-definition names. Kept out of `Global` so this
+    /// correctness state does not enlarge the hot per-symbol record.
+    pub positional_history: Vec<PositionalHistory>,
+    /// Strong symbol-table references with no regular definition, including
+    /// names with no relocation or DSO definition. Dynamic layout's
+    /// relocation scan cannot discover those potential imports on its own.
+    pub strong_dynamic_references: Vec<u32>,
+}
+
+impl Resolution {
+    pub fn lookup(&self, name: &[u8]) -> Option<&Global> {
+        lookup_gidx(&self.shards, name).map(|i| &self.globals[i as usize])
+    }
+
+    /// Index form of `lookup`, for callers that key side tables by gidx.
+    pub fn lookup_idx(&self, name: &[u8]) -> Option<u32> {
+        lookup_gidx(&self.shards, name)
+    }
+}
+
+/// Look up a name's global index in the sharded table (post-resolution, when
+/// the shard maps already hold absolute `globals` indices).
+pub fn lookup_gidx(shards: &[Shard], name: &[u8]) -> Option<u32> {
+    let h = name_hash(name);
+    let c = name_confirm(name);
+    shards[shard_of_hash(h)]
+        .find(c, |e| same_name(e.0, e.1 as usize, c, name.len()))
+        .map(|e| e.2)
+}
+
+/// Intern a linker-injected name (--defsym, -u, alias) into the sharded table,
+/// appending a placeholder undefined global if it is new. Used only for the
+/// handful of command-line-driven names, after the parallel phase.
+pub fn intern_extra(shards: &mut [Shard], globals: &mut Vec<Global>, name: &'static [u8]) -> u32 {
+    let h = name_hash(name);
+    let c = name_confirm(name);
+    let shard = &mut shards[shard_of_hash(h)];
+    if let Some(e) = shard.find(c, |e| same_name(e.0, e.1 as usize, c, name.len())) {
+        return e.2;
+    }
+    let g = globals.len() as u32;
+    globals.push(Global {
+        name,
+        def: Definition::WeakUndef,
+        value: 0,
+        rank: RANK_UNDEF,
+        strong_ref: None,
+        undef_type: STT_NOTYPE,
+        visibility: 0,
+    });
+    shard.insert_unique(c, (c, name.len() as u32, g), |e| e.0);
+    g
+}
+
+/// `__start_SECNAME` / `__stop_SECNAME` encapsulation symbols: if SECNAME is
+/// a valid C identifier, the linker defines them as the bounds of the output
+/// section of that name. Returns the section name.
+pub fn start_stop_target(name: &[u8]) -> Option<&[u8]> {
+    let sec = name
+        .strip_prefix(b"__start_")
+        .or_else(|| name.strip_prefix(b"__stop_"))?;
+    let mut bytes = sec.iter();
+    let first = bytes.next()?;
+    if !(first.is_ascii_alphabetic() || *first == b'_') {
+        return None;
+    }
+    bytes
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .then_some(sec)
+}
+
+pub fn is_linker_defined(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"__ehdr_start"
+            | b"__executable_start"
+            | b"__bss_start"
+            | b"_edata"
+            | b"edata"
+            | b"etext"
+            | b"_etext"
+            | b"__etext"
+            | b"_end"
+            | b"end"
+            | b"_GLOBAL_OFFSET_TABLE_"
+            // The anchor a local-dynamic sequence names instead of a
+            // variable: its address is the module's TLS block, and each
+            // variable is reached from it by a DTPOFF addend. GCC's gnu2
+            // dialect emits TLSDESC against it, and without a definition
+            // every such link failed on an undefined symbol.
+            | b"_TLS_MODULE_BASE_"
+            | b"__global_pointer$"
+            | b"_DYNAMIC"
+            | b"__rela_iplt_start"
+            | b"__rela_iplt_end"
+            // The 32-bit spellings: glibc's static startup walks
+            // `__rel_iplt_start..end` on i386, where the records are REL.
+            | b"__rel_iplt_start"
+            | b"__rel_iplt_end"
+            | b"__init_array_start"
+            | b"__init_array_end"
+            | b"__fini_array_start"
+            | b"__fini_array_end"
+            | b"__preinit_array_start"
+            | b"__preinit_array_end"
+    )
+}
+
+/// Build the undefined-reference renames implied by --wrap. Both archive
+/// extraction and final resolution must use this exact mapping.
+pub fn build_wrap_rename(wrap: &[String]) -> FxHashMap<&'static [u8], &'static [u8]> {
+    let mut rename = FxHashMap::default();
+    for w in wrap {
+        let orig: &'static [u8] = Box::leak(w.clone().into_bytes().into_boxed_slice());
+        let wrapped: &'static [u8] =
+            Box::leak(format!("__wrap_{w}").into_bytes().into_boxed_slice());
+        let real: &'static [u8] = Box::leak(format!("__real_{w}").into_bytes().into_boxed_slice());
+        rename.insert(orig, wrapped);
+        rename.insert(real, orig);
+    }
+    rename
+}
+
+/// Sentinel "file index" for references forced by -u/--require-defined.
+pub const FORCED_REF: u32 = u32::MAX;
+
+/// One global-symbol occurrence from phase 1: symbol index, final (post
+/// --wrap) name length, and keyed identity. Its deterministic route is already
+/// represented by which shard slice owns the entry, so it is not stored.
+#[derive(Clone, Copy)]
+pub struct Occ {
+    pub sym: u32,
+    /// Name byte length; the slice itself is rebuilt from the symbol's
+    /// strtab offset in phase 2 (16-byte entries instead of 40 — these
+    /// tables are fresh arena pages, and pages are faults). u32::MAX marks
+    /// a --wrap-renamed occurrence whose name lives in the side list.
+    pub len: u32,
+    pub confirm: u64,
+}
+
+pub const OCC_WRAPPED: u32 = u32::MAX;
+
+pub type FileOccurrences = (&'static [Occ], &'static [u32; NSHARDS + 1]);
+pub type WrappedOccurrence = (u32, &'static [u8], u64, u64);

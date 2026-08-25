@@ -849,13 +849,58 @@ dependencies = [
 name = "bald-resolve"
 version = "0.1.0"
 dependencies = [
+ "bald-resolve-comdat",
+ "bald-resolve-extract",
+ "bald-resolve-run",
+ "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-resolve-comdat"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input",
+ "bald-resolve-types",
+ "hashbrown",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract"
+version = "0.1.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "bald-resolve-types",
+ "hashbrown",
+ "rayon",
+]
+
+[[package]]
+name = "bald-resolve-run"
+version = "0.1.0"
+dependencies = [
  "anyhow",
  "bald-args",
  "bald-dynamic",
  "bald-elf",
  "bald-input",
+ "bald-resolve-types",
  "hashbrown",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-types"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-input",
+ "hashbrown",
  "rustc-hash",
 ]
 
