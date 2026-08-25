@@ -489,6 +489,7 @@ dependencies = [
  "bald-elf",
  "bald-input",
  "bald-layout-bin-attrs",
+ "bald-layout-bin-names",
  "bald-layout-bin-order",
  "bald-layout-types",
  "bald-resolve",
@@ -504,6 +505,14 @@ name = "bald-layout-bin-attrs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf",
+ "bald-input",
+]
+
+[[package]]
+name = "bald-layout-bin-names"
+version = "0.1.0"
+dependencies = [
  "bald-elf",
  "bald-input",
 ]
