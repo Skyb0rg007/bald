@@ -14,9 +14,9 @@ use bald_resolve::{Definition, Resolution};
 
 pub use bald_layout_types::*;
 
-mod relax;
+use bald_layout_relax as relax;
 use bald_layout_script_pass as script;
-mod veneer;
+use bald_layout_veneer as veneer;
 
 use script::section_rank;
 

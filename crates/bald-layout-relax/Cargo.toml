@@ -1,0 +1,11 @@
+[package]
+name = "bald-layout-relax"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input = { path = "../bald-input" }
+bald-layout-types = { path = "../bald-layout-types" }

@@ -473,11 +473,13 @@ dependencies = [
  "bald-input",
  "bald-layout-bin",
  "bald-layout-dyn",
+ "bald-layout-relax",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-pass",
  "bald-layout-script-state",
  "bald-layout-types",
+ "bald-layout-veneer",
  "bald-resolve",
  "bald-script",
  "rayon",
@@ -694,6 +696,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-relax"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-script-order"
 version = "0.1.0"
 dependencies = [
@@ -761,6 +774,17 @@ dependencies = [
  "bald-layout-options",
  "bald-layout-script-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-veneer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-bin",
+ "bald-layout-types",
 ]
 
 [[package]]
