@@ -541,11 +541,13 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         && rayon::current_num_threads() >= 8;
     let tail_chunk = (symtab_off as usize).div_ceil(DIGEST_CHUNK);
     let early_digest_discard = hash_id && streaming_write;
-    let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard { {
-            (0..boundary_chunk)
-                .map(|_| std::sync::Mutex::new(None))
-                .collect()
-        } } else { Default::default() };
+    let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
+        (0..boundary_chunk)
+            .map(|_| std::sync::Mutex::new(None))
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     // --- Parallel copy + relocate. An infallible `for_each` with an
     // error slot instead of `try_for_each`: the fallible fold threads a
