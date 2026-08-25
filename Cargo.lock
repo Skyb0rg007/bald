@@ -1254,6 +1254,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-discover"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-input",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-driver"
 version = "0.1.0"
 dependencies = [
@@ -1354,6 +1364,7 @@ dependencies = [
  "anyhow",
  "bald-macho",
  "bald-macho-core",
+ "bald-macho-discover",
  "bald-macho-finish",
  "bald-macho-input",
  "bald-macho-layout",

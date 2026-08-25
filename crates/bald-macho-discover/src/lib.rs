@@ -1,0 +1,394 @@
+//! Discovery of Mach-O imports and synthetic indirection slots.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use bald_macho::*;
+use bald_macho_core::*;
+use bald_macho_input::MachoObject;
+
+pub struct DiscoveryInputs<'a, 'names> {
+    pub arch: Arch,
+    pub has_dyld: bool,
+    pub objects: &'a [MachoObject],
+    pub live: Option<&'a [Vec<bool>]>,
+    pub globals: &'a FxHashMap<&'names [u8], Def>,
+    pub commons: &'a FxHashMap<&'names [u8], (u64, u32)>,
+    pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,
+    pub flat_ok: bool,
+}
+
+pub struct Discovery {
+    pub stub_names: Vec<Vec<u8>>,
+    pub objc_stub_names: Vec<Vec<u8>>,
+    pub got_names: Vec<Vec<u8>>,
+    pub import_all: FxHashSet<Vec<u8>>,
+    pub local_got_names: Vec<Vec<u8>>,
+    pub local_got_def: Vec<Option<Def>>,
+    pub pers_names: Vec<Vec<u8>>,
+    pub pers_idx: FxHashMap<Vec<u8>, usize>,
+    pub cu_entry_count: usize,
+    pub cu_lsda_count: usize,
+    pub tlvp_names: Vec<Vec<u8>>,
+    pub tlvp_local: Vec<Option<Def>>,
+}
+
+pub fn discover(inputs: DiscoveryInputs<'_, '_>) -> Discovery {
+    let DiscoveryInputs {
+        arch,
+        has_dyld,
+        objects,
+        live,
+        globals,
+        commons,
+        import_ordinal,
+        flat_ok,
+    } = inputs;
+    let import_ord_of = |name: &[u8]| -> Option<i64> {
+        import_ordinal.get(name).copied().or(if flat_ok {
+            Some(BIND_SPECIAL_DYLIB_FLAT_LOOKUP as i64)
+        } else {
+            None
+        })
+    };
+    // --- Discover imports and synthesize __stubs / __got. -------------------
+    // For a dynamic executable, an undefined external that a dylib exports is
+    // an import. How it is referenced decides its machinery: a call needs a
+    // stub (which indirects through a GOT slot), a GOT_LOAD needs a GOT slot,
+    // and a bare 64-bit pointer is bound in place. Each stub target also gets
+    // a GOT slot (that is what the stub loads).
+    let mut stub_names: Vec<Vec<u8>> = Vec::new();
+    let mut stub_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut objc_stub_names: Vec<Vec<u8>> = Vec::new();
+    let mut objc_stub_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut got_names: Vec<Vec<u8>> = Vec::new();
+    let mut got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    // Every referenced import (any ref kind), for the apply pass to recognize.
+    let mut import_all: rustc_hash::FxHashSet<Vec<u8>> = rustc_hash::FxHashSet::default();
+    let add_got =
+        |name: &[u8], got_names: &mut Vec<Vec<u8>>, got_idx: &mut FxHashMap<Vec<u8>, usize>| {
+            if !got_idx.contains_key(name) {
+                got_idx.insert(name.to_vec(), got_names.len());
+                got_names.push(name.to_vec());
+            }
+        };
+    if has_dyld {
+        for obj in objects {
+            for sec in &obj.sections {
+                for r in &sec.relocs {
+                    if !r.is_extern() {
+                        continue;
+                    }
+                    let sym = &obj.symbols[r.symbolnum() as usize];
+                    if sym.is_defined_sect() {
+                        continue;
+                    }
+                    let name = obj.sym_name(sym);
+                    if commons.contains_key(name) {
+                        continue; // a common is defined in __common, not imported
+                    }
+                    // Undefined HERE is not undefined in the link: another
+                    // object — usually an archive member pulled in for exactly
+                    // this reference — may define it. That check is implicit
+                    // for an executable, where a name no dylib exports gets no
+                    // ordinal and is dropped below. A dylib has no such filter:
+                    // `import_ord_of` hands out flat lookup for any name at
+                    // all, so every cross-object reference became an import
+                    // ALONGSIDE its own definition. The symbol was emitted
+                    // twice, N_SECT and N_UNDF, and dyld was asked to bind a
+                    // name the image itself defines — which is why rustc could
+                    // not load a bald-linked proc-macro dylib.
+                    if globals.contains_key(name) {
+                        continue;
+                    }
+                    if arch == Arch::Arm64
+                        && r.r_type() == ARM64_RELOC_BRANCH26
+                        && name.starts_with(b"_objc_msgSend$")
+                        && import_ord_of(b"_objc_msgSend").is_some()
+                    {
+                        if !objc_stub_idx.contains_key(name) {
+                            objc_stub_idx.insert(name.to_vec(), objc_stub_names.len());
+                            objc_stub_names.push(name.to_vec());
+                        }
+                        import_all.insert(b"_objc_msgSend".to_vec());
+                        add_got(b"_objc_msgSend", &mut got_names, &mut got_idx);
+                        continue;
+                    }
+                    if import_ord_of(name).is_none() {
+                        continue;
+                    }
+                    import_all.insert(name.to_vec());
+                    match import_ref_kind(arch, r.r_type()) {
+                        Some(ImportRef::Call) => {
+                            if !stub_idx.contains_key(name) {
+                                stub_idx.insert(name.to_vec(), stub_names.len());
+                                stub_names.push(name.to_vec());
+                            }
+                            add_got(name, &mut got_names, &mut got_idx);
+                        }
+                        Some(ImportRef::Got) => {
+                            add_got(name, &mut got_names, &mut got_idx);
+                        }
+                        None => {} // UNSIGNED etc: bound directly in place
+                    }
+                }
+            }
+        }
+    }
+    // A GOT slot can also be wanted for a symbol DEFINED in this image.
+    //
+    // `ARM64_RELOC_POINTER_TO_GOT` says "store the (pc-relative) address of
+    // the GOT slot for this symbol", and nothing about it requires the symbol
+    // to be imported. C++ exception handling relies on that: the LSDA type
+    // table uses the DWARF `indirect|pcrel|sdata4` encoding, so its entries
+    // must point at a slot *holding* the typeinfo's address — and the typeinfo
+    // of a locally-defined class is itself local.
+    //
+    // Resolving such a relocation straight to the symbol (which is what
+    // happened before this existed) makes the personality routine dereference
+    // the typeinfo and use its vtable pointer AS the typeinfo, then call a
+    // virtual function on it. `throw 7` was fine; `throw SomeClass{}`
+    // segfaulted.
+    //
+    // These slots hold an in-image address, so they are rebased, not bound,
+    // and they carry INDIRECT_SYMBOL_LOCAL in the indirect symbol table.
+    let mut local_got_names: Vec<Vec<u8>> = Vec::new();
+    // The defining object for a slot whose symbol is not global — the same
+    // problem the TLVP table has, and the same remedy. An "external"
+    // relocation only means r_symbolnum indexes the symbol table; the symbol
+    // it names can still be local, and a local never reaches `globals`. The
+    // fill below resolved slots through `globals` alone and silently left
+    // those at zero, which is a null pointer in a table whose whole purpose
+    // is to be dereferenced.
+    let mut local_got_def: Vec<Option<Def>> = Vec::new();
+    let mut local_got_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    for (oi, obj) in objects.iter().enumerate() {
+        for sec in &obj.sections {
+            for r in &sec.relocs {
+                // Every GOT-KIND relocation, and only those. Both spellings
+                // need a slot against a local definition:
+                //
+                //   POINTER_TO_GOT / RELOC_GOT  — store the slot's address.
+                //     A C++ LSDA type table indirects through it.
+                //   GOT_LOAD_*                  — load FROM the slot.
+                //     C++ reaches vtables this way so they stay interposable;
+                //     `big.o` below does it for __ZTV7Derived and the
+                //     destructor, both defined in that same object.
+                //
+                // Resolving either straight to the symbol is wrong in the same
+                // way: the consumer indirects through what it is handed, so it
+                // reads the symbol's first word instead of its address.
+                //
+                // NOT ImportRef::Call: a BRANCH26 to a local definition is an
+                // ordinary direct call wanting no slot at all, and giving it
+                // one changed the output of every link that needs none.
+                if !r.is_extern()
+                    || !matches!(import_ref_kind(arch, r.r_type()), Some(ImportRef::Got))
+                {
+                    continue;
+                }
+                let sym = &obj.symbols[r.symbolnum() as usize];
+                let name = obj.sym_name(sym);
+                // Anything that is (or will be) an import keeps the import GOT.
+                if import_all.contains(name) {
+                    continue;
+                }
+                // Defined here — in one of this object's sections, resolved to
+                // another object's definition, or a COMMON that this link will
+                // allocate in __common.
+                //
+                // A common belongs on this side of the line. It used to be
+                // skipped here alongside the imports, but it is not an import:
+                // bald allocates it itself, in __common, in this image. With no
+                // local GOT slot made for it, a GOT_LOAD relocation against it
+                // resolved to the variable's own address, so the program did
+                // `ldr x8, [the variable]` — loading the (zero) CONTENTS of an
+                // uninitialised global and using it as a pointer. openssl's
+                // `_global_engine_lock` is exactly that, and it stored through
+                // the null on the first call.
+                //
+                // `def` stays None for a common because its address is not
+                // assigned yet; the slot is filled later from `globals`, which
+                // has the allocated address by then.
+                if !sym.is_defined_sect()
+                    && !commons.contains_key(name)
+                    && !globals.contains_key(name)
+                {
+                    continue;
+                }
+                let def = sym.is_defined_sect().then(|| Def::Section {
+                    obj: oi,
+                    sect: obj.sym_sect[r.symbolnum() as usize] as usize,
+                    value: sym.n_value,
+                });
+                match local_got_idx.get(name) {
+                    // Seen only as undefined so far; take the definition.
+                    Some(&n) if local_got_def[n].is_none() => local_got_def[n] = def,
+                    Some(_) => {}
+                    None => {
+                        local_got_idx.insert(name.to_vec(), local_got_names.len());
+                        local_got_names.push(name.to_vec());
+                        local_got_def.push(def);
+                    }
+                }
+            }
+        }
+    }
+
+    // Compact-unwind personalities (e.g. ___gxx_personality_v0) are referenced
+    // through the GOT; discover them and assign a 1-based index. LSDAs are
+    // local sections, resolved later.
+    let mut pers_names: Vec<Vec<u8>> = Vec::new();
+    let mut pers_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    let mut cu_entry_count = 0usize;
+    let mut cu_lsda_count = 0usize;
+    for (oi, obj) in objects.iter().enumerate() {
+        for sec in &obj.sections {
+            if sec.sectname != "__compact_unwind" {
+                continue;
+            }
+            // Only the records whose FUNCTION survives. The section is sized
+            // from this count before layout and filled afterwards, and
+            // `write_unwind_info` already drops an entry whose function has
+            // no placement — so counting every record reserved space for
+            // functions that were dead-stripped and left it as padding.
+            // On a Rust link that was 18 KB reserved against ld64's 6 KB,
+            // most of the difference being nothing at all.
+            //
+            // A record's function is the relocation at offset 0 of its
+            // 32-byte entry. Anything that cannot be resolved counts as live:
+            // the reservation must never be short.
+            let record_live = |at: u64| -> bool {
+                let Some(r) = sec.relocs.iter().find(|r| r.r_address as u64 == at) else {
+                    return true;
+                };
+                let ts = if r.is_extern() {
+                    let Some(sym) = obj.symbols.get(r.symbolnum() as usize) else {
+                        return true;
+                    };
+                    if !sym.is_defined_sect() {
+                        return true;
+                    }
+                    obj.sym_sect
+                        .get(r.symbolnum() as usize)
+                        .copied()
+                        .unwrap_or(0) as usize
+                } else {
+                    match (r.symbolnum() as usize).checked_sub(1) {
+                        Some(v) => v,
+                        None => return true,
+                    }
+                };
+                live.as_ref()
+                    .is_none_or(|l| l[oi].get(ts).copied().unwrap_or(true))
+            };
+            let mut live_records: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
+            for k in 0..(sec.size / 32) {
+                if record_live(k * 32) {
+                    live_records.insert(k * 32);
+                    cu_entry_count += 1;
+                }
+            }
+            for r in &sec.relocs {
+                let within = (r.r_address as u64) % 32;
+                let record = (r.r_address as u64) - within;
+                if !live_records.contains(&record) {
+                    continue;
+                }
+                if within == 24 {
+                    cu_lsda_count += 1; // lsda field
+                } else if within == 16 && r.is_extern() {
+                    // personality field: a personality function referenced
+                    // through the GOT (imported, or flat for a dylib).
+                    let sym = &obj.symbols[r.symbolnum() as usize];
+                    let name = obj.sym_name(sym);
+                    if !has_dyld || pers_idx.contains_key(name) {
+                        continue;
+                    }
+                    if import_ord_of(name).is_some() {
+                        pers_idx.insert(name.to_vec(), pers_names.len());
+                        pers_names.push(name.to_vec());
+                        add_got(name, &mut got_names, &mut got_idx);
+                    } else if sym.is_defined_sect() || globals.contains_key(name) {
+                        // Defined in this image rather than imported, which is
+                        // where every Rust link lands: _rust_eh_personality
+                        // comes out of libstd, not a dylib. Requiring an import
+                        // ordinal here left the personality array empty, and an
+                        // __unwind_info with no personalities gives the unwinder
+                        // nothing to ask about a handler — catch_unwind then
+                        // fails phase 1 outright ("failed to initiate panic,
+                        // error 3"). The array holds image offsets of pointer
+                        // slots, so a local definition still needs one.
+                        pers_idx.insert(name.to_vec(), pers_names.len());
+                        pers_names.push(name.to_vec());
+                        if !local_got_idx.contains_key(name) {
+                            local_got_idx.insert(name.to_vec(), local_got_names.len());
+                            local_got_names.push(name.to_vec());
+                            local_got_def.push(sym.is_defined_sect().then(|| Def::Section {
+                                obj: oi,
+                                sect: obj.sym_sect[r.symbolnum() as usize] as usize,
+                                value: sym.n_value,
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Thread-local variable references (TLVP): each unique TLV descriptor a
+    // TLVP_LOAD reloc points at gets a slot in __DATA,__thread_ptrs holding
+    // the descriptor's address. dyld reads the slot, calls the descriptor's
+    // thunk, and returns the variable's per-thread address.
+    //
+    // A descriptor's symbol need not be global. An "external" relocation on
+    // Mach-O only means r_symbolnum indexes the symbol table, not that the
+    // symbol is exported, and a translation unit's own thread-locals are
+    // referenced this way while staying local — every thread-local in Rust's
+    // std is. Those never reach `globals`, so remember the defining object
+    // alongside the name: here is the last point at which a local symbol's
+    // identity is unambiguous. A local is only ever referenced from the object
+    // that defines it, so the referencing object is the defining one.
+    let mut tlvp_names: Vec<Vec<u8>> = Vec::new();
+    let mut tlvp_local: Vec<Option<Def>> = Vec::new();
+    let mut tlvp_idx: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+    if has_dyld {
+        for (oi, obj) in objects.iter().enumerate() {
+            for sec in &obj.sections {
+                for r in &sec.relocs {
+                    if r.is_extern() && is_tlvp_reloc(arch, r.r_type()) {
+                        let sym = &obj.symbols[r.symbolnum() as usize];
+                        let name = obj.sym_name(sym);
+                        let def = sym.is_defined_sect().then(|| Def::Section {
+                            obj: oi,
+                            sect: obj.sym_sect[r.symbolnum() as usize] as usize,
+                            value: sym.n_value,
+                        });
+                        match tlvp_idx.get(name) {
+                            // Seen only as undefined so far; take the definition.
+                            Some(&n) if tlvp_local[n].is_none() => tlvp_local[n] = def,
+                            Some(_) => {}
+                            None => {
+                                tlvp_idx.insert(name.to_vec(), tlvp_names.len());
+                                tlvp_names.push(name.to_vec());
+                                tlvp_local.push(def);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Discovery {
+        stub_names,
+        objc_stub_names,
+        got_names,
+        import_all,
+        local_got_names,
+        local_got_def,
+        pers_names,
+        pers_idx,
+        cu_entry_count,
+        cu_lsda_count,
+        tlvp_names,
+        tlvp_local,
+    }
+}
