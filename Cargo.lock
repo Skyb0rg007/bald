@@ -1898,11 +1898,22 @@ dependencies = [
  "bald-pe-import",
  "bald-pe-write-plan",
  "bald-pe-write-reloc",
+ "bald-pe-write-sections",
  "rustc-hash",
 ]
 
 [[package]]
 name = "bald-pe-write-reloc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-pe-write-plan",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-write-sections"
 version = "0.1.0"
 dependencies = [
  "anyhow",
