@@ -1,0 +1,9 @@
+[package]
+name = "bald-gcc-lto-route"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args = { path = "../bald-args" }
+libc.workspace = true
+memmap2.workspace = true

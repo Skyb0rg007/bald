@@ -191,6 +191,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-gcc-lto-route"
+version = "0.1.0"
+dependencies = [
+ "bald-args",
+ "libc",
+ "memmap2",
+]
+
+[[package]]
 name = "bald-icf"
 version = "0.1.0"
 dependencies = [
@@ -308,12 +317,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args",
+ "bald-gcc-lto-route",
  "bald-input",
  "bald-lto",
  "bald-resolve",
  "bald-version-script",
- "libc",
- "memmap2",
  "rayon",
  "rustc-hash",
 ]
