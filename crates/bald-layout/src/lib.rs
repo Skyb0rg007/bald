@@ -764,17 +764,19 @@ fn assign_addresses(
     // it assigns are worth.
     let script_plan = match replacing_script {
         Some(sc) => Some(script::assign(
-            sc,
+            script::ScriptLayoutInputs {
+                sections: sc,
+                order: &order,
+                script_dots: &script_dots,
+                object_symbols: &script_objsyms,
+                provided_symbols: &provided_syms(sc, resolution),
+                base,
+                page,
+            },
             &mut outsecs,
-            &order,
             &script_plans,
             &script_anchors,
             &mut placements,
-            &script_dots,
-            &script_objsyms,
-            &provided_syms(sc, resolution),
-            base,
-            page,
             extra_phdrs,
             arch,
         )?),
@@ -1004,15 +1006,17 @@ fn assign_addresses(
         // symbols take their values from where they landed.
         match opts.script {
             Some(sc) => script::symbols(
-                sc,
+                script::ScriptLayoutInputs {
+                    sections: sc,
+                    order: &order,
+                    script_dots: &script_dots,
+                    object_symbols: &script_objsyms,
+                    provided_symbols: &provided_syms(sc, resolution),
+                    base,
+                    page,
+                },
                 &mut outsecs,
-                &order,
                 &mut placements,
-                &script_dots,
-                &script_objsyms,
-                &provided_syms(sc, resolution),
-                base,
-                page,
                 headers_size,
             )?,
             None => Default::default(),
