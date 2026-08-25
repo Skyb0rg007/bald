@@ -493,6 +493,7 @@ dependencies = [
  "bald-layout-bin-merge-scan",
  "bald-layout-bin-names",
  "bald-layout-bin-order",
+ "bald-layout-bin-script",
  "bald-layout-types",
  "bald-resolve",
  "bald-script",
@@ -553,6 +554,18 @@ dependencies = [
  "bald-input",
  "bald-layout-types",
  "bald-resolve",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-bin-script"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-script",
  "rustc-hash",
 ]
 

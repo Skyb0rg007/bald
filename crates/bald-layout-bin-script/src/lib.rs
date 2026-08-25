@@ -1,0 +1,452 @@
+//! Linker-script section ordering and replay.
+
+use anyhow::Result;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use bald_elf::*;
+use bald_input::FileRef;
+use bald_layout_types::*;
+
+/// One input section's contribution to a script-placed output section. The
+/// walk records these in input order; `apply_script_order` groups them by
+/// the spec that claimed them.
+#[derive(Clone, Copy)]
+pub struct Contrib {
+    pub out_sec: u32,
+    /// Which input spec of the script claimed it; ORPHAN_RANK for a section
+    /// the script never named that landed here by its ordinary output name.
+    pub rank: u32,
+    /// Input section name — the sort key under SORT_BY_NAME.
+    pub name: &'static [u8],
+    pub file: u32,
+    pub shndx: u32,
+    pub align: u64,
+    /// Bytes the output cursor advances (the section's size, plus any
+    /// --incremental growth slot).
+    pub advance: u64,
+}
+
+/// A section no input spec claimed sorts after every spec that did.
+pub const ORPHAN_RANK: u32 = u32::MAX;
+
+/// The constructor priority in a name like `.init_array.00101` — the sort
+/// key `SORT_BY_INIT_PRIORITY` asks for. An unsuffixed name has the default
+/// priority, which runs last.
+fn init_priority_of(name: &[u8]) -> u32 {
+    match name.iter().rposition(|&b| b == b'.') {
+        Some(dot) => std::str::from_utf8(&name[dot + 1..])
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(u32::MAX),
+        None => u32::MAX,
+    }
+}
+
+/// Replay one script output section's body at the address it was given.
+/// `. = ALIGN(n)` inside a body aligns an address, so the same body produces
+/// different offsets at different addresses — which is why this is a
+/// function of the address and not a fact binning could settle alone.
+pub fn replay_script_section(
+    plan: &ScriptSecPlan,
+    sec_addr: u64,
+    placements: &mut [&'static mut [Placement]],
+    // `. = <expr>` needs the expression's value, and only layout knows what
+    // the symbols in it are worth. Binning's provisional replay passes
+    // nothing and leaves the counter where it was; the pass that has real
+    // addresses answers, and the layout fixpoint settles the result.
+    mut set_dot: Option<&mut dyn FnMut(u32, u64) -> Option<u64>>,
+) -> ReplayOut {
+    let mut out = ReplayOut::default();
+    let mut rel = 0u64;
+    let mut fill: Option<([u8; 8], u8)> = None;
+    let pad = |from: u64, to: u64, fill: &Option<([u8; 8], u8)>, out: &mut ReplayOut| {
+        if to <= from {
+            return;
+        }
+        if let &Some((pattern, plen)) = fill {
+            out.fills.push(ScriptWrite {
+                out_sec: plan.out_sec,
+                offset: from,
+                len: to - from,
+                pattern,
+                plen,
+            });
+        }
+    };
+    for item in &plan.items {
+        match *item {
+            ScriptItem::Input {
+                file,
+                shndx,
+                align,
+                advance,
+            } => {
+                let a = plan.subalign.unwrap_or(align).max(1);
+                let start = align_up(rel, a);
+                pad(rel, start, &fill, &mut out);
+                rel = start;
+                placements[file as usize][shndx as usize].offset = rel;
+                rel += advance;
+            }
+            // Against the ABSOLUTE address: the script asked for a boundary
+            // in the image, not for one relative to wherever the section
+            // happened to land.
+            ScriptItem::Align(n) => {
+                let n = n.max(1);
+                let to = align_up(sec_addr + rel, n) - sec_addr;
+                pad(rel, to, &fill, &mut out);
+                rel = to;
+            }
+            ScriptItem::Advance(n) => {
+                pad(rel, rel + n, &fill, &mut out);
+                rel += n;
+            }
+            ScriptItem::SetDot { id } => {
+                let Some(cb) = set_dot.as_deref_mut() else {
+                    continue;
+                };
+                let Some(target) = cb(id, sec_addr + rel) else {
+                    continue;
+                };
+                let to = target.saturating_sub(sec_addr);
+                if to < rel {
+                    out.moved_back = Some((id, sec_addr + rel, target));
+                    continue;
+                }
+                pad(rel, to, &fill, &mut out);
+                rel = to;
+            }
+            ScriptItem::Data { id, size } => {
+                out.data.push((id, plan.out_sec, rel, size));
+                rel += size as u64;
+            }
+            ScriptItem::Symbol { id } => {
+                out.dots.push((id, plan.out_sec, rel));
+                // Tell layout where it lands as we pass it, so a later
+                // `. = <expr>` in the same body can read the symbol — the
+                // kernel's `.data` sizes the init stack that way.
+                if let Some(cb) = set_dot.as_deref_mut() {
+                    cb(id, sec_addr + rel);
+                }
+            }
+            ScriptItem::Fill { pattern, plen } => fill = Some((pattern, plen)),
+            ScriptItem::Commons { align, size } => {
+                let start = align_up(rel, align.max(1));
+                pad(rel, start, &fill, &mut out);
+                out.commons_base = Some(start);
+                rel = start + size;
+            }
+        }
+    }
+    out.size = rel;
+    out
+}
+
+/// Order the script-named output sections: every input section the first
+/// `*(...)` spec matched, then the second's, and so on, with the body's
+/// padding, data commands and symbol assignments between them. Ties inside
+/// one spec keep input order — or sort by name, alignment or constructor
+/// priority, as the spec asked.
+/// One round of splitmix64: a mixing function good enough to shuffle with
+/// and stateless, so each swap is a pure function of the seed and the index.
+pub fn splitmix64(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+pub fn apply_script_order(
+    sc: &bald_script::Sections,
+    outsecs: &mut OutSecs,
+    contribs: &[Contrib],
+    opts: &Options,
+    files: &[FileRef],
+    link_order_inputs: &[(u32, u32)],
+) -> Result<Vec<ScriptSecPlan>> {
+    use bald_script::SecCommand;
+    let cenv = bald_script::ConstEnv {
+        max_page_size: opts.page_size,
+        common_page_size: PAGE_SIZE_DEFAULT,
+    };
+    let insert_mode = sc.insert().is_some();
+    // Group the contributions by the spec that claimed them. Every spec is
+    // one bucket and every output section one more for the sections no spec
+    // named, so this is a counting sort over a few hundred buckets rather
+    // than a comparison sort over every input section in the link — which on
+    // a 27k-section link with ld's own script was the whole cost of binning.
+    let nspecs = sc.spec_count();
+    let mut orphan_slot = vec![usize::MAX; outsecs.len()];
+    let mut nslots = 0usize;
+    for c in contribs {
+        if c.rank == ORPHAN_RANK && orphan_slot[c.out_sec as usize] == usize::MAX {
+            orphan_slot[c.out_sec as usize] = nslots;
+            nslots += 1;
+        }
+    }
+    let bucket = |c: &Contrib| -> usize {
+        if c.rank == ORPHAN_RANK {
+            nspecs + orphan_slot[c.out_sec as usize]
+        } else {
+            c.rank as usize
+        }
+    };
+    let nbuckets = nspecs + nslots;
+    let mut at = vec![0u32; nbuckets + 1];
+    for c in contribs {
+        at[bucket(c) + 1] += 1;
+    }
+    for i in 0..nbuckets {
+        at[i + 1] += at[i];
+    }
+    let ends = at.clone();
+    let Some(&first) = contribs.first() else {
+        return Ok(Vec::new());
+    };
+    let mut sorted = vec![first; contribs.len()];
+    // Input order within a bucket: the walk visited files in command-line
+    // order and sections in index order, and the scatter preserves it.
+    for c in contribs {
+        let b = bucket(c);
+        sorted[at[b] as usize] = *c;
+        at[b] += 1;
+    }
+    // Only a spec that asked for an order pays for one.
+    for rank in 0..nspecs {
+        let kind = sc.sort_kind(rank as u32);
+        if kind == bald_script::SortKind::None {
+            continue;
+        }
+        let range = ends[rank] as usize..ends[rank + 1] as usize;
+        sorted[range].sort_by(|a, b| {
+            match kind {
+                bald_script::SortKind::ByName => a.name.cmp(b.name),
+                // Strictest alignment first, which is what packs the section.
+                bald_script::SortKind::ByAlignment => b.align.cmp(&a.align),
+                // `.init_array.5` runs before `.init_array.10`: the suffix is
+                // a number, and comparing it as text is only right while the
+                // compiler zero-pads it.
+                bald_script::SortKind::ByInitPriority => {
+                    init_priority_of(a.name).cmp(&init_priority_of(b.name))
+                }
+                bald_script::SortKind::None => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| (a.file, a.shndx).cmp(&(b.file, b.shndx)))
+        });
+    }
+    let contribs = sorted;
+    // The range of `contribs` a spec owns, and the one an output section's
+    // unnamed sections do.
+    let spec_range = |rank: u32| ends[rank as usize] as usize..ends[rank as usize + 1] as usize;
+    let orphan_range = |osec: u32| match orphan_slot.get(osec as usize) {
+        Some(&slot) if slot != usize::MAX => {
+            ends[nspecs + slot] as usize..ends[nspecs + slot + 1] as usize
+        }
+        _ => 0..0,
+    };
+    let mut plans: Vec<ScriptSecPlan> = Vec::new();
+    for cmd in sc.commands.iter() {
+        let bald_script::Command::Output(os) = cmd else {
+            continue;
+        };
+        let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
+        // A body that only moves the location counter reserves space: the
+        // kernel's `.orc_lookup` is `{ orc_lookup = .; . += <expr>;
+        // orc_lookup_end = .; }` and nothing else, and ld gives it a NOBITS
+        // section of that size. Without one the two symbols come out equal
+        // and the kernel's unwinder divides by the zero that leaves.
+        let reserves = os
+            .body
+            .iter()
+            .any(|c| matches!(c, SecCommand::Assign(a) if a.is_dot()));
+        let idx = match outsecs.by_name.get(os.name_bytes).copied() {
+            Some(i) => i,
+            // A section whose body is nothing but data commands has no input
+            // section to have created it, and still exists.
+            None if writes_bytes => outsecs.get_sec(os.name_bytes, SHF_ALLOC, SHT_PROGBITS),
+            None if reserves => outsecs.get_sec(os.name_bytes, SHF_ALLOC | SHF_WRITE, SHT_NOBITS),
+            None => continue,
+        };
+        // `(NOLOAD)`: the section takes address space and no file space,
+        // which in ELF is exactly SHT_NOBITS.
+        if os.noload {
+            outsecs[idx as usize].sh_type = SHT_NOBITS;
+        }
+        let subalign = match &os.subalign {
+            Some(e) => Some(
+                bald_script::eval(e, &cenv)
+                    .map_err(|e| anyhow::anyhow!("{}: SUBALIGN: {e}", os.name))?,
+            ),
+            None => None,
+        };
+        let mut sec_align = outsecs[idx as usize].align;
+        // `: ALIGN(n)` raises the output section's own alignment.
+        for e in os.alignments() {
+            if let Ok(a) = bald_script::eval(e, &cenv) {
+                sec_align = sec_align.max(a.max(1));
+            }
+        }
+        // Body commands plus everything its specs claimed: one allocation.
+        let claimed: usize = os
+            .body
+            .iter()
+            .map(|c| match c {
+                SecCommand::Input(spec) => spec_range(spec.rank).len(),
+                _ => 1,
+            })
+            .sum();
+        let mut items: Vec<ScriptItem> = Vec::with_capacity(claimed + 1);
+        if let Some(f) = &os.fill {
+            items.push(fill_item(&f.bytes));
+        }
+        for c in &os.body {
+            match c {
+                SecCommand::Assign(a) if a.is_dot() => match a.dot_step(&cenv) {
+                    Some(bald_script::DotStep::Align(n)) => {
+                        items.push(ScriptItem::Align(n.max(1)));
+                        // An INSERT script's sections are placed by the
+                        // ordinary layout, which only knows the section's
+                        // alignment; raising it is what makes the padding
+                        // inside land where the script asked. A replacing
+                        // script needs no such help — the replay sees the
+                        // real address — and raising it there would move a
+                        // section the script placed by hand.
+                        if insert_mode {
+                            sec_align = sec_align.max(n.max(1));
+                        }
+                    }
+                    Some(bald_script::DotStep::Advance(n)) => items.push(ScriptItem::Advance(n)),
+                    // Anything else: the script computed an address, and
+                    // only layout can evaluate it (`. = untrain_thunk | (1 <<
+                    // 21)` in the kernel's `.text`).
+                    None => items.push(ScriptItem::SetDot { id: a.id }),
+                },
+                SecCommand::Assign(a) => items.push(ScriptItem::Symbol { id: a.id }),
+                SecCommand::Data(d) => items.push(ScriptItem::Data {
+                    id: d.id,
+                    size: d.size,
+                }),
+                SecCommand::Fill(f) => items.push(fill_item(&f.bytes)),
+                SecCommand::Input(spec) => {
+                    for c in &contribs[spec_range(spec.rank)] {
+                        sec_align = sec_align.max(subalign.unwrap_or(c.align).max(1));
+                        items.push(ScriptItem::Input {
+                            file: c.file,
+                            shndx: c.shndx,
+                            align: c.align,
+                            advance: c.advance,
+                        });
+                    }
+                }
+            }
+        }
+        outsecs[idx as usize].align = sec_align;
+        // Two descriptions of one name — `.eh_frame` under ONLY_IF_RO and
+        // again under ONLY_IF_RW, as ld's own script writes it — fill one
+        // output section, in the order they appear.
+        match plans.iter_mut().find(|p| p.out_sec == idx) {
+            Some(p) => p.items.append(&mut items),
+            None => plans.push(ScriptSecPlan {
+                out_sec: idx,
+                subalign,
+                items,
+            }),
+        }
+    }
+    // Sections the script never named that landed in one of its output
+    // sections by their ordinary name go at the end of it — their own
+    // bucket, so this is a range per plan rather than a scan of every
+    // contribution against every plan.
+    for plan in &mut plans {
+        let osec_i = plan.out_sec;
+        let subalign = plan.subalign;
+        for c in &contribs[orphan_range(osec_i)] {
+            plan.items.push(ScriptItem::Input {
+                file: c.file,
+                shndx: c.shndx,
+                align: c.align,
+                advance: c.advance,
+            });
+            let osec = &mut outsecs[osec_i as usize];
+            osec.align = osec.align.max(subalign.unwrap_or(c.align).max(1));
+        }
+    }
+    order_link_order_items(files, link_order_inputs, &mut plans);
+    Ok(plans)
+}
+
+/// Put a script section's SHF_LINK_ORDER inputs in the order of the sections
+/// they point at.
+///
+/// The script's wildcards collect in file order, which is usually already
+/// the order of the text — but a `SORT_BY_NAME(.text.*)` in the same script
+/// moves the functions and not the table that describes them, and then entry
+/// i no longer belongs to function i. Only the link-order items move, and
+/// only among the positions they already occupy, so anything the script
+/// interleaved with them (a symbol assignment, a data command) stays where
+/// the script put it.
+fn order_link_order_items(
+    files: &[FileRef],
+    link_order_inputs: &[(u32, u32)],
+    plans: &mut [ScriptSecPlan],
+) {
+    if link_order_inputs.is_empty() {
+        return;
+    }
+    let marked: FxHashSet<(u32, u32)> = link_order_inputs.iter().copied().collect();
+    // Where every input section sits in the plans: the target's position is
+    // its place in this order, which is what SHF_LINK_ORDER is about.
+    let mut pos: FxHashMap<(u32, u32), (usize, usize)> = FxHashMap::default();
+    for (pi, plan) in plans.iter().enumerate() {
+        for (ii, item) in plan.items.iter().enumerate() {
+            if let ScriptItem::Input { file, shndx, .. } = item {
+                pos.insert((*file, *shndx), (pi, ii));
+            }
+        }
+    }
+    for plan in plans {
+        let slots: Vec<usize> = plan
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                matches!(item, ScriptItem::Input { file, shndx, .. } if marked.contains(&(*file, *shndx)))
+            })
+            .map(|(ii, _)| ii)
+            .collect();
+        if slots.len() < 2 {
+            continue;
+        }
+        let mut moved: Vec<ScriptItem> = slots.iter().map(|&ii| plan.items[ii].clone()).collect();
+        moved.sort_by_key(|item| {
+            let ScriptItem::Input { file, shndx, .. } = item else {
+                return ((usize::MAX, usize::MAX), 0, 0);
+            };
+            let obj = &files[*file as usize];
+            let link = obj.sections[*shndx as usize].sh_link;
+            (
+                pos.get(&(*file, link))
+                    .copied()
+                    .unwrap_or((usize::MAX, usize::MAX)),
+                *file,
+                *shndx,
+            )
+        });
+        for (&ii, item) in slots.iter().zip(moved) {
+            plan.items[ii] = item;
+        }
+    }
+}
+
+fn fill_item(bytes: &[u8]) -> ScriptItem {
+    let mut pattern = [0u8; 8];
+    let plen = bytes.len().min(8);
+    pattern[..plen].copy_from_slice(&bytes[..plen]);
+    ScriptItem::Fill {
+        pattern,
+        plen: plen as u8,
+    }
+}
+
+/// The page size every target's COMMONPAGESIZE reports.
+const PAGE_SIZE_DEFAULT: u64 = 0x1000;
