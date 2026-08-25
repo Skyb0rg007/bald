@@ -3,6 +3,7 @@ use bald_archive_extract as archive_extract;
 use bald_coff as coff;
 use bald_input as input;
 use bald_layout as layout;
+use bald_link_lto as lto;
 use bald_macho as macho;
 use bald_macho_input as macho_input;
 use bald_macho_link as macho_layout;
@@ -12,13 +13,10 @@ use bald_pool as pool;
 use bald_resolve as resolve;
 use bald_response::cmdline_args;
 use bald_route as route;
+use bald_subprocess as subprocess;
 use bald_timing::{Timer, process_cpu_secs};
-mod lto;
-mod subprocess;
-
-mod bumpalloc;
 #[global_allocator]
-static GLOBAL: bumpalloc::Bump = bumpalloc::Bump;
+static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 
 use anyhow::{Context, Result};
 use rayon::prelude::*;

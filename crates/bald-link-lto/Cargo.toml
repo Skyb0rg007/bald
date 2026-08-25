@@ -1,0 +1,16 @@
+[package]
+name = "bald-link-lto"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args = { path = "../bald-args" }
+bald-input = { path = "../bald-input" }
+bald-lto = { path = "../bald-lto" }
+bald-resolve = { path = "../bald-resolve" }
+bald-version-script = { path = "../bald-version-script" }
+libc.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true

@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-archive-extract = { path = "../bald-archive-extract" }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-elf = { path = "../bald-elf" }
 bald-version-script = { path = "../bald-version-script" }
 bald-macho = { path = "../bald-macho" }
@@ -23,6 +24,7 @@ bald-output = { path = "../bald-output" }
 bald-output-rel = { path = "../bald-output-rel" }
 bald-lto = { path = "../bald-lto" }
 bald-layout-bin = { path = "../bald-layout-bin" }
+bald-link-lto = { path = "../bald-link-lto" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-link = { path = "../bald-macho-link" }
@@ -32,6 +34,7 @@ bald-response = { path = "../bald-response" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-route = { path = "../bald-route" }
 bald-timing = { path = "../bald-timing" }
+bald-subprocess = { path = "../bald-subprocess" }
 anyhow.workspace = true
 bytemuck.workspace = true
 libc.workspace = true
@@ -39,11 +42,6 @@ memmap2.workspace = true
 bald-icf = { path = "../bald-icf" }
 rayon.workspace = true
 rustc-hash.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
-    "Win32_System_Memory",
-] }
 
 [dev-dependencies]
 tempfile.workspace = true

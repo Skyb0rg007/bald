@@ -27,6 +27,7 @@ dependencies = [
  "anyhow",
  "bald-archive-extract",
  "bald-args",
+ "bald-bumpalloc",
  "bald-coff",
  "bald-dynamic",
  "bald-elf",
@@ -36,6 +37,7 @@ dependencies = [
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-types",
+ "bald-link-lto",
  "bald-lto",
  "bald-macho",
  "bald-macho-icf",
@@ -52,6 +54,7 @@ dependencies = [
  "bald-resolve",
  "bald-response",
  "bald-route",
+ "bald-subprocess",
  "bald-timing",
  "bald-version-script",
  "bytemuck",
@@ -60,7 +63,6 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "tempfile",
- "windows-sys",
 ]
 
 [[package]]
@@ -79,6 +81,14 @@ dependencies = [
  "bald-elf",
  "bald-script",
  "bald-version-script",
+]
+
+[[package]]
+name = "bald-bumpalloc"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys",
 ]
 
 [[package]]
@@ -229,6 +239,22 @@ dependencies = [
  "bald-script",
  "bald-version-script",
  "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-link-lto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-input",
+ "bald-lto",
+ "bald-resolve",
+ "bald-version-script",
+ "libc",
+ "memmap2",
+ "rayon",
  "rustc-hash",
 ]
 
@@ -519,6 +545,13 @@ dependencies = [
 [[package]]
 name = "bald-sha256"
 version = "0.1.0"
+
+[[package]]
+name = "bald-subprocess"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "bald-timing"

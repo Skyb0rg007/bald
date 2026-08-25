@@ -1,0 +1,341 @@
+//! Magazine global allocator: per-thread size-class free lists over a
+//! bump-carved region.
+//!
+//! glibc malloc's bookkeeping — arena locks, size bins, chunk
+//! consolidation, free-list surgery — measured ~18% of the instruction
+//! count of a small static link, almost all of it per-call overhead on
+//! small allocations. Two earlier designs recorded in BENCHMARKS.md:
+//! a pure bump allocator (no free) won on instructions but lost the win
+//! to cold pages — never reusing memory marches linearly through the
+//! address space, so every allocation misses cache while glibc's
+//! recycled chunks stay hot. This design keeps both properties:
+//!
+//! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
+//!   up to 128 KiB. Each thread keeps an intrusive LIFO free list per
+//!   class (list heads in TLS, next-pointers in the freed blocks
+//!   themselves). LIFO reuse returns the most-recently-touched block —
+//!   the cache-hot one — in a handful of instructions, with no locks.
+//! - On an empty list, blocks are carved from a thread-local 2 MiB chunk
+//!   (bump pointer), itself carved from one process-wide `MAP_NORESERVE`
+//!   reservation by a shared `fetch_add`. Every in-region block's extent
+//!   is exactly its class bucket size, which is what makes
+//!   `dealloc(layout)` → class → push sound.
+//! - `realloc` is free within a class, extends in place when the block
+//!   is the thread's most recent carve (the `Vec` growth pattern), and
+//!   otherwise allocates-copies-frees like any allocator.
+//! - Allocations at or above 128 KiB (and alignments beyond a page) go
+//!   straight to the system allocator: big buffers want glibc's
+//!   page-level reuse, and their per-call bookkeeping cost is noise.
+//!
+//! `dealloc`/`realloc` route by address range. If the region reservation
+//! fails, everything falls back to the system allocator. To benchmark
+//! against the system allocator, comment out the `#[global_allocator]`
+//! attribute in main.rs — the A/B that settled this design is recorded
+//! in BENCHMARKS.md round 46.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::{Cell, UnsafeCell};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Preferred address-space reservation: 8 GiB (virtual only; pages
+/// materialize on first touch), halved on failure.
+const REGION: usize = 1 << 33;
+/// Smallest reservation worth using before giving up on the region.
+const REGION_MIN: usize = 1 << 26;
+/// Per-thread carve size. Big enough that the shared `fetch_add` is rare,
+/// small enough that idle worker threads don't strand much.
+const CHUNK: usize = 1 << 21;
+/// At or above this size, use the system allocator.
+const SYS_BIG: usize = 128 << 10;
+const PAGE: usize = 4096;
+
+/// 16-byte-step classes cover (0, 2 KiB]; power-of-two classes cover
+/// (2 KiB, 128 KiB]. Class 0 is unused (size 0 never reaches alloc).
+const STEP_CLASSES: usize = 128; // 16, 32, ..., 2048
+const NCLASS: usize = STEP_CLASSES + 1 + 6; // + 4K, 8K, 16K, 32K, 64K, 128K
+
+/// Class index for a size in (0, SYS_BIG]. Bucket size for class c:
+/// c <= 128 → c * 16; c > 128 → 1 << (c - 117) (4 KiB at c=129).
+#[inline]
+fn class_of(size: usize) -> usize {
+    if size <= 2048 {
+        (size + 15) >> 4
+    } else {
+        // 2049..=4096 → 129 (4 KiB), ..., 65537..=131072 → 134 (128 KiB)
+        let bits = usize::BITS - (size - 1).leading_zeros(); // 12..=17
+        STEP_CLASSES + (bits as usize) - 11
+    }
+}
+
+#[inline]
+fn bucket_size(class: usize) -> usize {
+    if class <= STEP_CLASSES {
+        class << 4
+    } else {
+        1 << (class - 117)
+    }
+}
+
+/// 0 = uninitialized, 1 = initializing, 2 = ready, 3 = unavailable.
+static STATE: AtomicUsize = AtomicUsize::new(0);
+static BASE: AtomicUsize = AtomicUsize::new(0);
+static END: AtomicUsize = AtomicUsize::new(0);
+/// Shared carve pointer; monotonically increasing within [BASE, END].
+static TOP: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// Current bump pointer within this thread's chunk (0 = no chunk yet).
+    static CUR: Cell<usize> = const { Cell::new(0) };
+    /// End of this thread's chunk.
+    static LIM: Cell<usize> = const { Cell::new(0) };
+    /// Free-list heads, one per class; the freed block's first word holds
+    /// the next pointer.
+    static FREE: UnsafeCell<[usize; NCLASS]> = const { UnsafeCell::new([0; NCLASS]) };
+}
+
+pub struct Bump;
+
+#[cfg(unix)]
+#[inline]
+fn reserve_region(size: usize) -> usize {
+    let p = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            size,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
+            -1,
+            0,
+        )
+    };
+    if p == libc::MAP_FAILED { 0 } else { p as usize }
+}
+
+#[cfg(windows)]
+#[inline]
+fn reserve_region(size: usize) -> usize {
+    use windows_sys::Win32::System::Memory::{MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+
+    // Reserve the address space without charging 8 GiB of commit. Individual
+    // 2 MiB magazines are committed as workers first acquire them.
+    unsafe { VirtualAlloc(std::ptr::null(), size, MEM_RESERVE, PAGE_READWRITE) as usize }
+}
+
+#[cfg(windows)]
+#[inline]
+fn commit_chunk(base: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
+
+    unsafe { VirtualAlloc(base as *const _, CHUNK, MEM_COMMIT, PAGE_READWRITE) as usize == base }
+}
+
+#[cold]
+fn init_slow() -> bool {
+    if STATE
+        .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        let mut size = REGION;
+        loop {
+            let base = reserve_region(size);
+            if base != 0 {
+                BASE.store(base, Ordering::Relaxed);
+                END.store(base + size, Ordering::Relaxed);
+                TOP.store(base, Ordering::Relaxed);
+                STATE.store(2, Ordering::Release);
+                return true;
+            }
+            size /= 2;
+            if size < REGION_MIN {
+                STATE.store(3, Ordering::Release);
+                return false;
+            }
+        }
+    }
+    // Another thread is initializing; wait for its verdict.
+    loop {
+        match STATE.load(Ordering::Acquire) {
+            2 => return true,
+            3 => return false,
+            _ => std::hint::spin_loop(),
+        }
+    }
+}
+
+#[inline]
+fn ready() -> bool {
+    match STATE.load(Ordering::Acquire) {
+        2 => true,
+        3 => false,
+        _ => init_slow(),
+    }
+}
+
+#[inline]
+fn in_region(ptr: *mut u8) -> bool {
+    // BASE/END are written once before STATE becomes 2; a stale zero here
+    // just routes to the system allocator, which is only reachable for
+    // pointers the system allocator actually issued.
+    let base = BASE.load(Ordering::Relaxed);
+    let end = END.load(Ordering::Relaxed);
+    (ptr as usize).wrapping_sub(base) < end.wrapping_sub(base)
+}
+
+/// Carve a fresh block of `n` bytes (a bucket size, always a multiple of
+/// 16) from this thread's chunk; `extra` requests over-alignment padding.
+/// Returns 0 when the region is unavailable/exhausted.
+fn carve_block(n: usize, align: usize) -> usize {
+    let cur = CUR.get();
+    let start = if align > 16 {
+        (cur + align - 1) & !(align - 1)
+    } else {
+        cur // carves advance in 16-byte multiples, so cur is 16-aligned
+    };
+    if cur != 0 && start + n <= LIM.get() {
+        CUR.set(start + n);
+        return start;
+    }
+    carve_block_slow(n, align)
+}
+
+#[cold]
+fn carve_block_slow(n: usize, align: usize) -> usize {
+    let extra = if align > 16 { align } else { 0 };
+    let c = TOP.fetch_add(CHUNK, Ordering::Relaxed);
+    if c.wrapping_add(CHUNK) > END.load(Ordering::Relaxed) {
+        return 0;
+    }
+    #[cfg(windows)]
+    if !commit_chunk(c) {
+        return 0;
+    }
+    // Chunk starts are page-aligned (page-aligned base, 2 MiB steps).
+    let start = if extra > PAGE {
+        // Shouldn't happen (align > PAGE routes to System), but stay safe.
+        (c + extra - 1) & !(extra - 1)
+    } else {
+        c
+    };
+    CUR.set(start + n);
+    LIM.set(c + CHUNK);
+    start
+}
+
+unsafe impl GlobalAlloc for Bump {
+    #[inline]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let (size, align) = (layout.size(), layout.align());
+        if size >= SYS_BIG || align > PAGE || !ready() {
+            return unsafe { System.alloc(layout) };
+        }
+        let class = class_of(size);
+        if align <= 16 {
+            // Fast path: pop the most recently freed block of this class.
+            let head = FREE.with(|f| {
+                let heads = unsafe { &mut *f.get() };
+                let h = heads[class];
+                if h != 0 {
+                    heads[class] = unsafe { *(h as *const usize) };
+                }
+                h
+            });
+            if head != 0 {
+                return head as *mut u8;
+            }
+        }
+        // Over-aligned or empty list: carve fresh.
+        let p = carve_block(bucket_size(class), align);
+        if p == 0 {
+            return unsafe { System.alloc(layout) };
+        }
+        p as *mut u8
+    }
+
+    #[inline]
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        if !in_region(ptr) {
+            unsafe { System.dealloc(ptr, layout) };
+            return;
+        }
+        // Every in-region block's extent is >= bucket_size(class of its
+        // current layout) — carves are bucket-sized, in-place extends go
+        // bucket to bucket, and shrinks only ever under-declare. All
+        // blocks are 16-aligned, so recycling serves align <= 16 users.
+        let class = class_of(layout.size());
+        FREE.with(|f| {
+            let heads = unsafe { &mut *f.get() };
+            unsafe { *(ptr as *mut usize) = heads[class] };
+            heads[class] = ptr as usize;
+        });
+    }
+
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let (size, align) = (layout.size(), layout.align());
+        if size >= SYS_BIG || align > PAGE || !ready() {
+            return unsafe { System.alloc_zeroed(layout) };
+        }
+        // Recycled blocks are dirty; zeroing a <=128 KiB block is cheap.
+        let p = unsafe { self.alloc(layout) };
+        if !p.is_null() {
+            unsafe { std::ptr::write_bytes(p, 0, size) };
+        }
+        p
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if !in_region(ptr) {
+            return unsafe { System.realloc(ptr, layout, new_size) };
+        }
+        let old_size = layout.size();
+        let old_class = class_of(old_size.min(SYS_BIG - 1));
+        if new_size < SYS_BIG {
+            let new_class = class_of(new_size);
+            // Same bucket (or shrinking into a smaller one): the block
+            // already fits. Keep it; dealloc will use new_size's class,
+            // which never over-declares the extent.
+            if new_class <= old_class {
+                return ptr;
+            }
+            // Extend in place when the block is this thread's most recent
+            // carve and the chunk has room. CUR/LIM are thread-local and
+            // chunks are disjoint, so a match proves ownership.
+            let old_bucket = bucket_size(old_class);
+            let new_bucket = bucket_size(new_class);
+            if CUR.get() == ptr as usize + old_bucket && ptr as usize + new_bucket <= LIM.get() {
+                CUR.set(ptr as usize + new_bucket);
+                return ptr;
+            }
+        }
+        let new_ptr =
+            unsafe { self.alloc(Layout::from_size_align_unchecked(new_size, layout.align())) };
+        if !new_ptr.is_null() {
+            unsafe { std::ptr::copy_nonoverlapping(ptr, new_ptr, old_size) };
+            unsafe { self.dealloc(ptr, layout) };
+        }
+        new_ptr
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classes_round_trip() {
+        for size in 1..=SYS_BIG - 1 {
+            let c = class_of(size);
+            assert!(bucket_size(c) >= size, "size {size} class {c}");
+            assert!(c < NCLASS);
+            if c > 1 {
+                assert!(bucket_size(c - 1) < size, "size {size} class {c} too big");
+            }
+        }
+        assert_eq!(class_of(16), 1);
+        assert_eq!(class_of(2048), 128);
+        assert_eq!(class_of(2049), 129);
+        assert_eq!(bucket_size(129), 4096);
+        assert_eq!(class_of(SYS_BIG - 1), NCLASS - 1);
+        assert_eq!(bucket_size(NCLASS - 1), 128 << 10);
+    }
+}
