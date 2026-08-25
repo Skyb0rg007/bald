@@ -28,7 +28,6 @@ dependencies = [
  "bald-archive-extract",
  "bald-args",
  "bald-bumpalloc",
- "bald-coff",
  "bald-dynamic",
  "bald-elf",
  "bald-gc",
@@ -48,7 +47,7 @@ dependencies = [
  "bald-macho-rel",
  "bald-output",
  "bald-output-rel",
- "bald-pe-write",
+ "bald-pe-driver",
  "bald-pool",
  "bald-reloc",
  "bald-reproduce",
@@ -474,6 +473,19 @@ dependencies = [
  "bald-resolve",
  "bytemuck",
  "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-driver"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-archive-extract",
+ "bald-args",
+ "bald-coff",
+ "bald-input-format",
+ "bald-pe-write",
  "rustc-hash",
 ]
 

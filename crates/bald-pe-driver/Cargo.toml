@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-driver"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-archive-extract = { path = "../bald-archive-extract" }
+bald-args = { path = "../bald-args" }
+bald-coff = { path = "../bald-coff" }
+bald-input-format = { path = "../bald-input-format" }
+bald-pe-write = { path = "../bald-pe-write" }
+rustc-hash.workspace = true
