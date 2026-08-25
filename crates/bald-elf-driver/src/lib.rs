@@ -1,7 +1,7 @@
 //! ELF linker-driver orchestration and shared backend dispatch.
 
 use anyhow::Result;
-use bald_args as args;
+use bald_args_types as args;
 pub use bald_elf_driver_inputs::write_dependency_file;
 use bald_elf_driver_inputs::{append_dependent_libraries, expand_undefined_globs};
 use bald_elf_driver_state::{PreparedLink, TwoStagePlan};
@@ -77,7 +77,7 @@ pub fn link(
     // cache is written by the teardown child after the parent is released.
     input::cache::init_for_output(&args.output);
     input::cache::set_incremental(
-        args.incremental && !args.relocatable && args.icf == bald_args::IcfArg::None,
+        args.incremental && !args.relocatable && args.icf == bald_args_types::IcfArg::None,
     );
 
     // Side outputs make an invocation the null path can't reproduce by

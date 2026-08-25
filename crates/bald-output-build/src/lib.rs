@@ -47,8 +47,8 @@ pub fn compress_sections(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &mut Layout,
-    debug: bald_args::DebugCompress,
-    rules: &[(bald_version_script::Pattern, bald_args::DebugCompress)],
+    debug: bald_args_types::DebugCompress,
+    rules: &[(bald_version_script::Pattern, bald_args_types::DebugCompress)],
 ) -> Vec<(u32, Vec<u8>)> {
     // What to do with one output section: `--compress-debug-sections` speaks
     // for `.debug*`, and a later `--compress-sections` rule overrides it —
@@ -58,7 +58,7 @@ pub fn compress_sections(
         let mut scheme = if name.starts_with(b".debug") {
             debug
         } else {
-            bald_args::DebugCompress::None
+            bald_args_types::DebugCompress::None
         };
         for (pat, s) in rules {
             if pat.matches(name) {
@@ -88,10 +88,10 @@ pub fn compress_sections(
             continue;
         }
         let scheme = scheme_of(osec.name);
-        if scheme == bald_args::DebugCompress::None {
+        if scheme == bald_args_types::DebugCompress::None {
             continue;
         }
-        let ch_type = if scheme == bald_args::DebugCompress::Zstd {
+        let ch_type = if scheme == bald_args_types::DebugCompress::Zstd {
             ELFCOMPRESS_ZSTD
         } else {
             ELFCOMPRESS_ZLIB
@@ -148,7 +148,7 @@ pub fn compress_sections(
         }
         // A fixed level/algorithm keeps the deflate/zstd stream deterministic,
         // so the whole link stays byte-identical across runs.
-        let stream = if scheme == bald_args::DebugCompress::Zstd {
+        let stream = if scheme == bald_args_types::DebugCompress::Zstd {
             ruzstd::encoding::compress_to_vec(
                 &scratch[..],
                 ruzstd::encoding::CompressionLevel::Fastest,

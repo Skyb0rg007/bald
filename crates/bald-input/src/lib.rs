@@ -25,7 +25,7 @@ pub use bald_input_elf32 as elf32;
 
 use archive::{ARCHIVE_MAGIC, THIN_MAGIC};
 
-use bald_args::{Input, InputKind};
+use bald_args_types::{Input, InputKind};
 use bald_elf::*;
 
 /// Cast a byte range of `data` to a slice of `T`, validating bounds. Never

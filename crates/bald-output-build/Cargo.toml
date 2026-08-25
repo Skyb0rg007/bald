@@ -9,7 +9,7 @@ bytemuck.workspace = true
 miniz_oxide.workspace = true
 ruzstd.workspace = true
 rayon.workspace = true
-bald-args = { path = "../bald-args" }
+bald-args-types = { path = "../bald-args-types" }
 bald-elf = { path = "../bald-elf" }
 bald-input-cache = { path = "../bald-input-cache" }
 bald-input-storage = { path = "../bald-input-storage" }

@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-archive-extract = { path = "../bald-archive-extract" }
-bald-args = { path = "../bald-args" }
+bald-args-types = { path = "../bald-args-types" }
 bald-coff = { path = "../bald-coff" }
 bald-input-format = { path = "../bald-input-format" }
 bald-pe-write = { path = "../bald-pe-write" }

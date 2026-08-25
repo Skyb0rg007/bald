@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use bald_args as args;
+use bald_args_types as args;
 use bald_input_types as input;
 use bald_layout as layout;
 use bald_resolve as resolve;

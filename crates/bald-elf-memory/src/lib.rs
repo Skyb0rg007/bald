@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_args as args;
+use bald_args_types as args;
 use bald_elf_estimate::{InputEstimate, input_size_estimate};
 use bald_input_storage as input_storage;
 use bald_input_types::FileRef;
@@ -145,7 +145,7 @@ pub fn compact_layout_prepopulate_mib(args: &args::Args) -> Option<usize> {
     // archives, the common shape shared by Doxygen, Cppcheck and Aria2. Path
     // checks are free of metadata traffic; only `.a` inputs are stat'd.
     let archive_bytes = args.inputs.iter().fold(0u64, |bytes, input| {
-        let bald_args::InputKind::File(path) = &input.kind else {
+        let bald_args_types::InputKind::File(path) = &input.kind else {
             return bytes;
         };
         if !std::path::Path::new(path)

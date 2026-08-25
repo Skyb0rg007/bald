@@ -1,6 +1,6 @@
 //! GCC LTO partition and LTRANS process routing.
 
-use bald_args::Args;
+use bald_args_types::Args;
 
 const GCC_LTO_ROUTE_MIN_CPUS: usize = 32;
 const GCC_LTO_ROUTE_MIN_UNITS: usize = 8;

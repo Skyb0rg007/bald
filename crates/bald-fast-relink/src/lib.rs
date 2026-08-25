@@ -1,7 +1,7 @@
 //! Warm-relink cache entry points shared by linker backends.
 
 use anyhow::Result;
-use bald_args as args;
+use bald_args_types as args;
 use bald_input_cache as cache;
 use bald_output as output;
 use bald_timing::Timer;

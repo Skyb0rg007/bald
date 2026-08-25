@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-args = { path = "../bald-args" }
+bald-args-types = { path = "../bald-args-types" }
 bald-input-cache = { path = "../bald-input-cache" }
 bald-output = { path = "../bald-output" }
 bald-timing = { path = "../bald-timing" }

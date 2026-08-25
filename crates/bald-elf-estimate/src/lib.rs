@@ -1,4 +1,4 @@
-use bald_args as args;
+use bald_args_types as args;
 use bald_pool as pool;
 
 /// Rough total size of the link's inputs, for sizing the worker pool, or
@@ -34,13 +34,13 @@ pub fn is_small_dynamic_link(
         && direct_file_bytes < SMALL_DYNAMIC_MAX_DIRECT_BYTES
 }
 
-pub fn input_size_estimate(input: &bald_args::Input) -> u64 {
+pub fn input_size_estimate(input: &bald_args_types::Input) -> u64 {
     const LIB_NOMINAL: u64 = 2 << 20;
     match &input.kind {
-        bald_args::InputKind::File(path) => std::fs::metadata(path)
+        bald_args_types::InputKind::File(path) => std::fs::metadata(path)
             .map(|metadata| metadata.len())
             .unwrap_or(LIB_NOMINAL),
-        bald_args::InputKind::Lib(_) | bald_args::InputKind::Framework(_) => LIB_NOMINAL,
+        bald_args_types::InputKind::Lib(_) | bald_args_types::InputKind::Framework(_) => LIB_NOMINAL,
     }
 }
 
@@ -106,8 +106,8 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
     const MAX_STATS: usize = 64;
     const ENDPOINT_INPUTS: usize = 32;
     let two_direct_files = args.inputs.len() == 2
-        && matches!(args.inputs[0].kind, bald_args::InputKind::File(_))
-        && matches!(args.inputs[1].kind, bald_args::InputKind::File(_));
+        && matches!(args.inputs[0].kind, bald_args_types::InputKind::File(_))
+        && matches!(args.inputs[1].kind, bald_args_types::InputKind::File(_));
     // A compiler-driver link can name a handful of tiny objects followed by
     // many dynamic libraries. The generic estimate deliberately prices each
     // unresolved `-l` at 2 MiB, but that is a conservative search-cost proxy,
@@ -119,7 +119,7 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
     let direct_files = args
         .inputs
         .iter()
-        .filter(|input| matches!(input.kind, bald_args::InputKind::File(_)))
+        .filter(|input| matches!(input.kind, bald_args_types::InputKind::File(_)))
         .count();
     let dynamic_libraries = args
         .inputs
@@ -127,7 +127,7 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
         .filter(|input| {
             matches!(
                 input.kind,
-                bald_args::InputKind::Lib(_) | bald_args::InputKind::Framework(_)
+                bald_args_types::InputKind::Lib(_) | bald_args_types::InputKind::Framework(_)
             ) && !input.link_static
                 && !input.whole_archive
         })
@@ -140,7 +140,7 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
     let mut priced = 0usize;
     for input in &args.inputs {
         let bytes = input_size_estimate(input);
-        if matches!(input.kind, bald_args::InputKind::File(_)) {
+        if matches!(input.kind, bald_args_types::InputKind::File(_)) {
             direct_file_bytes = direct_file_bytes.saturating_add(bytes);
             if direct_file_bytes >= SMALL_DYNAMIC_MAX_DIRECT_BYTES {
                 small_dynamic_link = false;

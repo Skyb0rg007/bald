@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use bald_archive_extract as archive_extract;
-use bald_args as args;
+use bald_args_types as args;
 use bald_coff as coff;
 use bald_input_format::is_module_definition_input;
 use bald_pe_write as pe;

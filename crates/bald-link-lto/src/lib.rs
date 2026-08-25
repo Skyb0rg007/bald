@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
 
-use bald_args::Args;
+use bald_args_types::{Args, Input, InputKind};
 pub use bald_gcc_lto_route::*;
 use bald_input::{
     LazySym, RawInput, expand_inputs, mmap_input, parse_object, parse_relocatable_lto_object,
@@ -538,11 +538,11 @@ pub fn run(
     if !libs.is_empty() && !args.relocatable {
         let mut lib_dirs = args.lib_dirs.clone();
         lib_dirs.extend(extra_paths);
-        let inputs: Vec<bald_args::Input> = libs
+        let inputs: Vec<Input> = libs
             .iter()
-            .map(|l| bald_args::Input {
+            .map(|l| Input {
                 weak: false,
-                kind: bald_args::InputKind::Lib(l.trim_start_matches("-l").to_string()),
+                kind: InputKind::Lib(l.trim_start_matches("-l").to_string()),
                 direct: false,
                 as_needed: false,
                 whole_archive: false,
