@@ -4226,6 +4226,22 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         merge_roots,
     } = context;
     debug_assert_eq!(OFFSETS, SHARDS + 1);
+    // MergeFrag and MergeWrite deliberately keep offsets at u32 for the hot
+    // relocation and copy paths. GC reads those offsets before it compacts
+    // them, so prove the content-only shard sizes at this existing barrier;
+    // no branch is added to either per-fragment dedup loop.
+    if opts.gc_sections {
+        for shard in &pd.shards {
+            for (ni, &size) in shard.sizes.iter().enumerate() {
+                if size > u32::MAX as u64 {
+                    bail!(
+                        "merged section {} is larger than 4 GiB",
+                        String::from_utf8_lossy(pd.names[ni])
+                    );
+                }
+            }
+        }
+    }
     let filtered_names = if opts.gc_sections {
         gc_merge_fragments::<SHARDS, OFFSETS>(
             &mut pd,
@@ -4285,6 +4301,12 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
                 shard_base[osec_i][sh] = base;
                 osec.size = base + shard.sizes[ni as usize];
             }
+        }
+        if outsecs[osec_i].size > u32::MAX as u64 {
+            bail!(
+                "merged output section {} is larger than 4 GiB",
+                String::from_utf8_lossy(outsecs[osec_i].name)
+            );
         }
     }
 
