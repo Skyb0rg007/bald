@@ -179,15 +179,49 @@ dependencies = [
 name = "bald-gc"
 version = "0.1.0"
 dependencies = [
+ "bald-gc-legacy",
+ "bald-gc-mark",
+ "bald-gc-pre",
+]
+
+[[package]]
+name = "bald-gc-legacy"
+version = "0.1.0"
+dependencies = [
  "anyhow",
  "bald-elf",
+ "bald-gc-mark",
+ "bald-gc-pre",
+ "bald-input",
+ "bald-layout-types",
+ "bald-resolve",
+ "bald-version-script",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-gc-mark"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-gc-pre",
  "bald-input",
  "bald-layout-types",
  "bald-resolve",
  "bald-script",
- "bald-version-script",
  "rayon",
- "rustc-hash",
+]
+
+[[package]]
+name = "bald-gc-pre"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-script",
+ "rayon",
 ]
 
 [[package]]

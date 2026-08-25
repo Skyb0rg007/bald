@@ -1,0 +1,619 @@
+//! Staged ELF section-liveness marking and sweeping.
+
+use rayon::prelude::*;
+use std::sync::atomic::Ordering;
+
+use bald_elf::*;
+use bald_gc_pre::{EDGE_GLOBAL, GcPre, dense_idx, local_edge_section, script_keep_roots};
+use bald_input::FileRef;
+use bald_layout_types::MergeRoot;
+use bald_resolve::{Definition, Resolution};
+
+/// Flat per-section liveness bitmap with atomic test-and-set marking, so
+/// the fixpoint can fan a wide frontier across the worker pool. The final
+/// live SET is traversal-order independent (marking is monotone), so any
+/// interleaving yields the same answer as the serial chase.
+///
+/// BIT-packed, not byte-packed: the mark is the drain's hottest operation
+/// and its access pattern is random, so the working set's size decides
+/// how often it stalls — half a million sections is 500KB of AtomicBool
+/// bytes (cache-hostile) but ~60KB of bits (L2-resident).
+pub struct Live {
+    base: Vec<u32>,
+    bits: Vec<std::sync::atomic::AtomicU64>,
+}
+
+impl Live {
+    pub fn new(files: &[FileRef]) -> Self {
+        let mut base = Vec::with_capacity(files.len() + 1);
+        let mut acc = 0u32;
+        for f in files {
+            base.push(acc);
+            acc += f.sections.len() as u32;
+        }
+        base.push(acc);
+        let mut bits = Vec::with_capacity(acc as usize / 64 + 1);
+        bits.resize_with(acc as usize / 64 + 1, || {
+            std::sync::atomic::AtomicU64::new(0)
+        });
+        Live { base, bits }
+    }
+    #[inline]
+    fn idx(&self, f: u32, s: u32) -> usize {
+        debug_assert!((f as usize) + 1 < self.base.len());
+        debug_assert!(s < self.base[f as usize + 1] - self.base[f as usize]);
+        // GC nodes come only from parsed section indices or resolved
+        // definitions, both of which are validated against their file.
+        (unsafe { *self.base.get_unchecked(f as usize) } + s) as usize
+    }
+    #[inline]
+    pub fn get(&self, f: u32, s: u32) -> bool {
+        let i = self.idx(f, s);
+        debug_assert!(i >> 6 < self.bits.len());
+        unsafe { self.bits.get_unchecked(i >> 6) }.load(Ordering::Relaxed) & (1u64 << (i & 63)) != 0
+    }
+    /// True if this call transitioned the section to live.
+    ///
+    /// Loads before the read-modify-write. Bits are only ever set, never
+    /// cleared, so a load that sees the bit is conclusive — and in a
+    /// reachability closure most edges point at a section that is already
+    /// live, where the plain load leaves the cache line shared instead of
+    /// taking it exclusive on every one of ~800k edges across 12 workers.
+    #[inline]
+    pub fn mark(&self, f: u32, s: u32) -> bool {
+        let i = self.idx(f, s);
+        let bit = 1u64 << (i & 63);
+        debug_assert!(i >> 6 < self.bits.len());
+        let word = unsafe { self.bits.get_unchecked(i >> 6) };
+        if word.load(Ordering::Relaxed) & bit != 0 {
+            return false;
+        }
+        word.fetch_or(bit, Ordering::Relaxed) & bit == 0
+    }
+}
+
+/// Apply a precomputed sweep bitmap. The old tail revisited every section's
+/// flags and usually its name after the parallel precompute had already made
+/// the exact same eligibility decision. Keeping only eligibility bits turns
+/// the required serial-after-mark work into liveness probes and bit sets.
+pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Option<Vec<bool>>]) {
+    discarded
+        .par_iter_mut()
+        .zip(pre.collectable.par_iter())
+        .enumerate()
+        .for_each(|(fi, (disc, candidates))| {
+            for (w, &word) in candidates.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let si = (w * 64 + bits.trailing_zeros() as usize) as u32;
+                    bits &= bits - 1;
+                    if live.get(fi as u32, si) {
+                        continue;
+                    }
+                    disc.get_or_insert_with(|| vec![false; files[fi].sections.len()])
+                        [si as usize] = true;
+                }
+            }
+        });
+}
+
+/// Reuse the compact relocation graph as fragment-GC roots. Local merge
+/// references carry their target offset directly in the edge word. A global
+/// definition necessarily has a retained name and is already rooted by the
+/// merge symbol walk; ELF section symbols (the only references whose addend
+/// selects a fragment) are local, so no global resolution is needed here.
+/// Binning later filters the source section against final placements, after
+/// ICF has added its own discard decisions.
+pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
+    let dbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let t0 = std::time::Instant::now();
+    let mut roots = Vec::with_capacity(pre.merge_refs.iter().map(|refs| refs.len()).sum());
+    for (fi, refs) in pre.merge_refs.iter().enumerate() {
+        for merge_ref in refs {
+            let source = merge_ref.source as usize;
+            if discarded[fi].as_deref().is_some_and(|mask| mask[source]) {
+                continue;
+            }
+            roots.push(MergeRoot {
+                file: fi as u32,
+                source_section: merge_ref.source,
+                target_section: merge_ref.target_section,
+                offset: merge_ref.offset,
+            });
+        }
+    }
+    if dbg {
+        eprintln!(
+            "gc.merge_roots: {:.3} ms ({} local roots)",
+            t0.elapsed().as_secs_f64() * 1e3,
+            roots.len()
+        );
+    }
+    roots
+}
+
+/// One .eh_frame FDE's conditional edge: a live function keeps its LSDA
+/// (and what the LSDA references) alive, but never the reverse.
+struct Fde {
+    func: (u32, u32),
+    lsda_start: u32,
+    lsda_len: u32,
+}
+
+struct ArmedFdeGroup {
+    fdes: Vec<Fde>,
+    lsdas: Vec<(u32, u32)>,
+}
+
+#[derive(Default)]
+struct ArmedFdes {
+    groups: Vec<ArmedFdeGroup>,
+    len: usize,
+}
+
+fn arm_fdes<F>(pre: &GcPre, grouped: bool, target_of: &F) -> ArmedFdes
+where
+    F: Fn(u32, u32) -> Option<(u32, u32)> + Sync,
+{
+    let arm_group = |fi: u32, fdes: &[(u32, &'static [u32])]| {
+        let mut out = ArmedFdeGroup {
+            fdes: Vec::with_capacity(fdes.len()),
+            lsdas: Vec::new(),
+        };
+        for &(func_sym, lsda_syms) in fdes {
+            let Some(func) = target_of(fi, func_sym) else {
+                continue;
+            };
+            let start = out.lsdas.len();
+            out.lsdas
+                .extend(lsda_syms.iter().filter_map(|&sym| target_of(fi, sym)));
+            out.fdes.push(Fde {
+                func,
+                lsda_start: start as u32,
+                lsda_len: (out.lsdas.len() - start) as u32,
+            });
+        }
+        out
+    };
+    let groups: Vec<ArmedFdeGroup> = if grouped {
+        pre.fde_groups
+            .par_iter()
+            .map(|&(fi, start, end)| {
+                arm_group(fi, &pre.fdes[fi as usize][start as usize..end as usize])
+            })
+            .collect()
+    } else {
+        pre.fdes
+            .par_iter()
+            .enumerate()
+            .map(|(fi, fdes)| arm_group(fi as u32, fdes))
+            .collect()
+    };
+    let len = groups.iter().map(|g| g.fdes.len()).sum();
+    ArmedFdes { groups, len }
+}
+
+/// Default/protected definitions exported by a shared library are roots.
+/// The loader may resolve an external reference to any of them even when no
+/// input relocation points at the section. Hidden/internal definitions remain
+/// ordinary reachability nodes. Version scripts may hide additional names,
+/// but retaining those sections is a conservative size-only difference; GC
+/// must never turn a still-exported dynsym into SHN_ABS address zero.
+pub fn exported_section_roots(files: &[FileRef], resolution: &Resolution) -> Vec<(u32, u32)> {
+    resolution
+        .globals
+        .par_iter()
+        .filter_map(|g| {
+            let Definition::Section(r) = g.def else {
+                return None;
+            };
+            let obj = &files[r.file as usize];
+            let sym = obj.symbols.get(r.sym as usize)?;
+            if !matches!(sym.st_other & 0x3, 0 | 3) {
+                return None;
+            }
+            let si = obj.sym_real_shndx(r.sym as usize)?;
+            (obj.sections.get(si as usize)?.sh_flags & SHF_ALLOC != 0).then_some((r.file, si))
+        })
+        .collect()
+}
+
+/// Mark state carried across the staged (resolve-overlapped) gc:
+/// `gc_early` builds it at the phase2/merge boundary, `gc_drain` runs the
+/// fixpoint concurrently with `resolve_finish`, and `gc_finish` applies
+/// the rare final-resolution roots and sweeps.
+pub struct GcEarly {
+    pre: GcPre,
+    live: Live,
+    worklist: Vec<(u32, u32)>,
+    targets: Vec<&'static [u64]>,
+    fdes: ArmedFdes,
+}
+
+/// Stage 1 of the staged gc, between resolve's phase 2 and its merge:
+/// build the packed symbol->section target table from the phase-2 view
+/// (object-file section definitions are FINAL there), mark the pinned and
+/// entry roots. Callers must gate on "no --defsym": a defsym can override
+/// a section definition after phase 2 (and an alias can copy one), which
+/// would invalidate this table — links carrying those take the monolithic
+/// `gc_sections` path instead. `__start_/__stop_` roots and a
+/// defsym-less entry re-check are applied exactly in `gc_finish`; marking
+/// is monotone, so late roots reach the same fixpoint as early ones.
+pub fn gc_early(
+    files: &[FileRef],
+    mid: &bald_resolve::ResolveMid,
+    pre: GcPre,
+    entry: &str,
+) -> GcEarly {
+    let gdbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let t0 = std::time::Instant::now();
+    let live = Live::new(files);
+    let mut worklist: Vec<(u32, u32)> = Vec::new();
+    // DENSE packed table (one slot per referenced global, in bit order —
+    // matching the dense indices the edge words carry), resolved through
+    // the phase-2 shard view. A couple of MB total, so the drain's random
+    // lookups stay cache-resident.
+    let targets: Vec<&'static [u64]> = files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| {
+            let nref = *pre.rank[fi].last().unwrap_or(&0) as usize;
+            let t: &'static mut [u64] = bald_input::arena_slice_zeroed(nref);
+            let mut di = 0usize;
+            for (w, &bits) in pre.referenced[fi].iter().enumerate() {
+                let mut b = bits;
+                while b != 0 {
+                    let i = w * 64 + b.trailing_zeros() as usize;
+                    b &= b - 1;
+                    if i >= obj.first_global
+                        && i < obj.symbols.len()
+                        && let Definition::Section(r) = *mid.peek_def(fi, i - obj.first_global)
+                        && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+                    {
+                        t[di] = (((r.file as u64) << 32) | x as u64) + 1;
+                    }
+                    di += 1;
+                }
+            }
+            debug_assert_eq!(di, nref);
+            &*t
+        })
+        .collect();
+    for &(fi, si) in &pre.pinned {
+        if live.mark(fi, si) {
+            worklist.push((fi, si));
+        }
+    }
+    if let Some(&Definition::Section(r)) = mid.lookup_def(entry.as_bytes())
+        && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+        && live.mark(r.file, x)
+    {
+        worklist.push((r.file, x));
+    }
+    if gdbg {
+        eprintln!("gc.early: {:.3} ms", t0.elapsed().as_secs_f64() * 1e3);
+    }
+    GcEarly {
+        pre,
+        live,
+        worklist,
+        targets,
+        fdes: ArmedFdes::default(),
+    }
+}
+
+/// Expand one section's compact precomputed edge list, marking targets.
+#[inline]
+fn expand_pre(
+    pre: &GcPre,
+    targets: &[&'static [u64]],
+    live: &Live,
+    f: u32,
+    s: u32,
+    out: &mut Vec<(u32, u32)>,
+) {
+    // `f`/`s` are live nodes created from validated file/section indices;
+    // every precompute table is parallel to that same input collection.
+    let (edges, offsets) = unsafe { *pre.per_file.get_unchecked(f as usize) };
+    let (lo, hi) = (
+        unsafe { *offsets.get_unchecked(s as usize) } as usize,
+        unsafe { *offsets.get_unchecked(s as usize + 1) } as usize,
+    );
+    for &e in &edges[lo..hi] {
+        let t = if e & EDGE_GLOBAL != 0 {
+            let file_targets = unsafe { targets.get_unchecked(f as usize) };
+            match file_targets.get((e & !EDGE_GLOBAL) as usize) {
+                Some(&v) if v != 0 => {
+                    let v = v - 1;
+                    ((v >> 32) as u32, v as u32)
+                }
+                _ => continue,
+            }
+        } else {
+            // Direct edges are section indices in the file being walked.
+            (f, local_edge_section(e))
+        };
+        if live.mark(t.0, t.1) {
+            out.push(t);
+        }
+    }
+}
+
+/// Drain a worklist to its fixpoint over the compact edges — the same
+/// hybrid serial-chase / parallel-round shape as the monolith.
+fn drain_pre(pre: &GcPre, targets: &[&'static [u64]], live: &Live, worklist: &mut Vec<(u32, u32)>) {
+    // Work-stealing traversal, no global rounds.
+    //
+    // This was level-synchronous: expand the whole frontier in parallel,
+    // barrier, repeat. Instrumented on a debug Rust link that is 40,461 nodes
+    // in 30 rounds averaging ~1350 — so 30 barriers, and each round chunked
+    // at a fixed 256 used five of sixteen workers. Chunking finer only took
+    // the phase 4.4 -> 4.17 ms, because the rounds are bound by the barrier
+    // and by edge-chasing latency rather than by core count.
+    //
+    // Here each task expands a batch and spawns its successors, so a worker
+    // that finds new nodes keeps going instead of waiting for the round.
+    // `live.mark` is an atomic test-and-set and `expand_pre` pushes only what
+    // it newly marked, so no node is ever expanded twice and the scope ends
+    // exactly at the fixpoint. The live set is a reachability closure, so
+    // traversal order cannot change it.
+    const BATCH: usize = 64;
+    if worklist.is_empty() {
+        return;
+    }
+    fn go<'sc>(
+        sc: &rayon::Scope<'sc>,
+        pre: &'sc GcPre,
+        targets: &'sc [&'static [u64]],
+        live: &'sc Live,
+        mut batch: Vec<(u32, u32)>,
+    ) {
+        loop {
+            let mut found = Vec::new();
+            for &(f, s) in &batch {
+                expand_pre(pre, targets, live, f, s, &mut found);
+            }
+            if found.is_empty() {
+                return;
+            }
+            // Hand off all but one batch; carry on with the rest on this
+            // worker, which keeps a deep narrow chase spawn-free.
+            while found.len() > BATCH {
+                let tail = found.split_off(found.len() - BATCH);
+                sc.spawn(move |sc| go(sc, pre, targets, live, tail));
+            }
+            batch = found;
+        }
+    }
+    let seed = std::mem::take(worklist);
+    rayon::scope(|sc| {
+        for chunk in seed.chunks(BATCH) {
+            let batch = chunk.to_vec();
+            sc.spawn(move |sc| go(sc, pre, targets, live, batch));
+        }
+    });
+}
+
+/// Apply the conditional FDE edges (live function -> its LSDA chain) and
+/// re-drain until nothing changes.
+fn fde_fixpoint(
+    pre: &GcPre,
+    targets: &[&'static [u64]],
+    live: &Live,
+    fdes: &ArmedFdes,
+    worklist: &mut Vec<(u32, u32)>,
+) {
+    loop {
+        let mut changed = false;
+        for group in &fdes.groups {
+            for fde in &group.fdes {
+                if live.get(fde.func.0, fde.func.1) {
+                    let start = fde.lsda_start as usize;
+                    let end = start + fde.lsda_len as usize;
+                    for &(tf, ts) in &group.lsdas[start..end] {
+                        if live.mark(tf, ts) {
+                            worklist.push((tf, ts));
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        drain_pre(pre, targets, live, worklist);
+    }
+}
+
+/// Stage 2 of the staged gc: arm the FDE skeletons and run the mark to a
+/// fixpoint. Touches only gc-owned state (the target table was copied out
+/// in `gc_early`), so it runs CONCURRENTLY with `resolve_finish` — the
+/// drain's poorly-parallel frontier fills the merge's spare capacity.
+pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
+    let gdbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let t0 = std::time::Instant::now();
+    let GcEarly {
+        pre,
+        live,
+        worklist,
+        targets,
+        fdes,
+    } = early;
+    let pre: &GcPre = pre;
+    let (armed, ()) = rayon::join(
+        || {
+            let t = std::time::Instant::now();
+            let tof = |fi: u32, sym_idx: u32| -> Option<(u32, u32)> {
+                let obj = &files[fi as usize];
+                let i = sym_idx as usize;
+                obj.symbols.get(i)?;
+                if i < obj.first_global {
+                    return obj.sym_real_shndx(i).map(|x| (fi, x));
+                }
+                // FDE skeletons carry RAW symbol indices; the table is
+                // dense, so translate through the referenced-bit rank.
+                let f = fi as usize;
+                let di = dense_idx(pre.referenced[f], pre.rank[f], i) as usize;
+                match targets[f].get(di) {
+                    Some(&v) if v != 0 => {
+                        let v = v - 1;
+                        Some(((v >> 32) as u32, v as u32))
+                    }
+                    _ => None,
+                }
+            };
+            let grouped = !std::env::var_os("BALD_FDE_GROUPS").is_some_and(|v| v == "0");
+            let r = arm_fdes(pre, grouped, &tof);
+            if gdbg {
+                eprintln!("gc.arm_fdes: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+            r
+        },
+        || {
+            let t = std::time::Instant::now();
+            drain_pre(pre, targets, live, worklist);
+            if gdbg {
+                eprintln!("gc.arm_drain: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+        },
+    );
+    if gdbg {
+        let live_fdes = armed
+            .groups
+            .iter()
+            .flat_map(|group| &group.fdes)
+            .filter(|fde| live.get(fde.func.0, fde.func.1))
+            .count();
+        let raw_with_lsda: usize = pre
+            .fdes
+            .iter()
+            .map(|file| file.iter().filter(|(_, lsdas)| !lsdas.is_empty()).count())
+            .sum();
+        let raw_lsdas: usize = pre
+            .fdes
+            .iter()
+            .flat_map(|file| file.iter())
+            .map(|(_, lsdas)| lsdas.len())
+            .sum();
+        eprintln!(
+            "gc.fdes: {live_fdes}/{} initially live; {raw_with_lsda} with {raw_lsdas} LSDA refs",
+            armed.len
+        );
+    }
+    *fdes = armed;
+    fde_fixpoint(pre, targets, live, fdes, worklist);
+    if gdbg {
+        eprintln!("gc.drain_total: {:.3} ms", t0.elapsed().as_secs_f64() * 1e3);
+    }
+}
+
+/// Inputs shared by the staged and monolithic garbage-collection routes.
+pub struct GcInputs<'a> {
+    pub files: &'a [FileRef],
+    pub resolution: &'a Resolution,
+    pub discarded: &'a mut [Option<Vec<bool>>],
+    pub entry: &'a str,
+    pub undefined: &'a [String],
+    pub keep_exported: bool,
+    pub script: Option<&'a bald_script::Sections>,
+}
+
+/// Stage 3 of the staged gc, after `resolve_finish`: apply the roots only
+/// the final resolution can name (`__start_/__stop_` encapsulation targets,
+/// an entry defined via alias), re-drain — monotone marking makes the late
+/// application converge to the same fixpoint — and sweep dead sections
+/// into the discard masks.
+pub fn gc_finish(early: GcEarly, inputs: GcInputs<'_>) -> Option<Vec<MergeRoot>> {
+    let GcInputs {
+        files,
+        resolution,
+        discarded,
+        entry,
+        undefined,
+        keep_exported,
+        script,
+    } = inputs;
+    let gdbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let t0 = std::time::Instant::now();
+    // Resolve records the (rare) start/stop encapsulation globals as it
+    // defines them, so this reads a short list instead of scanning every
+    // global in the link.
+    let start_stop_roots: Vec<&[u8]> = resolution
+        .start_stop_defined
+        .iter()
+        .map(|&gi| &resolution.globals[gi as usize])
+        .filter(|g| matches!(g.def, Definition::LinkerDefined))
+        .filter_map(|g| bald_resolve::start_stop_target(g.name))
+        .collect();
+    let mut late_roots: Vec<(u32, u32)> = if keep_exported {
+        exported_section_roots(files, resolution)
+    } else {
+        Vec::new()
+    };
+    if let Some(sc) = script {
+        late_roots.extend(script_keep_roots(files, sc));
+    }
+    if !start_stop_roots.is_empty() {
+        let ssr = &start_stop_roots;
+        late_roots.extend(
+            files
+                .par_iter()
+                .enumerate()
+                .flat_map_iter(|(fi, obj)| {
+                    obj.sections
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(si, shdr)| {
+                            (shdr.sh_flags & SHF_ALLOC != 0
+                                && ssr.contains(&obj.section_name(shdr)))
+                            .then_some((fi as u32, si as u32))
+                        })
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+    // The entry may have been defined by the finish tail (e.g. a --defsym
+    // alias copying a section definition) — cheap to re-check.
+    if let Some(g) = resolution.lookup(entry.as_bytes())
+        && let Definition::Section(r) = g.def
+        && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+    {
+        late_roots.push((r.file, x));
+    }
+    // -u/--undefined/--require-defined is both an archive-extraction request
+    // and a GC root. Extraction happens before this phase; retain the selected
+    // definition and everything reachable from it just like the entry point.
+    for name in undefined {
+        if let Some(g) = resolution.lookup(name.as_bytes())
+            && let Definition::Section(r) = g.def
+            && let Some(x) = files[r.file as usize].sym_real_shndx(r.sym as usize)
+        {
+            late_roots.push((r.file, x));
+        }
+    }
+    let GcEarly {
+        pre,
+        live,
+        mut worklist,
+        targets,
+        fdes,
+    } = early;
+    let mut changed = false;
+    for (fi, si) in late_roots {
+        if live.mark(fi, si) {
+            worklist.push((fi, si));
+            changed = true;
+        }
+    }
+    if changed {
+        drain_pre(&pre, &targets, &live, &mut worklist);
+        fde_fixpoint(&pre, &targets, &live, &fdes, &mut worklist);
+    }
+    sweep_pre(&pre, &live, files, discarded);
+    let merge_roots = Some(merge_roots_from_pre(&pre, discarded));
+    if gdbg {
+        eprintln!("gc.finish: {:.3} ms", t0.elapsed().as_secs_f64() * 1e3);
+    }
+    merge_roots
+}
