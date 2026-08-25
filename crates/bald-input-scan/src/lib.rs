@@ -201,7 +201,7 @@ fn scan_member_impl(
             .ok_or_else(|| anyhow::anyhow!("{name}: e_shoff overflows"))?;
         shnum = rd_u64(ext)? as usize;
     }
-    let shstrndx = rd_u16(0x3e)? as usize;
+    let mut shstrndx = rd_u16(0x3e)? as usize;
 
     // Bound the section-header table once so each 64-byte header can be read
     // as a fixed-size array without per-field bounds checks (see the symbol
@@ -214,6 +214,12 @@ fn scan_member_impl(
         bail!("{name}: section headers out of bounds");
     };
     let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
+    if shstrndx == SHN_XINDEX as usize {
+        shstrndx = sh_bytes
+            .get(40..44)
+            .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
+            .unwrap_or(0);
+    }
 
     // Section-name string table, for the `.gnu.lto_*` probe. Best-effort: a
     // missing or broken table just means "not LTO", as in `is_lto_bytes`.
@@ -398,6 +404,31 @@ mod tests {
         Box::leak(data.into_boxed_slice())
     }
 
+    fn elf_with_extended_shstrndx() -> &'static [u8] {
+        const SHOFF: usize = 64;
+        const SHNUM: usize = 3;
+        const STROFF: usize = SHOFF + SHNUM * 64;
+        const NAMES: &[u8] = b"\0.gnu.lto_.opts\0";
+        let mut data = vec![0; STROFF + NAMES.len()];
+        data[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
+        data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
+        data[0x3c..0x3e].copy_from_slice(&(SHNUM as u16).to_le_bytes());
+        data[0x3e..0x40].copy_from_slice(&SHN_XINDEX.to_le_bytes());
+
+        // Extended e_shstrndx stores the real index in section zero's sh_link.
+        data[SHOFF + 40..SHOFF + 44].copy_from_slice(&(2u32).to_le_bytes());
+        let lto = SHOFF + 64;
+        data[lto..lto + 4].copy_from_slice(&(1u32).to_le_bytes());
+        data[lto + 4..lto + 8].copy_from_slice(&SHT_PROGBITS.to_le_bytes());
+        let strtab = SHOFF + 128;
+        data[strtab + 4..strtab + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
+        data[strtab + 24..strtab + 32].copy_from_slice(&(STROFF as u64).to_le_bytes());
+        data[strtab + 32..strtab + 40].copy_from_slice(&(NAMES.len() as u64).to_le_bytes());
+        data[STROFF..].copy_from_slice(NAMES);
+        Box::leak(data.into_boxed_slice())
+    }
+
     #[test]
     fn accepts_well_formed_empty_global_symbol_table() {
         let data = elf_with_symtab(1, 24, 24);
@@ -421,5 +452,12 @@ mod tests {
     fn rejects_wrong_symbol_entry_size() {
         let data = elf_with_symtab(1, 24, 16);
         assert!(error_message(data).contains("invalid symbol table entry size"));
+    }
+
+    #[test]
+    fn follows_extended_section_name_index_for_lto_detection() {
+        let data = elf_with_extended_shstrndx();
+        let (_, _, lto, _) = scan_member_retained("extended.o", data).unwrap();
+        assert!(lto);
     }
 }
