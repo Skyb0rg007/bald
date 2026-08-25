@@ -1829,7 +1829,7 @@ pub fn build_dynamic_shape(
         // Exported defined symbols were classified before the relocation
         // scan (the preemptible set derives from them); attach each export's
         // version-script node index here, where the Verdef table exists.
-        d.exports = exports.clone();
+        d.exports = exports;
         for (&gidx, &node) in &export_node {
             let v = node_ndx.get(node).copied().unwrap_or(VER_NDX_GLOBAL);
             if v != VER_NDX_GLOBAL {

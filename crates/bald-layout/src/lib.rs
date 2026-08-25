@@ -152,8 +152,8 @@ pub fn compute(
     if !opts.pack_relative_relocs || l0.dynamic.as_ref().and_then(|d| d.relr_dyn_sec).is_none() {
         return Ok(l0);
     }
-    let addrs = bald_layout_dyn::relr_addresses(files, resolution, &l0)?;
-    let relr_bytes = bald_elf::encode_relr(&mut addrs.clone()).len() as u64 * 8;
+    let mut addrs = bald_layout_dyn::relr_addresses(files, resolution, &l0)?;
+    let relr_bytes = bald_elf::encode_relr(&mut addrs).len() as u64 * 8;
     // Pass 2: size `.relr.dyn` exactly (shift-invariant word count from pass
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
     opts.relr_hint

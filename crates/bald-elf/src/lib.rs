@@ -1306,7 +1306,7 @@ mod relr_tests {
         // 100 consecutive pointer slots — should pack into ~2 words.
         let v: Vec<u64> = (0..100).map(|i| 0x4000 + i * 8).collect();
         roundtrip(v.clone());
-        let mut a = v.clone();
+        let mut a = v;
         let words = encode_relr(&mut a);
         assert!(
             words.len() < 10,
