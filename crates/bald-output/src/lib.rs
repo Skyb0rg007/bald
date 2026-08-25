@@ -101,19 +101,48 @@ pub fn write_binary_image(path: &Path, layout: &Layout) -> Result<()> {
         return Ok(());
     }
     parts.sort_unstable();
-    let base = parts[0].0;
-    let end = parts.iter().map(|&(lma, _, size)| lma + size).max().unwrap();
+    let (base, image_len) = binary_image_span(&parts)?;
     let elf = std::fs::read(path).with_context(|| format!("re-reading {}", path.display()))?;
-    let mut image = vec![0u8; (end - base) as usize];
+    let mut image = Vec::new();
+    image
+        .try_reserve_exact(image_len)
+        .context("cannot allocate raw binary image")?;
+    image.resize(image_len, 0);
     for (lma, offset, size) in parts {
-        let (from, to) = (offset as usize, (offset + size) as usize);
-        let at = (lma - base) as usize;
-        if to <= elf.len() {
-            image[at..at + size as usize].copy_from_slice(&elf[from..to]);
-        }
+        let from = usize::try_from(offset).context("raw image source offset exceeds address space")?;
+        let to = usize::try_from(
+            offset
+                .checked_add(size)
+                .context("raw image source range overflows")?,
+        )
+        .context("raw image source end exceeds address space")?;
+        let at = usize::try_from(lma - base).context("raw image LMA exceeds address space")?;
+        let image_end = at
+            .checked_add(usize::try_from(size).context("raw image section is too large")?)
+            .context("raw image destination range overflows")?;
+        let source = elf
+            .get(from..to)
+            .context("raw image section extends past the ELF file")?;
+        let destination = image
+            .get_mut(at..image_end)
+            .context("raw image section extends past the image")?;
+        destination.copy_from_slice(source);
     }
     std::fs::write(path, &image).with_context(|| format!("writing {}", path.display()))?;
     Ok(())
+}
+
+/// Overall LMA span of a sorted, non-empty raw-image section list.
+fn binary_image_span(parts: &[(u64, u64, u64)]) -> Result<(u64, usize)> {
+    let base = parts[0].0;
+    let end = parts.iter().try_fold(base, |end, &(lma, _, size)| {
+        Ok::<_, anyhow::Error>(end.max(
+            lma.checked_add(size)
+                .context("raw image LMA range overflows")?,
+        ))
+    })?;
+    let len = usize::try_from(end - base).context("raw binary image exceeds address space")?;
+    Ok((base, len))
 }
 
 /// Inputs for materializing a completed ELF layout.
@@ -3478,6 +3507,15 @@ fn align_up(v: u64, align: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_image_span_rejects_wrapped_lma() {
+        assert_eq!(
+            binary_image_span(&[(0x1000, 0, 4), (0x2000, 4, 8)]).unwrap(),
+            (0x1000, 0x1008)
+        );
+        assert!(binary_image_span(&[(u64::MAX, 0, 2)]).is_err());
+    }
 
     #[test]
     #[cfg(windows)]
