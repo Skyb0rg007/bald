@@ -2710,21 +2710,23 @@ fn finish_link_expanded(
     let resolve_finish = |mid: resolve::ResolveMid| {
         resolve::resolve_finish(
             mid,
-            &files,
-            &dsos,
-            // A relocatable link resolves like a shared library: undefined
-            // symbols are legitimate and stay undefined in the output.
-            args.shared || args.relocatable,
-            args.relocatable,
-            &args.defsyms,
-            &args.defsym_aliases,
-            &undefined,
-            args.no_undefined,
-            args.unresolved,
-            args.undef_action,
-            &args.ignore_unresolved,
-            &just_symbols,
-            &script_syms,
+            resolve::ResolveInputs {
+                files: &files,
+                dsos: &dsos,
+                // A relocatable link resolves like a shared library: undefined
+                // symbols are legitimate and stay undefined in the output.
+                shared: args.shared || args.relocatable,
+                relocatable: args.relocatable,
+                defsyms: &args.defsyms,
+                defsym_aliases: &args.defsym_aliases,
+                undefined: &undefined,
+                no_undefined: args.no_undefined,
+                unresolved: args.unresolved,
+                undef_action: args.undef_action,
+                ignore_unresolved: &args.ignore_unresolved,
+                just_symbols: &just_symbols,
+                script_symbols: &script_syms,
+            },
         )
     };
     // The precompute finished in the pre-resolve join, so the fused gc's
