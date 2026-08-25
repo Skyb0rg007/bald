@@ -1827,13 +1827,15 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
         let result = pool.install(|| {
             let mut prepared = prepare_link_expanded(
                 args,
-                input_estimate,
                 timer,
                 raw,
-                route::PoolLifecycle::Fresh,
-                workers,
-                post_workers,
-                layout_prepopulate,
+                PrepareLinkPlan {
+                    input_estimate,
+                    pool_lifecycle: route::PoolLifecycle::Fresh,
+                    bootstrap_workers: workers,
+                    workers: post_workers,
+                    layout_prepopulate,
+                },
             )?;
             if let Some(record) = &mut prepared.route_record {
                 timer.exclude(|| record.observe_pool_refinement("expanded", Some(workers)));
@@ -1845,13 +1847,15 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
     } else {
         let prepared = prepare_link_expanded(
             args,
-            input_estimate,
             timer,
             raw,
-            route::PoolLifecycle::Single,
-            workers,
-            workers,
-            layout_prepopulate,
+            PrepareLinkPlan {
+                input_estimate,
+                pool_lifecycle: route::PoolLifecycle::Single,
+                bootstrap_workers: workers,
+                workers,
+                layout_prepopulate,
+            },
         )?;
         finish_link_expanded(args, timer, prepared)
     }
@@ -1994,13 +1998,15 @@ fn link_full_two_stage(
     let result = post_pool.install(|| {
         let mut prepared = prepare_link_expanded(
             args,
-            input_estimate,
             timer,
             raw,
-            pool_lifecycle,
-            bootstrap_workers,
-            post_workers,
-            layout_prepopulate,
+            PrepareLinkPlan {
+                input_estimate,
+                pool_lifecycle,
+                bootstrap_workers,
+                workers: post_workers,
+                layout_prepopulate,
+            },
         )?;
         if let Some(record) = &mut prepared.route_record
             && let Some(phase) = refinement_phase
@@ -2151,16 +2157,27 @@ fn prepare_large_raw_archive(
     })
 }
 
-fn prepare_link_expanded(
-    args: &args::Args,
+struct PrepareLinkPlan {
     input_estimate: InputEstimate,
-    timer: &mut Timer,
-    raw: Vec<input::RawInput>,
     pool_lifecycle: route::PoolLifecycle,
     bootstrap_workers: usize,
     workers: usize,
     layout_prepopulate: Option<output::LayoutPrepopulate>,
+}
+
+fn prepare_link_expanded(
+    args: &args::Args,
+    timer: &mut Timer,
+    raw: Vec<input::RawInput>,
+    plan: PrepareLinkPlan,
 ) -> Result<PreparedLink> {
+    let PrepareLinkPlan {
+        input_estimate,
+        pool_lifecycle,
+        bootstrap_workers,
+        workers,
+        layout_prepopulate,
+    } = plan;
     let mut route_record = if timer.capture {
         timer.exclude(|| {
             route::WorkloadRecord::new(
