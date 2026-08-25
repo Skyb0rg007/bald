@@ -427,19 +427,19 @@ pub fn link(
     // --- Resolve symbols. ---------------------------------------------------
     // Global defined symbols (N_SECT | N_EXT) keyed by name; commons collected
     // separately and placed into __DATA,__common as zerofill.
-    let mut globals: FxHashMap<Vec<u8>, Def> = FxHashMap::default();
+    let mut globals: FxHashMap<&[u8], Def> = FxHashMap::default();
     // Which of those definitions is currently WEAK. Resolution depends on the
     // weakness of the STORED definition as well as the incoming one, and
     // tracking only the incoming one made "weak first, strong second" report a
     // spurious duplicate — the order clang emits when a weak definition sits
     // in an earlier translation unit than the strong one.
-    let mut weak_defs: FxHashSet<Vec<u8>> = FxHashSet::default();
+    let mut weak_defs: FxHashSet<&[u8]> = FxHashSet::default();
     for (oi, obj) in objects.iter().enumerate() {
         for (syi, sym) in obj.symbols.iter().enumerate() {
             if sym.is_stab() || !sym.is_ext() || !sym.is_defined_sect() {
                 continue;
             }
-            let name = obj.sym_name(sym).to_vec();
+            let name = obj.sym_name(sym);
             let def = Def::Section {
                 obj: oi,
                 sect: obj.sym_sect[syi] as usize,
@@ -458,7 +458,7 @@ pub fn link(
                 }
                 None => {
                     if sym.is_weak_def() {
-                        weak_defs.insert(name.clone());
+                        weak_defs.insert(name);
                     }
                     globals.insert(name, def);
                 }
@@ -479,7 +479,7 @@ pub fn link(
     // header address. ld64 and ld64.lld both resolve it and emit no symbol
     // table entry for it, which is what falling out of `globals` gives us.
     globals
-        .entry(b"___dso_handle".to_vec())
+        .entry(b"___dso_handle")
         .or_insert(Def::Common { addr: base });
     // The mach-header symbol has to be RESOLVABLE too, not merely present in
     // the output symbol table. It was written straight into the symbol table
@@ -488,21 +488,21 @@ pub fn link(
     // __mh_execute_header" even though the finished image contained one.
     globals
         .entry(if dylib {
-            b"__mh_dylib_header".to_vec()
+            b"__mh_dylib_header".as_slice()
         } else {
-            b"__mh_execute_header".to_vec()
+            b"__mh_execute_header".as_slice()
         })
         .or_insert(Def::Common { addr: base });
 
     // Common (tentative) symbols: allocate one slot per name in __common,
     // largest size and alignment across objects win.
-    let mut commons: FxHashMap<Vec<u8>, (u64, u32)> = FxHashMap::default();
+    let mut commons: FxHashMap<&[u8], (u64, u32)> = FxHashMap::default();
     for obj in &objects {
         for sym in &obj.symbols {
             if !sym.is_common() {
                 continue;
             }
-            let name = obj.sym_name(sym).to_vec();
+            let name = obj.sym_name(sym);
             // A real definition overrides a tentative one.
             if globals.contains_key(&name) {
                 continue;
@@ -517,7 +517,7 @@ pub fn link(
     // input relocation may name it, and aliases may chain in either command
     // line order. A common does not have its final address yet, so give its
     // aliases a placeholder and update them once __common is laid out.
-    let mut alias_common_targets: FxHashMap<Vec<u8>, Vec<u8>> = FxHashMap::default();
+    let mut alias_common_targets: FxHashMap<&[u8], &[u8]> = FxHashMap::default();
     let mut alias_names: FxHashSet<&[u8]> = FxHashSet::default();
     for (_, as_name) in opts.aliases {
         if !alias_names.insert(as_name.as_bytes())
@@ -538,18 +538,18 @@ pub fn link(
         for (real, as_name) in pending {
             let common_target = alias_common_targets
                 .get(real.as_bytes())
-                .cloned()
+                .copied()
                 .or_else(|| {
                     commons
                         .contains_key(real.as_bytes())
-                        .then(|| real.as_bytes().to_vec())
+                        .then(|| real.as_bytes())
                 });
             if let Some(target) = common_target {
-                globals.insert(as_name.as_bytes().to_vec(), Def::Common { addr: 0 });
-                alias_common_targets.insert(as_name.as_bytes().to_vec(), target);
+                globals.insert(as_name.as_bytes(), Def::Common { addr: 0 });
+                alias_common_targets.insert(as_name.as_bytes(), target);
                 progressed = true;
             } else if let Some(&def) = globals.get(real.as_bytes()) {
-                globals.insert(as_name.as_bytes().to_vec(), def);
+                globals.insert(as_name.as_bytes(), def);
                 progressed = true;
             } else {
                 next.push((real, as_name));
@@ -1117,9 +1117,9 @@ pub fn link(
 
     // __DATA,__common (zerofill) for the tentative definitions. Assign each an
     // aligned offset; addresses are resolved once the section has one.
-    let mut common_layout: Vec<(Vec<u8>, u64)> = Vec::new(); // (name, offset)
+    let mut common_layout: Vec<(&[u8], u64)> = Vec::new(); // (name, offset)
     let common_sec = (!commons.is_empty()).then(|| {
-        let mut names: Vec<&Vec<u8>> = commons.keys().collect();
+        let mut names: Vec<&[u8]> = commons.keys().copied().collect();
         names.sort();
         let mut size = 0u64;
         let mut max_align = 3u32;
@@ -1128,7 +1128,7 @@ pub fn link(
             let align = 1u64 << al;
             max_align = max_align.max(al);
             size = align_up(size, align);
-            common_layout.push((name.clone(), size));
+            common_layout.push((name, size));
             size += sz;
         }
         out_secs.push(OutSec {
@@ -1500,8 +1500,8 @@ pub fn link(
         let nsect = out_sec_number(&sec_order, cs) as u8;
         for (name, off) in &common_layout {
             let addr = base_addr + off;
-            globals.insert(name.clone(), Def::Common { addr });
-            common_syms.push((name.clone(), addr, nsect));
+            globals.insert(*name, Def::Common { addr });
+            common_syms.push((name.to_vec(), addr, nsect));
         }
     }
     for (alias, target) in alias_common_targets {
@@ -1561,8 +1561,7 @@ pub fn link(
     }
 
     if let (Some(si), Some(name)) = (init_sec, opts.init) {
-        let key = name.as_bytes().to_vec();
-        let addr = match globals.get(&key) {
+        let addr = match globals.get(name.as_bytes()) {
             Some(&Def::Section { obj, sect, value }) => placements[obj][sect].map(|p| {
                 out_secs[p.out_sec].addr + p.offset + (value - objects[obj].sections[sect].addr)
             }),
@@ -1626,7 +1625,7 @@ pub fn link(
     if let Some(gi) = got_sec {
         let base_off = out_secs[gi].offset as u64 + (got_names.len() * 8) as u64;
         for (n, name) in local_got_names.iter().enumerate() {
-            let Some(def) = globals.get(name).copied().or(local_got_def[n]) else {
+            let Some(def) = globals.get(name.as_slice()).copied().or(local_got_def[n]) else {
                 continue;
             };
             let addr = final_addr(&out_secs, &placements, &objects, def);
@@ -1650,7 +1649,7 @@ pub fn link(
             // when the slot was allocated. A slot left at zero is a null
             // descriptor: dyld loads it, calls through it, and the process
             // dies on the first access to that variable.
-            if let Some(def) = globals.get(name).copied().or(tlvp_local[n]) {
+            if let Some(def) = globals.get(name.as_slice()).copied().or(tlvp_local[n]) {
                 let addr = final_addr(&out_secs, &placements, &objects, def);
                 out[field..field + 8].copy_from_slice(&addr.to_le_bytes());
                 tlvp_rebases.push((field as u64, base_addr + (n * 8) as u64));

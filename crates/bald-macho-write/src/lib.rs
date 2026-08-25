@@ -200,7 +200,7 @@ pub fn build_symtab(
     common_syms: &[(Vec<u8>, u64, u8)],
     import_syms: &[Vec<u8>],
     import_ordinal: &FxHashMap<Vec<u8>, i64>,
-    globals: &FxHashMap<Vec<u8>, Def>,
+    globals: &FxHashMap<&[u8], Def>,
     dylib: bool,
     base: u64,
     discard_locals: bool,
