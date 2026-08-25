@@ -1,0 +1,10 @@
+[package]
+name = "bald-layout-bin-merge-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+hashbrown.workspace = true
+rustc-hash.workspace = true
+bald-layout-types = { path = "../bald-layout-types" }

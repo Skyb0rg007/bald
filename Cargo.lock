@@ -489,6 +489,8 @@ dependencies = [
  "bald-elf",
  "bald-input",
  "bald-layout-bin-attrs",
+ "bald-layout-bin-merge-core",
+ "bald-layout-bin-merge-scan",
  "bald-layout-bin-names",
  "bald-layout-bin-order",
  "bald-layout-types",
@@ -507,6 +509,31 @@ dependencies = [
  "anyhow",
  "bald-elf",
  "bald-input",
+]
+
+[[package]]
+name = "bald-layout-bin-merge-core"
+version = "0.1.0"
+dependencies = [
+ "bald-layout-types",
+ "bytemuck",
+ "hashbrown",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-bin-merge-scan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-bin-merge-core",
+ "bald-layout-bin-names",
+ "bytemuck",
+ "hashbrown",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

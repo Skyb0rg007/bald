@@ -13,6 +13,8 @@ bald-elf = { path = "../bald-elf" }
 bald-input = { path = "../bald-input" }
 bytemuck.workspace = true
 bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
+bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
+bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-bin-order = { path = "../bald-layout-bin-order" }
 bald-layout-types = { path = "../bald-layout-types" }
