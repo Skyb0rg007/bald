@@ -1,0 +1,21 @@
+[package]
+name = "bald-macho-driver"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-archive-extract = { path = "../bald-archive-extract" }
+bald-args = { path = "../bald-args" }
+bald-fast-relink = { path = "../bald-fast-relink" }
+bald-input = { path = "../bald-input" }
+bald-macho = { path = "../bald-macho" }
+bald-macho-icf = { path = "../bald-macho-icf" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-link = { path = "../bald-macho-link" }
+bald-macho-lto = { path = "../bald-macho-lto" }
+bald-macho-rel = { path = "../bald-macho-rel" }
+bald-timing = { path = "../bald-timing" }
+bytemuck.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true

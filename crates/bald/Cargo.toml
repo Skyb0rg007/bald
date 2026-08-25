@@ -4,12 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-archive-extract = { path = "../bald-archive-extract" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-elf = { path = "../bald-elf" }
 bald-fast-relink = { path = "../bald-fast-relink" }
 bald-version-script = { path = "../bald-version-script" }
-bald-macho = { path = "../bald-macho" }
+bald-macho-driver = { path = "../bald-macho-driver" }
 bald-pe-driver = { path = "../bald-pe-driver" }
 bald-pool = { path = "../bald-pool" }
 bald-dynamic = { path = "../bald-dynamic" }
@@ -26,11 +25,6 @@ bald-output-rel = { path = "../bald-output-rel" }
 bald-lto = { path = "../bald-lto" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-link-lto = { path = "../bald-link-lto" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-icf = { path = "../bald-macho-icf" }
-bald-macho-link = { path = "../bald-macho-link" }
-bald-macho-lto = { path = "../bald-macho-lto" }
-bald-macho-rel = { path = "../bald-macho-rel" }
 bald-response = { path = "../bald-response" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-route = { path = "../bald-route" }
