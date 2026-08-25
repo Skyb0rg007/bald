@@ -508,8 +508,21 @@ dependencies = [
  "anyhow",
  "bald-macho",
  "bald-macho-core",
- "bald-macho-debug",
  "bald-macho-icf",
+ "bald-macho-input",
+ "bald-macho-rel-support",
+ "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-rel-support"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-debug",
  "bald-macho-input",
  "bytemuck",
  "rustc-hash",
