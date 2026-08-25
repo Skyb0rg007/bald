@@ -1208,10 +1208,14 @@ pub fn write64(dst: &mut [u8], off: usize, v: u64) {
     dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
 }
 
+/// A relocation value cannot be represented by a signed 32-bit field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct I32Overflow;
+
 #[inline]
-pub fn check_i32(v: i64) -> std::result::Result<(), ()> {
+pub fn check_i32(v: i64) -> std::result::Result<(), I32Overflow> {
     if v < i32::MIN as i64 || v > i32::MAX as i64 {
-        Err(())
+        Err(I32Overflow)
     } else {
         Ok(())
     }
