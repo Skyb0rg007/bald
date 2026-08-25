@@ -5,4 +5,4 @@ edition.workspace = true
 
 [dependencies]
 bald-macho = { path = "../bald-macho" }
-rustc-hash.workspace = true
+bald-macho-chained = { path = "../bald-macho-chained" }

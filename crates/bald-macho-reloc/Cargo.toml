@@ -10,3 +10,4 @@ bald-macho = { path = "../bald-macho" }
 bald-macho-dyld = { path = "../bald-macho-dyld" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }

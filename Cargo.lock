@@ -336,6 +336,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-chained"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-core"
 version = "0.1.0"
 dependencies = [
@@ -372,7 +379,7 @@ name = "bald-macho-dyld"
 version = "0.1.0"
 dependencies = [
  "bald-macho",
- "rustc-hash",
+ "bald-macho-chained",
 ]
 
 [[package]]
@@ -443,6 +450,18 @@ dependencies = [
  "bald-macho",
  "bald-macho-core",
  "bald-macho-dyld",
+ "bald-macho-input",
+ "bald-macho-reloc-target",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-reloc-target"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
  "bald-macho-input",
  "rustc-hash",
 ]

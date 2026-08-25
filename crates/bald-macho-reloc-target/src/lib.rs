@@ -1,0 +1,107 @@
+//! Mach-O relocation target address resolution.
+
+use anyhow::{Result, bail};
+use bald_macho::RelocationInfo;
+use bald_macho_core::{Def, OutSec, Placement};
+use bald_macho_input::MachoObject;
+use rustc_hash::FxHashMap;
+
+pub fn final_addr(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    def: Def,
+) -> u64 {
+    match def {
+        Def::Section { obj, sect, value } => {
+            let Some(pl) = placements
+                .get(obj)
+                .and_then(|v| v.get(sect))
+                .copied()
+                .flatten()
+            else {
+                return 0;
+            };
+            let os = &out_secs[pl.out_sec];
+            let in_sec = &objects[obj].sections[sect];
+            os.addr + pl.offset + (value - in_sec.addr)
+        }
+        Def::Common { addr } => addr,
+    }
+}
+
+pub fn section_out_addr(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    obj: usize,
+    sect: usize,
+) -> Option<u64> {
+    let pl = (*placements.get(obj)?.get(sect)?)?;
+    Some(out_secs[pl.out_sec].addr + pl.offset)
+}
+
+pub fn addr_in_object(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    oi: usize,
+    value: u64,
+) -> Option<u64> {
+    let obj = objects.get(oi)?;
+    for (si, sec) in obj.sections.iter().enumerate() {
+        if sec.size > 0 && value >= sec.addr && value < sec.addr + sec.size {
+            let pl = placements.get(oi)?.get(si).copied().flatten()?;
+            return Some(out_secs[pl.out_sec].addr + pl.offset + (value - sec.addr));
+        }
+    }
+    None
+}
+
+pub fn section_in_addr(objects: &[MachoObject], oi: usize, r: RelocationInfo) -> u64 {
+    if r.is_extern() {
+        return 0;
+    }
+    let sect = (r.symbolnum() as usize).saturating_sub(1);
+    objects[oi].sections.get(sect).map_or(0, |s| s.addr)
+}
+
+pub fn reloc_target(
+    out_secs: &[OutSec],
+    placements: &[Vec<Option<Placement>>],
+    objects: &[MachoObject],
+    globals: &FxHashMap<&[u8], Def>,
+    obj: &MachoObject,
+    r: RelocationInfo,
+) -> Result<u64> {
+    let oi = objects.iter().position(|o| std::ptr::eq(o, obj)).unwrap();
+    if r.is_extern() {
+        let sym = &obj.symbols[r.symbolnum() as usize];
+        if sym.is_defined_sect() {
+            if sym.is_weak_def()
+                && sym.is_ext()
+                && let Some(&def) = globals.get(obj.sym_name(sym))
+            {
+                return Ok(final_addr(out_secs, placements, objects, def));
+            }
+            let def = Def::Section {
+                obj: oi,
+                sect: obj.sym_sect[r.symbolnum() as usize] as usize,
+                value: sym.n_value,
+            };
+            return Ok(final_addr(out_secs, placements, objects, def));
+        }
+        let name = obj.sym_name(sym);
+        match globals.get(name) {
+            Some(&def) => Ok(final_addr(out_secs, placements, objects, def)),
+            None => bail!(
+                "{}: undefined symbol {}",
+                obj.name,
+                String::from_utf8_lossy(name)
+            ),
+        }
+    } else {
+        let sect = (r.symbolnum() as usize).saturating_sub(1);
+        section_out_addr(out_secs, placements, oi, sect)
+            .ok_or_else(|| anyhow::anyhow!("{}: reloc to unplaced section", obj.name))
+    }
+}

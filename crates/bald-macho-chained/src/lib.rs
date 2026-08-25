@@ -1,0 +1,907 @@
+//! `LC_DYLD_CHAINED_FIXUPS`, the modern replacement for the `LC_DYLD_INFO`
+//! rebase/bind opcode streams.
+//!
+//! The classic scheme ships a bytecode program in __LINKEDIT telling dyld
+//! where to write. Chained fixups instead put the information **in the data
+//! itself**: every fixed-up pointer slot holds a packed record carrying either
+//! a rebase target or an import ordinal, plus a `next` field giving the
+//! distance to the following fixup in the same page. dyld walks one chain per
+//! page. __LINKEDIT then only has to say where each chain starts.
+//!
+//! Layout of the blob (all offsets relative to its own start):
+//!
+//! ```text
+//!   dyld_chained_fixups_header
+//!   dyld_chained_starts_in_image      { seg_count, seg_info_offset[seg_count] }
+//!     dyld_chained_starts_in_segment  { .., page_size, pointer_format, .., page_start[] }
+//!   dyld_chained_import[]             { lib_ordinal:8, weak:1, name_offset:23 }
+//!   symbol strings
+//! ```
+//!
+//! Verified field-by-field against an `ld64` binary: header
+//! `version=0, import_fmt=1, sym_fmt=0`, `pointer_format=6`
+//! (`DYLD_CHAINED_PTR_64_OFFSET`), `page_size=0x4000` on arm64, and a
+//! `seg_info_offset` of 0 for segments with no fixups.
+
+use rustc_hash::FxHashMap;
+
+/// Rebase/bind targets are runtime offsets from the image base, not vmaddrs.
+pub const DYLD_CHAINED_PTR_64_OFFSET: u16 = 6;
+/// arm64e userland: the same chain walk, but every slot carries pointer
+/// AUTHENTICATION metadata and `next` is one bit narrower. What ld64 emits
+/// for `-arch arm64e`, and what dyld requires there — an arm64e image cannot
+/// use the plain 64-bit format, because there would be nowhere to put the key
+/// and discriminator a PAC-signed pointer needs.
+pub const DYLD_CHAINED_PTR_ARM64E_USERLAND: u16 = 12;
+/// `dyld_chained_import`: ordinal + weak flag + name offset, packed in 32 bits.
+pub const DYLD_CHAINED_IMPORT: u32 = 1;
+/// As above plus a separate `int32` addend, for binds whose addend does not
+/// fit the 8 bits the packed pointer record allows.
+pub const DYLD_CHAINED_IMPORT_ADDEND: u32 = 2;
+/// A 16-byte import record with a 16-bit ordinal, 32-bit name offset and
+/// 64-bit addend, used when the compact addend record cannot represent one.
+pub const DYLD_CHAINED_IMPORT_ADDEND64: u32 = 3;
+/// A page with no fixups at all.
+pub const DYLD_CHAINED_PTR_START_NONE: u16 = 0xFFFF;
+
+/// One fixup site, addressed by its runtime offset from the image base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fixup {
+    /// Offset of the pointer slot from the image base.
+    pub offset: u64,
+    pub kind: FixupKind,
+    /// Pointer-authentication metadata, on arm64e. `None` everywhere else,
+    /// and on an arm64e slot the compiler did not ask to be signed.
+    pub auth: Option<Auth>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FixupKind {
+    /// Points at something in this image; `target` is a runtime offset.
+    Rebase { target: u64 },
+    /// Bound by dyld to `import` (an index into the imports table).
+    Bind { import: u32, addend: i64 },
+}
+
+/// The pointer-authentication metadata an arm64e slot carries.
+///
+/// dyld signs the pointer it writes with `key`, mixing in `diversity` and —
+/// when `addr_div` is set — the address of the slot itself, so a signed
+/// pointer copied elsewhere no longer authenticates. The compiler chooses all
+/// three; the linker only carries them from the relocation to the chain.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Auth {
+    pub key: u8,
+    pub diversity: u16,
+    pub addr_div: bool,
+}
+
+/// A segment the fixups blob must describe, in load-command order.
+pub struct SegmentSpan {
+    /// Runtime offset of the segment from the image base.
+    pub offset: u64,
+    /// Segment size in memory, used only to size the page-start array.
+    pub size: u64,
+}
+
+/// An imported symbol, in the order the `Bind` fixups index it.
+pub struct Import {
+    pub name: Vec<u8>,
+    /// 1-based `LC_LOAD_DYLIB` index, or a negative special ordinal.
+    pub lib_ordinal: i64,
+    pub weak: bool,
+}
+
+/// Pack a fixup into its 64-bit slot value. `next` is a 4-byte stride.
+///
+/// ```text
+///   rebase: target:36  high8:8  reserved:7  next:12  bind:1 (0)
+///   bind:   ordinal:24 addend:8 reserved:19 next:12  bind:1 (1)
+/// ```
+fn pack(kind: &FixupKind, next: u64) -> u64 {
+    match *kind {
+        // `high8` is not padding: the format splits a rebase target into 36
+        // low bits and the TOP BYTE, because a pointer may carry a tag there.
+        // libc++ puts one in `type_info::__type_name` to mark a name as
+        // non-unique, and dropping it makes `typeid(a) == typeid(b)` compare
+        // pointers where it should compare strings — which aborts gmock's
+        // checked downcast and, before that, silently changes what RTTI means.
+        FixupKind::Rebase { target } => {
+            let high8 = (target >> 56) & 0xFF;
+            (target & 0xF_FFFF_FFFF) | (high8 << 36) | (next << 51)
+        }
+        FixupKind::Bind { import, addend } => {
+            let a = (addend as u64) & 0xFF;
+            (import as u64 & 0xFF_FFFF) | (a << 24) | (next << 51) | (1 << 63)
+        }
+    }
+}
+
+/// The arm64e layouts. Different from the plain 64-bit ones in every field
+/// that matters: `next` is 11 bits rather than 12, `bind` moves to bit 62 to
+/// make room for `auth` at 63, and an authenticated slot spends its upper half
+/// on the key and discriminator instead of on the target or the addend.
+fn pack_arm64e(kind: &FixupKind, auth: Option<Auth>, next: u64) -> u64 {
+    let tail = (next << 51) | ((matches!(kind, FixupKind::Bind { .. }) as u64) << 62);
+    match (kind, auth) {
+        // As above: arm64e keeps 43 low bits and the same top byte, at 43.
+        (FixupKind::Rebase { target }, None) => {
+            let high8 = (target >> 56) & 0xFF;
+            (target & 0x7FF_FFFF_FFFF) | (high8 << 43) | tail
+        }
+        (FixupKind::Bind { import, addend }, None) => {
+            let a = (*addend as u64) & 0x7_FFFF;
+            (*import as u64 & 0xFFFF) | (a << 32) | tail
+        }
+        (FixupKind::Rebase { target }, Some(au)) => {
+            (target & 0xFFFF_FFFF)
+                | ((au.diversity as u64) << 32)
+                | ((au.addr_div as u64) << 48)
+                | ((au.key as u64 & 3) << 49)
+                | tail
+                | (1 << 63)
+        }
+        (FixupKind::Bind { import, .. }, Some(au)) => {
+            // An authenticated bind has no addend field: the space is the
+            // discriminator. dyld signs whatever the symbol resolves to.
+            (*import as u64 & 0xFFFF)
+                | ((au.diversity as u64) << 32)
+                | ((au.addr_div as u64) << 48)
+                | ((au.key as u64 & 3) << 49)
+                | tail
+                | (1 << 63)
+        }
+    }
+}
+
+fn inline_bind_addend_fits(arm64e: bool, auth: Option<Auth>, addend: i64) -> bool {
+    if !arm64e {
+        return (0..=0xff).contains(&addend);
+    }
+    if auth.is_some() {
+        return addend == 0;
+    }
+    (-(1 << 18)..(1 << 18)).contains(&addend)
+}
+
+/// Read the signing scheme out of an ARM64_RELOC_AUTHENTICATED_POINTER field.
+///
+/// The slot arrives carrying the scheme in its top half and the addend in its
+/// bottom: bits 0..31 the addend, 32..47 the discriminator, 48
+/// address-diversity, 49..50 the key. None of it survives into the image —
+/// the chained record replaces the whole word — so it has to be lifted out of
+/// the INPUT before relocation overwrites the slot.
+pub fn decode_auth(field: u64) -> (Auth, i64) {
+    (
+        Auth {
+            key: ((field >> 49) & 3) as u8,
+            diversity: ((field >> 32) & 0xFFFF) as u16,
+            addr_div: (field >> 48) & 1 == 1,
+        },
+        (field & 0xFFFF_FFFF) as u32 as i32 as i64,
+    )
+}
+
+/// Write the chain into the image and build the __LINKEDIT blob.
+///
+/// `image` is the whole output; each fixup's slot is overwritten with its
+/// packed record, so this must run AFTER every other writer has had its say —
+/// the packed value replaces whatever address was there.
+///
+/// Returns the blob for `LC_DYLD_CHAINED_FIXUPS`.
+pub fn build(
+    image: &mut [u8],
+    segments: &[SegmentSpan],
+    fixups: &mut [Fixup],
+    imports: &[Import],
+    page_size: u64,
+    // arm64e needs its own pointer format and packing; everything else uses
+    // DYLD_CHAINED_PTR_64_OFFSET.
+    arm64e: bool,
+) -> Result<Vec<u8>, String> {
+    // One page_start entry per page of every segment that has fixups. A
+    // malformed object can claim an enormous zerofill segment, and sizing the
+    // array from that alone let the fuzzer reach a multi-gigabyte allocation:
+    // the linker was OOM-killed (SIGNAL9) or spent minutes zeroing (HANG).
+    // The image itself is already capped well below this, so a segment needing
+    // more pages than 4 GiB worth is malformed, not merely large.
+    const MAX_PAGES: u64 = (4u64 << 30) / 0x1000;
+    for seg in segments {
+        if seg.size.div_ceil(page_size.max(1)) > MAX_PAGES {
+            return Err(format!(
+                "segment of {} bytes is implausibly large for chained fixups (malformed input?)",
+                seg.size
+            ));
+        }
+    }
+    fixups.sort_by_key(|f| f.offset);
+
+    // The pointer record has only a small inline addend field (8 unsigned
+    // bits for PTR_64, 19 signed bits for an unauthenticated arm64e bind, and
+    // none for an authenticated bind). Larger values live in the IMPORT
+    // record instead. Since that record's addend applies to every pointer
+    // naming it, one symbol used at +300 and -8 needs two import records.
+    // Keying only by symbol silently truncated both pointer fields.
+    let mut import_records: Vec<(u32, i64)> = Vec::new();
+    let mut import_record_index: FxHashMap<(u32, i64), u32> = FxHashMap::default();
+    for fixup in fixups.iter_mut() {
+        let FixupKind::Bind { import, addend } = &mut fixup.kind else {
+            continue;
+        };
+        let original = *import;
+        if imports.get(original as usize).is_none() {
+            return Err(format!(
+                "chained bind names import {original}, but only {} imports exist",
+                imports.len()
+            ));
+        }
+        let inline = inline_bind_addend_fits(arm64e, fixup.auth, *addend);
+        let record_addend = if inline { 0 } else { *addend };
+        let new_import = *import_record_index
+            .entry((original, record_addend))
+            .or_insert_with(|| {
+                import_records.push((original, record_addend));
+                (import_records.len() - 1) as u32
+            });
+        *import = new_import;
+        if !inline {
+            *addend = 0;
+        }
+    }
+    let import_limit = if arm64e { 1 << 16 } else { 1 << 24 };
+    if import_records.len() > import_limit {
+        return Err(format!(
+            "{} chained imports exceed the pointer format's limit of {import_limit}",
+            import_records.len()
+        ));
+    }
+
+    // --- chain the slots, one chain per page, and write them in ------------
+    // `page_start` is per segment, so walk the fixups grouped by segment.
+    let mut seg_pages: Vec<Option<Vec<u16>>> = Vec::with_capacity(segments.len());
+    let mut covered = 0usize;
+    for seg in segments {
+        let n_pages = seg.size.div_ceil(page_size) as usize;
+        let mut starts = vec![DYLD_CHAINED_PTR_START_NONE; n_pages];
+        let mut any = false;
+        // Fixups inside this segment, already sorted by offset.
+        let in_seg: Vec<usize> = fixups
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.offset >= seg.offset && f.offset < seg.offset + seg.size)
+            .map(|(i, _)| i)
+            .collect();
+        let mut i = 0;
+        while i < in_seg.len() {
+            let page = (fixups[in_seg[i]].offset - seg.offset) / page_size;
+            // Every fixup on this page, in order.
+            let mut j = i;
+            while j < in_seg.len() && (fixups[in_seg[j]].offset - seg.offset) / page_size == page {
+                j += 1;
+            }
+            let first = fixups[in_seg[i]].offset - seg.offset - page * page_size;
+            starts[page as usize] = first as u16;
+            any = true;
+            for k in i..j {
+                // `next` is the stride to the following fixup ON THIS PAGE; the
+                // last one in a page terminates the chain with 0.
+                // The stride UNIT differs by format: 4 bytes for the plain
+                // 64-bit chains, 8 for arm64e. Encoding an 8-byte gap as 2
+                // strides when the reader multiplies by 8 sends it 16 bytes
+                // on — so the chain walks past the next fixup and reads
+                // whatever follows as a pointer record.
+                let stride = if arm64e { 8 } else { 4 };
+                let next = if k + 1 < j {
+                    (fixups[in_seg[k + 1]].offset - fixups[in_seg[k]].offset) / stride
+                } else {
+                    0
+                };
+                // `next` is 12 bits. It cannot overflow for the page sizes we
+                // emit (a 16 KiB page holds a maximum stride of 4095), but
+                // `pack` shifts it into place with no mask, so an overflow
+                // would silently corrupt the bind bit and the target rather
+                // than fail — the kind of thing that only shows up as a
+                // crash in someone's program.
+                // arm64e spends a bit of `next` on the auth flag, so its
+                // reach is half as far.
+                let limit = if arm64e { 0x7FF } else { 0xFFF };
+                if next > limit {
+                    return Err(format!(
+                        "chained-fixup stride {next} exceeds the `next` field \
+                         (page size {page_size:#x}, limit {limit:#x})"
+                    ));
+                }
+                let f = &fixups[in_seg[k]];
+                let v = if arm64e {
+                    pack_arm64e(&f.kind, f.auth, next)
+                } else {
+                    pack(&f.kind, next)
+                };
+                let at = f.offset as usize;
+                // A fixup site outside the image means the layout and the
+                // relocation set disagree — refuse rather than panic.
+                if at + 8 > image.len() {
+                    return Err(format!("fixup at {at:#x} lies outside the image"));
+                }
+                image[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            }
+            i = j;
+        }
+        seg_pages.push(any.then_some(starts));
+        covered += in_seg.len();
+    }
+    // Every fixup must belong to a segment. The per-segment filter above
+    // simply skips one that does not, so a slot outside every span would keep
+    // its raw packed value at runtime — dyld never walks it, the program
+    // loads, and the first read of that pointer is a wild address. Silence is
+    // the wrong answer to a fixup nobody will apply.
+    if covered != fixups.len() {
+        return Err(format!(
+            "{} of {} chained fixups lie outside every segment span and would never \
+             be applied",
+            fixups.len() - covered,
+            fixups.len()
+        ));
+    }
+
+    // --- imports table and its strings -------------------------------------
+    let mut symbols = vec![0u8]; // index 0 is the empty string
+    let mut name_offsets: Vec<u32> = Vec::with_capacity(imports.len());
+    for imp in imports {
+        let name_off = u32::try_from(symbols.len())
+            .map_err(|_| "chained-import symbol strings exceed 4 GiB".to_string())?;
+        name_offsets.push(name_off);
+        symbols.extend_from_slice(&imp.name);
+        symbols.push(0);
+    }
+    let has_record_addends = import_records.iter().any(|&(_, addend)| addend != 0);
+    let compact_fields_fit = import_records.iter().all(|&(original, addend)| {
+        let imp = &imports[original as usize];
+        (-15..=240).contains(&imp.lib_ordinal)
+            && name_offsets[original as usize] <= 0x7f_ffff
+            && i32::try_from(addend).is_ok()
+    });
+    let imports_format = if !compact_fields_fit {
+        DYLD_CHAINED_IMPORT_ADDEND64
+    } else if has_record_addends {
+        DYLD_CHAINED_IMPORT_ADDEND
+    } else {
+        DYLD_CHAINED_IMPORT
+    };
+
+    let mut import_recs: Vec<u8> = Vec::new();
+    for &(original, addend) in &import_records {
+        let imp = &imports[original as usize];
+        let name_off = name_offsets[original as usize];
+        match imports_format {
+            DYLD_CHAINED_IMPORT => {
+                let ord = (imp.lib_ordinal as u8) as u32;
+                let packed = ord | ((imp.weak as u32) << 8) | (name_off << 9);
+                import_recs.extend_from_slice(&packed.to_le_bytes());
+            }
+            DYLD_CHAINED_IMPORT_ADDEND => {
+                let ord = (imp.lib_ordinal as u8) as u32;
+                let packed = ord | ((imp.weak as u32) << 8) | (name_off << 9);
+                import_recs.extend_from_slice(&packed.to_le_bytes());
+                import_recs.extend_from_slice(&(addend as i32).to_le_bytes());
+            }
+            DYLD_CHAINED_IMPORT_ADDEND64 => {
+                if !(-15..=65_520).contains(&imp.lib_ordinal) {
+                    return Err(format!(
+                        "dylib ordinal {} does not fit a chained import",
+                        imp.lib_ordinal
+                    ));
+                }
+                let ord = (imp.lib_ordinal as u16) as u64;
+                let packed = ord | ((imp.weak as u64) << 16) | ((name_off as u64) << 32);
+                import_recs.extend_from_slice(&packed.to_le_bytes());
+                import_recs.extend_from_slice(&(addend as u64).to_le_bytes());
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    // --- assemble ----------------------------------------------------------
+    // `dyld_chained_starts_in_segment` begins with a u64 (`segment_offset`),
+    // so both the starts blob and the seg-info table inside it are 8-byte
+    // aligned. ld64 pads the 28-byte header to 32 and the seg_info_offset
+    // table from 20 to 24 for a four-segment image; matching it is what makes
+    // the offsets below land where dyld and `dyld_info` expect.
+    const HEADER: usize = 28; // 7 x u32
+    let starts_off = HEADER.next_multiple_of(8);
+    let mut starts_blob: Vec<u8> = Vec::new();
+    starts_blob.extend_from_slice(&(segments.len() as u32).to_le_bytes());
+    let seg_off_table = (4 + 4 * segments.len()).next_multiple_of(8);
+    let mut seg_infos: Vec<u8> = Vec::new();
+    let mut seg_offsets: Vec<u32> = Vec::new();
+    for (si, pages) in seg_pages.iter().enumerate() {
+        match pages {
+            None => seg_offsets.push(0),
+            Some(starts) => {
+                seg_offsets.push((seg_off_table + seg_infos.len()) as u32);
+                let size = 22 + 2 * starts.len();
+                seg_infos.extend_from_slice(&(size as u32).to_le_bytes());
+                seg_infos.extend_from_slice(&(page_size as u16).to_le_bytes());
+                seg_infos.extend_from_slice(
+                    &if arm64e {
+                        DYLD_CHAINED_PTR_ARM64E_USERLAND
+                    } else {
+                        DYLD_CHAINED_PTR_64_OFFSET
+                    }
+                    .to_le_bytes(),
+                );
+                seg_infos.extend_from_slice(&segments[si].offset.to_le_bytes());
+                seg_infos.extend_from_slice(&0u32.to_le_bytes()); // max_valid_pointer
+                seg_infos.extend_from_slice(&(starts.len() as u16).to_le_bytes());
+                for s in starts {
+                    seg_infos.extend_from_slice(&s.to_le_bytes());
+                }
+            }
+        }
+    }
+    for o in &seg_offsets {
+        starts_blob.extend_from_slice(&o.to_le_bytes());
+    }
+    while starts_blob.len() < seg_off_table {
+        starts_blob.push(0);
+    }
+    starts_blob.extend_from_slice(&seg_infos);
+    while !starts_blob.len().is_multiple_of(8) {
+        starts_blob.push(0);
+    }
+
+    let imports_off = starts_off + starts_blob.len();
+    let symbols_off = imports_off + import_recs.len();
+
+    let mut out = Vec::with_capacity(symbols_off + symbols.len() + 8);
+    out.extend_from_slice(&0u32.to_le_bytes()); // fixups_version
+    out.extend_from_slice(&(starts_off as u32).to_le_bytes());
+    out.extend_from_slice(&(imports_off as u32).to_le_bytes());
+    out.extend_from_slice(&(symbols_off as u32).to_le_bytes());
+    out.extend_from_slice(&(import_records.len() as u32).to_le_bytes());
+    out.extend_from_slice(&imports_format.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // symbols_format: uncompressed
+    while out.len() < starts_off {
+        out.push(0);
+    }
+    out.extend_from_slice(&starts_blob);
+    out.extend_from_slice(&import_recs);
+    out.extend_from_slice(&symbols);
+    while out.len() % 8 != 0 {
+        out.push(0);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hdr(b: &[u8]) -> (u32, u32, u32, u32, u32, u32, u32) {
+        let g = |i: usize| u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+        (g(0), g(1), g(2), g(3), g(4), g(5), g(6))
+    }
+
+    /// The shape ld64 produces for a hello-world: one bind in __DATA_CONST,
+    /// one import, `pointer_format=6`, `page_size=0x4000`.
+    #[test]
+    fn matches_ld64_shape_for_a_single_bind() {
+        let mut image = vec![0u8; 0x8000];
+        let segs = vec![
+            SegmentSpan {
+                offset: 0,
+                size: 0x4000,
+            }, // __TEXT, no fixups
+            SegmentSpan {
+                offset: 0x4000,
+                size: 0x4000,
+            }, // __DATA_CONST
+        ];
+        let mut fx = vec![Fixup {
+            offset: 0x4000,
+            kind: FixupKind::Bind {
+                import: 0,
+                addend: 0,
+            },
+            auth: None,
+        }];
+        let imports = vec![Import {
+            name: b"_printf".to_vec(),
+            lib_ordinal: 1,
+            weak: false,
+        }];
+        let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
+
+        let (ver, starts, imps, syms, count, ifmt, sfmt) = hdr(&blob);
+        assert_eq!((ver, count, ifmt, sfmt), (0, 1, DYLD_CHAINED_IMPORT, 0));
+        // 28-byte header padded to 8 for the u64 inside starts_in_segment.
+        assert_eq!(starts, 32);
+
+        // starts_in_image: 2 segments, first has no fixups. Read everything
+        // through `starts` — hardcoding 28 here is what broke when the header
+        // gained its 8-byte alignment padding.
+        let sb = starts as usize;
+        let seg_count = u32::from_le_bytes(blob[sb..sb + 4].try_into().unwrap());
+        assert_eq!(seg_count, 2);
+        let o0 = u32::from_le_bytes(blob[sb + 4..sb + 8].try_into().unwrap());
+        let o1 = u32::from_le_bytes(blob[sb + 8..sb + 12].try_into().unwrap());
+        assert_eq!(
+            o0, 0,
+            "a segment with no fixups must have seg_info_offset 0"
+        );
+        let p = starts as usize + o1 as usize;
+        let page_size = u16::from_le_bytes(blob[p + 4..p + 6].try_into().unwrap());
+        let ptr_fmt = u16::from_le_bytes(blob[p + 6..p + 8].try_into().unwrap());
+        let seg_off = u64::from_le_bytes(blob[p + 8..p + 16].try_into().unwrap());
+        let pages = u16::from_le_bytes(blob[p + 20..p + 22].try_into().unwrap());
+        let first = u16::from_le_bytes(blob[p + 22..p + 24].try_into().unwrap());
+        assert_eq!(
+            (page_size, ptr_fmt, seg_off, pages, first),
+            (0x4000, 6, 0x4000, 1, 0)
+        );
+
+        // the import record and its name
+        let rec = u32::from_le_bytes(blob[imps as usize..imps as usize + 4].try_into().unwrap());
+        assert_eq!(rec & 0xff, 1, "lib_ordinal");
+        assert_eq!((rec >> 8) & 1, 0, "weak");
+        let noff = (rec >> 9) as usize;
+        let s = &blob[syms as usize + noff..];
+        assert_eq!(&s[..7], b"_printf");
+
+        // and the slot itself: ld64 writes exactly 0x8000000000000000 here
+        let slot = u64::from_le_bytes(image[0x4000..0x4008].try_into().unwrap());
+        assert_eq!(slot, 0x8000_0000_0000_0000);
+    }
+
+    /// Several fixups on one page must form a chain: each `next` is the stride
+    /// in 4-byte units to the following one, and the last terminates with 0.
+    #[test]
+    fn chains_within_a_page_and_terminates() {
+        let mut image = vec![0u8; 0x8000];
+        let segs = vec![SegmentSpan {
+            offset: 0x4000,
+            size: 0x4000,
+        }];
+        let mut fx = vec![
+            Fixup {
+                offset: 0x4000,
+                kind: FixupKind::Rebase { target: 0x1234 },
+                auth: None,
+            },
+            Fixup {
+                offset: 0x4008,
+                kind: FixupKind::Rebase { target: 0x5678 },
+                auth: None,
+            },
+            Fixup {
+                offset: 0x4020,
+                kind: FixupKind::Bind {
+                    import: 0,
+                    addend: 16,
+                },
+                auth: None,
+            },
+        ];
+        let imports = vec![Import {
+            name: b"_x".to_vec(),
+            lib_ordinal: 1,
+            weak: false,
+        }];
+        build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
+        let at = |o: usize| u64::from_le_bytes(image[o..o + 8].try_into().unwrap());
+        let next = |v: u64| (v >> 51) & 0xfff;
+        assert_eq!(
+            next(at(0x4000)),
+            2,
+            "0x4000 -> 0x4008 is 8 bytes = 2 strides"
+        );
+        assert_eq!(
+            next(at(0x4008)),
+            6,
+            "0x4008 -> 0x4020 is 24 bytes = 6 strides"
+        );
+        assert_eq!(next(at(0x4020)), 0, "last on the page terminates");
+        assert_eq!(at(0x4000) & 0xF_FFFF_FFFF, 0x1234);
+        assert_eq!(at(0x4000) >> 63, 0, "rebase");
+        assert_eq!(at(0x4020) >> 63, 1, "bind");
+        assert_eq!(at(0x4020) & 0xFF_FFFF, 0, "import ordinal");
+        assert_eq!(
+            (at(0x4020) >> 24) & 0xFF,
+            16,
+            "addend rides in the packed record"
+        );
+    }
+
+    /// A page with no fixups is DYLD_CHAINED_PTR_START_NONE, and chains never
+    /// span pages — the last fixup on a page terminates even when another
+    /// follows on the next one.
+    #[test]
+    fn pages_are_independent() {
+        let mut image = vec![0u8; 0x10000];
+        let segs = vec![SegmentSpan {
+            offset: 0x4000,
+            size: 0xC000,
+        }]; // 3 pages
+        let mut fx = vec![
+            Fixup {
+                offset: 0x4000,
+                kind: FixupKind::Rebase { target: 1 },
+                auth: None,
+            },
+            // nothing on page 1 (0x8000..0xC000)
+            Fixup {
+                offset: 0xC000,
+                kind: FixupKind::Rebase { target: 2 },
+                auth: None,
+            },
+        ];
+        let blob = build(&mut image, &segs, &mut fx, &[], 0x4000, false).unwrap();
+        let starts_off = u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
+        let o =
+            u32::from_le_bytes(blob[starts_off + 4..starts_off + 8].try_into().unwrap()) as usize;
+        let p = starts_off + o;
+        let pages = u16::from_le_bytes(blob[p + 20..p + 22].try_into().unwrap());
+        assert_eq!(pages, 3);
+        let s =
+            |i: usize| u16::from_le_bytes(blob[p + 22 + 2 * i..p + 24 + 2 * i].try_into().unwrap());
+        assert_eq!(s(0), 0);
+        assert_eq!(s(1), DYLD_CHAINED_PTR_START_NONE, "empty page");
+        assert_eq!(s(2), 0);
+        let at = |o: usize| u64::from_le_bytes(image[o..o + 8].try_into().unwrap());
+        assert_eq!((at(0x4000) >> 51) & 0xfff, 0, "chain must not cross a page");
+    }
+
+    /// An addend outside 0..=255 forces the wider import format.
+    #[test]
+    fn large_addend_selects_the_wide_import_format() {
+        let mut image = vec![0u8; 0x8000];
+        let segs = vec![SegmentSpan {
+            offset: 0x4000,
+            size: 0x4000,
+        }];
+        let mut fx = vec![Fixup {
+            offset: 0x4000,
+            kind: FixupKind::Bind {
+                import: 0,
+                addend: 4096,
+            },
+            auth: None,
+        }];
+        let imports = vec![Import {
+            name: b"_x".to_vec(),
+            lib_ordinal: 1,
+            weak: false,
+        }];
+        let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
+        let (_, _, imports_off, _, count, format, _) = hdr(&blob);
+        assert_eq!((count, format), (1, DYLD_CHAINED_IMPORT_ADDEND));
+        let record_addend = i32::from_le_bytes(
+            blob[imports_off as usize + 4..imports_off as usize + 8]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(record_addend, 4096, "wide import lost its addend");
+        let slot = u64::from_le_bytes(image[0x4000..0x4008].try_into().unwrap());
+        assert_eq!((slot >> 24) & 0xff, 0, "wide addend also remained inline");
+    }
+
+    /// One symbol used with incompatible out-of-line addends needs distinct
+    /// import records; the inline +24 use can keep sharing the zero-addend one.
+    #[test]
+    fn multiple_addends_for_one_symbol_get_distinct_import_records() {
+        let mut image = vec![0u8; 0x8000];
+        let segs = vec![SegmentSpan {
+            offset: 0x4000,
+            size: 0x4000,
+        }];
+        let mut fx: Vec<Fixup> = [0, 24, 300, -8]
+            .into_iter()
+            .enumerate()
+            .map(|(index, addend)| Fixup {
+                offset: 0x4000 + (index * 8) as u64,
+                kind: FixupKind::Bind { import: 0, addend },
+                auth: None,
+            })
+            .collect();
+        let imports = vec![Import {
+            name: b"_target".to_vec(),
+            lib_ordinal: 1,
+            weak: false,
+        }];
+        let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
+        let (_, _, imports_off, _, count, format, _) = hdr(&blob);
+        assert_eq!((count, format), (3, DYLD_CHAINED_IMPORT_ADDEND));
+
+        let record_addend = |index: usize| {
+            let start = imports_off as usize + index * 8 + 4;
+            i32::from_le_bytes(blob[start..start + 4].try_into().unwrap())
+        };
+        assert_eq!(
+            [record_addend(0), record_addend(1), record_addend(2)],
+            [0, 300, -8]
+        );
+
+        let slot = |index: usize| {
+            let start = 0x4000 + index * 8;
+            u64::from_le_bytes(image[start..start + 8].try_into().unwrap())
+        };
+        let ordinal = |value: u64| value & 0xff_ffff;
+        let addend = |value: u64| (value >> 24) & 0xff;
+        assert_eq!(
+            [
+                ordinal(slot(0)),
+                ordinal(slot(1)),
+                ordinal(slot(2)),
+                ordinal(slot(3))
+            ],
+            [0, 0, 1, 2]
+        );
+        assert_eq!(
+            [
+                addend(slot(0)),
+                addend(slot(1)),
+                addend(slot(2)),
+                addend(slot(3))
+            ],
+            [0, 24, 0, 0]
+        );
+    }
+
+    #[test]
+    fn addend_beyond_i32_uses_the_64_bit_import_format() {
+        let mut image = vec![0u8; 0x8000];
+        let segs = vec![SegmentSpan {
+            offset: 0x4000,
+            size: 0x4000,
+        }];
+        let addend = i64::from(i32::MAX) + 1;
+        let mut fixups = vec![Fixup {
+            offset: 0x4000,
+            kind: FixupKind::Bind { import: 0, addend },
+            auth: None,
+        }];
+        let imports = vec![Import {
+            name: b"_target".to_vec(),
+            lib_ordinal: 1,
+            weak: false,
+        }];
+        let blob = build(&mut image, &segs, &mut fixups, &imports, 0x4000, false).unwrap();
+        let (_, _, imports_off, _, count, format, _) = hdr(&blob);
+        assert_eq!((count, format), (1, DYLD_CHAINED_IMPORT_ADDEND64));
+        let stored = u64::from_le_bytes(
+            blob[imports_off as usize + 8..imports_off as usize + 16]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(stored, addend as u64);
+    }
+
+    /// The exact offsets `ld64` produced for a hello-world: a four-segment
+    /// image with one bind and one import. Decoded from a real binary with
+    /// `dyld_info`, so this is a compatibility assertion, not a restatement of
+    /// the encoder.
+    #[test]
+    fn reproduces_ld64_offsets_for_hello_world() {
+        let mut image = vec![0u8; 0x8000];
+        let segs = vec![
+            SegmentSpan {
+                offset: 0,
+                size: 0x4000,
+            }, // __PAGEZERO (no fixups)
+            SegmentSpan {
+                offset: 0,
+                size: 0x4000,
+            }, // __TEXT     (no fixups)
+            SegmentSpan {
+                offset: 0x4000,
+                size: 0x4000,
+            }, // __DATA_CONST
+            SegmentSpan {
+                offset: 0x8000,
+                size: 0x4000,
+            }, // __LINKEDIT (no fixups)
+        ];
+        let mut fx = vec![Fixup {
+            offset: 0x4000,
+            kind: FixupKind::Bind {
+                import: 0,
+                addend: 0,
+            },
+            auth: None,
+        }];
+        let imports = vec![Import {
+            name: b"_printf".to_vec(),
+            lib_ordinal: 1,
+            weak: false,
+        }];
+        let blob = build(&mut image, &segs, &mut fx, &imports, 0x4000, false).unwrap();
+        let (_, starts, imps, syms, ..) = hdr(&blob);
+        assert_eq!(
+            (starts, imps, syms),
+            (32, 80, 84),
+            "must match ld64 byte for byte"
+        );
+        assert_eq!(blob.len(), 96, "ld64 emits a 96-byte blob for this image");
+        // seg_info_offset table: only __DATA_CONST has fixups, at rel 24.
+        let o = |i: usize| {
+            u32::from_le_bytes(
+                blob[starts as usize + 4 + 4 * i..starts as usize + 8 + 4 * i]
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        assert_eq!([o(0), o(1), o(2), o(3)], [0, 0, 24, 0]);
+    }
+
+    /// A rebase target's TOP BYTE survives into `high8` rather than being
+    /// masked off with the rest of the word.
+    ///
+    /// The encoders are pure functions, so this holds on any host — worth
+    /// stating because the bug that motivated it (a target masked to its low
+    /// 36 bits, dropping the tag) was caught only by an integration test that
+    /// runs the image, and so skipped everywhere except a macOS arm64 host.
+    /// libc++ puts a tag there: `type_info::__type_name` carries its top bit
+    /// set when the name is non-unique, and losing it silently changes
+    /// `typeid(a) == typeid(b)` from a string compare to a pointer compare.
+    #[test]
+    fn rebase_keeps_the_tag_in_the_high_byte() {
+        // Top bit set, exactly as libc++ marks a non-unique type_info name.
+        const TAGGED: u64 = 0x8000_0000_0000_1234;
+        let mut image = vec![0u8; 0x8000];
+        let segs = vec![SegmentSpan {
+            offset: 0x4000,
+            size: 0x4000,
+        }];
+        let mut fx = vec![Fixup {
+            offset: 0x4000,
+            kind: FixupKind::Rebase { target: TAGGED },
+            auth: None,
+        }];
+        build(&mut image, &segs, &mut fx, &[], 0x4000, false).unwrap();
+
+        let slot = u64::from_le_bytes(image[0x4000..0x4008].try_into().unwrap());
+        assert_eq!(
+            slot & 0xF_FFFF_FFFF,
+            0x1234,
+            "the low 36 bits are the target"
+        );
+        assert_eq!(
+            (slot >> 36) & 0xFF,
+            0x80,
+            "high8 (bits 36..44) lost the tag: the target was masked to 36 bits",
+        );
+        assert_eq!(slot >> 63, 0, "still a rebase");
+    }
+
+    /// The same property for arm64e, whose rebase keeps 43 low bits and puts
+    /// `high8` at bit 43 — a separate code path that had the same masking.
+    #[test]
+    fn arm64e_rebase_keeps_the_tag_in_the_high_byte() {
+        const TAGGED: u64 = 0x8000_0000_0000_1234;
+        let mut image = vec![0u8; 0x8000];
+        let segs = vec![SegmentSpan {
+            offset: 0x4000,
+            size: 0x4000,
+        }];
+        let mut fx = vec![Fixup {
+            offset: 0x4000,
+            kind: FixupKind::Rebase { target: TAGGED },
+            auth: None,
+        }];
+        build(&mut image, &segs, &mut fx, &[], 0x4000, true).unwrap();
+
+        let slot = u64::from_le_bytes(image[0x4000..0x4008].try_into().unwrap());
+        assert_eq!(
+            slot & 0x7FF_FFFF_FFFF,
+            0x1234,
+            "the low 43 bits are the target"
+        );
+        assert_eq!(
+            (slot >> 43) & 0xFF,
+            0x80,
+            "high8 (bits 43..51) lost the tag: the target was masked to 43 bits",
+        );
+        assert_eq!(slot >> 63, 0, "unauthenticated");
+        assert_eq!((slot >> 62) & 1, 0, "still a rebase");
+    }
+}

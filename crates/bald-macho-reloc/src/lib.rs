@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use bald_macho::*;
 use bald_macho_core::*;
 use bald_macho_input::MachoObject;
+pub use bald_macho_reloc_target::*;
 
 /// Link-wide tables shared by every per-section relocation job.
 #[derive(Clone, Copy)]
@@ -40,46 +41,6 @@ pub fn import_ord(
         return None;
     }
     imports.get(obj.sym_name(sym)).copied()
-}
-
-// Load-command sizes.
-/// Final linked address of a symbol defined in some object.
-pub fn final_addr(
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    def: Def,
-) -> u64 {
-    match def {
-        Def::Section { obj, sect, value } => {
-            // A malformed object can point a "defined" symbol at a section that
-            // was never placed (e.g. an empty/dropped one); treat it as 0 rather
-            // than panicking.
-            let Some(pl) = placements
-                .get(obj)
-                .and_then(|v| v.get(sect))
-                .copied()
-                .flatten()
-            else {
-                return 0;
-            };
-            let os = &out_secs[pl.out_sec];
-            let in_sec = &objects[obj].sections[sect];
-            os.addr + pl.offset + (value - in_sec.addr)
-        }
-        Def::Common { addr } => addr,
-    }
-}
-
-/// Address of an input section's origin in the output.
-pub fn section_out_addr(
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    obj: usize,
-    sect: usize,
-) -> Option<u64> {
-    let pl = (*placements.get(obj)?.get(sect)?)?;
-    Some(out_secs[pl.out_sec].addr + pl.offset)
 }
 
 fn loh_location(
@@ -660,14 +621,17 @@ pub fn apply_relocs_arm64(
         // addend in ARM64_RELOC_ADDEND, so handling only UNSIGNED leaves the
         // common case wrong.
         let mut s = (target as i64 + addend) as u64;
-        if addend != 0 && r.is_extern()
+        if addend != 0
+            && r.is_extern()
             && let Some(sym) = obj.symbols.get(r.symbolnum() as usize)
-                && sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
-                    let want = (sym.n_value as i64 + addend) as u64;
-                    if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want) {
-                        s = a;
-                    }
-                }
+            && sym.is_defined_sect()
+            && !(sym.is_weak_def() && sym.is_ext())
+        {
+            let want = (sym.n_value as i64 + addend) as u64;
+            if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want) {
+                s = a;
+            }
+        }
 
         match rtype {
             // Resolved like an 8-byte absolute, except that the addend is
@@ -711,15 +675,17 @@ pub fn apply_relocs_arm64(
                 // Same rule as above, for the addend UNSIGNED keeps in its
                 // field rather than in a companion relocation.
                 let mut v = s.wrapping_add(implicit);
-                if implicit != 0 && r.is_extern()
+                if implicit != 0
+                    && r.is_extern()
                     && let Some(sym) = obj.symbols.get(r.symbolnum() as usize)
-                        && sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext()) {
-                            let want = sym.n_value.wrapping_add(implicit);
-                            if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want)
-                            {
-                                v = a;
-                            }
-                        }
+                    && sym.is_defined_sect()
+                    && !(sym.is_weak_def() && sym.is_ext())
+                {
+                    let want = sym.n_value.wrapping_add(implicit);
+                    if let Some(a) = addr_in_object(out_secs, placements, objects, oi, want) {
+                        v = a;
+                    }
+                }
                 write_field(out, field, r.field_width(), v);
             }
             ARM64_RELOC_BRANCH26 => {
@@ -933,104 +899,6 @@ pub fn apply_relocs_x86_64(
         idx += 1;
     }
     Ok(())
-}
-
-/// In-object address of a non-extern reloc's referenced section.
-/// Final address of an in-object address, resolved through whichever ATOM now
-/// contains it.
-///
-/// Splitting a section into atoms breaks the assumption that `symbol + addend`
-/// stays inside the symbol's own piece: once the pieces can be placed
-/// separately, "the symbol's new address + offset" lands in whatever now
-/// follows it. Resolving the ADDRESS instead — find the atom holding the
-/// target, then offset within it — is what ld64 does.
-///
-/// HARDENING, NOT A FIX FOR ANYTHING OBSERVED. Atoms from one section are
-/// currently laid out adjacently and in order, so an addend that reaches past
-/// its own atom still lands on the right bytes by accident. Disabling this
-/// breaks no test and no real program. It is kept because the layout property
-/// it relies on is incidental rather than guaranteed, and the failure it
-/// would cause is a silently wrong address.
-pub fn addr_in_object(
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    oi: usize,
-    value: u64,
-) -> Option<u64> {
-    let obj = objects.get(oi)?;
-    for (si, sec) in obj.sections.iter().enumerate() {
-        if sec.size > 0 && value >= sec.addr && value < sec.addr + sec.size {
-            let pl = placements.get(oi)?.get(si).copied().flatten()?;
-            return Some(out_secs[pl.out_sec].addr + pl.offset + (value - sec.addr));
-        }
-    }
-    None
-}
-
-pub fn section_in_addr(objects: &[MachoObject], oi: usize, r: RelocationInfo) -> u64 {
-    if r.is_extern() {
-        return 0;
-    }
-    let sect = (r.symbolnum() as usize).saturating_sub(1);
-    objects[oi].sections.get(sect).map(|s| s.addr).unwrap_or(0)
-}
-
-/// Resolve a relocation's referenced symbol/section to a final address.
-pub fn reloc_target(
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    globals: &FxHashMap<&[u8], Def>,
-    obj: &MachoObject,
-    r: RelocationInfo,
-) -> Result<u64> {
-    let oi = objects.iter().position(|o| std::ptr::eq(o, obj)).unwrap();
-    if r.is_extern() {
-        let sym = &obj.symbols[r.symbolnum() as usize];
-        if sym.is_defined_sect() {
-            // A WEAK definition is C++ vague linkage: every translation unit
-            // that needs the entity emits its own copy, and all of them must
-            // collapse to one. Resolving to this object's copy because it
-            // happens to have one gives each TU a different address for the
-            // same entity — and for a typeinfo that breaks `catch`, because
-            // RTTI matching compares typeinfo identity. Two TUs sharing a
-            // `struct Err` produced two `__ZTI3Err`s and the exception went
-            // uncaught. `globals` already holds the coalesced winner.
-            //
-            // A strong local definition is unique by construction, and a
-            // non-external label is not in `globals` at all, so both keep the
-            // direct path.
-            if sym.is_weak_def() && sym.is_ext()
-                && let Some(&def) = globals.get(obj.sym_name(sym)) {
-                    return Ok(final_addr(out_secs, placements, objects, def));
-                }
-            // Locally defined (possibly a private label): address within this
-            // object.
-            let def = Def::Section {
-                obj: oi,
-                sect: obj.sym_sect[r.symbolnum() as usize] as usize,
-                value: sym.n_value,
-            };
-            return Ok(final_addr(out_secs, placements, objects, def));
-        }
-        let name = obj.sym_name(sym);
-        match globals.get(name) {
-            Some(&def) => Ok(final_addr(out_secs, placements, objects, def)),
-            None => bail!(
-                "{}: undefined symbol {}",
-                obj.name,
-                String::from_utf8_lossy(name)
-            ),
-        }
-    } else {
-        // Non-extern: symbolnum is a 1-based section index in this object. The
-        // final target address is that section's output origin; the in-field
-        // value (minus the section's in-object base) supplies the offset.
-        let sect = (r.symbolnum() as usize).saturating_sub(1);
-        section_out_addr(out_secs, placements, oi, sect)
-            .ok_or_else(|| anyhow::anyhow!("{}: reloc to unplaced section", obj.name))
-    }
 }
 
 #[cfg(test)]

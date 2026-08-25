@@ -3,7 +3,9 @@
 //! interprets these at load time to slide internal pointers (rebase), resolve
 //! imports (bind), and answer `dlsym`/two-level lookups (exports).
 
-pub mod chained;
+pub mod chained {
+    pub use bald_macho_chained::*;
+}
 
 use bald_macho::*;
 
