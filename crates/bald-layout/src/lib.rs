@@ -25,26 +25,13 @@ type NamedSymbol = (Sym, &'static [u8]);
 type CachedSymbolOrigin = Option<InputSymbolId>;
 type CompactedGlobalRecords = (Vec<NamedSymbol>, Vec<CachedSymbolOrigin>);
 
-/// Final ELF images currently use the direct 16-bit header counts. Relocatable
-/// output supports ELF's extended section-index tables, but the executable
-/// writer does not; reject those reserved encodings instead of truncating into
-/// a different, corrupt count. This runs once, before address assignment.
-fn validate_elf_header_counts(
-    output_sections: usize,
-    program_headers: u64,
-    no_section_headers: bool,
-) -> Result<()> {
+/// PN_XNUM delegates the real program-header count to section header zero.
+/// Final images do not emit that encoding, so reject the reserved value
+/// instead of truncating into a different count. Runs once before layout.
+fn validate_elf_program_header_count(program_headers: u64) -> Result<()> {
     if program_headers >= u64::from(u16::MAX) {
         bail!(
             "too many program headers ({program_headers}); extended program-header numbering is not supported"
-        );
-    }
-    if !no_section_headers
-        && output_sections.saturating_add(4) >= usize::from(SHN_LORESERVE)
-    {
-        bail!(
-            "too many output sections ({}); extended section numbering is not supported for final links",
-            output_sections.saturating_add(4)
         );
     }
     Ok(())
@@ -734,8 +721,7 @@ fn assign_addresses(
     // crash handler finds `.note.package`, how the loader reads the ABI tag,
     // and how anything reads a note without a section header table.
     let note_groups = note_groups(&outsecs, &order);
-    let extra_phdrs = opts.spare_program_headers
-        + 1
+    let fixed_extra_phdrs = 1
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
@@ -745,6 +731,13 @@ fn assign_addresses(
             Some(d) => 2 + d.interp_sec.is_some() as u64,
             None => 0,
         };
+    let extra_phdrs = opts
+        .spare_program_headers
+        .checked_add(fixed_extra_phdrs)
+        .context("program-header count overflows")?;
+    // A replacing script needs this count while it iterates layout, before
+    // the final LOAD-segment count is known.
+    validate_elf_program_header_count(extra_phdrs)?;
     // Symbols the script's expressions read that the script does not itself
     // define — `LONG(_start)` in a vector table, `ASSERT(_end < ...)`. They
     // are captured as (output section, offset) so every pass of the walk
@@ -895,7 +888,7 @@ fn assign_addresses(
         Some(p) => p.phnum,
         None => segments.len() as u64 + extra_phdrs,
     };
-    validate_elf_header_counts(outsecs.len(), phnum, opts.no_section_headers)?;
+    validate_elf_program_header_count(phnum)?;
 
     // --- Assign addresses. The ELF and program headers live at the start of
     // the first segment so the kernel maps them along with the first page.
@@ -2511,17 +2504,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn final_elf_header_counts_stop_before_reserved_encodings() {
-        let max_direct_sections = usize::from(SHN_LORESERVE) - 1;
-        assert!(validate_elf_header_counts(max_direct_sections - 4, 1, false).is_ok());
-        assert!(validate_elf_header_counts(max_direct_sections - 3, 1, false).is_err());
-
-        assert!(validate_elf_header_counts(1, u64::from(u16::MAX) - 1, false).is_ok());
-        assert!(validate_elf_header_counts(1, u64::from(u16::MAX), false).is_err());
-    }
-
-    #[test]
-    fn headerless_output_does_not_need_a_section_count() {
-        assert!(validate_elf_header_counts(usize::MAX, 1, true).is_ok());
+    fn final_elf_program_header_count_stops_before_pn_xnum() {
+        assert!(validate_elf_program_header_count(u64::from(u16::MAX) - 1).is_ok());
+        assert!(validate_elf_program_header_count(u64::from(u16::MAX)).is_err());
     }
 }
