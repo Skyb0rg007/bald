@@ -299,15 +299,43 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-layout-types"
+name = "bald-layout-merge-types"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf",
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-layout-options"
+version = "0.1.0"
+dependencies = [
  "bald-args",
  "bald-elf",
  "bald-script",
  "bald-version-script",
- "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-types"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-merge-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-types"
+version = "0.1.0"
+dependencies = [
+ "bald-args",
+ "bald-elf",
+ "bald-layout-merge-types",
+ "bald-layout-options",
+ "bald-layout-script-types",
  "rustc-hash",
 ]
 

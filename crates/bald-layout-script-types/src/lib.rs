@@ -1,0 +1,180 @@
+//! Linker-script replay and rebuilt EH-frame data structures.
+
+use bald_elf::*;
+use bald_layout_merge_types::OutputSection;
+use rustc_hash::FxHashMap;
+
+/// A run of bytes a linker script contributes to an output section: the
+/// value of a `BYTE`/`LONG`/`QUAD` command, or the fill pattern padding is
+/// made of. Everything else in an output section comes from an input file.
+#[derive(Clone, Debug)]
+pub struct ScriptWrite {
+    pub out_sec: u32,
+    /// Offset within the output section.
+    pub offset: u64,
+    /// Total bytes to write; `pattern[..plen]` repeats to cover it.
+    pub len: u64,
+    pub pattern: [u8; 8],
+    pub plen: u8,
+}
+
+/// One step of a script output section's body, in the order the script
+/// wrote it. Binning decides the order and the membership; the offsets come
+/// out of replaying this against the address the section is given, because
+/// `. = ALIGN(n)` inside a body aligns an ADDRESS, and the address is not
+/// known until layout hands one out.
+#[derive(Clone, Debug)]
+pub enum ScriptItem {
+    /// An input section: `advance` is its size plus any --incremental slack.
+    Input {
+        file: u32,
+        shndx: u32,
+        align: u64,
+        advance: u64,
+    },
+    /// `. = ALIGN(n)`.
+    Align(u64),
+    /// `. = <expr>`: the location counter moved to an address the script
+    /// computed — the kernel's `.text` aligns a thunk to a 2 MB alias this
+    /// way. The expression is evaluated by layout, which is the only place
+    /// that knows what the symbols in it are worth, so the item carries only
+    /// the assignment's id.
+    SetDot { id: u32 },
+    /// `. += n`.
+    Advance(u64),
+    /// `BYTE`/`SHORT`/`LONG`/`QUAD`, by its id in the script.
+    Data { id: u32, size: u8 },
+    /// A symbol assignment, by its id in the script.
+    Symbol { id: u32 },
+    /// `FILL(...)`: what padding is made of from here on.
+    Fill { pattern: [u8; 8], plen: u8 },
+    /// The common symbols allocated in this section (`*(COMMON)`).
+    Commons { align: u64, size: u64 },
+}
+
+/// The body of one script output section, ready to replay.
+#[derive(Clone, Debug)]
+pub struct ScriptSecPlan {
+    pub out_sec: u32,
+    /// `SUBALIGN(n)`: the alignment forced on every input section in it.
+    pub subalign: Option<u64>,
+    pub items: Vec<ScriptItem>,
+}
+
+/// What replaying a section's body produced.
+#[derive(Default)]
+pub struct ReplayOut {
+    /// A `. = <expr>` that tried to move the counter backwards, as
+    /// (assignment id, from, to). ld refuses this and so does layout; the
+    /// replay only reports it.
+    pub moved_back: Option<(u32, u64, u64)>,
+    /// (assignment id, output section, offset).
+    pub dots: Vec<(u32, u32, u64)>,
+    /// (data command id, output section, offset, size).
+    pub data: Vec<(u32, u32, u64, u8)>,
+    /// Padding the section's fill pattern covers.
+    pub fills: Vec<ScriptWrite>,
+    /// Where the common symbols' block starts in the section.
+    pub commons_base: Option<u64>,
+    /// The section's size.
+    pub size: u64,
+}
+
+/// Output sections plus the name → index map used to bin into them.
+#[derive(Default)]
+pub struct OutSecs {
+    pub secs: Vec<OutputSection>,
+    pub by_name: FxHashMap<&'static [u8], u32>,
+}
+
+impl OutSecs {
+    /// A section that must stay its own output section (COMDAT group members
+    /// under -r): never merged by name, SHF_GROUP retained.
+    pub fn add_unique(&mut self, name: &'static [u8], flags: u64, sh_type: u32) -> u32 {
+        self.secs.push(OutputSection {
+            name,
+            flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS | SHF_GROUP),
+            sh_type,
+            align: 1,
+            size: 0,
+            entsize: 0,
+            addr: 0,
+            lma: 0,
+            offset: 0,
+            rank: 0,
+        });
+        (self.secs.len() - 1) as u32
+    }
+
+    pub fn get_sec(&mut self, name: &'static [u8], flags: u64, sh_type: u32) -> u32 {
+        // The three arrays are typed by their name, not by what fell into
+        // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
+        // leaving the output section that way would misdescribe a table the
+        // runtime walks. bfd does the same.
+        let sh_type = match name {
+            b".init_array" => SHT_INIT_ARRAY,
+            b".fini_array" => SHT_FINI_ARRAY,
+            b".preinit_array" => SHT_PREINIT_ARRAY,
+            _ => sh_type,
+        };
+        *self.by_name.entry(name).or_insert_with(|| {
+            self.secs.push(OutputSection {
+                name,
+                flags: flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS),
+                sh_type,
+                align: 1,
+                size: 0,
+                entsize: 0,
+                addr: 0,
+                lma: 0,
+                offset: 0,
+                rank: 0,
+            });
+            (self.secs.len() - 1) as u32
+        })
+    }
+}
+
+impl std::ops::Deref for OutSecs {
+    type Target = Vec<OutputSection>;
+    fn deref(&self) -> &Self::Target {
+        &self.secs
+    }
+}
+
+impl std::ops::DerefMut for OutSecs {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.secs
+    }
+}
+
+/// One parsed .eh_frame record (CIE or FDE) placed in the rebuilt section.
+pub struct Frag {
+    pub file: u32,
+    pub shndx: u32,
+    /// Offset of this record within the input section.
+    pub in_off: u32,
+    /// Record length including the 4-byte length field.
+    pub len: u32,
+    /// Assigned offset within the output .eh_frame section.
+    pub out_off: u64,
+    pub kind: FragKind,
+}
+
+pub enum FragKind {
+    Cie,
+    Fde {
+        /// Index into `EhFrames::frags` of the (deduplicated) owning CIE.
+        cie: u32,
+        /// pc_begin pointer encoding, from the CIE's 'R' augmentation.
+        pc_enc: u8,
+    },
+}
+
+#[derive(Default)]
+pub struct EhFrames {
+    pub frags: Vec<Frag>,
+    /// Total output .eh_frame size (including the 4-byte terminator).
+    pub size: u64,
+    pub fde_count: usize,
+}
