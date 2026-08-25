@@ -1,0 +1,83 @@
+//! Shared binary-layout phase state and results.
+
+use bald_layout_bin_classify::PreClass;
+use bald_layout_bin_merge_dedup::{PreDedup, Prescanned};
+use bald_layout_types::*;
+
+/// Everything phase 1 decides.
+pub struct Bin {
+    pub outsecs: OutSecs,
+    /// placements[file][shndx]
+    pub placements: Vec<&'static mut [Placement]>,
+    /// Fragment maps for SHF_MERGE inputs, in `merge_inputs` order. Each
+    /// input's otherwise-unused MERGE_SEC placement offset stores its index.
+    pub merge: Vec<FragMap>,
+    pub merge_inputs: Vec<(u32, u32)>,
+    pub merge_writes: Vec<MergeWriteGroup>,
+    pub many_merge_frags: bool,
+    /// (global idx, offset in .bss) per common symbol.
+    pub common_offsets: Vec<(u32, u64)>,
+    /// Output section the common symbols were allocated in (`.bss`, or
+    /// wherever a script's `*(COMMON)` put them).
+    pub common_sec: Option<u32>,
+    /// The body of each script output section, to be replayed against the
+    /// address layout gives it. A replacing script re-runs these; an INSERT
+    /// script keeps the offsets binning already wrote from them.
+    pub script_plans: Vec<ScriptSecPlan>,
+    /// The provisional replay: where each symbol assignment, data command
+    /// and fill landed with the sections at the offsets binning assumed.
+    pub script_dots: Vec<(u32, u32, u64)>,
+    pub script_data: Vec<(u32, u32, u64, u8)>,
+    pub script_fills: Vec<ScriptWrite>,
+    /// Output sections built from SHF_LINK_ORDER inputs, and the output
+    /// section their sh_link points at: the header says so, as ld's does.
+    pub link_order_targets: Vec<(u32, u32)>,
+    pub gnu_properties: Vec<(u32, u32)>,
+    pub gnu_property_sec: Option<u32>,
+    /// Fully merged `.riscv.attributes` payload and its synthetic section.
+    pub riscv_attributes: Option<Vec<u8>>,
+    pub riscv_attributes_sec: Option<u32>,
+    pub build_id_sec: Option<u32>,
+    pub package_note_sec: Option<u32>,
+    pub memtag_note_sec: Option<u32>,
+    pub stack_exec: bool,
+    /// Any input section bound for the rebuilt .eh_frame? Lets the dynamic-
+    /// shape pass skip the whole-link placement scan when there is none.
+    pub has_eh_frame: bool,
+}
+
+/// What main managed to precompute concurrently with resolution, for the
+/// first layout pass. Non-gc links get the whole BinCore (discard masks
+/// are final before resolve); gc-sections links get the name-heavy
+/// classification pre-pass (gc rewrites the masks after resolve, so
+/// packing must see the final ones), plus — computed concurrently with
+/// the gc mark itself — the content-only merge-fragment prescan. The sweep
+/// retains SHF_MERGE containers; the serial tail later filters their
+/// fragments using the completed ordinary-section liveness graph.
+pub enum PreLayout {
+    Core(BinCore),
+    Pre(PreClass, Option<Prescanned>),
+}
+
+/// Binning paused before its serial tail: everything `bin_finish` needs.
+/// Split so the caller can run the relocation scan CONCURRENTLY with the
+/// tail — the scan reads only placement `out_sec` values and a snapshot of
+/// these output sections' flags, while the tail mutates offsets/sizes and
+/// appends sections (see bald-layout's build).
+pub struct BinCore {
+    pub outsecs: OutSecs,
+    pub placements: Vec<&'static mut [Placement]>,
+    /// The body of each script output section, ready to replay against the
+    /// address layout gives it. Empty without a script.
+    pub script_plans: Vec<ScriptSecPlan>,
+    pub merge_inputs: Vec<(u32, u32)>,
+    pub property_inputs: Vec<(u32, u32)>,
+    pub riscv_attribute_inputs: Vec<(u32, u32)>,
+    pub priority_inputs: Vec<(u32, u32)>,
+    /// SHF_LINK_ORDER inputs, as (file, section). Empty for almost every
+    /// link; when it is not, layout has ordering to honor.
+    pub link_order_inputs: Vec<(u32, u32)>,
+    pub stack_exec: bool,
+    pub has_eh_frame: bool,
+    pub prescanned: Option<PreDedup>,
+}

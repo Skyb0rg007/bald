@@ -1,0 +1,9 @@
+[package]
+name = "bald-layout-bin-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
+bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
+bald-layout-types = { path = "../bald-layout-types" }
