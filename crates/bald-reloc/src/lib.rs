@@ -41,7 +41,7 @@ pub struct ScanContext<'a> {
 /// Instruction-relaxation decision for GOT-relative relocations.
 /// Must be a pure function of the input bytes so the scan pass (deciding GOT
 /// slot allocation) and the apply pass agree.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum GotUse {
     /// `mov sym@GOTPCREL(%rip), %reg` → `lea sym(%rip), %reg`
     RelaxMovToLea,
@@ -118,7 +118,7 @@ pub fn classify_gotpcrel(
 }
 
 /// The call-instruction form of a TLSLD sequence (determines rewrite length).
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LdForm {
     /// `call __tls_get_addr` (e8 rel32)
     Direct,

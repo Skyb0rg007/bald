@@ -150,7 +150,7 @@ impl SectionDels {
     }
 }
 
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct Deletions {
     /// (file, shndx) → this section's deletions.
     pub map: FxHashMap<(u32, u32), SectionDels>,

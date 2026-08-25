@@ -71,7 +71,7 @@ pub fn apply_error_limit(mut messages: Vec<String>) -> Vec<String> {
 /// order of input sections inside their output section. A debugging aid —
 /// code that depends on an order nothing promised shows up as a program that
 /// behaves differently when the order changes.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SectionOrder {
     /// The order the inputs were given in. The default, and the only one
     /// that is reproducible by construction.
@@ -113,7 +113,7 @@ fn parse_compress_rule(text: &str) -> Result<(String, DebugCompress)> {
 /// `-N`/`-n`: the old a.out "magic" layouts, still how a boot image or a
 /// standalone binary asks for one compact segment instead of page-separated
 /// text and data.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Magic {
     /// Page-aligned segments, one per permission class. The default.
     #[default]
@@ -126,7 +126,7 @@ pub enum Magic {
 
 /// `--orphan-handling`: what to do about an output section a linker script
 /// never named.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum OrphanHandling {
     /// Place it by the ordinary rules, silently. ld's default and bald's.
     #[default]
@@ -141,7 +141,7 @@ pub enum OrphanHandling {
 }
 
 /// What an undefined reference does to the link.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum UndefAction {
     /// The link fails and writes nothing, which is the default.
     #[default]
@@ -201,7 +201,7 @@ pub struct Input {
 }
 
 /// The .note.gnu.build-id descriptor to emit.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BuildId {
     /// A content hash of the output, this many bytes (sha1 => 20, md5/uuid
     /// => 16). bald's hash is non-cryptographic — a build-id need only be a
@@ -444,7 +444,7 @@ fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
 /// and ignore-in-object-files link, report-all and ignore-in-shared-libs
 /// fail, and report-all fails even for a shared library, where undefined
 /// symbols are otherwise allowed.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Unresolved {
     #[default]
     Default,
@@ -455,7 +455,7 @@ pub enum Unresolved {
 }
 
 /// How a shared library binds references to its own exported symbols.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bsymbolic {
     /// Default ELF semantics: exports are interposable (PLT/GOT-mediated).
     Off,
@@ -951,7 +951,7 @@ pub struct Args {
 }
 
 /// `--android-memtag-mode`: how the kernel should report a tag mismatch.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MemtagMode {
     None,
     Sync,
