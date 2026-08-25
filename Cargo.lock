@@ -488,6 +488,7 @@ dependencies = [
  "bald-args",
  "bald-elf",
  "bald-input",
+ "bald-layout-bin-attrs",
  "bald-layout-types",
  "bald-resolve",
  "bald-script",
@@ -495,6 +496,15 @@ dependencies = [
  "hashbrown",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-bin-attrs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
 ]
 
 [[package]]

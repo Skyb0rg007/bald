@@ -1,0 +1,9 @@
+[package]
+name = "bald-layout-bin-attrs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input = { path = "../bald-input" }

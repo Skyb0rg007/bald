@@ -3,20 +3,21 @@
 //! property notes, and reserve the build-id note. Produces the placements
 //! every later phase keys on.
 
-
 pub mod cgsort;
 
-use std::collections::BTreeMap;
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use hashbrown::HashTable;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHasher, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use bald_elf::*;
 use bald_input::{FileRef, ObjectFile};
+use bald_layout_bin_attrs::{
+    is_and_property, is_or_property, merge_riscv_attributes, parse_gnu_properties,
+};
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
@@ -1155,9 +1156,7 @@ fn incremental_pad_eligible(sh_type: u32, sh_flags: u64, out_name: &[u8]) -> boo
 #[inline(always)]
 fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
     name == prefix
-        || (name.len() > prefix.len()
-            && name.starts_with(prefix)
-            && name[prefix.len()] == b'.')
+        || (name.len() > prefix.len() && name.starts_with(prefix) && name[prefix.len()] == b'.')
 }
 
 fn output_name_from(obj_name: &str, name: &'static [u8]) -> &'static [u8] {
@@ -2008,9 +2007,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
                         own, data, table, fragments, align, local, output,
                     );
                 } else {
-                    dedup_fragment_slice::<true>(
-                        own, data, table, fragments, align, local, output,
-                    );
+                    dedup_fragment_slice::<true>(own, data, table, fragments, align, local, output);
                 }
             }
             ShardDedup {
@@ -2878,8 +2875,8 @@ pub fn bin_core(
                 let places = bald_input::arena_slice_zeroed::<(u32, u64)>(chunks.len());
                 for (ci, c) in chunks.iter().enumerate() {
                     let key = (c.name.as_ptr() as usize, c.name.len());
-                    let slot = key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                        >> (usize::BITS - SEC_CACHE_BITS);
+                    let slot =
+                        key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - SEC_CACHE_BITS);
                     let e = &mut sec_cache[slot];
                     let idx = if (e.0, e.1) == key {
                         e.2
@@ -3414,14 +3411,9 @@ pub fn bin_core(
     // named the section, its input specs decide the order instead: replay
     // the section's body over the contributions it collected.
     let script_plans = match script {
-        Some(sc) => apply_script_order(
-            sc,
-            &mut outsecs,
-            &contribs,
-            opts,
-            files,
-            &link_order_inputs,
-        )?,
+        Some(sc) => {
+            apply_script_order(sc, &mut outsecs, &contribs, opts, files, &link_order_inputs)?
+        }
         None => Vec::new(),
     };
     Ok(BinCore {
@@ -3661,9 +3653,7 @@ fn apply_script_order(
             // A section whose body is nothing but data commands has no input
             // section to have created it, and still exists.
             None if writes_bytes => outsecs.get_sec(os.name_bytes, SHF_ALLOC, SHT_PROGBITS),
-            None if reserves => {
-                outsecs.get_sec(os.name_bytes, SHF_ALLOC | SHF_WRITE, SHT_NOBITS)
-            }
+            None if reserves => outsecs.get_sec(os.name_bytes, SHF_ALLOC | SHF_WRITE, SHT_NOBITS),
             None => continue,
         };
         // `(NOLOAD)`: the section takes address space and no file space,
@@ -3816,8 +3806,7 @@ fn order_link_order_items(
         if slots.len() < 2 {
             continue;
         }
-        let mut moved: Vec<ScriptItem> =
-            slots.iter().map(|&ii| plan.items[ii].clone()).collect();
+        let mut moved: Vec<ScriptItem> = slots.iter().map(|&ii| plan.items[ii].clone()).collect();
         moved.sort_by_key(|item| {
             let ScriptItem::Input { file, shndx, .. } = item else {
                 return ((usize::MAX, usize::MAX), 0, 0);
@@ -3825,7 +3814,9 @@ fn order_link_order_items(
             let obj = &files[*file as usize];
             let link = obj.sections[*shndx as usize].sh_link;
             (
-                pos.get(&(*file, link)).copied().unwrap_or((usize::MAX, usize::MAX)),
+                pos.get(&(*file, link))
+                    .copied()
+                    .unwrap_or((usize::MAX, usize::MAX)),
                 *file,
                 *shndx,
             )
@@ -3926,9 +3917,7 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
                 Some(bald_script::Place::Into { keep: true, .. })
             )
         });
-        let whole = shdr.sh_flags & SHF_ALLOC == 0
-            || shdr.sh_flags & SHF_GNU_RETAIN != 0
-            || keep;
+        let whole = shdr.sh_flags & SHF_ALLOC == 0 || shdr.sh_flags & SHF_GNU_RETAIN != 0 || keep;
         wholly_live_names[pd.sec_ni[si] as usize] &= whole;
         if whole {
             live[si].fill(true);
@@ -4003,8 +3992,7 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
             let Some(placement) = placements[root.file as usize].get(source) else {
                 continue;
             };
-            if placement.out_sec == DROPPED
-                || source_obj.sections[source].sh_flags & SHF_ALLOC == 0
+            if placement.out_sec == DROPPED || source_obj.sections[source].sh_flags & SHF_ALLOC == 0
             {
                 continue;
             }
@@ -4060,9 +4048,7 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
     if merge_roots.is_none() {
         for (fi, obj) in files.iter().enumerate() {
             for (source, placement) in placements[fi].iter().enumerate() {
-                if placement.out_sec == DROPPED
-                    || obj.sections[source].sh_flags & SHF_ALLOC == 0
-                {
+                if placement.out_sec == DROPPED || obj.sections[source].sh_flags & SHF_ALLOC == 0 {
                     continue;
                 }
                 scan_source(fi, obj, source)?;
@@ -4383,11 +4369,8 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
                         if !f.owned {
                             continue;
                         }
-                        let write = MergeWrite::new(
-                            data[f.in_off as usize..].as_ptr(),
-                            f.out_off,
-                            f.len,
-                        );
+                        let write =
+                            MergeWrite::new(data[f.in_off as usize..].as_ptr(), f.out_off, f.len);
                         let coalesced = writes.len() > first_write
                             && writes.last_mut().is_some_and(|last| {
                                 // SAFETY: records since first_write point into
@@ -4562,7 +4545,13 @@ fn finish_bin(
             }
         }
         let _ = missing;
-        place_first(&wanted, files, deletions, &mut placements[..], &mut outsecs.secs);
+        place_first(
+            &wanted,
+            files,
+            deletions,
+            &mut placements[..],
+            &mut outsecs.secs,
+        );
     }
 
     // --- Call-graph ordering. The objects of a profiled build carry the
@@ -4571,10 +4560,7 @@ fn finish_bin(
     // are clustered and placed first, by the same pass the symbol ordering
     // file uses.
     let any_profile = opts.call_graph_profile_sort && files.iter().any(|f| f.has_cg_profile);
-    if (any_profile || !opts.call_graph_order.is_empty())
-        && !relocatable
-        && opts.script.is_none()
-    {
+    if (any_profile || !opts.call_graph_order.is_empty()) && !relocatable && opts.script.is_none() {
         let edges = collect_call_graph(files, resolution, opts, &placements);
         if !edges.is_empty() {
             // Compact node space: the graph names a few thousand sections
@@ -4607,7 +4593,13 @@ fn finish_bin(
             if let Some(path) = &opts.print_symbol_order {
                 write_symbol_order(path, &order, files, resolution)?;
             }
-            place_first(&order, files, deletions, &mut placements[..], &mut outsecs.secs);
+            place_first(
+                &order,
+                files,
+                deletions,
+                &mut placements[..],
+                &mut outsecs.secs,
+            );
         }
     }
 
@@ -4644,10 +4636,11 @@ fn finish_bin(
             for (fi, file) in placements.iter().enumerate() {
                 for (shndx, p) in file.iter().enumerate() {
                     if p.out_sec < MERGE_SEC && !fixed(outsecs[p.out_sec as usize].name) {
-                        members
-                            .entry(p.out_sec)
-                            .or_default()
-                            .push((p.offset, fi as u32, shndx as u32));
+                        members.entry(p.out_sec).or_default().push((
+                            p.offset,
+                            fi as u32,
+                            shndx as u32,
+                        ));
                     }
                 }
             }
@@ -5023,463 +5016,6 @@ fn finish_bin(
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum RiscvAttributeValue {
-    Integer(u64),
-    String(Vec<u8>),
-}
-
-#[derive(Default)]
-struct ParsedRiscvAttributes {
-    file: BTreeMap<u64, RiscvAttributeValue>,
-    /// Unknown vendor blocks are opaque. Keeping one byte-identical copy is
-    /// sound; combining different definitions for the same vendor is not.
-    vendors: BTreeMap<Vec<u8>, Vec<u8>>,
-    saw_riscv: bool,
-}
-
-fn read_attr_u32(data: &[u8], off: usize) -> Result<u32> {
-    let bytes = data
-        .get(off..off + 4)
-        .ok_or_else(|| anyhow::anyhow!("truncated 32-bit attribute length"))?;
-    Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
-}
-
-fn read_uleb(data: &[u8], pos: &mut usize, end: usize) -> Result<u64> {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = *data
-            .get(*pos)
-            .filter(|_| *pos < end)
-            .ok_or_else(|| anyhow::anyhow!("truncated ULEB128 attribute value"))?;
-        *pos += 1;
-        if shift >= 64 && byte & 0x7f != 0 {
-            bail!("RISC-V attribute ULEB128 value overflows u64");
-        }
-        value |= u64::from(byte & 0x7f) << shift.min(63);
-        if byte & 0x80 == 0 {
-            return Ok(value);
-        }
-        shift += 7;
-        if shift > 63 {
-            bail!("RISC-V attribute ULEB128 value is too long");
-        }
-    }
-}
-
-fn parse_riscv_attributes(data: &[u8]) -> Result<ParsedRiscvAttributes> {
-    if data.first() != Some(&b'A') {
-        bail!("unsupported RISC-V attributes format (expected version A)");
-    }
-    let mut parsed = ParsedRiscvAttributes::default();
-    let mut pos = 1usize;
-    while pos < data.len() {
-        let block_start = pos;
-        let len = read_attr_u32(data, pos)? as usize;
-        if len < 5 {
-            bail!("invalid RISC-V vendor attribute block length {len}");
-        }
-        let end = pos
-            .checked_add(len)
-            .filter(|&e| e <= data.len())
-            .ok_or_else(|| anyhow::anyhow!("RISC-V vendor attribute block extends past section"))?;
-        pos += 4;
-        let nul = data[pos..end]
-            .iter()
-            .position(|&b| b == 0)
-            .map(|n| pos + n)
-            .ok_or_else(|| anyhow::anyhow!("unterminated RISC-V attribute vendor name"))?;
-        let vendor = &data[pos..nul];
-        pos = nul + 1;
-        if vendor != b"riscv" {
-            let raw = data[block_start..end].to_vec();
-            if let Some(previous) = parsed.vendors.insert(vendor.to_vec(), raw.clone())
-                && previous != raw
-            {
-                bail!(
-                    "vendor {} has several incompatible attribute blocks",
-                    String::from_utf8_lossy(vendor)
-                );
-            }
-            pos = end;
-            continue;
-        }
-        parsed.saw_riscv = true;
-        while pos < end {
-            let subsection_start = pos;
-            let scope = read_uleb(data, &mut pos, end)?;
-            let subsection_len = read_attr_u32(data, pos)? as usize;
-            pos += 4;
-            let subsection_end = subsection_start
-                .checked_add(subsection_len)
-                .filter(|&e| e <= end && e >= pos)
-                .ok_or_else(|| anyhow::anyhow!("invalid RISC-V attribute subsection length"))?;
-            if scope != 1 {
-                bail!("unsupported RISC-V attribute scope {scope} (only Tag_file is defined)");
-            }
-            while pos < subsection_end {
-                let tag = read_uleb(data, &mut pos, subsection_end)?;
-                let value = if tag & 1 == 0 {
-                    RiscvAttributeValue::Integer(read_uleb(data, &mut pos, subsection_end)?)
-                } else {
-                    let nul = data[pos..subsection_end]
-                        .iter()
-                        .position(|&b| b == 0)
-                        .map(|n| pos + n)
-                        .ok_or_else(|| anyhow::anyhow!("unterminated RISC-V string attribute"))?;
-                    let value = RiscvAttributeValue::String(data[pos..nul].to_vec());
-                    pos = nul + 1;
-                    value
-                };
-                if let Some(previous) = parsed.file.insert(tag, value.clone())
-                    && previous != value
-                {
-                    bail!("RISC-V attribute tag {tag} is defined more than once differently");
-                }
-            }
-            pos = subsection_end;
-        }
-        pos = end;
-    }
-    if !parsed.saw_riscv {
-        bail!(".riscv.attributes has no mandatory riscv vendor subsection");
-    }
-    // RV64I's specified default. Making it explicit ensures an object that
-    // omits the default still conflicts with one requesting another value.
-    parsed
-        .file
-        .entry(4)
-        .or_insert(RiscvAttributeValue::Integer(16));
-    Ok(parsed)
-}
-
-fn attr_integer(value: &RiscvAttributeValue, tag: u64) -> Result<u64> {
-    match value {
-        RiscvAttributeValue::Integer(value) => Ok(*value),
-        RiscvAttributeValue::String(_) => bail!("RISC-V attribute tag {tag} has the wrong type"),
-    }
-}
-
-#[derive(Clone, Eq, PartialEq)]
-struct IsaVersion {
-    major: u64,
-    minor: u64,
-}
-
-fn parse_isa_version(text: &[u8]) -> Result<(String, IsaVersion)> {
-    let text = std::str::from_utf8(text).context("RISC-V architecture attribute is not UTF-8")?;
-    let p = text
-        .rfind('p')
-        .ok_or_else(|| anyhow::anyhow!("RISC-V extension {text} has no explicit version"))?;
-    let major_start = text[..p]
-        .rfind(|c: char| !c.is_ascii_digit())
-        .map_or(0, |i| i + 1);
-    let name = &text[..major_start];
-    if name.is_empty() || major_start == p || p + 1 == text.len() {
-        bail!("malformed RISC-V extension {text}");
-    }
-    let major = text[major_start..p]
-        .parse()
-        .with_context(|| format!("malformed version in RISC-V extension {text}"))?;
-    let minor = text[p + 1..]
-        .parse()
-        .with_context(|| format!("malformed version in RISC-V extension {text}"))?;
-    Ok((name.to_owned(), IsaVersion { major, minor }))
-}
-
-fn parse_arch_string(data: &[u8]) -> Result<(String, BTreeMap<String, IsaVersion>)> {
-    let arch = std::str::from_utf8(data).context("RISC-V architecture attribute is not UTF-8")?;
-    let (xlen, tail) = if let Some(tail) = arch.strip_prefix("rv32") {
-        ("rv32".to_owned(), tail)
-    } else if let Some(tail) = arch.strip_prefix("rv64") {
-        ("rv64".to_owned(), tail)
-    } else {
-        bail!("malformed RISC-V architecture attribute {arch}");
-    };
-    let mut extensions = BTreeMap::new();
-    for (part_index, part) in tail.split('_').filter(|p| !p.is_empty()).enumerate() {
-        let bytes = part.as_bytes();
-        let mut pos = 0;
-        while pos < bytes.len() {
-            // Only the first component can contain the compact sequence of
-            // single-letter extensions. Multi-letter extensions are required
-            // to be underscore-separated by the attributes ABI.
-            let name_end = if part_index == 0 || !matches!(bytes[pos], b'z' | b's' | b'x') {
-                pos + 1
-            } else {
-                bytes.len()
-            };
-            let mut end = name_end;
-            while end < bytes.len() && bytes[end].is_ascii_digit() {
-                end += 1;
-            }
-            if end < bytes.len() && bytes[end] == b'p' {
-                end += 1;
-                while end < bytes.len() && bytes[end].is_ascii_digit() {
-                    end += 1;
-                }
-            } else if name_end != bytes.len() {
-                bail!("RISC-V extension in {arch} has no explicit version");
-            }
-            if name_end == bytes.len() {
-                end = bytes.len();
-            }
-            let (name, version) = parse_isa_version(&bytes[pos..end])?;
-            match extensions.entry(name) {
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    e.insert(version);
-                }
-                std::collections::btree_map::Entry::Occupied(e) if *e.get() == version => {}
-                std::collections::btree_map::Entry::Occupied(e) => {
-                    bail!("RISC-V extension {} is listed with several versions", e.key())
-                }
-            }
-            pos = end;
-        }
-    }
-    if extensions.is_empty() {
-        bail!("RISC-V architecture attribute {arch} has no base ISA");
-    }
-    Ok((xlen, extensions))
-}
-
-fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
-    let (xlen, mut extensions) = parse_arch_string(left)?;
-    let (right_xlen, right_extensions) = parse_arch_string(right)?;
-    if xlen != right_xlen {
-        bail!("cannot merge {xlen} and {right_xlen} RISC-V architecture attributes");
-    }
-    for (name, version) in right_extensions {
-        extensions
-            .entry(name)
-            .and_modify(|current| {
-                if (version.major, version.minor) > (current.major, current.minor) {
-                    *current = version.clone();
-                }
-            })
-            .or_insert(version);
-    }
-    if extensions.contains_key("i") && extensions.contains_key("e") {
-        bail!("RISC-V I and E base ISAs cannot be merged");
-    }
-    for (register_ext, inx_ext) in [
-        ("f", "zfinx"),
-        ("d", "zdinx"),
-        ("q", "zqinx"),
-        ("h", "zhinx"),
-    ] {
-        if extensions.contains_key(register_ext) && extensions.contains_key(inx_ext) {
-            bail!("conflicting RISC-V extensions {register_ext} and {inx_ext}");
-        }
-    }
-    let mut output = xlen;
-    let base = if extensions.contains_key("i") { "i" } else { "e" };
-    let base_version = extensions.remove(base).unwrap();
-    output.push_str(&format!("{base}{}p{}", base_version.major, base_version.minor));
-    const SINGLE_ORDER: &str = "mafdqlcbkjtpvnh";
-    for name in SINGLE_ORDER.chars().map(|c| c.to_string()) {
-        if let Some(version) = extensions.remove(&name) {
-            output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
-        }
-    }
-    for (name, version) in extensions {
-        output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
-    }
-    Ok(output.into_bytes())
-}
-
-fn merge_riscv_attribute(
-    merged: &mut BTreeMap<u64, RiscvAttributeValue>,
-    tag: u64,
-    value: RiscvAttributeValue,
-) -> Result<()> {
-    if !matches!(tag, 4 | 5 | 6 | 8 | 10 | 12 | 14 | 16) {
-        if tag % 128 < 64 {
-            bail!("unknown mandatory RISC-V attribute tag {tag}");
-        }
-        // The ABI permits unknown optional attributes to be ignored.
-        return Ok(());
-    }
-    let Some(previous) = merged.get(&tag).cloned() else {
-        merged.insert(tag, value);
-        return Ok(());
-    };
-    let result = match tag {
-        5 => match (&previous, &value) {
-            (RiscvAttributeValue::String(a), RiscvAttributeValue::String(b)) => {
-                RiscvAttributeValue::String(merge_arch_strings(a, b)?)
-            }
-            _ => bail!("RISC-V architecture attribute has the wrong type"),
-        },
-        6 => RiscvAttributeValue::Integer(
-            attr_integer(&previous, tag)? | attr_integer(&value, tag)?,
-        ),
-        14 => {
-            let a = attr_integer(&previous, tag)?;
-            let b = attr_integer(&value, tag)?;
-            let atomic = match (a, b) {
-                (a, b) if a == b => a,
-                (0, b) => b,
-                (a, 0) => a,
-                (1, 2) | (2, 1) => 1,
-                (2, 3) | (3, 2) => 3,
-                _ => bail!("incompatible RISC-V atomic ABIs {a} and {b}"),
-            };
-            RiscvAttributeValue::Integer(atomic)
-        }
-        16 => {
-            let a = attr_integer(&previous, tag)?;
-            let b = attr_integer(&value, tag)?;
-            let usage = if a == b {
-                a
-            } else if a == 0 && matches!(b, 1 | 2) {
-                b
-            } else if b == 0 && matches!(a, 1 | 2) {
-                a
-            } else {
-                bail!("incompatible RISC-V x3/gp usages {a} and {b}");
-            };
-            RiscvAttributeValue::Integer(usage)
-        }
-        // Stack alignment and the deprecated privileged-spec version tuple
-        // are compatibility selectors and therefore require exact equality.
-        4 | 8 | 10 | 12 => {
-            if previous != value {
-                bail!("incompatible RISC-V attribute tag {tag}");
-            }
-            previous
-        }
-        _ => unreachable!(),
-    };
-    merged.insert(tag, result);
-    Ok(())
-}
-
-fn push_uleb(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let mut byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value != 0 {
-            byte |= 0x80;
-        }
-        out.push(byte);
-        if value == 0 {
-            break;
-        }
-    }
-}
-
-fn encode_riscv_attributes(
-    attributes: &BTreeMap<u64, RiscvAttributeValue>,
-    vendors: &BTreeMap<Vec<u8>, Vec<u8>>,
-) -> Result<Vec<u8>> {
-    let mut payload = Vec::new();
-    for (&tag, value) in attributes {
-        push_uleb(&mut payload, tag);
-        match value {
-            RiscvAttributeValue::Integer(value) => push_uleb(&mut payload, *value),
-            RiscvAttributeValue::String(value) => {
-                payload.extend_from_slice(value);
-                payload.push(0);
-            }
-        }
-    }
-    let subsection_len = 1usize
-        .checked_add(4)
-        .and_then(|n| n.checked_add(payload.len()))
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
-    let vendor_len = 4usize
-        .checked_add(6)
-        .and_then(|n| n.checked_add(subsection_len as usize))
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| anyhow::anyhow!("merged RISC-V attributes are too large"))?;
-    let mut out = Vec::with_capacity(1 + vendor_len as usize);
-    out.push(b'A');
-    out.extend_from_slice(&vendor_len.to_le_bytes());
-    out.extend_from_slice(b"riscv\0");
-    push_uleb(&mut out, 1);
-    out.extend_from_slice(&subsection_len.to_le_bytes());
-    out.extend_from_slice(&payload);
-    for raw in vendors.values() {
-        out.extend_from_slice(raw);
-    }
-    Ok(out)
-}
-
-fn merge_riscv_attributes(files: &[FileRef], inputs: &[(u32, u32)]) -> Result<Vec<u8>> {
-    let mut attributes = BTreeMap::new();
-    let mut vendors: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
-    for &(fi, shndx) in inputs {
-        let obj = files[fi as usize];
-        let parsed = parse_riscv_attributes(obj.section_bytes(shndx as usize)?)
-            .with_context(|| format!("{}: invalid .riscv.attributes", obj.name))?;
-        for (tag, value) in parsed.file {
-            merge_riscv_attribute(&mut attributes, tag, value)
-                .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
-        }
-        for (vendor, raw) in parsed.vendors {
-            if let Some(previous) = vendors.insert(vendor.clone(), raw.clone())
-                && previous != raw
-            {
-                bail!(
-                    "{}: incompatible {} vendor RISC-V attributes",
-                    obj.name,
-                    String::from_utf8_lossy(&vendor)
-                );
-            }
-        }
-    }
-    encode_riscv_attributes(&attributes, &vendors)
-}
-
-/// Parse the properties out of one input .note.gnu.property section:
-/// (pr_type, value) pairs for the 4-byte-payload properties we can merge.
-/// Malformed or unusual notes contribute nothing — dropping a property is
-/// always safe (it only disables an optional hardening/ISA annotation).
-fn parse_gnu_properties(data: &[u8]) -> Vec<(u32, u32)> {
-    let u32le = |off: usize| -> Option<u32> {
-        data.get(off..off + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-    };
-    let mut props = Vec::new();
-    let (Some(namesz), Some(descsz), Some(ntype)) = (u32le(0), u32le(4), u32le(8)) else {
-        return props;
-    };
-    if namesz != 4 || ntype != NT_GNU_PROPERTY_TYPE_0 || data.get(12..16) != Some(b"GNU\0") {
-        return props;
-    }
-    let desc_end = (16 + descsz as usize).min(data.len());
-    let mut pos = 16;
-    while pos + 8 <= desc_end {
-        let (Some(pr_type), Some(pr_datasz)) = (u32le(pos), u32le(pos + 4)) else {
-            break;
-        };
-        if pr_datasz == 4
-            && let Some(v) = u32le(pos + 8)
-        {
-            props.push((pr_type, v));
-        }
-        // Payload padded to 8 bytes in ELF64 property notes.
-        pos += 8 + (pr_datasz as usize).div_ceil(8) * 8;
-    }
-    props
-}
-
-/// AND-merged properties: guarantees that must hold for every input object
-/// (e.g. GNU_PROPERTY_X86_FEATURE_1_AND's IBT/SHSTK bits).
-fn is_and_property(pr_type: u32) -> bool {
-    (GNU_PROPERTY_UINT32_AND_LO..=GNU_PROPERTY_UINT32_AND_HI).contains(&pr_type)
-        || (GNU_PROPERTY_X86_AND_LO..=GNU_PROPERTY_X86_AND_HI).contains(&pr_type)
-}
-
-/// OR-merged properties: accumulated facts (ISA needed/used sets).
-fn is_or_property(pr_type: u32) -> bool {
-    (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
-        || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
-}
-
 /// Move the sections in `wanted` to the front of their output sections, in
 /// the order given, leaving everything else where it was. Both
 /// `--symbol-ordering-file` and the call-graph sort end here: they differ
@@ -5603,13 +5139,18 @@ fn collect_call_graph(
                 };
                 // The relocations that name the symbols: two per entry, at
                 // the entry's own offset, caller first.
-                let Some(rel) = obj.sections.iter().find(|r| {
-                    r.sh_type == SHT_REL && r.sh_info as usize == idx
-                }) else {
+                let Some(rel) = obj
+                    .sections
+                    .iter()
+                    .find(|r| r.sh_type == SHT_REL && r.sh_info as usize == idx)
+                else {
                     continue;
                 };
                 let Ok(raw) = obj.section_bytes(
-                    obj.sections.iter().position(|s| std::ptr::eq(s, rel)).unwrap_or(idx),
+                    obj.sections
+                        .iter()
+                        .position(|s| std::ptr::eq(s, rel))
+                        .unwrap_or(idx),
                 ) else {
                     continue;
                 };
@@ -5659,8 +5200,7 @@ fn collect_call_graph(
     }
     // Deterministic order in, deterministic order out: the clustering reads
     // the edges in sequence and its merges depend on it.
-    let mut out: Vec<CallGraphEdge> =
-        edges.into_iter().map(|((f, t), w)| (f, t, w)).collect();
+    let mut out: Vec<CallGraphEdge> = edges.into_iter().map(|((f, t), w)| (f, t, w)).collect();
     out.sort_unstable_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
     out
 }
@@ -5687,10 +5227,9 @@ fn write_symbol_order(
                 .push(global.name);
         }
     }
-    let mut out = std::io::BufWriter::new(
-        std::fs::File::create(path)
-            .map_err(|e| anyhow::anyhow!("cannot write --print-symbol-order {}: {e}", path.display()))?,
-    );
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| {
+        anyhow::anyhow!("cannot write --print-symbol-order {}: {e}", path.display())
+    })?);
     for sec in order {
         let Some(names) = by_section.get(sec) else {
             continue;
@@ -5735,8 +5274,14 @@ mod tests {
             assert_eq!(output_name(input), expected, "{input:?}");
         }
 
-        assert_eq!(output_name_from("ordinary.o", b".ctors.101"), b".init_array");
-        assert_eq!(output_name_from("ordinary.o", b".dtors.101"), b".fini_array");
+        assert_eq!(
+            output_name_from("ordinary.o", b".ctors.101"),
+            b".init_array"
+        );
+        assert_eq!(
+            output_name_from("ordinary.o", b".dtors.101"),
+            b".fini_array"
+        );
         assert_eq!(output_name_from("crtbegin.o", b".ctors"), b".ctors");
         assert_eq!(output_name_from("lib.a(crtendS.o)", b".dtors"), b".dtors");
     }
