@@ -78,7 +78,15 @@ name = "bald-coff"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-coff-archive",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-coff-archive"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]
