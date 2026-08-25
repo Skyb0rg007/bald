@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use bald_elf::*;
 use bald_input::{FileRef, ObjectFile};
 use bald_layout_types::GotEntry;
-use bald_layout_types::{DEFERRED_VALUE, GlobalSet, Layout};
+use bald_layout_types::{DEFERRED_VALUE, GlobalSet, Layout, PreparedOffsetMap};
 use bald_reloc::{
     GotUse, LdForm, classify_gotpcrel, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form,
 };
@@ -140,7 +140,7 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
     let mut last_merge_shndx = u32::MAX;
     let mut last_merge_map: *const bald_layout_types::FragMap = std::ptr::null();
     let mut last_merge_base = 0;
-    let mut last_merge_bucket: Option<&'static [u32]> = None;
+    let mut last_merge_bucket: Option<PreparedOffsetMap> = None;
     let mut last_merge_sym = usize::MAX;
     let mut last_merge_sym_value = 0;
     // Merge-heavy debug links repeatedly name the same short working set of

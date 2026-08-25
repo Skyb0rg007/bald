@@ -959,6 +959,17 @@ pub struct MergeWriteGroup {
 /// 133); the curve above is the whole picture.
 pub const FRAG_BUCKET_SHIFT: u32 = 6;
 
+#[derive(Clone, Copy)]
+pub struct PreparedOffsetMap {
+    /// Wide `u32` slots or compact `u16` fine slots, retained as bytes so
+    /// both representations keep one equally-sized inline slice descriptor.
+    slots: &'static [u8],
+    /// Zero for wide slots; otherwise the address of the leaked compact u32
+    /// block-base table. Keeping this as a sentinel pointer makes the hot
+    /// descriptor 24 bytes rather than adding another fat slice.
+    coarse: usize,
+}
+
 pub struct FragMap {
     pub outsec: u32,
     /// Fragments in input order, arena-backed (one table per mergeable
@@ -968,9 +979,14 @@ pub struct FragMap {
     /// first occurrence's fragment table. Offset mapping is identical, but
     /// only the representative may emit bytes.
     whole_owner: bool,
-    /// Radix accelerator, built LAZILY on the first lookup: `bucket[b]` is
-    /// the index of the last fragment whose `in_off` is at or below the
-    /// bucket floor `b << SHIFT` (0 while no fragment starts that early).
+    compact_bucket: bool,
+    /// Radix accelerator, built LAZILY on the first lookup. Ordinary maps
+    /// store one u32 fragment index per bucket. Giant duplicate-heavy maps
+    /// use a u16 index relative to one u32 base per 256 buckets, halving the
+    /// large hot table without truncating the global fragment index.
+    /// Logically, bucket `b` is the index of the last fragment whose `in_off`
+    /// is at or below the bucket floor `b << SHIFT` (0 while no fragment
+    /// starts that early).
     /// A lookup starts there and walks forward past at most the fragments
     /// inside one 64-byte window — debug-heavy links resolve hundreds of
     /// thousands of merge references, and the binary search this replaces
@@ -980,26 +996,28 @@ pub struct FragMap {
     /// merge symbols resolve through the precomputed value table) would
     /// pay the build for nothing — measured +7M instructions on the mold
     /// link when this was built eagerly.
-    bucket: std::sync::OnceLock<&'static [u32]>,
+    bucket: std::sync::OnceLock<PreparedOffsetMap>,
 }
 
 impl FragMap {
-    pub fn new(outsec: u32, frags: &'static [MergeFrag]) -> Self {
+    pub fn new(outsec: u32, frags: &'static [MergeFrag], compact_bucket: bool) -> Self {
         assert!(!frags.is_empty(), "fragment maps require a fragment");
         FragMap {
             outsec,
             frags,
             whole_owner: true,
+            compact_bucket,
             bucket: std::sync::OnceLock::new(),
         }
     }
 
-    pub fn alias(outsec: u32, frags: &'static [MergeFrag]) -> Self {
+    pub fn alias(outsec: u32, frags: &'static [MergeFrag], compact_bucket: bool) -> Self {
         assert!(!frags.is_empty(), "fragment maps require a fragment");
         FragMap {
             outsec,
             frags,
             whole_owner: false,
+            compact_bucket,
             bucket: std::sync::OnceLock::new(),
         }
     }
@@ -1033,12 +1051,12 @@ impl FragMap {
     }
 
     /// Prepare the immutable radix used by repeated offset lookups. A caller
-    /// that already caches this `FragMap` may retain the returned slice and
-    /// avoid probing the `OnceLock` again for every lookup.
+    /// that already caches this `FragMap` may retain the returned descriptor
+    /// and avoid probing the `OnceLock` again for every lookup.
     #[inline]
-    pub fn prepare_offset_map(&self) -> &'static [u32] {
+    pub fn prepare_offset_map(&self) -> PreparedOffsetMap {
         match self.bucket.get() {
-            Some(b) => b,
+            Some(&b) => b,
             None => self.build_bucket(),
         }
     }
@@ -1050,7 +1068,11 @@ impl FragMap {
     /// `bucket` must be the non-empty radix returned by
     /// `self.prepare_offset_map()`.
     #[inline]
-    pub unsafe fn map_offset_prepared(&self, bucket: &[u32], in_off: u64) -> Result<u64> {
+    pub unsafe fn map_offset_prepared(
+        &self,
+        bucket: PreparedOffsetMap,
+        in_off: u64,
+    ) -> Result<u64> {
         // The index is built once per merge section and read millions of
         // times. Both the build and the error path are outlined so this is
         // small enough to inline into the relocation applier — with the
@@ -1058,13 +1080,29 @@ impl FragMap {
         // cost more than the lookup.
         // Clamp offsets past the last bucket onto it: the forward walk
         // still lands on the last fragment at or below the target.
-        let b = ((in_off >> FRAG_BUCKET_SHIFT) as usize).min(bucket.len().wrapping_sub(1));
+        let compact = bucket.coarse != 0;
+        let bucket_len = if compact {
+            bucket.slots.len() / size_of::<u16>()
+        } else {
+            bucket.slots.len() / size_of::<u32>()
+        };
+        let b = ((in_off >> FRAG_BUCKET_SHIFT) as usize).min(bucket_len.wrapping_sub(1));
         // Every FragMap comes from a validated non-empty SHF_MERGE section;
         // its prepared radix therefore has at least one bucket, and every
         // bucket entry is a fragment index written by `build_bucket`.
-        debug_assert!(!bucket.is_empty() && !self.frags.is_empty());
-        // SAFETY: `b` is clamped to the non-empty bucket slice.
-        let start = unsafe { *bucket.get_unchecked(b) };
+        debug_assert!(bucket_len != 0 && !self.frags.is_empty());
+        // SAFETY: `b` is clamped to the non-empty slot table. A compact map
+        // leaks both allocations when it is built, and its coarse table has
+        // one entry for every (possibly partial) group of 256 fine slots.
+        let start = unsafe {
+            if compact {
+                let fine = bucket.slots.as_ptr().cast::<u16>();
+                let coarse = bucket.coarse as *const u32;
+                *coarse.add(b >> 8) + *fine.add(b) as u32
+            } else {
+                *bucket.slots.as_ptr().cast::<u32>().add(b)
+            }
+        };
         // Walked as a slice iterator, not an index: the indexed form reloads
         // the slice length and redoes the bounds check every step, which cost
         // more than the comparison it guards. The average walk is 3 steps and
@@ -1096,12 +1134,58 @@ impl FragMap {
 
     #[cold]
     #[inline(never)]
-    fn build_bucket(&self) -> &'static [u32] {
-        self.bucket.get_or_init(|| {
+    fn build_bucket(&self) -> PreparedOffsetMap {
+        *self.bucket.get_or_init(|| {
             let Some(last) = self.frags.last() else {
-                return &[];
+                return PreparedOffsetMap {
+                    slots: &[],
+                    coarse: 0,
+                };
             };
             let nb = (last.in_off as usize >> FRAG_BUCKET_SHIFT) + 1;
+            if self.compact_bucket {
+                const BLOCK_BUCKETS: usize = 256;
+                let nc = nb.div_ceil(BLOCK_BUCKETS);
+                let mut fine: Vec<u16> = Vec::with_capacity(nb);
+                let mut coarse: Vec<u32> = Vec::with_capacity(nc);
+                let fine_slots = &mut fine.spare_capacity_mut()[..nb];
+                let coarse_slots = &mut coarse.spare_capacity_mut()[..nc];
+                let mut fi = 0usize;
+                let mut base = 0usize;
+                for bi in 0..nb {
+                    let lim = (bi as u64) << FRAG_BUCKET_SHIFT;
+                    // SAFETY: identical monotone walk to the wide builder.
+                    let rest = unsafe { self.frags.get_unchecked(fi + 1..) };
+                    for f in rest {
+                        if (f.in_off as u64) > lim {
+                            break;
+                        }
+                        fi += 1;
+                    }
+                    if bi.is_multiple_of(BLOCK_BUCKETS) {
+                        base = fi;
+                        coarse_slots[bi / BLOCK_BUCKETS].write(fi as u32);
+                    }
+                    let delta = fi - base;
+                    // Each bucket spans 64 input bytes and a block spans 256
+                    // buckets. Valid merge fragments start at distinct byte
+                    // offsets, so even one-byte fragments contribute at most
+                    // 16,384 indices within a block.
+                    debug_assert!(delta <= u16::MAX as usize);
+                    fine_slots[bi].write(delta as u16);
+                }
+                // SAFETY: every fine and coarse slot was initialized above.
+                unsafe {
+                    fine.set_len(nb);
+                    coarse.set_len(nc);
+                }
+                let fine = Vec::leak(fine);
+                let coarse = Vec::leak(coarse);
+                return PreparedOffsetMap {
+                    slots: bytemuck::cast_slice(fine),
+                    coarse: coarse.as_ptr() as usize,
+                };
+            }
             // Every slot is assigned below. Write through spare capacity so
             // the allocator does not zero the index immediately before this
             // pass overwrites it.
@@ -1126,7 +1210,10 @@ impl FragMap {
             }
             // SAFETY: the loop writes each of the `nb` spare slots exactly once.
             unsafe { bucket.set_len(nb) };
-            Vec::leak(bucket)
+            PreparedOffsetMap {
+                slots: bytemuck::cast_slice(Vec::leak(bucket)),
+                coarse: 0,
+            }
         })
     }
 }
@@ -1494,4 +1581,36 @@ pub struct EhFrames {
     /// Total output .eh_frame size (including the 4-byte terminator).
     pub size: u64,
     pub fde_count: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FragMap, MergeFrag};
+
+    #[test]
+    fn compact_fragment_radix_matches_wide_across_blocks() {
+        // One-byte fragments are the maximum possible fine-index density.
+        // Crossing 65,536 fragments also proves that a compact block's u16
+        // delta is combined with, rather than truncating, its u32 base.
+        let frags: Vec<MergeFrag> = (0..70_000u32)
+            .map(|i| MergeFrag {
+                in_off: i,
+                out_off: i.wrapping_mul(3),
+                len: 1,
+                owned: true,
+            })
+            .collect();
+        let wide = FragMap::new(0, Box::leak(frags.clone().into_boxed_slice()), false);
+        let compact = FragMap::new(0, Box::leak(frags.into_boxed_slice()), true);
+
+        for offset in 0..70_000u64 {
+            assert_eq!(
+                compact.map_offset(offset).unwrap(),
+                wide.map_offset(offset).unwrap(),
+                "offset {offset}",
+            );
+        }
+        assert!(compact.map_offset(70_000).is_err());
+        assert!(wide.map_offset(70_000).is_err());
+    }
 }

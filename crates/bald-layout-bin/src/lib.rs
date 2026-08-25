@@ -1784,6 +1784,10 @@ struct PreDedupN<const OFFSETS: usize> {
     frag_tables: Vec<Option<&'static mut [MergeFrag]>>,
     shards: Vec<ShardDedup>,
     many_merge_frags: bool,
+    /// Use the two-level u16/u32 fragment radix for the giant duplicate-heavy
+    /// route selected by `long_compare`; ordinary maps keep the faster-to-build
+    /// flat u32 representation.
+    compact_merge_radix: bool,
 }
 
 struct ShardDedup {
@@ -1926,6 +1930,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
     let long_compare = representative_frags >= LONG_COMPARE_MIN_FRAGS && !unique_heavy;
     #[cfg(not(target_arch = "x86_64"))]
     let long_compare = false;
+    let compact_merge_radix = long_compare;
     let initial_table_capacity: Vec<usize> = representative_frags_by_name
         .iter()
         .map(|&n| {
@@ -2027,6 +2032,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
         frag_tables,
         shards,
         many_merge_frags,
+        compact_merge_radix,
     }
 }
 
@@ -4251,6 +4257,7 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         mut frag_tables,
         shards,
         many_merge_frags,
+        compact_merge_radix,
     } = pd;
 
     // Intern the canonical output names in first-occurrence (command-line)
@@ -4393,10 +4400,10 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
         placements[file_idx as usize][shndx as usize].offset = merge.len() as u64;
         let frags = frag_tables[rep as usize].expect("representative fragment table");
         merge.push(if rep as usize == si {
-            FragMap::new(sec_out[si], frags)
+            FragMap::new(sec_out[si], frags, compact_merge_radix)
         } else {
             debug_assert_eq!(sec_out[si], sec_out[rep as usize]);
-            FragMap::alias(sec_out[si], frags)
+            FragMap::alias(sec_out[si], frags, compact_merge_radix)
         });
     }
     fmark("merge_2cd");

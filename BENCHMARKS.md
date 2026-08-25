@@ -50,6 +50,60 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-25 (round 371): halve the giant merge-relocation radix
+
+Rainfrog's cold link writes a 1.45-GB executable and applies roughly 24 million
+relocations into mergeable debug sections. The 64-byte fragment-offset radix
+is the right lookup granularity, but its giant merge input creates about 14.8
+million `u32` slots: approximately 59 MB of lookup state competing with input,
+relocation, and output-page traffic in the write phase. Earlier experiments on
+ordinary maps correctly rejected a representation branch—the working sets were
+too small for the cache saving to repay it. Rainfrog is large enough to reverse
+that result.
+
+The already-established x86-64 route for at least 8 Mi representative,
+duplicate-heavy merge fragments now selects a two-level radix. Each fine slot
+is a `u16` delta from one `u32` base per 256 buckets, reducing the approximately
+59-MB fine table to 29.6 MB plus about 0.23 MB of bases. Other links retain the
+flat `u32` table. The proof for the narrow index is structural rather than
+corpus-specific: 256 64-byte buckets span 16,384 input bytes, and valid merge
+fragments begin at distinct byte offsets, so even one-byte fragments cannot
+overflow the delta. A 70,000-fragment unit test crosses the global `u16`
+boundary and checks every offset against the wide representation.
+
+With the final source shape held constant, 61 cold pairs measured
+candidate/control **0.98494 (0.97936-0.99379)**. After regenerating the shipping
+profile and comparing the source-matched PGO binary with exact round 370, 31
+cold pairs measured **0.97774 (0.97292-0.99854)**, or **2.23% lower latency**.
+The candidate binary SHA-256 is
+`510ea59389f9364397f83848f28bc5dde1d2785c14dc454ecbf8f5f6341467ad`;
+the profile SHA-256 is
+`13ee4a8b02fd2e229ecee122f3784f25601253428d88fc34502599ceb4373be4`.
+
+The complete 144-application cached-invocation screen linked 144/144 targets
+for five pairs. Its 135 non-LTO applications were neutral at 1.00448
+(0.98588-1.01512), and its nine full-LTO applications were neutral at 0.99753
+(0.97491-1.01636). Delta was the only individual interval barely above one;
+a dedicated 31-pair rerun was neutral at 1.00136 (0.98276-1.02080). Thus the
+intended Rainfrog route wins without a confirmed regression elsewhere.
+
+Several larger architectural experiments were measured and rejected. An
+ordinary `R_X86_64_32` shortcut was neutral-to-worse at 1.00477; constructing
+all merge radices before output regressed to 1.01210; doubling merge-dedup
+shards was neutral at 1.00093 over 41 pairs; anonymous output followed by one
+final `pwrite` regressed to 1.56595; and ordered 256-MB write waves regressed to
+1.11324. Moving the compact radix metadata behind a pointer or reconstructing
+the bases from one packed allocation also erased most of the win, so the hot
+descriptor remains inline and 24 bytes.
+
+The exact one-worker instruction gate against round 370 passed all seven rows,
+ranging from -1.25% to +0.57%. `scripts/test-all.sh --full` is green: native,
+AArch64, RISC-V, and PE differential tests; every available 20-second fuzzer;
+the full incremental soak; byte-identical self-hosting; and the executable
+corpus all passed. Mach-O execution and SDK-dependent cases remain explicit
+Linux-host skips. The four final raw reports are durable under
+`/home/user/reference/bald-captured-apps/reports/session-20260824`.
+
 ## Update - 2026-08-25 (round 370): prefault the moderate GC outputs missed by the synthetic gate
 
 Restoring the full application corpus exposed a large hole between the compact
