@@ -3859,37 +3859,7 @@ pub fn bin_finish(
     core: BinCore,
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
-    let BinCore {
-        outsecs,
-        placements,
-        script_plans,
-        merge_inputs,
-        property_inputs,
-        riscv_attribute_inputs,
-        priority_inputs,
-        link_order_inputs,
-        stack_exec,
-        has_eh_frame,
-        prescanned,
-    } = core;
-    finish_bin(
-        files,
-        resolution,
-        opts,
-        deletions,
-        outsecs,
-        placements,
-        script_plans,
-        merge_inputs,
-        property_inputs,
-        riscv_attribute_inputs,
-        priority_inputs,
-        link_order_inputs,
-        stack_exec,
-        has_eh_frame,
-        prescanned,
-        merge_roots,
-    )
+    finish_bin(files, resolution, opts, deletions, core, merge_roots)
 }
 
 /// The shared tail of binning: init/fini priority ordering, SHF_MERGE dedup,
@@ -4432,25 +4402,27 @@ fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
     Ok((many_merge_frags, merge_writes))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn finish_bin(
     files: &[FileRef],
     resolution: &Resolution,
     opts: &Options,
     deletions: &Deletions,
-    mut outsecs: OutSecs,
-    mut placements: Vec<&'static mut [Placement]>,
-    mut script_plans: Vec<ScriptSecPlan>,
-    merge_inputs: Vec<(u32, u32)>,
-    property_inputs: Vec<(u32, u32)>,
-    riscv_attribute_inputs: Vec<(u32, u32)>,
-    priority_inputs: Vec<(u32, u32)>,
-    link_order_inputs: Vec<(u32, u32)>,
-    stack_exec: bool,
-    has_eh_frame: bool,
-    prescanned: Option<PreDedup>,
+    core: BinCore,
     merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Bin> {
+    let BinCore {
+        mut outsecs,
+        mut placements,
+        mut script_plans,
+        merge_inputs,
+        property_inputs,
+        riscv_attribute_inputs,
+        priority_inputs,
+        link_order_inputs,
+        stack_exec,
+        has_eh_frame,
+        prescanned,
+    } = core;
     let relocatable = opts.relocatable;
     let build_id = opts.build_id.clone();
     let fdbg = std::env::var_os("BALD_BIN_STATS").is_some();
