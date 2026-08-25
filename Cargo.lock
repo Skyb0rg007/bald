@@ -473,6 +473,10 @@ dependencies = [
  "bald-input",
  "bald-layout-bin",
  "bald-layout-dyn",
+ "bald-layout-script-order",
+ "bald-layout-script-output",
+ "bald-layout-script-pass",
+ "bald-layout-script-state",
  "bald-layout-types",
  "bald-resolve",
  "bald-script",
@@ -686,6 +690,55 @@ dependencies = [
  "bald-elf",
  "bald-script",
  "bald-version-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-order"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-script-state",
+ "bald-layout-types",
+ "bald-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-output"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-layout-script-state",
+ "bald-layout-types",
+ "bald-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-pass"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-layout-bin",
+ "bald-layout-script-order",
+ "bald-layout-script-output",
+ "bald-layout-script-state",
+ "bald-layout-types",
+ "bald-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-state"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-layout-types",
+ "bald-script",
  "rustc-hash",
 ]
 

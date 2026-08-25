@@ -15,5 +15,9 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-layout-script-order = { path = "../bald-layout-script-order" }
+bald-layout-script-output = { path = "../bald-layout-script-output" }
+bald-layout-script-pass = { path = "../bald-layout-script-pass" }
 bald-resolve = { path = "../bald-resolve" }
 bald-script = { path = "../bald-script" }

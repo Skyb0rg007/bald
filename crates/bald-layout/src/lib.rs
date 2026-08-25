@@ -15,8 +15,10 @@ use bald_resolve::{Definition, Resolution};
 pub use bald_layout_types::*;
 
 mod relax;
-mod script;
+use bald_layout_script_pass as script;
 mod veneer;
+
+use script::section_rank;
 
 pub type InputSectionId = (u32, u32);
 pub type SectionFold = (InputSectionId, InputSectionId);
@@ -48,83 +50,6 @@ pub struct LayoutInputs<'a> {
     pub folds: &'a [SectionFold],
 }
 
-/// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
-/// Non-alloc sections (debug info) sort after everything loadable — the
-/// segment builder and address assigner rely on their being a strict suffix.
-fn section_rank(name: &[u8], flags: u64, sh_type: u32) -> u32 {
-    if flags & SHF_ALLOC == 0 {
-        return 100;
-    }
-    let w = flags & SHF_WRITE != 0;
-    let x = flags & SHF_EXECINSTR != 0;
-    match (w, x) {
-        (false, false) => match name {
-            // Loader metadata: read early by the dynamic loader, kept in the
-            // first R segment alongside the ELF and program headers, before
-            // .text (ranks 3–14).
-            b".interp" => 3,
-            n if n.starts_with(b".note") => 4,
-            b".hash" => 5,
-            b".gnu.hash" => 5,
-            b".dynsym" => 6,
-            b".dynstr" => 7,
-            n if n.starts_with(b".gnu.version") => 8,
-            b".rela.dyn" => 13,
-            b".rela.plt" => 13,
-            b".relr.dyn" => 13,
-            b".got" => 14,
-            // Read-only *program* data: placed in its own R segment AFTER
-            // .text (ranks 27–29, between .fini=26 and .init_array=30), which
-            // is the conventional linker layout. Merging .rodata into the
-            // leading metadata run (before .text) is legal but confuses debug
-            // tooling — valgrind reports "Can't make sense of .rodata section
-            // mapping" because it can't match .rodata to a post-text R segment.
-            b".gcc_except_table" => 28,
-            b".eh_frame_hdr" => 29,
-            b".eh_frame" => 29,
-            n if n == b".rodata" || n.starts_with(b".rodata.") => 27,
-            n if n.starts_with(b".gcc_except_table") => 28,
-            // Any other read-only alloc section is program data, not loader
-            // metadata: place it in the post-text R segment too (matching GNU
-            // ld's orphan placement) rather than before .text.
-            _ => 27,
-        },
-        (false, true) => match name {
-            b".init" => 20,
-            b".plt" => 21,
-            b".text" => 22,
-            b".fini" => 26,
-            _ => 24,
-        },
-        (true, _) => {
-            // TLS sections must be contiguous (they form the PT_TLS template
-            // image): .tdata directly followed by .tbss.
-            if flags & SHF_TLS != 0 {
-                if sh_type == SHT_NOBITS { 34 } else { 33 }
-            } else if sh_type == SHT_NOBITS {
-                40
-            } else {
-                match name {
-                    // The RELRO sections must stay contiguous and lead the
-                    // writable segment: the RELRO region spans from the first
-                    // to the last of them, so a stray one after .got.plt/.data
-                    // (e.g. .preinit_array landing in the default bucket) would
-                    // drag .got.plt into RELRO and, under lazy binding, make the
-                    // loader's first PLT write fault on a now-read-only page.
-                    b".preinit_array" => 29,
-                    b".init_array" => 30,
-                    b".fini_array" => 31,
-                    b".dynamic" => 32,
-                    b".data.rel.ro" => 32,
-                    b".got" => 32, // writable in dynamic executables
-                    b".got.plt" => 33,
-                    b".data" => 35,
-                    _ => 36,
-                }
-            }
-        }
-    }
-}
 
 /// Is this output section part of the RELRO region (read-only after the
 /// loader applies dynamic relocations)? `.got.plt` joins only under -z now.

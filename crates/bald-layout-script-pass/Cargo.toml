@@ -1,0 +1,15 @@
+[package]
+name = "bald-layout-script-pass"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-script-order = { path = "../bald-layout-script-order" }
+bald-layout-script-output = { path = "../bald-layout-script-output" }
+bald-layout-script-state = { path = "../bald-layout-script-state" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-script = { path = "../bald-script" }

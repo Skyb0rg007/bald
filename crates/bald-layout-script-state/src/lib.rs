@@ -1,0 +1,263 @@
+//! Shared linker-script layout state and expression environment.
+
+use rustc_hash::FxHashMap;
+
+use bald_layout_types::{OutputSection, Placement, ScriptSecPlan, Segment};
+use bald_script::{Env, Sections};
+
+pub struct LayoutEnv<'a> {
+    pub sc: &'a Sections,
+    pub dot: u64,
+    pub syms: &'a FxHashMap<Vec<u8>, u64>,
+    /// Where a false ASSERT goes while the walk is still iterating: the
+    /// verdict belongs to the pass that settles, not to a guess. `None`
+    /// where the addresses are already final, and a false ASSERT is the
+    /// error it reads as.
+    pub asserts: Option<&'a std::cell::RefCell<Vec<String>>>,
+    /// Symbols assigned earlier in the SAME section body, which are not in
+    /// `syms` yet: the body is walked in order, and `. = __start_init_stack
+    /// + THREAD_SIZE` in the kernel's `.data` reads one two statements
+    ///   above it. Consulted first, since it is the more recent value.
+    pub body: &'a FxHashMap<Vec<u8>, u64>,
+    pub outsecs: &'a [OutputSection],
+    pub placed: &'a [bool],
+    pub regions: &'a [Region],
+    /// Where each output section landed in the PREVIOUS pass, by name:
+    /// (address, load address, size). A script may refer to a section the
+    /// walk has not reached yet — `_data_load = LOADADDR(.data);` above the
+    /// `.data` description is the standard firmware idiom — and the answer
+    /// is the one the last pass produced, which is why the walk iterates to
+    /// a fixed point.
+    pub prev: &'a FxHashMap<Vec<u8>, (u64, u64, u64)>,
+    /// Symbols the LINK defines, which a script may read as freely as the
+    /// ones it assigns itself: `LONG(_start)` in a vector table, or
+    /// `ASSERT(_end < 0x8000, ...)`. Section-relative ones are held as
+    /// (output section, offset) so each pass reads the current address.
+    pub objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
+    /// Where `DATA_SEGMENT_RELRO_END` said the RELRO region ends, where
+    /// `DATA_SEGMENT_ALIGN` started the data segment, and how long the
+    /// region was on the previous pass.
+    pub relro_end: &'a std::cell::Cell<Option<(u64, u64)>>,
+    pub dataseg: &'a std::cell::Cell<Option<u64>>,
+    pub prev_relro_len: Option<u64>,
+    pub headers_size: u64,
+    pub page: u64,
+}
+
+/// A symbol defined by the link, as the script sees it.
+#[derive(Clone, Copy)]
+pub enum ObjSym {
+    /// Absolute value.
+    Abs(u64),
+    /// `outsecs[sec].addr + off`. The offset is where the defining input
+    /// section sat when the map was built, plus the symbol's own offset in
+    /// it — and the input section can still move, because a `. = <expr>` or
+    /// an `ALIGN` earlier in the same output section is measured against an
+    /// address the walk has not handed out yet. `refresh` re-reads it from
+    /// the placements at the start of each pass, which is what lets the
+    /// kernel's `. = srso_alias_untrain_ret | ...` converge.
+    Sec {
+        sec: u32,
+        off: u64,
+        file: u32,
+        shndx: u32,
+        val: u64,
+    },
+}
+
+impl ObjSym {
+    pub fn value(&self, outsecs: &[OutputSection]) -> u64 {
+        match *self {
+            ObjSym::Abs(v) => v,
+            ObjSym::Sec { sec, off, .. } => outsecs[sec as usize].addr.wrapping_add(off),
+        }
+    }
+}
+
+/// Re-read every section-relative symbol's offset from the current
+/// placements. Cheap: the map holds only the names a script's expressions
+/// mention.
+pub fn refresh_objsyms(
+    objsyms: &mut FxHashMap<Vec<u8>, ObjSym>,
+    placements: &[&'static mut [Placement]],
+) {
+    for sym in objsyms.values_mut() {
+        if let ObjSym::Sec {
+            sec,
+            off,
+            file,
+            shndx,
+            val,
+        } = sym
+            && let Some(p) = placements
+                .get(*file as usize)
+                .and_then(|f| f.get(*shndx as usize))
+            && p.out_sec == *sec
+        {
+            *off = p.offset + *val;
+        }
+    }
+}
+
+/// A `MEMORY` region while the walk is spending it.
+pub struct Region {
+    pub name: String,
+    pub origin: u64,
+    pub length: u64,
+    /// Next free address; the section that does not fit is an error, not an
+    /// overlap discovered at run time.
+    pub cursor: u64,
+}
+
+impl Env for LayoutEnv<'_> {
+    fn dot(&self) -> u64 {
+        self.dot
+    }
+    fn defers(&self, name: &str) -> bool {
+        // Only a name this script assigns somewhere. The walk iterates to a
+        // fixed point and compares the symbol values pass to pass, so a zero
+        // answered here is replaced — and noticed — on the next one.
+        self.sc.symbols().iter().any(|(n, _, _)| *n == name)
+    }
+    fn note_assert(&self, msg: &str) -> bool {
+        match self.asserts {
+            Some(seen) => {
+                seen.borrow_mut().push(msg.to_string());
+                false
+            }
+            None => true,
+        }
+    }
+    fn symbol(&self, name: &str) -> Option<u64> {
+        // A script assignment outranks an object's definition, as in ld.
+        if let Some(v) = self.body.get(name.as_bytes()) {
+            return Some(*v);
+        }
+        self.syms.get(name.as_bytes()).copied().or_else(|| {
+            self.objsyms
+                .get(name.as_bytes())
+                .map(|s| s.value(self.outsecs))
+        })
+    }
+    fn section(&self, name: &str) -> Option<(u64, u64)> {
+        self.outsecs
+            .iter()
+            .zip(self.placed)
+            .find(|(o, p)| **p && o.name == name.as_bytes())
+            .map(|(o, _)| (o.addr, o.size))
+            .or_else(|| self.prev.get(name.as_bytes()).map(|&(a, _, sz)| (a, sz)))
+            // A forward reference on the first pass: zero now, the real
+            // address on the next one. `assign` checked the name exists.
+            .or(Some((0, 0)))
+    }
+    fn section_lma(&self, name: &str) -> Option<u64> {
+        self.outsecs
+            .iter()
+            .zip(self.placed)
+            .find(|(o, p)| **p && o.name == name.as_bytes())
+            .map(|(o, _)| o.lma)
+            .or_else(|| self.prev.get(name.as_bytes()).map(|&(_, lma, _)| lma))
+            .or(Some(0))
+    }
+    fn note_relro_end(&self, raw: u64, rounded: u64) {
+        self.relro_end.set(Some((raw, rounded)));
+    }
+    fn note_data_segment(&self, addr: u64) {
+        self.dataseg.set(Some(addr));
+    }
+    fn relro_len(&self) -> Option<u64> {
+        self.prev_relro_len
+    }
+    fn region(&self, name: &str) -> Option<(u64, u64)> {
+        let name = self.sc.region_of(name);
+        self.regions
+            .iter()
+            .find(|r| r.name == name)
+            .map(|r| (r.origin, r.length))
+    }
+    fn section_align(&self, name: &str) -> Option<u64> {
+        self.outsecs
+            .iter()
+            .find(|o| o.name == name.as_bytes())
+            .map(|o| o.align)
+    }
+    fn headers_size(&self) -> u64 {
+        self.headers_size
+    }
+    fn max_page_size(&self) -> u64 {
+        self.page
+    }
+    fn common_page_size(&self) -> u64 {
+        0x1000
+    }
+}
+
+/// Script and symbol inputs shared by replacing and INSERT layout walks.
+#[derive(Clone, Copy)]
+pub struct ScriptLayoutInputs<'a> {
+    pub sections: &'a Sections,
+    pub order: &'a [u32],
+    pub script_dots: &'a [(u32, u32, u64)],
+    pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
+    // The PROVIDE names that took effect: something referenced them and
+    // nothing else defined them. A PROVIDE nobody needs is never evaluated,
+    // as in ld — which is what lets a script write `PROVIDE(a = b)` where `b`
+    // does not exist in this configuration.
+    pub provided_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    pub base: u64,
+    pub page: u64,
+}
+
+pub type LayoutPassState = (usize, Vec<(u64, u64)>, FxHashMap<Vec<u8>, u64>);
+
+pub type PassResult = (
+    Vec<Segment>,
+    u64,
+    u64,
+    FxHashMap<Vec<u8>, u64>,
+    // (data segment start, RELRO content end, RELRO region end).
+    Option<(u64, u64, u64)>,
+    // What replaying the script's section bodies produced this pass.
+    Replayed,
+    // (name, origin, length, bytes spent) per MEMORY region.
+    Vec<(String, u64, u64, u64)>,
+    // ASSERTs that were false this pass. Only the settled pass's verdict
+    // counts: an earlier one is reading addresses the walk has not finished
+    // deciding, and the kernel's SRSO alias check is false on every pass but
+    // the last.
+    Vec<String>,
+);
+
+/// The bytes and marks a pass's replay of the script's sections produced.
+#[derive(Default)]
+pub struct Replayed {
+    pub dots: Vec<(u32, u32, u64)>,
+    pub data: Vec<(u32, u32, u64, u8)>,
+    pub fills: Vec<bald_layout_types::ScriptWrite>,
+    /// (output section, offset) of the common symbols' block.
+    pub commons_base: Option<(u32, u64)>,
+}
+
+/// One command of the script, or one output section to place, in the order
+/// the walk meets them.
+pub enum Event {
+    /// Run script command `i` (an assignment, an assertion, or an output
+    /// section that placed nothing).
+    Command(usize),
+    /// Place output section `si`; `cmd` is the script command describing it,
+    /// or usize::MAX for an orphan.
+    Section(usize, usize),
+}
+
+pub struct PassInputs<'a> {
+    pub layout: ScriptLayoutInputs<'a>,
+    pub plans: &'a [ScriptSecPlan],
+    /// Per output section, the script command an orphan sits after (see
+    /// `order_keys`); -1 for "before the script's first section".
+    pub anchors: &'a [i64],
+    pub dots: &'a FxHashMap<u32, u64>,
+    pub previous_sections: &'a FxHashMap<Vec<u8>, (u64, u64, u64)>,
+    pub previous_relro_len: Option<u64>,
+    pub headers_size: u64,
+    pub assign_addresses: bool,
+}

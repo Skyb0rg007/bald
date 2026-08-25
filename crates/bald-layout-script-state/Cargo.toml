@@ -1,0 +1,11 @@
+[package]
+name = "bald-layout-script-state"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-script = { path = "../bald-script" }
