@@ -1,11 +1,12 @@
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use bald_elf::*;
-use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed, par_collect_ok};
+use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
 use bald_input_types::FileRef;
 use bald_layout_assign_finish::{FinishInputs, finish};
+use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::{Prepared, prepare};
 use bald_layout_assign_symbols::{
     GlobalPrep, collect_global_records, compact_global_records, prepare_globals,
@@ -717,209 +718,29 @@ pub fn assign_addresses(
             local_idxs.push(idxs);
         }
     }
-    // --- `--emit-relocs`: the entries themselves.
-    //
-    // Every relocation the link consumed is written out again, against the
-    // output's sections and symbols: r_offset becomes the address of the
-    // site, the symbol index points into the output symbol table, and a
-    // relocation against a section symbol carries the input section's
-    // position inside its output section in the addend. Section symbols do
-    // not otherwise exist in an executable's symbol table, so the ones these
-    // need are appended to the locals here, exactly as ld adds them.
-    let mut emit_relocs: Vec<(u32, u32, Vec<Rela>)> = Vec::new();
-    if !emit_reloc_secs.is_empty() && emit_symtab {
-        let n_file_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
-        // One STT_SECTION local per output section, in section-header order —
-        // minus the relocation sections this flag is creating, which ld does
-        // not name either and no record points at.
-        let named_sec = |i: u32| {
-            let osec = &outsecs[i as usize];
-            osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0
-        };
-        let section_syms: Vec<(Sym, &'static [u8])> = order
-            .iter()
-            .filter(|&&i| named_sec(i))
-            .map(|&i| {
-                (
-                    Sym {
-                        st_name: 0,
-                        st_info: (STB_LOCAL << 4) | STT_SECTION,
-                        st_other: 0,
-                        st_shndx: sec_shndx[i as usize],
-                        st_value: outsecs[i as usize].addr,
-                        st_size: 0,
-                    },
-                    // Named, as ld names them: a reader showing a relocation
-                    // against a section should print the section.
-                    outsecs[i as usize].name,
-                )
-            })
-            .collect();
-        // outsec index -> its section symbol's index in the output table.
-        let mut section_sym: Vec<u32> = vec![0; outsecs.len()];
-        for (k, &i) in order.iter().filter(|&&i| named_sec(i)).enumerate() {
-            section_sym[i as usize] = (1 + n_file_locals + k) as u32;
-        }
-        // gidx -> its slot among the globals, which follow every local.
-        let first_global_out = (1 + n_file_locals + section_syms.len()) as u32;
-        let mut global_sym: Vec<u32> = vec![0; resolution.globals.len()];
-        {
-            let mut slot = 0u32;
-            let mut assign = |gidx: usize, present: bool| {
-                if present {
-                    global_sym[gidx] = first_global_out + slot;
-                    slot += 1;
-                }
-            };
-            match &global_records {
-                GlobalRecords::General(records) => {
-                    for (gidx, r) in records.iter().enumerate() {
-                        assign(gidx, r.is_some());
-                    }
-                }
-                GlobalRecords::Fast(records) => {
-                    for (gidx, r) in records.iter().enumerate() {
-                        assign(gidx, r.is_some());
-                    }
-                }
-            }
-        }
-        // file -> the base of its locals, for the binary search below.
-        let mut local_base = Vec::with_capacity(local_chunks.len());
-        {
-            let mut at = 1u32;
-            for c in &local_chunks {
-                local_base.push(at);
-                at += c.len() as u32;
-            }
-        }
-        // One pass over the placements, in parallel per file, into a bucket
-        // per relocation section — rather than a scan of every section in the
-        // link once per output section, which is quadratic in a link with a
-        // hundred of them.
-        let slot_of: FxHashMap<u32, usize> = emit_reloc_secs
-            .iter()
-            .enumerate()
-            .map(|(k, &(_, target, _))| (target, k))
-            .collect();
-        let per_file: Vec<Vec<Vec<Rela>>> = par_collect_ok(
-            files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
-                let mut buckets: Vec<Vec<Rela>> = vec![Vec::new(); emit_reloc_secs.len()];
-                for (shndx, p) in placements[fi].iter().enumerate() {
-                    let Some(&slot) = slot_of.get(&p.out_sec) else {
-                        continue;
-                    };
-                    let sec_addr = outsecs[p.out_sec as usize].addr;
-                    // Relaxation moved this section's bytes about: a
-                    // surviving record points at where its instruction ended
-                    // up, and a record whose instruction is gone is dropped.
-                    let sec_dels = deletions.section(fi as u32, shndx as u32);
-                    for rela in obj.relas_for(shndx)? {
-                        if sec_dels.is_some_and(|sd| sd.erased(rela.r_offset)) {
-                            continue;
-                        }
-                        let r_offset = match sec_dels {
-                            Some(sd) => sd.remap(rela.r_offset),
-                            None => rela.r_offset,
-                        };
-                        // A call whose `jalr` relaxation removed is a `jal`
-                        // now, and that is what the record has to say: a
-                        // consumer applying a CALL_PLT to a single
-                        // instruction would write over what follows it.
-                        let rtype = match rela.rtype() {
-                            t @ (R_RISCV_CALL | R_RISCV_CALL_PLT)
-                                if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 4)) =>
-                            {
-                                let _ = t;
-                                R_RISCV_JAL
-                            }
-                            t => t,
-                        };
-                        let si = rela.sym() as usize;
-                        let (sym, extra) = if si == 0 {
-                            (0, 0)
-                        } else if si < obj.first_global {
-                            let local = &obj.symbols[si];
-                            let target = obj
-                                .sym_real_shndx(si)
-                                .and_then(|t| placements[fi].get(t as usize));
-                            // Where a reference into a merged section ended
-                            // up: the fragment map answers it, and the record
-                            // names the output section plus that offset.
-                            let merged = |in_off: i64| -> Option<(u32, i64)> {
-                                let tp = target?;
-                                let fm = &merge[tp.offset as usize];
-                                let addr = fm.map_addr(&outsecs, in_off.max(0) as u64).ok()?;
-                                Some((
-                                    section_sym[fm.outsec as usize],
-                                    addr as i64 - outsecs[fm.outsec as usize].addr as i64,
-                                ))
-                            };
-                            let in_merge = target.is_some_and(|tp| tp.out_sec == MERGE_SEC);
-                            let plain = target.filter(|tp| tp.out_sec < MERGE_SEC);
-                            if local.sym_type() == STT_SECTION {
-                                if in_merge {
-                                    // A section symbol's addend IS the offset
-                                    // into the section, so the mapping
-                                    // consumes it and the record carries the
-                                    // fragment's own place instead.
-                                    match merged(local.st_value as i64 + rela.r_addend) {
-                                        Some((sym, off)) => (sym, off - rela.r_addend),
-                                        None => (0, 0),
-                                    }
-                                } else {
-                                    match plain {
-                                        Some(tp) => {
-                                            (section_sym[tp.out_sec as usize], tp.offset as i64)
-                                        }
-                                        None => (0, 0),
-                                    }
-                                }
-                            } else {
-                                // A local that survived into the symbol table
-                                // keeps its own name; one that did not (a
-                                // compiler temporary) is described by its
-                                // section and its offset within it.
-                                match local_idxs
-                                    .get(fi)
-                                    .and_then(|idxs| idxs.binary_search(&(si as u32)).ok())
-                                {
-                                    Some(pos) => (local_base[fi] + pos as u32, 0),
-                                    None if in_merge => {
-                                        merged(local.st_value as i64).unwrap_or((0, 0))
-                                    }
-                                    None => match plain {
-                                        Some(tp) => (
-                                            section_sym[tp.out_sec as usize],
-                                            tp.offset as i64 + local.st_value as i64,
-                                        ),
-                                        None => (0, 0),
-                                    },
-                                }
-                            }
-                        } else {
-                            let gidx = resolution.file_globals[fi][si - obj.first_global];
-                            (global_sym[gidx as usize], 0)
-                        };
-                        buckets[slot].push(Rela {
-                            r_offset: sec_addr + p.offset + r_offset,
-                            r_info: ((sym as u64) << 32) | rtype as u64,
-                            r_addend: rela.r_addend + extra,
-                        });
-                    }
-                }
-                Ok(buckets)
-            }),
-        )?;
-        // Concatenate each bucket in command-line order, which is the order
-        // ld emits them in.
-        for (slot, &(rela_sec, target, count)) in emit_reloc_secs.iter().enumerate() {
-            let mut entries: Vec<Rela> = Vec::with_capacity(count);
-            for file in &per_file {
-                entries.extend_from_slice(&file[slot]);
-            }
-            emit_relocs.push((rela_sec, target, entries));
-        }
+    let global_present: Vec<bool> = match &global_records {
+        GlobalRecords::General(records) => records.iter().map(Option::is_some).collect(),
+        GlobalRecords::Fast(records) => records.iter().map(Option::is_some).collect(),
+    };
+    let EmitRelocOutput {
+        emit_relocs,
+        section_syms,
+    } = build_emit_relocs(EmitRelocInputs {
+        files,
+        resolution,
+        deletions,
+        emit_reloc_secs: &emit_reloc_secs,
+        emit_symtab,
+        outsecs: &outsecs,
+        order: &order,
+        sec_shndx: &sec_shndx,
+        local_chunks: &local_chunks,
+        local_idxs: &local_idxs,
+        global_present: &global_present,
+        placements: &placements,
+        merge: &merge,
+    })?;
+    if let Some(section_syms) = section_syms {
         local_chunks.push(Box::leak(section_syms.into_boxed_slice()));
         local_idxs.push(&[]);
     }

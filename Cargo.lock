@@ -731,6 +731,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-finish",
+ "bald-layout-assign-relocs",
  "bald-layout-assign-sections",
  "bald-layout-assign-symbols",
  "bald-layout-bin",
@@ -755,6 +756,20 @@ dependencies = [
  "bald-layout-assign-symbols",
  "bald-layout-types",
  "bald-resolve",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-assign-relocs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-resolve",
+ "rayon",
  "rustc-hash",
 ]
 
