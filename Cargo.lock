@@ -49,6 +49,7 @@ dependencies = [
  "bald-reproduce",
  "bald-resolve",
  "bald-response",
+ "bald-timing",
  "bald-version-script",
  "bytemuck",
  "libc",
@@ -486,6 +487,15 @@ dependencies = [
 [[package]]
 name = "bald-sha256"
 version = "0.1.0"
+
+[[package]]
+name = "bald-timing"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "windows-sys",
+]
 
 [[package]]
 name = "bald-version-script"
