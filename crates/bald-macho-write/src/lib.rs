@@ -10,42 +10,52 @@ use bald_macho_core::*;
 use bald_macho_input::MachoObject;
 use bald_macho_reloc::*;
 
-pub fn resolve_cu_pointer(
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    oi: usize,
-    cu_bytes: &[u8],
-    field_off: usize,
-    reloc_at: &FxHashMap<i64, RelocationInfo>,
+struct CuResolver<'a> {
+    out_secs: &'a [OutSec],
+    placements: &'a [Vec<Option<Placement>>],
+    objects: &'a [MachoObject],
+    object_index: usize,
+    bytes: &'a [u8],
+    relocations: &'a FxHashMap<i64, RelocationInfo>,
     base: u64,
-) -> Option<u64> {
-    let obj = &objects[oi];
-    let r = *reloc_at.get(&(field_off as i64))?;
-    let addr = if r.is_extern() {
-        let sym = &obj.symbols[r.symbolnum() as usize];
-        if sym.is_defined_sect() {
-            let def = Def::Section {
-                obj: oi,
-                sect: obj.sym_sect[r.symbolnum() as usize] as usize,
-                value: sym.n_value,
-            };
-            final_addr(out_secs, placements, objects, def)
+}
+
+impl CuResolver<'_> {
+    fn resolve(&self, field_off: usize) -> Option<u64> {
+        let obj = &self.objects[self.object_index];
+        let r = *self.relocations.get(&(field_off as i64))?;
+        let addr = if r.is_extern() {
+            let sym = &obj.symbols[r.symbolnum() as usize];
+            if sym.is_defined_sect() {
+                let def = Def::Section {
+                    obj: self.object_index,
+                    sect: obj.sym_sect[r.symbolnum() as usize] as usize,
+                    value: sym.n_value,
+                };
+                final_addr(self.out_secs, self.placements, self.objects, def)
+            } else {
+                // Extern to an import (e.g. a personality) — handled via the GOT,
+                // not here.
+                return None;
+            }
         } else {
-            // Extern to an import (e.g. a personality) — handled via the GOT,
-            // not here.
-            return None;
-        }
-    } else {
-        // Non-extern: the field holds the in-object address; rebase it into the
-        // referenced section's output location.
-        let field_val = u64::from_le_bytes(cu_bytes[field_off..field_off + 8].try_into().ok()?);
-        let sect = (r.symbolnum() as usize).saturating_sub(1);
-        let in_sec = obj.sections.get(sect)?;
-        let out = section_out_addr(out_secs, placements, oi, sect)?;
-        out + (field_val.wrapping_sub(in_sec.addr))
-    };
-    Some(addr - base)
+            // Non-extern: the field holds the in-object address; rebase it into the
+            // referenced section's output location.
+            let field_val = u64::from_le_bytes(
+                self.bytes[field_off..field_off + 8].try_into().ok()?,
+            );
+            let sect = (r.symbolnum() as usize).saturating_sub(1);
+            let in_sec = obj.sections.get(sect)?;
+            let out = section_out_addr(
+                self.out_secs,
+                self.placements,
+                self.object_index,
+                sect,
+            )?;
+            out + (field_val.wrapping_sub(in_sec.addr))
+        };
+        Some(addr - self.base)
+    }
 }
 
 /// Build and write the `__unwind_info` section from every object's
@@ -91,12 +101,19 @@ pub fn write_unwind_info(
                 .iter()
                 .map(|r| (r.r_address as i64, *r))
                 .collect();
+            let resolver = CuResolver {
+                out_secs,
+                placements,
+                objects,
+                object_index: oi,
+                bytes: cu,
+                relocations: &reloc_at,
+                base,
+            };
             let n = (sec.size / 32) as usize;
             for e in 0..n {
                 let bebase = e * 32;
-                let Some(func_off) = resolve_cu_pointer(
-                    out_secs, placements, objects, oi, cu, bebase, &reloc_at, base,
-                ) else {
+                let Some(func_off) = resolver.resolve(bebase) else {
                     continue;
                 };
                 let length = u32::from_le_bytes(cu[bebase + 8..bebase + 12].try_into().unwrap());
@@ -116,17 +133,7 @@ pub fn write_unwind_info(
                     }
                 }
                 // LSDA (field +24): image offset of the exception table.
-                let lsda_off = resolve_cu_pointer(
-                    out_secs,
-                    placements,
-                    objects,
-                    oi,
-                    cu,
-                    bebase + 24,
-                    &reloc_at,
-                    base,
-                )
-                .map(|v| v as u32);
+                let lsda_off = resolver.resolve(bebase + 24).map(|v| v as u32);
                 if lsda_off.is_some() {
                     encoding |= UNWIND_HAS_LSDA;
                 }
@@ -222,29 +229,56 @@ fn intern_hashed(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8], h
     offset
 }
 
-pub fn build_symtab(
-    out_secs: &[OutSec],
-    sec_order: &[usize],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    common_syms: &[(Vec<u8>, u64, u8)],
-    import_syms: &[Vec<u8>],
-    import_ordinal: &FxHashMap<Vec<u8>, i64>,
-    globals: &FxHashMap<&[u8], Def>,
-    dylib: bool,
-    base: u64,
-    discard_locals: bool,
+pub struct SymtabInputs<'a, 'names> {
+    pub out_secs: &'a [OutSec],
+    pub sec_order: &'a [usize],
+    pub placements: &'a [Vec<Option<Placement>>],
+    pub objects: &'a [MachoObject],
+    pub common_syms: &'a [(Vec<u8>, u64, u8)],
+    pub import_syms: &'a [Vec<u8>],
+    pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,
+    pub globals: &'a FxHashMap<&'names [u8], Def>,
+    pub dylib: bool,
+    pub base: u64,
+    pub discard_locals: bool,
     // Emit a debug map (N_SO/N_OSO/N_FUN stabs) for objects carrying DWARF.
-    debug_map: bool,
+    pub debug_map: bool,
     // -exported_symbols_list: the only names that stay EXTERNAL. Anything
     // else defined here becomes a local symbol.
-    exported: Option<&[String]>,
+    pub exported: Option<&'a [String]>,
     // -unexported_symbols_list: names forced local whatever `exported` says.
-    unexported: Option<&[String]>,
+    pub unexported: Option<&'a [String]>,
     // -alias: (existing symbol, new name). Each becomes a second external
     // entry at the same address, so both names resolve to one definition.
-    aliases: &[(String, String)],
-) -> (Vec<Nlist64>, Vec<u8>, FxHashMap<Vec<u8>, u32>, u32, u32) {
+    pub aliases: &'a [(String, String)],
+}
+
+pub struct BuiltSymtab {
+    pub nlists: Vec<Nlist64>,
+    pub strtab: Vec<u8>,
+    pub import_index: FxHashMap<Vec<u8>, u32>,
+    pub nlocal: u32,
+    pub ndef: u32,
+}
+
+pub fn build_symtab(input: SymtabInputs<'_, '_>) -> BuiltSymtab {
+    let SymtabInputs {
+        out_secs,
+        sec_order,
+        placements,
+        objects,
+        common_syms,
+        import_syms,
+        import_ordinal,
+        globals,
+        dylib,
+        base,
+        discard_locals,
+        debug_map,
+        exported,
+        unexported,
+        aliases,
+    } = input;
     let mut nlists = Vec::new();
     let mut strtab = vec![0u8]; // index 0 is the empty string
     // One copy of each name. The debug map names every function a second
@@ -677,7 +711,13 @@ pub fn build_symtab(
             n_value: 0,
         });
     }
-    (nlists, strtab, import_index, nlocal, ndef)
+    BuiltSymtab {
+        nlists,
+        strtab,
+        import_index,
+        nlocal,
+        ndef,
+    }
 }
 
 /// 1-based output section number, given the section indices in the order the

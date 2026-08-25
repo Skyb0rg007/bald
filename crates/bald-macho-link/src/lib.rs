@@ -2188,23 +2188,29 @@ pub fn link(
     // Symbol table: defined externals, then undefined imports (contiguous for
     // the dysymtab index ranges). The indirect table references imports by
     // their symtab index.
-    let (nlists, strtab, import_index, nlocal, ndef) = build_symtab(
-        &out_secs,
-        &sec_order,
-        &placements,
-        &objects,
-        &common_syms,
-        &import_syms,
-        &import_set,
-        &globals,
+    let BuiltSymtab {
+        nlists,
+        strtab,
+        import_index,
+        nlocal,
+        ndef,
+    } = build_symtab(SymtabInputs {
+        out_secs: &out_secs,
+        sec_order: &sec_order,
+        placements: &placements,
+        objects: &objects,
+        common_syms: &common_syms,
+        import_syms: &import_syms,
+        import_ordinal: &import_set,
+        globals: &globals,
         dylib,
         base,
-        opts.discard_locals,
-        !opts.strip_debug,
-        opts.exported_symbols,
-        opts.unexported_symbols,
-        opts.aliases,
-    );
+        discard_locals: opts.discard_locals,
+        debug_map: !opts.strip_debug,
+        exported: opts.exported_symbols,
+        unexported: opts.unexported_symbols,
+        aliases: opts.aliases,
+    });
 
     // -map: written from here because this is the only place that has the
     // inputs, the final addresses and the placements at once.
