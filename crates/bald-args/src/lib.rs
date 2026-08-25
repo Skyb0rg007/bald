@@ -2812,22 +2812,26 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 let path = next(arg)?;
                 apply_linker_script(
                     path,
-                    &mut script_sections,
-                    &mut script_entry,
-                    &mut lib_dirs,
-                    &mut aux_hash,
-                    &mut script_format,
-                    &mut output_from_script,
-                    &mut startup_file,
-                    &mut undefined,
-                    &mut force_common,
-                    &mut inhibit_common,
-                    &mut version_text,
-                    &mut no_cross_refs,
-                    &mut inputs,
-                    as_needed,
-                    whole_archive,
-                    link_static,
+                    LinkerScriptState {
+                        sections: &mut script_sections,
+                        entry: &mut script_entry,
+                        lib_dirs: &mut lib_dirs,
+                        aux_hash: &mut aux_hash,
+                        format: &mut script_format,
+                        output: &mut output_from_script,
+                        startup: &mut startup_file,
+                        externs: &mut undefined,
+                        force_common: &mut force_common,
+                        inhibit_common: &mut inhibit_common,
+                        version_text: &mut version_text,
+                        no_cross_refs: &mut no_cross_refs,
+                        inputs: &mut inputs,
+                    },
+                    ScriptInputMode {
+                        as_needed,
+                        whole_archive,
+                        link_static,
+                    },
                 )?;
             }
             s if s.starts_with("--script=")
@@ -2840,22 +2844,26 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
                 };
                 apply_linker_script(
                     path,
-                    &mut script_sections,
-                    &mut script_entry,
-                    &mut lib_dirs,
-                    &mut aux_hash,
-                    &mut script_format,
-                    &mut output_from_script,
-                    &mut startup_file,
-                    &mut undefined,
-                    &mut force_common,
-                    &mut inhibit_common,
-                    &mut version_text,
-                    &mut no_cross_refs,
-                    &mut inputs,
-                    as_needed,
-                    whole_archive,
-                    link_static,
+                    LinkerScriptState {
+                        sections: &mut script_sections,
+                        entry: &mut script_entry,
+                        lib_dirs: &mut lib_dirs,
+                        aux_hash: &mut aux_hash,
+                        format: &mut script_format,
+                        output: &mut output_from_script,
+                        startup: &mut startup_file,
+                        externs: &mut undefined,
+                        force_common: &mut force_common,
+                        inhibit_common: &mut inhibit_common,
+                        version_text: &mut version_text,
+                        no_cross_refs: &mut no_cross_refs,
+                        inputs: &mut inputs,
+                    },
+                    ScriptInputMode {
+                        as_needed,
+                        whole_archive,
+                        link_static,
+                    },
                 )?;
             }
             // --subsystem <name>[:major[.minor]]> selects the Windows PE
@@ -3581,60 +3589,62 @@ fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
     Ok((name.trim().to_string(), rhs))
 }
 
-/// Read a `-T` linker script and apply all of it: the SECTIONS command and
-/// ENTRY/SEARCH_DIR here, its INPUT/GROUP entries into the input list at the
-/// position the option appeared.
-#[allow(clippy::too_many_arguments)]
-fn apply_linker_script(
-    path: &'static str,
-    sections: &mut Option<std::sync::Arc<bald_script::Sections>>,
-    entry: &mut Option<String>,
-    lib_dirs: &mut Vec<PathBuf>,
-    aux_hash: &mut u64,
-    format: &mut Option<String>,
-    output: &mut Option<String>,
-    startup: &mut Option<String>,
-    externs: &mut Vec<String>,
-    force_common: &mut bool,
-    inhibit_common: &mut bool,
-    version_text: &mut Vec<String>,
-    no_cross_refs: &mut Vec<(bool, Vec<Vec<u8>>)>,
-    inputs: &mut Vec<Input>,
+/// Parser outputs a linker script can update in place.
+struct LinkerScriptState<'a> {
+    sections: &'a mut Option<std::sync::Arc<bald_script::Sections>>,
+    entry: &'a mut Option<String>,
+    lib_dirs: &'a mut Vec<PathBuf>,
+    aux_hash: &'a mut u64,
+    format: &'a mut Option<String>,
+    output: &'a mut Option<String>,
+    startup: &'a mut Option<String>,
+    externs: &'a mut Vec<String>,
+    force_common: &'a mut bool,
+    inhibit_common: &'a mut bool,
+    version_text: &'a mut Vec<String>,
+    no_cross_refs: &'a mut Vec<(bool, Vec<Vec<u8>>)>,
+    inputs: &'a mut Vec<Input>,
+}
+
+/// Positional input flags in effect where the script appeared.
+#[derive(Clone, Copy)]
+struct ScriptInputMode {
     as_needed: bool,
     whole_archive: bool,
     link_static: bool,
+}
+
+/// Read a `-T` linker script and apply all of it: the SECTIONS command and
+/// ENTRY/SEARCH_DIR here, its INPUT/GROUP entries into the input list at the
+/// position the option appeared.
+fn apply_linker_script(
+    path: &'static str,
+    mut state: LinkerScriptState<'_>,
+    mode: ScriptInputMode,
 ) -> Result<()> {
-    match load_linker_script(
-        path,
-        sections,
-        entry,
-        lib_dirs,
-        aux_hash,
-        format,
-        output,
-        startup,
-        externs,
-        force_common,
-        inhibit_common,
-        version_text,
-        no_cross_refs,
-    )? {
+    match load_linker_script(path, &mut state)? {
         ScriptInputs::None => {}
         // A file list and nothing else: hand the script itself to the input
         // expansion, which resolves the entries the way GNU ld does (script
         // directory, then the search path) and keeps AS_NEEDED scoped.
-        ScriptInputs::WholeScript => inputs.push(Input {
+        ScriptInputs::WholeScript => state.inputs.push(Input {
             kind: InputKind::File(path),
             direct: false,
-            as_needed,
+            as_needed: mode.as_needed,
             weak: false,
-            whole_archive,
-            link_static,
+            whole_archive: mode.whole_archive,
+            link_static: mode.link_static,
             binary: false,
             lazy: false,
         }),
         ScriptInputs::Entries(entries) => {
-            push_script_inputs(entries, path, inputs, whole_archive, link_static)
+            push_script_inputs(
+                entries,
+                path,
+                state.inputs,
+                mode.whole_archive,
+                mode.link_static,
+            )
         }
     }
     Ok(())
@@ -3654,28 +3664,13 @@ enum ScriptInputs {
 
 /// Read and parse a `-T` linker script, applying everything in it that is
 /// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
-#[allow(clippy::too_many_arguments)]
-fn load_linker_script(
-    path: &str,
-    sections: &mut Option<std::sync::Arc<bald_script::Sections>>,
-    entry: &mut Option<String>,
-    lib_dirs: &mut Vec<PathBuf>,
-    aux_hash: &mut u64,
-    format: &mut Option<String>,
-    output: &mut Option<String>,
-    startup: &mut Option<String>,
-    externs: &mut Vec<String>,
-    force_common: &mut bool,
-    inhibit_common: &mut bool,
-    version_text: &mut Vec<String>,
-    no_cross_refs: &mut Vec<(bool, Vec<Vec<u8>>)>,
-) -> Result<ScriptInputs> {
+fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Result<ScriptInputs> {
     note_aux_file(path);
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read linker script {path}: {e}"))?;
     // Like a version script: the null-link fast path must re-link when the
     // script's CONTENT changes, not only when its name does.
-    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
+    *state.aux_hash = state.aux_hash.rotate_left(9) ^ fnv1a(text.as_bytes());
     // `INCLUDE "file"` resolves against the including script's directory,
     // then the -L search path, as GNU ld resolves it. Included content is
     // folded into the aux hash too, so editing one re-links.
@@ -3683,7 +3678,7 @@ fn load_linker_script(
         .parent()
         .unwrap_or(Path::new("."))
         .to_path_buf();
-    let dirs = lib_dirs.clone();
+    let dirs = state.lib_dirs.clone();
     let included = std::cell::RefCell::new(Vec::<u64>::new());
     let load = |name: &str| -> std::result::Result<String, String> {
         let direct = dir.join(name);
@@ -3704,32 +3699,32 @@ fn load_linker_script(
     let script = bald_script::Script::parse_with(&text, Some(&load))
         .map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
     for h in included.into_inner() {
-        *aux_hash = aux_hash.rotate_left(9) ^ h;
+        *state.aux_hash = state.aux_hash.rotate_left(9) ^ h;
     }
     let has_sections = script.sections.is_some();
     if let Some(new) = script.sections {
-        if sections.is_some() {
+        if state.sections.is_some() {
             bail!("{path}: a second linker script with a SECTIONS command");
         }
-        *sections = Some(std::sync::Arc::new(new));
+        *state.sections = Some(std::sync::Arc::new(new));
     }
     if let Some(e) = script.entry {
-        entry.get_or_insert(e);
+        state.entry.get_or_insert(e);
     }
     for dir in script.search_dirs {
-        lib_dirs.push(PathBuf::from(dir));
+        state.lib_dirs.push(PathBuf::from(dir));
     }
     if let Some(f) = script.output_format {
-        format.get_or_insert(f);
+        state.format.get_or_insert(f);
     }
     if let Some(o) = script.output {
-        output.get_or_insert(o);
+        state.output.get_or_insert(o);
     }
-    externs.extend(script.externs);
-    *force_common |= script.force_common;
-    *inhibit_common |= script.inhibit_common;
+    state.externs.extend(script.externs);
+    *state.force_common |= script.force_common;
+    *state.inhibit_common |= script.inhibit_common;
     for group in script.no_cross_refs {
-        no_cross_refs.push((
+        state.no_cross_refs.push((
             group.to_only,
             group.sections.into_iter().map(|s| s.into_bytes()).collect(),
         ));
@@ -3738,10 +3733,10 @@ fn load_linker_script(
         // Same grammar as --version-script, and it merges with one.
         bald_version_script::VersionScript::parse(&text)
             .map_err(|e| anyhow::anyhow!("{path}: VERSION: {e}"))?;
-        version_text.push(text);
+        state.version_text.push(text);
     }
     if let Some(file) = script.startup {
-        startup.get_or_insert(file);
+        state.startup.get_or_insert(file);
     }
     Ok(match (has_sections, script.inputs.is_empty()) {
         (_, true) => ScriptInputs::None,
