@@ -1,0 +1,14 @@
+[package]
+name = "bald-args-parse-c"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-script = { path = "../bald-args-script" }
+bald-args-state = { path = "../bald-args-state" }
+bald-args-types = { path = "../bald-args-types" }
+bald-args-values = { path = "../bald-args-values" }
+bald-elf = { path = "../bald-elf" }
+bald-script = { path = "../bald-script" }
+bald-version-script = { path = "../bald-version-script" }

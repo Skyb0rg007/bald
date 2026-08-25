@@ -60,9 +60,96 @@ name = "bald-args"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-parse-a",
+ "bald-args-parse-b",
+ "bald-args-parse-c",
+ "bald-args-script",
+ "bald-args-state",
+ "bald-args-types",
+ "bald-args-values",
  "bald-elf",
  "bald-script",
  "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-parse-a"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-script",
+ "bald-args-state",
+ "bald-args-types",
+ "bald-args-values",
+ "bald-elf",
+ "bald-script",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-parse-b"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-script",
+ "bald-args-state",
+ "bald-args-types",
+ "bald-args-values",
+ "bald-elf",
+ "bald-script",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-parse-c"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-script",
+ "bald-args-state",
+ "bald-args-types",
+ "bald-args-values",
+ "bald-elf",
+ "bald-script",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-script"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-types",
+ "bald-args-values",
+ "bald-script",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-state"
+version = "0.1.0"
+dependencies = [
+ "bald-args-types",
+ "bald-script",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-types"
+version = "0.1.0"
+dependencies = [
+ "bald-script",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-values"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-state",
+ "bald-args-types",
+ "bald-elf",
 ]
 
 [[package]]

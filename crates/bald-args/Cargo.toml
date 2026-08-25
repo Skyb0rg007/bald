@@ -5,6 +5,13 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-args-types = { path = "../bald-args-types" }
+bald-args-state = { path = "../bald-args-state" }
+bald-args-values = { path = "../bald-args-values" }
+bald-args-script = { path = "../bald-args-script" }
+bald-args-parse-a = { path = "../bald-args-parse-a" }
+bald-args-parse-b = { path = "../bald-args-parse-b" }
+bald-args-parse-c = { path = "../bald-args-parse-c" }
 bald-elf = { path = "../bald-elf" }
 bald-version-script = { path = "../bald-version-script" }
 bald-script = { path = "../bald-script" }

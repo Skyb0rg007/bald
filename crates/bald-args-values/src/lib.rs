@@ -1,0 +1,732 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use anyhow::{Context, Result, bail};
+use bald_args_state::ZOptions;
+use bald_args_types::*;
+use bald_elf::{
+    DF_1_GLOBAL, DF_1_INITFIRST, DF_1_INTERPOSE, DF_1_LOADFLTR, DF_1_NODEFLIB, DF_1_NODELETE,
+    DF_1_NODUMP, DF_1_NOOPEN, DF_1_ORIGIN, DF_ORIGIN,
+};
+
+/// Warnings issued so far. `--fatal-warnings` turns a non-zero count into a
+/// failed link, which only works if every warning goes through one place —
+/// so they do, including the ones the parallel phases raise.
+static WARNINGS: AtomicU64 = AtomicU64::new(0);
+
+/// Report something the link survived. Prefer this over `eprintln!`: a
+/// warning nobody counted cannot be made fatal.
+pub fn warn(what: std::fmt::Arguments) {
+    // -w/--no-warnings: not shown, and not counted either — a warning the
+    // link line asked not to hear about cannot be what --fatal-warnings
+    // fails on.
+    if QUIET.load(Ordering::Relaxed) {
+        return;
+    }
+    WARNINGS.fetch_add(1, Ordering::Relaxed);
+    eprintln!("bald: warning: {what}");
+}
+
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `-w`/`--no-warnings`: stop displaying (and counting) warnings.
+pub fn silence_warnings() {
+    QUIET.store(true, Ordering::Relaxed);
+}
+
+/// How many warnings the link has issued.
+pub fn warnings() -> u64 {
+    WARNINGS.load(Ordering::Relaxed)
+}
+
+/// `--error-limit`: how many messages of a list to print before saying how
+/// many more there were. Zero means all of them, as it does in lld.
+static ERROR_LIMIT: AtomicU64 = AtomicU64::new(20);
+
+pub fn set_error_limit(limit: usize) {
+    ERROR_LIMIT.store(limit as u64, Ordering::Relaxed);
+}
+
+/// Trim a list of diagnostics to the limit, adding the line that says what
+/// was left out. A build reading the first error does not want the other
+/// four thousand, and a build that does can ask with `--error-limit=0`.
+pub fn apply_error_limit(mut messages: Vec<String>) -> Vec<String> {
+    let limit = ERROR_LIMIT.load(Ordering::Relaxed) as usize;
+    if limit == 0 || messages.len() <= limit {
+        return messages;
+    }
+    let dropped = messages.len() - limit;
+    messages.truncate(limit);
+    messages.push(format!(
+        "too many errors emitted, stopping now (use --error-limit=0 to see all {dropped} more)"
+    ));
+    messages
+}
+
+/// One `--compress-sections` rule: the glob and what to do with what it
+/// matches.
+pub fn parse_compress_rule(text: &str) -> Result<(String, DebugCompress)> {
+    let (glob, scheme) = text
+        .rsplit_once('=')
+        .with_context(|| format!("--compress-sections={text}: expected <glob>=<scheme>"))?;
+    // lld takes a `:level` suffix; bald compresses at one level, chosen so
+    // the stream is deterministic, and says so rather than pretending to
+    // honour a number.
+    let (scheme, level) = match scheme.split_once(':') {
+        Some((s, l)) => (s, Some(l)),
+        None => (scheme, None),
+    };
+    if let Some(l) = level {
+        warn(format_args!(
+            "--compress-sections: level {l} ignored, bald compresses at one level"
+        ));
+    }
+    let scheme = match scheme {
+        "zlib" => DebugCompress::Zlib,
+        "zstd" => DebugCompress::Zstd,
+        "none" => DebugCompress::None,
+        other => bail!("--compress-sections: unknown scheme `{other}`"),
+    };
+    Ok((glob.to_string(), scheme))
+}
+
+/// Parse the argument of `--build-id=<style>`.
+/// `-b <format>`: `binary` embeds the following files; the ELF names this
+/// linker already reads are accepted; anything else is refused.
+pub fn check_input_format(name: &str) -> Result<bool> {
+    match name {
+        "binary" => Ok(true),
+        "default"
+        | "elf32-i386"
+        | "elf64-x86-64"
+        | "elf64-littleaarch64"
+        | "elf64-littleriscv"
+        | "elf64-x86-64-freebsd" => Ok(false),
+        other => bail!("-b {other}: unsupported input format"),
+    }
+}
+
+pub fn parse_orphan_handling(mode: &str) -> Result<OrphanHandling> {
+    Ok(match mode {
+        "place" => OrphanHandling::Place,
+        "warn" => OrphanHandling::Warn,
+        "error" => OrphanHandling::Error,
+        "discard" => OrphanHandling::Discard,
+        other => bail!("unknown --orphan-handling mode: {other}"),
+    })
+}
+
+pub fn check_package_metadata(text: &str) -> Result<()> {
+    let bytes = text.as_bytes();
+    let mut at = 0usize;
+    if json_value(bytes, &mut at, 0).is_none() || {
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        at != bytes.len()
+    } {
+        bail!("--package-metadata is not valid JSON: {text}");
+    }
+    Ok(())
+}
+
+/// One JSON value at `at`, advancing past it. `None` on anything malformed.
+pub fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
+    // A deeply nested payload is a mistake either way, and the recursion is
+    // the parser's own stack.
+    if depth > 64 {
+        return None;
+    }
+    while *at < b.len() && b[*at].is_ascii_whitespace() {
+        *at += 1;
+    }
+    let byte = *b.get(*at)?;
+    match byte {
+        b'{' | b'[' => {
+            let (close, is_object) = if byte == b'{' {
+                (b'}', true)
+            } else {
+                (b']', false)
+            };
+            *at += 1;
+            loop {
+                while *at < b.len() && b[*at].is_ascii_whitespace() {
+                    *at += 1;
+                }
+                if *b.get(*at)? == close {
+                    *at += 1;
+                    return Some(());
+                }
+                if is_object {
+                    while *at < b.len() && b[*at].is_ascii_whitespace() {
+                        *at += 1;
+                    }
+                    if *b.get(*at)? != b'"' {
+                        return None;
+                    }
+                    json_value(b, at, depth + 1)?;
+                    while *at < b.len() && b[*at].is_ascii_whitespace() {
+                        *at += 1;
+                    }
+                    if *b.get(*at)? != b':' {
+                        return None;
+                    }
+                    *at += 1;
+                }
+                json_value(b, at, depth + 1)?;
+                while *at < b.len() && b[*at].is_ascii_whitespace() {
+                    *at += 1;
+                }
+                match *b.get(*at)? {
+                    b',' => *at += 1,
+                    c if c == close => {
+                        *at += 1;
+                        return Some(());
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        b'"' => {
+            *at += 1;
+            loop {
+                match *b.get(*at)? {
+                    b'"' => {
+                        *at += 1;
+                        return Some(());
+                    }
+                    b'\\' => *at += 2,
+                    _ => *at += 1,
+                }
+            }
+        }
+        b't' | b'f' | b'n' => {
+            for word in [&b"true"[..], b"false", b"null"] {
+                if b[*at..].starts_with(word) {
+                    *at += word.len();
+                    return Some(());
+                }
+            }
+            None
+        }
+        b'-' | b'0'..=b'9' => {
+            let start = *at;
+            *at += 1;
+            while *at < b.len() && matches!(b[*at], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+            {
+                *at += 1;
+            }
+            (*at > start + usize::from(byte == b'-')).then_some(())
+        }
+        _ => None,
+    }
+}
+
+pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
+    Ok(match style {
+        "none" => None,
+        "md5" | "uuid" => Some(BuildId::Hash(16)),
+        s if s.starts_with("0x") || s.starts_with("0X") => {
+            let hex = &s[2..];
+            if hex.is_empty() || hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                bail!("--build-id={s}: expected an even-length hex string");
+            }
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            Some(BuildId::Hex(bytes))
+        }
+        // sha1 / fast / tree / anything else: a 20-byte content hash.
+        _ => Some(BuildId::Hash(20)),
+    })
+}
+
+/// GNU and lld both accept a long option with one dash or two; bald's arms
+/// each spell it one way, according to which linker's tradition the option
+/// comes from. This maps the other spelling onto the arm's, value and all,
+/// so a command line written for either linker works here.
+///
+/// The two tables are what they are because the arms are: an option whose
+/// arm is single-dash needs the double-dash spelling folded down, and one
+/// whose arm is double-dash needs the reverse. Getting a name into the wrong
+/// list turns a working option into "unknown flag", so the test that walks
+/// lld's whole `--help` guards this.
+pub fn canonical_option(arg: &'static str) -> Option<&'static str> {
+    /// Arms spelled with ONE dash: fold `--x` down to `-x`.
+    const TO_SINGLE: &[&str] = &[
+        "Bstatic",
+        "Bdynamic",
+        "Bshareable",
+        "Bsymbolic",
+        "Bsymbolic-functions",
+        "Bno-symbolic",
+        "Bgroup",
+        "dn",
+        "dy",
+        "call_shared",
+        "non_shared",
+        "pie",
+        "no-pie",
+        "nostdlib",
+        "plugin",
+        "shared",
+        "static",
+        "soname",
+        "init",
+        "fini",
+        "rpath",
+        "rpath-link",
+        "export-dynamic",
+        "EL",
+        "EB",
+        "Ttext",
+        "Tdata",
+        "Tbss",
+    ];
+    /// Arms spelled with TWO dashes: raise `-x` to `--x`, which is how GNU
+    /// spells most of these on a real command line.
+    const TO_DOUBLE: &[&str] = &[
+        "defsym",
+        "whole-archive",
+        "no-whole-archive",
+        "start-group",
+        "end-group",
+        "as-needed",
+        "no-as-needed",
+        "version-script",
+        "dynamic-list",
+        "gc-sections",
+        "no-gc-sections",
+        "print-map",
+        "strip-all",
+        "strip-debug",
+        "trace",
+        "verbose",
+        "warn-common",
+        "wrap",
+        "exclude-libs",
+        // NOT "undefined": ld64 spells `-undefined dynamic_lookup` with one
+        // dash and means something else entirely by it.
+        "icf",
+        "build-id",
+    ];
+    /// Values attached with `=` whose single-dash arm accepts them that way.
+    const ATTACHED_SINGLE: &[&str] = &[
+        "Ttext",
+        "Tdata",
+        "Tbss",
+        "Ttext-segment",
+        "hash-style",
+        "plugin-opt",
+    ];
+    if let Some(rest) = arg.strip_prefix("--") {
+        let (name, attached) = match rest.split_once('=') {
+            Some((name, _)) => (name, true),
+            None => (rest, false),
+        };
+        let fold = if attached {
+            ATTACHED_SINGLE.contains(&name)
+        } else {
+            TO_SINGLE.contains(&name)
+        };
+        return fold.then(|| &*String::leak(format!("-{rest}")));
+    }
+    let rest = arg.strip_prefix('-')?;
+    let name = rest.split('=').next().unwrap_or(rest);
+    TO_DOUBLE
+        .contains(&name)
+        .then(|| &*String::leak(format!("--{rest}")))
+}
+
+pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
+    match kw {
+        "execstack" => z.execstack = Some(true),
+        "noexecstack" => z.execstack = Some(false),
+        "relro" => z.relro = true,
+        "norelro" => z.relro = false,
+        "now" => z.now = true,
+        "pack-relative-relocs" => z.pack_relative_relocs = true,
+        "lazy" => z.now = false,
+        "defs" => z.no_undefined = true,
+        "undefs" => z.no_undefined = false,
+        "muldefs" => z.allow_multiple_def = true,
+        "nosectionheader" => z.no_section_headers = true,
+        "sectionheader" => z.no_section_headers = false,
+        s if s.starts_with("max-page-size=") => {
+            let v = parse_u64(&s["max-page-size=".len()..])
+                .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
+            // Must divide the non-PIE base address (0x400000) so p_vaddr and
+            // p_offset stay congruent modulo the page size.
+            if !v.is_power_of_two() || !(0x1000..=0x40_0000).contains(&v) {
+                bail!("-z max-page-size={v:#x}: must be a power of two between 4KiB and 4MiB");
+            }
+            z.max_page_size = Some(v);
+        }
+        // Bits the loader reads, and nothing for the linker to decide: the
+        // link line is asking for a promise about this object's lifetime,
+        // binding or search behaviour, and the tag carries it.
+        "global" => z.flags.dt_flags_1 |= DF_1_GLOBAL,
+        "initfirst" => z.flags.dt_flags_1 |= DF_1_INITFIRST,
+        "interpose" => z.flags.dt_flags_1 |= DF_1_INTERPOSE,
+        "loadfltr" => z.flags.dt_flags_1 |= DF_1_LOADFLTR,
+        "nodefaultlib" => z.flags.dt_flags_1 |= DF_1_NODEFLIB,
+        "nodelete" => z.flags.dt_flags_1 |= DF_1_NODELETE,
+        "nodlopen" => z.flags.dt_flags_1 |= DF_1_NOOPEN,
+        "nodump" => z.flags.dt_flags_1 |= DF_1_NODUMP,
+        // ld sets the old flag as well: a loader that predates DT_FLAGS_1
+        // still has to know it must expand $ORIGIN.
+        "origin" => {
+            z.flags.dt_flags_1 |= DF_1_ORIGIN;
+            z.flags.dt_flags |= DF_ORIGIN;
+        }
+        s if s.starts_with("stack-size=") => {
+            z.flags.stack_size = Some(
+                parse_u64(&s["stack-size=".len()..])
+                    .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?,
+            );
+        }
+        // Known, and nothing to do about them here: bald already lays code
+        // out in its own segment, refuses the relocations `-z text` is about,
+        // sizes pages from max-page-size alone, and takes the CET properties
+        // from the objects that carry them.
+        "separate-code"
+        | "noseparate-code"
+        | "text"
+        | "notext"
+        | "textoff"
+        | "ibt"
+        | "shstk"
+        | "execute-only"
+        | "rodynamic"
+        | "keep-text-section-prefix"
+        | "nokeep-text-section-prefix"
+        | "start-stop-gc"
+        | "nostart-stop-gc"
+        | "dynamic-undefined-weak"
+        | "nodynamic-undefined-weak"
+        | "norelro-nonalloc" => {}
+        s if s.starts_with("common-page-size=") || s.starts_with("cet-report=") => {}
+        // Anything else is a request nobody is acting on. ld says so rather
+        // than swallowing it, and a typo in a build script deserves the same.
+        other => warn(format_args!("-z {other} ignored")),
+    }
+    Ok(())
+}
+
+/// Parse a segment protection: some of `r`, `w`, `x`, or `-`/`none`.
+pub fn parse_prot(v: &str) -> Result<i32> {
+    if v == "-" || v.eq_ignore_ascii_case("none") {
+        return Ok(0);
+    }
+    let mut p = 0;
+    for c in v.chars() {
+        p |= match c {
+            'r' | 'R' => 1, // VM_PROT_READ
+            'w' | 'W' => 2, // VM_PROT_WRITE
+            'x' | 'X' => 4, // VM_PROT_EXECUTE
+            other => bail!("-segprot: {other:?} is not one of r, w, x"),
+        };
+    }
+    Ok(p)
+}
+
+pub fn parse_macho_platform(platform: &str) -> Result<u32> {
+    Ok(match platform.to_ascii_lowercase().as_str() {
+        "macos" => 1,
+        "ios" => 2,
+        "tvos" => 3,
+        "watchos" => 4,
+        "bridgeos" => 5,
+        "maccatalyst" | "mac-catalyst" | "ios-macabi" => 6,
+        "iossimulator" | "ios-simulator" => 7,
+        "tvossimulator" | "tvos-simulator" => 8,
+        "watchossimulator" | "watchos-simulator" => 9,
+        "driverkit" => 10,
+        "xros" | "visionos" => 11,
+        "xrsimulator" | "xros-simulator" | "visionos-simulator" => 12,
+        other => bail!("unknown Mach-O platform {other:?}"),
+    })
+}
+
+pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
+    let text = path.to_string_lossy();
+    let tail = text
+        .strip_prefix('=')
+        .or_else(|| text.strip_prefix("$SYSROOT"))
+        .or_else(|| text.strip_prefix("${SYSROOT}"));
+    let Some(tail) = tail else {
+        return path.to_path_buf();
+    };
+    match sysroot {
+        Some(root) => root.join(tail.trim_start_matches('/')),
+        // With no configured sysroot, GNU ld's marker denotes the host root.
+        None => PathBuf::from(format!("/{}", tail.trim_start_matches('/'))),
+    }
+}
+
+/// Parse a Mach-O dylib/version (`x[.y[.z]]`) into its packed form.
+///
+/// The encoding is 16 bits of major and 8 each of minor and patch, so the
+/// ranges are not the same and a value that overflows its field would silently
+/// corrupt the next one — `1.0.256` must be rejected, not wrapped.
+pub fn parse_dylib_version(v: &str) -> Result<u32> {
+    let mut parts = v.split('.');
+    let mut field = |max: u32, what: &str| -> Result<u32> {
+        match parts.next() {
+            None | Some("") => Ok(0),
+            Some(t) => {
+                let n: u32 = t.parse().map_err(|_| {
+                    anyhow::anyhow!("bad dylib version \"{v}\": {what} is not a number")
+                })?;
+                if n > max {
+                    bail!("bad dylib version \"{v}\": {what} must be 0..={max}");
+                }
+                Ok(n)
+            }
+        }
+    };
+    let major = field(0xffff, "major")?;
+    let minor = field(0xff, "minor")?;
+    let patch = field(0xff, "patch")?;
+    if parts.next().is_some() {
+        bail!("bad dylib version \"{v}\": expected at most x.y.z");
+    }
+    Ok((major << 16) | (minor << 8) | patch)
+}
+
+/// Accept a linker emulation name for one of bald's supported targets.
+pub fn check_emulation(emu: &str) -> Result<()> {
+    match emu {
+        "elf_x86_64" | "i386pep" | "aarch64linux" | "aarch64elf" | "elf64lriscv" | "elf_i386" => {
+            Ok(())
+        }
+        other => bail!("unsupported emulation {other} (x86-64/PE64, aarch64, riscv64, i386)"),
+    }
+}
+
+/// `--remap-inputs=<glob>=<file>`. The pattern may itself contain `=` only
+/// before the last one, which is the separator ld and lld both use.
+pub fn parse_remap_rule(rule: &str) -> Result<(String, String)> {
+    match rule.rsplit_once('=') {
+        Some((from, to)) if !from.is_empty() => Ok((from.to_string(), to.to_string())),
+        _ => bail!("--remap-inputs needs <glob>=<file>, not {rule:?}"),
+    }
+}
+
+pub fn parse_hash_style(style: &str) -> Result<HashStyle> {
+    Ok(match style {
+        "sysv" => HashStyle::Sysv,
+        "gnu" => HashStyle::Gnu,
+        "both" => HashStyle::Both,
+        _ => bail!("unknown hash style: {style}"),
+    })
+}
+
+pub fn parse_unresolved(mode: &str) -> Result<Unresolved> {
+    Ok(match mode {
+        "ignore-all" => Unresolved::IgnoreAll,
+        "report-all" => Unresolved::ReportAll,
+        "ignore-in-object-files" => Unresolved::IgnoreInObjectFiles,
+        "ignore-in-shared-libs" => Unresolved::IgnoreInSharedLibs,
+        other => bail!("unknown --unresolved-symbols mode: {other}"),
+    })
+}
+
+pub fn parse_section_start(spec: &str) -> Result<(String, u64)> {
+    let Some((name, addr)) = spec.split_once('=') else {
+        bail!("--section-start expects NAME=ADDRESS, got `{spec}`");
+    };
+    Ok((name.to_string(), parse_address(addr)?))
+}
+
+pub fn parse_memtag_mode(mode: &str) -> Result<MemtagMode> {
+    Ok(match mode {
+        "none" => MemtagMode::None,
+        "sync" => MemtagMode::Sync,
+        "async" => MemtagMode::Async,
+        other => bail!("--android-memtag-mode: expected none, sync or async, got {other}"),
+    })
+}
+
+pub fn parse_u64(val: &str) -> Result<u64, std::num::ParseIntError> {
+    if let Some(hex) = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16)
+    } else {
+        val.parse::<u64>()
+    }
+}
+
+pub fn parse_pe_size_pair(text: &str, option: &str) -> Result<(u64, Option<u64>)> {
+    let mut fields = text.split(',');
+    let reserve_text = fields.next().unwrap_or_default();
+    if reserve_text.is_empty() {
+        bail!("{option}: missing reserve size");
+    }
+    let reserve = parse_address(reserve_text)
+        .map_err(|_| anyhow::anyhow!("{option}: invalid reserve size `{reserve_text}`"))?;
+    let commit = match fields.next() {
+        Some("") => bail!("{option}: missing commit size after comma"),
+        Some(value) => Some(
+            parse_address(value)
+                .map_err(|_| anyhow::anyhow!("{option}: invalid commit size `{value}`"))?,
+        ),
+        None => None,
+    };
+    if fields.next().is_some() {
+        bail!("{option}: expected reserve[,commit]");
+    }
+    if commit.is_some_and(|commit| commit > reserve) {
+        bail!("{option}: commit size exceeds reserve size");
+    }
+    Ok((reserve, commit))
+}
+
+pub fn parse_pe_u16(text: &str, option: &str) -> Result<u16> {
+    let value = parse_address(text)
+        .map_err(|_| anyhow::anyhow!("{option}: invalid version component `{text}`"))?;
+    u16::try_from(value).map_err(|_| anyhow::anyhow!("{option}: value {value} exceeds 65535"))
+}
+
+pub fn parse_pe_alignment(text: &str, option: &str) -> Result<u32> {
+    let value =
+        parse_address(text).map_err(|_| anyhow::anyhow!("{option}: invalid alignment `{text}`"))?;
+    let value = u32::try_from(value)
+        .map_err(|_| anyhow::anyhow!("{option}: alignment {value} exceeds 32 bits"))?;
+    if value == 0 || !value.is_power_of_two() {
+        bail!("{option}: alignment must be a nonzero power of two");
+    }
+    Ok(value)
+}
+
+pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<(u16, u16)>)> {
+    let Some((name, version)) = text.split_once(':') else {
+        return Ok((text.to_string(), None));
+    };
+    if name.is_empty() || version.is_empty() {
+        bail!("--subsystem: expected name[:major[.minor]]");
+    }
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    if minor.contains('.') {
+        bail!("--subsystem: expected name[:major[.minor]]");
+    }
+    Ok((
+        name.to_string(),
+        Some((
+            parse_pe_u16(major, "--subsystem")?,
+            parse_pe_u16(minor, "--subsystem")?,
+        )),
+    ))
+}
+
+/// Parse `--defsym name=value`. We support an absolute integer value (the
+/// common form, e.g. `sym=0x1000` or `sym=42`); symbol-alias forms are not
+/// supported and reported rather than silently mishandled.
+/// The right-hand side of a `--defsym name=<rhs>`: either an absolute integer
+/// or the name of another symbol to alias.
+pub enum DefsymRhs {
+    Abs(u64),
+    Alias(String),
+}
+
+pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
+    let (name, val) = s
+        .split_once('=')
+        .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
+    let val = val.trim();
+    let rhs = match parse_u64(val) {
+        Ok(n) => DefsymRhs::Abs(n),
+        // A bare identifier is a symbol alias (name=other). Arithmetic
+        // expressions (name=other+4, etc.) are not supported and are rejected
+        // rather than silently mishandled.
+        Err(_) => {
+            let ident = !val.is_empty()
+                && val
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
+            if !ident {
+                anyhow::bail!(
+                    "--defsym {name}={val}: only an integer or a symbol name is supported"
+                );
+            }
+            DefsymRhs::Alias(val.to_string())
+        }
+    };
+    Ok((name.trim().to_string(), rhs))
+}
+
+pub fn check_oformat(name: &str) -> Result<bool> {
+    if name == "binary" {
+        return Ok(true);
+    }
+    if name.starts_with("elf64") || name.starts_with("elf32") || name == "default" {
+        return Ok(false);
+    }
+    bail!("--oformat {name} is not a format bald writes (try `binary` or an elf64-* name)")
+}
+
+/// A linker-script style address: hexadecimal with an 0x prefix, or decimal.
+pub fn parse_address(text: &str) -> Result<u64> {
+    let trimmed = text.trim();
+    let parsed = match trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => trimmed.parse::<u64>(),
+    };
+    parsed.map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))
+}
+
+/// Plain FNV-1a, for aux-input content folded into the args hash.
+pub fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    for &b in bytes {
+        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+pub fn print_help() {
+    println!(
+        "bald — a fast ELF linker
+
+USAGE: bald [OPTIONS] <objects/archives>...
+
+OPTIONS:
+    -o <file>       Output path (default: a.out)
+    -e <symbol>     Entry point symbol (default: _start)
+    -L <dir>        Add a library search directory
+    -l <name>       Link lib<name>.a from the search path (-l:file for exact)
+    -s              Omit the symbol table and debug info
+    -S              Omit debug info, keep the symbol table
+    -E, --export-dynamic  Export defined globals from the executable's dynsym
+    -rpath <dir>    Add a DT_RUNPATH loader search path (repeatable)
+    -u <symbol>     Enter an undefined reference (forces archive extraction)
+    -Bsymbolic[-functions]  Bind a shared library's own references directly
+    -init/-fini <sym>  Symbol for DT_INIT/DT_FINI (default: section address)
+    -Map <file>, -M Write/print a link map
+    --whole-archive Force-include every member of following archives
+    -Bstatic/-Bdynamic  Search following -l for .a-only / .so (positional)
+    --exclude-libs <libs|ALL>  Do not export symbols from these archives
+    --version-script <file>  Filter/version exported symbols (global/local)
+    -T, --script <file>  Linker script: SECTIONS lays the image out
+    --section-start=<name>=<addr>, -Ttext/-Tdata/-Tbss=<addr>  Place one section
+    --wrap <sym>    Redirect refs: sym→__wrap_sym, __real_sym→sym
+    --defsym <s=v>  Define symbol s (absolute integer, or an alias of another symbol)
+    --allow-multiple-definition  Keep the first of duplicated symbols
+    --no-undefined, -z defs  Error on undefined symbols in -shared links
+    -z max-page-size=<n>  Loadable-segment alignment
+    -Ttext-segment=<addr>  Load address of the first segment (non-PIE)
+    --stack/--heap reserve[,commit]  Set PE memory reservations
+    --file-alignment/--section-alignment <n>  Set PE layout alignment
+    --pdb <file>    Write a PE CodeView record and matching source-level PDB
+    --out-implib <file>  Write a PE import library for DLL exports
+    --output-def <file>  Write a module-definition file for DLL exports
+    --export <spec>      Export a PE symbol (also accepts /EXPORT:<spec>)
+    /DEF:<file>          Read exports from a PE module-definition file
+    --no-fork       Do not fork (fork hides teardown latency from the caller)
+    --stats         Print per-phase timing to stderr
+    -v, --version   Print version"
+    );
+}
