@@ -1532,24 +1532,36 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
                     (self.0, self.1)
                 }
             }
+            struct SymtabUnit<'a> {
+                entries: &'a [(Sym, &'static [u8])],
+                symbol_index: usize,
+                string_offset: usize,
+            }
             let view = TailView(sym_region.as_mut_ptr(), str_region.as_mut_ptr());
-            let mut units: Vec<(&[(Sym, &'static [u8])], usize, usize)> =
-                Vec::with_capacity(local_chunks.len() + global_meta.len());
+            let mut units = Vec::with_capacity(local_chunks.len() + global_meta.len());
             let (mut si, mut so) = (1usize, 1usize);
             for (i, chunk) in local_chunks.iter().enumerate() {
-                units.push((chunk, si, so));
+                units.push(SymtabUnit {
+                    entries: chunk,
+                    symbol_index: si,
+                    string_offset: so,
+                });
                 si += chunk.len();
                 so += local_meta[i];
             }
             for (i, chunk) in global_syms.chunks(gchunk).enumerate() {
-                units.push((chunk, si, so));
+                units.push(SymtabUnit {
+                    entries: chunk,
+                    symbol_index: si,
+                    string_offset: so,
+                });
                 si += chunk.len();
                 so += global_meta[i];
             }
-            units.par_iter().for_each(|&(entries, si, so)| {
+            units.par_iter().for_each(|unit| {
                 let (symp, strp) = view.ptrs();
-                let (mut si, mut so) = (si, so);
-                for &(mut sym, name) in entries {
+                let (mut si, mut so) = (unit.symbol_index, unit.string_offset);
+                for &(mut sym, name) in unit.entries {
                     sym.st_name = so as u32;
                     // SAFETY: unit ranges are disjoint by the prefix sums;
                     // each stays within the regions sized from the same
