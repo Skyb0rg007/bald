@@ -1518,6 +1518,10 @@ struct Chunk {
 /// an EMPTY template into all 8 slots (~450 bytes) at construction — plus
 /// copying it again when the parent `FileBin` moves into the arena — showed
 /// up as a per-file memcpy on the profile.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "inline storage avoids a measured heap allocation and copy for nearly every input file"
+)]
 enum Chunks {
     Inline([std::mem::MaybeUninit<Chunk>; Chunks::INLINE], usize),
     Spilled(Vec<Chunk>),
