@@ -3301,16 +3301,16 @@ fn finish_link_expanded(
             16
         });
     let write = || {
-        output::write(
-            &args.output,
-            &files,
-            &resolution,
-            &layout,
-            args.strip_all,
-            &args.dynamic_linker,
-            &debug_blobs,
-            layout_prepopulate,
-        )
+        output::write(output::WriteRequest {
+            path: &args.output,
+            files: &files,
+            resolution: &resolution,
+            layout: &layout,
+            strip_all: args.strip_all,
+            dynamic_linker: &args.dynamic_linker,
+            debug_blobs: &debug_blobs,
+            prepared_output: layout_prepopulate,
+        })
     };
     if let Some(workers) = write_workers {
         let pool = build_primed_route_pool(workers)?;

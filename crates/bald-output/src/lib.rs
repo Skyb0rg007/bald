@@ -116,20 +116,33 @@ pub fn write_binary_image(path: &Path, layout: &Layout) -> Result<()> {
     Ok(())
 }
 
-pub fn write(
-    path: &Path,
-    files: &[FileRef],
-    resolution: &Resolution,
-    layout: &Layout,
-    strip: bool,
-    interp_path: &str,
-    // Pre-compressed `.debug_*` section blobs (Chdr + zlib stream), keyed by
-    // output-section index. Empty unless --compress-debug-sections=zlib. The
-    // matching sections carry SHF_COMPRESSED in `layout` (sized to the blob),
-    // and `build_jobs` skips them, so nothing else writes those bytes.
-    debug_blobs: &[(u32, Vec<u8>)],
-    prepared_output: Option<LayoutPrepopulate>,
-) -> Result<()> {
+/// Inputs for materializing a completed ELF layout.
+pub struct WriteRequest<'a> {
+    pub path: &'a Path,
+    pub files: &'a [FileRef],
+    pub resolution: &'a Resolution,
+    pub layout: &'a Layout,
+    pub strip_all: bool,
+    pub dynamic_linker: &'a str,
+    /// Pre-compressed `.debug_*` section blobs (Chdr + zlib stream), keyed by
+    /// output-section index. Empty unless --compress-debug-sections=zlib. The
+    /// matching sections carry SHF_COMPRESSED in `layout` (sized to the blob),
+    /// and `build_jobs` skips them, so nothing else writes those bytes.
+    pub debug_blobs: &'a [(u32, Vec<u8>)],
+    pub prepared_output: Option<LayoutPrepopulate>,
+}
+
+pub fn write(request: WriteRequest<'_>) -> Result<()> {
+    let WriteRequest {
+        path,
+        files,
+        resolution,
+        layout,
+        strip_all: strip,
+        dynamic_linker: interp_path,
+        debug_blobs,
+        prepared_output,
+    } = request;
     let dbg = std::env::var_os("BALD_WRITE_STATS").is_some();
     let retained_merge_bytes = retained_merge_output_bytes(layout);
     let streaming_write = cfg!(target_os = "linux")
