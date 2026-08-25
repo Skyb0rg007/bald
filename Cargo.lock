@@ -372,6 +372,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-atoms"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-input",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-chained"
 version = "0.1.0"
 dependencies = [
@@ -448,6 +457,7 @@ name = "bald-macho-icf"
 version = "0.1.0"
 dependencies = [
  "bald-macho",
+ "bald-macho-atoms",
  "bald-macho-input",
  "rustc-hash",
 ]
