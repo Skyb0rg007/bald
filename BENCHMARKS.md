@@ -50,6 +50,54 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-25 (round 372): stop hashing the entire displaced-symbol history
+
+Restoring the 144-application corpus exposed a scale failure outside the giant
+merge workload. UV extracts 8,390 object files and resolution records 170,351
+positional demands displaced by later definitions. Dynamic layout needs only
+the tiny intersection of that history with names supplied by an explicit DSO;
+for UV the intersection is empty and the final event stream has only 319
+ordinary import events. Nevertheless, the old large-side intersection built
+an `FxHashMap` by hashing the full symbol name for all 170,351 history entries.
+That temporary map alone took about 35 ms. `shape.import-classify` took 38 ms,
+almost exactly matching the concurrently rebuilt unwind table and making the
+combined shape gate 39 ms.
+
+The large-side intersection now marks the history's already-dense resolution
+global indices in a temporary `Vec<bool>`, then scans the smaller DSO definition
+surface and resolves only those names. It also skips the second history walk
+when the intersection is empty and retains only relevant demand globals for
+the later definition-event pass. This is the same set intersection and event
+order with no new heuristic or semantic shortcut. On UV,
+`shape.import-classify` falls from about 38.2 to 1.7 ms and the concurrently
+limited shape gate from 39.1 to 20.0 ms; unwind collection becomes the new
+barrier.
+
+After a source-matched PGO retrain, 31 paired cold UV links measured
+candidate/control **0.97873 (0.94698-0.99229)**, or **2.13% lower latency**.
+The complete five-pair application screen linked 144/144 targets. Its 135
+non-LTO applications improved in aggregate to **0.98225
+(0.97074-0.99538)**; the nine full-LTO links were neutral at **0.99893
+(0.98917-1.02035)**. Jujutsu was the screen's sole individual interval above
+one, but a dedicated 31-pair rerun was neutral at **1.00613
+(0.96600-1.03736)**. Its phase timings independently show the intended work
+reduction (`shape.import-classify` 7.85 -> 1.09 ms), confirming the five-pair
+signal was noise rather than the new representation regressing its path.
+
+The exact source-matched PGO binary SHA-256 is
+`b26fa67ed4901fba80ebc27a53d74d3ce14ae0893c96fbe228f0a06975feb743`;
+the profile SHA-256 is
+`e4890d4f21f2ab711c68654e258e199be63b75ea57d4de5edd08fbb07f4f625f`.
+The one-worker instruction gate against round 371 passed all seven rows,
+ranging from -0.44% to +0.70%. `scripts/test-all.sh --full` is green,
+including 78 generated `--as-needed` semantic cases, native/AArch64/RISC-V/PE
+differentials, all available fuzzers, the incremental soak, byte-identical
+self-hosting, and the executable corpus. Mach-O execution and SDK-dependent
+cases remain explicit Linux-host skips. The UV, full-corpus, Jujutsu follow-up,
+and instruction-gate reports are durable under
+`/home/user/reference/bald-captured-apps/reports/session-20260824`; the exact
+binary is under `linkers/r372` in the same durable corpus root.
+
 ## Update - 2026-08-25 (round 371): halve the giant merge-relocation radix
 
 Rainfrog's cold link writes a 1.45-GB executable and applies roughly 24 million

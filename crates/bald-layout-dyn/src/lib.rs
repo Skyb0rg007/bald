@@ -1018,44 +1018,53 @@ pub fn build_dynamic_shape(
                     }
                 }
             } else if !after_ref.is_empty() {
-                let by_name: FxHashMap<&'static [u8], u32> = after_ref
-                    .iter()
-                    .map(|&(gidx, _)| (resolution.globals[gidx as usize].name, gidx))
-                    .collect();
+                // Histories can contain hundreds of thousands of displaced
+                // demands. Mark their already-dense global indices directly;
+                // hashing every full symbol name here made large archive
+                // links spend tens of milliseconds building a temporary map.
+                let mut in_after_ref = vec![false; resolution.globals.len()];
+                for &(gidx, _) in &after_ref {
+                    in_after_ref[gidx as usize] = true;
+                }
                 for dso in dsos {
                     for &name in dso.defs.keys() {
-                        if let Some(&gidx) = by_name.get(name) {
+                        if let Some(gidx) = resolution.lookup_idx(name)
+                            && in_after_ref[gidx as usize]
+                        {
                             relevant_globals.insert(gidx);
                         }
                     }
                 }
             }
-            historical_globals.extend(after_ref.iter().map(|&(global, _)| global));
-
-            for &(gidx, file) in &after_ref {
-                if !relevant_globals.contains(&gidx) {
-                    continue;
-                }
-                let g = &resolution.globals[gidx as usize];
-                regular_events.push((
-                    opts.file_input_indices
-                        .get(file as usize)
-                        .copied()
-                        .unwrap_or(0),
-                    RegularEvent::Demand(g.name, false),
-                ));
-            }
-            for &history in &resolution.positional_history {
-                if let bald_resolve::PositionalHistory::WeakDefinition { global, file } = history
-                    && relevant_globals.contains(&global)
-                {
+            if !relevant_globals.is_empty() {
+                for &(gidx, file) in &after_ref {
+                    if !relevant_globals.contains(&gidx) {
+                        continue;
+                    }
+                    historical_globals.insert(gidx);
+                    let g = &resolution.globals[gidx as usize];
                     regular_events.push((
                         opts.file_input_indices
                             .get(file as usize)
                             .copied()
                             .unwrap_or(0),
-                        RegularEvent::Definition(resolution.globals[global as usize].name),
+                        RegularEvent::Demand(g.name, false),
                     ));
+                }
+            }
+            if !relevant_globals.is_empty() {
+                for &history in &resolution.positional_history {
+                    if let bald_resolve::PositionalHistory::WeakDefinition { global, file } = history
+                        && relevant_globals.contains(&global)
+                    {
+                        regular_events.push((
+                            opts.file_input_indices
+                                .get(file as usize)
+                                .copied()
+                                .unwrap_or(0),
+                            RegularEvent::Definition(resolution.globals[global as usize].name),
+                        ));
+                    }
                 }
             }
 
