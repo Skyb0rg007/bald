@@ -1,0 +1,759 @@
+//! PE32+ executable and DLL writer for AMD64 and ARM64 COFF inputs.
+//!
+//! It resolves symbols and archives, deduplicates COMDATs, applies COFF
+//! relocations, and emits imports, exports, SEH metadata, TLS, base
+//! relocations, CodeView/PDB debugging information, and MinGW-compatible
+//! import-library side outputs.
+
+#![allow(dead_code)]
+
+use bald_pe_import as import;
+pub use bald_pe_write_types::ExportSymbol;
+
+use anyhow::{Context, Result, bail};
+use bald_coff::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+pub const SUBSYSTEM_CONSOLE: u16 = 3;
+pub const SUBSYSTEM_GUI: u16 = 2;
+
+pub const DEFAULT_FILE_ALIGN: u32 = 0x200;
+pub const DEFAULT_SECT_ALIGN: u32 = 0x1000;
+
+// Base-relocation entry types (.reloc).
+pub const IMAGE_REL_BASED_ABSOLUTE: u16 = 0;
+pub const IMAGE_REL_BASED_HIGHLOW: u16 = 3;
+pub const IMAGE_REL_BASED_DIR64: u16 = 10;
+
+pub fn validate_options<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    opts: &PeOptions,
+) -> Result<(u64, u64, bool, u64)> {
+    if !matches!(
+        opts.machine,
+        IMAGE_FILE_MACHINE_AMD64 | IMAGE_FILE_MACHINE_ARM64
+    ) {
+        bail!("unsupported PE machine {:#06x}", opts.machine);
+    }
+    for object in objects {
+        if object.header.machine != opts.machine {
+            bail!(
+                "{}: COFF machine {:#06x} does not match output machine {:#06x}",
+                object.name,
+                object.header.machine,
+                opts.machine
+            );
+        }
+    }
+    for import in imports {
+        if import.machine != opts.machine {
+            bail!(
+                "import `{}` from {} has COFF machine {:#06x}, but the output machine is {:#06x}",
+                import.name,
+                import.dll,
+                import.machine,
+                opts.machine
+            );
+        }
+    }
+    bald_coff::validate_fail_if_mismatch(objects)?;
+    let file_align = opts.file_alignment as u64;
+    let sect_align = opts.section_alignment as u64;
+    if !(0x200..=0x1_0000).contains(&opts.file_alignment) || !opts.file_alignment.is_power_of_two()
+    {
+        bail!("PE file alignment must be a power of two from 512 through 65536");
+    }
+    if !opts.section_alignment.is_power_of_two()
+        || opts.section_alignment < opts.file_alignment
+        || (opts.section_alignment < 0x1000 && opts.section_alignment != opts.file_alignment)
+    {
+        bail!(
+            "PE section alignment must be a power of two at least as large as file alignment; below 4096 they must be equal"
+        );
+    }
+    if opts.stack_commit > opts.stack_reserve {
+        bail!("PE stack commit size exceeds its reserve size");
+    }
+    if opts.heap_commit > opts.heap_reserve {
+        bail!("PE heap commit size exceeds its reserve size");
+    }
+    let arm64 = opts.machine == IMAGE_FILE_MACHINE_ARM64;
+    let thunk_size = if arm64 { 12 } else { 6 };
+    Ok((file_align, sect_align, arm64, thunk_size))
+}
+
+pub struct PeOptions {
+    pub image_base: u64,
+    pub subsystem: u16,
+    pub entry: String,
+    pub machine: u16,
+    pub file_alignment: u32,
+    pub section_alignment: u32,
+    pub stack_reserve: u64,
+    pub stack_commit: u64,
+    pub heap_reserve: u64,
+    pub heap_commit: u64,
+    pub os_version: (u16, u16),
+    pub image_version: (u16, u16),
+    pub subsystem_version: (u16, u16),
+    /// UTF-8 path stored in the CodeView RSDS record. `None` omits the PE
+    /// debug directory entirely.
+    pub pdb_path: Option<String>,
+    pub export_all_symbols: bool,
+    /// Explicit `/EXPORT:` specifications supplied by the command line.
+    pub exports: Vec<String>,
+    pub large_address_aware: bool,
+    pub allow_multiple_definition: bool,
+    /// Build a DLL (`-shared` / `/dll`): IMAGE_FILE_DLL, an export table, and
+    /// an optional (possibly empty) entry point.
+    pub dll: bool,
+    pub dll_name: String,
+}
+
+impl Default for PeOptions {
+    fn default() -> Self {
+        PeOptions {
+            image_base: 0x1_4000_0000,
+            subsystem: SUBSYSTEM_CONSOLE,
+            entry: "mainCRTStartup".into(),
+            machine: IMAGE_FILE_MACHINE_AMD64,
+            file_alignment: DEFAULT_FILE_ALIGN,
+            section_alignment: DEFAULT_SECT_ALIGN,
+            stack_reserve: 0x10_0000,
+            stack_commit: 0x1000,
+            heap_reserve: 0x10_0000,
+            heap_commit: 0x1000,
+            os_version: (6, 0),
+            image_version: (0, 0),
+            subsystem_version: (6, 0),
+            pdb_path: None,
+            export_all_symbols: false,
+            exports: Vec::new(),
+            large_address_aware: true,
+            allow_multiple_definition: false,
+            dll: false,
+            dll_name: "a.dll".into(),
+        }
+    }
+}
+
+/// Deterministic identity shared by the PE CodeView record and PDB stream 1.
+pub fn codeview_guid(objects: &[CoffObject], imports: &[ShortImport]) -> [u8; 16] {
+    let mut a = 0xcbf2_9ce4_8422_2325u64;
+    let mut b = 0x8422_2325_cbf2_9ce4u64;
+    let mut mix = |bytes: &[u8]| {
+        for &byte in bytes {
+            a = (a ^ byte as u64).wrapping_mul(0x100_0000_01b3);
+            b = (b ^ (byte as u64).rotate_left(1)).wrapping_mul(0x9e37_79b1_85eb_ca87);
+        }
+        a ^= bytes.len() as u64;
+        b ^= (bytes.len() as u64).rotate_left(32);
+    };
+    for object in objects {
+        for section in &object.sections {
+            mix(object.section_name(section));
+            mix(object.section_data(section));
+        }
+        for symbol in &object.symbols {
+            mix(object.symbol_name(symbol));
+            mix(&symbol.value.to_le_bytes());
+            mix(&symbol.section_number.to_le_bytes());
+        }
+    }
+    for import in imports {
+        mix(&import.machine.to_le_bytes());
+        mix(import.dll.as_bytes());
+        mix(import.name.as_bytes());
+        mix(import.import_name.as_bytes());
+        mix(&import.import_type.to_le_bytes());
+        mix(&import.name_type.to_le_bytes());
+        mix(&import.ordinal_or_hint.to_le_bytes());
+    }
+    let mut guid = [0u8; 16];
+    guid[..8].copy_from_slice(&a.to_le_bytes());
+    guid[8..].copy_from_slice(&b.to_le_bytes());
+    guid
+}
+
+pub struct ExportRequest {
+    /// Name visible to consumers in the DLL export table.
+    pub name: String,
+    /// Local COFF definition, or the `DLL.symbol` destination of a forwarder.
+    pub target: String,
+    /// `name=DLL.symbol` is a PE forwarder rather than a local symbol alias.
+    pub forwarder: bool,
+    pub ordinal: Option<u16>,
+    pub noname: bool,
+    pub data: bool,
+    pub private: bool,
+}
+
+/// Parse the common grammar used by command-line and `.drectve` `/EXPORT:`
+/// requests. Options after a comma (`DATA`, `NONAME`, `PRIVATE`, or an
+/// ordinal) do not change which COFF definition supplies an alias's RVA.
+pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
+    let spec_end = value
+        .iter()
+        .position(|&byte| byte == b',')
+        .unwrap_or(value.len());
+    let spec = &value[..spec_end];
+    let (name, target, aliased) = match spec.iter().position(|&byte| byte == b'=') {
+        Some(equal) => (&spec[..equal], &spec[equal + 1..], true),
+        None => (spec, spec, false),
+    };
+    if name.is_empty() || target.is_empty() {
+        bail!("{source}: /EXPORT directive has an empty public or target name");
+    }
+    // link.exe and LLD interpret an aliased target containing a dot as a
+    // forwarder even if a COFF definition happens to have that spelling. The
+    // final component is a symbol or `#ordinal`; the preceding portion names
+    // the destination module.
+    let forwarder = aliased && target.contains(&b'.');
+    if forwarder {
+        let dot = target.iter().rposition(|&byte| byte == b'.').unwrap();
+        if dot == 0 || dot + 1 == target.len() {
+            bail!("{source}: /EXPORT forwarder has an empty module or symbol");
+        }
+    }
+    let mut ordinal = None;
+    let mut noname = false;
+    let mut data = false;
+    let mut private = false;
+    if spec_end < value.len() {
+        for option in value[spec_end + 1..].split(|&byte| byte == b',') {
+            if option.eq_ignore_ascii_case(b"noname") {
+                noname = true;
+            } else if option.eq_ignore_ascii_case(b"data") {
+                data = true;
+            } else if option.eq_ignore_ascii_case(b"private") {
+                private = true;
+            } else if let Some(number) = option.strip_prefix(b"@") {
+                let text = std::str::from_utf8(number)
+                    .with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
+                let parsed = text
+                    .parse::<u16>()
+                    .with_context(|| format!("{source}: invalid /EXPORT ordinal `{text}`"))?;
+                if parsed == 0 {
+                    bail!("{source}: /EXPORT ordinal must be from 1 through 65535");
+                }
+                if ordinal.replace(parsed).is_some() {
+                    bail!("{source}: /EXPORT directive specifies multiple ordinals");
+                }
+            } else if !option.is_empty() {
+                bail!(
+                    "{source}: unsupported /EXPORT option `{}`",
+                    String::from_utf8_lossy(option)
+                );
+            }
+        }
+    }
+    if noname && ordinal.is_none() {
+        bail!("{source}: a NONAME export requires an explicit ordinal");
+    }
+    Ok(ExportRequest {
+        name: String::from_utf8_lossy(name).into_owned(),
+        target: String::from_utf8_lossy(target).into_owned(),
+        forwarder,
+        ordinal,
+        noname,
+        data,
+        private,
+    })
+}
+
+pub fn collect_exports(objects: &[CoffObject], explicit: &[String]) -> Result<Vec<ExportRequest>> {
+    let mut out = Vec::new();
+    for object in objects {
+        for value in object.directive_values(b"export") {
+            out.push(parse_export(value, &object.name)?);
+        }
+    }
+    for value in explicit {
+        out.push(parse_export(value.as_bytes(), "command line")?);
+    }
+    Ok(out)
+}
+
+/// Symbols named by `/INCLUDE:` directives. They are link roots even without
+/// relocations and must remain diagnosed if no object or import defines them.
+pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<&'a [u8]>> {
+    let mut out = Vec::new();
+    let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
+    for object in objects {
+        for name in object.directive_values(b"include") {
+            if name.is_empty() {
+                bail!("{}: /INCLUDE directive has an empty symbol", object.name);
+            }
+            if seen.insert(name) {
+                out.push(name);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub struct ImportSelection<'a> {
+    pub alternate_names: &'a FxHashMap<&'a [u8], &'a [u8]>,
+    pub defined: &'a FxHashSet<&'a [u8]>,
+    pub coff_weak: &'a FxHashMap<&'a [u8], &'a [u8]>,
+    pub available: &'a FxHashMap<&'a str, &'a ShortImport>,
+    pub needed: &'a mut Vec<import::Needed>,
+    pub needed_seen: &'a mut FxHashSet<String>,
+    pub thunk_symbols: &'a mut Vec<String>,
+    pub thunk_seen: &'a mut FxHashSet<String>,
+}
+
+pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
+    let mut current = name;
+    for _ in 0..=selection.alternate_names.len() + selection.coff_weak.len() {
+        // A real definition or a COFF auxiliary weak alias wins over a
+        // `/ALTERNATENAME` directive at every point in an alias chain.
+        if selection.defined.contains(current) {
+            return false;
+        }
+        if let Some(&next) = selection.coff_weak.get(current) {
+            current = next;
+            continue;
+        }
+        let Ok(symbol) = std::str::from_utf8(current) else {
+            return false;
+        };
+        let base = symbol.strip_prefix("__imp_").unwrap_or(symbol);
+        if let Some(import) = selection.available.get(base) {
+            if selection.needed_seen.insert(base.to_string()) {
+                selection.needed.push(import::Needed {
+                    dll: import.dll.clone(),
+                    symbol: base.to_string(),
+                    name: import.import_name.clone(),
+                    hint: import.ordinal_or_hint,
+                    by_ordinal: import.name_type == IMPORT_NAME_ORDINAL,
+                });
+            }
+            // A bare code reference (no __imp_ prefix) needs a thunk. A forced
+            // data import has no relocation to resolve, but still keeps its
+            // IAT entry and import descriptor live.
+            if symbol == base
+                && import.import_type == IMPORT_TYPE_CODE
+                && selection.thunk_seen.insert(base.to_string())
+            {
+                selection.thunk_symbols.push(base.to_string());
+            }
+            return true;
+        }
+        let Some(&next) = selection.alternate_names.get(current) else {
+            return false;
+        };
+        current = next;
+    }
+    // A cycle has no defined destination and remains unresolved.
+    false
+}
+
+pub fn align_up(v: u64, a: u64) -> u64 {
+    (v + a - 1) & !(a - 1)
+}
+
+/// Canonical output-section name: everything before a COFF grouping `$`
+/// (`.text$mn` → `.text`), so grouped contributions coalesce.
+pub fn canonical(name: &[u8]) -> &[u8] {
+    match name.iter().position(|&c| c == b'$') {
+        Some(i) => &name[..i],
+        None => name,
+    }
+}
+
+/// Should this input section be dropped rather than laid out? Link-info /
+/// removable / debug metadata that the loader never sees.
+pub fn is_droppable(o: &CoffObject, sh: &SectionHeader) -> bool {
+    if sh.characteristics & (IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_LNK_INFO) != 0 {
+        return true;
+    }
+    let n = o.section_name(sh);
+    n == b".llvm_addrsig" || n.starts_with(b".debug") || n == b".drectve"
+}
+
+/// An output section accumulating input contributions.
+pub struct OutSec {
+    pub name: Vec<u8>,
+    pub chars: u32,
+    pub align: u64,
+    pub size: u64,     // virtual size (bytes actually used)
+    pub rva: u64,      // assigned below
+    pub file_off: u64, // assigned below (0 for .bss)
+    pub has_raw: bool, // any initialized data?
+}
+
+pub struct DebugPlan {
+    pub out: usize,
+    pub directory_off: u64,
+    pub record_off: u64,
+    pub record_size: u32,
+    pub guid: [u8; 16],
+}
+
+/// Import metadata contributed by a traditional GNU/MinGW import library.
+/// Those archives contain ordinary COFF `.idata$2`/`$4`/`$5`/`$6`/`$7`
+/// sections instead of Microsoft's compact short-import records.
+#[derive(Clone, Copy)]
+pub struct TraditionalImportPlan {
+    pub out: usize,
+    pub dir_off: u64,
+    pub dir_size: u64,
+    pub iat_off: u64,
+    pub iat_size: u64,
+}
+
+pub struct LinkOutput {
+    pub image: Vec<u8>,
+    pub pdb: Option<Vec<u8>>,
+    pub exports: Vec<ExportSymbol>,
+}
+
+/// Where an input section landed: (out-section index, offset within it).
+#[derive(Clone, Copy, Default)]
+pub struct Placement {
+    pub out: usize,
+    pub off: u64,
+    pub dropped: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Def {
+    pub rva: u64,
+    // A defined symbol's containing output section, for SECREL.
+    pub out: usize,
+}
+
+/// A relocation target may be a section-backed definition or an absolute /
+/// synthesized address. Section-relative relocations require the former.
+#[derive(Clone, Copy)]
+pub struct RelocTarget {
+    pub rva: u64,
+    pub out: Option<usize>,
+}
+
+/// A COMDAT section's role: a selectable leader keyed by its leader symbol, or
+/// a section associated with another (kept iff the parent is kept).
+#[derive(Clone, Copy)]
+pub enum Comdat<'a> {
+    Leader {
+        key: &'a [u8],
+        selection: u8,
+    },
+    Associative {
+        parent: usize,
+    },
+    /// LLVM private-linkage data: a COMDAT with a local (rather than external)
+    /// leader. Its identity is object-local, so it is always independently kept.
+    Unique,
+}
+
+/// Classify each of an object's sections that participates in a COMDAT. The
+/// section-definition symbol (a static symbol with an aux record) carries the
+/// selection; the COMDAT's identity is the *next* symbol — its leader (e.g.
+/// the inline function or vtable). Associative sections point at their parent
+/// section via the aux `Number` field.
+pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
+    let mut info: Vec<Option<Comdat<'a>>> = (0..o.sections.len()).map(|_| None).collect();
+    if !o
+        .sections
+        .iter()
+        .any(|section| section.characteristics & IMAGE_SCN_LNK_COMDAT != 0)
+    {
+        return Ok(info);
+    }
+    // GNU COFF can put all section definitions before all leaders. Index the
+    // first external per section once instead of rescanning the full symbol
+    // table for every COMDAT (large C++ objects have hundreds of each).
+    let mut first_external = vec![None; o.sections.len()];
+    for (index, symbol) in o.symbols.iter().enumerate() {
+        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
+            let section = symbol.section_number as usize - 1;
+            if section < first_external.len() && first_external[section].is_none() {
+                first_external[section] = Some(index);
+            }
+        }
+    }
+    for (i, sym) in o.symbols.iter().enumerate() {
+        if sym.aux_count == 0
+            || sym.section_number <= 0
+            || sym.storage_class != IMAGE_SYM_CLASS_STATIC
+            || sym.value != 0
+            || sym.sym_type != 0
+        {
+            continue;
+        }
+        let sidx = sym.section_number as usize - 1;
+        if sidx >= o.sections.len() || o.sections[sidx].characteristics & IMAGE_SCN_LNK_COMDAT == 0
+        {
+            continue;
+        }
+        let aux = o.aux[i].as_ref().with_context(|| {
+            format!("{}: COMDAT section {sidx} has no auxiliary record", o.name)
+        })?;
+        if info[sidx].is_some() {
+            bail!(
+                "{}: COMDAT section {} has multiple section-definition symbols",
+                o.name,
+                sidx + 1
+            );
+        }
+        let selection = aux[14];
+        if selection == IMAGE_COMDAT_SELECT_ASSOCIATIVE {
+            let parent = u16::from_le_bytes([aux[12], aux[13]]) as usize;
+            if parent == 0 || parent > o.sections.len() || parent - 1 == sidx {
+                bail!(
+                    "{}: COMDAT section {} has invalid associative parent {}",
+                    o.name,
+                    sidx + 1,
+                    parent
+                );
+            }
+            info[sidx] = Some(Comdat::Associative { parent: parent - 1 });
+        } else if matches!(
+            selection,
+            IMAGE_COMDAT_SELECT_NODUPLICATES
+                | IMAGE_COMDAT_SELECT_ANY
+                | IMAGE_COMDAT_SELECT_SAME_SIZE
+                | IMAGE_COMDAT_SELECT_EXACT_MATCH
+                | IMAGE_COMDAT_SELECT_LARGEST
+        ) {
+            // LLVM/MSVC normally place the external leader immediately after
+            // the section-definition symbol and its aux record. GNU COFF puts
+            // all section definitions in one block and the external leaders
+            // later, so fall back to the first external defined in this same
+            // section. GNU unwind fragments (`.xdata$func`/`.pdata$func`) have
+            // no external symbol at all; for those the unique full section
+            // name is the COMDAT key.
+            let leader_idx = i + 1 + sym.aux_count as usize;
+            let immediate = o.symbols.get(leader_idx).filter(|leader| {
+                leader.section_number as usize == sidx + 1
+                    && leader.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+            });
+            let leader = immediate.or_else(|| first_external[sidx].map(|index| &o.symbols[index]));
+            let key = if let Some(leader) = leader {
+                o.symbol_name(leader)
+            } else if o.symbols.get(leader_idx).is_some_and(|leader| {
+                leader.section_number as usize == sidx + 1
+                    && leader.storage_class == IMAGE_SYM_CLASS_STATIC
+                    && leader.aux_count == 0
+            }) {
+                // Clang uses local symbols such as `.str` as leaders for
+                // private constants. They cannot collide across objects.
+                info[sidx] = Some(Comdat::Unique);
+                continue;
+            } else if matches!(
+                o.section_name(&o.sections[sidx]),
+                name if name.starts_with(b".pdata$") || name.starts_with(b".xdata$")
+            ) {
+                o.section_name(&o.sections[sidx])
+            } else {
+                bail!(
+                    "{}: COMDAT section {} has no external leader symbol",
+                    o.name,
+                    sidx + 1
+                );
+            };
+            if key.is_empty() {
+                bail!("{}: COMDAT section {} has an empty key", o.name, sidx + 1);
+            }
+            info[sidx] = Some(Comdat::Leader { key, selection });
+        } else {
+            bail!(
+                "{}: COMDAT section {} has unsupported selection {}",
+                o.name,
+                sidx + 1,
+                selection
+            );
+        }
+    }
+    // GNU PE objects do not consistently emit section-definition symbols for
+    // per-function unwind fragments. Their `$` suffix still names the owning
+    // `.text$...` COMDAT exactly, so model `.pdata$...` and `.xdata$...` as
+    // associative with that code section. This also strengthens GNU objects
+    // that encode these fragments as independent ANY COMDATs: the unwind
+    // record must follow the selected function body.
+    for (section, role) in info.iter_mut().enumerate() {
+        if o.sections[section].characteristics & IMAGE_SCN_LNK_COMDAT == 0 {
+            continue;
+        }
+        let name = o.section_name(&o.sections[section]);
+        let suffix = name
+            .strip_prefix(b".pdata$")
+            .or_else(|| name.strip_prefix(b".xdata$"));
+        let Some(suffix) = suffix else {
+            continue;
+        };
+        if let Some(parent) = o.sections.iter().position(|candidate| {
+            o.section_name(candidate)
+                .strip_prefix(b".text$")
+                .is_some_and(|candidate_suffix| candidate_suffix == suffix)
+        }) {
+            *role = Some(Comdat::Associative { parent });
+        }
+    }
+    for (section, (header, role)) in o.sections.iter().zip(&info).enumerate() {
+        if header.characteristics & IMAGE_SCN_LNK_COMDAT != 0 && role.is_none() {
+            bail!(
+                "{}: COMDAT section {} has no valid section-definition symbol",
+                o.name,
+                section + 1
+            );
+        }
+    }
+    Ok(info)
+}
+
+#[derive(Clone, Copy)]
+pub struct ComdatWinner {
+    pub object: usize,
+    pub section: usize,
+    pub selection: u8,
+}
+
+/// Select every leader before output placement. This is necessarily a
+/// separate pass: IMAGE_COMDAT_SELECT_LARGEST may replace an earlier input,
+/// and all associative sections must follow the final winner rather than the
+/// first candidate encountered.
+pub fn select_comdats(
+    objects: &[CoffObject],
+    info: &[Vec<Option<Comdat>>],
+) -> Result<Vec<Vec<bool>>> {
+    let mut kept: Vec<Vec<bool>> = info
+        .iter()
+        .map(|roles| {
+            roles
+                .iter()
+                .map(|role| role.is_none() || matches!(role, Some(Comdat::Unique)))
+                .collect()
+        })
+        .collect();
+    let mut winners: FxHashMap<&[u8], ComdatWinner> = FxHashMap::default();
+
+    for (object_index, object) in objects.iter().enumerate() {
+        for (section_index, role) in info[object_index].iter().enumerate() {
+            let Some(Comdat::Leader { key, selection }) = role else {
+                continue;
+            };
+            let candidate = ComdatWinner {
+                object: object_index,
+                section: section_index,
+                selection: *selection,
+            };
+            let Some(previous) = winners.get_mut(key) else {
+                winners.insert(key, candidate);
+                continue;
+            };
+            if previous.selection != *selection {
+                bail!(
+                    "conflicting COMDAT selection for `{}`: {} in {} and {} in {}",
+                    String::from_utf8_lossy(key),
+                    previous.selection,
+                    objects[previous.object].name,
+                    selection,
+                    object.name
+                );
+            }
+            let old = &objects[previous.object].sections[previous.section];
+            let new = &object.sections[section_index];
+            match *selection {
+                IMAGE_COMDAT_SELECT_NODUPLICATES => bail!(
+                    "duplicate COMDAT `{}` in {} and {}",
+                    String::from_utf8_lossy(key),
+                    objects[previous.object].name,
+                    object.name
+                ),
+                IMAGE_COMDAT_SELECT_ANY => {}
+                IMAGE_COMDAT_SELECT_SAME_SIZE => {
+                    if old.size_of_raw_data != new.size_of_raw_data {
+                        bail!(
+                            "COMDAT `{}` has different sizes in {} ({}) and {} ({})",
+                            String::from_utf8_lossy(key),
+                            objects[previous.object].name,
+                            old.size_of_raw_data,
+                            object.name,
+                            new.size_of_raw_data
+                        );
+                    }
+                }
+                IMAGE_COMDAT_SELECT_EXACT_MATCH => {
+                    if old.size_of_raw_data != new.size_of_raw_data
+                        || object.section_data(new) != objects[previous.object].section_data(old)
+                    {
+                        bail!(
+                            "COMDAT `{}` has different contents in {} and {}",
+                            String::from_utf8_lossy(key),
+                            objects[previous.object].name,
+                            object.name
+                        );
+                    }
+                }
+                IMAGE_COMDAT_SELECT_LARGEST => {
+                    if new.size_of_raw_data > old.size_of_raw_data {
+                        *previous = candidate;
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    for winner in winners.values() {
+        kept[winner.object][winner.section] = true;
+    }
+    for (object, input) in objects.iter().enumerate() {
+        for (section, header) in input.sections.iter().enumerate() {
+            if is_droppable(input, header) {
+                kept[object][section] = false;
+            }
+        }
+    }
+
+    // 0 = unvisited, 1 = visiting, 2 = resolved. A recursive walk both
+    // supports association chains and diagnoses the cycles forbidden by COFF.
+    fn resolve_association(
+        object: usize,
+        section: usize,
+        objects: &[CoffObject],
+        info: &[Vec<Option<Comdat>>],
+        kept: &mut [Vec<bool>],
+        state: &mut [Vec<u8>],
+    ) -> Result<bool> {
+        if state[object][section] == 2 {
+            return Ok(kept[object][section]);
+        }
+        if state[object][section] == 1 {
+            bail!(
+                "{}: associative COMDAT cycle reaches section {}",
+                objects[object].name,
+                section + 1
+            );
+        }
+        state[object][section] = 1;
+        if let Some(Comdat::Associative { parent }) = info[object][section] {
+            if info[object][parent].is_none() {
+                bail!(
+                    "{}: associative COMDAT section {} targets non-COMDAT section {}",
+                    objects[object].name,
+                    section + 1,
+                    parent + 1
+                );
+            }
+            kept[object][section] =
+                resolve_association(object, parent, objects, info, kept, state)?;
+        }
+        state[object][section] = 2;
+        Ok(kept[object][section])
+    }
+
+    let mut state: Vec<Vec<u8>> = info.iter().map(|roles| vec![0; roles.len()]).collect();
+    for object in 0..objects.len() {
+        for section in 0..info[object].len() {
+            if matches!(info[object][section], Some(Comdat::Associative { .. })) {
+                resolve_association(object, section, objects, info, &mut kept, &mut state)?;
+            }
+        }
+    }
+    Ok(kept)
+}

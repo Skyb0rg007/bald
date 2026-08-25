@@ -1,0 +1,12 @@
+[package]
+name = "bald-pe-write-plan"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-import = { path = "../bald-pe-import" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+

@@ -828,14 +828,81 @@ dependencies = [
 name = "bald-pe-write"
 version = "0.1.0"
 dependencies = [
+ "bald-pe-definition",
+ "bald-pe-implib",
+ "bald-pe-pdb",
+ "bald-pe-write-link",
+ "bald-pe-write-plan",
+ "bald-pe-write-types",
+]
+
+[[package]]
+name = "bald-pe-write-debug"
+version = "0.1.0"
+dependencies = [
  "anyhow",
  "bald-coff",
- "bald-pe-definition",
+ "bald-pe-pdb",
+ "bald-pe-write-plan",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-write-headers"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-pe-write-plan",
+]
+
+[[package]]
+name = "bald-pe-write-link"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
  "bald-pe-export",
- "bald-pe-implib",
  "bald-pe-import",
  "bald-pe-pdb",
+ "bald-pe-write-debug",
+ "bald-pe-write-headers",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-reloc",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-write-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-pe-import",
  "bald-pe-write-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-write-prepare"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-pe-export",
+ "bald-pe-import",
+ "bald-pe-write-plan",
+ "bald-pe-write-reloc",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-write-reloc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-pe-write-plan",
  "rustc-hash",
 ]
 

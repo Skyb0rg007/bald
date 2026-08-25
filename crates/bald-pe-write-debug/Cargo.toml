@@ -1,0 +1,11 @@
+[package]
+name = "bald-pe-write-debug"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-pdb = { path = "../bald-pe-pdb" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }

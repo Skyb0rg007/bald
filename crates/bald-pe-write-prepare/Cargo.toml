@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-write-prepare"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-pe-export = { path = "../bald-pe-export" }
+bald-pe-import = { path = "../bald-pe-import" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
