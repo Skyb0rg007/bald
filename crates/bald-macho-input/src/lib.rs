@@ -68,7 +68,6 @@ impl MachoSection {
     pub fn is_zerofill(&self) -> bool {
         matches!(self.sect_type(), S_ZEROFILL | S_THREAD_LOCAL_ZEROFILL)
     }
-    #[allow(dead_code)] // part of the section API; used as the backend grows
     pub fn is_code(&self) -> bool {
         self.flags & S_ATTR_PURE_INSTRUCTIONS != 0
     }

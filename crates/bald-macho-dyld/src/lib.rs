@@ -74,7 +74,6 @@ pub fn encode_rebase(mut rebases: Vec<Rebase>) -> Vec<u8> {
 }
 
 /// One imported symbol to bind at a pointer location.
-#[allow(dead_code)] // used once dylib imports land
 #[derive(Clone)]
 pub struct Bind {
     pub seg: u8,
@@ -88,7 +87,6 @@ pub struct Bind {
 }
 
 /// Encode a bind opcode stream (non-lazy binds; one DO_BIND per location).
-#[allow(dead_code)] // used once dylib imports land
 pub fn encode_bind(binds: &[Bind]) -> Vec<u8> {
     let mut out = Vec::new();
     if binds.is_empty() {

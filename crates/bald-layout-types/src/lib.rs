@@ -653,7 +653,6 @@ impl DynInfo {
         sec.addr + self.arch.plt0_size() + self.plt_map[&gidx] as u64 * PLT_ENTRY_SIZE
     }
     /// .got.plt slot address for PLT entry i (3 reserved slots first).
-    #[allow(dead_code)]
     pub fn got_plt_slot(&self, outsecs: &[OutputSection], i: u64) -> u64 {
         outsecs[self.got_plt_sec.unwrap() as usize].addr + (3 + i) * 8
     }
@@ -744,11 +743,8 @@ pub struct Layout {
     /// one contiguous shard of one output section; small links leave this
     /// empty and use the fragment maps directly.
     pub merge_writes: Vec<MergeWriteGroup>,
-    #[allow(dead_code)] // consumers arrive with dynamic-linking support
     pub iplt: IpltTable,
-    #[allow(dead_code)]
     pub iplt_addr: u64,
-    #[allow(dead_code)]
     pub igot_addr: u64,
     /// Raw resolver addresses, parallel to iplt.keys.
     pub iplt_resolvers: Vec<u64>,
