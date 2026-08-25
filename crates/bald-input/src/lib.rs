@@ -2782,6 +2782,22 @@ pub fn expand_inputs_known_lengths_with_stats(
     expand_inputs_mode(inputs, lib_dirs, static_mode, true, true)
 }
 
+#[derive(Clone, Copy)]
+struct ExpansionPath {
+    path: &'static str,
+    dso_name: Option<&'static str>,
+    as_needed: bool,
+    whole_archive: bool,
+    binary: bool,
+    lazy: bool,
+}
+
+struct ExpansionContext<'a> {
+    lib_dirs: &'a [PathBuf],
+    static_mode: bool,
+    prefer_known_len: bool,
+}
+
 fn expand_inputs_mode(
     inputs: &[Input],
     lib_dirs: &[PathBuf],
@@ -2789,7 +2805,7 @@ fn expand_inputs_mode(
     prefer_known_len: bool,
     collect_stats: bool,
 ) -> Result<ExpandedInputs> {
-    let paths: Vec<(&'static str, Option<&'static str>, bool, bool, bool, bool)> = inputs
+    let paths: Vec<ExpansionPath> = inputs
         .iter()
         .map(|input| {
             // A -l resolves static-only under the global -static or a positional
@@ -2826,18 +2842,23 @@ fn expand_inputs_mode(
                     anyhow::bail!("-framework {name} is a Mach-O option, but this is an ELF link")
                 }
             };
-            Ok((
-                p,
+            Ok(ExpansionPath {
+                path: p,
                 dso_name,
-                input.as_needed,
-                input.whole_archive,
-                input.binary,
+                as_needed: input.as_needed,
+                whole_archive: input.whole_archive,
+                binary: input.binary,
                 // --whole-archive over --start-lib: an object the link line
                 // says to take unconditionally is not a candidate.
-                input.lazy && !input.whole_archive,
-            ))
+                lazy: input.lazy && !input.whole_archive,
+            })
         })
         .collect::<Result<_>>()?;
+    let context = ExpansionContext {
+        lib_dirs,
+        static_mode,
+        prefer_known_len,
+    };
 
     // Collect into `Vec<Result<..>>`, NOT `Result<Vec<..>>`: the fallible
     // collect drops rayon to the unindexed path, which funnels every
@@ -2847,23 +2868,14 @@ fn expand_inputs_mode(
     // serial flatten below.
     let groups: Vec<Result<RawGroup>> = paths
         .par_iter()
-        .map(|&(path, dso_name, as_needed, whole_archive, binary, lazy)| {
-            if binary {
-                return binary_input(path);
+        .map(|&input| {
+            if input.binary {
+                return binary_input(input.path);
             }
-            if lazy {
-                return lazy_object_input(path, prefer_known_len);
+            if input.lazy {
+                return lazy_object_input(input.path, prefer_known_len);
             }
-            expand_path(
-                path,
-                dso_name,
-                lib_dirs,
-                static_mode,
-                as_needed,
-                whole_archive,
-                prefer_known_len,
-                0,
-            )
+            expand_path(input, &context, 0)
         })
         .collect();
     let cap = groups
@@ -3125,6 +3137,15 @@ impl PreParsed {
     }
 }
 
+/// Parsed inputs split by kind while retaining their positions in the
+/// expanded input table.
+pub struct MaterializedInputs {
+    pub files: Vec<FileRef>,
+    pub dsos: Vec<bald_dynamic::SharedObject>,
+    pub file_indices: Vec<usize>,
+    pub dso_indices: Vec<usize>,
+}
+
 pub fn materialize(
     loaded: Vec<LoadedFile>,
     live: &[bool],
@@ -3137,8 +3158,9 @@ pub fn materialize_pre(
     live: &[bool],
     pre: Option<&PreParsed>,
 ) -> Result<(Vec<FileRef>, Vec<bald_dynamic::SharedObject>)> {
-    let (objects, dsos, _, _) = materialize_pre_indexed(loaded, live, pre)?;
-    Ok((objects, dsos))
+    let MaterializedInputs { files, dsos, .. } =
+        materialize_pre_indexed(loaded, live, pre)?;
+    Ok((files, dsos))
 }
 
 /// `materialize_pre` plus the original loaded-file index of every returned
@@ -3150,12 +3172,7 @@ pub fn materialize_pre_indexed(
     loaded: Vec<LoadedFile>,
     live: &[bool],
     pre: Option<&PreParsed>,
-) -> Result<(
-    Vec<FileRef>,
-    Vec<bald_dynamic::SharedObject>,
-    Vec<usize>,
-    Vec<usize>,
-)> {
+) -> Result<MaterializedInputs> {
     let mut dsos = Vec::new();
     let mut dso_indices = Vec::new();
     // `LoadedFile` is ~100 bytes; letting this grow by doubling re-copies
@@ -3214,7 +3231,12 @@ pub fn materialize_pre_indexed(
         indices.push(idx);
         objects.push(obj);
     }
-    Ok((objects, dsos, indices, dso_indices))
+    Ok(MaterializedInputs {
+        files: objects,
+        dsos,
+        file_indices: indices,
+        dso_indices,
+    })
 }
 
 /// Materialize the selected subset of a non-LTO raw input table directly.
@@ -3228,12 +3250,7 @@ pub fn materialize_selected_raw(
     raw: Vec<RawInput>,
     live: &[bool],
     pre: Option<&PreParsed>,
-) -> Result<(
-    Vec<FileRef>,
-    Vec<bald_dynamic::SharedObject>,
-    Vec<usize>,
-    Vec<usize>,
-)> {
+) -> Result<MaterializedInputs> {
     let selected = live.iter().filter(|&&keep| keep).count();
     let mut dsos = Vec::new();
     let mut dso_indices = Vec::new();
@@ -3273,7 +3290,12 @@ pub fn materialize_selected_raw(
         indices.push(idx);
         objects.push(obj);
     }
-    Ok((objects, dsos, indices, dso_indices))
+    Ok(MaterializedInputs {
+        files: objects,
+        dsos,
+        file_indices: indices,
+        dso_indices,
+    })
 }
 
 /// Leak an owned path as a `'static` display/name string. Only for the few
@@ -3505,15 +3527,20 @@ fn binary_object(path: &str, data: &[u8]) -> &'static [u8] {
 }
 
 fn expand_path(
-    path: &'static str,
-    dso_name: Option<&'static str>,
-    lib_dirs: &[PathBuf],
-    static_mode: bool,
-    as_needed: bool,
-    whole_archive: bool,
-    prefer_known_len: bool,
+    input: ExpansionPath,
+    context: &ExpansionContext<'_>,
     depth: u32,
 ) -> Result<RawGroup> {
+    let ExpansionPath {
+        path,
+        dso_name,
+        as_needed,
+        whole_archive,
+        ..
+    } = input;
+    let lib_dirs = context.lib_dirs;
+    let static_mode = context.static_mode;
+    let prefer_known_len = context.prefer_known_len;
     if depth > 8 {
         bail!("{path}: linker scripts nested too deeply");
     }
@@ -3711,13 +3738,15 @@ fn expand_path(
                     }
                 };
                 let group = expand_path(
-                    leak_path(p),
-                    None,
-                    lib_dirs,
-                    static_mode,
-                    as_needed || entry.as_needed,
-                    whole_archive,
-                    prefer_known_len,
+                    ExpansionPath {
+                        path: leak_path(p),
+                        dso_name: None,
+                        as_needed: as_needed || entry.as_needed,
+                        whole_archive,
+                        binary: false,
+                        lazy: false,
+                    },
+                    context,
                     depth + 1,
                 )?;
                 object_bytes = object_bytes.saturating_add(group.object_bytes());

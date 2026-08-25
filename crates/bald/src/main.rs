@@ -2118,8 +2118,12 @@ fn prepare_large_raw_archive(
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
-    let (files, dsos, file_indices, dso_indices) =
-        input::materialize_selected_raw(raw, &live, pre.as_ref())?;
+    let input::MaterializedInputs {
+        files,
+        dsos,
+        file_indices,
+        dso_indices,
+    } = input::materialize_selected_raw(raw, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
@@ -2297,8 +2301,12 @@ fn prepare_link_expanded(
     timer.phase("extract");
     let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
     let rt = std::time::Instant::now();
-    let (files, dsos, file_indices, dso_indices) =
-        input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
+    let input::MaterializedInputs {
+        files,
+        dsos,
+        file_indices,
+        dso_indices,
+    } = input::materialize_pre_indexed(loaded, &live, pre.as_ref())?;
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_live(&files, &dsos));
     }
