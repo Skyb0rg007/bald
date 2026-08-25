@@ -8,6 +8,16 @@ use bald_macho::*;
 use bald_macho_core::*;
 use bald_macho_input::MachoObject;
 
+/// Link-wide tables shared by every per-section relocation job.
+#[derive(Clone, Copy)]
+pub struct RelocContext<'a> {
+    pub out_secs: &'a [OutSec],
+    pub placements: &'a [Vec<Option<Placement>>],
+    pub objects: &'a [MachoObject],
+    pub globals: &'a FxHashMap<&'a [u8], Def>,
+    pub imports: &'a Imports,
+}
+
 pub fn reloc_is_import(
     obj: &MachoObject,
     r: RelocationInfo,
@@ -488,18 +498,18 @@ pub fn apply_optimization_hints_arm64(
     applied
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn apply_relocs_arm64(
     out: &mut [u8],
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    globals: &FxHashMap<&[u8], Def>,
-    imports: &Imports,
+    context: &RelocContext<'_>,
     oi: usize,
     si: usize,
     pl: Placement,
 ) -> Result<()> {
+    let out_secs = context.out_secs;
+    let placements = context.placements;
+    let objects = context.objects;
+    let globals = context.globals;
+    let imports = context.imports;
     let obj = &objects[oi];
     let sec = &obj.sections[si];
     let in_addr = sec.addr;
@@ -791,18 +801,18 @@ pub fn apply_relocs_arm64(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn apply_relocs_x86_64(
     out: &mut [u8],
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    globals: &FxHashMap<&[u8], Def>,
-    imports: &Imports,
+    context: &RelocContext<'_>,
     oi: usize,
     si: usize,
     pl: Placement,
 ) -> Result<()> {
+    let out_secs = context.out_secs;
+    let placements = context.placements;
+    let objects = context.objects;
+    let globals = context.globals;
+    let imports = context.imports;
     let obj = &objects[oi];
     let sec = &obj.sections[si];
     let out_base = out_secs[pl.out_sec].offset as u64 + pl.offset;

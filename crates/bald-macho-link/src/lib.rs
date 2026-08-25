@@ -1717,33 +1717,20 @@ pub fn link(
                 jobs.push((oi, si, pl));
             }
         }
+        let reloc_context = RelocContext {
+            out_secs: &out_secs,
+            placements: &placements,
+            objects: &objects,
+            globals: &globals,
+            imports: &imports,
+        };
         jobs.into_par_iter()
             .try_for_each(|(oi, si, pl)| -> Result<()> {
                 // SAFETY: this job owns `pl`'s range; no other job overlaps it.
                 let out = unsafe { view.slice() };
                 match arch {
-                    Arch::Arm64 => apply_relocs_arm64(
-                        out,
-                        &out_secs,
-                        &placements,
-                        &objects,
-                        &globals,
-                        &imports,
-                        oi,
-                        si,
-                        pl,
-                    ),
-                    Arch::X86_64 => apply_relocs_x86_64(
-                        out,
-                        &out_secs,
-                        &placements,
-                        &objects,
-                        &globals,
-                        &imports,
-                        oi,
-                        si,
-                        pl,
-                    ),
+                    Arch::Arm64 => apply_relocs_arm64(out, &reloc_context, oi, si, pl),
+                    Arch::X86_64 => apply_relocs_x86_64(out, &reloc_context, oi, si, pl),
                 }
             })?;
     }
