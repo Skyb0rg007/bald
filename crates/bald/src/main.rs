@@ -2850,27 +2850,31 @@ fn finish_link_expanded(
         let early = early_done.expect("fused arm returns the mark state");
         bald_gc::gc_finish(
             early,
-            &files,
-            &resolution,
-            &mut discarded,
-            &args.entry,
-            &undefined,
-            args.shared || args.gc_keep_exported,
-            args.script_sections.as_deref(),
+            bald_gc::GcInputs {
+                files: &files,
+                resolution: &resolution,
+                discarded: &mut discarded,
+                entry: &args.entry,
+                undefined: &undefined,
+                keep_exported: args.shared || args.gc_keep_exported,
+                script: args.script_sections.as_deref(),
+            },
         )
     } else {
         resolution = resolve_finish(mid.expect("non-fused arm returns mid"))?;
         timer.phase("resolve");
         if args.gc_sections && !args.relocatable {
             bald_gc::gc_sections(
-                &files,
-                &resolution,
-                &mut discarded,
-                &args.entry,
-                &undefined,
+                bald_gc::GcInputs {
+                    files: &files,
+                    resolution: &resolution,
+                    discarded: &mut discarded,
+                    entry: &args.entry,
+                    undefined: &undefined,
+                    keep_exported: args.shared || args.gc_keep_exported,
+                    script: args.script_sections.as_deref(),
+                },
                 gc_pre.as_ref(),
-                args.shared || args.gc_keep_exported,
-                args.script_sections.as_deref(),
             )?
         } else {
             None
