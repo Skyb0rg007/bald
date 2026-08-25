@@ -622,13 +622,71 @@ name = "bald-output-apply"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-output-apply-aarch64",
+ "bald-output-apply-eh",
+ "bald-output-apply-i386",
+ "bald-output-apply-riscv64",
+ "bald-output-apply-types",
+ "bald-output-apply-util",
+ "bald-reloc",
+ "bald-resolve",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-apply-aarch64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+]
+
+[[package]]
+name = "bald-output-apply-eh"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "bald-eh-frame",
  "bald-elf",
  "bald-input",
  "bald-layout-types",
+ "bald-output-apply-util",
+]
+
+[[package]]
+name = "bald-output-apply-i386"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+]
+
+[[package]]
+name = "bald-output-apply-riscv64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-output-apply-types",
  "bald-reloc",
  "bald-resolve",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-apply-types"
+version = "0.1.0"
+
+[[package]]
+name = "bald-output-apply-util"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
 ]
 
 [[package]]

@@ -1,0 +1,8 @@
+[package]
+name = "bald-output-apply-util"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+

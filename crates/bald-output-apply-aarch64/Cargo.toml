@@ -1,0 +1,9 @@
+[package]
+name = "bald-output-apply-aarch64"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf = { path = "../bald-elf" }
+

@@ -1,0 +1,484 @@
+//! riscv64 relocation application.
+//!
+//! The distinctive riscv wrinkle is the split PC-relative addressing pair:
+//! `auipc` carries an `R_RISCV_PCREL_HI20` against the real target, and the
+//! following `addi`/load/store carries an `R_RISCV_PCREL_LO12_I/S` whose
+//! *symbol is a local label at the auipc* — not the target. To resolve a LO12
+//! we must find the HI20 at that label and reuse its computed value, so the
+//! whole section is processed together: first index every high-part
+//! relocation by the address it sits at, then apply each relocation.
+//!
+//! Linker relaxation (`R_RISCV_RELAX`) is not performed — always correct,
+//! just occasionally a couple of instructions larger than a relaxing linker.
+
+use anyhow::{Result, bail};
+use rustc_hash::FxHashMap;
+
+use bald_elf::*;
+use bald_input::ObjectFile;
+use bald_layout_types::{DEFERRED_VALUE, GotEntry, Layout};
+use bald_reloc::got_target;
+use bald_resolve::Resolution;
+
+use bald_output_apply_types::Job;
+
+fn read16(b: &[u8], o: usize) -> u32 {
+    u16::from_le_bytes([b[o], b[o + 1]]) as u32
+}
+fn write16(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 2].copy_from_slice(&(v as u16).to_le_bytes());
+}
+fn read32(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+fn write32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+/// Decode the ULEB128 at `o`, returning its value and encoded byte length.
+fn read_uleb128(b: &[u8], o: usize) -> (u64, usize) {
+    let mut val = 0u64;
+    let mut shift = 0u32;
+    let mut len = 0usize;
+    loop {
+        let byte = b[o + len];
+        val |= ((byte & 0x7f) as u64) << shift;
+        len += 1;
+        if byte & 0x80 == 0 {
+            break;
+        }
+        shift += 7;
+    }
+    (val, len)
+}
+
+/// Re-encode `v` as ULEB128 into exactly `len` bytes (the width the assembler
+/// reserved). Low-order groups fill the first bytes; the field is padded with
+/// 0x80 continuation bytes so the span stays fixed, and the final byte drops
+/// its continuation bit. Matches binutils' in-place ULEB128 relocation.
+fn write_uleb128_fixed(b: &mut [u8], o: usize, v: u64, len: usize) {
+    let mut v = v;
+    for i in 0..len {
+        let mut byte = (v & 0x7f) as u8;
+        v >>= 7;
+        if i + 1 < len {
+            byte |= 0x80;
+        }
+        b[o + i] = byte;
+    }
+}
+
+/// Put the 20-bit high part of `v` into a U-type instruction (auipc/lui). The
+/// +0x800 compensates for the paired low part's sign extension.
+fn set_hi20(insn: u32, v: i64) -> u32 {
+    let hi = ((v + 0x800) >> 12) as u32 & 0xf_ffff;
+    (insn & 0xfff) | (hi << 12)
+}
+/// Put the 12-bit low part of `v` into an I-type instruction (addi/jalr/load).
+fn set_lo12_i(insn: u32, v: i64) -> u32 {
+    let lo = (v as u32) & 0xfff;
+    (insn & 0x000f_ffff) | (lo << 20)
+}
+/// Put the 12-bit low part of `v` into an S-type instruction (store).
+fn set_lo12_s(insn: u32, v: i64) -> u32 {
+    let lo = (v as u32) & 0xfff;
+    let imm11_5 = (lo >> 5) & 0x7f;
+    let imm4_0 = lo & 0x1f;
+    (insn & 0x01ff_f07f) | (imm11_5 << 25) | (imm4_0 << 7)
+}
+/// B-type conditional branch: 13-bit signed, even, split across the word.
+fn set_branch(insn: u32, v: i64) -> u32 {
+    let i = v as u32;
+    let b12 = (i >> 12) & 1;
+    let b11 = (i >> 11) & 1;
+    let b10_5 = (i >> 5) & 0x3f;
+    let b4_1 = (i >> 1) & 0xf;
+    (insn & 0x01ff_f07f) | (b12 << 31) | (b10_5 << 25) | (b4_1 << 8) | (b11 << 7)
+}
+/// J-type jump (jal): 21-bit signed, even.
+fn set_jal(insn: u32, v: i64) -> u32 {
+    let i = v as u32;
+    let b20 = (i >> 20) & 1;
+    let b19_12 = (i >> 12) & 0xff;
+    let b11 = (i >> 11) & 1;
+    let b10_1 = (i >> 1) & 0x3ff;
+    (insn & 0x0000_0fff) | (b20 << 31) | (b10_1 << 21) | (b11 << 20) | (b19_12 << 12)
+}
+/// CB-type compressed branch (c.beqz/c.bnez): 9-bit signed, even.
+fn set_rvc_branch(insn: u32, v: i64) -> u32 {
+    let i = v as u32;
+    let b8 = (i >> 8) & 1;
+    let b7_6 = (i >> 6) & 3;
+    let b5 = (i >> 5) & 1;
+    let b4_3 = (i >> 3) & 3;
+    let b2_1 = (i >> 1) & 3;
+    let imm_hi = (b8 << 2) | b4_3; // bits 12:10
+    let imm_lo = (b7_6 << 3) | (b2_1 << 1) | b5; // bits 6:2
+    (insn & 0xe383) | (imm_hi << 10) | (imm_lo << 2)
+}
+/// CJ-type compressed jump (c.j): 12-bit signed, even.
+fn set_rvc_jump(insn: u32, v: i64) -> u32 {
+    let i = v as u32;
+    let b11 = (i >> 11) & 1;
+    let b10 = (i >> 10) & 1;
+    let b9_8 = (i >> 8) & 3;
+    let b7 = (i >> 7) & 1;
+    let b6 = (i >> 6) & 1;
+    let b5 = (i >> 5) & 1;
+    let b4 = (i >> 4) & 1;
+    let b3_1 = (i >> 1) & 7;
+    let field = (b11 << 10)
+        | (b4 << 9)
+        | (b9_8 << 7)
+        | (b10 << 6)
+        | (b6 << 5)
+        | (b7 << 4)
+        | (b3_1 << 1)
+        | b5;
+    (insn & 0xe003) | (field << 2)
+}
+
+/// Apply every relocation of one input section.
+pub fn apply_section(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    layout: &Layout,
+    input: &'static [u8],
+) -> Result<()> {
+    let shndx = job.shndx as usize;
+    let relas = obj.relas_for(shndx)?;
+    let values = &layout.values[job.file as usize];
+    let tp = layout.tp_addr as i64;
+    // With relaxation, `dst` holds the compacted image and a relocation's
+    // input offset maps to a shifted output offset (identity when unrelaxed).
+    // Resolve this section's deletions once; each relocation then remaps its
+    // offset with a binary search, avoiding a per-relocation map lookup.
+    let sec_dels = layout.deletions.section(job.file, shndx as u32);
+    let rmap = |o: u64| match sec_dels {
+        Some(sd) => sd.remap(o),
+        None => o,
+    };
+
+    // Relaxation may have removed the high part of an address computation
+    // and pointed what remains at `gp` or `tp`. Both questions — was this
+    // instruction deleted, and does this one read from a new base register —
+    // are answered from the same per-section record.
+    let rebased = |o: u64| sec_dels.and_then(|sd| sd.rebased(o));
+    let deleted_here = |o: u64| sec_dels.is_some_and(|sd| sd.deleted_at(o));
+    let gp = layout.gp_addr.unwrap_or(0) as i64;
+    let set_rs1 = |insn: u32, reg: u8| (insn & !(0x1f << 15)) | ((reg as u32) << 15);
+
+    let sym_val = |idx: u32| -> Result<i64> {
+        let i = idx as usize;
+        if i >= obj.symbols.len() {
+            bail!("{}: relocation references bad symbol index {i}", obj.name);
+        }
+        if values[i] == DEFERRED_VALUE {
+            bail!(
+                "{}: undefined symbol {}",
+                obj.name,
+                String::from_utf8_lossy(obj.sym_name(&obj.symbols[i]))
+            );
+        }
+        Ok(values[i] as i64)
+    };
+
+    // A call target's effective address. In a shared library a call to a
+    // preemptible export routes through that symbol's PLT entry so the loader
+    // can bind (and interpose) it; everything else resolves straight to the
+    // definition. Mirrors the aarch64 apply and the CALL_PLT scan decision.
+    let call_target = |idx: u32| -> Result<i64> {
+        if let Some(d) = &layout.dynamic {
+            let i = idx as usize;
+            if d.shared && i >= obj.first_global {
+                let gidx = resolution.file_globals[job.file as usize][i - obj.first_global];
+                if d.preemptible.contains(&gidx) && d.plt_map.contains_key(&gidx) {
+                    return Ok(d.plt_addr(&layout.outsecs, gidx) as i64);
+                }
+            }
+        }
+        sym_val(idx)
+    };
+
+    // The address of a symbol's GOT slot of a given kind (allocated in scan).
+    let slot_of = |sym: u32, kind: fn(bald_layout_types::GotTarget) -> GotEntry| -> Result<i64> {
+        let t = got_target(job.file, obj, resolution, sym)?;
+        Ok((layout.got_addr + layout.got.offset_of(kind(t))) as i64)
+    };
+    let got_slot = |sym: u32| slot_of(sym, GotEntry::Addr);
+
+    // First pass: index the high part of every PC-relative pair by the output
+    // address of its auipc, so the paired low part can recover the value. The
+    // GOT/TLS high parts address a GOT slot rather than the symbol itself.
+    let mut hi: FxHashMap<u64, i64> = FxHashMap::default();
+    for rela in relas {
+        let p = (job.addr + rmap(rela.r_offset)) as i64;
+        let v = match rela.rtype() {
+            // A deleted `auipc` means the planner made this pair
+            // gp-relative; the low part reads its value from here, so this
+            // is where the base changes from the (gone) PC to gp.
+            R_RISCV_PCREL_HI20 if deleted_here(rela.r_offset) => {
+                sym_val(rela.sym())? + rela.r_addend - gp
+            }
+            R_RISCV_PCREL_HI20 => sym_val(rela.sym())? + rela.r_addend - p,
+            R_RISCV_GOT_HI20 => got_slot(rela.sym())? - p,
+            R_RISCV_TLS_GOT_HI20 => slot_of(rela.sym(), GotEntry::TpOff)? - p,
+            R_RISCV_TLS_GD_HI20 => slot_of(rela.sym(), GotEntry::TlsIndex)? - p,
+            _ => continue,
+        };
+        hi.insert(job.addr + rmap(rela.r_offset), v);
+    }
+
+    for rela in relas {
+        let off = rmap(rela.r_offset) as usize;
+        let rtype = rela.rtype();
+        let p = (job.addr + rmap(rela.r_offset)) as i64;
+        let err = |what: &str| {
+            anyhow::anyhow!(
+                "{}: riscv relocation {} against `{}` {}",
+                obj.name,
+                rtype,
+                String::from_utf8_lossy(obj.sym_name(&obj.symbols[rela.sym() as usize])),
+                what
+            )
+        };
+        // Low parts read the value from the paired high relocation (looked up
+        // by the label symbol's address); everything else uses S + A.
+        let lo_value = || -> Result<i64> {
+            let label = sym_val(rela.sym())? as u64;
+            hi.get(&label)
+                .copied()
+                .ok_or_else(|| err("has no matching PCREL_HI20"))
+        };
+
+        match rtype {
+            R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD => {}
+            R_RISCV_32 => write32(dst, off, (sym_val(rela.sym())? + rela.r_addend) as u32),
+            R_RISCV_64 => {
+                let v = (sym_val(rela.sym())? + rela.r_addend) as u64;
+                dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+            }
+            R_RISCV_32_PCREL => {
+                write32(dst, off, (sym_val(rela.sym())? + rela.r_addend - p) as u32)
+            }
+            // Absolute address split into lui/auipc (%hi) + addi/load/store
+            // (%lo) — the medlow code model, for images that live low.
+            // A `lui` the planner deleted is not here to write to: `off`
+            // now names the instruction that moved up into its place.
+            R_RISCV_HI20 if deleted_here(rela.r_offset) => {}
+            R_RISCV_HI20 => {
+                let insn = set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend);
+                write32(dst, off, insn);
+            }
+            R_RISCV_LO12_I | R_RISCV_LO12_S => {
+                let (mut v, mut insn) = (sym_val(rela.sym())? + rela.r_addend, read32(dst, off));
+                if let Some(reg) = rebased(rela.r_offset) {
+                    v -= gp;
+                    if !(-2048..2048).contains(&v) {
+                        return Err(err("is out of gp range after relaxation"));
+                    }
+                    insn = set_rs1(insn, reg);
+                }
+                let insn = if rtype == R_RISCV_LO12_I {
+                    set_lo12_i(insn, v)
+                } else {
+                    set_lo12_s(insn, v)
+                };
+                write32(dst, off, insn);
+            }
+            // PC-relative pair (medany): auipc %pcrel_hi, then the low part
+            // recovered from that same auipc's value.
+            R_RISCV_PCREL_HI20 if deleted_here(rela.r_offset) => {}
+            R_RISCV_PCREL_HI20 => {
+                let insn = set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - p);
+                write32(dst, off, insn);
+            }
+            // GOT-relative high part: auipc to the symbol's GOT slot page. The
+            // paired PCREL_LO12 load reads the slot (it recovers this value
+            // from the `hi` index like any other PC-relative low part).
+            R_RISCV_GOT_HI20 => {
+                let insn = set_hi20(read32(dst, off), got_slot(rela.sym())? - p);
+                write32(dst, off, insn);
+            }
+            // TLS initial-exec / general-dynamic high parts: auipc to the
+            // TP-offset / tls_index GOT slot. Their paired PCREL_LO12 loads
+            // recover the value from the `hi` index as usual.
+            R_RISCV_TLS_GOT_HI20 => {
+                let insn = set_hi20(read32(dst, off), slot_of(rela.sym(), GotEntry::TpOff)? - p);
+                write32(dst, off, insn);
+            }
+            R_RISCV_TLS_GD_HI20 => {
+                let insn = set_hi20(
+                    read32(dst, off),
+                    slot_of(rela.sym(), GotEntry::TlsIndex)? - p,
+                );
+                write32(dst, off, insn);
+            }
+            R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S => {
+                let v = lo_value()?;
+                let mut insn = read32(dst, off);
+                // The paired `auipc` is gone and `v` came back measured from
+                // gp, so this instruction's base register becomes gp.
+                if let Some(reg) = rebased(rela.r_offset) {
+                    if !(-2048..2048).contains(&v) {
+                        return Err(err("is out of gp range after relaxation"));
+                    }
+                    insn = set_rs1(insn, reg);
+                }
+                let insn = if rtype == R_RISCV_PCREL_LO12_I {
+                    set_lo12_i(insn, v)
+                } else {
+                    set_lo12_s(insn, v)
+                };
+                write32(dst, off, insn);
+            }
+            // Calls: an auipc + jalr pair carrying one relocation. In a static
+            // link CALL_PLT resolves straight to the target. When relaxation
+            // removed the jalr (a deletion begins right after the auipc), the
+            // pair collapsed to a single `jal rd, target` — rd taken from the
+            // original jalr, target within ±1 MB by construction.
+            R_RISCV_CALL | R_RISCV_CALL_PLT => {
+                let v = call_target(rela.sym())? + rela.r_addend - p;
+                if layout
+                    .deletions
+                    .deleted_at(job.file, shndx as u32, rela.r_offset + 4)
+                {
+                    let rd = (read32(input, rela.r_offset as usize + 4) >> 7) & 0x1f;
+                    write32(dst, off, set_jal(0x6f | (rd << 7), v)); // jal rd, target
+                } else {
+                    write32(dst, off, set_hi20(read32(dst, off), v));
+                    write32(dst, off + 4, set_lo12_i(read32(dst, off + 4), v));
+                }
+            }
+            R_RISCV_BRANCH => {
+                let v = sym_val(rela.sym())? + rela.r_addend - p;
+                if !(-(1 << 12)..(1 << 12)).contains(&v) {
+                    return Err(err("branch out of ±4KB range"));
+                }
+                write32(dst, off, set_branch(read32(dst, off), v));
+            }
+            R_RISCV_JAL => {
+                let v = sym_val(rela.sym())? + rela.r_addend - p;
+                if !(-(1 << 20)..(1 << 20)).contains(&v) {
+                    return Err(err("jump out of ±1MB range"));
+                }
+                write32(dst, off, set_jal(read32(dst, off), v));
+            }
+            R_RISCV_RVC_BRANCH => {
+                let v = sym_val(rela.sym())? + rela.r_addend - p;
+                if !(-(1 << 8)..(1 << 8)).contains(&v) {
+                    return Err(err("compressed branch out of range"));
+                }
+                write16(dst, off, set_rvc_branch(read16(dst, off), v));
+            }
+            R_RISCV_RVC_JUMP => {
+                let v = sym_val(rela.sym())? + rela.r_addend - p;
+                if !(-(1 << 11)..(1 << 11)).contains(&v) {
+                    return Err(err("compressed jump out of range"));
+                }
+                write16(dst, off, set_rvc_jump(read16(dst, off), v));
+            }
+            // In-place arithmetic (debug frames, exception tables, label diffs).
+            R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 => {
+                let v = (sym_val(rela.sym())? + rela.r_addend) as i8;
+                let cur = dst[off] as i8;
+                dst[off] = match rtype {
+                    R_RISCV_ADD8 => cur.wrapping_add(v) as u8,
+                    R_RISCV_SUB8 => cur.wrapping_sub(v) as u8,
+                    R_RISCV_SET8 => v as u8,
+                    R_RISCV_SET6 => ((cur as u8) & 0xc0) | (v as u8 & 0x3f),
+                    _ => ((cur as u8) & 0xc0) | ((cur as u8).wrapping_sub(v as u8) & 0x3f),
+                };
+            }
+            R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => {
+                let v = (sym_val(rela.sym())? + rela.r_addend) as u16;
+                let cur = read16(dst, off) as u16;
+                let out = match rtype {
+                    R_RISCV_ADD16 => cur.wrapping_add(v),
+                    R_RISCV_SUB16 => cur.wrapping_sub(v),
+                    _ => v,
+                };
+                write16(dst, off, out as u32);
+            }
+            R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32 => {
+                let v = (sym_val(rela.sym())? + rela.r_addend) as u32;
+                let cur = read32(dst, off);
+                let out = match rtype {
+                    R_RISCV_ADD32 => cur.wrapping_add(v),
+                    R_RISCV_SUB32 => cur.wrapping_sub(v),
+                    _ => v,
+                };
+                write32(dst, off, out);
+            }
+            R_RISCV_ADD64 | R_RISCV_SUB64 => {
+                let v = (sym_val(rela.sym())? + rela.r_addend) as u64;
+                let cur = u64::from_le_bytes(dst[off..off + 8].try_into().unwrap());
+                let out = if rtype == R_RISCV_ADD64 {
+                    cur.wrapping_add(v)
+                } else {
+                    cur.wrapping_sub(v)
+                };
+                dst[off..off + 8].copy_from_slice(&out.to_le_bytes());
+            }
+            // ULEB128 label differences (GCC's `.gcc_except_table` call-site
+            // and action tables on recent toolchains). A SET_ULEB128 seeds the
+            // field with S+A; a later SUB_ULEB128 against the region-start label
+            // subtracts, leaving the difference. The field width is fixed at
+            // assembly time — re-encode in place across exactly those bytes,
+            // never growing (the assembler pre-pads with 0x80 continuation
+            // bytes so any in-range value fits).
+            R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => {
+                let (cur, len) = read_uleb128(dst, off);
+                let v = (sym_val(rela.sym())? + rela.r_addend) as u64;
+                let out = if rtype == R_RISCV_SET_ULEB128 {
+                    v
+                } else {
+                    cur.wrapping_sub(v)
+                };
+                write_uleb128_fixed(dst, off, out, len);
+            }
+            // TLS local-exec: TP-relative offset split like an absolute
+            // address — unless relaxation removed the `lui`/`add` pair that
+            // preceded this access, in which case the access names `tp`
+            // itself and the offset is the whole address.
+            R_RISCV_TPREL_HI20 => {
+                // When the planner relaxed this sequence the `lui` is gone,
+                // and `off` now names whatever moved up into its place —
+                // writing a high part there would corrupt a live
+                // instruction.
+                if !layout
+                    .deletions
+                    .deleted_at(job.file, shndx as u32, rela.r_offset)
+                {
+                    let insn =
+                        set_hi20(read32(dst, off), sym_val(rela.sym())? + rela.r_addend - tp);
+                    write32(dst, off, insn);
+                }
+            }
+            R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
+                let v = sym_val(rela.sym())? + rela.r_addend - tp;
+                let mut insn = read32(dst, off);
+                // Relaxation removed the `lui`/`add tp` that set this
+                // instruction's base register up, so it reads from tp
+                // directly. The planner decided that — the pair it belonged
+                // to may be nowhere near this instruction.
+                if let Some(reg) = rebased(rela.r_offset) {
+                    if !(-2048..2048).contains(&v) {
+                        return Err(err("is out of tp range after relaxation"));
+                    }
+                    insn = set_rs1(insn, reg);
+                }
+                let insn = if rtype == R_RISCV_TPREL_LO12_I {
+                    set_lo12_i(insn, v)
+                } else {
+                    set_lo12_s(insn, v)
+                };
+                write32(dst, off, insn);
+            }
+            other => return Err(err(&format!("is unsupported (type {other})"))),
+        }
+    }
+    Ok(())
+}

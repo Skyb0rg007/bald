@@ -1,0 +1,169 @@
+//! i386 relocation application.
+//!
+//! Everything here writes at most four bytes, because everything an i386
+//! image addresses fits in four. The addends arrived in RELA form — the
+//! widening pass in `bald-input` read them out of the section content, which
+//! is where i386's REL relocations keep them — so the arithmetic below is
+//! the ordinary `S + A` family with no special reading of the target field.
+//!
+//! Two forms are worth naming because they have no x86-64 equivalent:
+//! `R_386_GOTPC` gives the code the GOT's own address (the `addl
+//! $_GLOBAL_OFFSET_TABLE_, %ebx` that opens every PIC function), and
+//! `R_386_GOTOFF` gives a symbol's distance from that base. Both are how
+//! 32-bit position-independent code addresses anything at all, since the
+//! instruction set has no PC-relative data addressing.
+
+use anyhow::Result;
+
+use bald_elf::*;
+
+fn write32(dst: &mut [u8], off: usize, v: u32) {
+    dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+fn check_range(v: i64, bits: u32, signed: bool) -> bool {
+    if signed {
+        let lim = 1i64 << (bits - 1);
+        v >= -lim && v < lim
+    } else {
+        // A field that a linker fills with an address is written unsigned,
+        // but code that computes `sym - 4` and stores it in a byte is
+        // relying on wrapping; accept either reading of the bits.
+        let lim = 1i64 << bits;
+        v >= -(lim >> 1) && v < lim
+    }
+}
+
+/// Values used to apply one i386 relocation.
+///
+/// The arithmetic fields follow the ELF ABI notation: `symbol` is S,
+/// `addend` is A, `place` is P, and `thread_pointer` is TP.
+#[derive(Clone, Copy)]
+pub struct ApplyInput {
+    pub offset: usize,
+    pub rtype: u32,
+    pub symbol: i64,
+    pub addend: i64,
+    pub place: i64,
+    pub thread_pointer: i64,
+    pub got: i64,
+    pub got_slot: Option<u64>,
+}
+
+/// Apply one i386 relocation.
+pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
+    let ApplyInput {
+        offset: off,
+        rtype,
+        symbol: s,
+        addend: a,
+        place: p,
+        thread_pointer: tp,
+        got,
+        got_slot,
+    } = input;
+    // Every arm writes at most four bytes; the narrow ones check their own
+    // width below.
+    if off + 4 > dst.len() && off + width(rtype) > dst.len() {
+        return Err(err("has out-of-bounds offset"));
+    }
+    let slot = |what: &str| -> Result<i64> {
+        got_slot
+            .map(|v| v as i64)
+            .ok_or_else(|| err(&format!("{what} without a GOT slot")))
+    };
+    match rtype {
+        R_386_NONE => {}
+        R_386_32 => write32(dst, off, (s + a) as u32),
+        // A PC-relative field on i386 holds the displacement from the END of
+        // the instruction; the assembler puts that adjustment (usually -4) in
+        // the field, and widening carried it here as the addend.
+        R_386_PC32 | R_386_PLT32 => {
+            let v = s + a - p;
+            if !check_range(v, 32, true) {
+                return Err(err("out of range (target too far)"));
+            }
+            write32(dst, off, v as u32);
+        }
+        R_386_16 => {
+            let v = s + a;
+            if !check_range(v, 16, false) {
+                return Err(err("out of range for R_386_16"));
+            }
+            dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
+        }
+        R_386_PC16 => {
+            let v = s + a - p;
+            if !check_range(v, 16, true) {
+                return Err(err("out of range for R_386_PC16"));
+            }
+            dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
+        }
+        R_386_8 => {
+            let v = s + a;
+            if !check_range(v, 8, false) {
+                return Err(err("out of range for R_386_8"));
+            }
+            dst[off] = v as u8;
+        }
+        R_386_PC8 => {
+            let v = s + a - p;
+            if !check_range(v, 8, true) {
+                return Err(err("out of range for R_386_PC8"));
+            }
+            dst[off] = v as i8 as u8;
+        }
+        // The GOT's own address, relative to the place: how PIC code loads
+        // %ebx with the GOT base.
+        R_386_GOTPC => write32(dst, off, (got + a - p) as u32),
+        // A symbol's distance from the GOT base, which is how PIC code
+        // reaches its own data once %ebx holds that base.
+        R_386_GOTOFF => write32(dst, off, (s + a - got) as u32),
+        // The offset of the symbol's GOT slot from the GOT base.
+        R_386_GOT32 | R_386_GOT32X => {
+            let v = slot("R_386_GOT32")? - got + a;
+            write32(dst, off, v as u32);
+        }
+        // Local-exec TLS: the variable's offset from the thread pointer,
+        // which on i386 (variant 2) is negative.
+        R_386_TLS_LE | R_386_TLS_LE_32 => write32(dst, off, (s + a - tp) as u32),
+        // Local-dynamic offset within this module's TLS block.
+        R_386_TLS_LDO_32 => write32(dst, off, (s + a) as u32),
+        // Initial-exec: the code loads the TP-relative offset out of a GOT
+        // slot. `_32` spells the slot's offset from the GOT base, the plain
+        // form its absolute address.
+        R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
+            let v = slot("R_386_TLS_IE_32")? - got + a;
+            write32(dst, off, v as u32);
+        }
+        R_386_TLS_IE => {
+            let v = slot("R_386_TLS_IE")? + a;
+            write32(dst, off, v as u32);
+        }
+        // General and local dynamic TLS: the code loads the address of a
+        // tls_index pair — as an offset from the GOT base, which %ebx holds
+        // — and calls `___tls_get_addr` with it.
+        R_386_TLS_GD | R_386_TLS_GD_32 | R_386_TLS_LDM | R_386_TLS_LDM_32 => {
+            let v = slot("a TLS index")? - got + a;
+            write32(dst, off, v as u32);
+        }
+        R_386_SIZE32 => write32(dst, off, (s + a) as u32),
+        other => {
+            return Err(err(&format!(
+                "i386 relocation type {other} is not implemented"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// How many bytes a type writes, for the bounds check on a relocation near
+/// the end of a section.
+pub fn width(rtype: u32) -> usize {
+    match rtype {
+        R_386_8 | R_386_PC8 => 1,
+        R_386_16 | R_386_PC16 => 2,
+        R_386_NONE => 0,
+        _ => 4,
+    }
+}

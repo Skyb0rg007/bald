@@ -7,8 +7,13 @@ edition.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-elf = { path = "../bald-elf" }
-bald-eh-frame = { path = "../bald-eh-frame" }
 bald-input = { path = "../bald-input" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
+bald-output-apply-eh = { path = "../bald-output-apply-eh" }
+bald-output-apply-i386 = { path = "../bald-output-apply-i386" }
+bald-output-apply-riscv64 = { path = "../bald-output-apply-riscv64" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-reloc = { path = "../bald-reloc" }
 bald-resolve = { path = "../bald-resolve" }
