@@ -11,6 +11,9 @@ bald-args = { path = "../bald-args" }
 bald-elf = { path = "../bald-elf" }
 bald-input = { path = "../bald-input" }
 bald-layout-bin = { path = "../bald-layout-bin" }
+bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
+bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
+bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }
 bald-layout-script-pass = { path = "../bald-layout-script-pass" }

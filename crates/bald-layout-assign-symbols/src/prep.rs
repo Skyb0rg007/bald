@@ -1,0 +1,149 @@
+use rustc_hash::FxHashMap;
+
+use bald_elf::*;
+use bald_layout_types::*;
+use bald_resolve::{Definition, Resolution};
+
+pub struct GlobalPrep {
+    pub image_end: u64,
+    pub file_backed_end: u64,
+    pub bss_start: u64,
+    pub exec_end: u64,
+    pub gp_anchor: u64,
+    pub gp_addr: Option<u64>,
+    pub emit_symtab: bool,
+    pub record_origins: bool,
+    pub sec_shndx: Vec<u16>,
+    pub bss_shndx: u16,
+    pub tls_vaddr: u64,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "phase boundary keeps assignment state explicit"
+)]
+pub fn prepare_globals(
+    vaddr: u64,
+    base: u64,
+    outsecs: &[OutputSection],
+    by_name: &FxHashMap<&'static [u8], u32>,
+    opts: &Options,
+    resolution: &mut Resolution,
+    dyn_info: &mut Option<DynInfo>,
+    common_sec: Option<u32>,
+    common_sec_base: Option<(u32, u64)>,
+    common_offsets: &[(u32, u64)],
+    order: &[u32],
+    tls: Option<TlsInfo>,
+) -> GlobalPrep {
+    let arch = opts.arch;
+    // --- Compute values for globals.
+    let image_end = vaddr;
+    let file_backed_end = outsecs
+        .iter()
+        .filter(|s| !s.is_nobits() && s.flags & SHF_ALLOC != 0)
+        .map(|s| s.addr + s.size)
+        .max()
+        .unwrap_or(base);
+    let bss_start = by_name
+        .get(b".bss".as_slice())
+        .map(|&i| outsecs[i as usize].addr)
+        .unwrap_or(file_backed_end);
+    // End of the executable region, for the traditional etext/_etext/__etext.
+    let exec_end = outsecs
+        .iter()
+        .filter(|s| s.flags & SHF_EXECINSTR != 0)
+        .map(|s| s.addr + s.size)
+        .max()
+        .unwrap_or(base);
+    // riscv64's GP anchor, shared by the two places that need it: the value
+    // of `__global_pointer$` itself, and the relaxation pass, which may only
+    // turn an absolute access into a gp-relative one when the link really
+    // does define the register's contents.
+    let gp_anchor = by_name
+        .get(b".sdata".as_slice())
+        .or_else(|| by_name.get(b".data".as_slice()))
+        .map(|&i| outsecs[i as usize].addr)
+        .unwrap_or(bss_start)
+        .wrapping_add(0x800);
+    // Only when something referenced the name, because that reference is
+    // what puts the value in `gp` at runtime: the startup code's
+    // `la gp, __global_pointer$`. Nothing referencing it means nothing sets
+    // it, and a gp-relative instruction would read from a garbage register.
+    // Not in a shared library: `gp` is loaded once by the executable's
+    // startup code and points at *its* small-data window, so an access
+    // inside a library that named gp would read the wrong module's data.
+    // (A PIE is fine — its own startup sets gp, and the library's data and
+    // gp move together.)
+    let gp_addr = (arch == Arch::Riscv64
+        && opts.relax_gp
+        && !opts.shared
+        && resolution
+            .lookup(b"__global_pointer$")
+            .is_some_and(|g| matches!(g.def, Definition::LinkerDefined)))
+    .then_some(gp_anchor);
+    // Convert COPY offsets to absolute .bss addresses.
+    if let Some(d) = dyn_info.as_mut()
+        && !d.copies.is_empty()
+    {
+        let bss_addr = outsecs[*by_name.get(b".bss".as_slice()).unwrap() as usize].addr;
+        for (_, off) in &mut d.copies {
+            *off += bss_addr;
+        }
+    }
+
+    // Commons live in .bss, or wherever a script's `*(COMMON)` put them.
+    // Under a replacing script the block's offset inside that section comes
+    // from the replay at the final address, not from binning's provisional
+    // pass, so the offsets recorded there are rebased onto it.
+    if let Some(csec) = common_sec {
+        let base_addr = outsecs[csec as usize].addr;
+        let shift = match common_sec_base {
+            Some((sec, base)) if sec == csec => base,
+            _ => 0,
+        };
+        for (gidx, offset) in common_offsets {
+            resolution.globals[*gidx as usize].value = base_addr + shift + offset;
+        }
+    }
+    // Output section index (in the section header table) per outsec. Static
+    // symbol records are emitted below while the value-assignment passes
+    // already have each symbol and placement hot; the writer no longer needs
+    // to rescan both tables before it can size the output mapping.
+    let emit_symtab = !opts.strip_all;
+    // The per-local input indices: the incremental patcher needs them to
+    // repair a symbol in place, and --emit-relocs needs them to rewrite a
+    // relocation against the output's symbol table.
+    let record_origins =
+        emit_symtab && (bald_input::cache::incremental_recording() || opts.emit_relocs);
+    let mut sec_shndx = Vec::new();
+    if emit_symtab {
+        sec_shndx.resize(outsecs.len(), 0u16);
+        for (pos, &i) in order.iter().enumerate() {
+            sec_shndx[i as usize] = (pos + 1) as u16;
+        }
+    }
+    let bss_shndx = if emit_symtab {
+        outsecs
+            .iter()
+            .position(|s| s.name == b".bss")
+            .map(|i| sec_shndx[i])
+            .unwrap_or(SHN_ABS)
+    } else {
+        SHN_ABS
+    };
+    let tls_vaddr = tls.map(|t| t.vaddr).unwrap_or(0);
+    GlobalPrep {
+        image_end,
+        file_backed_end,
+        bss_start,
+        exec_end,
+        gp_anchor,
+        gp_addr,
+        emit_symtab,
+        record_origins,
+        sec_shndx,
+        bss_shndx,
+        tls_vaddr,
+    }
+}

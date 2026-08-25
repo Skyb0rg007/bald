@@ -1,0 +1,13 @@
+[package]
+name = "bald-layout-assign-symbols"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input = { path = "../bald-input" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-resolve = { path = "../bald-resolve" }

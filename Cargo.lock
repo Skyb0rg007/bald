@@ -495,6 +495,9 @@ dependencies = [
  "bald-args",
  "bald-elf",
  "bald-input",
+ "bald-layout-assign-finish",
+ "bald-layout-assign-sections",
+ "bald-layout-assign-symbols",
  "bald-layout-bin",
  "bald-layout-dyn",
  "bald-layout-script-order",
@@ -502,6 +505,51 @@ dependencies = [
  "bald-layout-types",
  "bald-resolve",
  "bald-script",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-assign-finish"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-assign-sections",
+ "bald-layout-assign-symbols",
+ "bald-layout-types",
+ "bald-resolve",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-assign-sections"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-bin",
+ "bald-layout-dyn",
+ "bald-layout-script-order",
+ "bald-layout-script-pass",
+ "bald-layout-types",
+ "bald-resolve",
+ "bald-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-assign-symbols"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-resolve",
  "rayon",
  "rustc-hash",
 ]

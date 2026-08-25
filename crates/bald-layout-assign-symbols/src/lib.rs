@@ -1,0 +1,214 @@
+//! Symbol-value and parallel record utilities for ELF layout assignment.
+
+mod prep;
+
+pub use prep::*;
+
+use anyhow::{Result, bail};
+use rayon::prelude::*;
+
+use bald_elf::*;
+use bald_input::{FileRef, ObjectFile};
+use bald_layout_types::*;
+
+pub type InputSymbolId = (u32, u32);
+pub type NamedSymbol = (Sym, &'static [u8]);
+pub type CachedSymbolOrigin = Option<InputSymbolId>;
+pub type CompactedGlobalRecords = (Vec<NamedSymbol>, Vec<CachedSymbolOrigin>);
+
+/// Which globals a relocation names, by resolution index.
+///
+/// Only `--retain-symbols-file` under `--emit-relocs` asks: the trimmed
+/// symbol table still has to be able to describe every record it keeps.
+pub fn relocation_globals(
+    files: &[FileRef],
+    placements: &[&'static mut [Placement]],
+    resolution: &bald_resolve::Resolution,
+) -> Result<Vec<bool>> {
+    let per_file: Vec<Vec<u32>> =
+        bald_input::par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
+            let mut named = Vec::new();
+            for (shndx, p) in placements[fi].iter().enumerate() {
+                if p.out_sec == DROPPED {
+                    continue;
+                }
+                for rela in obj.relas_for(shndx)? {
+                    let si = rela.sym() as usize;
+                    if si >= obj.first_global {
+                        named.push(resolution.file_globals[fi][si - obj.first_global]);
+                    }
+                }
+            }
+            Ok(named)
+        }))?;
+    let mut needed = vec![false; resolution.globals.len()];
+    for file in &per_file {
+        for &gidx in file {
+            needed[gidx as usize] = true;
+        }
+    }
+    Ok(needed)
+}
+
+/// Resolve globals in parallel while keeping the rare malformed-input error
+/// off Rayon's per-item result plumbing.
+#[inline]
+pub fn collect_global_records<T, F>(
+    globals: &mut [bald_resolve::Global],
+    resolve: F,
+) -> Result<Vec<Option<T>>>
+where
+    T: Send,
+    F: Fn(usize, &mut bald_resolve::Global) -> Result<Option<T>> + Sync,
+{
+    let err = std::sync::Mutex::new(None);
+    let records = globals
+        .par_iter_mut()
+        .enumerate()
+        .map(|(gidx, global)| match resolve(gidx, global) {
+            Ok(record) => record,
+            Err(e) => {
+                *err.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e);
+                None
+            }
+        })
+        .collect();
+    if let Some(e) = err.into_inner().unwrap() {
+        return Err(e);
+    }
+    Ok(records)
+}
+
+/// Stable parallel compaction shared by the general global-symbol record and
+/// the narrower giant-table record. `split` projects either representation to
+/// the final symbol plus its optional incremental-cache origin.
+#[inline]
+pub fn compact_global_records<T, F>(
+    records: &[Option<T>],
+    record_origins: bool,
+    split: F,
+) -> CompactedGlobalRecords
+where
+    T: Copy + Sync,
+    F: Fn(T) -> (NamedSymbol, CachedSymbolOrigin) + Sync,
+{
+    const CCHUNK: usize = 4096;
+    let counts: Vec<usize> = records
+        .par_chunks(CCHUNK)
+        .map(|c| c.iter().filter(|o| o.is_some()).count())
+        .collect();
+    let mut starts: Vec<usize> = Vec::with_capacity(counts.len());
+    let mut acc = 0usize;
+    for &count in &counts {
+        starts.push(acc);
+        acc += count;
+    }
+    let n_globals = acc;
+    let mut syms: Vec<NamedSymbol> = Vec::with_capacity(n_globals);
+    let mut origins: Vec<CachedSymbolOrigin> =
+        Vec::with_capacity(if record_origins { n_globals } else { 0 });
+    struct GlobView(*mut NamedSymbol, *mut CachedSymbolOrigin);
+    // SAFETY: each parallel chunk owns a distinct run determined by the
+    // prefix sums; no workers overlap.
+    unsafe impl Sync for GlobView {}
+    impl GlobView {
+        fn ptrs(&self) -> (*mut NamedSymbol, *mut CachedSymbolOrigin) {
+            (self.0, self.1)
+        }
+    }
+    let view = GlobView(syms.as_mut_ptr(), origins.as_mut_ptr());
+    records
+        .par_chunks(CCHUNK)
+        .zip(starts.par_iter())
+        .for_each(|(chunk, &start)| {
+            let (symp, originp) = view.ptrs();
+            for (i, entry) in (start..).zip(chunk.iter().flatten()) {
+                let (sym, origin) = split(*entry);
+                // SAFETY: i stays inside this chunk's reserved run, and the
+                // runs are disjoint.
+                unsafe {
+                    symp.add(i).write(sym);
+                    if record_origins {
+                        originp.add(i).write(origin);
+                    }
+                }
+            }
+        });
+    // SAFETY: every slot below n_globals was initialized exactly once above
+    // (origins only when their vector reserved matching space).
+    unsafe {
+        syms.set_len(n_globals);
+        if record_origins {
+            origins.set_len(n_globals);
+        }
+    }
+    (syms, origins)
+}
+
+// Callers already need the effective section and its placement for dropped,
+// merge, or symtab handling. Passing that matched pair through keeps this hot
+// helper from decoding the section index and indexing the placement table a
+// second time for every defined symbol.
+pub fn section_sym_value(
+    obj: &ObjectFile,
+    file_idx: u32,
+    sym_idx: usize,
+    placed: Option<(u32, &Placement)>,
+    outsecs: &[OutputSection],
+    merge: &[FragMap],
+    deletions: &Deletions,
+) -> Result<u64> {
+    let sym = &obj.symbols[sym_idx];
+    if sym.is_abs() {
+        return Ok(sym.st_value);
+    }
+    let (shndx, p) = match placed {
+        Some((x, p)) => (x as usize, p),
+        _ => {
+            // Copied to a local: `sym` is a packed ELF record, so the field
+            // cannot be borrowed (which formatting would do).
+            let shndx = sym.st_shndx;
+            bail!("unsupported section index {shndx}")
+        }
+    };
+    if p.out_sec == MERGE_SEC {
+        let fm = &merge[p.offset as usize];
+        // Every non-empty mergeable input starts with a fragment at offset
+        // zero. Section symbols name that offset, so answer the overwhelmingly
+        // common zero value directly and keep the fragment radix lazy until a
+        // caller actually needs an arbitrary offset.
+        if sym.st_value == 0
+            && let Some(f) = fm.fragments().first()
+            && f.in_off == 0
+            && f.len != 0
+        {
+            return Ok(outsecs[fm.outsec as usize].addr + f.out_off as u64);
+        }
+        // A named symbol can point inside a tiny merge section. A direct walk
+        // is cheaper than allocating a radix solely to choose between one or
+        // a handful of fragments.
+        if fm.fragments().len() <= 16
+            && let Some(f) = fm
+                .fragments()
+                .iter()
+                .rev()
+                .find(|f| f.in_off as u64 <= sym.st_value)
+        {
+            let delta = sym.st_value - f.in_off as u64;
+            if delta < f.len as u64 {
+                return Ok(outsecs[fm.outsec as usize].addr + f.out_off as u64 + delta);
+            }
+        }
+        return fm.map_addr(outsecs, sym.st_value);
+    }
+    if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+        bail!(
+            "symbol defined in discarded section {}",
+            String::from_utf8_lossy(obj.section_name(&obj.sections[shndx]))
+        );
+    }
+    let osec = &outsecs[p.out_sec as usize];
+    // A symbol's position within a relaxed section moves down by the bytes
+    // deleted before it (identity for every non-relaxed section).
+    Ok(osec.addr + p.offset + deletions.remap(file_idx, shndx as u32, sym.st_value))
+}

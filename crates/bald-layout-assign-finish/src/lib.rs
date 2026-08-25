@@ -1,0 +1,249 @@
+//! Final layout assembly after sections and symbol tables are assigned.
+
+use anyhow::{Result, bail};
+use rustc_hash::FxHashMap;
+
+use bald_elf::*;
+use bald_input::FileRef;
+use bald_layout_assign_sections::Prepared;
+use bald_layout_assign_symbols::section_sym_value;
+use bald_layout_types::*;
+use bald_resolve::Resolution;
+
+pub type SectionFold = ((u32, u32), (u32, u32));
+
+pub struct FinishInputs<'a, 'opts> {
+    pub files: &'a [FileRef],
+    pub resolution: &'a Resolution,
+    pub opts: &'a Options<'opts>,
+    pub deletions: &'a Deletions,
+    pub folds: &'a [SectionFold],
+    pub prepared: Prepared,
+    pub local_chunks: Vec<SymChunk>,
+    pub global_syms: Vec<(Sym, &'static [u8])>,
+    pub local_idxs: Vec<&'static [u32]>,
+    pub global_origins: Vec<Option<(u32, u32)>>,
+    pub emit_relocs: Vec<(u32, u32, Vec<Rela>)>,
+    pub values: Vec<&'static [u64]>,
+    pub merge_sym: Vec<&'static [bool]>,
+    pub gp_addr: Option<u64>,
+}
+
+pub fn finish(inputs: FinishInputs<'_, '_>) -> Result<Layout> {
+    let FinishInputs {
+        files,
+        resolution,
+        opts,
+        deletions,
+        folds,
+        prepared,
+        local_chunks,
+        global_syms,
+        local_idxs,
+        global_origins,
+        emit_relocs,
+        values,
+        merge_sym,
+        gp_addr,
+    } = inputs;
+    let Prepared {
+        base,
+        page,
+        outsecs,
+        placements,
+        merge,
+        merge_inputs,
+        merge_writes,
+        many_merge_frags,
+        link_order_targets,
+        gnu_properties,
+        gnu_property_sec,
+        riscv_attributes,
+        riscv_attributes_sec,
+        build_id_sec,
+        package_note_sec,
+        memtag_note_sec,
+        stack_exec,
+        got,
+        iplt,
+        abs64_sites,
+        global_flags,
+        dyn_info,
+        iplt_sec,
+        igot_sec,
+        rela_iplt_sec,
+        eh,
+        eh_sec,
+        eh_hdr_sec,
+        got_sec,
+        order,
+        note_groups,
+        one_segment,
+        phnum,
+        segments,
+        file_data_end,
+        script_writes,
+        script_phdrs,
+        script_regions,
+        relro_addr,
+        relro_offset,
+        relro_size,
+        got_addr,
+        got_base,
+        iplt_addr,
+        igot_addr,
+        tls,
+        tp_addr,
+        ..
+    } = prepared;
+    let Options {
+        arch,
+        entry,
+        pie,
+        shared,
+        ..
+    } = *opts;
+    let pic = pie || shared;
+    let symtab = SymtabPlan {
+        local_chunks,
+        global_syms,
+        local_idxs,
+        global_origins,
+    };
+
+    // Raw resolver addresses for the IRELATIVE records (the canonical
+    // values above point at the stubs, deliberately).
+    let iplt_resolvers: Vec<u64> = iplt
+        .keys
+        .iter()
+        .map(|key| -> Result<u64> {
+            let (file, sym_idx) = match *key {
+                GotTarget::Global(gidx) => match resolution.globals[gidx as usize].def {
+                    bald_resolve::Definition::Section(r) => (r.file, r.sym),
+                    _ => bail!("ifunc symbol without a definition"),
+                },
+                GotTarget::Local(f, s) => (f, s),
+            };
+            let obj = &files[file as usize];
+            let placed = obj
+                .sym_real_shndx(sym_idx as usize)
+                .and_then(|x| placements[file as usize].get(x as usize).map(|p| (x, p)));
+            section_sym_value(
+                obj,
+                file,
+                sym_idx as usize,
+                placed,
+                &outsecs,
+                &merge,
+                deletions,
+            )
+        })
+        .collect::<Result<_>>()?;
+
+    let entry_addr = match resolution.lookup(entry.as_bytes()) {
+        Some(g) => g.value,
+        // A shared library has no entry point; an executable requires one.
+        None if shared => 0,
+        None => bail!("entry symbol {entry} is not defined"),
+    };
+
+    // Flatten the GOT's per-global `Addr` offsets into a gidx-indexed table so
+    // the apply pass resolves the common GOTPCREL-slot case with an indexed
+    // load rather than re-hashing a `GotEntry` per relocation.
+    let got_addr_off_global = got.global_addr_offsets(resolution.globals.len());
+
+    // Now that every section has an address, each run of notes becomes the
+    // segment that makes it reachable.
+    let note_segs: Vec<(u64, u64, u64, u64)> = note_groups
+        .iter()
+        .map(|&(first, last)| {
+            let start = &outsecs[order[first] as usize];
+            let end = &outsecs[order[last] as usize];
+            (
+                start.offset,
+                start.addr,
+                end.addr + end.size - start.addr,
+                start.align.max(1),
+            )
+        })
+        .collect();
+    Ok(Layout {
+        arch,
+        e_flags: opts.e_flags,
+        gnu_osabi: opts.gnu_osabi,
+        icf_folded: folds.iter().map(|&(fs, _)| fs).collect(),
+        outsecs,
+        order,
+        placements,
+        segments,
+        got,
+        got_sec,
+        got_addr,
+        got_base,
+        got_addr_off_global,
+        eh,
+        eh_sec,
+        eh_hdr_sec,
+        merge,
+        merge_inputs,
+        merge_writes,
+        iplt,
+        iplt_addr,
+        igot_addr,
+        iplt_resolvers,
+        abs64_sites,
+        global_flags,
+        iplt_sec,
+        igot_sec,
+        rela_iplt_sec,
+        dynamic: dyn_info,
+        base,
+        page,
+        // `pie` here means "base-0 ET_DYN needing RELATIVE relocs" — true for
+        // both a PIE executable and a shared library.
+        pie: pic,
+        tls,
+        tp_addr,
+        gp_addr,
+        file_data_end,
+        phnum,
+        script_writes,
+        script_phdrs,
+        script_regions,
+        emit_relocs,
+        values,
+        symtab,
+        merge_sym,
+        many_merge_frags,
+        entry_addr,
+        stack_exec,
+        link_order_targets,
+        note_segs,
+        load_align: if one_segment { 1 } else { page },
+        no_section_headers: opts.no_section_headers,
+        stack_size: opts.stack_size.unwrap_or(0),
+        build_id_sec,
+        build_id: opts.build_id.clone(),
+        package_note_sec,
+        memtag_note_sec,
+        // mode | heap<<2 | stack<<3, the descriptor Android's loader reads.
+        android_relr_tags: opts.android_relr_tags,
+        gnu_unique: opts.gnu_unique,
+        memtag_bits: opts.memtag_mode.map_or(0, |m| {
+            m.bits() | u32::from(opts.memtag_heap) << 2 | u32::from(opts.memtag_stack) << 3
+        }),
+        package_metadata: opts.package_metadata.clone(),
+        gnu_property_sec,
+        gnu_properties,
+        riscv_attributes_sec,
+        riscv_attributes,
+        relro_addr,
+        relro_offset,
+        relro_size,
+        shared,
+        is_pie_exe: pie && !shared,
+        deletions: deletions.clone(),
+        veneers: Vec::new(),
+        veneer_route: FxHashMap::default(),
+    })
+}
