@@ -47,6 +47,7 @@ dependencies = [
  "bald-pe-write",
  "bald-reloc",
  "bald-resolve",
+ "bald-response",
  "bald-version-script",
  "bytemuck",
  "libc",
@@ -456,6 +457,13 @@ dependencies = [
  "hashbrown",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-response"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

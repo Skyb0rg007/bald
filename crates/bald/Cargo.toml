@@ -26,6 +26,7 @@ bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-link = { path = "../bald-macho-link" }
 bald-macho-lto = { path = "../bald-macho-lto" }
 bald-macho-rel = { path = "../bald-macho-rel" }
+bald-response = { path = "../bald-response" }
 anyhow.workspace = true
 bytemuck.workspace = true
 libc.workspace = true
