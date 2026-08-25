@@ -1,0 +1,7 @@
+[package]
+name = "bald-elf-abi"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true

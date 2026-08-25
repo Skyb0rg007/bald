@@ -1,0 +1,4 @@
+[package]
+name = "bald-elf-relr"
+version.workspace = true
+edition.workspace = true

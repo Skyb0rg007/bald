@@ -116,6 +116,15 @@ dependencies = [
 name = "bald-elf"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-abi",
+ "bald-elf-relr",
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-elf-abi"
+version = "0.1.0"
+dependencies = [
  "bytemuck",
 ]
 
@@ -150,6 +159,10 @@ dependencies = [
  "rustc-hash",
  "tempfile",
 ]
+
+[[package]]
+name = "bald-elf-relr"
+version = "0.1.0"
 
 [[package]]
 name = "bald-fast-relink"
