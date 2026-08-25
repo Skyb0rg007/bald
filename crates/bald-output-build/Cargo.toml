@@ -1,0 +1,20 @@
+[package]
+name = "bald-output-build"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+miniz_oxide.workspace = true
+ruzstd.workspace = true
+rayon.workspace = true
+bald-args = { path = "../bald-args" }
+bald-elf = { path = "../bald-elf" }
+bald-input = { path = "../bald-input" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-apply = { path = "../bald-output-apply" }
+bald-output-io = { path = "../bald-output-io" }
+bald-resolve = { path = "../bald-resolve" }
+bald-version-script = { path = "../bald-version-script" }
+

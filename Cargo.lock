@@ -638,7 +638,15 @@ dependencies = [
  "bald-input",
  "bald-layout-types",
  "bald-output-apply",
+ "bald-output-build",
+ "bald-output-code-fill",
+ "bald-output-content",
+ "bald-output-debug-split",
  "bald-output-dyn",
+ "bald-output-gdb-index",
+ "bald-output-io",
+ "bald-output-patch",
+ "bald-output-tail",
  "bald-resolve",
  "bald-version-script",
  "bytemuck",
@@ -724,6 +732,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-build"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-output-apply",
+ "bald-output-io",
+ "bald-resolve",
+ "bald-version-script",
+ "bytemuck",
+ "miniz_oxide",
+ "rayon",
+ "ruzstd",
+]
+
+[[package]]
+name = "bald-output-code-fill"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "rayon",
+]
+
+[[package]]
+name = "bald-output-content"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-output-apply",
+ "bald-output-build",
+ "bald-output-code-fill",
+ "bald-output-io",
+ "bald-output-patch",
+ "bald-resolve",
+ "bytemuck",
+ "libc",
+ "rayon",
+]
+
+[[package]]
+name = "bald-output-debug-split"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-layout-types",
+]
+
+[[package]]
 name = "bald-output-dyn"
 version = "0.1.0"
 dependencies = [
@@ -750,6 +815,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-gdb-index"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-io"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "memmap2",
+ "windows-sys",
+]
+
+[[package]]
+name = "bald-output-patch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bytemuck",
+ "memmap2",
+ "rayon",
+]
+
+[[package]]
 name = "bald-output-plt"
 version = "0.1.0"
 dependencies = [
@@ -772,6 +868,18 @@ dependencies = [
  "bytemuck",
  "memmap2",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-tail"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-types",
+ "bald-output-patch",
+ "bytemuck",
+ "libc",
+ "rayon",
 ]
 
 [[package]]

@@ -1,0 +1,535 @@
+//! `--separate-debug-file`: split a finished image into a stripped program
+//! and a debug file, joined by `.gnu_debuglink`.
+//!
+//! This is `objcopy --only-keep-debug` + `--strip-debug` +
+//! `--add-gnu-debuglink` done in the linker, which is what mold's flag of the
+//! same name does. It runs on the written image rather than inside layout,
+//! for one reason: the two files must agree about every address, and the only
+//! way to be certain of that is to derive both from the same bytes.
+//!
+//! Both files are produced by one rewriter with different verdicts per
+//! section. The debug file keeps the debug sections, the symbol table and the
+//! notes, and turns every other allocated section into `SHT_NOBITS` with its
+//! address and size intact — a map of the program with the program taken out.
+//! The stripped file is the reverse, plus the `.gnu_debuglink` section naming
+//! its partner and carrying its CRC.
+
+use anyhow::{Result, bail};
+use bald_elf::*;
+use bald_layout_types::{
+    EHDR_SIZE as EHDR_SIZE_U64, PHDR_SIZE as PHDR_SIZE_U64, SHDR_SIZE as SHDR_SIZE_U64,
+};
+
+const EHDR_SIZE: usize = EHDR_SIZE_U64 as usize;
+const PHDR_SIZE: usize = PHDR_SIZE_U64 as usize;
+const SHDR_SIZE: usize = SHDR_SIZE_U64 as usize;
+
+/// What the rewriter does with one input section.
+#[derive(Clone, Copy, PartialEq)]
+enum Verdict {
+    /// Keep the header and the bytes.
+    Content,
+    /// Keep the header, drop the bytes, become `SHT_NOBITS`.
+    NoBits,
+    /// Drop it entirely.
+    Drop,
+}
+
+fn is_debug_name(name: &[u8]) -> bool {
+    name.starts_with(b".debug_")
+        || name.starts_with(b".zdebug_")
+        || name == b".gdb_index"
+        || name.starts_with(b".stab")
+}
+
+/// Read one native-endian value out of the image.
+fn u16_at(data: &[u8], off: usize) -> u16 {
+    u16::from_le_bytes(data[off..off + 2].try_into().unwrap())
+}
+fn u32_at(data: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes(data[off..off + 4].try_into().unwrap())
+}
+fn u64_at(data: &[u8], off: usize) -> u64 {
+    u64::from_le_bytes(data[off..off + 8].try_into().unwrap())
+}
+
+struct Shdr {
+    name: Vec<u8>,
+    sh_type: u32,
+    sh_flags: u64,
+    sh_addr: u64,
+    sh_offset: u64,
+    sh_size: u64,
+    sh_link: u32,
+    sh_info: u32,
+    sh_addralign: u64,
+    sh_entsize: u64,
+}
+
+struct Phdr {
+    p_offset: u64,
+    p_filesz: u64,
+}
+
+struct Image {
+    ehdr: Vec<u8>,
+    phdrs: Vec<Phdr>,
+    shdrs: Vec<Shdr>,
+}
+
+fn parse(data: &[u8]) -> Result<Image> {
+    if data.len() < EHDR_SIZE || &data[..4] != b"\x7fELF" || data[4] != 2 {
+        bail!("--separate-debug-file: the output is not a 64-bit ELF image");
+    }
+    let e_phoff = u64_at(data, 32) as usize;
+    let e_shoff = u64_at(data, 40) as usize;
+    let e_phentsize = u16_at(data, 54) as usize;
+    let e_phnum = u16_at(data, 56) as usize;
+    let e_shentsize = u16_at(data, 58) as usize;
+    let e_shnum = u16_at(data, 60) as usize;
+    let e_shstrndx = u16_at(data, 62) as usize;
+    if e_shnum == 0 || e_shoff == 0 {
+        bail!("--separate-debug-file: the output has no section headers");
+    }
+    if e_shentsize != SHDR_SIZE || (e_phnum != 0 && e_phentsize != PHDR_SIZE) {
+        bail!("--separate-debug-file: unexpected header sizes in the output");
+    }
+    let phdrs = (0..e_phnum)
+        .map(|i| {
+            let o = e_phoff + i * PHDR_SIZE;
+            Phdr {
+                p_offset: u64_at(data, o + 8),
+                p_filesz: u64_at(data, o + 32),
+            }
+        })
+        .collect();
+    // Section names come out of the image's own .shstrtab; the rewriter
+    // builds a fresh one, because both files drop sections and one of them
+    // adds a name.
+    let strtab = {
+        let o = e_shoff + e_shstrndx * SHDR_SIZE;
+        let off = u64_at(data, o + 24) as usize;
+        let size = u64_at(data, o + 32) as usize;
+        &data[off..off + size]
+    };
+    let name_at = |idx: usize| -> Vec<u8> {
+        let end = strtab[idx..]
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(strtab.len(), |n| idx + n);
+        strtab[idx..end].to_vec()
+    };
+    let shdrs = (0..e_shnum)
+        .map(|i| {
+            let o = e_shoff + i * SHDR_SIZE;
+            Shdr {
+                name: name_at(u32_at(data, o) as usize),
+                sh_type: u32_at(data, o + 4),
+                sh_flags: u64_at(data, o + 8),
+                sh_addr: u64_at(data, o + 16),
+                sh_offset: u64_at(data, o + 24),
+                sh_size: u64_at(data, o + 32),
+                sh_link: u32_at(data, o + 40),
+                sh_info: u32_at(data, o + 44),
+                sh_addralign: u64_at(data, o + 48),
+                sh_entsize: u64_at(data, o + 56),
+            }
+        })
+        .collect();
+    Ok(Image {
+        ehdr: data[..EHDR_SIZE].to_vec(),
+        phdrs,
+        shdrs,
+    })
+}
+
+/// Rebuild an ELF from `data`, keeping each section as `verdict` says and
+/// optionally appending one new non-allocated section.
+///
+/// Section indices move when sections are dropped, so `sh_link`/`sh_info`
+/// are remapped; a link to a dropped section becomes zero, which is what
+/// `SHN_UNDEF` means there.
+fn rewrite(
+    data: &[u8],
+    image: &Image,
+    verdict: impl Fn(usize, &Shdr) -> Verdict,
+    extra: Option<(&[u8], &[u8])>,
+) -> Vec<u8> {
+    let verdicts: Vec<Verdict> = image
+        .shdrs
+        .iter()
+        .enumerate()
+        .map(|(i, sh)| verdict(i, sh))
+        .collect();
+    // Old index -> new index. Section 0 is always kept.
+    let mut new_index = vec![0u32; image.shdrs.len()];
+    let mut kept: Vec<usize> = Vec::with_capacity(image.shdrs.len());
+    for (i, v) in verdicts.iter().enumerate() {
+        if i == 0 || *v != Verdict::Drop {
+            new_index[i] = kept.len() as u32;
+            kept.push(i);
+        }
+    }
+    let shstrndx = kept.len() as u32 + u32::from(extra.is_some());
+
+    // Fresh .shstrtab: the kept names, the new section's name, and the
+    // string table's own name.
+    let mut shstrtab: Vec<u8> = vec![0];
+    let mut name_off: Vec<u32> = vec![0; image.shdrs.len()];
+    for &i in &kept {
+        if i == 0 {
+            continue;
+        }
+        name_off[i] = shstrtab.len() as u32;
+        shstrtab.extend_from_slice(&image.shdrs[i].name);
+        shstrtab.push(0);
+    }
+    let extra_name_off = extra.map(|(name, _)| {
+        let off = shstrtab.len() as u32;
+        shstrtab.extend_from_slice(name);
+        shstrtab.push(0);
+        off
+    });
+    let shstrtab_name_off = shstrtab.len() as u32;
+    shstrtab.extend_from_slice(b".shstrtab");
+    shstrtab.push(0);
+
+    // Everything ALLOCATED that survives keeps the file offset it already
+    // has. That is what makes the program headers copyable verbatim — a
+    // segment's file range still holds exactly what it held — and it is why
+    // this rewriter never has to reason about page congruence or about which
+    // section a PT_LOAD happens to cover. Only the non-allocated sections
+    // move, and no segment maps those.
+    let header_end = image.ehdr.len() + image.phdrs.len() * PHDR_SIZE;
+    let mut prefix_end = header_end as u64;
+    for &i in &kept {
+        let sh = &image.shdrs[i];
+        if verdicts[i] == Verdict::Content
+            && sh.sh_type != SHT_NOBITS
+            && sh.sh_flags & SHF_ALLOC != 0
+        {
+            prefix_end = prefix_end.max(sh.sh_offset + sh.sh_size);
+        }
+    }
+    let prefix_end = (prefix_end as usize).min(data.len());
+
+    let mut out: Vec<u8> = Vec::with_capacity(prefix_end + data.len() / 4 + 4096);
+    out.extend_from_slice(&data[..prefix_end]);
+
+    let align_to = |out: &mut Vec<u8>, align: u64| {
+        let align = align.max(1);
+        let pad = (align - (out.len() as u64 % align)) % align;
+        out.resize(out.len() + pad as usize, 0);
+    };
+
+    // The non-allocated survivors, repacked in their original order. This is
+    // where the file shrinks: the debug sections the program file dropped
+    // simply are not here.
+    let mut new_offset = vec![0u64; image.shdrs.len()];
+    for &i in &kept {
+        let sh = &image.shdrs[i];
+        if i == 0 || verdicts[i] != Verdict::Content || sh.sh_type == SHT_NOBITS {
+            continue;
+        }
+        if sh.sh_flags & SHF_ALLOC != 0 {
+            new_offset[i] = sh.sh_offset;
+            continue;
+        }
+        align_to(&mut out, sh.sh_addralign);
+        new_offset[i] = out.len() as u64;
+        let start = sh.sh_offset as usize;
+        let end = (start + sh.sh_size as usize).min(data.len());
+        out.extend_from_slice(&data[start..end]);
+    }
+    let extra_offset = extra.map(|(_, body)| {
+        align_to(&mut out, 4);
+        let off = out.len() as u64;
+        out.extend_from_slice(body);
+        off
+    });
+    let shstrtab_offset = out.len() as u64;
+    out.extend_from_slice(&shstrtab);
+    align_to(&mut out, 8);
+    let shoff = out.len() as u64;
+
+    let write_shdr = |out: &mut Vec<u8>,
+                      name: u32,
+                      sh_type: u32,
+                      flags: u64,
+                      addr: u64,
+                      offset: u64,
+                      size: u64,
+                      link: u32,
+                      info: u32,
+                      align: u64,
+                      entsize: u64| {
+        out.extend_from_slice(&name.to_le_bytes());
+        out.extend_from_slice(&sh_type.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&addr.to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&link.to_le_bytes());
+        out.extend_from_slice(&info.to_le_bytes());
+        out.extend_from_slice(&align.to_le_bytes());
+        out.extend_from_slice(&entsize.to_le_bytes());
+    };
+    for &i in &kept {
+        let sh = &image.shdrs[i];
+        if i == 0 {
+            write_shdr(&mut out, 0, SHT_NULL, 0, 0, 0, 0, 0, 0, 0, 0);
+            continue;
+        }
+        let nobits = verdicts[i] == Verdict::NoBits || sh.sh_type == SHT_NOBITS;
+        let sh_type = if nobits && sh.sh_type != SHT_NOBITS {
+            SHT_NOBITS
+        } else {
+            sh.sh_type
+        };
+        // A NOBITS section keeps an offset only as a hint about where its
+        // contents used to be; clamp it into the file so a reader that trusts
+        // it cannot walk off the end.
+        let offset = if nobits {
+            sh.sh_offset.min(shstrtab_offset)
+        } else {
+            new_offset[i]
+        };
+        let link = if sh.sh_link != 0 {
+            new_index[sh.sh_link as usize]
+        } else {
+            0
+        };
+        // sh_info is a section index only for the relocation section types.
+        let info = if matches!(sh.sh_type, SHT_RELA | 9 /* SHT_REL */) && sh.sh_info != 0 {
+            new_index[sh.sh_info as usize]
+        } else {
+            sh.sh_info
+        };
+        write_shdr(
+            &mut out,
+            name_off[i],
+            sh_type,
+            sh.sh_flags,
+            sh.sh_addr,
+            offset,
+            sh.sh_size,
+            link,
+            info,
+            sh.sh_addralign,
+            sh.sh_entsize,
+        );
+    }
+    if let (Some(name), Some(offset), Some((_, body))) = (extra_name_off, extra_offset, extra) {
+        write_shdr(
+            &mut out,
+            name,
+            SHT_PROGBITS,
+            0,
+            0,
+            offset,
+            body.len() as u64,
+            0,
+            0,
+            4,
+            0,
+        );
+    }
+    write_shdr(
+        &mut out,
+        shstrtab_name_off,
+        SHT_STRTAB,
+        0,
+        0,
+        shstrtab_offset,
+        shstrtab.len() as u64,
+        0,
+        0,
+        1,
+        0,
+    );
+
+    // Program headers. Offsets and addresses are unchanged — allocated
+    // content did not move — so the only field that can be wrong is the file
+    // size of a segment whose content became NOBITS, which is the debug
+    // file's whole point. What survives in a segment is the headers (if it
+    // starts at zero) plus the allocated sections still carrying content.
+    for (pi, ph) in image.phdrs.iter().enumerate() {
+        let mut end = if ph.p_offset == 0 && ph.p_filesz >= header_end as u64 {
+            header_end as u64
+        } else {
+            ph.p_offset
+        };
+        for &i in &kept {
+            let sh = &image.shdrs[i];
+            if verdicts[i] != Verdict::Content
+                || sh.sh_type == SHT_NOBITS
+                || sh.sh_flags & SHF_ALLOC == 0
+                || sh.sh_size == 0
+            {
+                continue;
+            }
+            if sh.sh_offset >= ph.p_offset && sh.sh_offset + sh.sh_size <= ph.p_offset + ph.p_filesz
+            {
+                end = end.max(sh.sh_offset + sh.sh_size);
+            }
+        }
+        let p_filesz = end.saturating_sub(ph.p_offset);
+        let o = header_end - image.phdrs.len() * PHDR_SIZE + pi * PHDR_SIZE;
+        out[o + 32..o + 40].copy_from_slice(&p_filesz.to_le_bytes());
+    }
+
+    // Finally the ELF header's own pointers. Only the section header table
+    // moved.
+    out[40..48].copy_from_slice(&shoff.to_le_bytes());
+    let shnum = shstrndx + 1;
+    out[60..62].copy_from_slice(&(shnum as u16).to_le_bytes());
+    out[62..64].copy_from_slice(&(shstrndx as u16).to_le_bytes());
+    out
+}
+
+/// The `.gnu_debuglink` payload: the debug file's name, NUL-terminated and
+/// padded to a four-byte boundary, then the CRC of its contents.
+fn debuglink_body(name: &[u8], crc: u32) -> Vec<u8> {
+    let mut body = name.to_vec();
+    body.push(0);
+    while !body.len().is_multiple_of(4) {
+        body.push(0);
+    }
+    body.extend_from_slice(&crc.to_le_bytes());
+    body
+}
+
+/// The CRC-32 gdb checks a debug file against: the zlib/gzip polynomial,
+/// which is also the one `objcopy --add-gnu-debuglink` computes.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+            k += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc = table[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+/// One section's bytes in a written image, by name.
+pub fn section<'a>(data: &'a [u8], name: &[u8]) -> Result<Option<&'a [u8]>> {
+    let image = parse(data)?;
+    Ok(image.shdrs.iter().find_map(|sh| {
+        (sh.name == name && sh.sh_type != SHT_NOBITS).then(|| {
+            let start = sh.sh_offset as usize;
+            let end = (start + sh.sh_size as usize).min(data.len());
+            &data[start..end]
+        })
+    }))
+}
+
+/// Rewrite an image with one non-allocated section added and, optionally,
+/// some dropped. `--gdb-index` uses this to put the index it built from the
+/// finished DWARF back into the file it read.
+pub fn add_section(data: &[u8], drop_names: &[&[u8]], name: &[u8], body: &[u8]) -> Result<Vec<u8>> {
+    let image = parse(data)?;
+    Ok(rewrite(
+        data,
+        &image,
+        |_, sh| {
+            if drop_names.contains(&sh.name.as_slice()) {
+                Verdict::Drop
+            } else {
+                Verdict::Content
+            }
+        },
+        Some((name, body)),
+    ))
+}
+
+/// Split a written image. Returns the debug file's bytes and the stripped
+/// program's bytes, in that order — the CRC in the program's
+/// `.gnu_debuglink` is over the debug file, so it has to exist first.
+pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+    let image = parse(data)?;
+    let debug = rewrite(
+        data,
+        &image,
+        |_, sh| {
+            // Notes are kept whole (objcopy does, and a build-id in the
+            // debug file is how some tools pair the two), as is anything
+            // that was never allocated: the debug sections themselves, the
+            // symbol table, the comment.
+            if sh.sh_type == SHT_NOTE || sh.sh_flags & SHF_ALLOC == 0 {
+                Verdict::Content
+            } else {
+                Verdict::NoBits
+            }
+        },
+        None,
+    );
+    let crc = crc32(&debug);
+    // A relocation section for a dropped section goes with it. Leaving it
+    // behind produces exactly what a partial link with `--separate-debug-file`
+    // used to produce here: a `.rela.debug_info` whose `sh_info` points at
+    // nothing, which readelf reports and a further link would have to guess
+    // about.
+    let mut dropped: Vec<bool> = image
+        .shdrs
+        .iter()
+        .map(|sh| is_debug_name(&sh.name))
+        .collect();
+    for i in 0..image.shdrs.len() {
+        let sh = &image.shdrs[i];
+        if matches!(sh.sh_type, SHT_RELA | 9 /* SHT_REL */)
+            && dropped.get(sh.sh_info as usize) == Some(&true)
+        {
+            dropped[i] = true;
+        }
+    }
+    let debuglink = debuglink_body(debug_name, crc);
+    let program = rewrite(
+        data,
+        &image,
+        |i, _| {
+            if dropped[i] {
+                Verdict::Drop
+            } else {
+                Verdict::Content
+            }
+        },
+        Some((b".gnu_debuglink", &debuglink)),
+    );
+    Ok((debug, program))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The value objcopy writes: gdb rejects a debug file whose CRC does not
+    /// match, so this is not a formality.
+    #[test]
+    fn crc32_matches_zlib() {
+        assert_eq!(crc32(b""), 0);
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b"The quick brown fox"), 0xB74574DE);
+    }
+
+    #[test]
+    fn debuglink_body_is_padded_then_crc() {
+        let body = debuglink_body(b"prog.dbg", 0x1234_5678);
+        assert_eq!(body.len(), 16);
+        assert_eq!(&body[..9], b"prog.dbg\0");
+        assert_eq!(&body[12..], &0x1234_5678u32.to_le_bytes());
+    }
+}

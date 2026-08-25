@@ -1,0 +1,933 @@
+//! `--gdb-index`: build the `.gdb_index` section gdb reads instead of
+//! scanning every compilation unit's DWARF at startup.
+//!
+//! The index is built from the FINISHED image rather than from the input
+//! sections. That is the whole trick: in the written file every DWARF
+//! relocation has already been applied, so a compilation unit's `DW_AT_low_pc`
+//! is the address it will have at run time and a pubnames unit's
+//! `debug_info_offset` already points at that unit's place in the merged
+//! `.debug_info`. lld and gold resolve those relocations themselves while
+//! reading the inputs; reading the output instead means the reader is a
+//! plain DWARF reader with no relocation machinery in it at all.
+//!
+//! The symbol table comes from `.debug_gnu_pubnames`/`.debug_gnu_pubtypes`,
+//! which is what `-ggnu-pubnames` emits and what every linker that builds
+//! this section uses. Without them there are no symbols to index, and a link
+//! that asked for an index gets told so rather than a file with an empty
+//! table in it.
+
+use anyhow::{Result, bail};
+
+/// Everything the builder reads out of the image.
+#[derive(Default)]
+pub struct DebugSections<'a> {
+    pub info: &'a [u8],
+    pub abbrev: &'a [u8],
+    pub ranges: &'a [u8],
+    pub rnglists: &'a [u8],
+    pub addr: &'a [u8],
+    pub types: &'a [u8],
+    pub pubnames: &'a [u8],
+    pub pubtypes: &'a [u8],
+}
+
+struct Reader<'a> {
+    d: &'a [u8],
+    p: usize,
+}
+
+impl<'a> Reader<'a> {
+    #[cfg(test)]
+    fn new(d: &'a [u8]) -> Self {
+        Reader { d, p: 0 }
+    }
+
+    fn at(d: &'a [u8], p: usize) -> Self {
+        Reader { d, p }
+    }
+    fn done(&self) -> bool {
+        self.p >= self.d.len()
+    }
+    fn left(&self) -> usize {
+        self.d.len().saturating_sub(self.p)
+    }
+    fn u8(&mut self) -> Result<u8> {
+        let v = *self.d.get(self.p).ok_or_else(short)?;
+        self.p += 1;
+        Ok(v)
+    }
+    fn u16(&mut self) -> Result<u16> {
+        let b = self.bytes(2)?;
+        Ok(u16::from_le_bytes(b.try_into().unwrap()))
+    }
+    fn u32(&mut self) -> Result<u32> {
+        let b = self.bytes(4)?;
+        Ok(u32::from_le_bytes(b.try_into().unwrap()))
+    }
+    fn u64(&mut self) -> Result<u64> {
+        let b = self.bytes(8)?;
+        Ok(u64::from_le_bytes(b.try_into().unwrap()))
+    }
+    fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
+        let end = self.p.checked_add(n).ok_or_else(short)?;
+        let b = self.d.get(self.p..end).ok_or_else(short)?;
+        self.p = end;
+        Ok(b)
+    }
+    fn uleb(&mut self) -> Result<u64> {
+        let mut value = 0u64;
+        let mut shift = 0;
+        loop {
+            let b = self.u8()?;
+            value |= ((b & 0x7f) as u64) << shift;
+            if b & 0x80 == 0 {
+                return Ok(value);
+            }
+            shift += 7;
+            if shift > 63 {
+                bail!("malformed DWARF: unsigned LEB128 too long");
+            }
+        }
+    }
+    fn sleb(&mut self) -> Result<i64> {
+        let mut value = 0i64;
+        let mut shift = 0;
+        loop {
+            let b = self.u8()?;
+            value |= ((b & 0x7f) as i64) << shift;
+            shift += 7;
+            if b & 0x80 == 0 {
+                if shift < 64 && b & 0x40 != 0 {
+                    value |= -1i64 << shift;
+                }
+                return Ok(value);
+            }
+            if shift > 70 {
+                bail!("malformed DWARF: signed LEB128 too long");
+            }
+        }
+    }
+    fn cstr(&mut self) -> Result<&'a [u8]> {
+        let end = self.d[self.p..]
+            .iter()
+            .position(|&b| b == 0)
+            .ok_or_else(short)?;
+        let s = &self.d[self.p..self.p + end];
+        self.p += end + 1;
+        Ok(s)
+    }
+}
+
+fn short() -> anyhow::Error {
+    anyhow::anyhow!("malformed DWARF: section ends inside a record")
+}
+
+/// One entry of an abbreviation declaration.
+#[derive(Clone, Copy)]
+struct AttrSpec {
+    attr: u64,
+    form: u64,
+    implicit_const: i64,
+}
+
+/// The abbreviations of one `.debug_abbrev` table, keyed by declaration code.
+struct Abbrevs {
+    decls: rustc_hash::FxHashMap<u64, Vec<AttrSpec>>,
+}
+
+fn parse_abbrevs(section: &[u8], offset: u64) -> Result<Abbrevs> {
+    let mut r = Reader::at(section, offset as usize);
+    let mut decls = rustc_hash::FxHashMap::default();
+    loop {
+        if r.done() {
+            break;
+        }
+        let code = r.uleb()?;
+        if code == 0 {
+            break;
+        }
+        let _tag = r.uleb()?;
+        let _has_children = r.u8()?;
+        let mut attrs = Vec::new();
+        loop {
+            let attr = r.uleb()?;
+            let form = r.uleb()?;
+            let implicit_const = if form == DW_FORM_IMPLICIT_CONST {
+                r.sleb()?
+            } else {
+                0
+            };
+            if attr == 0 && form == 0 {
+                break;
+            }
+            attrs.push(AttrSpec {
+                attr,
+                form,
+                implicit_const,
+            });
+        }
+        decls.insert(code, attrs);
+    }
+    Ok(Abbrevs { decls })
+}
+
+const DW_FORM_ADDR: u64 = 0x01;
+const DW_FORM_BLOCK2: u64 = 0x03;
+const DW_FORM_BLOCK4: u64 = 0x04;
+const DW_FORM_DATA2: u64 = 0x05;
+const DW_FORM_DATA4: u64 = 0x06;
+const DW_FORM_DATA8: u64 = 0x07;
+const DW_FORM_STRING: u64 = 0x08;
+const DW_FORM_BLOCK: u64 = 0x09;
+const DW_FORM_BLOCK1: u64 = 0x0a;
+const DW_FORM_DATA1: u64 = 0x0b;
+const DW_FORM_FLAG: u64 = 0x0c;
+const DW_FORM_SDATA: u64 = 0x0d;
+const DW_FORM_STRP: u64 = 0x0e;
+const DW_FORM_UDATA: u64 = 0x0f;
+const DW_FORM_REF_ADDR: u64 = 0x10;
+const DW_FORM_REF1: u64 = 0x11;
+const DW_FORM_REF2: u64 = 0x12;
+const DW_FORM_REF4: u64 = 0x13;
+const DW_FORM_REF8: u64 = 0x14;
+const DW_FORM_REF_UDATA: u64 = 0x15;
+const DW_FORM_INDIRECT: u64 = 0x16;
+const DW_FORM_SEC_OFFSET: u64 = 0x17;
+const DW_FORM_EXPRLOC: u64 = 0x18;
+const DW_FORM_FLAG_PRESENT: u64 = 0x19;
+const DW_FORM_STRX: u64 = 0x1a;
+const DW_FORM_ADDRX: u64 = 0x1b;
+const DW_FORM_REF_SUP4: u64 = 0x1c;
+const DW_FORM_STRP_SUP: u64 = 0x1d;
+const DW_FORM_DATA16: u64 = 0x1e;
+const DW_FORM_LINE_STRP: u64 = 0x1f;
+const DW_FORM_REF_SIG8: u64 = 0x20;
+const DW_FORM_IMPLICIT_CONST: u64 = 0x21;
+const DW_FORM_LOCLISTX: u64 = 0x22;
+const DW_FORM_RNGLISTX: u64 = 0x23;
+const DW_FORM_REF_SUP8: u64 = 0x24;
+const DW_FORM_STRX1: u64 = 0x25;
+const DW_FORM_STRX2: u64 = 0x26;
+const DW_FORM_STRX3: u64 = 0x27;
+const DW_FORM_STRX4: u64 = 0x28;
+const DW_FORM_ADDRX1: u64 = 0x29;
+const DW_FORM_ADDRX2: u64 = 0x2a;
+const DW_FORM_ADDRX3: u64 = 0x2b;
+const DW_FORM_ADDRX4: u64 = 0x2c;
+
+const DW_AT_LOW_PC: u64 = 0x11;
+const DW_AT_HIGH_PC: u64 = 0x12;
+const DW_AT_RANGES: u64 = 0x55;
+const DW_AT_ADDR_BASE: u64 = 0x73;
+const DW_AT_RNGLISTS_BASE: u64 = 0x74;
+
+/// A form's value, in the only three shapes this reader needs to tell apart:
+/// an address, a plain number, or something skipped.
+#[derive(Clone, Copy, PartialEq)]
+enum Value {
+    /// A real address (DW_FORM_addr, or a resolved DW_FORM_addrx).
+    Addr(u64),
+    /// A constant, an offset, or an index — whose meaning is the attribute's.
+    Num(u64),
+    Other,
+}
+
+/// Read one attribute value, returning what it is and leaving the cursor
+/// after it. Forms whose value cannot matter here are skipped.
+fn read_form(
+    r: &mut Reader<'_>,
+    form: u64,
+    implicit_const: i64,
+    addr_size: u8,
+    offset_size: u8,
+) -> Result<Value> {
+    let offset = |r: &mut Reader<'_>| -> Result<u64> {
+        Ok(if offset_size == 8 {
+            r.u64()?
+        } else {
+            r.u32()? as u64
+        })
+    };
+    Ok(match form {
+        DW_FORM_ADDR => Value::Addr(match addr_size {
+            8 => r.u64()?,
+            4 => r.u32()? as u64,
+            2 => r.u16()? as u64,
+            n => bail!("unsupported DWARF address size {n}"),
+        }),
+        DW_FORM_BLOCK1 => {
+            let n = r.u8()? as usize;
+            r.bytes(n)?;
+            Value::Other
+        }
+        DW_FORM_BLOCK2 => {
+            let n = r.u16()? as usize;
+            r.bytes(n)?;
+            Value::Other
+        }
+        DW_FORM_BLOCK4 => {
+            let n = r.u32()? as usize;
+            r.bytes(n)?;
+            Value::Other
+        }
+        DW_FORM_BLOCK | DW_FORM_EXPRLOC => {
+            let n = r.uleb()? as usize;
+            r.bytes(n)?;
+            Value::Other
+        }
+        DW_FORM_DATA1 | DW_FORM_REF1 | DW_FORM_FLAG | DW_FORM_STRX1 => Value::Num(r.u8()? as u64),
+        DW_FORM_DATA2 | DW_FORM_REF2 | DW_FORM_STRX2 => Value::Num(r.u16()? as u64),
+        DW_FORM_STRX3 => {
+            let b = r.bytes(3)?;
+            Value::Num(u32::from_le_bytes([b[0], b[1], b[2], 0]) as u64)
+        }
+        DW_FORM_DATA4 | DW_FORM_REF4 | DW_FORM_REF_SUP4 | DW_FORM_STRX4 => {
+            Value::Num(r.u32()? as u64)
+        }
+        DW_FORM_DATA8 | DW_FORM_REF8 | DW_FORM_REF_SIG8 | DW_FORM_REF_SUP8 => Value::Num(r.u64()?),
+        DW_FORM_DATA16 => {
+            r.bytes(16)?;
+            Value::Other
+        }
+        DW_FORM_SDATA => Value::Num(r.sleb()? as u64),
+        DW_FORM_UDATA | DW_FORM_REF_UDATA | DW_FORM_STRX | DW_FORM_LOCLISTX => {
+            Value::Num(r.uleb()?)
+        }
+        // An index into .debug_addr: the value is only an address once the
+        // unit's addr_base is known, which may come later in this same DIE,
+        // so it travels as a number and is resolved by the caller.
+        DW_FORM_ADDRX => Value::Num(r.uleb()?),
+        DW_FORM_ADDRX1 => Value::Num(r.u8()? as u64),
+        DW_FORM_ADDRX2 => Value::Num(r.u16()? as u64),
+        DW_FORM_ADDRX3 => {
+            let b = r.bytes(3)?;
+            Value::Num(u32::from_le_bytes([b[0], b[1], b[2], 0]) as u64)
+        }
+        DW_FORM_ADDRX4 => Value::Num(r.u32()? as u64),
+        DW_FORM_RNGLISTX => Value::Num(r.uleb()?),
+        DW_FORM_STRING => {
+            r.cstr()?;
+            Value::Other
+        }
+        DW_FORM_STRP | DW_FORM_LINE_STRP | DW_FORM_SEC_OFFSET | DW_FORM_REF_ADDR
+        | DW_FORM_STRP_SUP => Value::Num(offset(r)?),
+        DW_FORM_FLAG_PRESENT => Value::Num(1),
+        DW_FORM_IMPLICIT_CONST => Value::Num(implicit_const as u64),
+        DW_FORM_INDIRECT => {
+            let inner = r.uleb()?;
+            read_form(r, inner, 0, addr_size, offset_size)?
+        }
+        other => bail!("unsupported DWARF form {other:#x}"),
+    })
+}
+
+/// A unit header, as far as the index cares about it.
+struct Unit {
+    offset: u64,
+    /// Whole unit length including the length field.
+    length: u64,
+    version: u16,
+    addr_size: u8,
+    offset_size: u8,
+    abbrev_offset: u64,
+    /// DWARF 5 type units and `.debug_types` units.
+    type_signature: Option<u64>,
+    type_offset: u64,
+    /// Where the root DIE starts.
+    die_offset: usize,
+}
+
+const DW_UT_TYPE: u8 = 0x02;
+const DW_UT_SPLIT_TYPE: u8 = 0x06;
+
+/// Walk the unit headers of `.debug_info` (or `.debug_types`).
+fn units(section: &[u8], dwarf4_types: bool) -> Result<Vec<Unit>> {
+    let mut out = Vec::new();
+    let mut p = 0usize;
+    while p + 4 <= section.len() {
+        let start = p;
+        let mut r = Reader::at(section, p);
+        let mut offset_size = 4u8;
+        let mut unit_length = r.u32()? as u64;
+        if unit_length == 0xffff_ffff {
+            offset_size = 8;
+            unit_length = r.u64()?;
+        } else if unit_length >= 0xffff_fff0 {
+            bail!("malformed DWARF: reserved unit length");
+        }
+        if unit_length == 0 {
+            break;
+        }
+        let version = r.u16()?;
+        let mut type_signature = None;
+        let mut type_offset = 0;
+        let (abbrev_offset, addr_size);
+        if version >= 5 {
+            let unit_type = r.u8()?;
+            addr_size = r.u8()?;
+            abbrev_offset = if offset_size == 8 {
+                r.u64()?
+            } else {
+                r.u32()? as u64
+            };
+            if unit_type == DW_UT_TYPE || unit_type == DW_UT_SPLIT_TYPE {
+                type_signature = Some(r.u64()?);
+                type_offset = if offset_size == 8 {
+                    r.u64()?
+                } else {
+                    r.u32()? as u64
+                };
+            }
+        } else {
+            abbrev_offset = if offset_size == 8 {
+                r.u64()?
+            } else {
+                r.u32()? as u64
+            };
+            addr_size = r.u8()?;
+            if dwarf4_types {
+                type_signature = Some(r.u64()?);
+                type_offset = if offset_size == 8 {
+                    r.u64()?
+                } else {
+                    r.u32()? as u64
+                };
+            }
+        }
+        out.push(Unit {
+            offset: start as u64,
+            length: unit_length + u64::from(offset_size) + if offset_size == 8 { 4 } else { 0 },
+            version,
+            addr_size,
+            offset_size,
+            abbrev_offset,
+            type_signature,
+            type_offset,
+            die_offset: r.p,
+        });
+        p = start + unit_length as usize + if offset_size == 8 { 12 } else { 4 };
+    }
+    Ok(out)
+}
+
+/// The address ranges one unit's code occupies.
+fn unit_ranges(
+    sections: &DebugSections<'_>,
+    section: &[u8],
+    unit: &Unit,
+) -> Result<Vec<(u64, u64)>> {
+    let abbrevs = parse_abbrevs(sections.abbrev, unit.abbrev_offset)?;
+    let mut r = Reader::at(section, unit.die_offset);
+    let code = r.uleb()?;
+    if code == 0 {
+        return Ok(Vec::new());
+    }
+    let Some(attrs) = abbrevs.decls.get(&code) else {
+        bail!(
+            "malformed DWARF: unit at {:#x} has no abbreviation {code}",
+            unit.offset
+        );
+    };
+    let mut low_pc: Option<Value> = None;
+    let mut high_pc: Option<Value> = None;
+    // (is the value an index into the rnglists offset table, the value)
+    let mut ranges: Option<(bool, u64)> = None;
+    let mut addr_base = 8u64;
+    let mut rnglists_base = 12u64;
+    for spec in attrs {
+        let value = read_form(
+            &mut r,
+            spec.form,
+            spec.implicit_const,
+            unit.addr_size,
+            unit.offset_size,
+        )?;
+        match spec.attr {
+            DW_AT_LOW_PC => low_pc = Some(value),
+            DW_AT_HIGH_PC => high_pc = Some(value),
+            DW_AT_RANGES => {
+                if let Value::Num(v) = value {
+                    // DW_FORM_rnglistx is an index into the unit's offset
+                    // table; every other form is a section offset.
+                    ranges = Some((spec.form == DW_FORM_RNGLISTX, v));
+                }
+            }
+            DW_AT_ADDR_BASE => {
+                if let Value::Num(v) = value {
+                    addr_base = v;
+                }
+            }
+            DW_AT_RNGLISTS_BASE => {
+                if let Value::Num(v) = value {
+                    rnglists_base = v;
+                }
+            }
+            _ => {}
+        }
+    }
+    // .debug_addr lookups, now that addr_base is known.
+    let addrx = |index: u64| -> Option<u64> {
+        let at = addr_base as usize + index as usize * usize::from(unit.addr_size);
+        let bytes = sections.addr.get(at..at + usize::from(unit.addr_size))?;
+        Some(match unit.addr_size {
+            8 => u64::from_le_bytes(bytes.try_into().ok()?),
+            4 => u32::from_le_bytes(bytes.try_into().ok()?) as u64,
+            _ => return None,
+        })
+    };
+    let resolve = |v: Value| -> Option<u64> {
+        match v {
+            Value::Addr(a) => Some(a),
+            Value::Num(n) => addrx(n),
+            Value::Other => None,
+        }
+    };
+
+    if let Some((index_form, value)) = ranges {
+        let offset = if index_form {
+            // DW_FORM_rnglistx: the offset table sits right after the header
+            // that rnglists_base points past.
+            let at = rnglists_base as usize + value as usize * usize::from(unit.offset_size);
+            let bytes = sections
+                .rnglists
+                .get(at..at + usize::from(unit.offset_size))
+                .ok_or_else(short)?;
+            rnglists_base
+                + if unit.offset_size == 8 {
+                    u64::from_le_bytes(bytes.try_into().unwrap())
+                } else {
+                    u32::from_le_bytes(bytes.try_into().unwrap()) as u64
+                }
+        } else {
+            value
+        };
+        let base = low_pc.and_then(resolve).unwrap_or(0);
+        return if unit.version >= 5 {
+            read_rnglists(sections, offset, base, unit.addr_size, addrx)
+        } else {
+            read_ranges(sections.ranges, offset, base, unit.addr_size)
+        };
+    }
+    let (Some(low), Some(high)) = (low_pc, high_pc) else {
+        return Ok(Vec::new());
+    };
+    let Some(low) = resolve(low) else {
+        return Ok(Vec::new());
+    };
+    // DW_AT_high_pc is an address when its form is an address form and a
+    // LENGTH when it is a constant — the DWARF 4 change that every reader
+    // has to know about.
+    let high = match high {
+        Value::Addr(a) => a,
+        Value::Num(n) => low.wrapping_add(n),
+        Value::Other => return Ok(Vec::new()),
+    };
+    if high <= low {
+        return Ok(Vec::new());
+    }
+    Ok(vec![(low, high)])
+}
+
+/// DWARF 4 `.debug_ranges`: pairs of addresses relative to a base, ended by a
+/// pair of zeros, with an all-ones first word selecting a new base.
+fn read_ranges(
+    section: &[u8],
+    offset: u64,
+    mut base: u64,
+    addr_size: u8,
+) -> Result<Vec<(u64, u64)>> {
+    let mut out = Vec::new();
+    let mut r = Reader::at(section, offset as usize);
+    let all_ones = if addr_size == 8 {
+        u64::MAX
+    } else {
+        u32::MAX as u64
+    };
+    while r.left() >= usize::from(addr_size) * 2 {
+        let (start, end) = if addr_size == 8 {
+            (r.u64()?, r.u64()?)
+        } else {
+            (r.u32()? as u64, r.u32()? as u64)
+        };
+        if start == 0 && end == 0 {
+            break;
+        }
+        if start == all_ones {
+            base = end;
+            continue;
+        }
+        if end > start {
+            out.push((base + start, base + end));
+        }
+    }
+    Ok(out)
+}
+
+const DW_RLE_END_OF_LIST: u8 = 0x00;
+const DW_RLE_BASE_ADDRESSX: u8 = 0x01;
+const DW_RLE_STARTX_ENDX: u8 = 0x02;
+const DW_RLE_STARTX_LENGTH: u8 = 0x03;
+const DW_RLE_OFFSET_PAIR: u8 = 0x04;
+const DW_RLE_BASE_ADDRESS: u8 = 0x05;
+const DW_RLE_START_END: u8 = 0x06;
+const DW_RLE_START_LENGTH: u8 = 0x07;
+
+/// DWARF 5 `.debug_rnglists`.
+fn read_rnglists(
+    sections: &DebugSections<'_>,
+    offset: u64,
+    mut base: u64,
+    addr_size: u8,
+    addrx: impl Fn(u64) -> Option<u64>,
+) -> Result<Vec<(u64, u64)>> {
+    let mut out = Vec::new();
+    let mut r = Reader::at(sections.rnglists, offset as usize);
+    let addr = |r: &mut Reader<'_>| -> Result<u64> {
+        Ok(match addr_size {
+            8 => r.u64()?,
+            4 => r.u32()? as u64,
+            n => bail!("unsupported DWARF address size {n}"),
+        })
+    };
+    loop {
+        match r.u8()? {
+            DW_RLE_END_OF_LIST => break,
+            DW_RLE_BASE_ADDRESSX => {
+                let i = r.uleb()?;
+                base = addrx(i).unwrap_or(base);
+            }
+            DW_RLE_STARTX_ENDX => {
+                let (s, e) = (r.uleb()?, r.uleb()?);
+                if let (Some(s), Some(e)) = (addrx(s), addrx(e))
+                    && e > s
+                {
+                    out.push((s, e));
+                }
+            }
+            DW_RLE_STARTX_LENGTH => {
+                let (s, len) = (r.uleb()?, r.uleb()?);
+                if let Some(s) = addrx(s)
+                    && len > 0
+                {
+                    out.push((s, s + len));
+                }
+            }
+            DW_RLE_OFFSET_PAIR => {
+                let (s, e) = (r.uleb()?, r.uleb()?);
+                if e > s {
+                    out.push((base + s, base + e));
+                }
+            }
+            DW_RLE_BASE_ADDRESS => base = addr(&mut r)?,
+            DW_RLE_START_END => {
+                let (s, e) = (addr(&mut r)?, addr(&mut r)?);
+                if e > s {
+                    out.push((s, e));
+                }
+            }
+            DW_RLE_START_LENGTH => {
+                let s = addr(&mut r)?;
+                let len = r.uleb()?;
+                if len > 0 {
+                    out.push((s, s + len));
+                }
+            }
+            other => bail!("unsupported .debug_rnglists entry {other:#x}"),
+        }
+    }
+    Ok(out)
+}
+
+/// One `.debug_gnu_pubnames`/`pubtypes` entry.
+struct Pub<'a> {
+    name: &'a [u8],
+    /// gcc's attribute byte: symbol kind in bits 4-6, "static" in bit 7 —
+    /// which is exactly the layout the index's CU vector wants once it is
+    /// shifted into the top byte.
+    flags: u8,
+    unit_offset: u64,
+}
+
+fn read_pubs<'a>(section: &'a [u8]) -> Result<Vec<Pub<'a>>> {
+    let mut out = Vec::new();
+    let mut p = 0usize;
+    while p + 14 <= section.len() {
+        let start = p;
+        let mut r = Reader::at(section, p);
+        let mut offset_size = 4usize;
+        let mut unit_length = r.u32()? as u64;
+        if unit_length == 0xffff_ffff {
+            offset_size = 8;
+            unit_length = r.u64()?;
+        }
+        if unit_length == 0 {
+            break;
+        }
+        let end = r.p + unit_length as usize;
+        let _version = r.u16()?;
+        let unit_offset = if offset_size == 8 {
+            r.u64()?
+        } else {
+            r.u32()? as u64
+        };
+        let _unit_size = if offset_size == 8 {
+            r.u64()?
+        } else {
+            r.u32()? as u64
+        };
+        while r.p < end.min(section.len()) {
+            let die = if offset_size == 8 {
+                r.u64()?
+            } else {
+                r.u32()? as u64
+            };
+            if die == 0 {
+                break;
+            }
+            let flags = r.u8()?;
+            let name = r.cstr()?;
+            if !name.is_empty() {
+                out.push(Pub {
+                    name,
+                    flags,
+                    unit_offset,
+                });
+            }
+        }
+        p = end;
+        if p <= start {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// gdb's index hash: `r = r * 67 + tolower(c) - 113`, over the whole name.
+fn symbol_hash(name: &[u8]) -> u32 {
+    let mut r = 0u32;
+    for &c in name {
+        r = r
+            .wrapping_mul(67)
+            .wrapping_add(c.to_ascii_lowercase() as u32)
+            .wrapping_sub(113);
+    }
+    r
+}
+
+/// Build the `.gdb_index` payload, or `None` when there is no DWARF to index.
+pub fn build(sections: &DebugSections<'_>) -> Result<Option<Vec<u8>>> {
+    if sections.info.is_empty() {
+        return Ok(None);
+    }
+    let info_units = units(sections.info, false)?;
+    let type_units = units(sections.types, true)?;
+
+    // Compilation units first, then type units: a CU vector's index counts
+    // them in that order.
+    let mut cus: Vec<&Unit> = Vec::new();
+    let mut tus: Vec<(&Unit, bool)> = Vec::new();
+    for unit in &info_units {
+        if unit.type_signature.is_some() {
+            tus.push((unit, false));
+        } else {
+            cus.push(unit);
+        }
+    }
+    for unit in &type_units {
+        tus.push((unit, true));
+    }
+
+    // The address area, one entry per range, naming the unit that owns it.
+    let mut addresses: Vec<(u64, u64, u32)> = Vec::new();
+    for (i, unit) in cus.iter().enumerate() {
+        let mut ranges = unit_ranges(sections, sections.info, unit)?;
+        // Drop the tombstones. A range that named a section the link
+        // discarded comes out relocated to zero (GNU's convention) or to all
+        // ones (LLVM's), and neither describes code: an image with a
+        // compilation unit that really began at address zero would have no
+        // room for its own ELF header. gdb applies the same rule when it
+        // reads DWARF directly.
+        ranges.retain(|&(low, high)| {
+            low != 0 && low != u64::MAX && low != u64::MAX - 1 && high > low
+        });
+        // Coalesce what the layout made contiguous. A -O0 C++ unit brings one
+        // range per COMDAT section it defines — hundreds of them — and they
+        // come out of the link adjacent, so the merged table is a twentieth
+        // of the size and describes exactly the same addresses. gdb's own
+        // index writer does the same.
+        ranges.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+        for (low, high) in ranges {
+            match merged.last_mut() {
+                Some(last) if low <= last.1 => last.1 = last.1.max(high),
+                _ => merged.push((low, high)),
+            }
+        }
+        for (low, high) in merged {
+            addresses.push((low, high, i as u32));
+        }
+    }
+
+    // The symbol table. A name can come from several units, and each
+    // occurrence contributes one CU vector entry.
+    let unit_index: rustc_hash::FxHashMap<u64, u32> = cus
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.offset, i as u32))
+        .collect();
+    let type_index: rustc_hash::FxHashMap<u64, u32> = tus
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, from_types))| !from_types)
+        .map(|(i, (u, _))| (u.offset, (cus.len() + i) as u32))
+        .collect();
+    let mut symbols: Vec<(&[u8], Vec<u32>)> = Vec::new();
+    let mut by_name: rustc_hash::FxHashMap<&[u8], usize> = Default::default();
+    let mut pubs = read_pubs(sections.pubnames)?;
+    pubs.extend(read_pubs(sections.pubtypes)?);
+    for entry in &pubs {
+        let Some(&cu) = unit_index
+            .get(&entry.unit_offset)
+            .or_else(|| type_index.get(&entry.unit_offset))
+        else {
+            // A pubnames unit naming a compilation unit that is not in this
+            // image: a stale section, or one whose unit was discarded.
+            continue;
+        };
+        let value = ((entry.flags as u32) << 24) | cu;
+        let slot = *by_name.entry(entry.name).or_insert_with(|| {
+            symbols.push((entry.name, Vec::new()));
+            symbols.len() - 1
+        });
+        if !symbols[slot].1.contains(&value) {
+            symbols[slot].1.push(value);
+        }
+    }
+
+    // gdb's open-addressed table, sized as lld sizes it so the two produce
+    // the same slots for the same symbols.
+    let mut table_size = 1024usize;
+    while table_size * 3 < symbols.len() * 4 {
+        table_size *= 2;
+    }
+    let mut slots: Vec<Option<usize>> = vec![None; table_size];
+    for (i, (name, _)) in symbols.iter().enumerate() {
+        let hash = symbol_hash(name);
+        let mask = table_size as u32 - 1;
+        let mut index = hash & mask;
+        let step = ((hash.wrapping_mul(17)) & mask) | 1;
+        while slots[index as usize].is_some() {
+            index = (index + step) & mask;
+        }
+        slots[index as usize] = Some(i);
+    }
+
+    // The constant pool holds the CU vectors first and then the names, which
+    // is the order gdb's own writer uses.
+    let mut pool: Vec<u8> = Vec::new();
+    let mut vector_offset = vec![0u32; symbols.len()];
+    let mut seen_vectors: rustc_hash::FxHashMap<&[u32], u32> = Default::default();
+    for (i, (_, vector)) in symbols.iter().enumerate() {
+        if let Some(&at) = seen_vectors.get(vector.as_slice()) {
+            vector_offset[i] = at;
+            continue;
+        }
+        let at = pool.len() as u32;
+        vector_offset[i] = at;
+        seen_vectors.insert(vector.as_slice(), at);
+        pool.extend_from_slice(&(vector.len() as u32).to_le_bytes());
+        for value in vector {
+            pool.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    let mut name_offset = vec![0u32; symbols.len()];
+    let mut seen_names: rustc_hash::FxHashMap<&[u8], u32> = Default::default();
+    for (i, (name, _)) in symbols.iter().enumerate() {
+        if let Some(&at) = seen_names.get(name) {
+            name_offset[i] = at;
+            continue;
+        }
+        let at = pool.len() as u32;
+        name_offset[i] = at;
+        seen_names.insert(name, at);
+        pool.extend_from_slice(name);
+        pool.push(0);
+    }
+
+    const HEADER: usize = 6 * 4;
+    let cu_offset = HEADER;
+    let tu_offset = cu_offset + cus.len() * 16;
+    let addr_offset = tu_offset + tus.len() * 24;
+    let sym_offset = addr_offset + addresses.len() * 20;
+    let pool_offset = sym_offset + table_size * 8;
+
+    let mut out = Vec::with_capacity(pool_offset + pool.len());
+    for value in [
+        7u32,
+        cu_offset as u32,
+        tu_offset as u32,
+        addr_offset as u32,
+        sym_offset as u32,
+        pool_offset as u32,
+    ] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    for unit in &cus {
+        out.extend_from_slice(&unit.offset.to_le_bytes());
+        out.extend_from_slice(&unit.length.to_le_bytes());
+    }
+    for (unit, _) in &tus {
+        out.extend_from_slice(&unit.offset.to_le_bytes());
+        out.extend_from_slice(&unit.type_offset.to_le_bytes());
+        out.extend_from_slice(&unit.type_signature.unwrap_or(0).to_le_bytes());
+    }
+    for (low, high, cu) in &addresses {
+        out.extend_from_slice(&low.to_le_bytes());
+        out.extend_from_slice(&high.to_le_bytes());
+        out.extend_from_slice(&cu.to_le_bytes());
+    }
+    for slot in &slots {
+        match slot {
+            Some(i) => {
+                out.extend_from_slice(&name_offset[*i].to_le_bytes());
+                out.extend_from_slice(&vector_offset[*i].to_le_bytes());
+            }
+            None => out.extend_from_slice(&[0u8; 8]),
+        }
+    }
+    out.extend_from_slice(&pool);
+    Ok(Some(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The four hashes gdb computes for the symbols in a three-file program,
+    /// checked against the slots lld's index puts them in.
+    #[test]
+    fn symbol_hash_matches_gdb() {
+        for (name, slot) in [
+            (&b"bar"[..], 202),
+            (&b"baz"[..], 210),
+            (&b"main"[..], 489),
+            (&b"int"[..], 754),
+        ] {
+            assert_eq!(
+                symbol_hash(name) & 1023,
+                slot,
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        }
+    }
+
+    #[test]
+    fn leb128_round_trips_the_awkward_values() {
+        let bytes = [0xe5u8, 0x8e, 0x26, 0x7f, 0x80, 0x01];
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.uleb().unwrap(), 624485);
+        assert_eq!(r.sleb().unwrap(), -1);
+        assert_eq!(r.uleb().unwrap(), 128);
+    }
+}
