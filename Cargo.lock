@@ -30,6 +30,7 @@ dependencies = [
  "bald-bumpalloc",
  "bald-dynamic",
  "bald-elf",
+ "bald-fast-relink",
  "bald-gc",
  "bald-icf",
  "bald-input",
@@ -127,6 +128,17 @@ name = "bald-elf"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "bald-fast-relink"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-input",
+ "bald-output",
+ "bald-timing",
 ]
 
 [[package]]
