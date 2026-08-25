@@ -1689,12 +1689,11 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply",
- "bald-output-build",
  "bald-output-code-fill",
  "bald-output-io",
  "bald-output-patch",
+ "bald-output-synthetic",
  "bald-resolve",
- "bytemuck",
  "libc",
  "rayon",
 ]
@@ -1801,6 +1800,18 @@ dependencies = [
  "bytemuck",
  "memmap2",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-synthetic"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-types",
+ "bald-output-apply",
+ "bald-output-build",
+ "bald-output-io",
+ "bytemuck",
 ]
 
 [[package]]

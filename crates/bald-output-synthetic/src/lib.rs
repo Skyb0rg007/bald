@@ -1,0 +1,219 @@
+//! Synthetic ELF section contents: debug blobs, IPLT, veneers, and notes.
+
+use bald_elf::*;
+use bald_layout_types::Layout;
+use bald_output_apply::write32;
+use bald_output_build::align_up;
+use bald_output_io::copy_bytes;
+
+pub fn write(
+    out: &mut [u8],
+    layout: &Layout,
+    debug_blobs: &[(u32, Vec<u8>)],
+    dbg: bool,
+    ct0: std::time::Instant,
+) {
+    // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
+    // zlib stream) was assembled before the write; drop it in verbatim. The
+    // section carries no copy jobs, so this is the only writer of its bytes.
+    for (idx, blob) in debug_blobs {
+        let off = layout.outsecs[*idx as usize].offset as usize;
+        copy_bytes(&mut out[off..off + blob.len()], blob);
+    }
+
+    if dbg {
+        eprintln!(
+            "write.content.blobs: {:.3} ms",
+            ct0.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
+    // contents. The IRELATIVE records go in .rela.iplt for a static link
+    // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
+    // the latter is emitted in write_dynamic.
+    if let (Some(iplt_sec), Some(igot_sec)) = (layout.iplt_sec, layout.igot_sec) {
+        let iplt = &layout.outsecs[iplt_sec as usize];
+        let igot = &layout.outsecs[igot_sec as usize];
+        for (i, &resolver) in layout.iplt_resolvers.iter().enumerate() {
+            let stub_addr = iplt.addr + i as u64 * 16;
+            // One slot per resolver, at the target's word size.
+            let word = layout.arch.word_size();
+            let slot_addr = igot.addr + i as u64 * word;
+            let stub = (iplt.offset + i as u64 * 16) as usize;
+            if layout.arch == Arch::Riscv64 {
+                // auipc t3, %pcrel_hi(slot); ld t3, %pcrel_lo(slot)(t3);
+                // jalr t1, t3; nop — the same stub as a lazy PLT entry, but
+                // loading the resolver-filled .igot slot.
+                let v = slot_addr as i64 - stub_addr as i64;
+                write32(
+                    out,
+                    stub,
+                    0x0000_0e17 | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12,
+                );
+                write32(out, stub + 4, 0x000e_3e03 | ((v as u32 & 0xfff) << 20));
+                write32(out, stub + 8, 0x000e_0367); // jalr t1, t3
+                write32(out, stub + 12, 0x0000_0013); // nop
+            } else if layout.arch == Arch::Aarch64 {
+                // adrp x16, page(slot); ldr x17, [x16, #:lo12:slot];
+                // add x16, x16, #:lo12:slot; br x17.
+                let page = ((slot_addr as i64 & !0xfff) - (stub_addr as i64 & !0xfff)) >> 12;
+                let immlo = (page as u32) & 0x3;
+                let immhi = ((page as u32) >> 2) & 0x7_ffff;
+                write32(out, stub, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+                write32(
+                    out,
+                    stub + 4,
+                    0xf940_0211 | ((((slot_addr & 0xfff) >> 3) as u32) << 10),
+                ); // ldr x17,[x16,#lo12]
+                write32(
+                    out,
+                    stub + 8,
+                    0x9100_0210 | (((slot_addr & 0xfff) as u32) << 10),
+                ); // add x16,x16,#lo12
+                write32(out, stub + 12, 0xd61f_0220); // br x17
+            } else if layout.arch == Arch::X86 {
+                // i386 has no PC-relative addressing: the stub names
+                // its slot outright in an absolute image, and reaches
+                // it through the GOT base in %ebx in a PIC one — the
+                // same two forms the PLT has.
+                out[stub] = 0xff;
+                if layout.pie || layout.shared {
+                    out[stub + 1] = 0xa3; // jmp *disp(%ebx)
+                    write32(out, stub + 2, (slot_addr - layout.got_base) as u32);
+                } else {
+                    out[stub + 1] = 0x25; // jmp *slot
+                    write32(out, stub + 2, slot_addr as u32);
+                }
+                out[stub + 6..stub + 16].fill(0x90);
+            } else {
+                // ff 25 rel32: jmp *slot(%rip), then nop padding to 16 bytes.
+                out[stub] = 0xff;
+                out[stub + 1] = 0x25;
+                write32(
+                    out,
+                    stub + 2,
+                    (slot_addr as i64 - (stub_addr as i64 + 6)) as u32,
+                );
+                out[stub + 6..stub + 16].fill(0x90);
+            }
+            // Slot starts as the resolver address — harmless before
+            // startup processing, and on i386 it is also where the
+            // REL record's addend has to live, since REL has no
+            // addend field of its own.
+            let slot_off = (igot.offset + i as u64 * word) as usize;
+            out[slot_off..slot_off + word as usize]
+                .copy_from_slice(&resolver.to_le_bytes()[..word as usize]);
+            if let Some(rela_sec) = layout.rela_iplt_sec {
+                let rela = &layout.outsecs[rela_sec as usize];
+                let r = Rela {
+                    r_offset: slot_addr,
+                    r_info: layout.arch.r_irelative() as u64,
+                    r_addend: resolver as i64,
+                };
+                if layout.arch.is_32bit() {
+                    // REL: the resolver address is already in the
+                    // slot above, which is where the startup code
+                    // reads it from.
+                    let rel = Rel32::from(&r);
+                    let off = (rela.offset + i as u64 * REL32_SIZE) as usize;
+                    out[off..off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
+                } else {
+                    let off = (rela.offset + i as u64 * 24) as usize;
+                    out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+                }
+            }
+        }
+    }
+
+    if dbg {
+        eprintln!(
+            "write.content.iplt: {:.3} ms",
+            ct0.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
+    // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
+    // the applier redirected here; the stub bridges the remaining distance
+    // (up to ±4 GB). The file offset of each veneer address is found through
+    // its (executable) output section.
+    for &(addr, target) in &layout.veneers {
+        let Some(sec) = layout
+            .outsecs
+            .iter()
+            .find(|s| addr >= s.addr && addr < s.addr + s.size)
+        else {
+            continue;
+        };
+        let o = (sec.offset + (addr - sec.addr)) as usize;
+        let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
+        let immlo = (page as u32) & 0x3;
+        let immhi = ((page as u32) >> 2) & 0x7_ffff;
+        write32(out, o, 0x9000_0010 | (immlo << 29) | (immhi << 5)); // adrp x16
+        write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
+        write32(out, o + 8, 0xd61f_0200); // br x16
+        write32(out, o + 12, 0xd503_201f); // nop (pad to 16)
+    }
+
+    if dbg {
+        eprintln!(
+            "write.content.got+merge+iplt: {:.3} ms",
+            ct0.elapsed().as_secs_f64() * 1e3
+        );
+    }
+
+    // --- Merged .note.gnu.property contents.
+    if let Some(gp) = layout.gnu_property_sec {
+        let o = layout.outsecs[gp as usize].offset as usize;
+        write32(out, o, 4); // namesz "GNU\0"
+        write32(out, o + 4, layout.gnu_properties.len() as u32 * 16); // descsz
+        write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
+        out[o + 12..o + 16].copy_from_slice(b"GNU\0");
+        for (i, &(pr_type, value)) in layout.gnu_properties.iter().enumerate() {
+            let p = o + 16 + i * 16;
+            write32(out, p, pr_type);
+            write32(out, p + 4, 4); // pr_datasz
+            write32(out, p + 8, value); // + 4 bytes of pad to 8
+        }
+    }
+    if let (Some(sec), Some(attributes)) = (layout.riscv_attributes_sec, &layout.riscv_attributes) {
+        let offset = layout.outsecs[sec as usize].offset as usize;
+        out[offset..offset + attributes.len()].copy_from_slice(attributes);
+    }
+
+    // --- Package metadata note: "FDO" plus the distribution's JSON,
+    // NUL-terminated, which is the whole of what the note is.
+    if let Some(pn) = layout.package_note_sec
+        && let Some(json) = &layout.package_metadata
+    {
+        let o = layout.outsecs[pn as usize].offset as usize;
+        write32(out, o, 4); // namesz "FDO\0"
+        // ld rounds the descriptor size up to the note's 4-byte padding
+        // rather than reporting the string's own length; readers take
+        // either, and matching ld keeps a byte comparison meaningful.
+        write32(out, o + 4, align_up(json.len() as u64 + 1, 4) as u32);
+        write32(out, o + 8, NT_FDO_PACKAGING_METADATA);
+        out[o + 12..o + 16].copy_from_slice(b"FDO\0");
+        out[o + 16..o + 16 + json.len()].copy_from_slice(json.as_bytes());
+    }
+
+    // --- Android memory-tagging note: "Android\0" and four bytes
+    // saying which mode the loader should run this program in.
+    if let Some(mt) = layout.memtag_note_sec {
+        let o = layout.outsecs[mt as usize].offset as usize;
+        write32(out, o, 8); // namesz "Android\0"
+        write32(out, o + 4, 4); // descsz
+        write32(out, o + 8, NT_ANDROID_TYPE_MEMTAG);
+        out[o + 12..o + 20].copy_from_slice(b"Android\0");
+        write32(out, o + 20, layout.memtag_bits);
+    }
+
+    // --- Build-ID note header (descriptor filled after the file is complete).
+    if let Some(bi) = layout.build_id_sec {
+        let o = layout.outsecs[bi as usize].offset as usize;
+        let len = layout.build_id.as_ref().map_or(0, |b| b.len());
+        write32(out, o, 4); // namesz "GNU\0"
+        write32(out, o + 4, len as u32); // descsz
+        write32(out, o + 8, NT_GNU_BUILD_ID); // type
+        out[o + 12..o + 16].copy_from_slice(b"GNU\0");
+    }
+}
