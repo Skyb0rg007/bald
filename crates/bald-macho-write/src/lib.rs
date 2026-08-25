@@ -2,7 +2,8 @@
 //! symbol table, and the header/load-command writer.
 
 use anyhow::Result;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
+use std::hash::Hasher;
 
 #[allow(unused_imports)]
 use bald_macho::*;
@@ -178,18 +179,49 @@ pub fn write_unwind_info(
 /// One offset per distinct name in the string table.
 ///
 /// The empty name is index 0, which the table already starts with.
-fn intern(strtab: &mut Vec<u8>, map: &mut FxHashMap<Vec<u8>, u32>, name: &[u8]) -> u32 {
+#[derive(Default)]
+struct InternedNames {
+    primary: FxHashMap<u64, u64>,
+    collisions: Vec<(u64, u32, u32)>,
+}
+
+fn intern(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8]) -> u32 {
     if name.is_empty() {
         return 0;
     }
-    if let Some(&x) = map.get(name) {
-        return x;
+    let mut hasher = FxHasher::default();
+    hasher.write(name);
+    intern_hashed(strtab, names, name, hasher.finish())
+}
+
+fn intern_hashed(strtab: &mut Vec<u8>, names: &mut InternedNames, name: &[u8], hash: u64) -> u32 {
+    if let Some(&packed) = names.primary.get(&hash) {
+        let offset = packed as u32;
+        let len = (packed >> 32) as u32;
+        if strtab[offset as usize..offset as usize + len as usize] == *name {
+            return offset;
+        }
+        for &(collision_hash, offset, len) in &names.collisions {
+            if collision_hash == hash
+                && strtab[offset as usize..offset as usize + len as usize] == *name
+            {
+                return offset;
+            }
+        }
     }
-    let x = strtab.len() as u32;
+    let offset = strtab.len() as u32;
     strtab.extend_from_slice(name);
     strtab.push(0);
-    map.insert(name.to_vec(), x);
-    x
+    let packed = ((name.len() as u64) << 32) | offset as u64;
+    match names.primary.entry(hash) {
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(packed);
+        }
+        std::collections::hash_map::Entry::Occupied(_) => {
+            names.collisions.push((hash, offset, name.len() as u32));
+        }
+    }
+    offset
 }
 
 pub fn build_symtab(
@@ -221,9 +253,9 @@ pub fn build_symtab(
     // time (as N_FUN) and the empty string many times over, so without this
     // a Rust link carried 181 KB of strings where ld64 needed 93 KB — with
     // FEWER symbols. Several nlist entries sharing one offset is ordinary.
-    let mut interned: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
+    let mut interned = InternedNames::default();
     // Where each defined external landed, for -alias to point at.
-    let mut defined_at: FxHashMap<Vec<u8>, (u8, u64)> = FxHashMap::default();
+    let mut defined_at: FxHashMap<&[u8], (u8, u64)> = FxHashMap::default();
     // Restricting the EXPORT TRIE was not enough: the trie is what dyld binds
     // against, but `nm -g`, `dlsym` on a flat-namespace image, and anything
     // reading the symbol table still saw every global. On one link that left
@@ -247,7 +279,7 @@ pub fn build_symtab(
     let n_sect_of = |out_sec: usize| -> u8 { out_sec_number(sec_order, out_sec) as u8 };
     let push = |nlists: &mut Vec<Nlist64>,
                     strtab: &mut Vec<u8>,
-                    interned: &mut FxHashMap<Vec<u8>, u32>,
+                    interned: &mut InternedNames,
                     name: &[u8],
                     n_type: u8,
                     n_sect: u8,
@@ -541,7 +573,7 @@ pub fn build_symtab(
             let in_sec = &objects[oi].sections[sect];
             let addr = out_secs[pl.out_sec].addr + pl.offset + (sym.n_value - in_sec.addr);
             let name = obj.sym_name(sym);
-            defined_at.insert(name.to_vec(), (n_sect_of(pl.out_sec), addr));
+            defined_at.insert(name, (n_sect_of(pl.out_sec), addr));
             if !is_exported(name) {
                 continue; // demoted to a local above
             }
@@ -557,7 +589,7 @@ pub fn build_symtab(
     }
     // Common (tentative) symbols, defined at their __common address.
     for (name, addr, nsect) in common_syms {
-        defined_at.insert(name.clone(), (*nsect, *addr));
+        defined_at.insert(name, (*nsect, *addr));
         let strx = intern(&mut strtab, &mut interned, name);
         nlists.push(Nlist64 {
             n_strx: strx,
@@ -612,7 +644,7 @@ pub fn build_symtab(
                     n_sect,
                     addr,
                 );
-                defined_at.insert(as_name.as_bytes().to_vec(), (n_sect, addr));
+                defined_at.insert(as_name.as_bytes(), (n_sect, addr));
                 progressed = true;
             } else {
                 next.push((real, as_name));
@@ -1177,5 +1209,22 @@ pub fn write_segment_with_sects(
         };
         out[*off..*off + 80].copy_from_slice(bytemuck::bytes_of(&sc));
         *off += 80;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbol_name_interning_handles_hash_collisions() {
+        let mut strtab = vec![0];
+        let mut names = InternedNames::default();
+
+        assert_eq!(intern_hashed(&mut strtab, &mut names, b"first", 7), 1);
+        assert_eq!(intern_hashed(&mut strtab, &mut names, b"second", 7), 7);
+        assert_eq!(intern_hashed(&mut strtab, &mut names, b"first", 7), 1);
+        assert_eq!(intern_hashed(&mut strtab, &mut names, b"second", 7), 7);
+        assert_eq!(strtab, b"\0first\0second\0");
     }
 }
