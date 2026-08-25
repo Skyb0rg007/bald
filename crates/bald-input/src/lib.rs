@@ -2009,18 +2009,18 @@ impl ObjectFile {
         if let Some(key) = cache_key
             && symbols.len() > first_global
         {
-            cache::record(
+            cache::record(cache::ParsedFileRecord {
                 key,
                 data,
-                symbols.len() as u32,
-                first_global as u32,
-                strtab.len() as u64,
-                probe,
-                gsym_meta,
-                sig_meta,
-                sec_name_lens,
-                served.is_some(),
-            );
+                nsyms: symbols.len() as u32,
+                first_global: first_global as u32,
+                strtab_len: strtab.len() as u64,
+                symtab_hash: probe,
+                meta: gsym_meta,
+                sig: sig_meta,
+                seclens: sec_name_lens,
+                hit: served.is_some(),
+            });
         }
 
         Ok(Some(arena_box(ObjectFile {
