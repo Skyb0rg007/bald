@@ -4,11 +4,9 @@
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
-#[allow(unused_imports)]
 use bald_macho::*;
 use bald_macho_core::*;
-#[allow(unused_imports)]
-use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_input::MachoObject;
 
 pub fn reloc_is_import(
     obj: &MachoObject,

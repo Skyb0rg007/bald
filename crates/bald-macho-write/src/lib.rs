@@ -5,11 +5,9 @@ use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
 
-#[allow(unused_imports)]
 use bald_macho::*;
 use bald_macho_core::*;
-#[allow(unused_imports)]
-use bald_macho_input::{MachoDylib, MachoObject};
+use bald_macho_input::MachoObject;
 use bald_macho_reloc::*;
 
 pub fn resolve_cu_pointer(

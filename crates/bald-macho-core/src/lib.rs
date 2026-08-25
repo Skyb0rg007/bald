@@ -5,10 +5,7 @@
 use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
-#[allow(unused_imports)]
 use bald_macho::*;
-#[allow(unused_imports)]
-use bald_macho_input::{MachoDylib, MachoObject};
 
 pub const PAGEZERO_SIZE: u64 = 0x1_0000_0000;
 pub const TEXT_BASE: u64 = 0x1_0000_0000;
