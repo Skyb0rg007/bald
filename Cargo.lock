@@ -1251,6 +1251,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-finish"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-dyld",
+ "bald-macho-icf",
+ "bald-macho-input",
+ "bald-macho-link-util",
+ "bald-macho-map",
+ "bald-macho-reloc",
+ "bald-macho-sign",
+ "bald-macho-unwind",
+ "bald-macho-write",
+ "bytemuck",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-icf"
 version = "0.1.0"
 dependencies = [
@@ -1272,21 +1293,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-layout"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-input",
+ "bald-macho-write",
+]
+
+[[package]]
 name = "bald-macho-link"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
  "bald-macho-core",
- "bald-macho-dyld",
- "bald-macho-icf",
+ "bald-macho-finish",
  "bald-macho-input",
+ "bald-macho-layout",
+ "bald-macho-link-util",
+ "bald-macho-prepare",
  "bald-macho-reloc",
- "bald-macho-sign",
  "bald-macho-unwind",
  "bald-macho-write",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-link-util"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-dyld",
+ "bald-macho-input",
+ "bald-macho-reloc",
+ "bald-macho-write",
  "bald-sha256",
- "bytemuck",
  "rayon",
  "rustc-hash",
 ]
@@ -1297,6 +1342,31 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+]
+
+[[package]]
+name = "bald-macho-map"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-core",
+ "bald-macho-input",
+ "bald-macho-write",
+]
+
+[[package]]
+name = "bald-macho-prepare"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-core",
+ "bald-macho-dyld",
+ "bald-macho-icf",
+ "bald-macho-input",
+ "bald-macho-reloc",
+ "bald-macho-unwind",
+ "bald-macho-write",
+ "rustc-hash",
 ]
 
 [[package]]

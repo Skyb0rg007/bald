@@ -1,0 +1,16 @@
+[package]
+name = "bald-macho-link-util"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-dyld = { path = "../bald-macho-dyld" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-reloc = { path = "../bald-macho-reloc" }
+bald-macho-write = { path = "../bald-macho-write" }
+bald-sha256 = { path = "../bald-sha256" }
+rayon.workspace = true
+rustc-hash.workspace = true

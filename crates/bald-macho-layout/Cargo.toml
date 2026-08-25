@@ -1,0 +1,10 @@
+[package]
+name = "bald-macho-layout"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-write = { path = "../bald-macho-write" }
