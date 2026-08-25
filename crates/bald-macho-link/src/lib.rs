@@ -1947,16 +1947,16 @@ pub fn link(
 
     if dylib || dynamic_exe {
         // Rebase internal absolute pointers (both dylibs and PIE executables).
-        let mut rebases = collect_rebases(
-            &out_secs,
-            &placements,
-            &objects,
-            &import_set,
-            text_seg_idx,
-            &data_segs,
-            base,
+        let mut rebases = collect_rebases(RebaseInputs {
+            out_sections: &out_secs,
+            placements: &placements,
+            objects: &objects,
+            imports: &import_set,
+            text_segment_index: text_seg_idx,
+            data_segments: &data_segs,
+            image_base: base,
             text_vmsize,
-        )?;
+        })?;
         // __thread_ptrs slots hold in-image descriptor addresses too.
         for &(_, slot_addr) in &tlvp_rebases {
             let (sg, sg_base) = seg_of(slot_addr);
@@ -2517,27 +2517,37 @@ fn write_executable(output: &Path, out: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Import resolution context: symbol name → its stub / GOT slot address, plus
-/// the set of all import names (to recognize direct 64-bit pointer imports,
-/// which have neither a stub nor a GOT slot).
-pub fn collect_rebases(
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    imports: &FxHashMap<Vec<u8>, i64>,
-    text_seg_idx: u8,
-    data_segs: &[SegOut],
-    base: u64,
+/// Inputs used to find in-image pointers that dyld must slide.
+struct RebaseInputs<'a> {
+    out_sections: &'a [OutSec],
+    placements: &'a [Vec<Option<Placement>>],
+    objects: &'a [MachoObject],
+    imports: &'a FxHashMap<Vec<u8>, i64>,
+    text_segment_index: u8,
+    data_segments: &'a [SegOut],
+    image_base: u64,
     text_vmsize: u64,
-) -> Result<Vec<Rebase>> {
-    let data_vmaddr = base + text_vmsize;
+}
+
+fn collect_rebases(input: RebaseInputs<'_>) -> Result<Vec<Rebase>> {
+    let RebaseInputs {
+        out_sections,
+        placements,
+        objects,
+        imports,
+        text_segment_index,
+        data_segments,
+        image_base,
+        text_vmsize,
+    } = input;
+    let data_vmaddr = image_base + text_vmsize;
     let mut rebases = Vec::new();
     for (oi, obj) in objects.iter().enumerate() {
         for (si, sec) in obj.sections.iter().enumerate() {
             let Some(pl) = placements[oi][si] else {
                 continue;
             };
-            if out_secs[pl.out_sec].zerofill {
+            if out_sections[pl.out_sec].zerofill {
                 continue;
             }
             // A thread-local descriptor holds { thunk, key, offset }: the thunk
@@ -2561,10 +2571,13 @@ pub fn collect_rebases(
             // 191)". Every broken chain in a bald-linked proc-macro dylib was
             // in __debug_info, __debug_line or an __apple_* accelerator table;
             // the real data sections were intact.
-            if matches!(out_secs[pl.out_sec].segname.as_str(), "__DWARF" | "__LLVM") {
+            if matches!(
+                out_sections[pl.out_sec].segname.as_str(),
+                "__DWARF" | "__LLVM"
+            ) {
                 continue;
             }
-            let out_addr = out_secs[pl.out_sec].addr + pl.offset;
+            let out_addr = out_sections[pl.out_sec].addr + pl.offset;
             for r in &sec.relocs {
                 // An authenticated pointer is an 8-byte data pointer too;
                 // what differs is that dyld signs it.
@@ -2598,14 +2611,14 @@ pub fn collect_rebases(
                 // Which data segment holds it. With __DATA_CONST split out
                 // there is more than one, and naming the first for everything
                 // put every __DATA fixup at an offset into __DATA_CONST.
-                let Some((k, sg)) = data_segs
+                let Some((k, sg)) = data_segments
                     .iter()
                     .enumerate()
                     .find(|(_, sg)| field_addr >= sg.vmaddr && field_addr < sg.vmaddr + sg.vmsize)
                 else {
                     continue;
                 };
-                let (seg, seg_base) = (text_seg_idx + 1 + k as u8, sg.vmaddr);
+                let (seg, seg_base) = (text_segment_index + 1 + k as u8, sg.vmaddr);
                 rebases.push(Rebase {
                     seg,
                     seg_off: field_addr - seg_base,
