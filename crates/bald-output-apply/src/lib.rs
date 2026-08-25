@@ -468,15 +468,17 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
             }
             aarch64::apply(
                 dst,
-                off,
-                rtype,
-                bs,
-                ba,
-                p,
-                tp,
-                layout.shared,
-                got_slot,
-                layout.got_addr,
+                aarch64::ApplyInput {
+                    offset: off,
+                    rtype,
+                    symbol: bs,
+                    addend: ba,
+                    place: p,
+                    thread_pointer: tp,
+                    shared: layout.shared,
+                    got_slot,
+                    got_addr: layout.got_addr,
+                },
                 &err_ctx,
             )?;
             continue;
@@ -508,17 +510,19 @@ fn apply_relocations_arch<const A64: bool, const MERGE_FIRST: bool, const X86: b
             };
             i386::apply(
                 dst,
-                off,
-                rtype,
-                s,
-                a,
-                p,
-                tp,
-                // The base PIC code holds in %ebx: `.got.plt` when there is
-                // a PLT, `.got` otherwise — the same address
-                // `_GLOBAL_OFFSET_TABLE_` has.
-                layout.got_base as i64,
-                got_slot,
+                i386::ApplyInput {
+                    offset: off,
+                    rtype,
+                    symbol: s,
+                    addend: a,
+                    place: p,
+                    thread_pointer: tp,
+                    // The base PIC code holds in %ebx: `.got.plt` when there
+                    // is a PLT, `.got` otherwise — the same address
+                    // `_GLOBAL_OFFSET_TABLE_` has.
+                    got: layout.got_base as i64,
+                    got_slot,
+                },
                 &err_ctx,
             )?;
             continue;
