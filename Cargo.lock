@@ -1796,9 +1796,23 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin",
  "bald-layout-types",
+ "bald-output-rel-plan",
  "bald-resolve",
  "bytemuck",
  "memmap2",
+]
+
+[[package]]
+name = "bald-output-rel-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-bin",
+ "bald-layout-types",
+ "bald-resolve",
+ "bytemuck",
  "rustc-hash",
 ]
 
