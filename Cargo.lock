@@ -1448,6 +1448,7 @@ dependencies = [
  "bald-macho-icf",
  "bald-macho-input",
  "bald-macho-rel-support",
+ "bald-macho-rel-symbols",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1462,6 +1463,17 @@ dependencies = [
  "bald-macho-debug",
  "bald-macho-input",
  "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-rel-symbols"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bald-macho-input",
+ "bald-macho-rel-support",
  "rustc-hash",
 ]
 

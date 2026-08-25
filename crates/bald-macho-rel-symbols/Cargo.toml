@@ -1,0 +1,11 @@
+[package]
+name = "bald-macho-rel-symbols"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-rel-support = { path = "../bald-macho-rel-support" }
