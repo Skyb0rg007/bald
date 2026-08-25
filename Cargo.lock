@@ -1719,6 +1719,55 @@ dependencies = [
 name = "bald-script"
 version = "0.1.0"
 dependencies = [
+ "bald-script-expr",
+ "bald-script-parse",
+ "bald-script-parse-expr",
+ "bald-script-parse-state",
+ "bald-script-sections",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-script-expr"
+version = "0.1.0"
+
+[[package]]
+name = "bald-script-parse"
+version = "0.1.0"
+dependencies = [
+ "bald-script-parse-state",
+ "bald-script-parse-top",
+]
+
+[[package]]
+name = "bald-script-parse-expr"
+version = "0.1.0"
+dependencies = [
+ "bald-script-parse-state",
+]
+
+[[package]]
+name = "bald-script-parse-state"
+version = "0.1.0"
+dependencies = [
+ "bald-script-sections",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-script-parse-top"
+version = "0.1.0"
+dependencies = [
+ "bald-script-parse-expr",
+ "bald-script-parse-state",
+ "bald-version-script",
+]
+
+[[package]]
+name = "bald-script-sections"
+version = "0.1.0"
+dependencies = [
+ "bald-script-expr",
  "bald-version-script",
  "rustc-hash",
 ]

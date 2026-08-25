@@ -1,0 +1,9 @@
+[package]
+name = "bald-script-sections"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-script-expr = { path = "../bald-script-expr" }
+bald-version-script = { path = "../bald-version-script" }
+rustc-hash.workspace = true

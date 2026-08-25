@@ -1,0 +1,727 @@
+pub use bald_script_expr::*;
+pub use bald_version_script::Pattern;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortKind {
+    /// Input order (command line, then section index).
+    #[default]
+    None,
+    /// `SORT` / `SORT_BY_NAME`: by input section name.
+    ByName,
+    /// `SORT_BY_ALIGNMENT`: strictest alignment first.
+    ByAlignment,
+    /// `SORT_BY_INIT_PRIORITY`: by the number in `.init_array.NNN`, which is
+    /// not the same as by name once the digits are not zero-padded.
+    ByInitPriority,
+}
+
+/// One `*(...)` input section description.
+#[derive(Debug)]
+pub struct InputSpec {
+    /// Position of this spec in the whole script, in document order: the
+    /// sort key that makes `*(.text.hot) *(.text)` place every hot section
+    /// before every cold one, across all input files.
+    pub rank: u32,
+    /// The file the sections must come from (`*` for any).
+    pub file: Pattern,
+    /// `EXCLUDE_FILE(...)`: files this spec skips.
+    pub exclude: Vec<Pattern>,
+    pub sections: Vec<Pattern>,
+    /// `*(COMMON)`: this spec also claims allocated common symbols.
+    pub common: bool,
+    /// `KEEP(...)`: the sections it matches survive `--gc-sections`.
+    pub keep: bool,
+    /// `SORT...(...)`: how the matched sections are ordered.
+    pub sort: SortKind,
+    /// `INPUT_SECTION_FLAGS(...)`: flags an input section must have, and
+    /// flags it must not (the `!` forms).
+    pub want_flags: u64,
+    pub reject_flags: u64,
+}
+
+impl InputSpec {
+    fn matches_file(&self, file: &str) -> bool {
+        if self.exclude.iter().any(|p| file_match(p, file)) {
+            return false;
+        }
+        file_match(&self.file, file)
+    }
+
+    fn matches_flags(&self, flags: u64) -> bool {
+        flags & self.want_flags == self.want_flags && flags & self.reject_flags == 0
+    }
+
+    fn matches_section(&self, sec: &[u8]) -> bool {
+        self.sections.iter().any(|p| p.matches(sec))
+    }
+}
+
+/// Where one input spec lives in the script: the command that holds it and
+/// its position in that command's body. Document order — which is what
+/// decides which spec claims a section — is the order of this pair.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct SpecAt {
+    cmd: u32,
+    item: u32,
+}
+
+/// An index from a section name to the specs that could match it.
+///
+/// Matching a section against a script means finding the FIRST spec in
+/// document order whose pattern matches. Scanning every spec per section is
+/// what that costs naively — on a 27k-section link with GNU ld's own script
+/// (some 200 specs) it was the largest single cost in the link. Nearly every
+/// pattern is a literal or a `prefix*`, and section names are dotted, so two
+/// bytes past the leading dot separate `.text*` from `.rodata*` from
+/// `.data*`: bucket the specs on those two bytes and a section looks at only
+/// the handful that could possibly claim it. Patterns too short to key on,
+/// and the ones with no literal prefix at all, are candidates for
+/// everything.
+#[derive(Debug, Default)]
+struct SpecIndex {
+    buckets: rustc_hash::FxHashMap<u16, Vec<SpecAt>>,
+    always: Vec<SpecAt>,
+}
+
+/// The two bytes past a leading dot, as one key. Names shorter than that
+/// have no key and take the always-list path.
+fn bucket_key(name: &[u8]) -> Option<u16> {
+    let head = name.strip_prefix(b".").unwrap_or(name);
+    match (head.first(), head.get(1)) {
+        (Some(&a), Some(&b)) => Some(((a as u16) << 8) | b as u16),
+        _ => None,
+    }
+}
+
+impl SpecIndex {
+    fn build(commands: &[Command]) -> SpecIndex {
+        let mut idx = SpecIndex::default();
+        let mut add = |at: SpecAt, spec: &InputSpec| {
+            for p in &spec.sections {
+                let text = p.text().as_bytes();
+                let literal = match p {
+                    Pattern::Any | Pattern::Suffix(_) => 0,
+                    _ => text
+                        .iter()
+                        .position(|b| matches!(b, b'*' | b'?' | b'['))
+                        .unwrap_or(text.len()),
+                };
+                match bucket_key(&text[..literal]) {
+                    Some(k) if literal >= 3 => idx.buckets.entry(k).or_default().push(at),
+                    // A pattern that keys on nothing could match any name.
+                    _ => idx.always.push(at),
+                }
+            }
+        };
+        for (ci, cmd) in commands.iter().enumerate() {
+            let ci = ci as u32;
+            match cmd {
+                Command::Discard(specs) => {
+                    for (ii, spec) in specs.iter().enumerate() {
+                        add(
+                            SpecAt {
+                                cmd: ci,
+                                item: ii as u32,
+                            },
+                            spec,
+                        );
+                    }
+                }
+                Command::Output(os) => {
+                    for (ii, c) in os.body.iter().enumerate() {
+                        if let SecCommand::Input(spec) = c {
+                            add(
+                                SpecAt {
+                                    cmd: ci,
+                                    item: ii as u32,
+                                },
+                                spec,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Document order within each bucket, and no duplicates: one spec can
+        // list several patterns that key the same way.
+        for v in idx.buckets.values_mut() {
+            v.sort_unstable();
+            v.dedup();
+        }
+        idx.always.sort_unstable();
+        idx.always.dedup();
+        idx
+    }
+
+    /// The specs that could claim this name, in document order.
+    fn candidates(&self, name: &[u8]) -> impl Iterator<Item = SpecAt> + '_ {
+        let bucket = bucket_key(name)
+            .and_then(|k| self.buckets.get(&k))
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        // Two ordered lists, merged: `always` is empty for almost every real
+        // script, and then this is just the bucket.
+        let (mut i, mut j) = (0usize, 0usize);
+        std::iter::from_fn(move || {
+            let take_bucket = match (bucket.get(i), self.always.get(j)) {
+                (Some(a), Some(b)) => a <= b,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => return None,
+            };
+            if take_bucket {
+                i += 1;
+                Some(bucket[i - 1])
+            } else {
+                j += 1;
+                Some(self.always[j - 1])
+            }
+        })
+    }
+}
+
+/// A 64-bit filter over what a set of section patterns can match. The bit
+/// comes from the first few bytes of a pattern's literal prefix, so a
+/// section whose bit is missing cannot match any of them and the whole
+/// scan is skipped — which is what keeps a 200-spec script (ld's own is
+/// that big) from costing 200 comparisons per input section.
+fn name_bit(name: &[u8]) -> u64 {
+    // Three bytes distinguish `.te`xt from `.ro`data from `.da`ta; fewer
+    // would put every dotted name in one bucket.
+    let n = name.len().min(3);
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in &name[..n] {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    1u64 << (h >> 58)
+}
+
+/// The bit a pattern can match, or all of them when it starts with a
+/// wildcard and could match anything.
+fn pattern_bits(p: &Pattern) -> u64 {
+    // A suffix or a bare `*` says nothing about the start of a name, which
+    // is what the filter keys on.
+    if matches!(p, Pattern::Any | Pattern::Suffix(_)) {
+        return u64::MAX;
+    }
+    let text = p.text().as_bytes();
+    let literal = text
+        .iter()
+        .position(|b| matches!(b, b'*' | b'?' | b'['))
+        .unwrap_or(text.len());
+    if literal < 3 {
+        return u64::MAX;
+    }
+    name_bit(&text[..literal])
+}
+
+/// Match a file pattern the way GNU ld does: against the name as the linker
+/// knows it, and — when the pattern names no directory — against the base
+/// name too, so `*(crtbegin.o)` catches `/usr/lib/gcc/../crtbegin.o`. Archive
+/// members are spelled `libfoo.a(bar.o)`; both halves are offered separately
+/// so `libfoo.a` and `bar.o` each match.
+fn file_match(pat: &Pattern, file: &str) -> bool {
+    if pat.matches(file.as_bytes()) {
+        return true;
+    }
+    let mut candidates: Vec<&str> = Vec::new();
+    if let Some((archive, member)) = file.split_once('(') {
+        candidates.push(archive);
+        candidates.push(member.trim_end_matches(')'));
+    }
+    let mut extra: Vec<&str> = Vec::new();
+    for c in std::iter::once(file).chain(candidates.iter().copied()) {
+        if let Some(base) = c.rsplit('/').next()
+            && base != c
+        {
+            extra.push(base);
+        }
+    }
+    candidates
+        .iter()
+        .chain(extra.iter())
+        .any(|c| pat.matches(c.as_bytes()))
+}
+
+/// A command inside an output section's body.
+#[derive(Debug)]
+pub enum SecCommand {
+    Assign(Assign),
+    Input(InputSpec),
+    /// `BYTE(e)` / `SHORT(e)` / `LONG(e)` / `QUAD(e)`: bytes the script
+    /// itself contributes, written little-endian at the current `.` and
+    /// aligned to nothing, exactly as GNU ld emits them.
+    Data(DataCommand),
+    /// `FILL(e)`: the pattern padding takes from here on.
+    Fill(Fill),
+}
+
+/// One `BYTE`/`SHORT`/`LONG`/`QUAD` command.
+#[derive(Debug)]
+pub struct DataCommand {
+    /// Position among the script's data commands, in document order:
+    /// binning records where each one lands, layout evaluates it there.
+    pub id: u32,
+    pub size: u8,
+    pub expr: Expr,
+}
+
+/// A fill pattern: the bytes padding is made of. GNU ld takes the width from
+/// how the value was written — `=0x90` is one byte, `=0x90909090` four — and
+/// repeats it, most significant byte first.
+#[derive(Debug, Clone)]
+pub struct Fill {
+    pub bytes: Vec<u8>,
+}
+
+/// `.name ADDR : ALIGN(n) { ... }`
+#[derive(Debug)]
+pub struct OutputSection {
+    pub name: String,
+    /// Leaked copy of `name`: binning stores output names for the whole link.
+    pub name_bytes: &'static [u8],
+    /// Explicit start address (`.text 0x1000 : { ... }`).
+    pub addr: Option<Expr>,
+    /// `: ALIGN(n)` — the section's alignment, overriding the inputs' max.
+    pub align: Option<Expr>,
+    /// `: SUBALIGN(n)` — the alignment forced on every input section in it.
+    pub subalign: Option<Expr>,
+    /// `(NOLOAD)`: occupies address space, no file contents.
+    pub noload: bool,
+    /// `> region`: the memory region the section's addresses come from.
+    pub region: Option<String>,
+    /// `AT > region`: the region its LOAD address comes from.
+    pub lma_region: Option<String>,
+    /// `AT(expr)`: an explicit load address.
+    pub at: Option<Expr>,
+    /// `=fill`: what padding inside this section is made of.
+    pub fill: Option<Fill>,
+    /// `:name`: the declared segments this section belongs to. Empty means
+    /// "the same ones as the section before it", which is ld's rule.
+    pub phdrs: Vec<String>,
+    /// `ONLY_IF_RO` / `ONLY_IF_RW`: the description accepts only read-only
+    /// (false) or only writable (true) input sections. ld's own script
+    /// declares `.eh_frame` twice this way, once in each segment.
+    pub only_if_write: Option<bool>,
+    /// Membership in an `OVERLAY` group: every section in one group runs at
+    /// the same address and is stored at a different one, so a program can
+    /// swap them in and out of the same memory.
+    pub overlay: Option<u32>,
+    pub body: Vec<SecCommand>,
+}
+
+impl OutputSection {
+    /// The alignment an address expression of the form `.name ALIGN(n) :`
+    /// asks for. That spelling only rounds `.` up, so it is an alignment
+    /// rather than a placement, and a layout that does not own addresses can
+    /// still honor it.
+    pub fn addr_align(&self) -> Option<&Expr> {
+        match self.addr.as_ref()? {
+            Expr::Align(None, a) => Some(a),
+            Expr::Align(Some(v), a) if **v == Expr::Dot => Some(a),
+            _ => None,
+        }
+    }
+
+    /// Does the section ask to start at a particular address?
+    pub fn has_fixed_addr(&self) -> bool {
+        self.addr.is_some() && self.addr_align().is_none()
+    }
+
+    /// Every alignment the description asks for: `: ALIGN(n)` and the
+    /// `.name ALIGN(n) :` spelling both.
+    pub fn alignments(&self) -> impl Iterator<Item = &Expr> {
+        self.align.iter().chain(self.addr_align())
+    }
+}
+
+#[derive(Debug)]
+pub enum Command {
+    Assign(Assign),
+    Output(Box<OutputSection>),
+    /// `/DISCARD/ : { ... }`
+    Discard(Vec<InputSpec>),
+    /// `ASSERT(cond, "message");` between output sections.
+    Assert(Expr, String),
+}
+
+/// One `PHDRS` declaration: a program header the image will carry, named so
+/// output sections can be assigned to it.
+#[derive(Debug, Clone)]
+pub struct PhdrDecl {
+    pub name: String,
+    pub p_type: u32,
+    /// `FILEHDR` / `PHDRS`: the segment covers the ELF header and the
+    /// program header table, which is how a PT_LOAD comes to start at the
+    /// beginning of the file.
+    pub filehdr: bool,
+    pub phdrs: bool,
+    /// `FLAGS(n)`: explicit p_flags, rather than the permissions of the
+    /// sections that land in it.
+    pub flags: Option<Expr>,
+    /// `AT(expr)`: the segment's load address.
+    pub at: Option<Expr>,
+}
+
+/// The filter for one command: what its input specs can match.
+fn command_bloom(cmd: &Command) -> u64 {
+    let specs: Vec<&InputSpec> = match cmd {
+        Command::Discard(specs) => specs.iter().collect(),
+        Command::Output(os) => os
+            .body
+            .iter()
+            .filter_map(|c| match c {
+                SecCommand::Input(spec) => Some(spec),
+                _ => None,
+            })
+            .collect(),
+        _ => return 0,
+    };
+    specs
+        .iter()
+        .flat_map(|spec| spec.sections.iter())
+        .fold(0, |acc, p| acc | pattern_bits(p))
+}
+
+/// One `MEMORY` region: a named address range output sections are
+/// allocated from, and whose exhaustion is an error rather than a silent
+/// overlap.
+#[derive(Debug, Clone)]
+pub struct MemoryRegion {
+    pub name: String,
+    pub origin: Expr,
+    pub length: Expr,
+}
+
+/// `INSERT AFTER .data;` — the SECTIONS block adds to the built-in layout
+/// instead of replacing it.
+#[derive(Debug, Clone)]
+pub struct Insert {
+    /// After the named section, rather than before it.
+    pub after: bool,
+    pub section: String,
+}
+
+/// The `SECTIONS` command.
+#[derive(Debug, Default)]
+pub struct Sections {
+    pub commands: Vec<Command>,
+    /// Per-rank flags, indexed by `InputSpec::rank`: (keep, sort_by_name).
+    spec_flags: Vec<(bool, SortKind)>,
+    /// `INSERT AFTER|BEFORE <section>`: with one, the script's output
+    /// sections join the linker's own layout at that point; without one, the
+    /// script *is* the layout.
+    insert: Option<Insert>,
+    /// `MEMORY { ... }` regions, in declaration order.
+    regions: Vec<MemoryRegion>,
+    /// `REGION_ALIAS("alias", "region")`: another name for one of them —
+    /// the same region, not a copy, so both names spend one cursor.
+    aliases: Vec<(String, String)>,
+    /// `PHDRS { ... }`: when the script declares the program headers, they
+    /// are exactly what the image carries — order, types and all.
+    phdrs: Vec<PhdrDecl>,
+    /// `--orphan-handling=discard`: a section no description claims is
+    /// dropped rather than placed. Set from the command line, not the
+    /// script, and answered here so the walks that ask `place` need no
+    /// second question.
+    discard_orphans: bool,
+    /// What any spec in the script could match, so `place` can reject a
+    /// section against the whole script with one AND.
+    bloom: u64,
+    /// Section name -> the specs that could claim it.
+    index: SpecIndex,
+}
+
+/// Where the script says an input section goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// `/DISCARD/`: drop the section entirely.
+    Discard,
+    /// Into this output section, as the `rank`th input spec of the script.
+    Into {
+        name: &'static [u8],
+        rank: u32,
+        sort: SortKind,
+        keep: bool,
+    },
+}
+
+impl Sections {
+    #[doc(hidden)]
+    pub fn from_parsed(
+        commands: Vec<Command>,
+        spec_flags: Vec<(bool, SortKind)>,
+        insert: Option<Insert>,
+        regions: Vec<MemoryRegion>,
+        aliases: Vec<(String, String)>,
+        phdrs: Vec<PhdrDecl>,
+    ) -> Self {
+        let bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
+        let index = SpecIndex::build(&commands);
+        Self {
+            commands,
+            spec_flags,
+            insert,
+            regions,
+            aliases,
+            phdrs,
+            discard_orphans: false,
+            bloom,
+            index,
+        }
+    }
+
+    /// Which output section an input section belongs to, or None when the
+    /// script names nothing that matches it (an orphan, placed by the
+    /// linker's own rules).
+    pub fn place(&self, file: &str, section: &[u8], flags: u64) -> Option<Place> {
+        // Nothing in the script names anything like this section.
+        if self.bloom & name_bit(section) == 0 {
+            return self.unclaimed();
+        }
+        let writable = flags & 0x1 != 0;
+        for at in self.index.candidates(section) {
+            let cmd = &self.commands[at.cmd as usize];
+            let (spec, place) = match cmd {
+                Command::Discard(specs) => (&specs[at.item as usize], Place::Discard),
+                Command::Output(os) => {
+                    if os.only_if_write.is_some_and(|w| w != writable) {
+                        continue;
+                    }
+                    let SecCommand::Input(spec) = &os.body[at.item as usize] else {
+                        continue;
+                    };
+                    (
+                        spec,
+                        Place::Into {
+                            name: os.name_bytes,
+                            rank: spec.rank,
+                            sort: spec.sort,
+                            keep: spec.keep,
+                        },
+                    )
+                }
+                _ => continue,
+            };
+            // Candidates arrive in document order, so the first spec that
+            // really matches is the one that claims the section.
+            if spec.matches_flags(flags) && spec.matches_section(section) && spec.matches_file(file)
+            {
+                return Some(place);
+            }
+        }
+        self.unclaimed()
+    }
+
+    /// What happens to a section no description named: nothing, or — under
+    /// `--orphan-handling=discard` — the same as `/DISCARD/`.
+    #[inline]
+    fn unclaimed(&self) -> Option<Place> {
+        self.discard_orphans.then_some(Place::Discard)
+    }
+
+    /// `--orphan-handling=discard`: drop what no description claims.
+    pub fn set_discard_orphans(&mut self) {
+        self.discard_orphans = true;
+    }
+
+    /// Where `*(COMMON)` puts allocated common symbols, if the script says.
+    pub fn common_place(&self) -> Option<Place> {
+        for cmd in &self.commands {
+            if let Command::Output(os) = cmd {
+                for c in &os.body {
+                    if let SecCommand::Input(spec) = c
+                        && spec.common
+                    {
+                        return Some(Place::Into {
+                            name: os.name_bytes,
+                            rank: spec.rank,
+                            sort: SortKind::None,
+                            keep: true,
+                        });
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Does the script describe an output section of this name?
+    pub fn names(&self) -> impl Iterator<Item = &'static [u8]> {
+        self.commands.iter().filter_map(|c| match c {
+            Command::Output(os) => Some(os.name_bytes),
+            _ => None,
+        })
+    }
+
+    /// Every symbol the script assigns, and whether the assignment is a
+    /// `PROVIDE` (conditional) one. Resolution needs the names before any
+    /// value exists, so references from objects bind to them.
+    /// The names this script assigns with an `ABSOLUTE(...)` in them, which
+    /// stay absolute symbols however the image is laid out.
+    /// Symbols whose value is not tied to a place: an `ABSOLUTE()` the
+    /// script asked for, and an assignment whose expression names no
+    /// section, symbol or location counter. Both come out `SHN_ABS`.
+    pub fn absolute_symbols(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        for cmd in &self.commands {
+            let body: &[SecCommand] = match cmd {
+                Command::Assign(a) => {
+                    if !a.is_dot() && (a.expr.has_absolute() || !a.expr.is_place_relative()) {
+                        out.push(a.name.as_str());
+                    }
+                    &[]
+                }
+                Command::Output(os) => &os.body,
+                _ => &[],
+            };
+            for c in body {
+                if let SecCommand::Assign(a) = c
+                    && !a.is_dot()
+                    && (a.expr.has_absolute() || !a.expr.is_place_relative())
+                {
+                    out.push(a.name.as_str());
+                }
+            }
+        }
+        out
+    }
+
+    pub fn symbols(&self) -> Vec<(&str, bool, bool)> {
+        let mut out = Vec::new();
+        for cmd in &self.commands {
+            match cmd {
+                Command::Assign(a) if !a.is_dot() => {
+                    out.push((a.name.as_str(), a.provide, a.hidden))
+                }
+                Command::Output(os) => {
+                    for c in &os.body {
+                        if let SecCommand::Assign(a) = c
+                            && !a.is_dot()
+                        {
+                            out.push((a.name.as_str(), a.provide, a.hidden));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Does the script mark where the RELRO region ends? Without the mark
+    /// there is nothing to build a PT_GNU_RELRO from: the linker may not
+    /// round the region up itself when the addresses are the script's.
+    pub fn marks_relro_end(&self) -> bool {
+        self.commands.iter().any(|cmd| match cmd {
+            Command::Assign(a) => a.expr.marks_relro_end(),
+            Command::Assert(e, _) => e.marks_relro_end(),
+            Command::Output(os) => os.body.iter().any(|c| match c {
+                SecCommand::Assign(a) => a.expr.marks_relro_end(),
+                _ => false,
+            }),
+            Command::Discard(_) => false,
+        })
+    }
+
+    /// Every output section name the script takes the address of.
+    pub fn address_refs(&self) -> Vec<&str> {
+        self.refs(Expr::address_refs)
+    }
+
+    /// Every symbol name the script's expressions read. The values come from
+    /// the link — an object's `_start` is as good a name in a script as one
+    /// the script assigned itself.
+    pub fn symbol_refs(&self) -> Vec<&str> {
+        self.refs(Expr::symbol_refs)
+    }
+
+    fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a str>) + Copy) -> Vec<&'a str> {
+        let mut out = Vec::new();
+        for cmd in &self.commands {
+            match cmd {
+                Command::Assign(a) => f(&a.expr, &mut out),
+                Command::Assert(e, _) => f(e, &mut out),
+                Command::Output(os) => {
+                    for e in os.addr.iter().chain(&os.align).chain(&os.at) {
+                        f(e, &mut out);
+                    }
+                    for c in &os.body {
+                        match c {
+                            SecCommand::Assign(a) => f(&a.expr, &mut out),
+                            SecCommand::Data(d) => f(&d.expr, &mut out),
+                            _ => {}
+                        }
+                    }
+                }
+                Command::Discard(_) => {}
+            }
+        }
+        out
+    }
+
+    /// Is the section matched by this spec rank kept against `--gc-sections`?
+    pub fn keeps(&self, rank: u32) -> bool {
+        self.spec_flags
+            .get(rank as usize)
+            .map(|f| f.0)
+            .unwrap_or(false)
+    }
+
+    /// `INSERT AFTER|BEFORE`, when the script only adds to the layout.
+    pub fn insert(&self) -> Option<&Insert> {
+        self.insert.as_ref()
+    }
+
+    /// The `MEMORY` regions the script declares.
+    pub fn regions(&self) -> &[MemoryRegion] {
+        &self.regions
+    }
+
+    /// The region a name refers to, following `REGION_ALIAS`.
+    pub fn region_of<'a>(&'a self, name: &'a str) -> &'a str {
+        let mut name = name;
+        // Aliases of aliases are legal; the chain is a handful long at most.
+        for _ in 0..8 {
+            match self.aliases.iter().find(|(a, _)| a == name) {
+                Some((_, target)) => name = target,
+                None => break,
+            }
+        }
+        name
+    }
+
+    /// The `PHDRS` declarations, empty when the script leaves the program
+    /// headers to the linker.
+    pub fn phdrs(&self) -> &[PhdrDecl] {
+        &self.phdrs
+    }
+
+    /// How many input specs the script has; their ranks are 0..this.
+    pub fn spec_count(&self) -> usize {
+        self.spec_flags.len()
+    }
+
+    /// How the sections matched by this spec rank are ordered.
+    pub fn sort_kind(&self, rank: u32) -> SortKind {
+        self.spec_flags
+            .get(rank as usize)
+            .map(|f| f.1)
+            .unwrap_or_default()
+    }
+
+    /// The output section description of this name, if the script has one.
+    pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
+        self.commands.iter().find_map(|c| match c {
+            Command::Output(os) if os.name_bytes == name => Some(os.as_ref()),
+            _ => None,
+        })
+    }
+
+    /// Does any spec in the script use KEEP? (Lets gc skip the whole check.)
+    pub fn has_keep(&self) -> bool {
+        self.spec_flags.iter().any(|f| f.0)
+    }
+}

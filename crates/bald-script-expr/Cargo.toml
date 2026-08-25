@@ -1,0 +1,4 @@
+[package]
+name = "bald-script-expr"
+version.workspace = true
+edition.workspace = true

@@ -1,0 +1,7 @@
+[package]
+name = "bald-script-parse-expr"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-script-parse-state = { path = "../bald-script-parse-state" }
