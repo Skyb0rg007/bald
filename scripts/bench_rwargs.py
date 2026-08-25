@@ -8,9 +8,6 @@ arguments. Driving it via `bash run-with <linker>` costs 4.53 ms against
 every linker, which compresses the ratios it is used to measure. On the
 debug Rust link that is ~11% of bald's time and ~16% of wild's.
 """
-import re
-
-
 EXEC_MARKERS = (
     'exec $LINKER_WRAPPER "$L"',
     'exec "${L[@]}"',

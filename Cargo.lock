@@ -28,7 +28,6 @@ dependencies = [
  "bald-args",
  "bald-coff",
  "bald-dynamic",
- "bald-eh-frame",
  "bald-elf",
  "bald-gc",
  "bald-icf",
@@ -48,15 +47,12 @@ dependencies = [
  "bald-pe-write",
  "bald-reloc",
  "bald-resolve",
- "bald-sha256",
  "bald-version-script",
  "bytemuck",
  "libc",
  "memmap2",
- "miniz_oxide",
  "rayon",
  "rustc-hash",
- "ruzstd",
  "tempfile",
  "windows-sys",
 ]
@@ -129,7 +125,6 @@ dependencies = [
 name = "bald-icf"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "bald-elf",
  "bald-input",
  "bald-resolve",
@@ -201,10 +196,8 @@ dependencies = [
  "anyhow",
  "bald-args",
  "bald-dynamic",
- "bald-eh-frame",
  "bald-elf",
  "bald-input",
- "bald-layout-bin",
  "bald-layout-types",
  "bald-reloc",
  "bald-resolve",
@@ -332,7 +325,6 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-dyld",
  "bald-macho-input",
- "bytemuck",
  "rustc-hash",
 ]
 
@@ -342,7 +334,6 @@ version = "0.1.0"
 dependencies = [
  "bald-macho",
  "bald-sha256",
- "bytemuck",
  "rayon",
 ]
 
@@ -416,7 +407,6 @@ dependencies = [
  "bald-reloc",
  "bald-resolve",
  "bytemuck",
- "rustc-hash",
 ]
 
 [[package]]
@@ -440,7 +430,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-coff",
- "bytemuck",
  "rustc-hash",
 ]
 

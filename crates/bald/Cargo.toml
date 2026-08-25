@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 bald-elf = { path = "../bald-elf" }
-bald-sha256 = { path = "../bald-sha256" }
 bald-version-script = { path = "../bald-version-script" }
 bald-macho = { path = "../bald-macho" }
 bald-coff = { path = "../bald-coff" }
@@ -18,7 +17,6 @@ bald-gc = { path = "../bald-gc" }
 bald-layout = { path = "../bald-layout" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc = { path = "../bald-reloc" }
-bald-eh-frame = { path = "../bald-eh-frame" }
 bald-output = { path = "../bald-output" }
 bald-output-rel = { path = "../bald-output-rel" }
 bald-lto = { path = "../bald-lto" }
@@ -35,8 +33,6 @@ memmap2.workspace = true
 bald-icf = { path = "../bald-icf" }
 rayon.workspace = true
 rustc-hash.workspace = true
-miniz_oxide.workspace = true
-ruzstd.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
