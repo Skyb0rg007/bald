@@ -2,54 +2,55 @@ use anyhow::{Context, Result};
 use bald_args_types as args;
 use bald_output as output;
 
+fn build_gdb_index(image: &[u8]) -> Result<Option<Vec<u8>>> {
+    let section = |name: &[u8]| -> Result<&[u8]> {
+        Ok(output::debug_split::section(image, name)?.unwrap_or(&[]))
+    };
+    let sections = output::gdb_index::DebugSections {
+        info: section(b".debug_info")?,
+        abbrev: section(b".debug_abbrev")?,
+        ranges: section(b".debug_ranges")?,
+        rnglists: section(b".debug_rnglists")?,
+        addr: section(b".debug_addr")?,
+        types: section(b".debug_types")?,
+        pubnames: section(b".debug_gnu_pubnames")?,
+        pubtypes: section(b".debug_gnu_pubtypes")?,
+    };
+    if sections.info.is_empty() {
+        bald_args_diagnostics::warn(format_args!(
+            "--gdb-index: no .debug_info in the output, so no index was built"
+        ));
+        return Ok(None);
+    }
+    if sections.pubnames.is_empty() && sections.pubtypes.is_empty() {
+        bald_args_diagnostics::warn(format_args!(
+            "--gdb-index: the inputs have no .debug_gnu_pubnames \
+             (compile with -ggnu-pubnames); the index has no symbol table"
+        ));
+    }
+    output::gdb_index::build(&sections)
+}
+
 /// Apply debug transformations which need the completed output image.
 pub fn post_process_debug(args: &args::Args) -> Result<()> {
     let output = &args.output;
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
-    if args.gdb_index {
-        let section = |name: &[u8]| -> Result<&[u8]> {
-            // SAFETY of the lifetime, not of memory: `image` is not mutated
-            // until every borrow taken here is finished with.
-            let bytes = output::debug_split::section(&image, name)?.unwrap_or(&[]);
-            Ok(unsafe { std::slice::from_raw_parts(bytes.as_ptr(), bytes.len()) })
-        };
-        let sections = output::gdb_index::DebugSections {
-            info: section(b".debug_info")?,
-            abbrev: section(b".debug_abbrev")?,
-            ranges: section(b".debug_ranges")?,
-            rnglists: section(b".debug_rnglists")?,
-            addr: section(b".debug_addr")?,
-            types: section(b".debug_types")?,
-            pubnames: section(b".debug_gnu_pubnames")?,
-            pubtypes: section(b".debug_gnu_pubtypes")?,
-        };
-        if sections.info.is_empty() {
-            bald_args_diagnostics::warn(format_args!(
-                "--gdb-index: no .debug_info in the output, so no index was built"
-            ));
-        } else {
-            if sections.pubnames.is_empty() && sections.pubtypes.is_empty() {
-                bald_args_diagnostics::warn(format_args!(
-                    "--gdb-index: the inputs have no .debug_gnu_pubnames \
-                     (compile with -ggnu-pubnames); the index has no symbol table"
-                ));
-            }
-            if let Some(index) = output::gdb_index::build(&sections)? {
-                image = output::debug_split::add_section(
-                    &image,
-                    &[
-                        b".debug_gnu_pubnames",
-                        b".debug_gnu_pubtypes",
-                        b".gdb_index",
-                    ],
-                    b".gdb_index",
-                    &index,
-                )?;
-                rewritten = true;
-            }
-        }
+    if args.gdb_index
+        && let Some(index) = build_gdb_index(&image)?
+    {
+        image = output::debug_split::add_section(
+            &image,
+            &[
+                b".debug_gnu_pubnames",
+                b".debug_gnu_pubtypes",
+                b".gdb_index",
+            ],
+            b".gdb_index",
+            &index,
+        )?;
+        rewritten = true;
     }
     match &args.separate_debug_file {
         Some(debug) => {
