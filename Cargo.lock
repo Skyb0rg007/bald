@@ -216,6 +216,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-elf-driver-inputs",
+ "bald-elf-reports",
+ "bald-input",
+ "bald-layout",
+ "bald-layout-bin",
+ "bald-output",
+ "bald-reloc",
+ "bald-resolve",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-driver"
 version = "0.1.0"
 dependencies = [
@@ -223,6 +243,12 @@ dependencies = [
  "bald-args",
  "bald-dynamic",
  "bald-elf",
+ "bald-elf-driver-inputs",
+ "bald-elf-driver-state",
+ "bald-elf-estimate",
+ "bald-elf-finish",
+ "bald-elf-memory",
+ "bald-elf-reports",
  "bald-fast-relink",
  "bald-gc",
  "bald-icf",
@@ -248,8 +274,114 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-driver-inputs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "bald-resolve",
+ "bald-version-script",
+ "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-driver-state"
+version = "0.1.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-gc",
+ "bald-input",
+ "bald-layout-bin",
+ "bald-link-lto",
+ "bald-lto",
+ "bald-output",
+ "bald-pool",
+ "bald-route",
+]
+
+[[package]]
+name = "bald-elf-estimate"
+version = "0.1.0"
+dependencies = [
+ "bald-args",
+ "bald-input",
+ "bald-pool",
+]
+
+[[package]]
+name = "bald-elf-finish"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-elf",
+ "bald-elf-diagnostics",
+ "bald-elf-driver-inputs",
+ "bald-elf-driver-state",
+ "bald-elf-memory",
+ "bald-elf-post",
+ "bald-elf-reports",
+ "bald-gc",
+ "bald-icf",
+ "bald-input",
+ "bald-layout",
+ "bald-layout-bin",
+ "bald-layout-types",
+ "bald-output",
+ "bald-output-rel",
+ "bald-reloc",
+ "bald-resolve",
+ "bald-timing",
+ "bald-version-script",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-memory"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-elf",
+ "bald-elf-estimate",
+ "bald-input",
+ "bald-output",
+ "bald-pool",
+ "rayon",
+]
+
+[[package]]
+name = "bald-elf-post"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-input",
+ "bald-output",
+]
+
+[[package]]
 name = "bald-elf-relr"
 version = "0.1.0"
+
+[[package]]
+name = "bald-elf-reports"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input",
+ "bald-layout",
+ "bald-resolve",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-fast-relink"

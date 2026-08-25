@@ -1,0 +1,281 @@
+use anyhow::{Context, Result};
+use bald_args as args;
+use bald_input as input;
+use bald_layout as layout;
+use bald_resolve as resolve;
+
+pub fn render_map(
+    files: &[input::FileRef],
+    resolution: &resolve::Resolution,
+    layout: &layout::Layout,
+) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "{:<24} {:>18} {:>10}", "SECTION", "VMA", "SIZE");
+    for &i in &layout.order {
+        let osec = &layout.outsecs[i as usize];
+        let name = String::from_utf8_lossy(osec.name);
+        let _ = writeln!(out, "{:<24} {:>#18x} {:>#10x}", name, osec.addr, osec.size);
+        for (fi, obj) in files.iter().enumerate() {
+            for (shndx, p) in layout.placements[fi].iter().enumerate() {
+                if p.out_sec == i {
+                    let (size, _) = obj.section_geometry(shndx);
+                    let _ = writeln!(
+                        out,
+                        "    {:<20} {:>#18x} {:>#10x} {}",
+                        String::from_utf8_lossy(obj.section_name(&obj.sections[shndx])),
+                        osec.addr + p.offset,
+                        size,
+                        obj.name,
+                    );
+                }
+            }
+        }
+    }
+    let mut symbols: Vec<(u64, &[u8])> = resolution
+        .globals
+        .iter()
+        .filter(|g| {
+            matches!(
+                g.def,
+                resolve::Definition::Section(_)
+                    | resolve::Definition::Common { .. }
+                    | resolve::Definition::Absolute(_)
+            )
+        })
+        .map(|g| (g.value, g.name))
+        .collect();
+    symbols.sort_unstable();
+    let _ = writeln!(out, "\n{:>18}  SYMBOL", "VMA");
+    for (value, name) in symbols {
+        let _ = writeln!(out, "{value:>#18x}  {}", String::from_utf8_lossy(name));
+    }
+    out
+}
+///
+/// The point of the flag is to refer to another program's memory by name:
+/// the kernel's decompressor and its vDSO builds read `vmlinux` this way.
+/// Nothing of the file is linked — not a section, not a relocation — so the
+pub fn raw_unit_name(unit: &input::RawInput) -> &str {
+    match unit {
+        input::RawInput::Object(obj) => obj.name,
+        input::RawInput::Lto(u) => u.name,
+        input::RawInput::Member(u) => u.name,
+        input::RawInput::Dso(dso) => &dso.name,
+    }
+}
+
+pub fn loaded_unit_name(file: &input::LoadedFile) -> &str {
+    match file {
+        input::LoadedFile::Eager(obj) => obj.name,
+        input::LoadedFile::Lazy { name, .. } => name,
+        input::LoadedFile::Dso(dso) => &dso.name,
+    }
+}
+
+/// `--why-extract` and `--print-archive-stats`, both answered from the
+/// extraction fixpoint's result: which units are live, and for each extracted
+/// member, the reference that reached it.
+///
+/// An archive member's name is `archive(member)` throughout the linker, which
+/// is what lets the archive report be a fold over the same list — a
+/// `--start-lib` object, lazy in exactly the same way, has no parentheses and
+/// belongs to no archive, so it is correctly left out.
+pub fn write_extraction_reports<'a>(
+    args: &args::Args,
+    live: &[bool],
+    why: &[resolve::WhyExtract],
+    units: usize,
+    name_of: &dyn Fn(u32) -> &'a str,
+) -> Result<Vec<(String, usize, usize)>> {
+    use std::io::Write as _;
+    if let Some(path) = &args.why_extract {
+        let mut out = std::io::BufWriter::new(
+            std::fs::File::create(path)
+                .with_context(|| format!("cannot write --why-extract {}", path.display()))?,
+        );
+        writeln!(out, "reference\textracted\tsymbol")?;
+        for record in why {
+            let reference = if record.referrer == resolve::WHY_COMMAND_LINE {
+                "<internal>"
+            } else {
+                name_of(record.referrer)
+            };
+            writeln!(
+                out,
+                "{reference}\t{}\t{}",
+                name_of(record.member),
+                String::from_utf8_lossy(record.symbol)
+            )?;
+        }
+        out.flush()?;
+    }
+    if args.print_archive_stats.is_some() || args.print_symbol_counts.is_some() {
+        let counts = archive_extraction_counts(live, units, name_of);
+        if let Some(path) = &args.print_archive_stats {
+            let mut out =
+                std::io::BufWriter::new(std::fs::File::create(path).with_context(|| {
+                    format!("cannot write --print-archive-stats {}", path.display())
+                })?);
+            writeln!(out, "members\textracted\tarchive")?;
+            for (archive, members, extracted) in &counts {
+                writeln!(out, "{members}\t{extracted}\t{archive}")?;
+            }
+            out.flush()?;
+        }
+        return Ok(counts);
+    }
+    Ok(Vec::new())
+}
+
+/// Fold the live mask over the archives the members came from, in the order
+/// the archives first appear on the command line.
+pub fn archive_extraction_counts<'a>(
+    live: &[bool],
+    units: usize,
+    name_of: &dyn Fn(u32) -> &'a str,
+) -> Vec<(String, usize, usize)> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut counts: rustc_hash::FxHashMap<&str, (usize, usize)> = Default::default();
+    for (i, &is_live) in live.iter().take(units).enumerate() {
+        let name = name_of(i as u32);
+        let Some(open) = name.rfind('(') else {
+            continue;
+        };
+        if !name.ends_with(')') {
+            continue;
+        }
+        let archive = &name[..open];
+        let entry = counts.entry(archive).or_insert_with(|| {
+            order.push(archive);
+            (0, 0)
+        });
+        entry.0 += 1;
+        entry.1 += usize::from(is_live);
+    }
+    order
+        .into_iter()
+        .map(|a| {
+            let (members, extracted) = counts[a];
+            (a.to_string(), members, extracted)
+        })
+        .collect()
+}
+
+/// `--print-symbol-counts=FILE`, in gold's format: one `symbols` line per
+/// input naming how many symbols it brought and how many the link took from
+/// it, and one `archive` line per archive.
+///
+/// gold counts a relocatable object's DEFINED globals as what it "read", and
+/// the definitions that won as what was "used"; bald's numbers agree there.
+/// For a shared object gold reports its whole dynamic symbol table twice
+/// over, which says nothing about the link — bald reports how many of its
+/// definitions this link actually bound, which is the question the flag is
+/// asked for.
+pub fn write_symbol_counts(
+    path: &std::path::Path,
+    files: &[input::FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &resolve::Resolution,
+    archives: &[(String, usize, usize)],
+) -> Result<()> {
+    use std::io::Write as _;
+    let mut won_by_file = vec![0usize; files.len()];
+    let mut won_by_dso = vec![0usize; dsos.len()];
+    for global in &resolution.globals {
+        match global.def {
+            resolve::Definition::Section(r) => {
+                if let Some(slot) = won_by_file.get_mut(r.file as usize) {
+                    *slot += 1;
+                }
+            }
+            resolve::Definition::Dynamic { dso, .. } => {
+                if let Some(slot) = won_by_dso.get_mut(dso as usize) {
+                    *slot += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = std::io::BufWriter::new(
+        std::fs::File::create(path)
+            .with_context(|| format!("cannot write --print-symbol-counts {}", path.display()))?,
+    );
+    for (fi, obj) in files.iter().enumerate() {
+        let defined = obj.symbols[obj.first_global..]
+            .iter()
+            .filter(|sym| sym.st_shndx != bald_elf::SHN_UNDEF && !obj.sym_name(sym).is_empty())
+            .count();
+        writeln!(out, "symbols {} {defined} {}", obj.name, won_by_file[fi])?;
+    }
+    for (di, dso) in dsos.iter().enumerate() {
+        // A versioned definition is interned twice, under `name@@VERSION`
+        // and (when it is the default version) under the plain `name`, so
+        // the versioned spellings are the count of definitions. A library
+        // with no version definitions at all has only plain ones.
+        let plain = dso.defs.keys().filter(|name| !name.contains(&b'@')).count();
+        let versioned = dso.defs.len() - plain;
+        let defined = if versioned > 0 { versioned } else { plain };
+        writeln!(out, "symbols {} {defined} {}", dso.name, won_by_dso[di])?;
+    }
+    for (archive, members, extracted) in archives {
+        writeln!(out, "archive {archive} {members} {extracted}")?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+/// `-y NAME` reports each file that defines or references NAME; `--cref`
+/// reports the same for every global symbol, as a table. Both read the
+/// input symbol tables directly: resolution has already decided which
+/// definition wins, but these answer who *asked*, which only the inputs
+/// know.
+pub fn report_symbol_uses(files: &[input::FileRef], trace: &[String], cref: bool) {
+    let traced: rustc_hash::FxHashSet<&[u8]> = trace.iter().map(|s| s.as_bytes()).collect();
+    // name -> (definers, referencers), in file order.
+    let mut table: std::collections::BTreeMap<&[u8], (Vec<&str>, Vec<&str>)> =
+        std::collections::BTreeMap::new();
+    for obj in files {
+        for sym in &obj.symbols[obj.first_global..] {
+            let name = obj.sym_name(sym);
+            if name.is_empty() {
+                continue;
+            }
+            let defines = sym.st_shndx != bald_elf::SHN_UNDEF;
+            if traced.contains(name) {
+                let what = if defines {
+                    "definition of"
+                } else {
+                    "reference to"
+                };
+                eprintln!(
+                    "bald: {}: {what} {}",
+                    obj.name,
+                    String::from_utf8_lossy(name)
+                );
+            }
+            if cref {
+                let e = table.entry(name).or_default();
+                let side = if defines { &mut e.0 } else { &mut e.1 };
+                if side.last() != Some(&obj.name) {
+                    side.push(obj.name);
+                }
+            }
+        }
+    }
+    if cref {
+        println!("\nCross Reference Table\n");
+        println!("{:<50}File", "Symbol");
+        for (name, (defs, refs)) in table {
+            let mut first = true;
+            for file in defs.iter().chain(refs.iter()) {
+                if first {
+                    println!("{:<50}{file}", String::from_utf8_lossy(name));
+                    first = false;
+                } else {
+                    println!("{:<50}{file}", "");
+                }
+            }
+        }
+    }
+}

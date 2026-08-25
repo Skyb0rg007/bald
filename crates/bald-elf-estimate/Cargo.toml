@@ -1,0 +1,10 @@
+[package]
+name = "bald-elf-estimate"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-args = { path = "../bald-args" }
+bald-input = { path = "../bald-input" }
+bald-pool = { path = "../bald-pool" }
+

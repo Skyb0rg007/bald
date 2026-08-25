@@ -7,6 +7,12 @@ edition.workspace = true
 anyhow.workspace = true
 bald-args = { path = "../bald-args" }
 bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-elf-finish = { path = "../bald-elf-finish" }
+bald-elf-memory = { path = "../bald-elf-memory" }
+bald-elf-driver-state = { path = "../bald-elf-driver-state" }
+bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
+bald-elf-reports = { path = "../bald-elf-reports" }
 bald-elf = { path = "../bald-elf" }
 bald-fast-relink = { path = "../bald-fast-relink" }
 bald-gc = { path = "../bald-gc" }

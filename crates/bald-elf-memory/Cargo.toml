@@ -1,0 +1,15 @@
+[package]
+name = "bald-elf-memory"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args = { path = "../bald-args" }
+bald-elf = { path = "../bald-elf" }
+bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-input = { path = "../bald-input" }
+bald-output = { path = "../bald-output" }
+bald-pool = { path = "../bald-pool" }
+rayon.workspace = true
+

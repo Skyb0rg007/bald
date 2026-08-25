@@ -1,0 +1,15 @@
+[package]
+name = "bald-elf-driver-state"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+bald-gc = { path = "../bald-gc" }
+bald-input = { path = "../bald-input" }
+bald-layout-bin = { path = "../bald-layout-bin" }
+bald-link-lto = { path = "../bald-link-lto" }
+bald-lto = { path = "../bald-lto" }
+bald-output = { path = "../bald-output" }
+bald-pool = { path = "../bald-pool" }
+bald-route = { path = "../bald-route" }

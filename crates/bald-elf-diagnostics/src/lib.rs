@@ -1,0 +1,185 @@
+use anyhow::Result;
+use bald_args as args;
+use bald_elf_driver_inputs::check_shlib_undefined;
+use bald_elf_reports::{render_map, report_symbol_uses};
+use bald_output as output;
+use rayon::prelude::*;
+
+pub fn check_and_compress(
+    args: &args::Args,
+    files: &[bald_input::FileRef],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &bald_resolve::Resolution,
+    layout: &mut bald_layout::Layout,
+    opts: &bald_layout::Options<'_>,
+) -> Result<Vec<(u32, Vec<u8>)>> {
+    // -y/--trace-symbol and --cref: who defines a name and who reaches for
+    // it. Both are one walk over the input symbol tables, taken only when
+    // asked for, so a link that wants neither pays nothing.
+    if !args.trace_symbols.is_empty() || args.cref {
+        report_symbol_uses(files, &args.trace_symbols, args.cref);
+    }
+
+    // --print-memory-usage: what the script's MEMORY regions hold, in the
+    // table ld prints, so a firmware build can watch its flash fill up.
+    if args.print_memory_usage && !layout.script_regions.is_empty() {
+        println!("Memory region         Used Size  Region Size  %age Used");
+        for (name, _, length, used) in &layout.script_regions {
+            let human = |n: u64| -> String {
+                for (unit, scale) in [("GB", 1u64 << 30), ("MB", 1 << 20), ("KB", 1 << 10)] {
+                    if n >= scale && n.is_multiple_of(scale) {
+                        return format!("{} {unit}", n / scale);
+                    }
+                }
+                format!("{n} B")
+            };
+            let pct = if *length == 0 {
+                0.0
+            } else {
+                *used as f64 * 100.0 / *length as f64
+            };
+            // ld's exact columns, so a build script that greps this table
+            // does not care which linker printed it.
+            println!(
+                "{:>17} {:>13} {:>12} {:>9.2}%",
+                format!("{name}:"),
+                human(*used),
+                human(*length),
+                pct
+            );
+        }
+    }
+
+    // An executable stack and an RWX segment are both things a build wants
+    // to hear about — ld warns about them by default and so does this, with
+    // the error forms failing the link.
+    if layout.stack_exec && args.warn_execstack && args.execstack != Some(true) {
+        let culprits: Vec<&str> = files
+            .iter()
+            .filter(|obj| {
+                obj.sections.iter().any(|s| {
+                    s.sh_flags & bald_elf::SHF_EXECINSTR != 0
+                        && obj.section_name(s) == b".note.GNU-stack"
+                })
+            })
+            .map(|obj| obj.name)
+            .collect();
+        let who = if culprits.is_empty() {
+            "an input".to_string()
+        } else {
+            culprits.join(", ")
+        };
+        let what = format!(
+            "{who}: requires executable stack (because the .note.GNU-stack section is executable)"
+        );
+        if args.error_execstack {
+            anyhow::bail!("{what}");
+        }
+        bald_args::warn(format_args!("{what}"));
+    }
+    if args.warn_rwx_segments {
+        for seg in &layout.segments {
+            if seg.flags & (bald_elf::PF_W | bald_elf::PF_X) != bald_elf::PF_W | bald_elf::PF_X {
+                continue;
+            }
+            let what = format!(
+                "{}: LOAD segment at {:#x} has RWX permissions",
+                args.output.display(),
+                seg.vaddr
+            );
+            if args.error_rwx_segments {
+                anyhow::bail!("{what}");
+            }
+            bald_args::warn(format_args!("{what}"));
+        }
+    }
+
+    // `.gnu.warning.SYM`: a message an object asked the linker to deliver
+    // when something references SYM — how glibc says a function is
+    // dangerous. Nothing to do unless an input carried one, which is what
+    // the list being empty means.
+    let link_warnings = bald_layout_bin::link_warnings(files);
+    if !link_warnings.is_empty() {
+        for (sym, text) in &link_warnings {
+            // Referenced, not merely present: the object that carries the
+            // warning also defines the symbol, so its own definition must
+            // not set it off.
+            let referenced = files.par_iter().any(|obj| {
+                obj.symbols[obj.first_global.min(obj.symbols.len())..]
+                    .iter()
+                    // `sym_name_tail` runs to the end of the string table,
+                    // so the name is its NUL-terminated prefix.
+                    .any(|s| {
+                        let tail = obj.sym_name_tail(s);
+                        s.is_undef() && tail.starts_with(sym) && tail.get(sym.len()) == Some(&0)
+                    })
+            });
+            if referenced {
+                bald_args::warn(format_args!("{}", text.trim_end_matches('\0')));
+            }
+        }
+    }
+
+    // --no-allow-shlib-undefined (the default for an executable): a library
+    // on the line that needs a symbol nobody defines would fail to bind at
+    // load time, so it fails here instead.
+    if !args.allow_shlib_undefined && !args.shared && !args.relocatable && !dsos.is_empty() {
+        let retained: rustc_hash::FxHashSet<&[u8]> = layout
+            .dynamic
+            .iter()
+            .flat_map(|dynamic| {
+                dynamic.needed_off.iter().filter_map(|&offset| {
+                    let tail = dynamic.dynstr.get(offset as usize..)?;
+                    let end = tail
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .unwrap_or(tail.len());
+                    tail.get(..end)
+                })
+            })
+            .collect();
+        check_shlib_undefined(args, dsos, resolution, &retained)?;
+    }
+
+    // A script's NOCROSSREFS: check it now that every section has an output
+    // section, and before a byte is written. Only a script that asked for
+    // the check pays for it.
+    if !args.no_cross_refs.is_empty() {
+        let outsecs = &layout.outsecs;
+        bald_reloc::check_no_cross_refs(
+            files,
+            resolution,
+            &layout.placements,
+            &|osec: u32| outsecs[osec as usize].name,
+            &args.no_cross_refs,
+        )?;
+    }
+
+    // --compress-debug-sections=zlib: deflate the .debug_* sections into the
+    // SHF_COMPRESSED format and re-flow the non-alloc file tail before the
+    // write. Empty (no-op) otherwise.
+    let debug_blobs =
+        if opts.compress_debug == args::DebugCompress::None && opts.compress_sections.is_empty() {
+            Vec::new()
+        } else {
+            output::compress_sections(
+                files,
+                resolution,
+                layout,
+                opts.compress_debug,
+                &opts.compress_sections,
+            )
+        };
+
+    if args.map_file.is_some() || args.print_map {
+        let map = render_map(files, resolution, layout);
+        if let Some(path) = &args.map_file {
+            std::fs::write(path, &map)
+                .map_err(|e| anyhow::anyhow!("cannot write map file {}: {e}", path.display()))?;
+        }
+        if args.print_map {
+            print!("{map}");
+        }
+    }
+    Ok(debug_blobs)
+}
