@@ -1,0 +1,11 @@
+[package]
+name = "bald-output-plt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-apply = { path = "../bald-output-apply" }
+

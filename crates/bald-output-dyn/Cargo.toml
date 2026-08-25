@@ -10,5 +10,7 @@ bald-elf = { path = "../bald-elf" }
 bald-input = { path = "../bald-input" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-apply = { path = "../bald-output-apply" }
+bald-output-dyn-meta = { path = "../bald-output-dyn-meta" }
+bald-output-plt = { path = "../bald-output-plt" }
 bald-reloc = { path = "../bald-reloc" }
 bald-resolve = { path = "../bald-resolve" }

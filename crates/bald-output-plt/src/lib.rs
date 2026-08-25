@@ -1,0 +1,241 @@
+//! Architecture-specific PLT and dynamic relocation emission.
+
+use bald_elf::*;
+use bald_layout_types::Layout;
+use bald_output_apply::{write32, write64};
+
+/// Write the i386 PLT.
+///
+/// Two forms, because 32-bit x86 has no PC-relative addressing: an
+/// executable's stubs name the GOT slot absolutely, while a shared library's
+/// reach it through %ebx, which every PIC caller has already loaded with the
+/// GOT base. Getting that wrong produces a library that jumps through a
+/// pointer read from a fixed address that is not there at run time.
+///
+/// PLT0 pushes the loader's bookkeeping word and jumps to the resolver;
+/// each entry jumps through its own slot, and — until the loader has filled
+/// that slot — lands back in its own second instruction, which pushes the
+/// relocation index and falls into PLT0.
+pub fn write_plt_i386(
+    out: &mut [u8],
+    d: &bald_layout_types::DynInfo,
+    plt: &bald_layout_types::OutputSection,
+    gp: &bald_layout_types::OutputSection,
+    rp: &bald_layout_types::OutputSection,
+    layout: &Layout,
+) {
+    let pic = layout.shared || layout.pie;
+    let p0 = plt.offset as usize;
+    if pic {
+        // ff b3 04 00 00 00   push 4(%ebx)
+        // ff a3 08 00 00 00   jmp  *8(%ebx)
+        out[p0..p0 + 2].copy_from_slice(&[0xff, 0xb3]);
+        write32(out, p0 + 2, 4);
+        out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, 0xa3]);
+        write32(out, p0 + 8, 8);
+    } else {
+        // ff 35 <got+4>       push .got.plt[1]
+        // ff 25 <got+8>       jmp  *.got.plt[2]
+        out[p0..p0 + 2].copy_from_slice(&[0xff, 0x35]);
+        write32(out, p0 + 2, (gp.addr + 4) as u32);
+        out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, 0x25]);
+        write32(out, p0 + 8, (gp.addr + 8) as u32);
+    }
+    out[p0 + 12..p0 + 16].fill(0x90);
+    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+        let entry_addr = plt.addr + (1 + i as u64) * 16;
+        let slot_off = (3 + i as u64) * 4;
+        let slot_addr = gp.addr + slot_off;
+        let e = (plt.offset + (1 + i as u64) * 16) as usize;
+        if pic {
+            // ff a3 <slot-GOT>    jmp *slot(%ebx)
+            out[e..e + 2].copy_from_slice(&[0xff, 0xa3]);
+            write32(out, e + 2, slot_off as u32);
+        } else {
+            // ff 25 <slot>        jmp *slot
+            out[e..e + 2].copy_from_slice(&[0xff, 0x25]);
+            write32(out, e + 2, slot_addr as u32);
+        }
+        // 68 <index>            push $reloc_index
+        out[e + 6] = 0x68;
+        // The index is a BYTE OFFSET into .rel.plt on i386, not an entry
+        // number: the loader reads the relocation at that offset.
+        write32(out, e + 7, (i as u64 * 8) as u32);
+        // e9 <rel>              jmp PLT0
+        out[e + 11] = 0xe9;
+        write32(
+            out,
+            e + 12,
+            (plt.addr as i64 - (entry_addr as i64 + 16)) as u32,
+        );
+        // The lazy slot points at the push, so the first call resolves.
+        write_word(out, layout, (gp.offset + slot_off) as usize, entry_addr + 6);
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let mut at = (rp.offset + i as u64 * 8) as usize;
+        put_reloc(out, layout, &mut at, r);
+    }
+}
+
+/// Write the aarch64 PLT: a 32-byte PLT0 resolver trampoline plus a 16-byte
+/// stub per import, each loading its function's address from a .got.plt slot
+/// and branching. The slots get JUMP_SLOT relocations; in lazy mode they
+/// start pointing at PLT0 so the first call resolves through the loader.
+pub fn write_plt_aarch64(
+    out: &mut [u8],
+    d: &bald_layout_types::DynInfo,
+    plt: &bald_layout_types::OutputSection,
+    gp: &bald_layout_types::OutputSection,
+    rp: &bald_layout_types::OutputSection,
+    layout: &Layout,
+) {
+    // ADRP immediate: page delta >>12, split immlo(30:29)/immhi(23:5).
+    let adrp = |rd: u32, from: u64, to: u64| -> u32 {
+        let v = ((to as i64 & !0xfff) - (from as i64 & !0xfff)) >> 12;
+        let immlo = (v as u32) & 0x3;
+        let immhi = ((v as u32) >> 2) & 0x7_ffff;
+        0x9000_0000 | rd | (immlo << 29) | (immhi << 5)
+    };
+    // LDR (unsigned imm, 64-bit): imm scaled by 8 at bits 21:10.
+    let ldr = |rt: u32, rn: u32, off: u64| -> u32 {
+        0xf940_0000 | rt | (rn << 5) | ((((off & 0xfff) >> 3) as u32) << 10)
+    };
+    // ADD (imm): 12-bit immediate at bits 21:10.
+    let add = |rd: u32, rn: u32, off: u64| -> u32 {
+        0x9100_0000 | rd | (rn << 5) | (((off & 0xfff) as u32) << 10)
+    };
+
+    // PLT0 targets .got.plt[2] (the loader-filled resolver).
+    let p0 = plt.offset as usize;
+    let got2 = gp.addr + 2 * 8;
+    let a0 = plt.addr;
+    write32(out, p0, 0xa9bf_7bf0); // stp x16, x30, [sp, #-16]!
+    write32(out, p0 + 4, adrp(16, a0 + 4, got2));
+    write32(out, p0 + 8, ldr(17, 16, got2));
+    write32(out, p0 + 12, add(16, 16, got2));
+    write32(out, p0 + 16, 0xd61f_0220); // br x17
+    for k in 0..3 {
+        write32(out, p0 + 20 + k * 4, 0xd503_201f); // nop
+    }
+
+    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+        let entry_addr = plt.addr + 32 + i as u64 * 16;
+        let slot_addr = gp.addr + (3 + i as u64) * 8;
+        let e = (plt.offset + 32 + i as u64 * 16) as usize;
+        write32(out, e, adrp(16, entry_addr, slot_addr));
+        write32(out, e + 4, ldr(17, 16, slot_addr));
+        write32(out, e + 8, add(16, 16, slot_addr));
+        write32(out, e + 12, 0xd61f_0220); // br x17
+        // Lazy slot: initially points at PLT0 so the first call resolves.
+        write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let off = (rp.offset + i as u64 * 24) as usize;
+        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+    }
+}
+
+/// Write the riscv64 PLT: a 32-byte PLT0 resolver trampoline plus 16-byte
+/// entries, matching ld.lld. Each entry loads its .got.plt slot (via an
+/// auipc/ld pair) and jumps; the slot starts pointing at PLT0 so the first
+/// call resolves lazily. .got.plt reserves two loader-filled words ([0]
+/// resolver, [1] link_map); entry slots begin at [2].
+pub fn write_plt_riscv64(
+    out: &mut [u8],
+    d: &bald_layout_types::DynInfo,
+    plt: &bald_layout_types::OutputSection,
+    gp: &bald_layout_types::OutputSection,
+    rp: &bald_layout_types::OutputSection,
+    layout: &Layout,
+) {
+    // High 20 bits of `v` (auipc), with the +0x800 low-part carry.
+    let hi20 = |insn: u32, v: i64| (insn & 0xfff) | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12;
+    // Low 12 bits of `v` into an I-type immediate (ld/addi).
+    let lo12 = |insn: u32, v: i64| (insn & 0x000f_ffff) | ((v as u32 & 0xfff) << 20);
+
+    // PLT0: derive &.got.plt PC-relatively from the first instruction.
+    let p0 = plt.offset as usize;
+    let v = gp.addr as i64 - plt.addr as i64;
+    write32(out, p0, hi20(0x0000_0397, v)); // auipc t2, %pcrel_hi(.got.plt)
+    write32(out, p0 + 4, 0x41c3_0333); // sub t1, t1, t3
+    write32(out, p0 + 8, lo12(0x0003_be03, v)); // ld t3, %pcrel_lo(.got.plt)(t2)
+    write32(out, p0 + 12, 0xfd43_0313); // addi t1, t1, -44
+    write32(out, p0 + 16, lo12(0x0003_8293, v)); // addi t0, t2, %pcrel_lo(.got.plt)
+    write32(out, p0 + 20, 0x0013_5313); // srli t1, t1, 1
+    write32(out, p0 + 24, 0x0082_b283); // ld t0, 8(t0)
+    write32(out, p0 + 28, 0x000e_0067); // jr t3
+
+    let reserved = layout.arch.got_plt_reserved();
+    for (i, &gidx) in d.plt_syms.iter().enumerate() {
+        let entry_addr = plt.addr + 32 + i as u64 * 16;
+        let slot_addr = gp.addr + (reserved + i as u64) * 8;
+        let e = (plt.offset + 32 + i as u64 * 16) as usize;
+        let v = slot_addr as i64 - entry_addr as i64;
+        write32(out, e, hi20(0x0000_0e17, v)); // auipc t3, %pcrel_hi(slot)
+        write32(out, e + 4, lo12(0x000e_3e03, v)); // ld t3, %pcrel_lo(slot)(t3)
+        write32(out, e + 8, 0x000e_0367); // jalr t1, t3
+        write32(out, e + 12, 0x0000_0013); // nop
+        // Lazy slot: initially PLT0, so the first call resolves.
+        write64(
+            out,
+            (gp.offset + (reserved + i as u64) * 8) as usize,
+            plt.addr,
+        );
+        let r = Rela {
+            r_offset: slot_addr,
+            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
+            r_addend: 0,
+        };
+        let off = (rp.offset + i as u64 * 24) as usize;
+        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+    }
+}
+
+/// The file offset an allocated address lands at, for the one thing a REL
+/// relocation cannot say: its addend.
+///
+/// i386's dynamic relocations have no addend field, so what a RELA would
+/// have carried has to be in the bytes the loader will add to. Every such
+/// target is an allocated, file-backed slot — a GOT entry, a pointer in
+/// `.data` — so the address maps back to a place in the image.
+fn addr_to_offset(layout: &Layout, addr: u64) -> Option<usize> {
+    layout
+        .outsecs
+        .iter()
+        .find(|o| {
+            o.flags & SHF_ALLOC != 0 && !o.is_nobits() && addr >= o.addr && addr < o.addr + o.size
+        })
+        .map(|o| (o.offset + (addr - o.addr)) as usize)
+}
+
+/// Write one dynamic relocation at the target's width, and — at 32 bits —
+/// put the addend where REL keeps it: in the slot itself.
+pub fn put_reloc(out: &mut [u8], layout: &Layout, off: &mut usize, r: Rela) {
+    if layout.arch.is_32bit() {
+        let rel = Rel32::from(&r);
+        out[*off..*off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
+        *off += 8;
+        if r.r_addend != 0
+            && let Some(at) = addr_to_offset(layout, r.r_offset)
+            && at + 4 <= out.len()
+        {
+            out[at..at + 4].copy_from_slice(&(r.r_addend as u32).to_le_bytes());
+        }
+    } else {
+        out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
+        *off += 24;
+    }
+}
+
+/// A pointer-sized store: what a GOT slot or a `.got.plt` reserved entry
+/// holds.
+pub fn write_word(out: &mut [u8], layout: &Layout, off: usize, v: u64) {
+    let w = layout.arch.word_size() as usize;
+    out[off..off + w].copy_from_slice(&v.to_le_bytes()[..w]);
+}

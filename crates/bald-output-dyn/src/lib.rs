@@ -8,6 +8,10 @@ use bald_elf::*;
 use bald_input::FileRef;
 use bald_layout_types::{DROPPED, EH_FRAME_SEC, GotEntry, GotTarget, Layout, MERGE_SEC};
 use bald_output_apply::{write32, write64};
+use bald_output_dyn_meta::{write_hash_tables, write_version_tables};
+use bald_output_plt::{
+    put_reloc, write_plt_aarch64, write_plt_i386, write_plt_riscv64, write_word,
+};
 use bald_resolve::Resolution;
 
 /// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
@@ -162,9 +166,7 @@ pub fn write_dynamic(
         // binding. In particular, a protected declaration propagates to a
         // later definition and hidden/internal declarations suppress export.
         let st_other = g.visibility();
-        if recording
-            && let bald_resolve::Definition::Section(r) = g.def
-        {
+        if recording && let bald_resolve::Definition::Section(r) = g.def {
             dynsym_slots[r.file as usize].push((r.sym, dynsyms.len() as u32));
         }
         dynsyms.push(Sym {
@@ -191,7 +193,6 @@ pub fn write_dynamic(
     // Narrowed at the point the table becomes bytes, like every other
     // structure the 32-bit target writes.
     let class32 = layout.arch.is_32bit();
-    let word = layout.arch.word_size();
     let narrowed_dynsyms: Vec<Sym32>;
     let bytes: &[u8] = if class32 {
         narrowed_dynsyms = dynsyms.iter().map(Sym32::from).collect();
@@ -209,78 +210,7 @@ pub fn write_dynamic(
         }
     }
 
-    // .hash: nbucket = nsym, standard SysV chains (covers aliases too — the
-    // loader must find them to bind DSO-internal writes to the copies).
-    let nsym = dynsyms.len() as u32;
-    let nbucket = nsym.max(1);
-    let dynstr_name = |off: u32| -> &[u8] {
-        let rest = &d.dynstr[off as usize..];
-        let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
-        &rest[..end]
-    };
-    debug_assert!(d.dynsym_hashes.is_empty() || d.dynsym_hashes.len() + 1 == dynsyms.len());
-    if let Some(hash_sec) = d.hash_sec {
-        let hash = sec(hash_sec);
-        let h0 = hash.offset as usize;
-        write32(out, h0, nbucket);
-        write32(out, h0 + 4, nsym);
-        let buckets = h0 + 8;
-        let chains = buckets + nbucket as usize * 4;
-        for (i, sym) in dynsyms.iter().enumerate().skip(1) {
-            let elf_h = if d.dynsym_hashes.is_empty() {
-                elf_hash(dynstr_name(sym.st_name))
-            } else {
-                d.dynsym_hashes[i - 1].0
-            };
-            let b = buckets + (elf_h % nbucket) as usize * 4;
-            let head = u32::from_le_bytes(out[b..b + 4].try_into().unwrap());
-            write32(out, chains + i * 4, head);
-            write32(out, b, i as u32);
-        }
-    }
-
-    // .gnu.hash: single-bucket table over the exported symbols (the dynsym
-    // tail from gnu_hash_symoffset onward). One bucket keeps them consecutive
-    // so no dynsym sort is needed; the bloom filter still lets the loader
-    // reject absent names in O(1).
-    if let Some(gh_sec) = d.gnu_hash_sec {
-        let g0 = sec(gh_sec).offset as usize;
-        let symoffset = d.gnu_hash_symoffset;
-        let nexp = d.gnu_hash_nexports;
-        const BLOOM_SHIFT: u32 = 6;
-        write32(out, g0, 1); // nbuckets
-        write32(out, g0 + 4, symoffset); // symbol offset
-        write32(out, g0 + 8, 1); // bloom_size (words)
-        // The shift the loader applies for the second bloom bit: log2 of the
-        // word's bit count, so 5 at 32 bits and 6 at 64.
-        write32(out, g0 + 12, if class32 { 5 } else { BLOOM_SHIFT });
-        let bloom_off = g0 + 16;
-        // One bloom WORD: eight bytes at 64 bits, four at 32, which is the
-        // width the loader reads and the width the header just declared.
-        let bucket_off = bloom_off + word as usize;
-        let chain_off = bucket_off + 4;
-        let mut bloom: u64 = 0;
-        for k in 0..nexp {
-            let h = if d.dynsym_hashes.is_empty() {
-                let sym = &dynsyms[(symoffset + k) as usize];
-                gnu_hash(dynstr_name(sym.st_name))
-            } else {
-                d.dynsym_hashes[(symoffset + k - 1) as usize].1
-            };
-            let bits = word * 8;
-            let shift = if class32 { 5 } else { BLOOM_SHIFT };
-            bloom |= 1u64 << (h as u64 % bits);
-            bloom |= 1u64 << ((h >> shift) as u64 % bits);
-            // chain[k]: hash with low bit as the end-of-chain marker.
-            let last = k + 1 == nexp;
-            write32(out, chain_off + k as usize * 4, (h & !1) | last as u32);
-        }
-        out[bloom_off..bloom_off + word as usize]
-            .copy_from_slice(&bloom.to_le_bytes()[..word as usize]);
-        // bucket[0] points at the first exported symbol (0 if none).
-        write32(out, bucket_off, if nexp > 0 { symoffset } else { 0 });
-    }
-
+    write_hash_tables(out, d, layout, &dynsyms);
     // PLT + .got.plt + .rela.plt (lazy binding).
     if let (Some(plt_sec), Some(gp_sec), Some(rp_sec)) = (d.plt_sec, d.got_plt_sec, d.rela_plt_sec)
     {
@@ -360,9 +290,10 @@ pub fn write_dynamic(
     // A static PIE has no loader and no JMPREL reader: its records go in
     // `.rela.dyn`, which its own startup walks. `rela_plt_sec` is absent
     // there, so the emission below is skipped and this one runs instead.
-    let static_pie_irel = layout.dynamic.as_ref().is_some_and(|d| {
-        d.rela_plt_sec.is_none() && !layout.iplt_resolvers.is_empty()
-    });
+    let static_pie_irel = layout
+        .dynamic
+        .as_ref()
+        .is_some_and(|d| d.rela_plt_sec.is_none() && !layout.iplt_resolvers.is_empty());
     // IFUNC IRELATIVE records, in the PLT relocation table behind the
     // JUMP_SLOTs — where the loader reads them LAST, so a resolver that
     // calls through the PLT finds those slots already resolved.
@@ -654,7 +585,11 @@ pub fn write_dynamic(
                     GotTarget::Local(f, s) => {
                         let sym = &files[f as usize].symbols[s as usize];
                         if !sym.is_abs() && !sym.is_undef() {
-                            emit_relative(&mut rel_off, slot_at, layout.values[f as usize][s as usize]);
+                            emit_relative(
+                                &mut rel_off,
+                                slot_at,
+                                layout.values[f as usize][s as usize],
+                            );
                         }
                     }
                 }
@@ -731,83 +666,7 @@ pub fn write_dynamic(
         }
     }
 
-    // .gnu.version: one u16 per .dynsym entry (parallel to `dynsyms`).
-    if let Some(vs) = d.gnu_version_sec {
-        let off = sec(vs).offset as usize;
-        for (i, &v) in d.versym.iter().enumerate() {
-            out[off + i * 2..off + i * 2 + 2].copy_from_slice(&v.to_le_bytes());
-        }
-    }
-    // .gnu.version_r: Verneed + Vernaux chains, one Verneed per DSO.
-    if let Some(vr) = d.gnu_version_r_sec {
-        let base = sec(vr).offset as usize;
-        let mut off = base;
-        for (vi, vn) in d.verneeds.iter().enumerate() {
-            let last = vi + 1 == d.verneeds.len();
-            let vn_rec = Verneed {
-                vn_version: 1,
-                vn_cnt: vn.auxes.len() as u16,
-                vn_file: vn.soname_off,
-                vn_aux: 16, // Vernaux immediately follows this Verneed
-                vn_next: if last {
-                    0
-                } else {
-                    (16 + vn.auxes.len() * 16) as u32
-                },
-            };
-            out[off..off + 16].copy_from_slice(bytemuck::bytes_of(&vn_rec));
-            let mut ao = off + 16;
-            for (ai, &(hash, index, name_off)) in vn.auxes.iter().enumerate() {
-                let alast = ai + 1 == vn.auxes.len();
-                let aux = Vernaux {
-                    vna_hash: hash,
-                    vna_flags: 0,
-                    vna_other: index,
-                    vna_name: name_off,
-                    vna_next: if alast { 0 } else { 16 },
-                };
-                out[ao..ao + 16].copy_from_slice(bytemuck::bytes_of(&aux));
-                ao += 16;
-            }
-            off = ao;
-        }
-    }
-
-    // .gnu.version_d: Verdef + Verdaux chains, one Verdef per defined version.
-    if let Some(vd) = d.gnu_version_d_sec {
-        let base = sec(vd).offset as usize;
-        let mut off = base;
-        for (vi, ver) in d.verdefs.iter().enumerate() {
-            let last = vi + 1 == d.verdefs.len();
-            let n_aux = 1 + ver.parent_name_off.is_some() as u16;
-            let rec_len = 20 + n_aux as usize * 8;
-            let vd_rec = Verdef {
-                vd_version: 1,
-                vd_flags: ver.flags,
-                vd_ndx: ver.ndx,
-                vd_cnt: n_aux,
-                vd_hash: ver.hash,
-                vd_aux: 20, // first Verdaux immediately follows the Verdef
-                vd_next: if last { 0 } else { rec_len as u32 },
-            };
-            out[off..off + 20].copy_from_slice(bytemuck::bytes_of(&vd_rec));
-            // Aux 0: this version's own name. Aux 1: the parent version, if any.
-            let mut ao = off + 20;
-            let names: Vec<u32> = std::iter::once(ver.name_off)
-                .chain(ver.parent_name_off)
-                .collect();
-            for (ai, &name_off) in names.iter().enumerate() {
-                let alast = ai + 1 == names.len();
-                let aux = Verdaux {
-                    vda_name: name_off,
-                    vda_next: if alast { 0 } else { 8 },
-                };
-                out[ao..ao + 8].copy_from_slice(bytemuck::bytes_of(&aux));
-                ao += 8;
-            }
-            off += rec_len;
-        }
-    }
+    write_version_tables(out, d, layout);
 
     // .dynamic
     let mut dyns: Vec<Dyn> = Vec::with_capacity(d.dyn_count as usize);
@@ -1082,248 +941,4 @@ pub fn write_dynamic(
     };
     out[dynsec.offset as usize..dynsec.offset as usize + bytes.len()].copy_from_slice(bytes);
     Ok(())
-}
-
-/// Write the i386 PLT.
-///
-/// Two forms, because 32-bit x86 has no PC-relative addressing: an
-/// executable's stubs name the GOT slot absolutely, while a shared library's
-/// reach it through %ebx, which every PIC caller has already loaded with the
-/// GOT base. Getting that wrong produces a library that jumps through a
-/// pointer read from a fixed address that is not there at run time.
-///
-/// PLT0 pushes the loader's bookkeeping word and jumps to the resolver;
-/// each entry jumps through its own slot, and — until the loader has filled
-/// that slot — lands back in its own second instruction, which pushes the
-/// relocation index and falls into PLT0.
-fn write_plt_i386(
-    out: &mut [u8],
-    d: &bald_layout_types::DynInfo,
-    plt: &bald_layout_types::OutputSection,
-    gp: &bald_layout_types::OutputSection,
-    rp: &bald_layout_types::OutputSection,
-    layout: &Layout,
-) {
-    let pic = layout.shared || layout.pie;
-    let p0 = plt.offset as usize;
-    if pic {
-        // ff b3 04 00 00 00   push 4(%ebx)
-        // ff a3 08 00 00 00   jmp  *8(%ebx)
-        out[p0..p0 + 2].copy_from_slice(&[0xff, 0xb3]);
-        write32(out, p0 + 2, 4);
-        out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, 0xa3]);
-        write32(out, p0 + 8, 8);
-    } else {
-        // ff 35 <got+4>       push .got.plt[1]
-        // ff 25 <got+8>       jmp  *.got.plt[2]
-        out[p0..p0 + 2].copy_from_slice(&[0xff, 0x35]);
-        write32(out, p0 + 2, (gp.addr + 4) as u32);
-        out[p0 + 6..p0 + 8].copy_from_slice(&[0xff, 0x25]);
-        write32(out, p0 + 8, (gp.addr + 8) as u32);
-    }
-    out[p0 + 12..p0 + 16].fill(0x90);
-    for (i, &gidx) in d.plt_syms.iter().enumerate() {
-        let entry_addr = plt.addr + (1 + i as u64) * 16;
-        let slot_off = (3 + i as u64) * 4;
-        let slot_addr = gp.addr + slot_off;
-        let e = (plt.offset + (1 + i as u64) * 16) as usize;
-        if pic {
-            // ff a3 <slot-GOT>    jmp *slot(%ebx)
-            out[e..e + 2].copy_from_slice(&[0xff, 0xa3]);
-            write32(out, e + 2, slot_off as u32);
-        } else {
-            // ff 25 <slot>        jmp *slot
-            out[e..e + 2].copy_from_slice(&[0xff, 0x25]);
-            write32(out, e + 2, slot_addr as u32);
-        }
-        // 68 <index>            push $reloc_index
-        out[e + 6] = 0x68;
-        // The index is a BYTE OFFSET into .rel.plt on i386, not an entry
-        // number: the loader reads the relocation at that offset.
-        write32(out, e + 7, (i as u64 * 8) as u32);
-        // e9 <rel>              jmp PLT0
-        out[e + 11] = 0xe9;
-        write32(
-            out,
-            e + 12,
-            (plt.addr as i64 - (entry_addr as i64 + 16)) as u32,
-        );
-        // The lazy slot points at the push, so the first call resolves.
-        write_word(
-            out,
-            layout,
-            (gp.offset + slot_off) as usize,
-            entry_addr + 6,
-        );
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
-            r_addend: 0,
-        };
-        let mut at = (rp.offset + i as u64 * 8) as usize;
-        put_reloc(out, layout, &mut at, r);
-    }
-}
-
-/// Write the aarch64 PLT: a 32-byte PLT0 resolver trampoline plus a 16-byte
-/// stub per import, each loading its function's address from a .got.plt slot
-/// and branching. The slots get JUMP_SLOT relocations; in lazy mode they
-/// start pointing at PLT0 so the first call resolves through the loader.
-fn write_plt_aarch64(
-    out: &mut [u8],
-    d: &bald_layout_types::DynInfo,
-    plt: &bald_layout_types::OutputSection,
-    gp: &bald_layout_types::OutputSection,
-    rp: &bald_layout_types::OutputSection,
-    layout: &Layout,
-) {
-    // ADRP immediate: page delta >>12, split immlo(30:29)/immhi(23:5).
-    let adrp = |rd: u32, from: u64, to: u64| -> u32 {
-        let v = ((to as i64 & !0xfff) - (from as i64 & !0xfff)) >> 12;
-        let immlo = (v as u32) & 0x3;
-        let immhi = ((v as u32) >> 2) & 0x7_ffff;
-        0x9000_0000 | rd | (immlo << 29) | (immhi << 5)
-    };
-    // LDR (unsigned imm, 64-bit): imm scaled by 8 at bits 21:10.
-    let ldr = |rt: u32, rn: u32, off: u64| -> u32 {
-        0xf940_0000 | rt | (rn << 5) | ((((off & 0xfff) >> 3) as u32) << 10)
-    };
-    // ADD (imm): 12-bit immediate at bits 21:10.
-    let add = |rd: u32, rn: u32, off: u64| -> u32 {
-        0x9100_0000 | rd | (rn << 5) | (((off & 0xfff) as u32) << 10)
-    };
-
-    // PLT0 targets .got.plt[2] (the loader-filled resolver).
-    let p0 = plt.offset as usize;
-    let got2 = gp.addr + 2 * 8;
-    let a0 = plt.addr;
-    write32(out, p0, 0xa9bf_7bf0); // stp x16, x30, [sp, #-16]!
-    write32(out, p0 + 4, adrp(16, a0 + 4, got2));
-    write32(out, p0 + 8, ldr(17, 16, got2));
-    write32(out, p0 + 12, add(16, 16, got2));
-    write32(out, p0 + 16, 0xd61f_0220); // br x17
-    for k in 0..3 {
-        write32(out, p0 + 20 + k * 4, 0xd503_201f); // nop
-    }
-
-    for (i, &gidx) in d.plt_syms.iter().enumerate() {
-        let entry_addr = plt.addr + 32 + i as u64 * 16;
-        let slot_addr = gp.addr + (3 + i as u64) * 8;
-        let e = (plt.offset + 32 + i as u64 * 16) as usize;
-        write32(out, e, adrp(16, entry_addr, slot_addr));
-        write32(out, e + 4, ldr(17, 16, slot_addr));
-        write32(out, e + 8, add(16, 16, slot_addr));
-        write32(out, e + 12, 0xd61f_0220); // br x17
-        // Lazy slot: initially points at PLT0 so the first call resolves.
-        write64(out, (gp.offset + (3 + i as u64) * 8) as usize, plt.addr);
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
-            r_addend: 0,
-        };
-        let off = (rp.offset + i as u64 * 24) as usize;
-        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-    }
-}
-
-/// Write the riscv64 PLT: a 32-byte PLT0 resolver trampoline plus 16-byte
-/// entries, matching ld.lld. Each entry loads its .got.plt slot (via an
-/// auipc/ld pair) and jumps; the slot starts pointing at PLT0 so the first
-/// call resolves lazily. .got.plt reserves two loader-filled words ([0]
-/// resolver, [1] link_map); entry slots begin at [2].
-fn write_plt_riscv64(
-    out: &mut [u8],
-    d: &bald_layout_types::DynInfo,
-    plt: &bald_layout_types::OutputSection,
-    gp: &bald_layout_types::OutputSection,
-    rp: &bald_layout_types::OutputSection,
-    layout: &Layout,
-) {
-    // High 20 bits of `v` (auipc), with the +0x800 low-part carry.
-    let hi20 = |insn: u32, v: i64| (insn & 0xfff) | (((v + 0x800) >> 12) as u32 & 0xf_ffff) << 12;
-    // Low 12 bits of `v` into an I-type immediate (ld/addi).
-    let lo12 = |insn: u32, v: i64| (insn & 0x000f_ffff) | ((v as u32 & 0xfff) << 20);
-
-    // PLT0: derive &.got.plt PC-relatively from the first instruction.
-    let p0 = plt.offset as usize;
-    let v = gp.addr as i64 - plt.addr as i64;
-    write32(out, p0, hi20(0x0000_0397, v)); // auipc t2, %pcrel_hi(.got.plt)
-    write32(out, p0 + 4, 0x41c3_0333); // sub t1, t1, t3
-    write32(out, p0 + 8, lo12(0x0003_be03, v)); // ld t3, %pcrel_lo(.got.plt)(t2)
-    write32(out, p0 + 12, 0xfd43_0313); // addi t1, t1, -44
-    write32(out, p0 + 16, lo12(0x0003_8293, v)); // addi t0, t2, %pcrel_lo(.got.plt)
-    write32(out, p0 + 20, 0x0013_5313); // srli t1, t1, 1
-    write32(out, p0 + 24, 0x0082_b283); // ld t0, 8(t0)
-    write32(out, p0 + 28, 0x000e_0067); // jr t3
-
-    let reserved = layout.arch.got_plt_reserved();
-    for (i, &gidx) in d.plt_syms.iter().enumerate() {
-        let entry_addr = plt.addr + 32 + i as u64 * 16;
-        let slot_addr = gp.addr + (reserved + i as u64) * 8;
-        let e = (plt.offset + 32 + i as u64 * 16) as usize;
-        let v = slot_addr as i64 - entry_addr as i64;
-        write32(out, e, hi20(0x0000_0e17, v)); // auipc t3, %pcrel_hi(slot)
-        write32(out, e + 4, lo12(0x000e_3e03, v)); // ld t3, %pcrel_lo(slot)(t3)
-        write32(out, e + 8, 0x000e_0367); // jalr t1, t3
-        write32(out, e + 12, 0x0000_0013); // nop
-        // Lazy slot: initially PLT0, so the first call resolves.
-        write64(
-            out,
-            (gp.offset + (reserved + i as u64) * 8) as usize,
-            plt.addr,
-        );
-        let r = Rela {
-            r_offset: slot_addr,
-            r_info: ((d.dynsym_map.index(gidx) as u64) << 32) | layout.arch.r_jump_slot() as u64,
-            r_addend: 0,
-        };
-        let off = (rp.offset + i as u64 * 24) as usize;
-        out[off..off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-    }
-}
-
-/// The file offset an allocated address lands at, for the one thing a REL
-/// relocation cannot say: its addend.
-///
-/// i386's dynamic relocations have no addend field, so what a RELA would
-/// have carried has to be in the bytes the loader will add to. Every such
-/// target is an allocated, file-backed slot — a GOT entry, a pointer in
-/// `.data` — so the address maps back to a place in the image.
-fn addr_to_offset(layout: &Layout, addr: u64) -> Option<usize> {
-    layout
-        .outsecs
-        .iter()
-        .find(|o| {
-            o.flags & SHF_ALLOC != 0
-                && !o.is_nobits()
-                && addr >= o.addr
-                && addr < o.addr + o.size
-        })
-        .map(|o| (o.offset + (addr - o.addr)) as usize)
-}
-
-/// Write one dynamic relocation at the target's width, and — at 32 bits —
-/// put the addend where REL keeps it: in the slot itself.
-fn put_reloc(out: &mut [u8], layout: &Layout, off: &mut usize, r: Rela) {
-    if layout.arch.is_32bit() {
-        let rel = Rel32::from(&r);
-        out[*off..*off + 8].copy_from_slice(bytemuck::bytes_of(&rel));
-        *off += 8;
-        if r.r_addend != 0
-            && let Some(at) = addr_to_offset(layout, r.r_offset)
-            && at + 4 <= out.len()
-        {
-            out[at..at + 4].copy_from_slice(&(r.r_addend as u32).to_le_bytes());
-        }
-    } else {
-        out[*off..*off + 24].copy_from_slice(bytemuck::bytes_of(&r));
-        *off += 24;
-    }
-}
-
-/// A pointer-sized store: what a GOT slot or a `.got.plt` reserved entry
-/// holds.
-fn write_word(out: &mut [u8], layout: &Layout, off: usize, v: u64) {
-    let w = layout.arch.word_size() as usize;
-    out[off..off + w].copy_from_slice(&v.to_le_bytes()[..w]);
 }

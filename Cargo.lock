@@ -627,8 +627,30 @@ dependencies = [
  "bald-input",
  "bald-layout-types",
  "bald-output-apply",
+ "bald-output-dyn-meta",
+ "bald-output-plt",
  "bald-reloc",
  "bald-resolve",
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-output-dyn-meta"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-types",
+ "bald-output-apply",
+ "bytemuck",
+]
+
+[[package]]
+name = "bald-output-plt"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-layout-types",
+ "bald-output-apply",
  "bytemuck",
 ]
 
