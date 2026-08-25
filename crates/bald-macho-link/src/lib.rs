@@ -21,23 +21,35 @@ pub use bald_macho_core::*;
 use bald_macho_reloc::*;
 use bald_macho_write::*;
 
+/// Inputs needed to render the final ld64-style link map.
+struct MapInputs<'a> {
+    output: &'a Path,
+    arch: Arch,
+    objects: &'a [MachoObject],
+    dylibs: &'a [MachoDylib],
+    out_secs: &'a [OutSec],
+    sec_order: &'a [usize],
+    placements: &'a [Vec<Option<Placement>>],
+    common_syms: &'a [(Vec<u8>, u64, u8)],
+}
+
 /// Render a link map in ld64's format: which inputs took part, where each
 /// output section landed, and the address and size of every symbol.
 ///
 /// Sizes come from the gap to the next symbol in the same output section,
 /// which is what an atom occupies — there is no size field in a Mach-O symbol
 /// table to read one from.
-#[allow(clippy::too_many_arguments)]
-fn render_map(
-    output: &Path,
-    arch: Arch,
-    objects: &[MachoObject],
-    dylibs: &[MachoDylib],
-    out_secs: &[OutSec],
-    sec_order: &[usize],
-    placements: &[Vec<Option<Placement>>],
-    common_syms: &[(Vec<u8>, u64, u8)],
-) -> String {
+fn render_map(inputs: MapInputs<'_>) -> String {
+    let MapInputs {
+        output,
+        arch,
+        objects,
+        dylibs,
+        out_secs,
+        sec_order,
+        placements,
+        common_syms,
+    } = inputs;
     use std::fmt::Write;
     let mut m = String::new();
     let _ = writeln!(m, "# Path: {}", output.display());
@@ -1847,14 +1859,16 @@ pub fn link(
             .unwrap_or_default();
         write_unwind_info(
             &mut out,
-            ui,
-            &out_secs,
-            &placements,
-            &objects,
-            &imports,
-            &pers_idx,
-            &fde_at,
-            base,
+            UnwindInfoInputs {
+                unwind_sec: ui,
+                out_secs: &out_secs,
+                placements: &placements,
+                objects: &objects,
+                imports: &imports,
+                personality_indices: &pers_idx,
+                fde_offsets: &fde_at,
+                base,
+            },
         )?;
     }
 
@@ -2202,16 +2216,16 @@ pub fn link(
     // -map: written from here because this is the only place that has the
     // inputs, the final addresses and the placements at once.
     if let Some(path) = opts.map_file {
-        let text = render_map(
+        let text = render_map(MapInputs {
             output,
             arch,
-            &objects,
-            &dylibs,
-            &out_secs,
-            &sec_order,
-            &placements,
-            &common_syms,
-        );
+            objects: &objects,
+            dylibs: &dylibs,
+            out_secs: &out_secs,
+            sec_order: &sec_order,
+            placements: &placements,
+            common_syms: &common_syms,
+        });
         std::fs::write(path, text)
             .map_err(|e| anyhow::anyhow!("cannot write map file {}: {e}", path.display()))?;
     }

@@ -58,20 +58,31 @@ impl CuResolver<'_> {
     }
 }
 
+/// Inputs needed to synthesize the final `__unwind_info` section.
+pub struct UnwindInfoInputs<'a> {
+    pub unwind_sec: usize,
+    pub out_secs: &'a [OutSec],
+    pub placements: &'a [Vec<Option<Placement>>],
+    pub objects: &'a [MachoObject],
+    pub imports: &'a Imports,
+    pub personality_indices: &'a FxHashMap<Vec<u8>, usize>,
+    pub fde_offsets: &'a FxHashMap<u64, u32>,
+    pub base: u64,
+}
+
 /// Build and write the `__unwind_info` section from every object's
 /// `__compact_unwind` records.
-#[allow(clippy::too_many_arguments)]
-pub fn write_unwind_info(
-    out: &mut [u8],
-    unwind_sec: usize,
-    out_secs: &[OutSec],
-    placements: &[Vec<Option<Placement>>],
-    objects: &[MachoObject],
-    imports: &Imports,
-    pers_idx: &FxHashMap<Vec<u8>, usize>,
-    fde_at: &FxHashMap<u64, u32>,
-    base: u64,
-) -> Result<()> {
+pub fn write_unwind_info(out: &mut [u8], inputs: UnwindInfoInputs<'_>) -> Result<()> {
+    let UnwindInfoInputs {
+        unwind_sec,
+        out_secs,
+        placements,
+        objects,
+        imports,
+        personality_indices: pers_idx,
+        fde_offsets: fde_at,
+        base,
+    } = inputs;
     use bald_macho_unwind::{UnwindEntry, encode};
     // Personalities array: GOT-slot image offset per discovered personality,
     // ordered by their assigned index.
@@ -906,16 +917,18 @@ pub fn write_header_and_commands(
     write_segment_with_sects(
         out,
         &mut off,
-        "__TEXT",
-        c.base,
-        c.text_vmsize,
-        0,
-        c.text_filesize,
-        VM_PROT_READ | VM_PROT_EXECUTE,
-        VM_PROT_READ | VM_PROT_EXECUTE,
-        0,
         out_secs,
-        text_out,
+        SegmentInputs {
+            name: "__TEXT",
+            vmaddr: c.base,
+            vmsize: c.text_vmsize,
+            fileoff: 0,
+            filesize: c.text_filesize,
+            maxprot: VM_PROT_READ | VM_PROT_EXECUTE,
+            initprot: VM_PROT_READ | VM_PROT_EXECUTE,
+            flags: 0,
+            members: text_out,
+        },
     );
 
     // The data segments, each with its own sections and protections.
@@ -923,16 +936,18 @@ pub fn write_header_and_commands(
         write_segment_with_sects(
             out,
             &mut off,
-            &seg.name,
-            seg.vmaddr,
-            seg.vmsize,
-            seg.fileoff,
-            seg.filesize,
-            seg.maxprot,
-            seg.initprot,
-            seg.flags,
             out_secs,
-            &seg.members,
+            SegmentInputs {
+                name: &seg.name,
+                vmaddr: seg.vmaddr,
+                vmsize: seg.vmsize,
+                fileoff: seg.fileoff,
+                filesize: seg.filesize,
+                maxprot: seg.maxprot,
+                initprot: seg.initprot,
+                flags: seg.flags,
+                members: &seg.members,
+            },
         );
     }
 
@@ -1196,21 +1211,37 @@ pub fn write_header_and_commands(
     put(out, &mut off, bytemuck::bytes_of(&cs));
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Values and member sections for one `LC_SEGMENT_64` command.
+pub struct SegmentInputs<'a> {
+    pub name: &'a str,
+    pub vmaddr: u64,
+    pub vmsize: u64,
+    pub fileoff: u64,
+    pub filesize: u64,
+    pub maxprot: i32,
+    pub initprot: i32,
+    pub flags: u32,
+    pub members: &'a [usize],
+}
+
+/// Write one segment command followed by its section records.
 pub fn write_segment_with_sects(
     out: &mut [u8],
     off: &mut usize,
-    name: &str,
-    vmaddr: u64,
-    vmsize: u64,
-    fileoff: u64,
-    filesize: u64,
-    maxprot: i32,
-    initprot: i32,
-    flags: u32,
     out_secs: &[OutSec],
-    members: &[usize],
+    segment: SegmentInputs<'_>,
 ) {
+    let SegmentInputs {
+        name,
+        vmaddr,
+        vmsize,
+        fileoff,
+        filesize,
+        maxprot,
+        initprot,
+        flags,
+        members,
+    } = segment;
     let nsects = members.len() as u32;
     let seg = SegmentCommand64 {
         cmd: LC_SEGMENT_64,
