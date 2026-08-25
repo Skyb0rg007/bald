@@ -803,8 +803,8 @@ fn mmap_opened(path: &Path, file: &File, known_len: Option<usize>) -> Result<&'s
     // (6.13 -> 5.17 ms), but LOSES on the full link — paired A/B, n=21,
     // median ratio 1.111 on W6 and 1.004 on W10, with a 3-input control at
     // 0.999. Serialising 715 syscalls puts ~1.4 ms on the critical path to
-    // remove contention the pool was already overlapping. A bounded gate
-    // A BOUNDED gate was then tested too — round-robin over N mutexes so N
+    // remove contention the pool was already overlapping. A bounded gate was
+    // then tested too — round-robin over N mutexes so N
     // threads may enter `mmap` at once, swept N = 1, 2, 4, 8 against
     // ungated, n=13 paired. Ungated wins or ties everywhere: on W6
     // 1.000 against 1.671 / 1.443 / 1.755 / 1.066, on W10 1.000 against
