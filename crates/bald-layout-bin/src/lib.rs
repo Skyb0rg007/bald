@@ -192,13 +192,18 @@ unsafe fn long_merge_fragment_equal(a: *const u8, b: *const u8, len: usize) -> b
 /// section rather than testing every hash-table candidate and every new
 /// fragment. The strict variant retains the mixed-alignment rule for constant
 /// pools which share a canonical output section.
+#[derive(Clone, Copy)]
+struct FragmentSlots {
+    ptr: *mut MergeFrag,
+    len: usize,
+}
+
 #[inline(never)]
 fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
     own: &[FragScan],
     data: &[u8],
     table: &mut HashTable<DedupEntry>,
-    ptr: *mut MergeFrag,
-    n: usize,
+    output: FragmentSlots,
     align: u64,
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite>>,
@@ -260,10 +265,10 @@ fn dedup_fragment_slice<const CHECK_ALIGN: bool>(
                 (o, true)
             }
         };
-        debug_assert!((fi as usize) < n);
-        // SAFETY: `fi < n`, and this shard is the only writer of this slot.
+        debug_assert!((fi as usize) < output.len);
+        // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
         unsafe {
-            ptr.add(fi as usize).write(MergeFrag {
+            output.ptr.add(fi as usize).write(MergeFrag {
                 in_off,
                 out_off: out as u32,
                 len,
@@ -282,8 +287,7 @@ fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
     own: &[FragScan],
     data: &[u8],
     table: &mut HashTable<DedupEntry>,
-    ptr: *mut MergeFrag,
-    n: usize,
+    output: FragmentSlots,
     align: u64,
     local: &mut u64,
     mut writes: Option<&mut Vec<MergeWrite>>,
@@ -342,10 +346,10 @@ fn dedup_fragment_slice_long<const CHECK_ALIGN: bool>(
                 (o, true)
             }
         };
-        debug_assert!((fi as usize) < n);
-        // SAFETY: `fi < n`, and this shard is the only writer of this slot.
+        debug_assert!((fi as usize) < output.len);
+        // SAFETY: `fi < output.len`, and this shard is the only writer of this slot.
         unsafe {
-            ptr.add(fi as usize).write(MergeFrag {
+            output.ptr.add(fi as usize).write(MergeFrag {
                 in_off,
                 out_off: out as u32,
                 len,
@@ -1980,6 +1984,7 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
                     continue;
                 }
                 let (ptr, n) = tables_ptr.slot(si);
+                let fragments = FragmentSlots { ptr, len: n };
                 let ni = sec_ni[si];
                 let align = sec_align[si];
                 let data = merge_data[si];
@@ -1988,16 +1993,20 @@ fn dedup_frags<const SHARDS: usize, const OFFSETS: usize>(
                 let output = writes.as_mut().map(|w| &mut w[ni as usize]);
                 if long_compare && align == 1 {
                     dedup_fragment_slice_long::<false>(
-                        own, data, table, ptr, n, align, local, output,
+                        own, data, table, fragments, align, local, output,
                     );
                 } else if long_compare {
                     dedup_fragment_slice_long::<true>(
-                        own, data, table, ptr, n, align, local, output,
+                        own, data, table, fragments, align, local, output,
                     );
                 } else if align == 1 {
-                    dedup_fragment_slice::<false>(own, data, table, ptr, n, align, local, output);
+                    dedup_fragment_slice::<false>(
+                        own, data, table, fragments, align, local, output,
+                    );
                 } else {
-                    dedup_fragment_slice::<true>(own, data, table, ptr, n, align, local, output);
+                    dedup_fragment_slice::<true>(
+                        own, data, table, fragments, align, local, output,
+                    );
                 }
             }
             ShardDedup {
@@ -4221,18 +4230,30 @@ fn gc_merge_fragments<const SHARDS: usize, const OFFSETS: usize>(
     Ok(Some(wholly_live_names))
 }
 
+#[derive(Clone, Copy)]
+struct MergeDedupContext<'a, 'opts> {
+    files: &'a [FileRef],
+    resolution: &'a Resolution,
+    options: &'a Options<'opts>,
+    merge_inputs: &'a [(u32, u32)],
+    merge_roots: Option<&'a [MergeRoot]>,
+}
+
 fn finish_merge_dedup<const SHARDS: usize, const OFFSETS: usize>(
     mut pd: PreDedupN<OFFSETS>,
-    files: &[FileRef],
-    resolution: &Resolution,
-    opts: &Options,
+    context: MergeDedupContext<'_, '_>,
     outsecs: &mut OutSecs,
     placements: &mut Vec<&'static mut [Placement]>,
-    merge_inputs: &[(u32, u32)],
     merge: &mut Vec<FragMap>,
     fmark: &mut impl FnMut(&str),
-    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<(bool, Vec<MergeWriteGroup>)> {
+    let MergeDedupContext {
+        files,
+        resolution,
+        options: opts,
+        merge_inputs,
+        merge_roots,
+    } = context;
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     let filtered_names = if opts.gc_sections {
         gc_merge_fragments::<SHARDS, OFFSETS>(
@@ -4783,30 +4804,29 @@ fn finish_bin(
             }
         };
         fmark("merge_scan+dedup");
+        let context = MergeDedupContext {
+            files,
+            resolution,
+            options: opts,
+            merge_inputs: &merge_inputs,
+            merge_roots,
+        };
         (many_merge_frags, merge_writes) = match pd {
             PreDedup::Small(pd) => finish_merge_dedup::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
                 pd,
-                files,
-                resolution,
-                opts,
+                context,
                 &mut outsecs,
                 &mut placements,
-                &merge_inputs,
                 &mut merge,
                 &mut fmark,
-                merge_roots,
             )?,
             PreDedup::Large(pd) => finish_merge_dedup::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(
                 pd,
-                files,
-                resolution,
-                opts,
+                context,
                 &mut outsecs,
                 &mut placements,
-                &merge_inputs,
                 &mut merge,
                 &mut fmark,
-                merge_roots,
             )?,
         };
     }
