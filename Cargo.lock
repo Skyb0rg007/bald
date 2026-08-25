@@ -248,11 +248,12 @@ dependencies = [
 name = "bald-input"
 version = "0.1.0"
 dependencies = [
- "allocator-api2",
  "anyhow",
  "bald-args",
  "bald-dynamic",
  "bald-elf",
+ "bald-input-name",
+ "bald-input-storage",
  "bald-script",
  "bytemuck",
  "getrandom",
@@ -277,6 +278,27 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-lto",
  "tempfile",
+]
+
+[[package]]
+name = "bald-input-name"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "libc",
+ "windows-sys",
+]
+
+[[package]]
+name = "bald-input-storage"
+version = "0.1.0"
+dependencies = [
+ "allocator-api2",
+ "anyhow",
+ "bytemuck",
+ "libc",
+ "rayon",
+ "windows-sys",
 ]
 
 [[package]]

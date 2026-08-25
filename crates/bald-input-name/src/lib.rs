@@ -1,0 +1,550 @@
+#[cfg(target_arch = "x86_64")]
+type NulLenFn = unsafe fn(&[u8]) -> usize;
+
+#[cfg(target_arch = "x86_64")]
+static NUL_LEN_IMPL: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(nul_len_resolve as *mut ());
+
+#[inline]
+fn nul_len(rest: &[u8]) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        // ELF string tables are required to end in NUL. Proving that byte is
+        // present makes libc's IFUNC-selected strlen safe here; its assembly
+        // scanner is more aggressively tuned than an intrinsic loop. Keep
+        // the bounded implementation for malformed or synthetic slices.
+        if rest.last() == Some(&0) {
+            // SAFETY: the last-byte check proves a NUL exists within rest.
+            return unsafe { libc::strlen(rest.as_ptr().cast()) };
+        }
+        // Dispatch through a self-patching function pointer. Only the first
+        // call performs feature detection; subsequent calls are one relaxed
+        // load plus an indirect call to the selected implementation.
+        let implementation = NUL_LEN_IMPL.load(std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: NUL_LEN_IMPL is initialized and updated only from NulLenFn
+        // values, whose code remains live for the duration of the process.
+        let implementation: NulLenFn = unsafe { std::mem::transmute(implementation) };
+        // SAFETY: the resolver selects an implementation supported by this
+        // CPU, and both implementations bound their loads by rest.len().
+        unsafe { implementation(rest) }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        rest.iter().position(|&b| b == 0).unwrap_or(rest.len())
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[cold]
+unsafe fn nul_len_resolve(rest: &[u8]) -> usize {
+    let implementation: NulLenFn = if std::arch::is_x86_feature_detected!("avx2") {
+        nul_len_avx2
+    } else {
+        nul_len_sse2
+    };
+    NUL_LEN_IMPL.store(
+        implementation as *mut (),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    // SAFETY: the selected implementation is supported by this CPU, and its
+    // loads are bounded by rest.len().
+    unsafe { implementation(rest) }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn nul_len_avx2(rest: &[u8]) -> usize {
+    use core::arch::x86_64::*;
+    // SAFETY: every load is bounded by its loop condition.
+    unsafe {
+        let p = rest.as_ptr();
+        let zero = _mm256_setzero_si256();
+        let mut i = 0;
+        while i + 32 <= rest.len() {
+            let v = _mm256_loadu_si256(p.add(i).cast());
+            let m = _mm256_movemask_epi8(_mm256_cmpeq_epi8(v, zero)) as u32;
+            if m != 0 {
+                return i + m.trailing_zeros() as usize;
+            }
+            i += 32;
+        }
+        if i + 16 <= rest.len() {
+            let v = _mm_loadu_si128(p.add(i).cast());
+            let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_setzero_si128())) as u32;
+            if m != 0 {
+                return i + m.trailing_zeros() as usize;
+            }
+            i += 16;
+        }
+        while i < rest.len() {
+            if *p.add(i) == 0 {
+                return i;
+            }
+            i += 1;
+        }
+        rest.len()
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+unsafe fn nul_len_sse2(rest: &[u8]) -> usize {
+    use core::arch::x86_64::*;
+    // SAFETY: every load is bounded by its loop condition.
+    unsafe {
+        let p = rest.as_ptr();
+        let zero = _mm_setzero_si128();
+        let mut i = 0;
+        while i + 16 <= rest.len() {
+            let v = _mm_loadu_si128(p.add(i).cast());
+            let m = _mm_movemask_epi8(_mm_cmpeq_epi8(v, zero)) as u32;
+            if m != 0 {
+                return i + m.trailing_zeros() as usize;
+            }
+            i += 16;
+        }
+        while i < rest.len() {
+            if *p.add(i) == 0 {
+                return i;
+            }
+            i += 1;
+        }
+        rest.len()
+    }
+}
+
+pub fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
+    let offset = offset as usize;
+    if offset >= strtab.len() {
+        return b"";
+    }
+    let rest = &strtab[offset..];
+    &rest[..nul_len(rest)]
+}
+
+/// Multiplier for the deterministic name-route sample (a random odd 64-bit
+/// constant, same spirit as FxHasher's).
+const NAME_HASH_K: u64 = 0xf135_7aea_2e62_a9c5;
+
+#[inline]
+fn name_hash_finish(h: u64, len: usize) -> u64 {
+    // xor-fold finalizer: shard selection and table masks use the LOW bits,
+    // and a bare multiply leaves them correlated with the input's low bytes.
+    let mut h = h ^ len as u64;
+    h ^= h >> 32;
+    h = h.wrapping_mul(NAME_HASH_K);
+    h ^ (h >> 32)
+}
+
+/// Deterministic routing sample for symbol names.
+///
+/// Name identity is established by the independent keyed NH lane below; this
+/// value only assigns a name to one of resolution's deterministic shards (and
+/// the equivalent COMDAT partition). A full word-by-word hash was therefore
+/// proportional work for a four-bit decision. Sample the beginning, middle,
+/// end and length instead, then avalanche them. The keyed hash is used for
+/// hash-table bucket placement, so even deliberately equal route samples do
+/// not create a collision chain.
+#[inline]
+fn name_route_hash(name: &[u8]) -> u64 {
+    let len = name.len();
+    let (head, middle, tail) = if len >= 8 {
+        // SAFETY: all three unaligned words lie within `name`.
+        unsafe {
+            let p = name.as_ptr();
+            (
+                u64::from_le(p.cast::<u64>().read_unaligned()),
+                u64::from_le(p.add((len - 8) / 2).cast::<u64>().read_unaligned()),
+                u64::from_le(p.add(len - 8).cast::<u64>().read_unaligned()),
+            )
+        }
+    } else {
+        let mut word = 0u64;
+        for (i, &b) in name.iter().enumerate() {
+            word |= (b as u64) << (i * 8);
+        }
+        (word, word, word)
+    };
+    let sampled = head
+        ^ middle.rotate_left(42)
+        ^ tail.rotate_left(21)
+        ^ (len as u64).wrapping_mul(NAME_HASH_K);
+    name_hash_finish(sampled, len)
+}
+
+/// NUL-terminated name at `offset` plus its deterministic routing sample.
+pub fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
+    let offset = offset as usize;
+    if offset >= strtab.len() {
+        return (b"", name_hash_finish(0, 0));
+    }
+    let rest = &strtab[offset..];
+    let len = nul_len(rest);
+    let name = &rest[..len];
+    (name, name_route_hash(name))
+}
+
+/// Pack the final 1..7 bytes at `start` as a zero-extended little-endian
+/// word. Once the complete input is at least one word long, an overlapping
+/// load ending at `bytes.len()` is in bounds; shifting away the preceding
+/// bytes avoids rebuilding the tail one byte at a time.
+#[inline]
+fn load_partial_word(bytes: &[u8], start: usize) -> u64 {
+    let n = bytes.len() - start;
+    debug_assert!(n > 0 && n < 8);
+    if bytes.len() >= 8 {
+        // SAFETY: the unaligned word is exactly the last eight bytes of the
+        // slice. After little-endian conversion, its high `n` bytes are the
+        // requested tail.
+        let word = unsafe {
+            u64::from_le(
+                bytes
+                    .as_ptr()
+                    .add(bytes.len() - 8)
+                    .cast::<u64>()
+                    .read_unaligned(),
+            )
+        };
+        word >> ((8 - n) * 8)
+    } else {
+        let mut word = 0u64;
+        for (i, &b) in bytes.iter().enumerate() {
+            word |= (b as u64) << (i * 8);
+        }
+        word
+    }
+}
+
+/// `c_str_hash` plus the keyed identity hash (`name_confirm`). Names longer
+/// than one NH chunk (8KB) fall back to `name_confirm`'s recursive path — the
+/// confirm value must be bit-identical because probe-time equality compares
+/// values from both producers.
+pub fn c_str_hash2(strtab: &[u8], offset: u32) -> (&[u8], u64, u64) {
+    let offset = offset as usize;
+    if offset >= strtab.len() {
+        return (b"", name_hash_finish(0, 0), name_confirm(b""));
+    }
+    let keys = nh_keys();
+    let rest = &strtab[offset..];
+    // Find the length first (SIMD), then run the keyed lane with no per-word
+    // NUL tests. The deterministic route value samples three words after the
+    // length is known instead of multiplying every word a second time.
+    let len = nul_len(rest);
+    let name = &rest[..len];
+    let confirm = if len <= NH_CHUNK_WORDS * 8 {
+        // The length check proves every complete pair indexes `keys`; keep
+        // that invariant outside the hot loop instead of rechecking it for
+        // each 16 bytes. Over-limit names discard this state and use the
+        // recursive producer below, so do not walk them twice.
+        let mut acc: u128 = 0;
+        let mut wi = 0usize;
+        let mut pending: Option<u64> = None;
+        let mut i = 0;
+        unsafe {
+            let p = rest.as_ptr();
+            // SAFETY: `i + 16 <= len <= rest.len()` bounds both reads, and
+            // `len <= NH_CHUNK_WORDS * 8` bounds both key indices.
+            while i + 16 <= len {
+                let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+                let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
+                let a = w0.wrapping_add(*keys.get_unchecked(wi));
+                let b = w1.wrapping_add(*keys.get_unchecked(wi + 1));
+                acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+                wi += 2;
+                i += 16;
+            }
+            // SAFETY: `i + 8 <= len <= rest.len()` bounds the read.
+            if i + 8 <= len {
+                let x = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+                nh_push(x, &mut wi, &mut pending, &mut acc, keys);
+                i += 8;
+            }
+            if i < len {
+                nh_push(
+                    load_partial_word(name, i),
+                    &mut wi,
+                    &mut pending,
+                    &mut acc,
+                    keys,
+                );
+            }
+        }
+        nh_push(len as u64, &mut wi, &mut pending, &mut acc, keys);
+        if pending.is_some() {
+            nh_push(0, &mut wi, &mut pending, &mut acc, keys);
+        }
+        (acc as u64) ^ ((acc >> 64) as u64)
+    } else {
+        name_confirm(name)
+    };
+    (name, name_route_hash(name), confirm)
+}
+
+/// Route sample of an in-hand name slice, identical to what `c_str_hash`
+/// returns for the same bytes. For the rare non-strtab names — --wrap
+/// renames, --defsym, linker-defined symbols.
+pub fn name_bytes_hash(name: &[u8]) -> u64 {
+    name_route_hash(name)
+}
+
+// --- Keyed confirmation hash for symbol-name identity. ---------------------
+//
+// Every hash table keyed on symbol names uses the keyed lane below for bucket
+// placement and identity. Confirming with memcmp is a full pass over the name
+// — ~500k confirmations of ~100-byte
+// mangled names on a large C++ link, almost all of them true matches
+// (the same name defined in hundreds of objects), measured ~5% of the
+// link. Confirming with the deterministic route sample alone would be
+// unsound: it deliberately reads only three words, so colliding names are
+// trivial to construct and a collision would mean silent misresolution.
+//
+// This lane closes that gap: an NH universal hash (the UMAC/VMAC core —
+// one widening 64x64 multiply per 16 bytes) under a key drawn fresh per
+// process. For ANY two distinct names, over the key draw, the probability
+// their confirm values collide is ~2^-63 (NH's 2^-64 almost-universality
+// plus the 128->64 fold) — an attacker without the key cannot do better
+// than that by construction. Tables also compare length, and sharded tables
+// independently require the same deterministic route, but soundness and
+// adversarial resistance do not assume those public bits are independent.
+// Names never contain NUL, the padded word stream appends the byte length, and
+// different word counts engage fresh key words, so distinct names map to
+// distinct NH message vectors.
+//
+// The ROUTING sample stays keyless and deterministic on purpose: shard
+// assignment decides interning order and thus output symbol order, and a
+// random key there would make builds non-reproducible. The confirm lane's
+// random bucket layout is never iterated and only answers "are these equal",
+// so outputs remain reproducible (up to the collision bound).
+const NH_CHUNK_WORDS: usize = 1024; // 8KB of name per NH level
+pub const NH_KEY_WORDS: usize = NH_CHUNK_WORDS + 2;
+
+static NH_KEYS: std::sync::OnceLock<[u64; NH_KEY_WORDS]> = std::sync::OnceLock::new();
+
+/// Install the NH key material from a warm-relink cache, BEFORE any name
+/// is hashed (cache::init_for_output runs ahead of input expansion). The
+/// cached confirm hashes are functions of these keys, so a warm run must
+/// hash with the same keys the cache was built with. Trust: an agent able
+/// to tamper with the cache file could already forge the cached hashes
+/// themselves, so persisting keys inside it adds no new attack surface —
+/// cache integrity was always the boundary. Returns false if keys were
+/// already fixed this process (the cache is then simply not used).
+pub fn install_nh_keys(keys: &[u64; NH_KEY_WORDS]) -> bool {
+    NH_KEYS.set(*keys).is_ok() || NH_KEYS.get() == Some(keys)
+}
+
+pub fn current_nh_keys() -> &'static [u64; NH_KEY_WORDS] {
+    nh_keys()
+}
+
+/// Fill `bytes` at `buf` with kernel entropy. False if the OS declined, which
+/// puts the caller on its own weaker fallback.
+fn os_random(buf: *mut libc::c_void, bytes: usize) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe { libc::getrandom(buf.cast(), bytes, 0) == bytes as isize }
+    }
+    // Darwin has no getrandom(2). getentropy(2) is the equivalent, capped at
+    // 256 bytes per call — far above the key size, but chunked so the cap can
+    // never silently truncate if NH_KEY_WORDS grows.
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        let mut done = 0usize;
+        while done < bytes {
+            let n = (bytes - done).min(256);
+            if unsafe { libc::getentropy(buf.cast::<u8>().add(done).cast(), n) } != 0 {
+                return false;
+            }
+            done += n;
+        }
+        true
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: the caller supplies a live writable region of `bytes`
+        // bytes. `getrandom` delegates to the Windows system RNG.
+        let out = unsafe { std::slice::from_raw_parts_mut(buf.cast::<u8>(), bytes) };
+        getrandom::fill(out).is_ok()
+    }
+}
+
+/// Stable stat identity used by both cold input loading and the warm-relink
+/// cache. Platform-specific implementations are compile-time selected so the
+/// established Unix hot path remains unchanged.
+#[cfg(unix)]
+pub fn metadata_identity(md: &std::fs::Metadata) -> (u64, u64, u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    let mtime_ns = (md.mtime() as u64)
+        .wrapping_mul(1_000_000_000)
+        .wrapping_add(md.mtime_nsec() as u64);
+    (md.len(), mtime_ns, md.ino(), md.dev())
+}
+
+#[cfg(windows)]
+pub fn metadata_identity(md: &std::fs::Metadata) -> (u64, u64, u64, u64) {
+    use std::os::windows::fs::MetadataExt;
+    (
+        md.len(),
+        md.last_write_time().wrapping_mul(100),
+        // Keep this cheap: the unchanged-input sweep uses metadata only.
+        // Race-sensitive proofs upgrade to the by-handle identity below.
+        md.creation_time(),
+        md.file_attributes() as u64,
+    )
+}
+
+/// Strong by-handle identity for race-sensitive cache proofs. The ordinary
+/// metadata helper above stays cheap for mtime-only input bookkeeping.
+#[cfg(windows)]
+pub fn file_identity(file: &std::fs::File, md: &std::fs::Metadata) -> Option<(u64, u64, u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut information) } == 0 {
+        return None;
+    }
+    let file_index = ((information.nFileIndexHigh as u64) << 32) | information.nFileIndexLow as u64;
+    Some((
+        md.len(),
+        metadata_identity(md).1,
+        file_index,
+        information.dwVolumeSerialNumber as u64,
+    ))
+}
+
+fn nh_keys() -> &'static [u64; NH_KEY_WORDS] {
+    NH_KEYS.get_or_init(|| {
+        let mut k = [0u64; NH_KEY_WORDS];
+        let bytes = std::mem::size_of_val(&k);
+        if !os_random(k.as_mut_ptr().cast(), bytes) {
+            // Fallback entropy (containers without getrandom): ASLR + time.
+            // Weaker, but the scheme degrades toward "hard to predict", never
+            // toward wrong linking — equality still requires the length to
+            // agree, and sharded tables also require the deterministic route.
+            let t = std::time::SystemTime::UNIX_EPOCH
+                .elapsed()
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let a = &NH_KEYS as *const _ as u64;
+            let mut x = (t as u64) ^ a.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
+            for w in k.iter_mut() {
+                // splitmix64
+                x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = x;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                *w = z ^ (z >> 31);
+            }
+        }
+        k
+    })
+}
+
+/// One NH word step: pair the word (⊞ its key word) with the previous
+/// unpaired one and accumulate the widening product, or hold it as the
+/// pending half of the next pair. Shared by `nh_chunk` and the direct
+/// `c_str_hash2` so their accumulation is the same code, not two copies
+/// that must be kept bit-identical by hand.
+#[inline]
+fn nh_push(
+    w: u64,
+    wi: &mut usize,
+    pending: &mut Option<u64>,
+    acc: &mut u128,
+    keys: &[u64; NH_KEY_WORDS],
+) {
+    match pending.take() {
+        None => *pending = Some(w.wrapping_add(keys[*wi])),
+        Some(a) => {
+            let b = w.wrapping_add(keys[*wi]);
+            *acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+        }
+    }
+    *wi += 1;
+}
+
+/// NH over one <= NH_CHUNK_WORDS chunk of 8-byte LE words (the final
+/// partial word zero-padded), with `tag` appended as one more word. One
+/// widening multiply per word pair, summed mod 2^128.
+fn nh_chunk(bytes: &[u8], keys: &[u64; NH_KEY_WORDS], tag: u64) -> u128 {
+    debug_assert!(bytes.len() <= NH_CHUNK_WORDS * 8);
+    let mut acc: u128 = 0;
+    let mut wi = 0usize; // word index (key position)
+    let mut i = 0usize;
+    unsafe {
+        let p = bytes.as_ptr();
+        while i + 16 <= bytes.len() {
+            // SAFETY: i + 16 <= len bounds both reads. NH consumes pairs,
+            // so keep the pair together instead of representing its midpoint
+            // with an Option on every word.
+            let w0 = u64::from_le(p.add(i).cast::<u64>().read_unaligned());
+            let w1 = u64::from_le(p.add(i + 8).cast::<u64>().read_unaligned());
+            let a = w0.wrapping_add(keys[wi]);
+            let b = w1.wrapping_add(keys[wi + 1]);
+            acc = acc.wrapping_add((a as u128).wrapping_mul(b as u128));
+            wi += 2;
+            i += 16;
+        }
+    }
+
+    // The final 0..15 bytes are not a bulk pair. Keep the compact shared tail
+    // for them; short C names should not pay for a branchy pair synthesizer.
+    let mut pending: Option<u64> = None;
+    unsafe {
+        if i + 8 <= bytes.len() {
+            // SAFETY: the guard bounds the read.
+            let w = u64::from_le(bytes.as_ptr().add(i).cast::<u64>().read_unaligned());
+            nh_push(w, &mut wi, &mut pending, &mut acc, keys);
+            i += 8;
+        }
+    }
+    if i < bytes.len() {
+        let x = load_partial_word(bytes, i);
+        nh_push(x, &mut wi, &mut pending, &mut acc, keys);
+    }
+    nh_push(tag, &mut wi, &mut pending, &mut acc, keys);
+    if pending.is_some() {
+        nh_push(0, &mut wi, &mut pending, &mut acc, keys);
+    }
+    acc
+}
+
+/// Keyed confirmation hash of a symbol name. Names longer than one NH
+/// chunk (8KB — pathological template instantiations) hash chunkwise and
+/// then hash the chunk digests, recursively; each level folds its level
+/// number into the appended tag so levels cannot alias.
+pub fn name_confirm(name: &[u8]) -> u64 {
+    let keys = nh_keys();
+    let mut level = 0u64;
+    let mut acc128 = nh_chunk(
+        &name[..name.len().min(NH_CHUNK_WORDS * 8)],
+        keys,
+        name.len() as u64,
+    );
+    if name.len() > NH_CHUNK_WORDS * 8 {
+        // Chunk digests of the full name, then recurse over the digest bytes.
+        let mut digests: Vec<u8> = Vec::with_capacity(16 * name.len().div_ceil(NH_CHUNK_WORDS * 8));
+        for chunk in name.chunks(NH_CHUNK_WORDS * 8) {
+            let d = nh_chunk(chunk, keys, name.len() as u64);
+            digests.extend_from_slice(&d.to_le_bytes());
+        }
+        let mut cur = digests;
+        level = 1;
+        loop {
+            if cur.len() <= NH_CHUNK_WORDS * 8 {
+                acc128 = nh_chunk(&cur, keys, (name.len() as u64) | (level << 56));
+                break;
+            }
+            let mut next: Vec<u8> = Vec::with_capacity(16 * cur.len().div_ceil(NH_CHUNK_WORDS * 8));
+            for chunk in cur.chunks(NH_CHUNK_WORDS * 8) {
+                let d = nh_chunk(chunk, keys, (name.len() as u64) | (level << 56));
+                next.extend_from_slice(&d.to_le_bytes());
+            }
+            cur = next;
+            level += 1;
+        }
+    }
+    let _ = level;
+    (acc128 as u64) ^ ((acc128 >> 64) as u64)
+}
