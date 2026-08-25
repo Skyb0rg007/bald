@@ -3134,14 +3134,16 @@ fn finish_link_expanded(
     }
     drop(early_sparse_prepopulate);
     let mut layout = layout::compute(
-        &files,
-        &dsos,
+        layout::LayoutInputs {
+            files: &files,
+            dsos: &dsos,
+            discarded: &discarded,
+            options: &opts,
+            merge_roots: merge_roots.as_deref(),
+            folds: &icf_folds,
+        },
         &mut resolution,
-        &discarded,
-        &opts,
         pre_core,
-        merge_roots.as_deref(),
-        &icf_folds,
     )?;
     timer.phase("layout");
 

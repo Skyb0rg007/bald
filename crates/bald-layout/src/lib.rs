@@ -18,12 +18,23 @@ mod relax;
 mod script;
 mod veneer;
 
-type InputSectionId = (u32, u32);
-type SectionFold = (InputSectionId, InputSectionId);
+pub type InputSectionId = (u32, u32);
+pub type SectionFold = (InputSectionId, InputSectionId);
 type InputSymbolId = (u32, u32);
 type NamedSymbol = (Sym, &'static [u8]);
 type CachedSymbolOrigin = Option<InputSymbolId>;
 type CompactedGlobalRecords = (Vec<NamedSymbol>, Vec<CachedSymbolOrigin>);
+
+/// Immutable inputs shared by every pass of one layout computation.
+#[derive(Clone, Copy)]
+pub struct LayoutInputs<'a> {
+    pub files: &'a [FileRef],
+    pub dsos: &'a [bald_dynamic::SharedObject],
+    pub discarded: &'a [Option<Vec<bool>>],
+    pub options: &'a Options<'a>,
+    pub merge_roots: Option<&'a [MergeRoot]>,
+    pub folds: &'a [SectionFold],
+}
 
 /// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
 /// Non-alloc sections (debug info) sort after everything loadable — the
@@ -126,27 +137,18 @@ fn is_relro(name: &[u8], now: bool) -> bool {
 /// then pass 2 sizes it exactly and re-lays-out. The non-RELR path is a
 /// single `compute_inner` call, byte-for-byte the same code as before RELR;
 /// the size hint rides out-of-band in `opts.relr_hint` so the hot
-/// `build`/`build_dynamic_shape` signatures are untouched.
+/// `LayoutInputs` shared across those passes stays immutable.
 pub fn compute(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
+    inputs: LayoutInputs<'_>,
     resolution: &mut Resolution,
-    discarded: &[Option<Vec<bool>>],
-    opts: &Options,
     pre: Option<bald_layout_bin::PreLayout>,
-    merge_roots: Option<&[MergeRoot]>,
-    folds: &[SectionFold],
 ) -> Result<Layout> {
-    let l0 = compute_inner(
+    let l0 = compute_inner(&inputs, resolution, pre)?;
+    let LayoutInputs {
         files,
-        dsos,
-        resolution,
-        discarded,
-        opts,
-        pre,
-        merge_roots,
-        folds,
-    )?;
+        options: opts,
+        ..
+    } = inputs;
     if !opts.pack_relative_relocs || l0.dynamic.as_ref().and_then(|d| d.relr_dyn_sec).is_none() {
         return Ok(l0);
     }
@@ -156,59 +158,31 @@ pub fn compute(
     // 1) and re-lay-out. `pre` was consumed by pass 1, so rebuild from scratch.
     opts.relr_hint
         .store(relr_bytes, std::sync::atomic::Ordering::Relaxed);
-    let l1 = compute_inner(
-        files,
-        dsos,
-        resolution,
-        discarded,
-        opts,
-        None,
-        merge_roots,
-        folds,
-    );
+    let l1 = compute_inner(&inputs, resolution, None);
     opts.relr_hint
         .store(0, std::sync::atomic::Ordering::Relaxed);
     l1
 }
 
 fn compute_inner(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
+    inputs: &LayoutInputs<'_>,
     resolution: &mut Resolution,
-    discarded: &[Option<Vec<bool>>],
-    opts: &Options,
     pre: Option<bald_layout_bin::PreLayout>,
-    merge_roots: Option<&[MergeRoot]>,
-    folds: &[SectionFold],
 ) -> Result<Layout> {
+    let LayoutInputs {
+        files,
+        options: opts,
+        ..
+    } = *inputs;
     // Fast path: lay out once, with no relaxation or range-extension thunks.
     // The vast majority of links (and every x86-64 link) end here. Only this
     // first pass may consume precomputed layout work (built concurrently
     // with resolution in main) — relax/thunk re-layouts change its inputs.
     let empty = Deletions::default();
-    let layout = build(
-        files,
-        dsos,
-        resolution,
-        discarded,
-        opts,
-        None,
-        &empty,
-        pre,
-        merge_roots,
-        folds,
-    )?;
+    let layout = build(inputs, resolution, None, &empty, pre)?;
     if opts.arch == Arch::Riscv64 {
         return match opts.relax {
-            true => relax_layout(
-                files,
-                dsos,
-                resolution,
-                discarded,
-                opts,
-                layout,
-                merge_roots,
-            ),
+            true => relax_layout(inputs, resolution, layout),
             false => Ok(layout),
         };
     }
@@ -239,18 +213,7 @@ fn compute_inner(
             positions: &positions,
             counts: &counts,
         };
-        let mut layout = build(
-            files,
-            dsos,
-            resolution,
-            discarded,
-            opts,
-            Some(&islands),
-            &empty,
-            None,
-            merge_roots,
-            folds,
-        )?;
+        let mut layout = build(inputs, resolution, Some(&islands), &empty, None)?;
         let r = veneer::route(files, &layout, range, text, &positions, &counts)?;
         if r.counts
             .iter()
@@ -273,32 +236,24 @@ fn compute_inner(
 /// the fast path already produced a correct unrelaxed layout, returned as-is
 /// when nothing relaxes.
 fn relax_layout(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
+    inputs: &LayoutInputs<'_>,
     resolution: &mut Resolution,
-    discarded: &[Option<Vec<bool>>],
-    opts: &Options,
     unrelaxed: Layout,
-    merge_roots: Option<&[MergeRoot]>,
 ) -> Result<Layout> {
+    // ICF folding is not supported on RISC-V; keep re-layout passes explicitly
+    // fold-free rather than relying on the caller's current architecture gate.
+    let inputs = LayoutInputs {
+        folds: &[],
+        ..*inputs
+    };
+    let files = inputs.files;
     let mut dels = relax::plan(files, &unrelaxed)?;
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
     let mut prev_total = usize::MAX;
     for _ in 0..16 {
-        let layout = build(
-            files,
-            dsos,
-            resolution,
-            discarded,
-            opts,
-            None,
-            &dels,
-            None,
-            merge_roots,
-            &[],
-        )?;
+        let layout = build(&inputs, resolution, None, &dels, None)?;
         let next = relax::plan(files, &layout)?;
         let total: usize = next.map.values().map(|v| v.dels.len()).sum();
         if next.map == dels.map {
@@ -313,35 +268,27 @@ fn relax_layout(
         dels = next;
     }
     // Converged-enough: rebuild once more with the final set.
-    build(
-        files,
-        dsos,
-        resolution,
-        discarded,
-        opts,
-        None,
-        &dels,
-        None,
-        merge_roots,
-        &[],
-    )
+    build(&inputs, resolution, None, &dels, None)
 }
 
 /// One full layout pass. `islands` opens thunk-island gaps in `.text` at the
 /// given per-boundary slot counts (present only while resolving out-of-range
 /// branches; the fast path passes None and adds nothing).
 fn build(
-    files: &[FileRef],
-    dsos: &[bald_dynamic::SharedObject],
+    inputs: &LayoutInputs<'_>,
     resolution: &mut Resolution,
-    discarded: &[Option<Vec<bool>>],
-    opts: &Options,
     islands: Option<&veneer::Islands>,
     deletions: &Deletions,
     pre: Option<bald_layout_bin::PreLayout>,
-    merge_roots: Option<&[MergeRoot]>,
-    folds: &[SectionFold],
 ) -> Result<Layout> {
+    let LayoutInputs {
+        files,
+        dsos,
+        discarded,
+        options: opts,
+        merge_roots,
+        folds,
+    } = *inputs;
     let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
     let mut t0 = std::time::Instant::now();
     let mut mark = |what: &str| {
