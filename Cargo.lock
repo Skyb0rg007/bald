@@ -692,8 +692,21 @@ dependencies = [
  "bald-elf",
  "bald-input",
  "bald-layout-types",
+ "bald-reloc-scan",
  "bald-resolve",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-reloc-scan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input",
+ "bald-layout-types",
+ "bald-resolve",
  "rustc-hash",
 ]
 
