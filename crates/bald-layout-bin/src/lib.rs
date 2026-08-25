@@ -2333,20 +2333,22 @@ fn prepass_file(
 /// may include gc-sections' additions — a superset of what the pre-pass
 /// saw, so re-dropping here is exactly classify-after-gc). No name is
 /// decoded: chunk keys compare by output_name's interned pointers.
-#[allow(clippy::too_many_arguments)]
 fn pack_file(
     file_idx: usize,
     obj: &ObjectFile,
     script: Option<&bald_script::Sections>,
-    active: ActiveSet,
-    names: &[(&'static [u8], u32)],
-    stack_exec: bool,
-    priority_secs: &'static [u32],
-    link_order_secs: &'static [u32],
+    pre: PreFile,
     comdat_mask: Option<&[bool]>,
     deletions: &Deletions,
     incremental: bool,
 ) -> Result<&'static mut FileBin> {
+    let PreFile {
+        active,
+        stack_exec,
+        names,
+        priority_secs,
+        link_order_secs,
+    } = pre;
     let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
     let fb = bald_input::arena_box(FileBin {
         classes: &[],
@@ -2818,11 +2820,7 @@ pub fn bin_core(
                         fi,
                         obj,
                         script,
-                        pf.active,
-                        pf.names,
-                        pf.stack_exec,
-                        pf.priority_secs,
-                        pf.link_order_secs,
+                        pf,
                         discarded[fi].as_deref(),
                         deletions,
                         opts.incremental,
