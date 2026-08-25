@@ -1696,10 +1696,8 @@ pub fn link(
         // SAFETY: jobs write disjoint ranges — one per placed input section.
         unsafe impl Sync for OutView {}
         impl OutView {
-            /// SAFETY: callers must write only their own disjoint range.
-            #[allow(clippy::mut_from_ref)]
-            unsafe fn slice(&self) -> &mut [u8] {
-                unsafe { std::slice::from_raw_parts_mut(self.0, self.1) }
+            fn raw_parts(&self) -> (*mut u8, usize) {
+                (self.0, self.1)
             }
         }
         let view = OutView(out.as_mut_ptr(), out.len());
@@ -1739,7 +1737,8 @@ pub fn link(
         jobs.into_par_iter()
             .try_for_each(|(oi, si, pl)| -> Result<()> {
                 // SAFETY: this job owns `pl`'s range; no other job overlaps it.
-                let out = unsafe { view.slice() };
+                let (ptr, len) = view.raw_parts();
+                let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
                 match arch {
                     Arch::Arm64 => apply_relocs_arm64(out, &reloc_context, oi, si, pl),
                     Arch::X86_64 => apply_relocs_x86_64(out, &reloc_context, oi, si, pl),

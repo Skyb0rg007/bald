@@ -563,14 +563,15 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
     struct ContentView(*mut u8, usize);
     unsafe impl Sync for ContentView {}
     impl ContentView {
-        #[allow(clippy::mut_from_ref)]
-        unsafe fn slice(&self) -> &mut [u8] {
-            unsafe { std::slice::from_raw_parts_mut(self.0, self.1) }
+        fn raw_parts(&self) -> (*mut u8, usize) {
+            (self.0, self.1)
         }
     }
     let content_view = ContentView(content.as_mut_ptr(), content.len());
     let dyn_eh_side = || -> Result<()> {
-        let out = unsafe { content_view.slice() };
+        let (ptr, len) = content_view.raw_parts();
+        // SAFETY: this arm writes only synthetic dynamic and EH sections.
+        let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
         write_dynamic(out, files, resolution, layout, interp_path)?;
         write_eh_frame(out, files, layout)
     };
@@ -714,7 +715,9 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
 
     let content_side = || -> Result<()> {
         let ct0 = std::time::Instant::now();
-        let out = unsafe { content_view.slice() };
+        let (ptr, len) = content_view.raw_parts();
+        // SAFETY: this arm owns input content and its padding ranges.
+        let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
         // Beside the copies, not before them: the padding ranges are
         // disjoint from every job's, so the work overlaps instead of adding
         // to the phase.
@@ -725,7 +728,9 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         let (_, r) = rayon::join(
             || {
                 if !reused {
-                    code_fill_side(unsafe { content_view.slice() })
+                    let (ptr, len) = content_view.raw_parts();
+                    // SAFETY: padding ranges do not overlap copy jobs.
+                    code_fill_side(unsafe { std::slice::from_raw_parts_mut(ptr, len) })
                 }
             },
             || -> Result<()> {
@@ -1110,7 +1115,9 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
                 }
             }
             if reused {
-                code_fill_side(unsafe { content_view.slice() });
+                let (ptr, len) = content_view.raw_parts();
+                // SAFETY: copy jobs have finished before reused padding is filled.
+                code_fill_side(unsafe { std::slice::from_raw_parts_mut(ptr, len) });
             }
             if dbg {
                 eprintln!(
@@ -1833,7 +1840,9 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
             // Wide hash builds finalize the layout-only headers here, before
             // the content half is hashed, so chunk zero can join the early
             // digest. Narrow builds retain the cheaper post-join ordering.
-            let content = unsafe { content_view.slice() };
+            let (ptr, len) = content_view.raw_parts();
+            // SAFETY: the tail arm writes only at or past `symtab_off`.
+            let content = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
             if hash_id {
                 write_elf_headers(content, layout, shoff, shnum);
             }
