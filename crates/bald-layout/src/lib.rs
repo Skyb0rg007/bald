@@ -18,6 +18,13 @@ mod relax;
 mod script;
 mod veneer;
 
+type InputSectionId = (u32, u32);
+type SectionFold = (InputSectionId, InputSectionId);
+type InputSymbolId = (u32, u32);
+type NamedSymbol = (Sym, &'static [u8]);
+type CachedSymbolOrigin = Option<InputSymbolId>;
+type CompactedGlobalRecords = (Vec<NamedSymbol>, Vec<CachedSymbolOrigin>);
+
 /// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
 /// Non-alloc sections (debug info) sort after everything loadable — the
 /// segment builder and address assigner rely on their being a strict suffix.
@@ -128,7 +135,7 @@ pub fn compute(
     opts: &Options,
     pre: Option<bald_layout_bin::PreLayout>,
     merge_roots: Option<&[MergeRoot]>,
-    folds: &[((u32, u32), (u32, u32))],
+    folds: &[SectionFold],
 ) -> Result<Layout> {
     let l0 = compute_inner(
         files,
@@ -172,7 +179,7 @@ fn compute_inner(
     opts: &Options,
     pre: Option<bald_layout_bin::PreLayout>,
     merge_roots: Option<&[MergeRoot]>,
-    folds: &[((u32, u32), (u32, u32))],
+    folds: &[SectionFold],
 ) -> Result<Layout> {
     // Fast path: lay out once, with no relaxation or range-extension thunks.
     // The vast majority of links (and every x86-64 link) end here. Only this
@@ -333,7 +340,7 @@ fn build(
     deletions: &Deletions,
     pre: Option<bald_layout_bin::PreLayout>,
     merge_roots: Option<&[MergeRoot]>,
-    folds: &[((u32, u32), (u32, u32))],
+    folds: &[SectionFold],
 ) -> Result<Layout> {
     let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
     let mut t0 = std::time::Instant::now();
@@ -512,7 +519,7 @@ fn assign_addresses(
     shape: DynShape,
     opts: &Options,
     deletions: &Deletions,
-    folds: &[((u32, u32), (u32, u32))],
+    folds: &[SectionFold],
 ) -> Result<Layout> {
     let Options {
         arch,
@@ -2396,10 +2403,10 @@ fn compact_global_records<T, F>(
     records: &[Option<T>],
     record_origins: bool,
     split: F,
-) -> (Vec<(Sym, &'static [u8])>, Vec<Option<(u32, u32)>>)
+) -> CompactedGlobalRecords
 where
     T: Copy + Sync,
-    F: Fn(T) -> ((Sym, &'static [u8]), Option<(u32, u32)>) + Sync,
+    F: Fn(T) -> (NamedSymbol, CachedSymbolOrigin) + Sync,
 {
     const CCHUNK: usize = 4096;
     let counts: Vec<usize> = records
@@ -2413,15 +2420,15 @@ where
         acc += count;
     }
     let n_globals = acc;
-    let mut syms: Vec<(Sym, &'static [u8])> = Vec::with_capacity(n_globals);
-    let mut origins: Vec<Option<(u32, u32)>> =
+    let mut syms: Vec<NamedSymbol> = Vec::with_capacity(n_globals);
+    let mut origins: Vec<CachedSymbolOrigin> =
         Vec::with_capacity(if record_origins { n_globals } else { 0 });
-    struct GlobView(*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>);
+    struct GlobView(*mut NamedSymbol, *mut CachedSymbolOrigin);
     // SAFETY: each parallel chunk owns a distinct run determined by the
     // prefix sums; no workers overlap.
     unsafe impl Sync for GlobView {}
     impl GlobView {
-        fn ptrs(&self) -> (*mut (Sym, &'static [u8]), *mut Option<(u32, u32)>) {
+        fn ptrs(&self) -> (*mut NamedSymbol, *mut CachedSymbolOrigin) {
             (self.0, self.1)
         }
     }
