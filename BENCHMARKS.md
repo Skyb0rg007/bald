@@ -50,6 +50,75 @@ That quantity is precisely **X% lower latency**; multiplicative speedup is
 `Wild/Bald` and has a different percentage. Raw ratios in those updates remain
 unambiguous. New results use “lower latency” or an explicit `Wild/Bald` factor.
 
+## Update - 2026-08-25 (round 369): make the 144-link corpus durable and audit every session commit
+
+The broad captured-application corpus had remained in historical `/tmp`
+population trees. That was both fragile and easy to overlook while iterating
+on the six-row synthetic gate. The 15 canonical populations, two hidden
+cross-tree project dependencies, and one GCC-LTO working-directory dependency
+now live under `/home/user/reference/bald-captured-apps`. The same-filesystem
+rename preserved hard links without duplicating the approximately 443 GiB
+store. Every compiler capture and active cross-tree project symlink was rebased;
+all temporary compatibility links were then removed. A durable-only probe found
+and successfully linked all **144/144** workloads from 133 projects: 135
+non-LTO and nine full-LTO links. There is currently no ThinLTO population, so
+this audit makes no ThinLTO performance claim.
+
+`capture-roots.txt` in the durable store is the ordered 15-root manifest, and
+its `README.md` records the three retained dependency trees. Exact production-
+PGO binaries for pre-session main (`422ffdb`, called round 359 below) and rounds
+360 through 368 were recovered by their previously documented SHA-256 hashes
+and hard-linked under `linkers/r359-main` through `linkers/r368`. Thus every
+comparison below uses the binary that actually shipped with that commit,
+including the PGO replacements in rounds 362 and 364.
+
+The application harness now accepts `--invocations-from REPORT`. This reuses
+audited direct-link argv and input identities from an earlier complete report,
+changes only the linker executable and fresh output path, rejects a missing or
+changed input before timing, and performs one untimed base link per workload to
+validate ELF output and warm the input page cache. Timed samples retain the
+existing direct-linker scope and paired AB/BA schedule. The original compiler-
+probe mode remains the source of truth for creating the cached report; focused
+tests exercise cached reconstruction, exact output-option replacement, input
+accounting, and a real end-to-end link.
+
+Five paired rounds compared every session commit directly with its parent.
+Ratios are candidate/parent; intervals are paired 95% bootstrap intervals.
+There is deliberately no cross-LTO-stratum aggregate.
+
+| round / commit | non-LTO geomean (95% interval) | full-LTO geomean (95% interval) | result |
+|---|---:|---:|---|
+| 360 `3320c4f` | **0.71508** (0.70380-0.72376) | 1.00604 (0.98947-1.01330) | major non-LTO win |
+| 361 `ea17875` | **0.98155** (0.96450-0.99363) | 0.98861 (0.98329-1.00352) | non-LTO win |
+| 362 `6e99994` | 0.98845 (0.97252-1.00664) | 0.99944 (0.98882-1.00874) | neutral |
+| 363 `85225ab` | 0.99885 (0.96291-1.03018) | 1.00244 (0.99172-1.00997) | neutral |
+| 364 `22eded8` | 1.00412 (0.98398-1.02165) | 1.00430 (0.97881-1.01416) | neutral |
+| 365 `c569396` | **0.89588** (0.87502-0.91335) | 0.99315 (0.98895-1.00797) | major non-LTO win |
+| 366 `636339b` | **0.96549** (0.95958-0.97726) | 0.99762 (0.98682-1.01195) | non-LTO win |
+| 367 `e566f0f` | 0.99101 (0.97940-1.00166) | 0.99207 (0.98771-1.00090) | neutral-to-positive |
+| 368 `9e68a00` | 0.99963 (0.99210-1.01261) | 0.99901 (0.96970-1.02492) | neutral |
+
+The five-pair reports initially produced 21 candidate-regression rows, covering
+20 distinct applications, whose own intervals excluded one. That is expected
+under 144 simultaneous comparisons and noisy short native links, so none was
+accepted by inspection. Every flagged row was rerun for 31 pairs, except the
+expensive Valkey LTO case at 21 pairs. **No focused interval remained above
+one.** Representative closest
+cases were cargo-semver-checks at 1.02014 (0.99887-1.03145), Delta at 1.05682
+(0.98904-1.08056), ncspot at 1.02763 (0.98978-1.07799), and round-368 Websocat
+at 1.01542 (0.98579-1.04063). The initially flagged Valkey full-LTO row became
+0.99768 (0.98951-1.00292); round-368 Just became 0.99982
+(0.93673-1.05236). On this corpus there is therefore **no confirmed
+application regression in any of the nine session commits**.
+
+All 16 raw JSON reports are durable under
+`/home/user/reference/bald-captured-apps/reports/session-20260824`: nine full-
+corpus boundary reports and seven focused confirmation reports. They retain raw
+samples, linker identities, input manifests, pair orders, host controls, and
+per-row intervals. The first durable audited-invocation source is
+`bald-session-corpus-r360-vs-r359-5.json`; the other full reports follow the
+same `rNEW-vs-rPARENT-5.json` naming convention.
+
 ## Update - 2026-08-25 (round 368): start exact compact prefaulting after COMDAT
 
 Round 367's late sparse mapping removed most output faults, but on the non-GC

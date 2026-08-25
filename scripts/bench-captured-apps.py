@@ -67,6 +67,15 @@ def parse_args() -> argparse.Namespace:
                         help="directory containing linker A as ld")
     parser.add_argument("--linker-b", type=Path, required=True,
                         help="directory containing linker B as ld")
+    parser.add_argument(
+        "--invocations-from",
+        type=Path,
+        help=(
+            "reuse audited direct-link invocations from an earlier report; "
+            "inputs are revalidated and one untimed base link warms each "
+            "workload before measurement"
+        ),
+    )
     parser.add_argument("--name-a", default="A")
     parser.add_argument("--name-b", default="B")
     parser.add_argument(
@@ -504,6 +513,103 @@ def recorded_output(arguments: list[str], cwd: Path) -> Path | None:
     return (path if path.is_absolute() else cwd / path).resolve()
 
 
+def reroute_output(arguments: list[str], output: Path) -> list[str]:
+    """Replace the one linker output option in a cached direct invocation."""
+    result: list[str] = []
+    replacements = 0
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument in {"-o", "--output"} and index + 1 < len(arguments):
+            result.extend((argument, str(output)))
+            replacements += 1
+            index += 2
+            continue
+        if argument.startswith("--output="):
+            result.append(f"--output={output}")
+            replacements += 1
+        elif argument.startswith("-o") and len(argument) > 2:
+            result.append(f"-o{output}")
+            replacements += 1
+        else:
+            result.append(argument)
+        index += 1
+    if replacements != 1:
+        raise RuntimeError(
+            f"expected one cached linker output option, found {replacements}"
+        )
+    return result
+
+
+def workload_key(row: dict[str, Any]) -> tuple[str, str, str]:
+    return (
+        str(row["project_id"]),
+        logical_binary_name(str(row["binary"])),
+        str(row["lto_stratum"]),
+    )
+
+
+def load_cached_invocations(path: Path) -> dict[tuple[str, str, str], dict[str, Any]]:
+    """Load one audited public invocation for every row in an old report."""
+    with path.open(encoding="utf-8") as source:
+        report = json.load(source)
+    if (
+        not isinstance(report, dict)
+        or report.get("schema") != "bald.captured-app-benchmark"
+        or not isinstance(report.get("results"), list)
+    ):
+        raise ValueError(f"unexpected captured-app report schema: {path}")
+    result: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in report["results"]:
+        if not isinstance(row, dict):
+            continue
+        invocation = row.get("a_invocation") or row.get("b_invocation")
+        if not isinstance(invocation, dict):
+            continue
+        key = workload_key(row)
+        if key in result:
+            raise ValueError(f"duplicate cached workload {key}: {path}")
+        result[key] = invocation
+    return result
+
+
+def cached_invocation(
+    public: dict[str, Any], *, driver: Path, output: Path
+) -> dict[str, Any]:
+    """Reconstitute a private invocation with a new linker and output path."""
+    arguments = public.get("argv")
+    protocol_environment = public.get("protocol_environment", {})
+    input_files = public.get("input_files")
+    if (
+        not isinstance(arguments, list)
+        or not all(isinstance(argument, str) for argument in arguments)
+        or not arguments
+        or not isinstance(protocol_environment, dict)
+        or not isinstance(input_files, dict)
+    ):
+        raise RuntimeError("cached invocation is malformed")
+    command = reroute_output(arguments, output)
+    command[0] = str((driver / "ld").resolve(strict=True))
+    cwd = Path(str(public.get("cwd", "")))
+    if not cwd.is_dir():
+        raise RuntimeError(f"cached invocation cwd is unavailable: {cwd}")
+    environment = controlled_environment()
+    environment.update(protocol_environment)
+    invocation = {
+        "command": command,
+        "cwd": cwd,
+        "environment": environment,
+        "protocol_environment": protocol_environment,
+        "input_files": input_files,
+    }
+    invocation["input_manifest_sha256"] = bench_manifest.manifest_fingerprint(
+        cwd=cwd,
+        argv=command,
+        identities=input_files,
+    )
+    return invocation
+
+
 def validate_elf(output: Path, returncode: int) -> tuple[bool, int]:
     size = output.stat().st_size if output.is_file() else 0
     valid = returncode == 0 and size > 0
@@ -834,24 +940,46 @@ def main() -> int:
         else None
     )
 
+    cached = None
+    if args.invocations_from is not None:
+        try:
+            cached = load_cached_invocations(args.invocations_from)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            raise SystemExit(str(error)) from error
+
     active: list[int] = []
     for index, workload in enumerate(workloads):
         output = args.output_root / f"{index:03d}.output"
         capture = workload["capture"]
-        a = probe_invocation(
-            driver=args.linker_a,
-            capture=capture,
-            output=output,
-            probe_root=args.output_root / f"probe-{index:03d}-a",
-            timeout=args.timeout,
-        )
-        b = probe_invocation(
-            driver=args.linker_b,
-            capture=capture,
-            output=output,
-            probe_root=args.output_root / f"probe-{index:03d}-b",
-            timeout=args.timeout,
-        )
+        if cached is None:
+            a = probe_invocation(
+                driver=args.linker_a,
+                capture=capture,
+                output=output,
+                probe_root=args.output_root / f"probe-{index:03d}-a",
+                timeout=args.timeout,
+            )
+            b = probe_invocation(
+                driver=args.linker_b,
+                capture=capture,
+                output=output,
+                probe_root=args.output_root / f"probe-{index:03d}-b",
+                timeout=args.timeout,
+            )
+        else:
+            try:
+                public = cached[workload_key(workload)]
+                invocation_a = cached_invocation(
+                    public, driver=args.linker_a, output=output
+                )
+                invocation_b = cached_invocation(
+                    public, driver=args.linker_b, output=output
+                )
+                a = (invocation_a, True, 0, "")
+                b = (invocation_b, True, 0, "")
+            except (KeyError, OSError, RuntimeError) as error:
+                a = (None, False, 0, str(error))
+                b = (None, False, 0, str(error))
         if a[1] and b[1] and a[0] is not None and b[0] is not None:
             workload["_invocation_a"] = a[0]
             workload["_invocation_b"] = b[0]
@@ -861,6 +989,32 @@ def main() -> int:
             workload["errors"].append({"stage": "probe", "a": a[3], "b": b[3]})
             state = "unavailable"
         print(f"  {workload['project']:24s} {workload['binary']:40s} {state}", flush=True)
+
+    if cached is not None:
+        assert_invocation_inputs_unchanged(workloads)
+        print("warming cached invocations with one untimed base link", flush=True)
+        warmed: list[int] = []
+        for index in active:
+            workload = workloads[index]
+            output = args.output_root / f"{index:03d}.output"
+            _, valid, _, diagnostic = run_one(
+                invocation=workload["_invocation_a"],
+                output=output,
+                timeout=args.timeout,
+            )
+            if valid:
+                warmed.append(index)
+            else:
+                workload["errors"].append({
+                    "stage": "cached-warmup",
+                    "a": diagnostic,
+                })
+                print(
+                    f"  {workload['project']:24s} {workload['binary']:40s} "
+                    "warmup unavailable",
+                    flush=True,
+                )
+        active = warmed
 
     for round_index in range(args.runs):
         order = active.copy()
@@ -928,7 +1082,16 @@ def main() -> int:
         "seed": args.seed,
         "measurement": {
             "timed_scope": "pre-exec-release-through-linker-parent-exit",
-            "launcher": "direct-linker-exec-from-untimed-compiler-probe",
+            "launcher": (
+                "direct-linker-exec-from-audited-cached-probe"
+                if cached is not None
+                else "direct-linker-exec-from-untimed-compiler-probe"
+            ),
+            "invocations_from": (
+                str(args.invocations_from.resolve())
+                if args.invocations_from is not None
+                else None
+            ),
             "excluded": [
                 "python-harness-fork-and-setup",
                 "compiler-driver-setup",
@@ -937,7 +1100,11 @@ def main() -> int:
             "between_samples": "wait-for-linker-process-group-drain",
             "fresh_output": True,
             "bald_cache": False,
-            "input_page_cache": "warmed-by-probe",
+            "input_page_cache": (
+                "warmed-by-cached-base-link"
+                if cached is not None
+                else "warmed-by-probe"
+            ),
             "validation": "successful-exit-and-elf-magic",
             "speedup_estimand": bench_stats.ESTIMAND,
             "confidence_interval": (

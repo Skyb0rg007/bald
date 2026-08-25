@@ -101,6 +101,12 @@ def main() -> None:
     assert BENCHMARK.recorded_output(
         ["--output=/tmp/out", "a.o"], Path("/work")
     ) == Path("/tmp/out")
+    assert BENCHMARK.reroute_output(
+        ["ld", "a.o", "-o", "/old/out"], Path("/new/out")
+    ) == ["ld", "a.o", "-o", "/new/out"]
+    assert BENCHMARK.reroute_output(
+        ["ld", "--output=/old/out", "a.o"], Path("/new/out")
+    ) == ["ld", "--output=/new/out", "a.o"]
 
     lto_cases = [
         ([], "non-lto", None),
@@ -371,6 +377,21 @@ def main() -> None:
         assert serialized["paired_b_over_a"] == 2.0
         assert serialized["paired_b_over_a_ci95"] == [2.0, 2.0]
         assert serialized["a_invocation"]["input_manifest_sha256"]
+
+        cached_output = direct / "cached-output"
+        cached = BENCHMARK.cached_invocation(
+            serialized["a_invocation"], driver=driver, output=cached_output
+        )
+        assert cached["command"][0] == str((driver / "ld").resolve())
+        assert BENCHMARK.recorded_output(
+            cached["command"], cached["cwd"]
+        ) == cached_output
+        elapsed, valid, size, diagnostic = BENCHMARK.run_one(
+            invocation=cached,
+            output=cached_output,
+            timeout=30,
+        )
+        assert elapsed > 0 and valid and size > 0, diagnostic
 
         strata = BENCHMARK.summarize_lto_strata([
             serialized,
