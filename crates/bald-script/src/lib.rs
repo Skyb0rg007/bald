@@ -2111,7 +2111,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     // Either `symbol = expr;` or an output section.
                     self.pos = save;
-                    let name = self.ident().unwrap_or(w.clone());
+                    let name = self.ident().unwrap_or_else(|_| w.clone());
                     if let Some(a) = self.assign_rest(name, false, false)? {
                         out.push(Command::Assign(a));
                         continue;

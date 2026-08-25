@@ -604,7 +604,7 @@ fn write_reproduce_tar(
     // A bare `-L dir` (value in the next argument) has to follow the same
     // rewrite; walk once more with that one-argument lookahead.
     let mut fixed = String::new();
-    let mut lines = response.lines().peekable();
+    let mut lines = response.lines();
     while let Some(line) = lines.next() {
         fixed.push_str(line);
         fixed.push('\n');
@@ -5351,11 +5351,10 @@ fn link_macho(args: &args::Args, timer: &mut Timer) -> Result<()> {
             Loaded::Dylib(p, k, w, d) => dylib_paths.push((p, k, w, d)),
             Loaded::Bitcode(d) => bitcode.push(d),
             Loaded::ArchiveBitcode(ms, bc, whole) => {
+                archive_members.extend(ms);
                 if whole {
-                    archive_members.extend(ms);
                     bitcode.extend(bc.into_iter().map(|(_, d)| d));
                 } else {
-                    archive_members.extend(ms);
                     bitcode_members.extend(bc);
                 }
             }

@@ -1581,8 +1581,8 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
                     unsafe {
                         let n = name.len();
                         let (s, d) = (name.as_ptr(), strp.add(so));
+                        let mut i = 0;
                         if n >= 8 {
-                            let mut i = 0;
                             while i + 8 <= n {
                                 d.add(i)
                                     .cast::<u64>()
@@ -1594,7 +1594,6 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
                                 .cast::<u64>()
                                 .write_unaligned(s.add(n - 8).cast::<u64>().read_unaligned());
                         } else {
-                            let mut i = 0;
                             while i < n {
                                 *d.add(i) = *s.add(i);
                                 i += 1;
