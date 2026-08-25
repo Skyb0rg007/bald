@@ -3,7 +3,8 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_storage::par_collect_ok;
+use bald_input_types::FileRef;
 use bald_layout_dyn_common::{excluded_from_exports, quick_tag, split_symver};
 use bald_layout_types::{GlobalSet, Options, Placement};
 use bald_reloc::{ScanContext, ScanResult, scan_file};
@@ -513,7 +514,7 @@ pub fn scan_pre(
         has_ifuncs,
     };
     let per_file_got: Vec<ScanResult> =
-        bald_input::par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
+        par_collect_ok(files.par_iter().enumerate().map(|(file_idx, obj)| {
             scan_file(&scan_context, file_idx as u32, obj, {
                 let (addr, len) = placements[file_idx];
                 // SAFETY: the caller guarantees the slices stay alive for

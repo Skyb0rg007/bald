@@ -23,7 +23,7 @@ use bald_elf::*;
 /// in the same shard). A power of two so the shard index is a mask, not a
 /// modulo. Kept modest so each shard's map stays small (cache-resident) and
 /// the S passes the workers make over the occurrence lists stay cheap.
-pub const NSHARDS: usize = bald_input::NAME_SHARDS;
+pub const NSHARDS: usize = bald_input_types::NAME_SHARDS;
 
 /// One interning-table entry: (keyed identity hash, name length, global
 /// index). The deterministic route has already selected this shard, so
@@ -31,12 +31,12 @@ pub const NSHARDS: usize = bald_input::NAME_SHARDS;
 /// rides along: nothing ever reads bytes out of the table (`Global` carries
 /// the name), and 16-byte entries keep fresh arena pages and probe cache lines
 /// down.
-pub type Shard = hashbrown::HashTable<(u64, u32, u32), bald_input::ArenaAlloc>;
+pub type Shard = hashbrown::HashTable<(u64, u32, u32), bald_input_storage::ArenaAlloc>;
 
 /// Keyed confirmation for by-name entries (lookup, --defsym, drain names).
 #[inline]
 pub fn name_confirm(name: &[u8]) -> u64 {
-    bald_input::name_confirm(name)
+    bald_input_name::name_confirm(name)
 }
 
 /// The equality decision used by every name table after routing: keyed
@@ -52,7 +52,7 @@ pub fn same_name(ec: u64, elen: usize, c: u64, len: usize) -> bool {
 /// metadata and never calls this.
 #[inline]
 pub fn name_hash(name: &[u8]) -> u64 {
-    bald_input::name_bytes_hash(name)
+    bald_input_name::name_bytes_hash(name)
 }
 
 #[inline]

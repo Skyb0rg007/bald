@@ -8,7 +8,8 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_storage::par_collect_ok;
+use bald_input_types::FileRef;
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
 pub use bald_layout_dyn_scan::{ScanPre, ScanPrepare, scan_pre, scan_prepare};
@@ -257,7 +258,7 @@ pub fn build_dynamic_shape(
         let dyn_ref = dyn_info.as_ref();
         let abs64_ref = &abs64_sites;
         let per_file: Vec<(u64, u64)> =
-            bald_input::par_collect_ok(files.par_iter().enumerate().map(
+            par_collect_ok(files.par_iter().enumerate().map(
                 |(fi, obj)| -> Result<(u64, u64)> {
                     let (mut rel, mut sym) = (0u64, 0u64);
                     // The scan collected these under exactly this pass's section

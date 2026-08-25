@@ -5,7 +5,7 @@
 use anyhow::{Result, bail};
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_types::FileRef;
 use bald_layout_assign::assign_addresses;
 #[cfg(test)]
 use bald_layout_assign::validate_elf_program_header_count;

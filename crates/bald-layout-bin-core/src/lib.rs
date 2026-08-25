@@ -4,7 +4,8 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_storage::{arena_slice, arena_slice_zeroed, par_collect_ok};
+use bald_input_types::FileRef;
 use bald_layout_bin_classify::{FileBin, PreClass, SecClass, classify_file, pack_file};
 use bald_layout_bin_merge_core::*;
 use bald_layout_bin_merge_dedup::{PreDedup, Prescanned, record_and_dedup};
@@ -91,7 +92,7 @@ pub fn bin_core(
             // cheap chunk packing runs here, against the CURRENT discard
             // masks — which may now include gc-sections' additions.
             Some(p) => {
-                bald_input::par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
+                par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
                     let pf = p.per_file[fi];
                     pack_file(
                         fi,
@@ -104,7 +105,7 @@ pub fn bin_core(
                     )
                 }))?
             }
-            None => bald_input::par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
+            None => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
                 classify_file(
                     fi,
                     obj,
@@ -152,7 +153,7 @@ pub fn bin_core(
                     sec_cache: &mut [(usize, usize, u32); SEC_CACHE_SLOTS]| {
             for (fi, fb) in file_bins.iter().enumerate() {
                 let chunks = fb.chunks.as_slice();
-                let places = bald_input::arena_slice_zeroed::<(u32, u64)>(chunks.len());
+                let places = arena_slice_zeroed::<(u32, u64)>(chunks.len());
                 for (ci, c) in chunks.iter().enumerate() {
                     let key = (c.name.as_ptr() as usize, c.name.len());
                     let slot =
@@ -271,7 +272,7 @@ pub fn bin_core(
             .map(|(fi, _)| {
                 let fb = &file_bins[fi];
                 let places = &chunk_places[fi];
-                let out = bald_input::arena_slice(
+                let out = arena_slice(
                     fb.classes.len(),
                     Placement {
                         out_sec: DROPPED,
@@ -422,7 +423,7 @@ pub fn bin_core(
     placements = Vec::with_capacity(files.len());
     let mut has_eh_frame = false;
     for (file_idx, obj) in files.iter().enumerate() {
-        let file_placements = bald_input::arena_slice(
+        let file_placements = arena_slice(
             obj.sections.len(),
             Placement {
                 out_sec: DROPPED,

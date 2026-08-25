@@ -4,7 +4,8 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use bald_input::FileRef;
+use bald_input_storage::{ArenaAlloc, par_collect_ok};
+use bald_input_types::FileRef;
 use bald_resolve_types::{NSHARDS, same_name};
 
 /// COMDAT group deduplication: for each GRP_COMDAT signature, the first file
@@ -45,8 +46,8 @@ pub fn dedup_comdats(files: &[FileRef]) -> Result<Vec<Option<Vec<bool>>>> {
                 .iter()
                 .map(|o| (o.comdat_offsets[sh + 1] - o.comdat_offsets[sh]) as usize)
                 .sum();
-            let mut table: hashbrown::HashTable<(u64, u32), bald_input::ArenaAlloc> =
-                hashbrown::HashTable::with_capacity_in(cap, bald_input::ArenaAlloc);
+            let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
+                hashbrown::HashTable::with_capacity_in(cap, ArenaAlloc);
             let mut lost: Vec<(u32, &'static [u32])> = Vec::new();
             for (fi, obj) in files.iter().enumerate() {
                 let (order, offsets) = (obj.comdat_order, obj.comdat_offsets);
@@ -79,7 +80,7 @@ pub fn dedup_comdats(files: &[FileRef]) -> Result<Vec<Option<Vec<bool>>>> {
             per_file_lost[fi as usize].push(content);
         }
     }
-    bald_input::par_collect_ok(files.par_iter().enumerate().map(
+    par_collect_ok(files.par_iter().enumerate().map(
         |(fi, obj)| -> Result<Option<Vec<bool>>> {
             let lost = &per_file_lost[fi];
             if lost.is_empty() {

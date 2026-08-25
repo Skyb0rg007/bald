@@ -156,7 +156,7 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
         if total >= pool::SMT_LINK_BYTES && !small_dynamic_link {
             return InputEstimate {
                 bytes: Some(total),
-                prefer_known_len: total > priced as u64 * bald_input::SMALL_READ_LIMIT,
+                prefer_known_len: total > priced as u64 * bald_input_load::SMALL_READ_LIMIT,
                 two_direct_files,
                 small_dynamic_link: false,
             };
@@ -168,7 +168,7 @@ pub fn input_bytes_estimate(args: &args::Args, allow_archive_rescue: bool) -> In
     // Stopped at the cap without deciding: scale the sample to the whole list
     // rather than report a total that is missing most of the inputs.
     let prefix_raw_bytes = total;
-    let prefer_known_len = priced > 0 && total > priced as u64 * bald_input::SMALL_READ_LIMIT;
+    let prefer_known_len = priced > 0 && total > priced as u64 * bald_input_load::SMALL_READ_LIMIT;
     if priced > 0 && priced < args.inputs.len() {
         total = total / priced as u64 * args.inputs.len() as u64;
     }

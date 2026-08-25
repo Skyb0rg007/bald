@@ -7,8 +7,8 @@ edition.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-gc-pre = { path = "../bald-gc-pre" }
-bald-input = { path = "../bald-input" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-resolve = { path = "../bald-resolve" }
 bald-script = { path = "../bald-script" }
-

@@ -5,6 +5,5 @@ edition.workspace = true
 
 [dependencies]
 bald-args = { path = "../bald-args" }
-bald-input = { path = "../bald-input" }
+bald-input-load = { path = "../bald-input-load" }
 bald-pool = { path = "../bald-pool" }
-

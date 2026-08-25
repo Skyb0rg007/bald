@@ -9,7 +9,8 @@ rayon.workspace = true
 rustc-hash.workspace = true
 bald-args = { path = "../bald-args" }
 bald-elf = { path = "../bald-elf" }
-bald-input = { path = "../bald-input" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
 bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }

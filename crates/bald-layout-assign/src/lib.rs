@@ -3,7 +3,8 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed, par_collect_ok};
+use bald_input_types::FileRef;
 use bald_layout_assign_finish::{FinishInputs, finish};
 use bald_layout_assign_sections::{Prepared, prepare};
 use bald_layout_assign_symbols::{
@@ -560,16 +561,16 @@ pub fn assign_addresses(
                 .map(|(file_idx, obj)| {
                     // Arena-backed: these tables live for the rest of the link, so a
                     // malloc/free pair per file is pure overhead.
-                    let vals = bald_input::arena_slice_zeroed::<u64>(obj.symbols.len());
-                    let mflags = bald_input::arena_slice_uninit::<bool>(obj.symbols.len());
+                    let vals = arena_slice_zeroed::<u64>(obj.symbols.len());
+                    let mflags = arena_slice_uninit::<bool>(obj.symbols.len());
                     let local_cap = obj.first_global.min(obj.symbols.len());
                     let local_out = if emit_symtab {
-                        bald_input::arena_slice_uninit::<(Sym, &'static [u8])>(local_cap)
+                        arena_slice_uninit::<(Sym, &'static [u8])>(local_cap)
                     } else {
                         &mut []
                     };
                     let idxs = if record_origins {
-                        bald_input::arena_slice_zeroed::<u32>(local_cap)
+                        arena_slice_zeroed::<u32>(local_cap)
                     } else {
                         &mut []
                     };
@@ -801,7 +802,7 @@ pub fn assign_addresses(
             .enumerate()
             .map(|(k, &(_, target, _))| (target, k))
             .collect();
-        let per_file: Vec<Vec<Vec<Rela>>> = bald_input::par_collect_ok(
+        let per_file: Vec<Vec<Vec<Rela>>> = par_collect_ok(
             files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
                 let mut buckets: Vec<Vec<Rela>> = vec![Vec::new(); emit_reloc_secs.len()];
                 for (shndx, p) in placements[fi].iter().enumerate() {

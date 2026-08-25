@@ -4,7 +4,10 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input_storage::{
+    arena_box, arena_slice, arena_slice_uninit, arena_slice_zeroed, par_collect_ok,
+};
+use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_bin_merge_core::PARALLEL_BIN_SECTION_CUTOFF;
 use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
@@ -265,7 +268,7 @@ pub fn classify_all(
     if total_sections < PARALLEL_BIN_SECTION_CUTOFF && forced.as_deref() != Some("parallel") {
         return Ok(None);
     }
-    let per_file = bald_input::par_collect_ok(
+    let per_file = par_collect_ok(
         files
             .par_iter()
             .enumerate()
@@ -284,10 +287,10 @@ fn prepass_file(
 ) -> Result<PreFile> {
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
     let mut packed_buf = (obj.sections.len() <= PACKED_SECTION_LIMIT)
-        .then(|| bald_input::arena_slice_uninit::<u32>(obj.sections.len()));
+        .then(|| arena_slice_uninit::<u32>(obj.sections.len()));
     let mut wide_buf = packed_buf
         .is_none()
-        .then(|| bald_input::arena_slice_uninit::<u64>(obj.sections.len()));
+        .then(|| arena_slice_uninit::<u64>(obj.sections.len()));
     let mut active_n = 0usize;
     let mut stack_exec = false;
     let mut priority_secs: Vec<u32> = Vec::new();
@@ -395,17 +398,17 @@ fn prepass_file(
         active_n += 1;
     }
     let names: &'static [(&'static [u8], u32)] = {
-        let m = bald_input::arena_slice(onames.len(), (b"" as &'static [u8], ORPHAN_RANK));
+        let m = arena_slice(onames.len(), (b"" as &'static [u8], ORPHAN_RANK));
         m.copy_from_slice(&onames);
         &*m
     };
     let link_order_secs: &'static [u32] = {
-        let m = bald_input::arena_slice_zeroed(link_order_secs.len());
+        let m = arena_slice_zeroed(link_order_secs.len());
         m.copy_from_slice(&link_order_secs);
         m
     };
     let priority_secs: &'static [u32] = {
-        let m = bald_input::arena_slice_zeroed(priority_secs.len());
+        let m = arena_slice_zeroed(priority_secs.len());
         m.copy_from_slice(&priority_secs);
         &*m
     };
@@ -449,8 +452,8 @@ pub fn pack_file(
         priority_secs,
         link_order_secs,
     } = pre;
-    let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
-    let fb = bald_input::arena_box(FileBin {
+    let classes = arena_slice(obj.sections.len(), SecClass::Dropped);
+    let fb = arena_box(FileBin {
         classes: &[],
         active_secs: Some(active),
         chunks: Chunks::new(),
@@ -461,9 +464,9 @@ pub fn pack_file(
         link_order_secs,
         has_eh_frame: false,
     });
-    let merge_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
+    let merge_buf = arena_slice_zeroed::<u32>(obj.sections.len());
     let mut merge_n = 0usize;
-    let special_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
+    let special_buf = arena_slice_zeroed::<u32>(obj.sections.len());
     let mut special_n = 0usize;
     for (shndx, p) in active.iter() {
         if comdat_mask.is_some_and(|m| m[shndx]) {
@@ -593,13 +596,13 @@ pub fn classify_file(
     incremental: bool,
     script: Option<&bald_script::Sections>,
 ) -> Result<&'static mut FileBin> {
-    let classes = bald_input::arena_slice(obj.sections.len(), SecClass::Dropped);
+    let classes = arena_slice(obj.sections.len(), SecClass::Dropped);
     // The FileBin is built IN the arena from the start: its inline chunk
     // array makes it ~500 bytes, and building it on the stack then moving it
     // into `arena_box` at the end was a per-file memcpy on the profile.
     // `classes` stays a local mutable slice during the loop (the field would
     // alias it) and is attached at the end.
-    let fb = bald_input::arena_box(FileBin {
+    let fb = arena_box(FileBin {
         classes: &[],
         active_secs: None,
         chunks: Chunks::new(),
@@ -615,9 +618,9 @@ pub fn classify_file(
     // file, and the empty-Vec first-push malloc plus the eventual free was a
     // measurable per-file cost. The slices live as long as the link, like
     // every other arena table.
-    let merge_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
+    let merge_buf = arena_slice_zeroed::<u32>(obj.sections.len());
     let mut merge_n = 0usize;
-    let special_buf = bald_input::arena_slice_zeroed::<u32>(obj.sections.len());
+    let special_buf = arena_slice_zeroed::<u32>(obj.sections.len());
     let mut special_n = 0usize;
     let mut priority_secs: Vec<u32> = Vec::new();
     let mut link_order_secs: Vec<u32> = Vec::new();
@@ -760,10 +763,10 @@ pub fn classify_file(
     fb.classes = classes;
     fb.merge_secs = &merge_buf[..merge_n];
     fb.special_secs = &special_buf[..special_n];
-    let priority_buf = bald_input::arena_slice_zeroed(priority_secs.len());
+    let priority_buf = arena_slice_zeroed(priority_secs.len());
     priority_buf.copy_from_slice(&priority_secs);
     fb.priority_secs = priority_buf;
-    let link_order_buf = bald_input::arena_slice_zeroed(link_order_secs.len());
+    let link_order_buf = arena_slice_zeroed(link_order_secs.len());
     link_order_buf.copy_from_slice(&link_order_secs);
     fb.link_order_secs = link_order_buf;
     Ok(fb)

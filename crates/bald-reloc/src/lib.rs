@@ -5,7 +5,7 @@
 
 use anyhow::{Result, bail};
 use bald_elf::*;
-use bald_input::{FileRef, ObjectFile};
+use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_types::*;
 pub use bald_reloc_scan::*;
 use bald_resolve::{Definition, Resolution};

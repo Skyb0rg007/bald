@@ -5,7 +5,8 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use bald_elf::*;
-use bald_input::FileRef;
+use bald_input_storage::{ArenaAlloc, arena_box, arena_slice_sparse_prefault, arena_slice_zeroed};
+use bald_input_types::FileRef;
 use bald_resolve_types::*;
 
 /// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
@@ -53,7 +54,7 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
                     offsets[s + 1] = offsets[s] + counts[s];
                 }
                 let mut cursor = offsets;
-                let sorted = bald_input::arena_slice_sparse_prefault::<Occ>(n);
+                let sorted = arena_slice_sparse_prefault::<Occ>(n);
                 for (i, m) in metas.iter().enumerate() {
                     let p = cursor[shard_of_hash(m.h)] as usize;
                     cursor[shard_of_hash(m.h)] += 1;
@@ -68,7 +69,7 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
                 let sorted = unsafe {
                     std::slice::from_raw_parts(sorted.as_ptr().cast::<Occ>(), sorted.len())
                 };
-                return ((sorted, &*bald_input::arena_box(offsets)), Vec::new());
+                return ((sorted, &*arena_box(offsets)), Vec::new());
             }
             // --wrap is the only case whose final route differs from the
             // parse-time metadata. Record just those exceptional rows while
@@ -109,7 +110,7 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
                 offsets[s + 1] = offsets[s] + counts[s];
             }
             let mut cursor = offsets;
-            let sorted = bald_input::arena_slice_sparse_prefault::<Occ>(n);
+            let sorted = arena_slice_sparse_prefault::<Occ>(n);
             let mut next_wrapped = wrapped.iter().peekable();
             for (i, m) in metas.iter().enumerate() {
                 let sym = (fg + i) as u32;
@@ -128,7 +129,7 @@ pub fn resolve_phase1(files: &[FileRef], wrap: &[String]) -> Phase1 {
             // metadata row advances exactly one matching cursor.
             let sorted =
                 unsafe { std::slice::from_raw_parts(sorted.as_ptr().cast::<Occ>(), sorted.len()) };
-            ((sorted, &*bald_input::arena_box(offsets)), wrapped)
+            ((sorted, &*arena_box(offsets)), wrapped)
         })
         .collect::<Vec<_>>();
     let (per_file, wrapped) = per_file.into_iter().unzip();
@@ -232,7 +233,7 @@ pub fn resolve_mid(
     let mut file_globals: Vec<&'static mut [u32]> = files
         .par_iter()
         .map(|o| {
-            bald_input::arena_slice_zeroed::<u32>(o.symbols.len().saturating_sub(o.first_global))
+            arena_slice_zeroed::<u32>(o.symbols.len().saturating_sub(o.first_global))
         })
         .collect();
     struct FileGlobalsOut(Vec<(*mut u32, usize, usize)>); // (ptr, len, first_global)
@@ -266,7 +267,7 @@ pub fn resolve_mid(
             // tables ~2x larger than needed — real pages, real faults. Size
             // for 9/16 of the occurrences: still generous for typical
             // links, and the rare denser shard just grows once.
-            let mut map: Shard = Shard::with_capacity_in(cap * 9 / 16, bald_input::ArenaAlloc);
+            let mut map: Shard = Shard::with_capacity_in(cap * 9 / 16, ArenaAlloc);
             let mut globals: Vec<Global> = Vec::with_capacity(cap);
             let mut errors: Vec<String> = Vec::new();
             let mut saw_common = false;
