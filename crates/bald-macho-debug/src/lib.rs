@@ -1,0 +1,338 @@
+//! Mach-O debug-map source and object path support.
+
+use bald_macho_input::MachoObject;
+use std::path::Path;
+
+/// The source path a debug-info object was compiled from.
+///
+/// Needed for the DEBUG MAP: ld64 does not copy DWARF into the linked image,
+/// it emits stabs naming each object file (N_OSO) and the source it came from
+/// (N_SO), and the debugger reads the DWARF out of the objects on demand.
+/// Nothing else in the object carries that path — clang emits no stabs — so
+/// it has to come from the compile unit's `DW_AT_name`.
+///
+/// Only the first DIE of the first compile unit is read, which is the one
+/// attribute this needs; anything unrecognised makes it give up rather than
+/// guess, and the caller falls back to the object's own path.
+/// The path a debug map's `N_OSO` entry should name.
+///
+/// Absolute, because it is resolved by whoever reads the map rather than by
+/// this process: with the path as it appeared on the command line, `dsymutil`
+/// run from any other directory reports "unable to open object file" for every
+/// entry and then "no debug symbols in executable". ld64 writes an absolute
+/// path for the same reason.
+///
+/// `std::path::absolute` rather than `canonicalize`: the object need not still
+/// exist for the map to be well formed, and this touches no filesystem.
+pub fn oso_path(name: &str) -> String {
+    // An archive member is spelled `libfoo.a(bar.o)`; only the part before the
+    // parenthesis is a path.
+    let (path, member) = match name.find('(') {
+        Some(i) if name.ends_with(')') => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    match std::path::absolute(path) {
+        Ok(p) => format!("{}{member}", p.display()),
+        Err(_) => name.to_string(),
+    }
+}
+
+/// `oso_path` with a current directory the caller has already resolved.
+///
+/// Debug links emit one N_OSO per object. Resolving the working directory
+/// once avoids a `getcwd` syscall for every relative object name.
+pub fn oso_path_from_cwd(name: &str, cwd: &Path) -> String {
+    let (path, member) = match name.find('(') {
+        Some(i) if name.ends_with(')') => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    };
+    let path = Path::new(path);
+    if path.is_absolute() {
+        format!("{}{member}", path.display())
+    } else {
+        format!("{}{member}", cwd.join(path).display())
+    }
+}
+
+pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
+    let sect = |name: &str| -> Option<&[u8]> {
+        obj.sections
+            .iter()
+            .find(|s| s.sectname == name && s.segname == "__DWARF")
+            .map(|s| obj.section_bytes(s))
+    };
+    let info = sect("__debug_info")?;
+    let abbrev = sect("__debug_abbrev")?;
+
+    // --- compile unit header ---
+    let mut p = Cur::new(info);
+    let unit_len = p.u32()?;
+    if unit_len == 0xffff_ffff {
+        return None; // 64-bit DWARF; not worth handling for one string
+    }
+    let version = p.u16()?;
+    let abbrev_off = if version >= 5 {
+        let _unit_type = p.u8()?;
+        let _addr_size = p.u8()?;
+        p.u32()?
+    } else {
+        let off = p.u32()?;
+        let _addr_size = p.u8()?;
+        off
+    };
+
+    // --- the abbreviation this DIE uses ---
+    let code = p.uleb()?;
+    let mut a = Cur::new(abbrev.get(abbrev_off as usize..)?);
+    loop {
+        let c = a.uleb()?;
+        if c == 0 {
+            return None; // end of table without finding it
+        }
+        let _tag = a.uleb()?;
+        let _has_children = a.u8()?;
+        if c == code {
+            break;
+        }
+        loop {
+            let at = a.uleb()?;
+            let form = a.uleb()?;
+            if form == 0x21 {
+                a.uleb()?; // DW_FORM_implicit_const carries its value here
+            }
+            if at == 0 && form == 0 {
+                break;
+            }
+        }
+    }
+
+    // Resolve a `DW_FORM_strx*` index through `.debug_str_offsets`, whose
+    // Mach-O section is `__debug_str_offs`. Its header is self-describing —
+    // unit_length, version, then two reserved bytes — so the table starts at
+    // 8 for DWARF32, which is also what clang writes into
+    // `DW_AT_str_offsets_base`. Reading it rather than trusting that
+    // attribute matters because the attribute comes AFTER DW_AT_name in the
+    // DIE, so it is not yet known here.
+    let strx = |index: u64| -> Option<String> {
+        let offs = sect("__debug_str_offs")?;
+        let mut h = Cur::new(offs);
+        let len = h.u32()?;
+        if len == 0xffff_ffff {
+            return None; // 64-bit DWARF
+        }
+        if h.u16()? != 5 {
+            return None;
+        }
+        let _reserved = h.u16()?;
+        let base = 8usize;
+        let at = base.checked_add((index as usize).checked_mul(4)?)?;
+        let off = u32::from_le_bytes(offs.get(at..at + 4)?.try_into().ok()?) as usize;
+        cstr_at(sect("__debug_str")?, off)
+    };
+
+    // --- walk this DIE's attributes, collecting the name and the directory --
+    //
+    // Both, not just the name: DWARF records a compile unit's name exactly as
+    // the compiler was given it, so `clang -c d1.c` yields the bare "d1.c".
+    // ld64 emits the directory as its own N_SO ahead of the base name, and a
+    // debugger has nothing to resolve a relative path against otherwise.
+    const DW_AT_NAME: u64 = 0x03;
+    const DW_AT_COMP_DIR: u64 = 0x1b;
+    let mut name: Option<String> = None;
+    let mut comp_dir: Option<String> = None;
+    loop {
+        let at = a.uleb()?;
+        let form = a.uleb()?;
+        let implicit = if form == 0x21 { Some(a.sleb()?) } else { None };
+        if at == 0 && form == 0 {
+            break;
+        }
+        if at == DW_AT_NAME || at == DW_AT_COMP_DIR {
+            let value = match form {
+                0x08 => p.cstr().map(|s| s.to_string()), // DW_FORM_string, inline
+                0x0e => {
+                    // DW_FORM_strp: offset into __debug_str
+                    let off = p.u32()? as usize;
+                    cstr_at(sect("__debug_str")?, off)
+                }
+                0x1f => {
+                    // DW_FORM_line_strp: offset into __debug_line_str
+                    let off = p.u32()? as usize;
+                    cstr_at(sect("__debug_line_str")?, off)
+                }
+                // DW_FORM_strx / strx1..4 — what clang emits by default under
+                // DWARF 5, and what this used to give up on, leaving every
+                // debug map naming the OBJECT file instead of the source.
+                0x1a => strx(p.uleb()?),
+                0x25 => strx(p.u8()? as u64),
+                0x26 => strx(p.u16()? as u64),
+                0x27 => {
+                    let b = [p.u8()?, p.u8()?, p.u8()?, 0];
+                    strx(u32::from_le_bytes(b) as u64)
+                }
+                0x28 => strx(p.u32()? as u64),
+                _ => {
+                    let _ = implicit;
+                    None
+                }
+            };
+            if at == DW_AT_NAME {
+                name = value;
+            } else {
+                comp_dir = value;
+            }
+            if name.is_some() && comp_dir.is_some() {
+                break;
+            }
+            continue;
+        }
+        // Not it: step over the value.
+        if implicit.is_some() {
+            continue; // DW_FORM_implicit_const occupies no bytes in the DIE
+        }
+        skip_form(&mut p, form, version)?;
+    }
+    let name = name?;
+    Some(match comp_dir {
+        Some(dir) if !name.starts_with('/') && !dir.is_empty() => {
+            format!("{}/{name}", dir.trim_end_matches('/'))
+        }
+        _ => name,
+    })
+}
+
+fn cstr_at(sec: &[u8], off: usize) -> Option<String> {
+    let rest = sec.get(off..)?;
+    let end = rest.iter().position(|&b| b == 0)?;
+    std::str::from_utf8(&rest[..end])
+        .ok()
+        .map(|s| s.to_string())
+}
+
+/// Advance past one attribute value. Returns None for any form whose size
+/// cannot be determined, which aborts the whole read rather than desynchronise.
+fn skip_form(p: &mut Cur, form: u64, _version: u16) -> Option<()> {
+    let n = match form {
+        0x01 => 8,                           // addr (64-bit targets only, as here)
+        0x0b | 0x21_00 => 1,                 // data1
+        0x05 => 2,                           // data2
+        0x06 => 4,                           // data4
+        0x07 => 8,                           // data8
+        0x1e => 16,                          // data16
+        0x08 => return p.cstr().map(|_| ()), // string
+        0x09 => {
+            let n = p.uleb()?;
+            n as usize
+        } // block
+        0x0a => p.u8()? as usize,            // block1
+        0x03 => 2,                           // block2
+        0x04 => 4,                           // block4
+        0x0c => 1,                           // flag
+        0x19 => 0,                           // flag_present
+        0x0d => return p.sleb().map(|_| ()), // sdata
+        0x0f => return p.uleb().map(|_| ()), // udata
+        0x0e | 0x17 | 0x1f | 0x10 => 4,      // strp, sec_offset, line_strp, ref_addr(32-bit)
+        0x11 => 1,                           // ref1
+        0x12 => 2,                           // ref2
+        0x13 => 4,                           // ref4
+        0x14 => 8,                           // ref8
+        0x15 => return p.uleb().map(|_| ()), // ref_udata
+        0x16 => {
+            // indirect: the form itself is in the data
+            let f = p.uleb()?;
+            return skip_form(p, f, _version);
+        }
+        0x18 => {
+            let n = p.uleb()?;
+            n as usize
+        } // exprloc
+        // strx is a ULEB index; strx1 is one BYTE. Reading strx1 as a ULEB
+        // agrees for indices under 128 and silently desynchronises the whole
+        // DIE above that, which is the shape of bug that reads as "this
+        // object has no name" rather than as a parse error.
+        0x1a => return p.uleb().map(|_| ()), // strx
+        0x25 => 1,                           // strx1
+        0x1b => return p.uleb().map(|_| ()), // addrx
+        0x20 => 8,                           // ref_sig8
+        0x22 => return p.uleb().map(|_| ()), // loclistx
+        0x23 => return p.uleb().map(|_| ()), // rnglistx
+        0x26 => 2,                           // strx2
+        0x27 => 3,                           // strx3
+        0x28 => 4,                           // strx4
+        0x29 => 1,                           // addrx1
+        0x2a => 2,                           // addrx2
+        0x2b => 3,                           // addrx3
+        0x2c => 4,                           // addrx4
+        _ => return None,
+    };
+    p.skip(n)
+}
+
+/// A bounds-checked cursor. Every read returns None past the end rather than
+/// panicking: this is parsing attacker-shaped input in the general case.
+struct Cur<'a> {
+    d: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Cur<'a> {
+    fn new(d: &'a [u8]) -> Self {
+        Cur { d, at: 0 }
+    }
+    fn skip(&mut self, n: usize) -> Option<()> {
+        self.at = self.at.checked_add(n)?;
+        (self.at <= self.d.len()).then_some(())
+    }
+    fn u8(&mut self) -> Option<u8> {
+        let v = *self.d.get(self.at)?;
+        self.at += 1;
+        Some(v)
+    }
+    fn u16(&mut self) -> Option<u16> {
+        let b = self.d.get(self.at..self.at + 2)?;
+        self.at += 2;
+        Some(u16::from_le_bytes(b.try_into().ok()?))
+    }
+    fn u32(&mut self) -> Option<u32> {
+        let b = self.d.get(self.at..self.at + 4)?;
+        self.at += 4;
+        Some(u32::from_le_bytes(b.try_into().ok()?))
+    }
+    fn uleb(&mut self) -> Option<u64> {
+        let (mut v, mut shift) = (0u64, 0u32);
+        loop {
+            let b = self.u8()?;
+            v |= u64::from(b & 0x7f).checked_shl(shift)?;
+            if b & 0x80 == 0 {
+                return Some(v);
+            }
+            shift += 7;
+            if shift > 63 {
+                return None;
+            }
+        }
+    }
+    fn sleb(&mut self) -> Option<i64> {
+        let (mut v, mut shift) = (0i64, 0u32);
+        loop {
+            let b = self.u8()?;
+            v |= i64::from(b & 0x7f).checked_shl(shift)?;
+            shift += 7;
+            if b & 0x80 == 0 {
+                if shift < 64 && b & 0x40 != 0 {
+                    v |= -1i64 << shift;
+                }
+                return Some(v);
+            }
+            if shift > 63 {
+                return None;
+            }
+        }
+    }
+    fn cstr(&mut self) -> Option<&'a str> {
+        let rest = self.d.get(self.at..)?;
+        let end = rest.iter().position(|&b| b == 0)?;
+        self.at += end + 1;
+        std::str::from_utf8(&rest[..end]).ok()
+    }
+}

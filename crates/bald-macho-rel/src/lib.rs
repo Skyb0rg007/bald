@@ -741,7 +741,7 @@ pub fn write(
         //
         // Three N_SO entries open a unit, as ld64 writes them: an empty one,
         // then the directory (trailing slash included), then the base name.
-        let src = bald_macho_input::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
+        let src = bald_macho_debug::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
         syms.push(Nlist64 {
             n_strx: 0,
             n_type: N_SO,
@@ -775,8 +775,8 @@ pub fn write(
         // ld64 uses to detect a stale object; 0 disables that check, which is
         // what keeps the output reproducible.
         let oso = oso_cwd.as_deref().map_or_else(
-            || bald_macho_input::oso_path(&obj.name),
-            |cwd| bald_macho_input::oso_path_from_cwd(&obj.name, cwd),
+            || bald_macho_debug::oso_path(&obj.name),
+            |cwd| bald_macho_debug::oso_path_from_cwd(&obj.name, cwd),
         );
         let strx = strtab.intern(oso.as_bytes());
         syms.push(Nlist64 {

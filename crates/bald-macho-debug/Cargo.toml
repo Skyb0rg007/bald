@@ -1,0 +1,7 @@
+[package]
+name = "bald-macho-debug"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-macho-input = { path = "../bald-macho-input" }

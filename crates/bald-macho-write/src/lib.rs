@@ -236,7 +236,7 @@ pub fn build_symtab(input: &SymtabInputs<'_, '_>) -> BuiltSymtab {
             }
             // Where the compile unit says it came from; the object's own path
             // is a serviceable stand-in when the DWARF cannot be read.
-            let src = bald_macho_input::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
+            let src = bald_macho_debug::dwarf_source_path(obj).unwrap_or_else(|| obj.name.clone());
             push(
                 &mut nlists,
                 &mut strtab,
@@ -250,8 +250,8 @@ pub fn build_symtab(input: &SymtabInputs<'_, '_>) -> BuiltSymtab {
             // timestamp ld64 uses to detect a stale object; 0 disables that
             // check, which is what keeps the output reproducible.
             let oso = oso_cwd.as_deref().map_or_else(
-                || bald_macho_input::oso_path(&obj.name),
-                |cwd| bald_macho_input::oso_path_from_cwd(&obj.name, cwd),
+                || bald_macho_debug::oso_path(&obj.name),
+                |cwd| bald_macho_debug::oso_path_from_cwd(&obj.name, cwd),
             );
             let strx = intern(&mut strtab, &mut interned, oso.as_bytes());
             nlists.push(Nlist64 {

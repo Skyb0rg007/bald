@@ -399,6 +399,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-debug"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-input",
+]
+
+[[package]]
 name = "bald-macho-driver"
 version = "0.1.0"
 dependencies = [
@@ -428,6 +435,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-fat"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho",
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-macho-icf"
 version = "0.1.0"
 dependencies = [
@@ -442,6 +458,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-fat",
  "bytemuck",
  "memchr",
 ]
@@ -481,6 +498,7 @@ dependencies = [
  "anyhow",
  "bald-macho",
  "bald-macho-core",
+ "bald-macho-debug",
  "bald-macho-icf",
  "bald-macho-input",
  "bytemuck",
@@ -547,6 +565,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-commands",
  "bald-macho-core",
+ "bald-macho-debug",
  "bald-macho-input",
  "bald-macho-unwind-write",
  "rustc-hash",

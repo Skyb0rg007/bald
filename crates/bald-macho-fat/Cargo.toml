@@ -1,0 +1,9 @@
+[package]
+name = "bald-macho-fat"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+bald-macho = { path = "../bald-macho" }
