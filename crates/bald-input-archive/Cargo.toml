@@ -1,0 +1,10 @@
+[package]
+name = "bald-input-archive"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+bald-input-load = { path = "../bald-input-load" }
+bald-input-storage = { path = "../bald-input-storage" }

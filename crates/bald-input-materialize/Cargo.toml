@@ -1,0 +1,13 @@
+[package]
+name = "bald-input-materialize"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+bald-dynamic = { path = "../bald-dynamic" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-scan = { path = "../bald-input-scan" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }

@@ -1,0 +1,13 @@
+[package]
+name = "bald-input-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+rustc-hash.workspace = true
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf = { path = "../bald-elf" }
+bald-input-name = { path = "../bald-input-name" }
+bald-input-storage = { path = "../bald-input-storage" }

@@ -1,0 +1,18 @@
+[package]
+name = "bald-input-parse"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+miniz_oxide.workspace = true
+rustc-hash.workspace = true
+ruzstd.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input-cache = { path = "../bald-input-cache" }
+bald-input-elf32 = { path = "../bald-input-elf32" }
+bald-input-name = { path = "../bald-input-name" }
+bald-input-scan = { path = "../bald-input-scan" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }

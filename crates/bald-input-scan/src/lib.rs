@@ -1,0 +1,339 @@
+use anyhow::{Context, Result, bail};
+
+use bald_elf::*;
+use bald_input_elf32 as elf32;
+use bald_input_name::{c_str_hash2, name_bytes_hash, name_confirm};
+use bald_input_storage::{arena_slice_uninit, arena_slice_zeroed};
+use bald_input_types::{GsymMeta, LazySym};
+
+pub fn is_bitcode(data: &[u8]) -> bool {
+    data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
+}
+
+/// GCC's slim-LTO proxy ELF symbol table contains only `__gnu_lto_slim`.
+/// The real linker-visible symbols live in `.gnu.lto_.symtab.*`, encoded as
+/// two NUL-terminated strings (name and COMDAT key) followed by kind,
+/// visibility, size, and slot fields. Decode the subset archive extraction
+/// needs. Returning `None` is deliberate: an unfamiliar future encoding must
+/// make early LTO extraction fail closed rather than discard a live member.
+fn scan_gcc_lto_symbols(data: &'static [u8]) -> Option<(&'static [LazySym], &'static [GsymMeta])> {
+    const RECORD_TAIL: usize = 1 + 1 + 8 + 4;
+    const DEF: u8 = 0;
+    const WEAK_DEF: u8 = 1;
+    const UNDEF: u8 = 2;
+    const WEAK_UNDEF: u8 = 3;
+    const COMMON: u8 = 4;
+
+    let next = |pos: &mut usize| -> Option<(&'static [u8], u8)> {
+        let rest = data.get(*pos..)?;
+        let name_len = rest.iter().position(|&byte| byte == 0)?;
+        let name = &rest[..name_len];
+        *pos = pos.checked_add(name_len + 1)?;
+        let rest = data.get(*pos..)?;
+        let comdat_len = rest.iter().position(|&byte| byte == 0)?;
+        *pos = pos.checked_add(comdat_len + 1)?;
+        let tail = data.get(*pos..pos.checked_add(RECORD_TAIL)?)?;
+        let kind = tail[0];
+        if kind > COMMON {
+            return None;
+        }
+        *pos += RECORD_TAIL;
+        Some((name, kind))
+    };
+
+    // Validate and count first so the metadata can use the same arena-backed,
+    // exactly-sized representation as ordinary object summaries.
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    while pos < data.len() {
+        next(&mut pos)?;
+        count += 1;
+    }
+    let meta = arena_slice_zeroed::<GsymMeta>(count);
+    let syms = arena_slice_uninit::<LazySym>(count);
+    pos = 0;
+    for (row, slot) in meta.iter_mut().zip(syms.iter_mut()) {
+        let (name, kind) = next(&mut pos)?;
+        let h = name_bytes_hash(name);
+        let c = name_confirm(name);
+        *row = GsymMeta {
+            len: name.len() as u32,
+            _pad: 0,
+            h,
+            c,
+        };
+        slot.write(match kind {
+            DEF => LazySym::StrongDef(name),
+            WEAK_DEF => LazySym::Def(name),
+            UNDEF => LazySym::StrongUndef(name),
+            WEAK_UNDEF => LazySym::WeakUndef(name),
+            COMMON => LazySym::Common(name),
+            _ => unreachable!(),
+        });
+    }
+    // SAFETY: the validation pass counted exactly `count` records, and the
+    // second pass initialized one slot for every metadata row.
+    let syms = unsafe { std::slice::from_raw_parts(syms.as_ptr().cast::<LazySym>(), syms.len()) };
+    Some((syms, meta))
+}
+
+/// Unaligned symbol summary scan of a relocatable object. Only reads the
+/// fields the extraction fixpoint needs; full validation happens later in
+/// ObjectFile::parse for members that actually join the link.
+pub fn scan_lazy_symbols(name: &str, data: &'static [u8]) -> Result<Vec<LazySym>> {
+    Ok(scan_member(name, data)?.0)
+}
+
+/// Archive-member probe: returns the extraction-fixpoint symbol summary,
+/// row-aligned parser-native metadata, and whether the member is LTO input
+/// (bitcode, or ELF carrying `.gnu.lto_*` sections), plus whether an LTO
+/// summary was understood,
+/// discovered in one walk over the section headers. ELF LTO members retain
+/// GCC's real IR summary so archive reachability can be decided before the
+/// plugin is asked to compile them. Raw LLVM bitcode and unknown future LTO
+/// encodings return an unknown summary so the caller can fail closed.
+pub fn scan_member(
+    name: &str,
+    data: &'static [u8],
+) -> Result<(Vec<LazySym>, &'static [GsymMeta], bool, bool)> {
+    let (syms, meta, lto, summary_known) = scan_member_retained(name, data)?;
+    Ok((syms.to_vec(), meta, lto, summary_known))
+}
+
+/// Internal archive-member probe whose immutable summary already has the
+/// process lifetime required by `MemberUnit` and `LtoUnit`.
+pub fn scan_member_retained(
+    name: &str,
+    data: &'static [u8],
+) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
+    validate_elf64_section_table(name, data)?;
+    scan_member_impl(name, data, true)
+}
+
+/// Scan the proxy ELF symbols of a fat LTO object that the plugin declined,
+/// rather than its IR symbols. These rows must remain parallel to the ELF
+/// symbol table because full parsing can reuse them.
+pub fn scan_elf_member(
+    name: &str,
+    data: &'static [u8],
+) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
+    validate_elf64_section_table(name, data)?;
+    scan_member_impl(name, data, false)
+}
+
+/// Validate the fixed-width ELF64 section-table contract outside the parser's
+/// profile-hot control-flow graph. The committed profile remains applicable
+/// to valid files while every object, including a lazy archive member, passes
+/// through this common gate before a 64-byte `Shdr` cast or bytewise walk.
+#[inline(never)]
+pub fn validate_elf64_section_table(name: &str, data: &[u8]) -> Result<()> {
+    if data.len() >= std::mem::size_of::<Ehdr>()
+        && data[..4] == ELF_MAGIC
+        && data[4] == ELFCLASS64
+        && data[5] == ELFDATA2LSB
+    {
+        let shoff = u64::from_le_bytes(data[0x28..0x30].try_into().unwrap());
+        let shentsize = u16::from_le_bytes(data[0x3a..0x3c].try_into().unwrap());
+        if !valid_section_header_entsize(shoff, shentsize) {
+            bail!(
+                "{name}: invalid ELF64 section header entry size {shentsize} (expected {})",
+                std::mem::size_of::<Shdr>()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn scan_member_impl(
+    name: &str,
+    data: &'static [u8],
+    prefer_lto_symbols: bool,
+) -> Result<(&'static [LazySym], &'static [GsymMeta], bool, bool)> {
+    // The summary reads the same tables the parser does, so a 32-bit member
+    // is widened here too — and the widened bytes are what a later full
+    // parse of the same member sees, since it goes through the same door.
+    let data = if elf32::is_elf32(data) {
+        elf32::widen(name, data)?
+    } else {
+        data
+    };
+    let rd_u16 = |off: usize| -> Result<u16> {
+        data.get(off..off + 2)
+            .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
+            .with_context(|| format!("{name}: truncated"))
+    };
+    // `let ... else` rather than `with_context`: the receiver is an Option, so
+    // there is no source error to preserve, and anyhow's Context conversion
+    // carries success-path code that this closure pays several times per
+    // archive member. The message is unchanged.
+    let rd_u64 = |off: usize| -> Result<u64> {
+        let Some(b) = data.get(off..off + 8) else {
+            bail!("{name}: truncated");
+        };
+        Ok(u64::from_le_bytes(b.try_into().unwrap()))
+    };
+
+    if is_bitcode(data) {
+        return Ok((&[], &[], true, false));
+    }
+    if data.len() < 64 || data[..4] != ELF_MAGIC {
+        bail!("{name}: not an ELF object");
+    }
+    let shoff = rd_u64(0x28)? as usize;
+    // e_shnum == 0 means the real count is in section 0's sh_size (the
+    // >64k-section extension) — same rule the full parse applies; without
+    // it a giant member would summarize as having no symbols and surface
+    // as a misleading "undefined symbol" instead of the real diagnostic.
+    let mut shnum = rd_u16(0x3c)? as usize;
+    if shnum == 0 && shoff != 0 {
+        // checked: a garbage e_shoff near usize::MAX must fail like any
+        // truncated read, not wrap around (debug builds panic on the
+        // overflow; release would alias a bogus low offset).
+        let ext = shoff
+            .checked_add(0x20)
+            .ok_or_else(|| anyhow::anyhow!("{name}: e_shoff overflows"))?;
+        shnum = rd_u64(ext)? as usize;
+    }
+    let shstrndx = rd_u16(0x3e)? as usize;
+
+    // Bound the section-header table once so each 64-byte header can be read
+    // as a fixed-size array without per-field bounds checks (see the symbol
+    // loop below for the same idea).
+    let Some(sh_bytes) = shnum
+        .checked_mul(64)
+        .and_then(|n| shoff.checked_add(n))
+        .and_then(|end| data.get(shoff..end))
+    else {
+        bail!("{name}: section headers out of bounds");
+    };
+    let shdr = |i: usize| -> &[u8; 64] { sh_bytes[i * 64..i * 64 + 64].try_into().unwrap() };
+
+    // Section-name string table, for the `.gnu.lto_*` probe. Best-effort: a
+    // missing or broken table just means "not LTO", as in `is_lto_bytes`.
+    let shstr: &[u8] = if shstrndx < shnum {
+        let ssh = shdr(shstrndx);
+        let off = u64::from_le_bytes(ssh[24..32].try_into().unwrap()) as usize;
+        let size = u64::from_le_bytes(ssh[32..40].try_into().unwrap()) as usize;
+        off.checked_add(size)
+            .and_then(|end| data.get(off..end))
+            .unwrap_or(&[])
+    } else {
+        &[]
+    };
+
+    // One walk over the headers: spot `.gnu.lto_*` sections (LTO input) and
+    // find the symbol table. The summary is still collected for an LTO
+    // object — a fat LTO member the plugin declines joins the extraction
+    // fixpoint like any other member.
+    let mut lto = false;
+    let mut lto_symtab = None;
+    let mut symtab_shndx = None;
+    for i in 0..shnum {
+        let sh = shdr(i);
+        let name_off = u32::from_le_bytes([sh[0], sh[1], sh[2], sh[3]]) as usize;
+        if let Some(rest) = shstr.get(name_off..) {
+            if !lto && rest.starts_with(b".gnu.lto_") {
+                lto = true;
+            }
+            if prefer_lto_symbols
+                && lto_symtab.is_none()
+                && (rest.starts_with(b".gnu.lto_.symtab\0")
+                    || rest.starts_with(b".gnu.lto_.symtab."))
+            {
+                let off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
+                let size = u64::from_le_bytes(sh[32..40].try_into().unwrap()) as usize;
+                lto_symtab = off.checked_add(size).and_then(|end| data.get(off..end));
+            }
+        }
+        if symtab_shndx.is_none() && u32::from_le_bytes([sh[4], sh[5], sh[6], sh[7]]) == SHT_SYMTAB
+        {
+            symtab_shndx = Some(i);
+        }
+    }
+
+    if lto
+        && prefer_lto_symbols
+        && let Some(summary) = lto_symtab.and_then(scan_gcc_lto_symbols)
+    {
+        return Ok((summary.0, summary.1, true, true));
+    }
+
+    let mut syms: &'static [LazySym] = &[];
+    let mut meta: &'static [GsymMeta] = &[];
+    if let Some(i) = symtab_shndx {
+        let sh = shdr(i);
+        let sym_off = u64::from_le_bytes(sh[24..32].try_into().unwrap()) as usize;
+        let sym_count = (u64::from_le_bytes(sh[32..40].try_into().unwrap()) / 24) as usize;
+        let first_global = u32::from_le_bytes(sh[44..48].try_into().unwrap()) as usize;
+        // The whole symbol table must fit in the member, or a malformed
+        // sh_size would drive `reserve` (below) into a multi-terabyte
+        // allocation that aborts the process instead of erroring.
+        if sym_count
+            .checked_mul(24)
+            .and_then(|n| sym_off.checked_add(n))
+            .is_none_or(|end| end > data.len())
+        {
+            bail!("{name}: symbol table out of bounds");
+        }
+        let strtab_idx = u32::from_le_bytes([sh[40], sh[41], sh[42], sh[43]]) as usize;
+        if strtab_idx >= shnum {
+            bail!("{name}: symbol table string-table index out of range");
+        }
+        let ssh = shdr(strtab_idx);
+        let str_off = u64::from_le_bytes(ssh[24..32].try_into().unwrap()) as usize;
+        let str_size = u64::from_le_bytes(ssh[32..40].try_into().unwrap()) as usize;
+        let strtab = str_off
+            .checked_add(str_size)
+            .and_then(|end| data.get(str_off..end))
+            .with_context(|| format!("{name}: bad strtab"))?;
+
+        // The symbol table is now known to lie within `data`, so slice it once
+        // and read fields out of fixed-size arrays. `chunks_exact(24)` yields
+        // exactly-24-byte slices; the `&[u8; 24]` cast turns every field access
+        // below into a compile-time-checked array index, eliding the per-field
+        // slice bounds checks the byte-at-offset reads incurred. This loop runs
+        // over the globals of every archive member, so the saving compounds.
+        let symtab = &data[sym_off..sym_off + sym_count * 24];
+        let nglobals = sym_count.saturating_sub(first_global);
+        let sym_slots = arena_slice_uninit::<LazySym>(nglobals);
+        let globals = arena_slice_zeroed::<GsymMeta>(nglobals);
+        for (gi, e) in symtab.chunks_exact(24).skip(first_global).enumerate() {
+            let e: &[u8; 24] = e.try_into().unwrap();
+            let st_name = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
+            let st_info = e[4];
+            let st_shndx = u16::from_le_bytes([e[6], e[7]]);
+            // Find the NUL and build both hashes in the summary's first walk.
+            // Resolution and any later full parse consume these exact bits.
+            let (nm, h, c) = c_str_hash2(strtab, st_name);
+            globals[gi] = GsymMeta {
+                len: nm.len() as u32,
+                _pad: 0,
+                h,
+                c,
+            };
+            let binding = st_info >> 4;
+            let summary = if st_shndx == SHN_UNDEF {
+                if binding == STB_WEAK {
+                    LazySym::WeakUndef(nm)
+                } else {
+                    LazySym::StrongUndef(nm)
+                }
+            } else if st_shndx == SHN_COMMON {
+                LazySym::Common(nm)
+            } else if binding == STB_WEAK {
+                LazySym::Def(nm)
+            } else {
+                LazySym::StrongDef(nm)
+            };
+            sym_slots[gi].write(summary);
+        }
+        // SAFETY: `chunks_exact(24)` has `sym_count` entries, skipping the
+        // clamped `first_global` leaves exactly `nglobals`, and the loop
+        // initialized the correspondingly indexed slot on every iteration.
+        syms = unsafe {
+            std::slice::from_raw_parts(sym_slots.as_ptr().cast::<LazySym>(), sym_slots.len())
+        };
+        meta = globals;
+    }
+    Ok((syms, meta, lto, !lto || !prefer_lto_symbols))
+}

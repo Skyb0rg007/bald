@@ -1,0 +1,9 @@
+[package]
+name = "bald-input-cache-fingerprint"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rustc-hash.workspace = true
+bald-elf = { path = "../bald-elf" }
+bald-input-types = { path = "../bald-input-types" }

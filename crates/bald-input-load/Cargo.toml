@@ -1,0 +1,13 @@
+[package]
+name = "bald-input-load"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+memmap2.workspace = true
+rustc-hash.workspace = true
+bald-input-cache = { path = "../bald-input-cache" }
+bald-input-name = { path = "../bald-input-name" }
+bald-input-storage = { path = "../bald-input-storage" }

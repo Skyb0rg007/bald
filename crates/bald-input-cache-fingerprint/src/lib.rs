@@ -1,0 +1,697 @@
+use bald_elf::Arch;
+
+fn rd_u64(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+}
+
+fn rd_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+pub fn probe_hash(bytes: &[u8]) -> u64 {
+    const PRIME: u64 = 0x0000_0100_0000_01B3;
+    let rd = |w: &[u8]| u64::from_le_bytes(w.try_into().unwrap());
+    let mut h: [u64; 3] = [
+        0x243F_6A88_85A3_08D3,
+        0x1319_8A2E_0370_7344,
+        0xA409_3822_299F_31D0,
+    ];
+    let mut triples = bytes.chunks_exact(24);
+    for t in &mut triples {
+        h[0] = (h[0] ^ rd(&t[0..8])).wrapping_mul(PRIME);
+        h[1] = (h[1] ^ rd(&t[8..16])).wrapping_mul(PRIME);
+        h[2] = (h[2] ^ rd(&t[16..24])).wrapping_mul(PRIME);
+    }
+    let rem = triples.remainder();
+    let mut lane = 0;
+    let mut off = 0;
+    while off + 8 <= rem.len() {
+        h[lane] = (h[lane] ^ rd(&rem[off..off + 8])).wrapping_mul(PRIME);
+        off += 8;
+        lane += 1;
+    }
+    if off < rem.len() {
+        let mut buf = [0u8; 8];
+        buf[..rem.len() - off].copy_from_slice(&rem[off..]);
+        h[lane] = (h[lane] ^ u64::from_le_bytes(buf)).wrapping_mul(PRIME);
+    }
+    let mut acc = bytes.len() as u64;
+    for lane in h {
+        acc = (acc ^ lane).wrapping_mul(PRIME);
+        acc ^= acc >> 32;
+    }
+    acc
+}
+
+/// Window a relocation may have rewritten: relaxations touch a few bytes
+/// before the reloc (opcode/modrm rewrites reach back 4; TLS sequences 8
+/// is safe) and up to 16 after (12-byte TLS rewrite + trailing imm32).
+pub fn win_range(off: usize, len: usize) -> (usize, usize) {
+    (
+        off.saturating_sub(8).min(len),
+        (off.saturating_add(16)).min(len),
+    )
+}
+
+const SHT_RELA_: u32 = 4;
+const SHT_NOBITS_: u32 = 8;
+
+/// Per-section eligibility for content drift. Ineligible kinds either feed
+/// link decisions bytewise (symtab, strtab, relas, groups, notes, merge
+/// fragments, eh_frame) or are transformed on copy (compressed).
+fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
+    const SHT_SYMTAB_: u32 = 2;
+    const SHT_STRTAB_: u32 = 3;
+    const SHT_REL_: u32 = 9;
+    const SHT_GROUP_: u32 = 17;
+    const SHT_NOTE_: u32 = 7;
+    const SHF_MERGE_: u64 = 0x10;
+    const SHF_COMPRESSED_: u64 = 0x800;
+    !(matches!(sh_type, SHT_SYMTAB_ | SHT_STRTAB_ | SHT_RELA_ | SHT_REL_ | SHT_GROUP_ | SHT_NOTE_)
+        || sh_type >= 0x7000_0000 // processor-specific (attributes etc.)
+        || sh_flags & (SHF_MERGE_ | SHF_COMPRESSED_) != 0
+        || name == b".eh_frame")
+}
+
+pub struct SecFp {
+    pub sechash: u64,
+    pub winhash: u64,
+    pub eligible: bool,
+    /// True iff the layout pads this section to its incremental slot.
+    pub pad: bool,
+    /// File range of the section's bytes (0,0 for NOBITS/empty).
+    pub off: usize,
+    pub size: usize,
+    /// File range of the section's SHT_RELA table, if any.
+    pub rela: Option<(usize, usize)>,
+}
+
+/// One FDE's pc_range field in an input .eh_frame section.
+/// One FDE record's boundaries in an input .eh_frame section.
+#[derive(Clone, Copy, PartialEq)]
+pub struct FdeRec {
+    /// Section-relative offset of the record (its length field).
+    pub in_off: u32,
+    /// Total record length INCLUDING the 4-byte length field.
+    pub len: u32,
+}
+
+pub struct EhFp {
+    pub shndx: u32,
+    /// Hash over the record STRUCTURE — kind, offset, and length of every
+    /// record — plus each CIE's full bytes. FDE bodies may drift freely
+    /// (pc_range, CFI advance deltas, padding): the patch copies them
+    /// wholesale and restores the linker-written fields. Anything
+    /// structural must be byte-stable or the section is opaque.
+    pub struct_hash: u64,
+    pub fdes: Vec<FdeRec>,
+}
+
+/// Minimal .eh_frame walk: record boundaries and kinds only. The output's
+/// FDE bytes are the input's verbatim except the CIE-pointer field and
+/// relocated fields, so the patcher never needs to interpret DWARF —
+/// anything surprising returns None and the section is treated as opaque
+/// (drift -> full link).
+pub fn eh_records(sec: &[u8]) -> Option<(u64, Vec<FdeRec>)> {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    let mut fdes = Vec::new();
+    let mut pos = 0usize;
+    while pos + 4 <= sec.len() {
+        let len = rd_u32(sec, pos) as usize;
+        if len == 0 {
+            break; // terminator
+        }
+        if len == u32::MAX as usize || pos + 4 + len > sec.len() || len < 4 {
+            return None;
+        }
+        let end = pos + 4 + len;
+        let is_cie = rd_u32(sec, pos + 4) == 0;
+        h = fnv1a_bytes(h ^ (pos as u64) ^ ((end as u64) << 32), &[is_cie as u8]);
+        if is_cie {
+            h = fnv1a_bytes(h, &sec[pos..end]);
+        } else {
+            fdes.push(FdeRec {
+                in_off: pos as u32,
+                len: (4 + len) as u32,
+            });
+        }
+        pos = end;
+    }
+    Some((h, fdes))
+}
+
+pub struct Fingerprint {
+    pub arch: Arch,
+    pub shdr_hash: u64,
+    pub strtab_hash: u64,
+    /// Symtab hash with every entry's st_size field zeroed: st_size is the
+    /// one symtab field a pure body edit changes (the function's size), so
+    /// it is compared per symbol instead.
+    pub masked_symtab_hash: u64,
+    /// Section index of the symtab (u32::MAX if absent).
+    pub symtab_idx: u32,
+    /// Every symbol's st_size, saturated to u32.
+    pub sym_sizes: Vec<u32>,
+    /// The (single) .eh_frame section's patchable view, when parseable.
+    pub eh: Option<EhFp>,
+    pub secs: Vec<SecFp>,
+    /// For each section that IS an SHT_RELA table: the section it
+    /// relocates (u32::MAX otherwise). A rela section's drift is judged by
+    /// its TARGET's verdict — a resize validates the rela pairwise.
+    pub rela_target: Vec<u32>,
+}
+
+pub fn sorted_rela_offsets(rela_bytes: &[u8]) -> Vec<usize> {
+    let mut offs: Vec<usize> = rela_bytes
+        .chunks_exact(24)
+        .map(|r| rd_u64(r, 0) as usize)
+        .collect();
+    offs.sort_unstable();
+    offs
+}
+
+fn fnv1a_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+/// Raw shdr walk (no ObjectFile): offsets per the ELF64 layout. Returns
+/// None on anything malformed or non-ET_REL, or on riscv (whose relaxation
+/// deletes bytes and breaks the fixed-slot patch model). The cached
+/// architecture is compared explicitly before any patch judgment, and the
+/// relocation transplant / eh_frame allowlists below are architecture-aware.
+pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
+    if data.len() < 0x40 || &data[..4] != b"\x7fELF" || data[4] != 2 || data[5] != 1 {
+        return None;
+    }
+    let e_type = u16::from_le_bytes([data[16], data[17]]);
+    let e_machine = u16::from_le_bytes([data[18], data[19]]);
+    let arch = Arch::from_machine(e_machine)?;
+    // Not ET_REL, or an architecture the in-place patch path does not
+    // handle: riscv relaxation deletes bytes, and i386 arrives here widened
+    // from ELF32, so its cached fingerprint would describe a file that is
+    // not on disk.
+    if e_type != 1 || matches!(arch, Arch::Riscv64 | Arch::X86) {
+        return None;
+    }
+    let shoff = rd_u64(data, 0x28) as usize;
+    let shnum = u16::from_le_bytes([data[0x3c], data[0x3d]]) as usize;
+    let shstrndx = u16::from_le_bytes([data[0x3e], data[0x3f]]) as usize;
+    let sh_bytes = shnum.checked_mul(64).and_then(|n| shoff.checked_add(n))?;
+    if sh_bytes > data.len() || shstrndx >= shnum {
+        return None;
+    }
+    let shdr = |i: usize| -> &[u8] { &data[shoff + i * 64..shoff + i * 64 + 64] };
+    let sec_range = |i: usize| -> Option<(u32, u64, usize, usize)> {
+        let sh = shdr(i);
+        let sh_type = u32::from_le_bytes(sh[4..8].try_into().unwrap());
+        let sh_flags = rd_u64(sh, 8);
+        let off = rd_u64(sh, 24) as usize;
+        let size = rd_u64(sh, 32) as usize;
+        if sh_type == SHT_NOBITS_ {
+            return Some((sh_type, sh_flags, 0, 0));
+        }
+        if off.checked_add(size)? > data.len() {
+            return None;
+        }
+        Some((sh_type, sh_flags, off, size))
+    };
+    let (_, _, str_off, str_size) = sec_range(shstrndx)?;
+    let shstrtab = &data[str_off..str_off + str_size];
+    let sec_name = |sh: &[u8]| -> &[u8] {
+        let name_off = u32::from_le_bytes(sh[0..4].try_into().unwrap()) as usize;
+        let rest = shstrtab.get(name_off..).unwrap_or(b"");
+        &rest[..rest.iter().position(|&b| b == 0).unwrap_or(rest.len())]
+    };
+    // The symtab: its strtab's hash, a masked (st_size-zeroed) entry hash,
+    // and the per-symbol sizes for the drift check.
+    let mut strtab_hash = 0u64;
+    let mut masked_symtab_hash = 0u64;
+    let mut symtab_idx = u32::MAX;
+    let mut sym_sizes: Vec<u32> = Vec::new();
+    for i in 0..shnum {
+        let sh = shdr(i);
+        if u32::from_le_bytes(sh[4..8].try_into().unwrap()) == 2 {
+            symtab_idx = i as u32;
+            let link = u32::from_le_bytes(sh[40..44].try_into().unwrap()) as usize;
+            if link < shnum {
+                let (_, _, o, n) = sec_range(link)?;
+                strtab_hash = probe_hash(&data[o..o + n]);
+            }
+            let (_, _, o, n) = sec_range(i)?;
+            let mut h = 0xCBF2_9CE4_8422_2325u64;
+            for e in data[o..o + n].chunks_exact(24) {
+                h = fnv1a_bytes(h, &e[0..16]); // name, info, other, shndx, value
+                let size = rd_u64(e, 16);
+                sym_sizes.push(size.min(u32::MAX as u64) as u32);
+            }
+            masked_symtab_hash = h;
+            break;
+        }
+    }
+    // Rela targets: rela_for[i] = index of the SHT_RELA section whose
+    // sh_info names section i, and the reverse map.
+    let mut rela_for: Vec<u32> = vec![u32::MAX; shnum];
+    let mut rela_target: Vec<u32> = vec![u32::MAX; shnum];
+    for (i, target) in rela_target.iter_mut().enumerate() {
+        let sh = shdr(i);
+        if u32::from_le_bytes(sh[4..8].try_into().unwrap()) == SHT_RELA_ {
+            let info = u32::from_le_bytes(sh[44..48].try_into().unwrap()) as usize;
+            if info < shnum {
+                rela_for[info] = i as u32;
+                *target = info as u32;
+            }
+        }
+    }
+    let mut secs = Vec::with_capacity(shnum);
+    for (i, &rela_idx) in rela_for.iter().enumerate() {
+        let sh = shdr(i);
+        let (sh_type, sh_flags, off, size) = sec_range(i)?;
+        let bytes = &data[off..off + size];
+        let sechash = if size == 0 { 0 } else { probe_hash(bytes) };
+        let mut rela = None;
+        let winhash = if rela_idx != u32::MAX && size > 0 {
+            let (_, _, ro, rn) = sec_range(rela_idx as usize)?;
+            rela = Some((ro, rn));
+            let mut h = 0xCBF2_9CE4_8422_2325u64;
+            for o in sorted_rela_offsets(&data[ro..ro + rn]) {
+                let (lo, hi) = win_range(o, size);
+                h = fnv1a_bytes(h ^ (o as u64), &bytes[lo..hi]);
+            }
+            h
+        } else {
+            0
+        };
+        secs.push(SecFp {
+            sechash,
+            winhash,
+            eligible: drift_eligible(sh_type, sh_flags, sec_name(sh)),
+            // Mirrors the layout's incremental_pad_eligible exactly: the out
+            // name starts with ".text" iff the input name does (output_name
+            // either collapses ".text.*" to ".text" or keeps the input name
+            // verbatim), so this input-side predicate identifies precisely
+            // the sections the layout padded to a slot. Size drift is only
+            // sound where that slack actually exists.
+            pad: sh_type == 1 && sh_flags & 4 != 0 && sec_name(sh).starts_with(b".text"),
+            off,
+            size,
+            rela,
+        });
+    }
+    // Masked section-header hash: EXCLUDES each entry's sh_offset and
+    // sh_size (bytes 24..40) so a size-drifting section — which shifts its
+    // own size and every later section's file offset — doesn't change the
+    // hash. Sizes are compared explicitly per section instead; everything
+    // else (names, types, flags, links, alignments, entsizes, the section
+    // COUNT) must still match exactly.
+    let mut sh = 0xCBF2_9CE4_8422_2325u64;
+    for i in 0..shnum {
+        let e = &data[shoff + i * 64..shoff + i * 64 + 64];
+        sh = fnv1a_bytes(sh, &e[0..24]);
+        sh = fnv1a_bytes(sh, &e[40..64]);
+    }
+    // The .eh_frame section (exactly one, named exactly): record layout.
+    let mut eh = None;
+    let mut eh_count = 0;
+    for i in 0..shnum {
+        let sh = shdr(i);
+        if sec_name(sh) == b".eh_frame" {
+            eh_count += 1;
+            let (sh_type, _, off, size) = sec_range(i)?;
+            if sh_type != 1 || size == 0 {
+                continue;
+            }
+            if let Some((struct_hash, fdes)) = eh_records(&data[off..off + size]) {
+                eh = Some(EhFp {
+                    shndx: i as u32,
+                    struct_hash,
+                    fdes,
+                });
+            }
+        }
+    }
+    if eh_count > 1 {
+        eh = None; // multiple .eh_frame sections: treat as opaque
+    }
+    Some(Fingerprint {
+        arch,
+        shdr_hash: sh,
+        strtab_hash,
+        masked_symtab_hash,
+        symtab_idx,
+        sym_sizes,
+        eh,
+        secs,
+        rela_target,
+    })
+}
+
+/// Patch blob v2: header (u32 nsec, u32 njobs, u64 masked_shdr_hash,
+/// u64 strtab_hash, u8 incremental, u8 flags+arch, pad to 32), then flags u8[nsec]
+/// (bit0 eligible) pad8, sizes u32[nsec] pad8, sechash u64[nsec],
+/// winhash u64[nsec], rela_off u32[nsec] pad8 (blob-relative, 0 = no
+/// snapshot), rela_len u32[nsec] pad8, jobs (u32 shndx, u32 pad,
+/// u64 out_off, u64 size), then 8-aligned rela snapshots. Snapshots are
+/// recorded only for eligible sections under --incremental: the
+/// size-drift patcher needs the OLD relocation records (offsets, infos,
+/// addends) to transplant values, and the old object is gone by then.
+pub fn snapshot_len(fp: &Fingerprint, incremental: bool) -> usize {
+    if !incremental {
+        return 0;
+    }
+    fp.secs
+        .iter()
+        .filter(|s| s.eligible && s.rela.is_some())
+        .map(|s| s.rela.unwrap().1.next_multiple_of(8))
+        .sum()
+}
+
+pub fn patch_blob_len(
+    fp: &Fingerprint,
+    njobs: usize,
+    nslots: usize,
+    ndynslots: usize,
+    incremental: bool,
+) -> usize {
+    let nsec = fp.secs.len();
+    let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
+    let nfdes = if incremental {
+        fp.eh.as_ref().map_or(0, |e| e.fdes.len())
+    } else {
+        0
+    };
+    80 + nsec.next_multiple_of(8)               // flags
+        + (nsec * 4).next_multiple_of(8)        // sizes
+        + nsec * 16                             // sechash + winhash
+        + 2 * (nsec * 4).next_multiple_of(8)    // rela_off + rela_len
+        + (nsyms * 4).next_multiple_of(8)       // sym_size
+        + nslots * 8                            // (in_idx, out_entry)
+        + ndynslots * 8                         // (in_idx, out_dynsym_entry)
+        + nfdes * 16                            // FDE records
+        + njobs * 24
+        + snapshot_len(fp, incremental)
+}
+
+pub struct PatchBlobInputs<'a> {
+    pub fingerprint: &'a Fingerprint,
+    pub jobs: &'a [(u32, u64, u64)],
+    pub symtab_slots: &'a [(u32, u32)],
+    pub dynsym_slots: &'a [(u32, u32)],
+    pub fde_slots: &'a [(u32, u64)],
+    pub incremental: bool,
+    pub data: &'a [u8],
+    pub has_dynsym: bool,
+    pub symtab_off: u64,
+    pub dynsym_off: u64,
+}
+
+pub fn encode_patch_blob(input: &PatchBlobInputs<'_>, buf: &mut [u8]) {
+    let &PatchBlobInputs {
+        fingerprint: fp,
+        jobs,
+        symtab_slots,
+        dynsym_slots,
+        fde_slots,
+        incremental,
+        data,
+        has_dynsym,
+        symtab_off,
+        dynsym_off,
+    } = input;
+    let nsec = fp.secs.len();
+    let nsyms = if incremental { fp.sym_sizes.len() } else { 0 };
+    buf[0..4].copy_from_slice(&(nsec as u32).to_le_bytes());
+    buf[4..8].copy_from_slice(&(jobs.len() as u32).to_le_bytes());
+    buf[8..16].copy_from_slice(&fp.shdr_hash.to_le_bytes());
+    buf[16..24].copy_from_slice(&fp.strtab_hash.to_le_bytes());
+    buf[24] = incremental as u8;
+    let arch_tag = match fp.arch {
+        Arch::X86_64 => 1,
+        Arch::Aarch64 => 2,
+        // Only the two architectures the incremental patch path supports get
+        // here; the others are turned away before a fingerprint is written.
+        Arch::Riscv64 | Arch::X86 => {
+            unreachable!("only x86-64 and aarch64 fingerprints are written")
+        }
+    };
+    buf[25] = has_dynsym as u8 | arch_tag << 1;
+    buf[26..28].copy_from_slice(&(fp.symtab_idx.min(u16::MAX as u32) as u16).to_le_bytes());
+    buf[28..32].copy_from_slice(&(nsyms as u32).to_le_bytes());
+    buf[32..36].copy_from_slice(&(symtab_slots.len() as u32).to_le_bytes());
+    buf[36..44].copy_from_slice(&symtab_off.to_le_bytes());
+    buf[44..48].copy_from_slice(&(dynsym_slots.len() as u32).to_le_bytes());
+    buf[48..56].copy_from_slice(&fp.masked_symtab_hash.to_le_bytes());
+    let nfdes = if incremental {
+        fp.eh.as_ref().map_or(0, |e| e.fdes.len())
+    } else {
+        0
+    };
+    if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
+        buf[56..64].copy_from_slice(&eh.struct_hash.to_le_bytes());
+        buf[64..68].copy_from_slice(&eh.shndx.to_le_bytes());
+        buf[68..72].copy_from_slice(&(nfdes as u32).to_le_bytes());
+    } else {
+        buf[64..68].copy_from_slice(&u32::MAX.to_le_bytes());
+    }
+    buf[72..80].copy_from_slice(&dynsym_off.to_le_bytes());
+    let mut off = 80;
+    for (i, s) in fp.secs.iter().enumerate() {
+        buf[off + i] = s.eligible as u8 | (s.pad as u8) << 1;
+    }
+    off += nsec.next_multiple_of(8);
+    for s in &fp.secs {
+        buf[off..off + 4].copy_from_slice(&(s.size as u32).to_le_bytes());
+        off += 4;
+    }
+    off = off.next_multiple_of(8);
+    for s in &fp.secs {
+        buf[off..off + 8].copy_from_slice(&s.sechash.to_le_bytes());
+        off += 8;
+    }
+    for s in &fp.secs {
+        buf[off..off + 8].copy_from_slice(&s.winhash.to_le_bytes());
+        off += 8;
+    }
+    let rela_off_pos = off;
+    off += (nsec * 4).next_multiple_of(8);
+    let rela_len_pos = off;
+    off += (nsec * 4).next_multiple_of(8);
+    for (i, &sz) in fp.sym_sizes.iter().take(nsyms).enumerate() {
+        buf[off + i * 4..off + i * 4 + 4].copy_from_slice(&sz.to_le_bytes());
+    }
+    off = (off + nsyms * 4).next_multiple_of(8);
+    for &(in_idx, out_entry) in symtab_slots {
+        buf[off..off + 4].copy_from_slice(&in_idx.to_le_bytes());
+        buf[off + 4..off + 8].copy_from_slice(&out_entry.to_le_bytes());
+        off += 8;
+    }
+    for &(in_idx, out_entry) in dynsym_slots {
+        buf[off..off + 4].copy_from_slice(&in_idx.to_le_bytes());
+        buf[off + 4..off + 8].copy_from_slice(&out_entry.to_le_bytes());
+        off += 8;
+    }
+    if let Some(eh) = fp.eh.as_ref().filter(|_| incremental) {
+        for f in &eh.fdes {
+            // Where this FDE landed in the output (u64::MAX = not emitted,
+            // e.g. its function was gc'd), recorded by the write phase.
+            let out_off = fde_slots
+                .iter()
+                .find(|&&(io, _)| io == f.in_off)
+                .map_or(u64::MAX, |&(_, o)| o);
+            buf[off..off + 4].copy_from_slice(&f.in_off.to_le_bytes());
+            buf[off + 4..off + 8].copy_from_slice(&f.len.to_le_bytes());
+            buf[off + 8..off + 16].copy_from_slice(&out_off.to_le_bytes());
+            off += 16;
+        }
+    }
+    for &(shndx, out_off, size) in jobs {
+        buf[off..off + 4].copy_from_slice(&shndx.to_le_bytes());
+        buf[off + 8..off + 16].copy_from_slice(&out_off.to_le_bytes());
+        buf[off + 16..off + 24].copy_from_slice(&size.to_le_bytes());
+        off += 24;
+    }
+    off = off.next_multiple_of(8);
+    for (i, s) in fp.secs.iter().enumerate() {
+        let (ro, rl) = match (incremental && s.eligible, s.rela) {
+            (true, Some((src, len))) => {
+                buf[off..off + len].copy_from_slice(&data[src..src + len]);
+                let here = off;
+                off += len.next_multiple_of(8);
+                (here as u32, len as u32)
+            }
+            _ => (0, 0),
+        };
+        buf[rela_off_pos + i * 4..rela_off_pos + i * 4 + 4].copy_from_slice(&ro.to_le_bytes());
+        buf[rela_len_pos + i * 4..rela_len_pos + i * 4 + 4].copy_from_slice(&rl.to_le_bytes());
+    }
+}
+
+/// A stored FDE record: input boundaries plus where it landed in the output.
+pub struct FdeBlobRec {
+    pub in_off: u32,
+    pub len: u32,
+    /// Output file offset of the FDE record; u64::MAX = not emitted.
+    pub out_off: u64,
+}
+
+pub struct PatchBlobView<'a> {
+    pub arch: Arch,
+    pub shdr_hash: u64,
+    pub strtab_hash: u64,
+    pub incremental: bool,
+    pub has_dynsym: bool,
+    pub symtab_idx: u32,
+    pub masked_symtab_hash: u64,
+    pub out_symtab_off: u64,
+    /// Output file offset of the dynsym (0 = none recorded).
+    pub out_dynsym_off: u64,
+    /// input symbol index -> output dynsym entry index (exported syms only)
+    pub dynsym_slots: rustc_hash::FxHashMap<u32, u32>,
+    pub eh_struct_hash: u64,
+    pub eh_shndx: u32,
+    pub fdes: Vec<FdeBlobRec>,
+    pub sym_sizes: Vec<u32>,
+    /// Blob-relative offset of sym_sizes[0], for commit repairs.
+    pub sym_size_off: usize,
+    /// input symbol index -> output symtab entry index
+    pub sym_slots: rustc_hash::FxHashMap<u32, u32>,
+    pub flags: &'a [u8],
+    pub sizes: Vec<u32>,
+    pub sechash_off: usize, // blob-relative offset of sechash[0]
+    pub sechash: Vec<u64>,
+    pub winhash: Vec<u64>,
+    /// blob-relative (offset, len) of each section's rela snapshot; (0,0)
+    /// when absent.
+    pub rela_snap: Vec<(u32, u32)>,
+    /// shndx -> (out_off, size)
+    pub jobs: rustc_hash::FxHashMap<u32, (u64, u64)>,
+    pub blob: &'a [u8],
+}
+
+pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
+    if blob.len() < 80 {
+        return None;
+    }
+    let nsec = rd_u32(blob, 0) as usize;
+    let flags = blob.get(80..80usize.checked_add(nsec)?)?;
+    // Every read below must be inside the blob BEFORE it happens: this
+    // decoder runs on an on-disk file where torn writes are a fact of
+    // life, and a bad length field must read as "no cache", never panic
+    // (the coverage-guided fuzzer found exactly that panic here).
+    let fits = |o: usize, n: usize| (o.checked_add(n)? <= blob.len()).then_some(());
+    let mut off = 80 + nsec.next_multiple_of(8);
+    fits(off, nsec * 4)?;
+    let sizes: Vec<u32> = (0..nsec).map(|i| rd_u32(blob, off + i * 4)).collect();
+    off = (off + nsec * 4).next_multiple_of(8);
+    let sechash_off = off;
+    fits(off, nsec * 16)?;
+    let sechash: Vec<u64> = (0..nsec).map(|i| rd_u64(blob, off + i * 8)).collect();
+    off += nsec * 8;
+    let winhash: Vec<u64> = (0..nsec).map(|i| rd_u64(blob, off + i * 8)).collect();
+    off += nsec * 8;
+    let rela_off_pos = off;
+    fits(rela_off_pos, nsec * 4)?;
+    off = (off + nsec * 4).next_multiple_of(8);
+    let rela_len_pos = off;
+    fits(rela_len_pos, nsec * 4)?;
+    off = (off + nsec * 4).next_multiple_of(8);
+    let nsyms = rd_u32(blob, 28) as usize;
+    let sym_size_off = off;
+    if off + nsyms * 4 > blob.len() {
+        return None;
+    }
+    let sym_sizes: Vec<u32> = (0..nsyms).map(|i| rd_u32(blob, off + i * 4)).collect();
+    off = (off + nsyms * 4).next_multiple_of(8);
+    let nslots = rd_u32(blob, 32) as usize;
+    if off + nslots * 8 > blob.len() {
+        return None;
+    }
+    let mut sym_slots = rustc_hash::FxHashMap::default();
+    for _ in 0..nslots {
+        sym_slots.insert(rd_u32(blob, off), rd_u32(blob, off + 4));
+        off += 8;
+    }
+    let ndynslots = rd_u32(blob, 44) as usize;
+    if off + ndynslots * 8 > blob.len() {
+        return None;
+    }
+    let mut dynsym_slots = rustc_hash::FxHashMap::default();
+    for _ in 0..ndynslots {
+        dynsym_slots.insert(rd_u32(blob, off), rd_u32(blob, off + 4));
+        off += 8;
+    }
+    let nfdes = rd_u32(blob, 68) as usize;
+    if off + nfdes * 16 > blob.len() {
+        return None;
+    }
+    let mut fdes = Vec::with_capacity(nfdes);
+    for _ in 0..nfdes {
+        fdes.push(FdeBlobRec {
+            in_off: rd_u32(blob, off),
+            len: rd_u32(blob, off + 4),
+            out_off: rd_u64(blob, off + 8),
+        });
+        off += 16;
+    }
+    let njobs = rd_u32(blob, 4) as usize;
+    let mut jobs = rustc_hash::FxHashMap::default();
+    for _ in 0..njobs {
+        if off + 24 > blob.len() {
+            return None;
+        }
+        jobs.insert(
+            rd_u32(blob, off),
+            (rd_u64(blob, off + 8), rd_u64(blob, off + 16)),
+        );
+        off += 24;
+    }
+    let rela_snap: Vec<(u32, u32)> = (0..nsec)
+        .map(|i| {
+            (
+                rd_u32(blob, rela_off_pos + i * 4),
+                rd_u32(blob, rela_len_pos + i * 4),
+            )
+        })
+        .collect();
+    for &(ro, rl) in &rela_snap {
+        if (ro as usize)
+            .checked_add(rl as usize)
+            .is_none_or(|e| e > blob.len())
+        {
+            return None;
+        }
+    }
+    let arch = match blob[25] >> 1 {
+        1 => Arch::X86_64,
+        2 => Arch::Aarch64,
+        _ => return None,
+    };
+    Some(PatchBlobView {
+        arch,
+        shdr_hash: rd_u64(blob, 8),
+        strtab_hash: rd_u64(blob, 16),
+        incremental: blob[24] != 0,
+        has_dynsym: blob[25] & 1 != 0,
+        symtab_idx: u16::from_le_bytes([blob[26], blob[27]]) as u32,
+        masked_symtab_hash: rd_u64(blob, 48),
+        out_symtab_off: rd_u64(blob, 36),
+        out_dynsym_off: rd_u64(blob, 72),
+        dynsym_slots,
+        eh_struct_hash: rd_u64(blob, 56),
+        eh_shndx: rd_u32(blob, 64),
+        fdes,
+        sym_sizes,
+        sym_size_off,
+        sym_slots,
+        flags,
+        sizes,
+        sechash_off,
+        sechash,
+        winhash,
+        rela_snap,
+        jobs,
+        blob,
+    })
+}

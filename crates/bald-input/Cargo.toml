@@ -16,7 +16,17 @@ bald-args = { path = "../bald-args" }
 bald-script = { path = "../bald-script" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-name = { path = "../bald-input-name" }
+bald-input-scan = { path = "../bald-input-scan" }
+bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-input-cache = { path = "../bald-input-cache" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-materialize = { path = "../bald-input-materialize" }
+bald-input-archive = { path = "../bald-input-archive" }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]

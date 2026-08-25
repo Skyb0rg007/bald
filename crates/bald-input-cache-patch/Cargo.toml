@@ -1,0 +1,9 @@
+[package]
+name = "bald-input-cache-patch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf = { path = "../bald-elf" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-input-types = { path = "../bald-input-types" }

@@ -252,8 +252,18 @@ dependencies = [
  "bald-args",
  "bald-dynamic",
  "bald-elf",
+ "bald-input-archive",
+ "bald-input-cache",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-patch",
+ "bald-input-elf32",
+ "bald-input-load",
+ "bald-input-materialize",
  "bald-input-name",
+ "bald-input-parse",
+ "bald-input-scan",
  "bald-input-storage",
+ "bald-input-types",
  "bald-script",
  "bytemuck",
  "getrandom",
@@ -264,6 +274,87 @@ dependencies = [
  "rustc-hash",
  "ruzstd",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-input-archive"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-load",
+ "bald-input-storage",
+ "rayon",
+]
+
+[[package]]
+name = "bald-input-cache"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-cache-store",
+ "bald-input-name",
+ "bald-input-types",
+ "bytemuck",
+ "libc",
+ "memmap2",
+ "rayon",
+ "rustc-hash",
+ "windows-sys",
+]
+
+[[package]]
+name = "bald-input-cache-fingerprint"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-cache-patch"
+version = "0.1.0"
+dependencies = [
+ "bald-elf",
+ "bald-input-cache-fingerprint",
+ "bald-input-types",
+]
+
+[[package]]
+name = "bald-input-cache-state"
+version = "0.1.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-types",
+ "bytemuck",
+ "libc",
+ "memmap2",
+ "rustc-hash",
+ "windows-sys",
+]
+
+[[package]]
+name = "bald-input-cache-store"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-state",
+ "bald-input-name",
+ "bald-input-types",
+ "bytemuck",
+ "rayon",
+]
+
+[[package]]
+name = "bald-input-elf32"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-storage",
+ "bytemuck",
 ]
 
 [[package]]
@@ -281,12 +372,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-load"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-cache",
+ "bald-input-name",
+ "bald-input-storage",
+ "libc",
+ "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-materialize"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic",
+ "bald-input-parse",
+ "bald-input-scan",
+ "bald-input-storage",
+ "bald-input-types",
+ "rayon",
+]
+
+[[package]]
 name = "bald-input-name"
 version = "0.1.0"
 dependencies = [
  "getrandom",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-input-parse"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-cache",
+ "bald-input-elf32",
+ "bald-input-name",
+ "bald-input-scan",
+ "bald-input-storage",
+ "bald-input-types",
+ "bytemuck",
+ "miniz_oxide",
+ "rustc-hash",
+ "ruzstd",
+]
+
+[[package]]
+name = "bald-input-scan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-elf32",
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
 ]
 
 [[package]]
@@ -299,6 +446,19 @@ dependencies = [
  "libc",
  "rayon",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-input-types"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-dynamic",
+ "bald-elf",
+ "bald-input-name",
+ "bald-input-storage",
+ "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
