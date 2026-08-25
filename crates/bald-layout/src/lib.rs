@@ -25,6 +25,31 @@ type NamedSymbol = (Sym, &'static [u8]);
 type CachedSymbolOrigin = Option<InputSymbolId>;
 type CompactedGlobalRecords = (Vec<NamedSymbol>, Vec<CachedSymbolOrigin>);
 
+/// Final ELF images currently use the direct 16-bit header counts. Relocatable
+/// output supports ELF's extended section-index tables, but the executable
+/// writer does not; reject those reserved encodings instead of truncating into
+/// a different, corrupt count. This runs once, before address assignment.
+fn validate_elf_header_counts(
+    output_sections: usize,
+    program_headers: u64,
+    no_section_headers: bool,
+) -> Result<()> {
+    if program_headers >= u64::from(u16::MAX) {
+        bail!(
+            "too many program headers ({program_headers}); extended program-header numbering is not supported"
+        );
+    }
+    if !no_section_headers
+        && output_sections.saturating_add(4) >= usize::from(SHN_LORESERVE)
+    {
+        bail!(
+            "too many output sections ({}); extended section numbering is not supported for final links",
+            output_sections.saturating_add(4)
+        );
+    }
+    Ok(())
+}
+
 /// Immutable inputs shared by every pass of one layout computation.
 #[derive(Clone, Copy)]
 pub struct LayoutInputs<'a> {
@@ -870,6 +895,7 @@ fn assign_addresses(
         Some(p) => p.phnum,
         None => segments.len() as u64 + extra_phdrs,
     };
+    validate_elf_header_counts(outsecs.len(), phnum, opts.no_section_headers)?;
 
     // --- Assign addresses. The ELF and program headers live at the start of
     // the first segment so the kernel maps them along with the first page.
@@ -2478,4 +2504,24 @@ fn section_sym_value(
     // A symbol's position within a relaxed section moves down by the bytes
     // deleted before it (identity for every non-relaxed section).
     Ok(osec.addr + p.offset + deletions.remap(file_idx, shndx as u32, sym.st_value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_elf_header_counts_stop_before_reserved_encodings() {
+        let max_direct_sections = usize::from(SHN_LORESERVE) - 1;
+        assert!(validate_elf_header_counts(max_direct_sections - 4, 1, false).is_ok());
+        assert!(validate_elf_header_counts(max_direct_sections - 3, 1, false).is_err());
+
+        assert!(validate_elf_header_counts(1, u64::from(u16::MAX) - 1, false).is_ok());
+        assert!(validate_elf_header_counts(1, u64::from(u16::MAX), false).is_err());
+    }
+
+    #[test]
+    fn headerless_output_does_not_need_a_section_count() {
+        assert!(validate_elf_header_counts(usize::MAX, 1, true).is_ok());
+    }
 }
