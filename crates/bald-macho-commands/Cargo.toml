@@ -1,0 +1,9 @@
+[package]
+name = "bald-macho-commands"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+bald-macho = { path = "../bald-macho" }
+bald-macho-core = { path = "../bald-macho-core" }

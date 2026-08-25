@@ -343,6 +343,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-commands"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-core",
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-macho-core"
 version = "0.1.0"
 dependencies = [
@@ -483,7 +492,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-macho-write"
+name = "bald-macho-unwind-write"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -492,7 +501,18 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-reloc",
  "bald-macho-unwind",
- "bytemuck",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-write"
+version = "0.1.0"
+dependencies = [
+ "bald-macho",
+ "bald-macho-commands",
+ "bald-macho-core",
+ "bald-macho-input",
+ "bald-macho-unwind-write",
  "rustc-hash",
 ]
 
