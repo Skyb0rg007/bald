@@ -97,7 +97,7 @@ fn compute_inner(
     if opts.arch != Arch::Aarch64 {
         return Ok(layout);
     }
-    let range = veneer::range_limit();
+    let range = opts.aarch64_branch_range;
     if veneer::scan(files, &layout, range)?.is_empty() {
         return Ok(layout);
     }
@@ -136,7 +136,7 @@ fn compute_inner(
             .zip(&counts)
             .all(|(routed, built)| routed <= built)
         {
-            veneer::finalize(&mut layout, text, &positions, &counts, &r)?;
+            veneer::finalize(&mut layout, text, &positions, &counts, &r, range)?;
             return Ok(layout);
         }
         for (c, routed) in counts.iter_mut().zip(&r.counts) {

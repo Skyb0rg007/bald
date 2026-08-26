@@ -10,6 +10,7 @@ bald-elf-driver = { path = "../bald-elf-driver" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-elf-memory = { path = "../bald-elf-memory" }
+bald-env = { path = "../bald-env" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-version-script = { path = "../bald-version-script" }
 bald-pool = { path = "../bald-pool" }
@@ -21,6 +22,7 @@ bald-input-cache-store = { path = "../bald-input-cache-store" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-format = { path = "../bald-input-format" }
+bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }
 bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-macho-driver = { path = "../bald-macho-driver" }

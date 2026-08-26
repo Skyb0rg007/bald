@@ -26,10 +26,10 @@ pub fn bin_core(
     prescanned: Option<Prescanned>,
 ) -> Result<BinCore> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
-    let parallel = match bald_env::bin_path() {
-        bald_env::BinPath::Serial => false,
-        bald_env::BinPath::Parallel => true,
-        bald_env::BinPath::Automatic => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
+    let parallel = match opts.bin_path {
+        bald_layout_options::BinPath::Serial => false,
+        bald_layout_options::BinPath::Parallel => true,
+        bald_layout_options::BinPath::Automatic => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
     };
     if !opts.relocatable && parallel && opts.unique.is_none() {
         parallel::bin(cache, files, discarded, opts, deletions, pre, prescanned)

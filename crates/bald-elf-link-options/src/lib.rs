@@ -6,9 +6,10 @@ use rustc_hash::FxHashSet;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_dynamic::SharedObject;
 use bald_input_types::FileRef;
-use bald_layout_options::Options;
+use bald_layout_options::{Options, Tuning};
 
 pub struct LinkOptionsInputs<'a> {
+    pub tuning: Tuning,
     pub args: &'a LinkArgs<'a>,
     pub files: &'a [FileRef],
     pub dsos: &'a [SharedObject],
@@ -21,6 +22,7 @@ pub struct LinkOptionsInputs<'a> {
 
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
+        tuning,
         args,
         files,
         dsos,
@@ -107,6 +109,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // decode the STB_/STT_ values that extension uses.
     let gnu_osabi = files.iter().any(|f| f.gnu_osabi);
     let opts = Options {
+        bin_path: tuning.bin_path,
+        aarch64_branch_range: tuning.aarch64_branch_range,
         arch,
         e_flags,
         gnu_osabi,

@@ -460,11 +460,12 @@ pub fn take_pending_cache_data(cache: CacheRef<'_>) -> PendingCacheData {
 /// Call before input expansion. Never fails: a missing, torn, or
 /// mismatched cache file reads as absent.
 pub fn open_for_output(
+    mode: &bald_env::CacheMode,
     output: &std::path::Path,
     args_hash: u64,
     rename_args_hash: u64,
 ) -> Option<CacheSession> {
-    let path = match bald_env::cache() {
+    let path = match mode {
         bald_env::CacheMode::Disabled => return None,
         bald_env::CacheMode::Path(path) => path.clone(),
         bald_env::CacheMode::Default => {

@@ -27,6 +27,7 @@ pub fn finish_link_expanded(
     deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
+    layout_tuning: bald_layout_options::Tuning,
     prepared: PreparedLink,
 ) -> Result<()> {
     let PreparedLink {
@@ -113,6 +114,7 @@ pub fn finish_link_expanded(
     };
     let rpath_joined = (!args.common.rpath.is_empty()).then(|| args.common.rpath.join(":"));
     let opts = build_link_options(LinkOptionsInputs {
+        tuning: layout_tuning,
         args,
         files: &files,
         dsos: &dsos,

@@ -39,21 +39,40 @@ impl PoolLifecycle {
     }
 }
 
-/// Post-expand pool lifecycle for the opt-in two-stage experiment.
-///
-/// This variable has no effect unless workload capture and the fixed
-/// bootstrap control are both enabled. An invalid experimental control is a
-/// hard error instead of silently contaminating a labelled batch.
-pub fn pool_lifecycle() -> anyhow::Result<PoolLifecycle> {
-    match bald_env::route_pool_lifecycle() {
-        None => Ok(PoolLifecycle::Fresh),
-        Some(value) if value == "fresh" => Ok(PoolLifecycle::Fresh),
-        Some(value) if value == "prewarmed" => Ok(PoolLifecycle::Prewarmed),
-        Some(value) if value == "precreated" => Ok(PoolLifecycle::Precreated),
-        Some(value) => anyhow::bail!(
-            "BALD_ROUTE_POOL_LIFECYCLE must be 'fresh', 'prewarmed', or 'precreated', got {:?}",
-            value
-        ),
+pub struct Config {
+    environment: bald_env::RouteConfig,
+}
+
+impl Config {
+    pub fn new(environment: bald_env::RouteConfig) -> Self {
+        Self { environment }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.environment.directory().is_some()
+    }
+
+    /// Fixed first-stage width for opt-in workload-routing experiments.
+    pub fn bootstrap_threads(&self) -> Option<usize> {
+        self.environment.bootstrap_threads()
+    }
+
+    /// Post-expand pool lifecycle for the opt-in two-stage experiment.
+    ///
+    /// This variable has no effect unless workload capture and the fixed
+    /// bootstrap control are both enabled. An invalid experimental control is
+    /// a hard error instead of silently contaminating a labelled batch.
+    pub fn pool_lifecycle(&self) -> anyhow::Result<PoolLifecycle> {
+        match self.environment.pool_lifecycle() {
+            None => Ok(PoolLifecycle::Fresh),
+            Some(value) if value == "fresh" => Ok(PoolLifecycle::Fresh),
+            Some(value) if value == "prewarmed" => Ok(PoolLifecycle::Prewarmed),
+            Some(value) if value == "precreated" => Ok(PoolLifecycle::Precreated),
+            Some(value) => anyhow::bail!(
+                "BALD_ROUTE_POOL_LIFECYCLE must be 'fresh', 'prewarmed', or 'precreated', got {:?}",
+                value
+            ),
+        }
     }
 }
 
@@ -126,23 +145,17 @@ pub struct WorkloadRecord {
     live: LiveShape,
 }
 
-pub fn enabled() -> bool {
-    route_dir().is_some()
-}
-
-fn route_dir() -> Option<&'static Path> {
-    bald_env::route_dir()
-}
-
 impl WorkloadRecord {
     pub fn new(
+        config: &Config,
+        worker_environment: bald_env::WorkerConfig,
         args: &LinkArgs<'_>,
         estimated_input_bytes: Option<u64>,
         pool_lifecycle: PoolLifecycle,
         bootstrap_workers: usize,
         workers: usize,
     ) -> Option<Self> {
-        let dir = route_dir()?.to_owned();
+        let dir = config.environment.directory()?.to_owned();
         let mut direct_files = 0;
         let mut libraries = 0;
         let mut frameworks = 0;
@@ -157,7 +170,7 @@ impl WorkloadRecord {
         }
         let (thread_source, requested_threads) = if let Some(n) = args.common.threads {
             ("argument", Some(n as u64))
-        } else if let Some(n) = bald_env::rayon_threads() {
+        } else if let Some(n) = worker_environment.threads() {
             ("rayon_env", Some(n as u64))
         } else {
             ("automatic", None)
@@ -165,7 +178,7 @@ impl WorkloadRecord {
         let (logical_per_core, performance_cores) = bald_pool_topology::topology();
         Some(Self {
             dir,
-            workload_id: bald_env::route_workload_id().map(str::to_owned),
+            workload_id: config.environment.workload_id().map(str::to_owned),
             estimated_input_bytes,
             pool_lifecycle,
             intermediate_workers: None,

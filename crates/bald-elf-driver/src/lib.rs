@@ -39,21 +39,22 @@ use rayon::prelude::*;
 
 fn two_stage_plan(
     args: &LinkArgs<'_>,
+    runtime: LinkRuntime<'_>,
     forced_bootstrap_workers: Option<usize>,
     automatic_route: Option<pool::AutomaticRoute>,
 ) -> Result<Option<TwoStagePlan>> {
     if let Some(bootstrap_workers) = forced_bootstrap_workers {
         return Ok(Some(TwoStagePlan {
             bootstrap_workers,
-            post_workers: pool::threads(args.common.threads),
-            lifecycle: route::pool_lifecycle()?,
+            post_workers: pool::threads(runtime.workers, args.common.threads),
+            lifecycle: runtime.route.pool_lifecycle()?,
             late_post: None,
         }));
     }
     Ok(automatic_route.map(|plan| TwoStagePlan {
         bootstrap_workers: plan.bootstrap_workers,
         post_workers: plan.post_workers,
-        lifecycle: if pool::allows_automatic_route(args.common.threads) {
+        lifecycle: if pool::allows_automatic_route(runtime.workers, args.common.threads) {
             route::PoolLifecycle::Precreated
         } else {
             route::PoolLifecycle::Fresh
@@ -62,9 +63,18 @@ fn two_stage_plan(
     }))
 }
 
+/// Invocation-level values used by worker and workload-routing decisions.
+#[derive(Clone, Copy)]
+pub struct LinkRuntime<'a> {
+    pub workers: bald_env::WorkerConfig,
+    pub route: &'a route::Config,
+}
+
 /// Decisions made before the ELF driver takes ownership of execution.
 #[derive(Clone, Copy)]
-pub struct LinkExecution {
+pub struct LinkExecution<'a> {
+    pub runtime: LinkRuntime<'a>,
+    pub layout_tuning: bald_layout_options::Tuning,
     pub defer_pool: bool,
     pub input_estimate: Option<InputEstimate>,
     pub route_bootstrap_workers: Option<usize>,
@@ -77,9 +87,11 @@ pub fn link(
     deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
-    execution: LinkExecution,
+    execution: LinkExecution<'_>,
 ) -> Result<()> {
     let LinkExecution {
+        runtime,
+        layout_tuning,
         defer_pool,
         input_estimate,
         route_bootstrap_workers,
@@ -112,11 +124,11 @@ pub fn link(
     // edit-and-relink work retains its established ordering. Missing caches,
     // first warm checks, and forced experiments also retain that ordering.
     if let Some(estimate) = input_estimate
-        && let Some(plan) = two_stage_plan(args, route_bootstrap_workers, automatic_route)?
+        && let Some(plan) = two_stage_plan(args, runtime, route_bootstrap_workers, automatic_route)?
     {
         let defer_bootstrap = automatic_route.is_some()
             && route_bootstrap_workers.is_none()
-            && pool::allows_automatic_route(args.common.threads)
+            && pool::allows_automatic_route(runtime.workers, args.common.threads)
             && recent_fast_relink(input_context.cache());
         let fast_relink_check = if defer_bootstrap {
             FastRelinkCheck::PrecreatedPostPool
@@ -130,6 +142,8 @@ pub fn link(
             args,
             timer,
             TwoStageExecution {
+                runtime,
+                layout_tuning,
                 input_estimate: estimate,
                 plan,
                 fast_relink_check,
@@ -157,7 +171,8 @@ pub fn link(
     let input_estimate = input_estimate.unwrap_or_else(|| {
         input_bytes_estimate(
             &args.common.inputs,
-            route_bootstrap_workers.is_none() && pool::allows_automatic_route(args.common.threads),
+            route_bootstrap_workers.is_none()
+                && pool::allows_automatic_route(runtime.workers, args.common.threads),
         )
     });
     let automatic_route = if automatic_route_deferred
@@ -165,6 +180,7 @@ pub fn link(
         && !input_estimate.small_dynamic_link
     {
         pool::automatic_route(
+            runtime.workers,
             args.common.threads,
             args.common.inputs.len(),
             input_estimate.bytes,
@@ -172,7 +188,7 @@ pub fn link(
     } else {
         automatic_route
     };
-    if let Some(plan) = two_stage_plan(args, route_bootstrap_workers, automatic_route)? {
+    if let Some(plan) = two_stage_plan(args, runtime, route_bootstrap_workers, automatic_route)? {
         configure_compact_wide_arena(args, input_estimate, plan.bootstrap_workers);
         return link_full_two_stage(
             input_context,
@@ -181,6 +197,8 @@ pub fn link(
             args,
             timer,
             TwoStageExecution {
+                runtime,
+                layout_tuning,
                 input_estimate,
                 plan,
                 fast_relink_check: FastRelinkCheck::AlreadyCompleted,
@@ -189,6 +207,7 @@ pub fn link(
     }
     if defer_pool {
         let executor = pool::build_sized(
+            runtime.workers,
             args.common.threads,
             args.common.inputs.len(),
             input_estimate.bytes,
@@ -204,7 +223,11 @@ pub fn link(
                 diagnostics,
                 deferred_unlinks,
                 args,
-                input_estimate,
+                FullLinkExecution {
+                    runtime,
+                    input_estimate,
+                    layout_tuning,
+                },
                 timer,
             )
         });
@@ -218,9 +241,20 @@ pub fn link(
         diagnostics,
         deferred_unlinks,
         args,
-        input_estimate,
+        FullLinkExecution {
+            runtime,
+            input_estimate,
+            layout_tuning,
+        },
         timer,
     )
+}
+
+#[derive(Clone, Copy)]
+struct FullLinkExecution<'a> {
+    runtime: LinkRuntime<'a>,
+    input_estimate: InputEstimate,
+    layout_tuning: bald_layout_options::Tuning,
 }
 
 fn link_full_scoped(
@@ -228,7 +262,7 @@ fn link_full_scoped(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
-    input_estimate: InputEstimate,
+    execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
     // Keep the full link in one pool execution context. No jobs are spawned
@@ -242,7 +276,7 @@ fn link_full_scoped(
             diagnostics,
             deferred_unlinks,
             args,
-            input_estimate,
+            execution,
             timer,
         )
     })
@@ -253,9 +287,14 @@ fn link_full(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
-    input_estimate: InputEstimate,
+    execution: FullLinkExecution<'_>,
     timer: &mut Timer,
 ) -> Result<()> {
+    let FullLinkExecution {
+        runtime,
+        input_estimate,
+        layout_tuning,
+    } = execution;
     // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
@@ -282,6 +321,7 @@ fn link_full(
     let mut raw = expanded.units;
     append_dependent_libraries(input_context, args, &mut raw)?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
+        runtime.workers,
         args.common.threads,
         workers,
         args.common.inputs.len(),
@@ -296,6 +336,7 @@ fn link_full(
                 timer,
                 raw,
                 PrepareLinkPlan {
+                    runtime,
                     input_estimate,
                     pool_lifecycle: route::PoolLifecycle::Fresh,
                     bootstrap_workers: workers,
@@ -312,6 +353,7 @@ fn link_full(
                 deferred_unlinks,
                 args,
                 timer,
+                layout_tuning,
                 prepared,
             )
         });
@@ -324,6 +366,7 @@ fn link_full(
             timer,
             raw,
             PrepareLinkPlan {
+                runtime,
                 input_estimate,
                 pool_lifecycle: route::PoolLifecycle::Single,
                 bootstrap_workers: workers,
@@ -337,6 +380,7 @@ fn link_full(
             deferred_unlinks,
             args,
             timer,
+            layout_tuning,
             prepared,
         )
     }
@@ -360,7 +404,9 @@ enum FastRelinkCheck {
 }
 
 #[derive(Clone, Copy)]
-struct TwoStageExecution {
+struct TwoStageExecution<'a> {
+    runtime: LinkRuntime<'a>,
+    layout_tuning: bald_layout_options::Tuning,
     input_estimate: InputEstimate,
     plan: TwoStagePlan,
     fast_relink_check: FastRelinkCheck,
@@ -372,9 +418,11 @@ fn link_full_two_stage(
     deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
-    execution: TwoStageExecution,
+    execution: TwoStageExecution<'_>,
 ) -> Result<()> {
     let TwoStageExecution {
+        runtime,
+        layout_tuning,
         input_estimate,
         plan,
         fast_relink_check,
@@ -513,6 +561,7 @@ fn link_full_two_stage(
             timer,
             raw,
             PrepareLinkPlan {
+                runtime,
                 input_estimate,
                 pool_lifecycle,
                 bootstrap_workers,
@@ -531,6 +580,7 @@ fn link_full_two_stage(
             deferred_unlinks,
             args,
             timer,
+            layout_tuning,
             prepared,
         )
     });
@@ -646,7 +696,8 @@ fn prepare_large_raw_archive(
     })
 }
 
-struct PrepareLinkPlan {
+struct PrepareLinkPlan<'a> {
+    runtime: LinkRuntime<'a>,
     input_estimate: InputEstimate,
     pool_lifecycle: route::PoolLifecycle,
     bootstrap_workers: usize,
@@ -659,9 +710,10 @@ fn prepare_link_expanded(
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     raw: Vec<input_types::RawInput>,
-    plan: PrepareLinkPlan,
+    plan: PrepareLinkPlan<'_>,
 ) -> Result<PreparedLink> {
     let PrepareLinkPlan {
+        runtime,
         input_estimate,
         pool_lifecycle,
         bootstrap_workers,
@@ -671,6 +723,8 @@ fn prepare_link_expanded(
     let mut route_record = if timer.captures() {
         timer.exclude(|| {
             route::WorkloadRecord::new(
+                runtime.route,
+                runtime.workers,
                 args,
                 input_estimate.bytes,
                 pool_lifecycle,

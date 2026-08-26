@@ -29,12 +29,6 @@ use bald_layout_types::*;
 
 pub const VENEER_SIZE: u64 = 16;
 
-/// The branch-reach limit. ±128 MB by default; an internal env override lets
-/// tests exercise the machinery on small binaries.
-pub fn range_limit() -> i64 {
-    bald_env::aarch64_branch_range()
-}
-
 /// The main executable output section (`.text`) — where islands are placed.
 pub fn text_sec(layout: &Layout) -> Option<u32> {
     layout
@@ -216,8 +210,8 @@ pub fn finalize(
     positions: &[u64],
     counts: &[usize],
     route: &Route,
+    range: i64,
 ) -> anyhow::Result<()> {
-    let range = range_limit();
     let text_addr = layout.outsecs[text as usize].addr;
     // Address with the island sizes the layout was actually built with (which
     // may exceed the routed demand — unused slots are just left as traps).

@@ -34,7 +34,7 @@
 //!   Rust debug      27.85        27.40        27.07 ms
 //! ```
 //!
-//! `install_sized` therefore adds a bounded half-core SMT reserve for either
+//! `build_sized` therefore adds a bounded half-core SMT reserve for either
 //! a byte-large link or hundreds of non-trivial objects: physical +
 //! physical/2, with the bonus capped at eight workers. Thus a substantial
 //! link under 16 allowed logical CPUs uses 12 workers and the unrestricted
@@ -53,17 +53,6 @@ use bald_pool_topology::topology_worker_capacity;
 use bald_pool_topology::{
     automatic_worker_capacity, logical_per_core, performance_cores, pin_to_performance_cores,
 };
-
-/// Fixed first-stage width for opt-in workload-routing experiments.
-///
-/// The normal linker never reads this as policy. `main` only honors it while
-/// workload recording is enabled, and then uses a short-lived local pool for
-/// expansion followed by a separately-sized local pool for the later phases.
-/// That makes a post-expand width sweep a real two-stage measurement instead
-/// of a counterfactual whose expansion cache state changed with every arm.
-pub fn route_bootstrap_threads() -> Option<usize> {
-    bald_env::route_bootstrap_threads()
-}
 
 /// A default two-stage ELF execution plan selected before input expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -114,6 +103,7 @@ impl LatePostRoute {
 /// band: archive-heavy links can estimate only 2--9 MiB before expanding to
 /// 94--308 MiB, and the captured corpus still consistently prefers 8 -> 12.
 pub fn explicit_wide_route(
+    environment: bald_env::WorkerConfig,
     requested: Option<usize>,
     inputs: usize,
     bytes: Option<u64>,
@@ -129,7 +119,7 @@ pub fn explicit_wide_route(
         return None;
     }
     let requested_workers =
-        requested.or_else(|| bald_env::rayon_threads().filter(|&value| value > 0))?;
+        requested.or_else(|| environment.threads().filter(|&value| value > 0))?;
     let transition_floor = if inputs < LARGE_FAN_IN_INPUTS {
         MODERATE_WIDE_POOL
     } else {
@@ -273,11 +263,12 @@ fn automatic_route_for_capacity(
 /// single-pool meaning. The two-stage policy is therefore automatic rather
 /// than opt-in, while existing build configurations remain authoritative.
 pub fn automatic_route(
+    environment: bald_env::WorkerConfig,
     requested: Option<usize>,
     inputs: usize,
     bytes: Option<u64>,
 ) -> Option<AutomaticRoute> {
-    if !allows_automatic_route(requested) {
+    if !allows_automatic_route(environment, requested) {
         return None;
     }
     // Reject ineligible shapes before topology reads. This is the normal path
@@ -298,16 +289,19 @@ pub fn automatic_route(
 /// This deliberately does not inspect host capacity or workload shape. The
 /// pre-expansion estimator uses it only to avoid archive-rescue metadata probes
 /// when an explicit width will suppress automatic routing regardless.
-pub fn allows_automatic_route(requested: Option<usize>) -> bool {
-    requested.is_none() && !bald_env::rayon_threads_configured()
+pub fn allows_automatic_route(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+) -> bool {
+    requested.is_none() && !environment.configured()
 }
 
 /// Workers to run the parallel phases with.
-pub fn threads(requested: Option<usize>) -> usize {
+pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) -> usize {
     if let Some(n) = requested {
         return n.max(1);
     }
-    if let Some(n) = bald_env::rayon_threads().filter(|&n| n > 0) {
+    if let Some(n) = environment.threads().filter(|&n| n > 0) {
         return n;
     }
     // Heterogeneous cores first: the count below would include the efficiency
@@ -373,6 +367,7 @@ const SMT_DEFAULT_MAX_WORKERS: usize = 24;
 /// stat sample then selects four workers even though the remaining phases
 /// have enough parallel work for a wider pool.
 pub fn expanded_refinement_workers(
+    environment: bald_env::WorkerConfig,
     requested: Option<usize>,
     current: usize,
     command_inputs: usize,
@@ -380,6 +375,7 @@ pub fn expanded_refinement_workers(
     bytes: u64,
 ) -> Option<usize> {
     expanded_refinement_workers_for_capacity(
+        environment,
         requested,
         current,
         command_inputs,
@@ -390,6 +386,7 @@ pub fn expanded_refinement_workers(
 }
 
 fn expanded_refinement_workers_for_capacity(
+    environment: bald_env::WorkerConfig,
     requested: Option<usize>,
     current: usize,
     command_inputs: usize,
@@ -401,7 +398,7 @@ fn expanded_refinement_workers_for_capacity(
     const MIN_EXPANDED_UNITS: usize = 512;
     const MIN_EXPANDED_BYTES: u64 = 64 << 20;
     const REFINED_WORKERS: usize = 16;
-    if !allows_automatic_route(requested)
+    if !allows_automatic_route(environment, requested)
         || current > MIN_POOL
         || command_inputs < MIN_COMMAND_INPUTS
         || units < MIN_EXPANDED_UNITS
@@ -480,20 +477,21 @@ fn automatic_single_workers(
 }
 
 pub fn build_sized(
+    environment: bald_env::WorkerConfig,
     requested: Option<usize>,
     inputs: usize,
     bytes: Option<u64>,
     two_direct_files: bool,
     small_dynamic_link: bool,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
-    let explicit = requested.is_some() || bald_env::rayon_threads_configured();
+    let explicit = requested.is_some() || environment.configured();
     // Before the pool exists, so the workers inherit the mask. An explicit
     // worker count is a deliberate choice about how much machine to use, so
     // it suppresses the placement policy as well.
     if !explicit {
         pin_to_performance_cores();
     }
-    let mut full = threads(requested);
+    let mut full = threads(environment, requested);
     // Two shapes have enough sustained parallel work to repay SMT siblings:
     // a byte-large/archive-heavy link, or hundreds of non-trivial objects.
     // The density gate deliberately excludes W1's 2000 ultra-tiny objects
@@ -518,11 +516,14 @@ pub fn build_sized(
     build_n(n)
 }
 
-pub fn build(requested: Option<usize>) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
-    if requested.is_none() && !bald_env::rayon_threads_configured() {
+pub fn build(
+    environment: bald_env::WorkerConfig,
+    requested: Option<usize>,
+) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    if requested.is_none() && !environment.configured() {
         pin_to_performance_cores();
     }
-    let n = threads(requested);
+    let n = threads(environment, requested);
     build_n(n)
 }
 
@@ -546,6 +547,33 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn explicit_wide_route(
+        requested: Option<usize>,
+        inputs: usize,
+        bytes: Option<u64>,
+    ) -> Option<AutomaticRoute> {
+        super::explicit_wide_route(bald_env::WorkerConfig::default(), requested, inputs, bytes)
+    }
+
+    fn expanded_refinement_workers_for_capacity(
+        requested: Option<usize>,
+        current: usize,
+        command_inputs: usize,
+        units: usize,
+        bytes: u64,
+        capacity: usize,
+    ) -> Option<usize> {
+        super::expanded_refinement_workers_for_capacity(
+            bald_env::WorkerConfig::default(),
+            requested,
+            current,
+            command_inputs,
+            units,
+            bytes,
+            capacity,
+        )
+    }
 
     #[test]
     fn explicit_wide_route_bounds_oversubscribed_phases() {

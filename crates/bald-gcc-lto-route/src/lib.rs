@@ -263,13 +263,13 @@ fn format_cpu_list(cpus: &[usize]) -> String {
 /// generated temporary makefile and immediately execs the real make.
 pub fn maybe_run_gcc_make_wrapper() {
     #[cfg(target_os = "linux")]
-    if bald_env::gcc_make_wrapper() {
-        run_gcc_make_wrapper();
+    if let Some(config) = bald_env::gcc_make_wrapper() {
+        run_gcc_make_wrapper(config);
     }
 }
 
 #[cfg(target_os = "linux")]
-fn run_gcc_make_wrapper() -> ! {
+fn run_gcc_make_wrapper(config: bald_env::GccMakeWrapper) -> ! {
     use std::os::unix::process::CommandExt;
 
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -278,7 +278,7 @@ fn run_gcc_make_wrapper() -> ! {
         .find(|pair| pair[0] == "-f")
         .map(|pair| std::path::PathBuf::from(&pair[1]))
         && let Ok(contents) = std::fs::read_to_string(&makefile)
-        && let Some((critical, others)) = bald_env::gcc_make_cpu_sets()
+        && let Some((critical, others)) = config.cpu_sets()
         && gcc_ltrans_makefile_has_cache_pressure(&contents)
         && let Some(routed) = route_gcc_ltrans_makefile(&contents, critical, others)
     {
@@ -287,7 +287,7 @@ fn run_gcc_make_wrapper() -> ! {
         // never make an otherwise valid link fail.
         replace_makefile_atomically(&makefile, routed.as_bytes()).ok();
     }
-    let Some(real) = bald_env::gcc_make_real() else {
+    let Some(real) = config.real() else {
         eprintln!("bald: missing internal make path");
         std::process::exit(126);
     };

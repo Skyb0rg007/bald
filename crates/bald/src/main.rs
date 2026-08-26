@@ -42,6 +42,8 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let worker_environment = bald_env::workers();
+    let route_config = route::Config::new(bald_env::route());
     // --verbose: the banner first, then every open the link attempts.
     if parsed.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
@@ -170,7 +172,7 @@ fn main() {
     // phase omitted argument parsing and other pre-fork CPU/fault work.
     #[cfg(unix)]
     let capture_resources =
-        parsed.common.stats || route::enabled() || parsed.common.time_trace.is_some();
+        parsed.common.stats || route_config.enabled() || parsed.common.time_trace.is_some();
     #[cfg(unix)]
     let pre_fork_usage = (parsed.common.fork && capture_resources).then(bald_timing::own_usage);
     #[cfg(windows)]
@@ -186,7 +188,7 @@ fn main() {
     let pre_fork_usage = done_fd.is_some().then_some(pre_fork_usage).flatten();
     let mut timer = Timer::new(
         parsed.common.stats,
-        route::enabled(),
+        route_config.enabled(),
         parsed.common.time_trace.is_some(),
         timing_start,
         pre_fork_usage,
@@ -218,20 +220,34 @@ fn main() {
     // here and then repeated both probes inside `link`.
     let input_format = detect_input_format(&parsed.common.inputs, &parsed.pe.definitions);
     let elf_input = input_format == InputFormat::Elf;
+    let layout_tuning = if elf_input {
+        let environment = bald_env::layout();
+        bald_layout_options::Tuning {
+            bin_path: match environment.bin_path {
+                bald_env::BinPath::Automatic => bald_layout_options::BinPath::Automatic,
+                bald_env::BinPath::Serial => bald_layout_options::BinPath::Serial,
+                bald_env::BinPath::Parallel => bald_layout_options::BinPath::Parallel,
+            },
+            aarch64_branch_range: environment.aarch64_branch_range,
+        }
+    } else {
+        bald_layout_options::Tuning::default()
+    };
     // Mach-O only consumes this estimate while sizing the initial pool. If
     // the pool is explicit, or the machine has at most the four-worker floor,
     // no byte total can change that decision. Avoid up to 64 path-based stats
     // before opening the same object files on the hot macOS link path.
     let fixed_macho_pool = input_format == InputFormat::Macho
-        && (!pool::allows_automatic_route(parsed.common.threads)
-            || pool::threads(parsed.common.threads) <= 4);
-    let route_bootstrap_workers = route::enabled()
-        .then(pool::route_bootstrap_threads)
+        && (!pool::allows_automatic_route(worker_environment, parsed.common.threads)
+            || pool::threads(worker_environment, parsed.common.threads) <= 4);
+    let route_bootstrap_workers = route_config
+        .enabled()
+        .then(|| route_config.bootstrap_threads())
         .flatten()
         .filter(|_| elf_input);
     let allow_archive_rescue = elf_input
         && route_bootstrap_workers.is_none()
-        && pool::allows_automatic_route(parsed.common.threads);
+        && pool::allows_automatic_route(worker_environment, parsed.common.threads);
     let input_estimate = if defer_pool || fixed_macho_pool {
         None
     } else {
@@ -246,6 +262,7 @@ fn main() {
                 (!estimate.small_dynamic_link)
                     .then(|| {
                         pool::automatic_route(
+                            worker_environment,
                             parsed.common.threads,
                             parsed.common.inputs.len(),
                             estimate.bytes,
@@ -254,6 +271,7 @@ fn main() {
                     .flatten()
                     .or_else(|| {
                         pool::explicit_wide_route(
+                            worker_environment,
                             parsed.common.threads,
                             parsed.common.inputs.len(),
                             estimate.bytes,
@@ -263,11 +281,12 @@ fn main() {
             .flatten()
     });
     let initial_pool = if fixed_macho_pool && !defer_pool {
-        pool::build(parsed.common.threads).map(Some)
+        pool::build(worker_environment, parsed.common.threads).map(Some)
     } else if let Some(estimate) =
         input_estimate.filter(|_| route_bootstrap_workers.is_none() && automatic_route.is_none())
     {
         pool::build_sized(
+            worker_environment,
             parsed.common.threads,
             parsed.common.inputs.len(),
             estimate.bytes,
@@ -286,7 +305,13 @@ fn main() {
         }
     };
     let cache_session = if input_format != InputFormat::Coff {
-        bald_input_cache_state::open_for_output(&parsed.common.output, args_hash, rename_args_hash)
+        let cache_mode = bald_env::cache();
+        bald_input_cache_state::open_for_output(
+            &cache_mode,
+            &parsed.common.output,
+            args_hash,
+            rename_args_hash,
+        )
     } else {
         None
     };
@@ -298,6 +323,11 @@ fn main() {
     );
     let deferred_unlinks = DeferredUnlinks::default();
     let execution = bald_elf_driver::LinkExecution {
+        runtime: bald_elf_driver::LinkRuntime {
+            workers: worker_environment,
+            route: &route_config,
+        },
+        layout_tuning,
         defer_pool,
         input_estimate,
         route_bootstrap_workers,
@@ -409,7 +439,7 @@ fn link(
     args: &Args,
     timer: &mut Timer,
     input_format: InputFormat,
-    execution: bald_elf_driver::LinkExecution,
+    execution: bald_elf_driver::LinkExecution<'_>,
 ) -> Result<()> {
     let elf_args = bald_args_elf::LinkArgs {
         common: &args.common,
@@ -458,7 +488,10 @@ fn link(
             };
             let run = || bald_macho_driver::link(input_context, diagnostics, request, timer);
             return if execution.defer_pool {
-                pool::install_one_shot(pool::build(args.common.threads)?, run)
+                pool::install_one_shot(
+                    pool::build(execution.runtime.workers, args.common.threads)?,
+                    run,
+                )
             } else {
                 run()
             };
@@ -476,7 +509,10 @@ fn link(
             };
             let run = || bald_pe_driver::link(request);
             return if execution.defer_pool {
-                pool::install_one_shot(pool::build(args.common.threads)?, run)
+                pool::install_one_shot(
+                    pool::build(execution.runtime.workers, args.common.threads)?,
+                    run,
+                )
             } else {
                 run()
             };

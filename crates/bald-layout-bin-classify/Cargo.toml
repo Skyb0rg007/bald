@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
 anyhow.workspace = true
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
@@ -15,5 +14,6 @@ bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }

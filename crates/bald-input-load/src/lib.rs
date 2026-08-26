@@ -195,7 +195,7 @@ fn mmap_opened(
     // work is 36.99 ms at one thread, 52.00 at four and 117.46 at sixteen —
     // the same work costs 3.18x more CPU when sixteen workers do it. Each
     // `mmap` takes the process's mmap_lock in WRITE mode, which blocks every
-    // other worker's page faults. That is the effect `pool::install_sized`
+    // other worker's page faults. That is the effect `pool::build_sized`
     // is sizing around.
     //
     // Serialising the syscall was tried: a global mutex here cuts the summed

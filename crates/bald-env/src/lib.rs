@@ -1,13 +1,11 @@
-//! Typed, process-wide environment configuration for the linker.
+//! Typed environment configuration read at process-entry boundaries.
 //!
-//! Bald is a one-shot process: environment variables are fixed before entry
-//! and never form a live control plane. Each control is parsed lazily at most
-//! once, keeping spelling and default semantics out of linker phases without
-//! charging startup for unused controls.
+//! Bald is a one-shot process: callers snapshot the controls they need and
+//! pass those values through the linker. No environment value is retained in
+//! process-global state, and linker phases never read the environment.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 pub const GCC_MAKE_WRAPPER_ENV: &str = "BALD_INTERNAL_GCC_MAKE_WRAPPER";
 pub const GCC_MAKE_REAL_ENV: &str = "BALD_INTERNAL_GCC_MAKE_REAL";
@@ -40,9 +38,8 @@ fn nonempty_string(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-pub fn cache() -> &'static CacheMode {
-    static VALUE: OnceLock<CacheMode> = OnceLock::new();
-    VALUE.get_or_init(|| cache_mode_value(std::env::var_os("BALD_CACHE")))
+pub fn cache() -> CacheMode {
+    cache_mode_value(std::env::var_os("BALD_CACHE"))
 }
 
 fn cache_mode_value(value: Option<OsString>) -> CacheMode {
@@ -53,9 +50,21 @@ fn cache_mode_value(value: Option<OsString>) -> CacheMode {
     }
 }
 
-pub fn bin_path() -> BinPath {
-    static VALUE: OnceLock<BinPath> = OnceLock::new();
-    *VALUE.get_or_init(|| bin_path_value(std::env::var("BALD_BIN_PATH").ok().as_deref()))
+fn bin_path() -> BinPath {
+    bin_path_value(std::env::var("BALD_BIN_PATH").ok().as_deref())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LayoutConfig {
+    pub bin_path: BinPath,
+    pub aarch64_branch_range: i64,
+}
+
+pub fn layout() -> LayoutConfig {
+    LayoutConfig {
+        bin_path: bin_path(),
+        aarch64_branch_range: aarch64_branch_range(),
+    }
 }
 
 fn bin_path_value(value: Option<&str>) -> BinPath {
@@ -66,83 +75,104 @@ fn bin_path_value(value: Option<&str>) -> BinPath {
     }
 }
 
-macro_rules! optional_usize {
-    ($function:ident, $variable:literal) => {
-        pub fn $function() -> Option<usize> {
-            static VALUE: OnceLock<Option<usize>> = OnceLock::new();
-            *VALUE.get_or_init(|| parse($variable))
-        }
-    };
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WorkerConfig {
+    threads: Option<usize>,
+    configured: bool,
 }
 
-optional_usize!(rayon_threads, "RAYON_NUM_THREADS");
+impl WorkerConfig {
+    pub fn threads(self) -> Option<usize> {
+        self.threads
+    }
 
-pub fn aarch64_branch_range() -> i64 {
-    static VALUE: OnceLock<i64> = OnceLock::new();
-    *VALUE.get_or_init(|| parse("BALD_AARCH64_BRANCH_RANGE").unwrap_or(1 << 27))
+    pub fn configured(self) -> bool {
+        self.configured
+    }
 }
 
-pub fn route_dir() -> Option<&'static Path> {
-    static VALUE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    VALUE
-        .get_or_init(|| {
-            std::env::var_os("BALD_ROUTE_DIR")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        })
-        .as_deref()
+pub fn workers() -> WorkerConfig {
+    let raw = std::env::var_os("RAYON_NUM_THREADS");
+    WorkerConfig {
+        threads: raw
+            .as_deref()
+            .and_then(OsStr::to_str)
+            .and_then(|value| value.parse().ok()),
+        configured: raw.is_some(),
+    }
 }
 
-pub fn route_pool_lifecycle() -> Option<&'static OsStr> {
-    static VALUE: OnceLock<Option<OsString>> = OnceLock::new();
-    VALUE
-        .get_or_init(|| std::env::var_os("BALD_ROUTE_POOL_LIFECYCLE"))
-        .as_deref()
+fn aarch64_branch_range() -> i64 {
+    parse("BALD_AARCH64_BRANCH_RANGE").unwrap_or(1 << 27)
 }
 
-pub fn route_workload_id() -> Option<&'static str> {
-    static VALUE: OnceLock<Option<String>> = OnceLock::new();
-    VALUE
-        .get_or_init(|| nonempty_string("BALD_ROUTE_WORKLOAD_ID"))
-        .as_deref()
+#[derive(Debug, Default)]
+pub struct RouteConfig {
+    directory: Option<PathBuf>,
+    pool_lifecycle: Option<OsString>,
+    workload_id: Option<String>,
+    bootstrap_threads: Option<usize>,
 }
 
-pub fn route_bootstrap_threads() -> Option<usize> {
-    static VALUE: OnceLock<Option<usize>> = OnceLock::new();
-    *VALUE.get_or_init(|| parse("BALD_ROUTE_BOOTSTRAP_THREADS").filter(|&value: &usize| value > 0))
+impl RouteConfig {
+    pub fn directory(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
+
+    pub fn pool_lifecycle(&self) -> Option<&OsStr> {
+        self.pool_lifecycle.as_deref()
+    }
+
+    pub fn workload_id(&self) -> Option<&str> {
+        self.workload_id.as_deref()
+    }
+
+    pub fn bootstrap_threads(&self) -> Option<usize> {
+        self.bootstrap_threads
+    }
 }
 
-pub fn rayon_threads_configured() -> bool {
-    static VALUE: OnceLock<bool> = OnceLock::new();
-    *VALUE.get_or_init(|| present("RAYON_NUM_THREADS"))
+pub fn route() -> RouteConfig {
+    let directory = std::env::var_os("BALD_ROUTE_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    if directory.is_none() {
+        return RouteConfig::default();
+    }
+    RouteConfig {
+        directory,
+        pool_lifecycle: std::env::var_os("BALD_ROUTE_POOL_LIFECYCLE"),
+        workload_id: nonempty_string("BALD_ROUTE_WORKLOAD_ID"),
+        bootstrap_threads: parse("BALD_ROUTE_BOOTSTRAP_THREADS").filter(|&value: &usize| value > 0),
+    }
 }
 
-// These subprocess-handshake values are deliberately separate lazy cells.
-// The first operation in main probes wrapper mode; it must not snapshot every
-// unrelated linker control on ordinary invocations.
-pub fn gcc_make_wrapper() -> bool {
-    static VALUE: OnceLock<bool> = OnceLock::new();
-    *VALUE.get_or_init(|| present(GCC_MAKE_WRAPPER_ENV))
+pub struct GccMakeWrapper {
+    real: Option<OsString>,
+    cpu_sets: Option<(String, String)>,
 }
 
-pub fn gcc_make_real() -> Option<&'static OsStr> {
-    static VALUE: OnceLock<Option<OsString>> = OnceLock::new();
-    VALUE
-        .get_or_init(|| std::env::var_os(GCC_MAKE_REAL_ENV))
-        .as_deref()
+impl GccMakeWrapper {
+    pub fn real(&self) -> Option<&OsStr> {
+        self.real.as_deref()
+    }
+
+    pub fn cpu_sets(&self) -> Option<(&str, &str)> {
+        self.cpu_sets
+            .as_ref()
+            .map(|(critical, other)| (critical.as_str(), other.as_str()))
+    }
 }
 
-pub fn gcc_make_cpu_sets() -> Option<(&'static str, &'static str)> {
-    static VALUE: OnceLock<Option<(String, String)>> = OnceLock::new();
-    VALUE
-        .get_or_init(|| {
-            Some((
-                std::env::var(GCC_MAKE_CRITICAL_CPUS_ENV).ok()?,
-                std::env::var(GCC_MAKE_OTHER_CPUS_ENV).ok()?,
-            ))
-        })
-        .as_ref()
-        .map(|(critical, other)| (critical.as_str(), other.as_str()))
+/// Snapshot the GCC subprocess handshake without touching ordinary linker
+/// controls. `None` means this is a normal linker invocation.
+pub fn gcc_make_wrapper() -> Option<GccMakeWrapper> {
+    present(GCC_MAKE_WRAPPER_ENV).then(|| GccMakeWrapper {
+        real: std::env::var_os(GCC_MAKE_REAL_ENV),
+        cpu_sets: std::env::var(GCC_MAKE_CRITICAL_CPUS_ENV)
+            .ok()
+            .zip(std::env::var(GCC_MAKE_OTHER_CPUS_ENV).ok()),
+    })
 }
 
 #[cfg(test)]
