@@ -62,17 +62,29 @@ fn two_stage_plan(
     }))
 }
 
+/// Decisions made before the ELF driver takes ownership of execution.
+#[derive(Clone, Copy)]
+pub struct LinkExecution {
+    pub defer_pool: bool,
+    pub input_estimate: Option<InputEstimate>,
+    pub route_bootstrap_workers: Option<usize>,
+    pub automatic_route: Option<pool::AutomaticRoute>,
+}
+
 pub fn link(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
-    defer_pool: bool,
-    input_estimate: Option<InputEstimate>,
-    route_bootstrap_workers: Option<usize>,
-    automatic_route: Option<pool::AutomaticRoute>,
+    execution: LinkExecution,
 ) -> Result<()> {
+    let LinkExecution {
+        defer_pool,
+        input_estimate,
+        route_bootstrap_workers,
+        automatic_route,
+    } = execution;
     let automatic_route_deferred = input_estimate.is_none();
     // Warm-relink hash cache: load the previous link's parse-derived name
     // hashes (validated per file — see bald_input::cache) so unchanged
@@ -106,16 +118,22 @@ pub fn link(
             && route_bootstrap_workers.is_none()
             && pool::allows_automatic_route(args.common.threads)
             && recent_fast_relink(input_context.cache());
+        let fast_relink_check = if defer_bootstrap {
+            FastRelinkCheck::PrecreatedPostPool
+        } else {
+            FastRelinkCheck::BootstrapPool
+        };
         return link_full_two_stage(
             input_context,
             diagnostics,
             deferred_unlinks,
             args,
-            estimate,
             timer,
-            plan,
-            true,
-            defer_bootstrap,
+            TwoStageExecution {
+                input_estimate: estimate,
+                plan,
+                fast_relink_check,
+            },
         );
     }
 
@@ -161,11 +179,12 @@ pub fn link(
             diagnostics,
             deferred_unlinks,
             args,
-            input_estimate,
             timer,
-            plan,
-            false,
-            false,
+            TwoStageExecution {
+                input_estimate,
+                plan,
+                fast_relink_check: FastRelinkCheck::AlreadyCompleted,
+            },
         );
     }
     if defer_pool {
@@ -302,17 +321,33 @@ fn link_full(
 /// in total time. The active post pool is leaked after the write, matching
 /// Bald's one-shot global-pool lifecycle and keeping teardown off the critical
 /// path.
+#[derive(Clone, Copy)]
+enum FastRelinkCheck {
+    PrecreatedPostPool,
+    BootstrapPool,
+    AlreadyCompleted,
+}
+
+#[derive(Clone, Copy)]
+struct TwoStageExecution {
+    input_estimate: InputEstimate,
+    plan: TwoStagePlan,
+    fast_relink_check: FastRelinkCheck,
+}
+
 fn link_full_two_stage(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &DeferredUnlinks,
     args: &LinkArgs<'_>,
-    input_estimate: InputEstimate,
     timer: &mut Timer,
-    plan: TwoStagePlan,
-    check_fast_relink: bool,
-    defer_bootstrap: bool,
+    execution: TwoStageExecution,
 ) -> Result<()> {
+    let TwoStageExecution {
+        input_estimate,
+        plan,
+        fast_relink_check,
+    } = execution;
     // Construction and priming happen before expansion, then the post pool is
     // left idle while the fixed bootstrap pool expands inputs. An automatic
     // repeated-warm link can first use this pool for its stat proof and delay
@@ -327,7 +362,7 @@ fn link_full_two_stage(
         route::PoolLifecycle::Single => unreachable!("two-stage lifecycle cannot be single"),
     };
     timer.phase("startup");
-    if defer_bootstrap {
+    if matches!(fast_relink_check, FastRelinkCheck::PrecreatedPostPool) {
         let verdict = precreated_post_pool
             .as_ref()
             .expect("automatic deferred bootstrap requires a precreated post pool")
@@ -352,7 +387,7 @@ fn link_full_two_stage(
     // historical post-first order this also prevents Rayon's one-time process
     // initialisation from masquerading as faster expansion.
     timer.phase("bootstrap-pool");
-    if check_fast_relink && !defer_bootstrap {
+    if matches!(fast_relink_check, FastRelinkCheck::BootstrapPool) {
         let verdict = bootstrap_pool
             .install(|| cached_fast_relink(input_context.cache(), &args.common.inputs));
         if let Some(result) = complete_fast_relink(

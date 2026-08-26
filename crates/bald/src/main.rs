@@ -287,6 +287,12 @@ fn main() {
         input_remap,
     );
     let deferred_unlinks = DeferredUnlinks::default();
+    let execution = bald_elf_driver::LinkExecution {
+        defer_pool,
+        input_estimate,
+        route_bootstrap_workers,
+        automatic_route,
+    };
     match link(
         &input_context,
         &diagnostics,
@@ -294,10 +300,7 @@ fn main() {
         &parsed,
         &mut timer,
         input_format,
-        defer_pool,
-        input_estimate,
-        route_bootstrap_workers,
-        automatic_route,
+        execution,
     ) {
         Ok(()) => {
             let dependencies = input_context.dependencies();
@@ -382,18 +385,20 @@ fn link(
     args: &Args,
     timer: &mut Timer,
     input_format: InputFormat,
-    defer_pool: bool,
-    input_estimate: Option<bald_elf_estimate::InputEstimate>,
-    route_bootstrap_workers: Option<usize>,
-    automatic_route: Option<pool::AutomaticRoute>,
+    execution: bald_elf_driver::LinkExecution,
 ) -> Result<()> {
     let elf_args = bald_args_elf::LinkArgs {
         common: &args.common,
         elf: &args.elf,
     };
-    if let Some(estimate) = input_estimate {
-        let expansion_workers = route_bootstrap_workers
-            .or_else(|| automatic_route.map(|route| route.bootstrap_workers))
+    if let Some(estimate) = execution.input_estimate {
+        let expansion_workers = execution
+            .route_bootstrap_workers
+            .or_else(|| {
+                execution
+                    .automatic_route
+                    .map(|route| route.bootstrap_workers)
+            })
             // Without a route the non-deferred pool was installed before
             // entering `link`, so this is a read rather than lazy creation.
             .unwrap_or_else(rayon::current_num_threads);
@@ -409,7 +414,7 @@ fn link(
     }
     match input_format {
         InputFormat::Macho => {
-            if defer_pool {
+            if execution.defer_pool {
                 pool::install(args.common.threads);
             }
             return bald_macho_driver::link(
@@ -437,7 +442,7 @@ fn link(
             );
         }
         InputFormat::Coff => {
-            if defer_pool {
+            if execution.defer_pool {
                 pool::install(args.common.threads);
             }
             return bald_pe_driver::link(bald_pe_driver::LinkRequest {
@@ -470,10 +475,7 @@ fn link(
         deferred_unlinks,
         &elf_args,
         timer,
-        defer_pool,
-        input_estimate,
-        route_bootstrap_workers,
-        automatic_route,
+        execution,
     )
 }
 
