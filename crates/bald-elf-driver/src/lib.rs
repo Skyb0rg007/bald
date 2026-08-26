@@ -414,9 +414,8 @@ fn prepare_large_raw_archive(
     let gc_pipeline = (pre.is_some()
         && args.gc_sections
         && !args.common.relocatable
-        && rayon::current_num_threads() >= 8
-        && bald_env::gc_pipeline())
-    .then(|| bald_gc::GcPipeline::new(raw.len()));
+        && rayon::current_num_threads() >= 8)
+        .then(|| bald_gc::GcPipeline::new(raw.len()));
     let analyze = |idx: usize, obj: &'static input::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
             mp.fill(idx, obj);
@@ -609,9 +608,8 @@ fn prepare_link_expanded(
     let gc_pipeline = (pre.is_some()
         && args.gc_sections
         && !args.common.relocatable
-        && rayon::current_num_threads() >= 8
-        && bald_env::gc_pipeline())
-    .then(|| bald_gc::GcPipeline::new(loaded.len()));
+        && rayon::current_num_threads() >= 8)
+        .then(|| bald_gc::GcPipeline::new(loaded.len()));
     let analyze = |idx: usize, obj: &'static input::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
             mp.fill(idx, obj);

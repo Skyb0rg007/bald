@@ -45,48 +45,41 @@ pub fn start_layout_prepopulate(
     if !cfg!(target_os = "linux") || args.common.relocatable {
         return Ok(None);
     }
-    let configured = bald_env::layout_prepopulate_mib();
-    let mib = match configured {
-        Some(0) => return Ok(None),
-        Some(mib) => mib,
-        None => {
-            if let Some(mib) = compact_layout_prepopulate_mib(args) {
-                mib
-            } else if args.common.inputs.len() < 200 {
-                let Some(mib) = moderate_gc_prepopulate_mib(args) else {
-                    return Ok(None);
-                };
-                mib
-            } else {
-                // Starting early reserves disk space and adds faulting traffic to
-                // every phase. It pays when a long many-object layout can hide
-                // the faults of a substantial output. Rust compiler-driver links
-                // put their runtime and standard-library archives at the command
-                // tail, so the final 96 inputs distinguish the applications with
-                // enough output work far better than the old first-64 sample.
-                // Only a positive endpoint gate pays to price the middle.
-                let mut head_input_bytes = 0u64;
-                if let Some(total_input_bytes) =
-                    layout_prepopulate_input_bytes(args.common.inputs.len(), |index| {
-                        let bytes = input_size_estimate(&args.common.inputs[index]);
-                        if index < 64 {
-                            head_input_bytes = head_input_bytes.saturating_add(bytes);
-                        }
-                        bytes
-                    })
-                {
-                    layout_prepopulate_mib_for_shape(
-                        args.common.inputs.len(),
-                        total_input_bytes,
-                        head_input_bytes,
-                    )
-                } else {
-                    let Some(mib) = moderate_gc_prepopulate_mib(args) else {
-                        return Ok(None);
-                    };
-                    mib
+    let mib = if let Some(mib) = compact_layout_prepopulate_mib(args) {
+        mib
+    } else if args.common.inputs.len() < 200 {
+        let Some(mib) = moderate_gc_prepopulate_mib(args) else {
+            return Ok(None);
+        };
+        mib
+    } else {
+        // Starting early reserves disk space and adds faulting traffic to
+        // every phase. It pays when a long many-object layout can hide
+        // the faults of a substantial output. Rust compiler-driver links
+        // put their runtime and standard-library archives at the command
+        // tail, so the final 96 inputs distinguish the applications with
+        // enough output work far better than the old first-64 sample.
+        // Only a positive endpoint gate pays to price the middle.
+        let mut head_input_bytes = 0u64;
+        if let Some(total_input_bytes) =
+            layout_prepopulate_input_bytes(args.common.inputs.len(), |index| {
+                let bytes = input_size_estimate(&args.common.inputs[index]);
+                if index < 64 {
+                    head_input_bytes = head_input_bytes.saturating_add(bytes);
                 }
-            }
+                bytes
+            })
+        {
+            layout_prepopulate_mib_for_shape(
+                args.common.inputs.len(),
+                total_input_bytes,
+                head_input_bytes,
+            )
+        } else {
+            let Some(mib) = moderate_gc_prepopulate_mib(args) else {
+                return Ok(None);
+            };
+            mib
         }
     };
     if bald_env::write_stats() {

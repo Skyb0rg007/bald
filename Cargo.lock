@@ -580,7 +580,6 @@ dependencies = [
  "bald-args-common",
  "bald-dynamic",
  "bald-elf",
- "bald-env",
  "bald-input-archive",
  "bald-input-cache",
  "bald-input-cache-fingerprint",
@@ -1940,7 +1939,6 @@ name = "bald-output-io"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-env",
  "libc",
  "memmap2",
  "windows-sys",
@@ -1974,7 +1972,6 @@ name = "bald-output-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-env",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply",
@@ -2204,7 +2201,6 @@ dependencies = [
 name = "bald-pool-topology"
 version = "0.1.0"
 dependencies = [
- "bald-env",
  "libc",
 ]
 

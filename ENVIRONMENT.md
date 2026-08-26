@@ -10,8 +10,6 @@ where one exists.
 | Variable | Values | Effect |
 |---|---|---|
 | BALD_CACHE | unset, 0/off, or a path | Uses the default per-output cache, disables caching, or selects a shared cache. |
-| BALD_NULL | 0 disables | Disables unchanged-output null relinks. |
-| BALD_PATCH | 0 disables | Disables shape-preserving incremental patches. |
 | BALD_STATS | presence | Enables the same phase statistics as --stats. |
 | RAYON_NUM_THREADS | positive integer | Overrides automatic worker-pool sizing when --threads is absent. |
 
@@ -45,15 +43,6 @@ They are not compatibility promises for ordinary users.
 |---|---|---|
 | BALD_AARCH64_BRANCH_RANGE | bytes | Overrides the ±128 MiB veneer test range. |
 | BALD_BIN_PATH | serial or parallel | Forces an output-section binning implementation. |
-| BALD_FALLOCATE | 0 disables | Disables late Linux output allocation. |
-| BALD_FDE_GROUPS | 0 disables | Disables grouped FDE marking. |
-| BALD_GC_PIPELINE | 0 disables | Disables the staged GC pipeline. |
-| BALD_LAYOUT_PREPOPULATE_MIB | MiB; 0 disables | Overrides early output prepopulation. |
-| BALD_LAYOUT_PREPOPULATE_THREADS | integer, clamped to 1–32 | Overrides prepopulation width. |
-| BALD_LATE_SPARSE_PREPOPULATE_MIB | MiB; 0 disables | Overrides late sparse prepopulation. |
-| BALD_PCORE | 0 disables | Disables performance-core affinity on hybrid Linux hosts. |
-| BALD_POPULATE | 0 disables | Disables background output population. |
-| BALD_SCAN_RMETA | 1 enables | Includes Rust metadata-only archive members in experimental scanning. |
 
 ## Routing capture
 

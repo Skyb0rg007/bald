@@ -18,7 +18,6 @@ fn workload_shape_record_is_opt_in_atomic_and_path_free() {
         .arg(&exe)
         .args(&t.objects)
         .env("BALD_CACHE", "0")
-        .env("BALD_NULL", "0")
         .env("BALD_ROUTE_DIR", &records)
         .env("BALD_ROUTE_WORKLOAD_ID", "integration-route")
         .env("BALD_ROUTE_BOOTSTRAP_THREADS", "1")
@@ -72,7 +71,6 @@ fn workload_shape_record_is_opt_in_atomic_and_path_free() {
         .arg(&precreated_exe)
         .args(&t.objects)
         .env("BALD_CACHE", "0")
-        .env("BALD_NULL", "0")
         .env("BALD_ROUTE_DIR", &precreated_records)
         .env("BALD_ROUTE_BOOTSTRAP_THREADS", "1")
         .env("BALD_ROUTE_POOL_LIFECYCLE", "precreated")
@@ -103,7 +101,6 @@ fn workload_shape_record_is_opt_in_atomic_and_path_free() {
         .arg(&prewarmed_exe)
         .args(&t.objects)
         .env("BALD_CACHE", "0")
-        .env("BALD_NULL", "0")
         .env("BALD_ROUTE_DIR", &prewarmed_records)
         .env("BALD_ROUTE_BOOTSTRAP_THREADS", "1")
         .env("BALD_ROUTE_POOL_LIFECYCLE", "prewarmed")
@@ -131,7 +128,6 @@ fn workload_shape_record_is_opt_in_atomic_and_path_free() {
         .arg(t.path("route-out-invalid"))
         .args(&t.objects)
         .env("BALD_CACHE", "0")
-        .env("BALD_NULL", "0")
         .env("BALD_ROUTE_DIR", t.path("route-records-invalid"))
         .env("BALD_ROUTE_BOOTSTRAP_THREADS", "1")
         .env("BALD_ROUTE_POOL_LIFECYCLE", "invalid")
@@ -180,8 +176,6 @@ fn automatic_route_keeps_moderate_leaf_at_eight_after_expansion() {
         .arg(&below_exe)
         .args(&below_inputs)
         .env("BALD_CACHE", "0")
-        .env("BALD_NULL", "0")
-        .env("BALD_PCORE", "0")
         .env("BALD_ROUTE_DIR", &below_records)
         .env("BALD_ROUTE_WORKLOAD_ID", "integration-adaptive-route-below")
         .output()
@@ -223,8 +217,6 @@ fn automatic_route_keeps_moderate_leaf_at_eight_after_expansion() {
         .arg(&exe)
         .args(&inputs)
         .env("BALD_CACHE", "0")
-        .env("BALD_NULL", "0")
-        .env("BALD_PCORE", "0")
         .env("BALD_ROUTE_DIR", &records)
         .env("BALD_ROUTE_WORKLOAD_ID", "integration-adaptive-route")
         .output()
@@ -249,4 +241,3 @@ fn automatic_route_keeps_moderate_leaf_at_eight_after_expansion() {
     ));
     assert!(body.contains("\"expanded\":{\"units\":1024"));
 }
-

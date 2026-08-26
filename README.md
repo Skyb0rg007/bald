@@ -200,7 +200,7 @@ its IAT slot.
     every library-search probe that found nothing, the output's own
     stat) and stops: **~4-8 ms** where a full relink of the ~700-file
     mold link costs ~90 ms, and ~20× faster than wild on the same
-    repeat-link. `BALD_NULL=0` disables.
+    repeat-link.
     On automatically routed workloads, repeated warm invocations also reuse
     the retained post-expansion worker pool for this proof and avoid creating
     an unused bootstrap pool; a full link automatically resets that choice.
@@ -218,7 +218,7 @@ its IAT slot.
     or relocation changes, merge-string edits — falls back to the full
     link. This path covers both x86-64 and AArch64 ELF objects; the cached
     architecture is part of the proof, so changing targets can never reuse
-    a patch plan. `BALD_PATCH=0` disables.
+    a patch plan.
   - *`--incremental`*: lays out .text-class sections in quantized
     growth slots (a 1-1.5-2 ladder giving ~22-33% headroom at every
     size) — and **size-drifting edits patch in place**: a function

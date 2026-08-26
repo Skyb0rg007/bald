@@ -241,7 +241,6 @@ def main() -> int:
                 environment = bench_env.controlled_environment()
                 environment.update(
                     BALD_CACHE="0",
-                    BALD_NULL="0",
                     BALD_ROUTE_DIR=str(args.record_dir.resolve()),
                     BALD_ROUTE_WORKLOAD_ID=workload_id,
                 )

@@ -163,9 +163,7 @@ impl LayoutPrepopulate {
                 return Ok(None);
             }
         };
-        let workers = bald_env::layout_prepopulate_threads()
-            .unwrap_or(workers)
-            .clamp(1, 32);
+        let workers = workers.clamp(1, 32);
         let page_size = system_page_size();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread_stop = stop.clone();

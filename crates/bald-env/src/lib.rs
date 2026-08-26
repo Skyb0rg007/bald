@@ -32,14 +32,6 @@ fn present(name: &str) -> bool {
     std::env::var_os(name).is_some()
 }
 
-fn enabled_unless_zero(name: &str) -> bool {
-    enabled_unless_zero_value(std::env::var_os(name).as_deref())
-}
-
-fn enabled_unless_zero_value(value: Option<&OsStr>) -> bool {
-    !value.is_some_and(|value| value == "0")
-}
-
 fn parse<T: std::str::FromStr>(name: &str) -> Option<T> {
     std::env::var(name).ok()?.parse().ok()
 }
@@ -73,31 +65,6 @@ presence_flags!(
     memory_stats => "BALD_MEM",
     patch_debug => "BALD_PATCH_DEBUG",
 );
-
-macro_rules! default_on_flags {
-    ($($function:ident => $variable:literal),+ $(,)?) => {$(
-        #[inline]
-        pub fn $function() -> bool {
-            static VALUE: OnceLock<bool> = OnceLock::new();
-            *VALUE.get_or_init(|| enabled_unless_zero($variable))
-        }
-    )+};
-}
-
-default_on_flags!(
-    null_relinks => "BALD_NULL",
-    patches => "BALD_PATCH",
-    fde_groups => "BALD_FDE_GROUPS",
-    gc_pipeline => "BALD_GC_PIPELINE",
-    performance_cores => "BALD_PCORE",
-    fallocate => "BALD_FALLOCATE",
-    populate => "BALD_POPULATE",
-);
-
-pub fn scan_rmeta() -> bool {
-    static VALUE: OnceLock<bool> = OnceLock::new();
-    *VALUE.get_or_init(|| std::env::var_os("BALD_SCAN_RMETA").is_some_and(|value| value == "1"))
-}
 
 pub fn cache() -> &'static CacheMode {
     static VALUE: OnceLock<CacheMode> = OnceLock::new();
@@ -134,15 +101,6 @@ macro_rules! optional_usize {
     };
 }
 
-optional_usize!(layout_prepopulate_mib, "BALD_LAYOUT_PREPOPULATE_MIB");
-optional_usize!(
-    layout_prepopulate_threads,
-    "BALD_LAYOUT_PREPOPULATE_THREADS"
-);
-optional_usize!(
-    late_sparse_prepopulate_mib,
-    "BALD_LATE_SPARSE_PREPOPULATE_MIB"
-);
 optional_usize!(rayon_threads, "RAYON_NUM_THREADS");
 
 pub fn aarch64_branch_range() -> i64 {
@@ -223,13 +181,6 @@ pub fn gcc_make_cpu_sets() -> Option<(&'static str, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn default_on_flags_only_reserve_zero() {
-        assert!(!enabled_unless_zero_value(Some(OsStr::new("0"))));
-        assert!(enabled_unless_zero_value(None));
-        assert!(enabled_unless_zero_value(Some(OsStr::new("off"))));
-    }
 
     #[test]
     fn bin_path_rejects_unknown_values() {

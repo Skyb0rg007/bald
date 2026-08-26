@@ -152,7 +152,7 @@ struct ArmedFdes {
     len: usize,
 }
 
-fn arm_fdes<F>(pre: &GcPre, grouped: bool, target_of: &F) -> ArmedFdes
+fn arm_fdes<F>(pre: &GcPre, target_of: &F) -> ArmedFdes
 where
     F: Fn(u32, u32) -> Option<(u32, u32)> + Sync,
 {
@@ -176,20 +176,13 @@ where
         }
         out
     };
-    let groups: Vec<ArmedFdeGroup> = if grouped {
-        pre.fde_groups
-            .par_iter()
-            .map(|&(fi, start, end)| {
-                arm_group(fi, &pre.fdes[fi as usize][start as usize..end as usize])
-            })
-            .collect()
-    } else {
-        pre.fdes
-            .par_iter()
-            .enumerate()
-            .map(|(fi, fdes)| arm_group(fi as u32, fdes))
-            .collect()
-    };
+    let groups: Vec<ArmedFdeGroup> = pre
+        .fde_groups
+        .par_iter()
+        .map(|&(fi, start, end)| {
+            arm_group(fi, &pre.fdes[fi as usize][start as usize..end as usize])
+        })
+        .collect();
     let len = groups.iter().map(|g| g.fdes.len()).sum();
     ArmedFdes { groups, len }
 }
@@ -464,8 +457,7 @@ pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
                     _ => None,
                 }
             };
-            let grouped = bald_env::fde_groups();
-            let r = arm_fdes(pre, grouped, &tof);
+            let r = arm_fdes(pre, &tof);
             if gdbg {
                 eprintln!("gc.arm_fdes: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
             }

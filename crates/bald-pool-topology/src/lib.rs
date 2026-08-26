@@ -66,9 +66,6 @@ pub fn performance_cores() -> Option<usize> {
 /// Confine this process and subsequently spawned workers to performance cores.
 #[cfg(target_os = "linux")]
 pub fn pin_to_performance_cores() {
-    if !bald_env::performance_cores() {
-        return;
-    }
     let Some(pcores) = performance_cpu_list() else {
         return;
     };

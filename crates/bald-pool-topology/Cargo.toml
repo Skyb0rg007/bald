@@ -4,5 +4,4 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
 libc.workspace = true

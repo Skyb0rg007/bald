@@ -6606,8 +6606,7 @@ Three independent giant-output costs were also removed:
   output streams roughly 100 groups instead of revisiting about 2.95 million
   hash-scattered fragment records.
 - Non-whole Rust rlibs skip the conventional metadata-only `lib.rmeta` member.
-  Mise contains 795 such members with 568 MB of payload. `BALD_SCAN_RMETA=1`
-  retains the diagnostic old path.
+  Mise contains 795 such members with 568 MB of payload.
 
 Against the round-262 source-matched PGO binary, 31 alternating fresh-output
 Mise pairs measured 802.35 -> 721.19 ms, with a candidate/control paired ratio
@@ -7653,8 +7652,8 @@ parallel collector short-circuits the batch if any proof rejects. The route is
 deliberately narrow: at least 32 candidates, at most the measured 128-file
 patch ceiling, and at least 64 total input files. That last gate means the
 preceding stat sweep already entered Rayon; a small patch link never creates a
-pool just for this work. `BALD_PATCH=0` and the over-ceiling early fallback
-retain the serial path.
+pool just for this work. The over-ceiling early fallback avoids the parallel
+patch path.
 
 On round 243's 512-object immediate-edit fixture, 31-run alternating A/B
 medians from the final PGO binary and its serial parent were:
@@ -7689,7 +7688,7 @@ A controlled 512-object link located the real crossover. Every edit changed a
 same-size immediate outside relocation windows; each timed sample was primed
 with the base objects, then the object swaps happened outside the timed
 command. These are 15-run Hyperfine means from the exact final PGO binary,
-with `BALD_PATCH=0` as the full-link control:
+with forced full links as the control:
 
 | changed objects | patch | forced full | speedup |
 |---:|---:|---:|---:|
@@ -7758,7 +7757,7 @@ Hyperfine, 50 runs on a 16 MiB AArch64 output with one same-size object edit:
 | route | mean | range |
 |---|---:|---:|
 | AArch64 patch | 1.8 ms +/- 0.2 | 1.6-2.7 ms |
-| forced full (`BALD_NULL=0 BALD_PATCH=0`) | 33.3 ms +/- 3.4 | 27.6-39.9 ms |
+| forced full | 33.3 ms +/- 3.4 | 27.6-39.9 ms |
 
 The new route is **18.50x +/- 2.89 faster** on that controlled shape. This is
 not a claim about AArch64 project prevalence; it establishes that when the
@@ -8867,8 +8866,8 @@ which is precisely why the mix is the thing to measure.
 Guards, all verified by `strace`: an explicit `--threads`/`RAYON_NUM_THREADS`
 suppresses placement as well as sizing; an existing affinity mask is
 intersected, never widened (pinned to 6-20, bald narrows to 6-15; pinned to
-E-cores only, it does nothing); `BALD_PCORE=0` disables it; a non-hybrid host
-has no `cpu_atom` and falls through untouched. Release suite green, 385
+E-cores only, it does nothing); a non-hybrid host has no `cpu_atom` and falls
+through untouched. Release suite green, 385
 passed and one ignored, unchanged.
 
 Two corrections to this file fell out of the work. **Hardware counters are
@@ -15557,8 +15556,8 @@ Content-addressed keys would turn ~82% miss into ~1% miss.
 
 ### The ceiling that closes it anyway
 
-Before designing that, the prize was bounded — `BALD_NULL=0` forces a full
-link with every cache entry valid:
+Before designing that, the prize was bounded by a full link with every cache
+entry valid:
 
 | | bald |
 |---|---|
@@ -16154,7 +16153,7 @@ populate-crew result below was rejected rather than banked.
 
 - **A 3-thread populate crew** sharing a cursor alongside the copy, replacing
   the single trickle thread: paired 1.018 on W6, 0.969 on W8 — inside the
-  noise floor. Removed, along with round 99's `BALD_POPULATE=2` eager path.
+  noise floor. Removed along with round 99's eager path.
   Both fail for the same reason: the kernel serializes the fault path, so
   threads on our side buy nothing.
 - **Huge pages for the global bump allocator's region** (`MADV_HUGEPAGE` on
@@ -17752,10 +17751,8 @@ host drift cancels), each landing differently:
   interleaved): this container's filesystem batches delayed
   allocation better than upfront extent allocation.
 - **The existing output populate thread: confirmed +11%**
-  (106.2 vs 119.5ms with it disabled) — file-backed populate
-  overlapped with real work still wins even here. It now has the
-  documented escape hatch it lacked (`BALD_POPULATE=0`), which is
-  also how the A/B was run.
+  (106.2 vs 119.5ms with it disabled in the control build) — file-backed
+  populate overlapped with real work still wins even here.
 
 Net code change: one env gate. Net knowledge change: the anon-populate
 door is closed with a mechanism, not a shrug; the one fault-tax
@@ -18127,8 +18124,7 @@ previously pinned:
 - **The aarch64 gate**: a patch-shaped aarch64 --incremental edit
   takes the full path, never a patch verdict (skip-guarded on cross
   tools; validates wherever they exist).
-- **Escape hatches**: BALD_NULL=0 and BALD_PATCH=0 actually force
-  full links, bytes identical.
+- **Cache-off control**: forced full links remain byte-identical.
 - **LTO's null veto**: an identical LTO relink never null-links (the
   plugin's output isn't reproducible by a stat sweep).
 
@@ -18753,7 +18749,7 @@ recorded placements), fingerprinted by the lingering teardown child;
 input is shape-checked instead of failing. Every doubt — window
 drift, merge/eh/symtab/strtab/shdr drift, size change, riscv
 (deletion-based relaxation breaks fixed slots), missing state — is a
-full link. `BALD_PATCH=0` is the escape hatch.
+full link.
 
 Measured: one object changed in the 700-file mold link relinks in
 **10 ms** (patch phase 5.4 ms) instead of ~90 — verified bit-identical
@@ -18869,8 +18865,7 @@ W8 **~6 ms** (from ~90), W6 ~6, W5 ~5, W7 ~5, musl ~4, W1 ~11 (2000
 stats). Tamper battery: input touch, output edit, args change, .so
 materializing on the search path, version-script content edit,
 corrupted cache — every one forces a full, byte-correct relink; -Map/
--M and LTO-plugin links never store a null key; BALD_NULL=0 is the
-runtime escape hatch. wild's headline feature is incremental linking;
+-M and LTO-plugin links never store a null key. wild's headline feature is incremental linking;
 bald's answer for the no-op case is O(inputs) stats with a stricter
 validation story than make's.
 
@@ -18880,8 +18875,8 @@ that DIDN'T change), both linkers in default modes, paired
 alternating: musl 2.2 vs 9.3 ms (4.3x), W5 2.5 vs 18.4 (7.5x), W6 3.5
 vs 72.5 (**20.8x**), W8 3.7 vs 75.3 (**20.6x**). Benchmarking caveat
 for future rounds: any harness that loops the same link (hyperfine)
-now measures bald's null path — for FULL-link comparisons, remove the
-output + .bald-cache between runs or set BALD_NULL=0. Full-link cost
+now measures bald's null path — for full-link comparisons, remove the
+output and `.bald-cache` between runs. Full-link cost
 of the ledger itself is noise: musl +0.02M instructions (+0.4%), W8
 inside its 426–430M run-to-run scatter.
 

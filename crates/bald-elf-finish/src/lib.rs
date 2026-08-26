@@ -44,7 +44,6 @@ pub fn finish_link_expanded(
         && !args.common.output.exists()
         && files.len() >= 256
         && total_file_bytes >= 96 << 20;
-    let configured_sparse = bald_env::late_sparse_prepopulate_mib();
     let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
@@ -128,7 +127,6 @@ pub fn finish_link_expanded(
     // and start the sparse mapping while resolve and layout are still ahead.
     // Other links retain the post-GC route below.
     let exact_early_liveness = automatic_sparse_candidate
-        && configured_sparse.is_none()
         && !args.common.relocatable
         && !args.incremental
         && !args.gc_sections
@@ -600,21 +598,15 @@ pub fn finish_link_expanded(
     // set and the remaining layout is long enough to hide a sparse mapping's
     // fault work. Count only section types that can contribute bytes to the
     // output; relocation/symbol/string metadata is consumed, not copied.
-    let price_sparse =
-        configured_sparse.is_none() && layout_prepopulate.is_none() && automatic_sparse_candidate;
+    let price_sparse = layout_prepopulate.is_none() && automatic_sparse_candidate;
     let live_file_bytes: u64 = if price_sparse {
         early_live_file_bytes.unwrap_or_else(|| live_file_section_bytes(&files, &discarded))
     } else {
         0
     };
-    let sparse_mib = match configured_sparse {
-        Some(0) => None,
-        Some(mib) => Some(mib),
-        None if price_sparse => {
-            late_sparse_prepopulate_mib(files.len(), total_file_bytes, live_file_bytes)
-        }
-        None => None,
-    };
+    let sparse_mib = price_sparse
+        .then(|| late_sparse_prepopulate_mib(files.len(), total_file_bytes, live_file_bytes))
+        .flatten();
     if bald_env::write_stats() {
         eprintln!(
             "layout.sparse-prepopulate: files={} input_bytes={} live_bytes={} mib={:?} early_mib={:?}",

@@ -41,17 +41,14 @@ pub(crate) fn inspect(
         fast_debug!("rehash cap exceeded");
         return None;
     }
-    let allow_patch = bald_env::patches();
-
     if positional_rename && candidates.len() > MAX_PATCH_FILES {
-        inspect_bulk_rename(loaded, candidates, allow_patch)
+        inspect_bulk_rename(loaded, candidates)
     } else if file_count >= 64
-        && allow_patch
         && (PARALLEL_PATCH_FILES..=MAX_PATCH_FILES).contains(&candidates.len())
     {
         inspect_parallel(loaded, candidates)
     } else {
-        inspect_serial(loaded, candidates, allow_patch)
+        inspect_serial(loaded, candidates)
     }
 }
 
@@ -107,18 +104,13 @@ fn inspect_candidate(
     Some(Inspected::Patch(patch_file))
 }
 
-fn inspect_serial(
-    loaded: &Loaded,
-    candidates: &[Candidate<'_>],
-    allow_patch: bool,
-) -> Option<Inspection> {
+fn inspect_serial(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Inspection> {
     let mut result = Inspection::default();
     for candidate in candidates {
         // If the sweep found more candidates than the measured patch ceiling,
         // inspect at most eight actual edits before falling back. Timestamp-
         // only rebuilds do not count against that early sample.
-        let can_patch = allow_patch
-            && result.patch_files.len() < MAX_PATCH_FILES
+        let can_patch = result.patch_files.len() < MAX_PATCH_FILES
             && (candidates.len() <= MAX_PATCH_FILES
                 || result.patch_files.len() < PATCH_SAMPLE_FILES);
         match inspect_candidate(loaded, candidate, can_patch, None)? {
@@ -152,11 +144,7 @@ fn inspect_parallel(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Ins
     Some(collect(inspected))
 }
 
-fn inspect_bulk_rename(
-    loaded: &Loaded,
-    candidates: &[Candidate<'_>],
-    allow_patch: bool,
-) -> Option<Inspection> {
+fn inspect_bulk_rename(loaded: &Loaded, candidates: &[Candidate<'_>]) -> Option<Inspection> {
     // Rust-style path churn is the inverse of a bulk edit: hundreds of
     // identities move, but nearly every byte stream is unchanged. Classify
     // content first without building fingerprints; only changed files enter
@@ -212,7 +200,7 @@ fn inspect_bulk_rename(
             }
         }
     }
-    if changed.len() > MAX_PATCH_FILES || (!allow_patch && !changed.is_empty()) {
+    if changed.len() > MAX_PATCH_FILES {
         fast_debug!("too many content changes inside positional rename");
         return None;
     }

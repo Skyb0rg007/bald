@@ -225,7 +225,6 @@ def replay_one(
         environment.update(
             {
                 "BALD_CACHE": "0",
-                "BALD_NULL": "0",
                 "BALD_ROUTE_DIR": str(route_dir),
                 "BALD_ROUTE_WORKLOAD_ID": workload_id,
             }

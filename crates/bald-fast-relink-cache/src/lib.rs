@@ -28,9 +28,6 @@ pub fn fast_relink(current_direct_inputs: &dyn Fn() -> Vec<&'static str>) -> Fas
     use FastVerdict::Full;
 
     fast_debug!("fast_relink: enter");
-    if !bald_env::null_relinks() {
-        return Full;
-    }
     let Some(session) = session() else {
         fast_debug!("no loaded cache or output path");
         return Full;

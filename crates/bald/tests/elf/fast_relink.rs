@@ -54,9 +54,8 @@ fn fast_relink_null_and_touch() {
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
         .arg("-o")
         .arg(&exe)
-        .args(["--no-fork", "--stats"])
+        .args(["--no-fork", "--stats", "--incremental"])
         .args(&t.objects)
-        .env("BALD_NULL", "0")
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -1095,61 +1094,6 @@ fn concurrent_identical_links_stay_correct() {
 }
 
 #[test]
-fn null_and_patch_escape_hatches_force_full_links() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    // BALD_NULL=0 and BALD_PATCH=0 are the documented runtime escape
-    // hatches; each must force the full path AND leave the bytes identical.
-    const FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];
-    let mut t = TestDir::new();
-    t.compile("f.c", DRIFT_F_BASE, FLAGS);
-    t.compile("main.c", DRIFT_MAIN, FLAGS);
-    fn link_env(t: &TestDir, envs: &[(&str, &str)]) -> (Vec<u8>, String) {
-        let exe = t.path("out");
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-        cmd.arg("-o")
-            .arg(&exe)
-            .args(["--no-fork", "--incremental", "--stats"])
-            .args(&t.objects);
-        for (k, v) in envs {
-            cmd.env(k, v);
-        }
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        (
-            std::fs::read(&exe).unwrap(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        )
-    }
-    let (reference, _) = link_env(&t, &[]);
-    // Unchanged inputs + BALD_NULL=0: would null-link, must go full.
-    let (bytes, err) = link_env(&t, &[("BALD_NULL", "0")]);
-    assert!(!err.contains("null-link"), "BALD_NULL=0 ignored:\n{err}");
-    assert_eq!(bytes, reference);
-    // Re-prime, then a patchable edit under BALD_PATCH=0: must go full.
-    let (_, _) = link_env(&t, &[]);
-    t.compile("f.c", DRIFT_F_EDIT, FLAGS);
-    t.objects.pop();
-    let (bytes, err) = link_env(&t, &[("BALD_PATCH", "0")]);
-    assert!(!err.contains("patch-link"), "BALD_PATCH=0 ignored:\n{err}");
-    let scratch = t.path("scratch");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "--incremental", "-o"])
-        .arg(&scratch)
-        .args(&t.objects)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert_eq!(bytes, std::fs::read(&scratch).unwrap());
-}
-
-#[test]
 fn lto_relink_never_takes_the_null_path() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
@@ -1492,4 +1436,3 @@ fn aarch64_incremental_moved_instruction_relocation_falls_back() {
         std::fs::read(&scratch).unwrap()
     );
 }
-

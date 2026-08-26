@@ -497,7 +497,6 @@ fn expand_archive(
     } else {
         32
     };
-    let scan_rmeta = bald_env::scan_rmeta();
     let rust_rlib = path.ends_with(".rlib");
     members
         .into_par_iter()
@@ -519,7 +518,7 @@ fn expand_archive(
                     }
                 });
             }
-            if rust_rlib && !scan_rmeta && member.name.ends_with("(lib.rmeta)") {
+            if rust_rlib && member.name.ends_with("(lib.rmeta)") {
                 return Ok(RawInput::Member(arena_box(MemberUnit {
                     name: member.name,
                     data: member.data,
