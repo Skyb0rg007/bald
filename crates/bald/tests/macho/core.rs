@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn arm64_static_headers_and_symbols() {
     if !have_tools() {
@@ -977,4 +979,3 @@ fn macho_malformed_objects_are_rejected_without_crashing() {
         }
     }
 }
-

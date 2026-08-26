@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn as_needed_distinguishes_immediate_and_deep_dependencies() {
     let Some(fixture) = AsNeeded::new() else {

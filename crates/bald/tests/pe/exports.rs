@@ -1,3 +1,5 @@
+use super::*;
+
 /// `-shared` builds a DLL: bald reads the `/EXPORT:` directives that
 /// `__declspec(dllexport)` puts in `.drectve` and synthesizes the export table
 /// (names sorted, ordinals assigned, IMAGE_FILE_DLL set). Verified vs lld-link.
@@ -880,4 +882,3 @@ fn pe_executables_honor_export_directives() {
         assert!(!String::from_utf8_lossy(&headers.stdout).contains("IMAGE_FILE_DLL"));
     }
 }
-

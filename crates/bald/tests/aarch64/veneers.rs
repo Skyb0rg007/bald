@@ -1,3 +1,5 @@
+use super::*;
+
 /// Decode every veneer stub (`adrp x16, page; add x16, x16, #lo12; br x16`)
 /// anywhere in the image, returning a map of stub address → target address.
 /// Veneers live in gaps between functions inside `.text`.
@@ -377,4 +379,3 @@ fn shared_lib_call26_routes_through_plt() {
         "bl bound directly to the local definition"
     );
 }
-

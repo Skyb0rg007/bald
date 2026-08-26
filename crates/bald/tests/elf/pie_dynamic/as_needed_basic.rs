@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn stack_non_executable_by_default() {
     if !elf_x86_64_host() {

@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn musl_libc_hello_world() {
     if !elf_x86_64_host() {
@@ -761,4 +763,3 @@ fn main() {
     );
     assert_eq!(res.status.code(), Some(21));
 }
-

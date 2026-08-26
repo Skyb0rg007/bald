@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn symbol_versioning_binds_correct_versions() {
     if !elf_x86_64_host() {

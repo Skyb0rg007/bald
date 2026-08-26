@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn minimal_exit_code() {
     if !elf_x86_64_host() {
@@ -726,4 +728,3 @@ fn common_symbol_upgraded_by_archive_definition() {
     let exe = t.link_ok(&[]);
     assert_eq!(run(&exe).status.code(), Some(31));
 }
-

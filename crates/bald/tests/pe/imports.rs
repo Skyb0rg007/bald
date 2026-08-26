@@ -1,3 +1,5 @@
+use super::*;
+
 /// GNU dlltool import libraries contain ordinary grouped COFF sections rather
 /// than Microsoft's short-import records. Their descriptors, per-DLL ILT/IAT
 /// blocks, null descriptor, and optional-header directories all need linker
@@ -383,4 +385,3 @@ retq
         .copy_from_slice(&u32::MAX.to_le_bytes());
     rejects("extended_beyond_file", beyond_file, "past the");
 }
-

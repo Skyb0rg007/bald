@@ -1,3 +1,5 @@
+use super::*;
+
 /// Compile with an explicit TLS model (initial-exec forces the GOT sequence
 /// even for module-local thread-locals).
 fn cc_tls(t: &A, name: &str, src: &str, model: &str, pic: &str) -> PathBuf {
@@ -674,4 +676,3 @@ fn ifunc_pie_emits_dynamic_irelative() {
         "IRELATIVE addend != resolver"
     );
 }
-

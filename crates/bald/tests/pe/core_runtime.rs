@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn freestanding_object_links_to_valid_pe32plus() {
     if !tools() {
@@ -423,4 +425,3 @@ int mainCRTStartup(void) {
     );
     assert_eq!(code, Some(0), "direct DLL imports failed");
 }
-

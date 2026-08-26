@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn defsym_injects_absolute_symbol() {
     if !elf_x86_64_host() {
@@ -1586,4 +1588,3 @@ fn relocatable_debug_info_follows_the_surviving_comdat_copy() {
         Some(0)
     );
 }
-

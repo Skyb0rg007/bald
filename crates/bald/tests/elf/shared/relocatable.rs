@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn relocatable_link_merges_objects() {
     if !elf_x86_64_host() {
@@ -300,4 +302,3 @@ int main(void) { return shared_inline(1) + use_a() + use_b() - 33; }  /* 3+9+21-
     );
     assert_eq!(run(&bald_exe).status.code(), Some(0));
 }
-

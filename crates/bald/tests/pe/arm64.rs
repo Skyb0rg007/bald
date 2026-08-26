@@ -1,3 +1,5 @@
+use super::*;
+
 /// ARM64 (aarch64) PE: the same pipeline with the ARM64 relocations —
 /// PAGEBASE_REL21 (adrp), PAGEOFFSET_12 (ldr/add), ADDR64 (+DIR64 base reloc),
 /// ADDR32NB (.pdata). The machine is inferred from the object.
@@ -715,4 +717,3 @@ fn mixed_coff_machines_are_rejected() {
         "unexpected diagnostic: {error}"
     );
 }
-

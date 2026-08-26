@@ -1,3 +1,5 @@
+use super::*;
+
 /// `-flto` links, and only the symbols the rest of the link needs survive.
 ///
 /// LTO objects are PURE LLVM BITCODE — nothing in them says Mach-O — so a

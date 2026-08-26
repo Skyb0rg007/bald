@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn gnu_extensions_claim_the_gnu_osabi() {
     if !elf_x86_64_host() || !glibc_static_available() {
@@ -1326,4 +1328,3 @@ int main(void) {
         "the library did not resolve &taken_fn to the executable's canonical PLT"
     );
 }
-

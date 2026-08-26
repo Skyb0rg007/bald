@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn workload_shape_record_is_opt_in_atomic_and_path_free() {
     if !elf_x86_64_host() {

@@ -1,3 +1,5 @@
+use super::*;
+
 /// A debug map is read by whoever consumes it, not by the linker, so both the
 /// source it names and the object it points at have to make sense from
 /// somewhere else.
@@ -684,4 +686,3 @@ fn output_errors_name_the_file() {
          missing input: {err}"
     );
 }
-

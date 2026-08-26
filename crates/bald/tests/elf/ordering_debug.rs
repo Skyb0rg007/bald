@@ -1,3 +1,5 @@
+use super::*;
+
 /// Call-graph ordering: the objects of a profiled build carry measured call
 /// counts, and the linker's job is to put the two ends of a hot call on the
 /// same page. The assembler writes the profile from `.cg_profile`
@@ -1040,4 +1042,3 @@ fn binary_input_embeds_a_data_file() {
         assert!(text.contains(want), "missing `{want}` in:\n{text}");
     }
 }
-

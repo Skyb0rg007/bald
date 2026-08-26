@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn static_executable_is_valid_aarch64_elf() {
     if !tools() {
@@ -578,4 +580,3 @@ fn shared_library_output() {
         "exports missing:\n{dtext}"
     );
 }
-

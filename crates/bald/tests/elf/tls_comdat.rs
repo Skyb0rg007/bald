@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn tls_local_exec() {
     if !elf_x86_64_host() {
@@ -203,4 +205,3 @@ void _start(void) {{ exit(px(1) & 0x3f); }}"
         "duplicate COMDAT group contributed to .text"
     );
 }
-

@@ -1,3 +1,5 @@
+use super::*;
+
 /// --icf=all folds two identical functions onto one address, and the program
 /// that calls both still works.
 ///
@@ -963,4 +965,3 @@ fn rpath_is_emitted_and_dyld_finds_the_dylib() {
         String::from_utf8_lossy(&run.stderr)
     );
 }
-

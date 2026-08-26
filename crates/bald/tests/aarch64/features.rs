@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn icf_folds_identical_aarch64_functions() {
     // ICF on aarch64: byte-identical functions fold to one address (incl.
@@ -413,4 +415,3 @@ fn android_memtag_note_is_the_one_the_loader_reads() {
     let segments = String::from_utf8_lossy(&segments.stdout);
     assert!(segments.contains("NOTE"), "{segments}");
 }
-

@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn cxx_exceptions_unwind_and_catch_native() {
     if !elf_x86_64_host() {
@@ -259,4 +261,3 @@ fn cxx_exceptions_unwind_and_catch_riscv64() {
         "/usr/riscv64-linux-gnu",
     );
 }
-

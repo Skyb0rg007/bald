@@ -1,3 +1,5 @@
+use super::*;
+
 /// Static archives link, and only the members a link needs are pulled.
 ///
 /// The Mach-O path had no archive support at all — `-l<name>` searched only
@@ -244,4 +246,3 @@ int main(){
         "unreferenced archive member was pulled"
     );
 }
-

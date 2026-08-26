@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn gc_sections_with_absolute_defsym_uses_final_resolution() {
     if !elf_x86_64_host() {
@@ -30,7 +32,10 @@ void _start(void) {{ exit((long)&marker == 0x4242 ? used(41) : 9); }}"
         std::fs::metadata(&kept).unwrap().len(),
         std::fs::metadata(&gcd).unwrap().len(),
     );
-    assert!(g + 4096 <= k, "final-resolution gc did not collect ({k} -> {g})");
+    assert!(
+        g + 4096 <= k,
+        "final-resolution gc did not collect ({k} -> {g})"
+    );
 }
 
 #[test]
@@ -50,9 +55,7 @@ fn gc_sections_follows_defsym_aliases_from_final_resolution() {
     let mut t = TestDir::new();
     t.compile(
         "entry.c",
-        &format!(
-            "{EXIT_HELPERS}\nextern int alias(void);\nvoid _start(void) {{ exit(alias()); }}"
-        ),
+        &format!("{EXIT_HELPERS}\nextern int alias(void);\nvoid _start(void) {{ exit(alias()); }}"),
         &flags,
     );
     t.compile(

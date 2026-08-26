@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn lto_and_regular_objects_mix() {
     if !elf_x86_64_host() {
@@ -236,4 +238,3 @@ int main(void){ printf("%d\n", live(7)); return live(7) - 21; }
     assert_eq!(String::from_utf8_lossy(&res.stdout), "21\n");
     assert_eq!(res.status.code(), Some(0));
 }
-

@@ -1,3 +1,5 @@
+use super::*;
+
 /// -dead_strip removes unreachable code without breaking what remains.
 ///
 /// The two halves matter equally. Stripping nothing is the failure this
@@ -1239,4 +1241,3 @@ fn headerpad_size_is_hexadecimal() {
     let (_, out) = t.link_to("hx_bad.out", &[&o], &args);
     assert!(!out.status.success(), "-headerpad zz was accepted");
 }
-

@@ -1,3 +1,5 @@
+use super::*;
+
 /// `--package-metadata` writes the note a distribution's crash handler reads,
 /// byte for byte as ld writes it, and refuses a payload that is not JSON.
 #[test]

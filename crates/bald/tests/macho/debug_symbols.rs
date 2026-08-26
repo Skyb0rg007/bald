@@ -1,3 +1,5 @@
+use super::*;
+
 /// A `-g` link produces a debug map, not a copy of the DWARF.
 ///
 /// ld64 does not put debug info in the linked image. It emits stabs naming
@@ -1260,4 +1262,3 @@ fn load_commands_record_each_dependency_s_own_versions() {
         sys.2
     );
 }
-

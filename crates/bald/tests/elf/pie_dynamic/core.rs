@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn dynamic_cxx_exceptions_shared_libstdcxx() {
     if !elf_x86_64_host() {

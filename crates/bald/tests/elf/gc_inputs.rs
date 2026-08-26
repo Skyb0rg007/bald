@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn gc_sections_drops_unused_code() {
     if !elf_x86_64_host() {
@@ -1183,4 +1185,3 @@ fn elf_version_graph_contract_violations_are_rejected() {
         );
     }
 }
-

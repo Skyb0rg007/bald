@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn executable_links_against_tbd_text_stub() {
     // macOS SDKs ship .tbd text stubs instead of dylib binaries; linking
@@ -1088,4 +1090,3 @@ fn macho_links_are_deterministic() {
         "two identical links produced different bytes"
     );
 }
-

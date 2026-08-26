@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn clang_raw_bitcode_lto_links_and_inlines() {
     if !elf_x86_64_host() {
@@ -160,4 +162,3 @@ fn clang_lto_claims_zero_symbol_bitcode() {
         assert_eq!(run(&exe).status.code(), Some(0));
     }
 }
-

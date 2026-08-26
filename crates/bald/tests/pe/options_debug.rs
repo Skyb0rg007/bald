@@ -1,3 +1,5 @@
+use super::*;
+
 /// `--subsystem windows` selects the GUI subsystem; the default is console.
 #[test]
 fn subsystem_selection() {
@@ -335,4 +337,3 @@ fn explicit_image_base_reaches_pe_header() {
     );
     assert_eq!(header_field(&exe, "ImageBase"), "0x180000000");
 }
-

@@ -1,3 +1,5 @@
+use super::*;
+
 /// The absolute VA a function pointer holds after an ADDR64 relocation must be
 /// `ImageBase + <a code RVA>` — self-consistent and layout-independent, so it
 /// validates the ADDR64 formula and the base value without assuming where the

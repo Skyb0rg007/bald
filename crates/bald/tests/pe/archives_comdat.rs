@@ -1,3 +1,5 @@
+use super::*;
+
 /// The exception directory (`.pdata`) must be registered in the PE header and
 /// sorted by function start address, or SEH / C++ unwinding can't find a
 /// function's unwind info. Verified against lld-link.
@@ -727,4 +729,3 @@ fn import_free_images_omit_import_sections_and_directories() {
         }
     }
 }
-

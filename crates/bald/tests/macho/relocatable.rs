@@ -1,3 +1,5 @@
+use super::*;
+
 /// A partial link must produce an object a FINAL link can consume, and the
 /// program it yields must behave exactly as if the objects had been linked
 /// directly. Running it is the only oracle that covers every rewrite at once:
@@ -812,4 +814,3 @@ fn r_emits_a_debug_map_so_the_result_stays_debuggable() {
         "the .dSYM built from the debug map has no line info for the original source"
     );
 }
-

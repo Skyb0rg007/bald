@@ -1,3 +1,5 @@
+use super::*;
+
 fn build_assembly_dso(fixture: &AsNeeded, name: &str, source: &str) -> PathBuf {
     let assembly = fixture.t.path(&format!("{name}.s"));
     let output = fixture.t.path(&format!("lib{name}.so"));
@@ -186,11 +188,7 @@ fn common_definitions_retain_only_later_real_providers() {
     );
     assert!(!fixture.dynamic(&after).contains("libcommon-provider.so"));
 
-    let strong = fixture.compile(
-        "strong-common.c",
-        "int common_leaf = 40;\n",
-        &["-fpic"],
-    );
+    let strong = fixture.compile("strong-common.c", "int common_leaf = 40;\n", &["-fpic"]);
     let displaced = fixture.link(
         "displaced-common",
         "int main(void){ return 0; }\n",
@@ -200,7 +198,11 @@ fn common_definitions_retain_only_later_real_providers() {
             ("--as-needed", strong.as_path()),
         ],
     );
-    assert!(fixture.dynamic(&displaced).contains("libcommon-provider.so"));
+    assert!(
+        fixture
+            .dynamic(&displaced)
+            .contains("libcommon-provider.so")
+    );
     let resolved = fixture.link(
         "resolved-common",
         "int main(void){ return 0; }\n",

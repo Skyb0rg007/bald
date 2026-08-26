@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn build_id_note() {
     if !elf_x86_64_host() {
@@ -1355,4 +1357,3 @@ int main(void) {
         String::from_utf8_lossy(&res.stderr)
     );
 }
-

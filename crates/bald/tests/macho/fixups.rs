@@ -1,3 +1,5 @@
+use super::*;
+
 /// A 128-bit SIMD load's PAGEOFF12 immediate must be scaled by 16.
 ///
 /// The imm12 of an unsigned-offset LDR/STR counts access units, so the linker
@@ -651,4 +653,3 @@ fn universal_archive_input_resolves_through_the_targets_slice() {
         );
     }
 }
-

@@ -1,3 +1,5 @@
+use super::*;
+
 /// COFF encodes a tentative definition as an EXTERNAL symbol in section 0
 /// whose VALUE is the block size — section 0 means "undefined" only when the
 /// value is zero. The reader modelled that (`Symbol::common_size`) but the
@@ -813,4 +815,3 @@ int mainCRTStartup(void){ ExitProcess(0); return 1; }
         String::from_utf8_lossy(&linked.stderr)
     );
 }
-

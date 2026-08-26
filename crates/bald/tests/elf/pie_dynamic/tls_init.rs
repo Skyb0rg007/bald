@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn init_array_ordered_by_priority_across_objects() {
     if !elf_x86_64_host() {

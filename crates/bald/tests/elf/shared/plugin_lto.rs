@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn lto_link_via_plugin_optimizes_and_runs() {
     if !elf_x86_64_host() {

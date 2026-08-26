@@ -1,3 +1,5 @@
+use super::*;
+
 /// `-fixup_chains` produces a runnable executable whose fixups Apple's own
 /// tooling can read.
 ///
@@ -451,4 +453,3 @@ fn symbol_section_numbers_name_the_containing_section() {
         "only {checked} section symbols checked; test is not exercising anything"
     );
 }
-

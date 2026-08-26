@@ -1,3 +1,5 @@
+use super::*;
+
 /// `--audit`, `--depaudit`, `--filter` and `--auxiliary` are requests to the
 /// loader, and the linker's job is to carry them into .dynamic.
 #[test]
@@ -1227,4 +1229,3 @@ fn code_padding_is_nops() {
         "no padding no-ops in the -r output:\n{text}"
     );
 }
-

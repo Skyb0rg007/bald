@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn relr_static_pie_relocates_under_aslr() {
     if !elf_x86_64_host() {

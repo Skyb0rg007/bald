@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn fast_relink_null_and_touch() {
     if !elf_x86_64_host() {

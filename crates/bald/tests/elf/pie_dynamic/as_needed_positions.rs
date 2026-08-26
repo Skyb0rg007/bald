@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn regular_references_and_archive_members_affect_as_needed_at_their_position() {
     let Some(fixture) = AsNeeded::new() else {
@@ -86,8 +88,7 @@ fn definitions_do_not_retroactively_change_as_needed_history() {
         "int leaf(void){ return 40; }\n",
         &["-fpic"],
     );
-    let source =
-        "extern int request(void); int main(void){ return request()==41 ? 0 : 1; }\n";
+    let source = "extern int request(void); int main(void){ return request()==41 ? 0 : 1; }\n";
     let late = fixture.link(
         "late-definition",
         source,
@@ -139,7 +140,11 @@ fn weak_definitions_and_early_references_preserve_positional_history() {
             ("--as-needed", strong.as_path()),
         ],
     );
-    assert!(!fixture.dynamic(&weak_then_strong).contains("libprovider.so"));
+    assert!(
+        !fixture
+            .dynamic(&weak_then_strong)
+            .contains("libprovider.so")
+    );
     fixture.assert_runs(&weak_then_strong);
 
     let reference = fixture.compile(

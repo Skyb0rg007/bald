@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn tls_inside_bald_built_shared_library() {
     if !elf_x86_64_host() {
@@ -247,4 +249,3 @@ int main(void) {
         String::from_utf8_lossy(&res.stderr)
     );
 }
-

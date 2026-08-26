@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn dash_u_forces_archive_extraction_and_errors_when_unsatisfied() {
     if !elf_x86_64_host() {

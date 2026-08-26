@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn shared_gc_keeps_exported_definitions_live() {
     if !elf_x86_64_host() {
@@ -94,4 +96,3 @@ fn bsymbolic_functions_binds_only_functions() {
         (20, 30)
     );
 }
-

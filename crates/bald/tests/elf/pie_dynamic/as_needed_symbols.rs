@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn naked_undefined_symbols_are_dynamic_imports_with_stable_types() {
     let Some(fixture) = AsNeeded::new() else {
@@ -91,11 +93,7 @@ fn naked_undefined_symbols_retain_the_provider_that_survives() {
             .contains(" FUNC ")
     );
 
-    let alternate = fixture.build_dso(
-        "alternate-provider",
-        "int leaf(void){ return 40; }\n",
-        &[],
-    );
+    let alternate = fixture.build_dso("alternate-provider", "int leaf(void){ return 40; }\n", &[]);
     let retained = fixture.link(
         "naked-alternate-provider",
         "int main(void){ return 0; }\n",

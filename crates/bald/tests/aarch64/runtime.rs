@@ -1,3 +1,5 @@
+use super::*;
+
 /// The GNU cross toolchain and an emulator to run what it builds.
 fn gnu_and_qemu() -> Option<(&'static str, &'static str)> {
     let ok = |p: &str| {

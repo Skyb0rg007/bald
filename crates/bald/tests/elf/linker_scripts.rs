@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 fn linker_script_sections_place_order_and_define_the_image() {
     if !elf_x86_64_host() {
@@ -1524,4 +1526,3 @@ fn program_headers_cover_every_allocated_note() {
         }
     }
 }
-
