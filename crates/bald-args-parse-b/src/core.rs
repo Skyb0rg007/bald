@@ -71,9 +71,17 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             "--no-print-gc-sections" => state.elf_link.print_gc_sections = false,
             "--fatal-warnings" => state.common.fatal_warnings = true,
             "--no-fatal-warnings" => state.common.fatal_warnings = false,
-            "--retain-symbols-file" => state.elf_link.retain_symbols = Some(read_symbol_list(next(arg)?)?),
+            "--retain-symbols-file" => {
+                state.elf_link.retain_symbols = Some(read_symbol_list(
+                    &mut state.common.aux_files,
+                    next(arg)?,
+                )?)
+            }
             s if s.starts_with("--retain-symbols-file=") => {
-                state.elf_link.retain_symbols = Some(read_symbol_list(&s["--retain-symbols-file=".len()..])?)
+                state.elf_link.retain_symbols = Some(read_symbol_list(
+                    &mut state.common.aux_files,
+                    &s["--retain-symbols-file=".len()..],
+                )?)
             }
             s if s.starts_with("--package-metadata=") => {
                 let json = &s["--package-metadata=".len()..];

@@ -4,27 +4,13 @@ use anyhow::{Context, Result, bail};
 use bald_args_types::*;
 use bald_args_values::{fnv1a, parse_remap_rule};
 
-/// The symbol names in a `--retain-symbols-file`, one per line.
-/// Every non-object file the command line made the linker read. `--reproduce`
-/// has to put them in the tar and `--dependency-file` has to name them, and
-/// they are opened here rather than by the input layer that records the rest.
-static AUX_FILES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-pub fn note_aux_file(path: impl Into<PathBuf>) {
-    AUX_FILES
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .push(path.into());
+/// Record a non-object file opened while parsing this command line.
+pub fn note_aux_file(aux_files: &mut Vec<PathBuf>, path: impl Into<PathBuf>) {
+    aux_files.push(path.into());
 }
 
-/// Take what has accumulated. Draining keeps a second `parse` in the same
-/// process (the tests do this) from inheriting the first one's files.
-pub fn take_aux_files() -> Vec<PathBuf> {
-    std::mem::take(&mut *AUX_FILES.lock().unwrap_or_else(|p| p.into_inner()))
-}
-
-pub fn read_symbol_list(path: &str) -> Result<Vec<Vec<u8>>> {
-    note_aux_file(path);
+pub fn read_symbol_list(aux_files: &mut Vec<PathBuf>, path: &str) -> Result<Vec<Vec<u8>>> {
+    note_aux_file(aux_files, path);
     let text =
         std::fs::read(path).with_context(|| format!("reading --retain-symbols-file {path}"))?;
     Ok(text
@@ -47,11 +33,12 @@ pub fn read_symbol_list(path: &str) -> Result<Vec<Vec<u8>>> {
 }
 
 pub fn read_remap_file(
+    aux_files: &mut Vec<PathBuf>,
     path: &str,
     rules: &mut Vec<(String, String)>,
     aux_hash: &mut u64,
 ) -> Result<()> {
-    note_aux_file(path);
+    note_aux_file(aux_files, path);
     let text =
         std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
     *aux_hash = aux_hash.rotate_left(7) ^ fnv1a(text.as_bytes());
@@ -69,6 +56,7 @@ pub struct LinkerScriptState<'a> {
     pub entry: &'a mut Option<String>,
     pub lib_dirs: &'a mut Vec<PathBuf>,
     pub aux_hash: &'a mut u64,
+    pub aux_files: &'a mut Vec<PathBuf>,
     pub format: &'a mut Option<String>,
     pub output: &'a mut Option<String>,
     pub startup: &'a mut Option<String>,
@@ -137,7 +125,7 @@ pub enum ScriptInputs {
 /// Read and parse a `-T` linker script, applying everything in it that is
 /// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
 pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Result<ScriptInputs> {
-    note_aux_file(path);
+    note_aux_file(state.aux_files, path);
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read linker script {path}: {e}"))?;
     // Like a version script: the null-link fast path must re-link when the
@@ -152,6 +140,7 @@ pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Resu
         .to_path_buf();
     let dirs = state.lib_dirs.clone();
     let included = std::cell::RefCell::new(Vec::<u64>::new());
+    let included_files = std::cell::RefCell::new(Vec::<PathBuf>::new());
     let load = |name: &str| -> std::result::Result<String, String> {
         let direct = dir.join(name);
         let found = if direct.exists() {
@@ -162,7 +151,7 @@ pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Resu
                 .find(|p| p.exists())
                 .unwrap_or_else(|| PathBuf::from(name))
         };
-        note_aux_file(&found);
+        included_files.borrow_mut().push(found.clone());
         let text = std::fs::read_to_string(&found)
             .map_err(|e| format!("cannot read INCLUDEd script {}: {e}", found.display()))?;
         included.borrow_mut().push(fnv1a(text.as_bytes()));
@@ -170,6 +159,7 @@ pub fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_>) -> Resu
     };
     let script = bald_script::Script::parse_with(&text, Some(&load))
         .map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    state.aux_files.extend(included_files.into_inner());
     for h in included.into_inner() {
         *state.aux_hash = state.aux_hash.rotate_left(9) ^ h;
     }
@@ -259,11 +249,12 @@ pub fn push_script_inputs(
 /// command in a linker script — because the grammar is a list of version
 /// nodes and ld merges them the same way.
 pub fn load_version_script(
+    aux_files: &mut Vec<PathBuf>,
     path: &str,
     text_out: &mut Vec<String>,
     aux_hash: &mut u64,
 ) -> Result<()> {
-    note_aux_file(path);
+    note_aux_file(aux_files, path);
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read version script {path}: {e}"))?;
     // Fold the script's CONTENT into the aux hash: the null-link fast path
@@ -277,11 +268,12 @@ pub fn load_version_script(
 }
 
 pub fn load_dynamic_list(
+    aux_files: &mut Vec<PathBuf>,
     path: &str,
     list: &mut Option<bald_version_script::DynamicList>,
     aux_hash: &mut u64,
 ) -> Result<()> {
-    note_aux_file(path);
+    note_aux_file(aux_files, path);
     let text = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("cannot read dynamic list {path}: {e}"))?;
     // Same reasoning as a version script: the null-link fast path has to

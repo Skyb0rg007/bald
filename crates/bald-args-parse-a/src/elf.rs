@@ -29,6 +29,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             .just_symbols
             .push(s["--just-symbols=".len()..].to_string()),
         "--version-script" => load_version_script(
+            &mut state.common.aux_files,
             next(arg)?,
             &mut state.elf_dynamic.version_text,
             &mut state.common.aux_hash,
@@ -37,6 +38,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         // shared library bind its unlisted exports directly.
         "--dynamic-list" => {
             load_dynamic_list(
+                &mut state.common.aux_files,
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -82,6 +84,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         }
         "--export-dynamic-symbol-list" => {
             load_dynamic_list(
+                &mut state.common.aux_files,
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,

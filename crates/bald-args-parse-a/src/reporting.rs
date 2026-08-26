@@ -23,9 +23,15 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         | "--ignore-data-address-equality" => {}
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
-        "--symbol-ordering-file" => state.elf_layout.symbol_order = read_symbol_list(next(arg)?)?,
+        "--symbol-ordering-file" => {
+            state.elf_layout.symbol_order =
+                read_symbol_list(&mut state.common.aux_files, next(arg)?)?
+        }
         s if s.starts_with("--symbol-ordering-file=") => {
-            state.elf_layout.symbol_order = read_symbol_list(&s["--symbol-ordering-file=".len()..])?
+            state.elf_layout.symbol_order = read_symbol_list(
+                &mut state.common.aux_files,
+                &s["--symbol-ordering-file=".len()..],
+            )?
         }
         s if s.starts_with("--color-diagnostics=")
             || s.starts_with("--lto-O")

@@ -11,7 +11,6 @@ use std::path::PathBuf;
 pub use bald_args_types::*;
 pub use bald_args_values::{apply_error_limit, set_error_limit, silence_warnings, warn, warnings};
 
-use bald_args_script::take_aux_files;
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     MachoState, OptimizationState, ParseState, PeState, ScriptState,
@@ -22,9 +21,6 @@ use bald_args_values::{canonical_option, expand_sysroot_path};
 use bald_elf::{DF_1_ORIGIN, DF_ORIGIN};
 
 pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
-    // A parse that failed leaves its files behind; the next one in the same
-    // process (the tests parse many times) must not inherit them.
-    let _ = take_aux_files();
     finish_parse(parse_options(&mut argv)?)
 }
 
@@ -188,7 +184,7 @@ fn finalize_state(state: &mut ParseState) -> Result<FinalizedPaths> {
             .unwrap_or_else(|| beside_output(".time-trace"))
     });
     Ok(FinalizedPaths {
-        auxiliary_files: take_aux_files(),
+        auxiliary_files: std::mem::take(&mut state.common.aux_files),
         separate_debug_file,
         time_trace,
     })
@@ -219,6 +215,7 @@ fn build_common_args(
         soname,
         rpath,
         aux_hash: _,
+        aux_files: _,
         time_trace: _,
         time_trace_on: _,
         time_trace_granularity,

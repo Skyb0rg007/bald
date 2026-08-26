@@ -45,6 +45,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         "--remap-inputs-file" => {
             let path = next(arg)?;
             read_remap_file(
+                &mut state.common.aux_files,
                 path,
                 &mut state.optimization.remap_inputs,
                 &mut state.common.aux_hash,

@@ -32,12 +32,14 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         }
         s if s.starts_with("--entry=") => state.common.entry = s["--entry=".len()..].to_string(),
         s if s.starts_with("--version-script=") => load_version_script(
+            &mut state.common.aux_files,
             &s["--version-script=".len()..],
             &mut state.elf_dynamic.version_text,
             &mut state.common.aux_hash,
         )?,
         s if s.starts_with("--dynamic-list=") => {
             load_dynamic_list(
+                &mut state.common.aux_files,
                 &s["--dynamic-list=".len()..],
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -47,6 +49,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         }
         s if s.starts_with("--export-dynamic-symbol-list=") => {
             load_dynamic_list(
+                &mut state.common.aux_files,
                 &s["--export-dynamic-symbol-list=".len()..],
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -142,6 +145,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
                     entry: &mut state.script.script_entry,
                     lib_dirs: &mut state.input.lib_dirs,
                     aux_hash: &mut state.common.aux_hash,
+                    aux_files: &mut state.common.aux_files,
                     format: &mut state.script.script_format,
                     output: &mut state.script.output_from_script,
                     startup: &mut state.script.startup_file,
@@ -174,6 +178,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
                     entry: &mut state.script.script_entry,
                     lib_dirs: &mut state.input.lib_dirs,
                     aux_hash: &mut state.common.aux_hash,
+                    aux_files: &mut state.common.aux_files,
                     format: &mut state.script.script_format,
                     output: &mut state.script.output_from_script,
                     startup: &mut state.script.startup_file,

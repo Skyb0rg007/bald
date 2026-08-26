@@ -32,7 +32,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
                 Some(p) => p.to_string(),
                 None => next(arg)?.to_string(),
             };
-            note_aux_file(&path);
+            note_aux_file(&mut state.common.aux_files, &path);
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| anyhow::anyhow!("cannot read {path}: {e}"))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(5) ^ fnv1a(text.as_bytes());
@@ -75,6 +75,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         // One rule per line, blank lines and `#` comments skipped: the
         // form a build system generates.
         s if s.starts_with("--remap-inputs-file=") => read_remap_file(
+            &mut state.common.aux_files,
             &s["--remap-inputs-file=".len()..],
             &mut state.optimization.remap_inputs,
             &mut state.common.aux_hash,
