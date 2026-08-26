@@ -159,7 +159,7 @@ pub fn check_shlib_undefined(
     // Something is missing, so the DT_NEEDED chain has to be walked: a
     // library commonly leans on one it names itself rather than one the
     // command line mentions, and those definitions count.
-    let mut dirs: Vec<PathBuf> = args.lib_dirs.clone();
+    let mut dirs: Vec<PathBuf> = args.common.lib_dirs.clone();
     if let Some(parent) = Path::new(&args.dynamic_linker).parent() {
         dirs.push(parent.to_path_buf());
     }
@@ -357,7 +357,7 @@ pub fn dependent_library_inputs(
     // beside an object asking for `m` is one library, in the position the
     // command line gave it.
     let already = |name: &str| -> bool {
-        args.inputs.iter().any(|input| match &input.kind {
+        args.common.inputs.iter().any(|input| match &input.kind {
             bald_args_types::InputKind::Lib(lib) => lib == name,
             bald_args_types::InputKind::File(path) => {
                 std::path::Path::new(path).file_name().is_some_and(|f| {
@@ -409,7 +409,7 @@ pub fn append_dependent_libraries(args: &args::Args, raw: &mut Vec<input::RawInp
     }
     // A library an object asked for and nobody can find is the same failure
     // as a `-l` nobody can find, said with the reason it was looked for.
-    let expanded = input::expand_inputs(&extra, &args.lib_dirs, args.static_mode)
+    let expanded = input::expand_inputs(&extra, &args.common.lib_dirs, args.static_mode)
         .context("resolving a library an object asked for through .deplibs")?;
     raw.extend(expanded);
     Ok(())

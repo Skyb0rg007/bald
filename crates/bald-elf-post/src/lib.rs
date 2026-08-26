@@ -33,7 +33,7 @@ fn build_gdb_index(image: &[u8]) -> Result<Option<Vec<u8>>> {
 
 /// Apply debug transformations which need the completed output image.
 pub fn post_process_debug(args: &args::Args) -> Result<()> {
-    let output = &args.output;
+    let output = &args.common.output;
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;

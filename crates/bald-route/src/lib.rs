@@ -153,7 +153,7 @@ impl WorkloadRecord {
         let mut libraries = 0;
         let mut frameworks = 0;
         let mut whole_archive_inputs = 0;
-        for input in &args.inputs {
+        for input in &args.common.inputs {
             match input.kind {
                 InputKind::File(_) => direct_files += 1,
                 InputKind::Lib(_) => libraries += 1,
@@ -161,7 +161,7 @@ impl WorkloadRecord {
             }
             whole_archive_inputs += u64::from(input.whole_archive);
         }
-        let (thread_source, requested_threads) = if let Some(n) = args.threads {
+        let (thread_source, requested_threads) = if let Some(n) = args.common.threads {
             ("argument", Some(n as u64))
         } else if let Some(n) = std::env::var("RAYON_NUM_THREADS")
             .ok()
@@ -188,24 +188,24 @@ impl WorkloadRecord {
             performance_cores: performance_cores.map(|n| n as u64),
             requested_threads,
             thread_source,
-            command_inputs: args.inputs.len() as u64,
+            command_inputs: args.common.inputs.len() as u64,
             direct_files,
             libraries,
             frameworks,
             whole_archive_inputs,
             gc_sections: args.gc_sections,
-            icf: match args.icf {
+            icf: match args.common.icf {
                 IcfArg::None => "none",
                 IcfArg::Safe => "safe",
                 IcfArg::All => "all",
             },
             static_mode: args.static_mode,
             pie: args.pie,
-            shared: args.shared,
-            relocatable: args.relocatable,
+            shared: args.common.shared,
+            relocatable: args.common.relocatable,
             incremental: args.incremental,
-            strip_all: args.strip_all,
-            strip_debug: args.strip_debug,
+            strip_all: args.common.strip_all,
+            strip_debug: args.common.strip_debug,
             compress_debug: match args.compress_debug {
                 DebugCompress::None => "none",
                 DebugCompress::Zlib => "zlib",

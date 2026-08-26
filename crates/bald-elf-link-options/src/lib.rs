@@ -110,7 +110,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         arch,
         e_flags,
         gnu_osabi,
-        entry: &args.entry,
+        entry: &args.common.entry,
         interp: &args.dynamic_linker,
         pie: args.pie,
         execstack: args.execstack,
@@ -154,12 +154,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         relr_hint: std::sync::atomic::AtomicU64::new(0),
         // Not under -r (the output is re-linked; debug stays raw) nor
         // --incremental (the patch path assumes fixed raw section slots).
-        compress_debug: if args.relocatable || args.incremental {
+        compress_debug: if args.common.relocatable || args.incremental {
             args::DebugCompress::None
         } else {
             args.compress_debug
         },
-        compress_sections: if args.relocatable || args.incremental {
+        compress_sections: if args.common.relocatable || args.incremental {
             Vec::new()
         } else {
             args.compress_rules
@@ -167,14 +167,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
                 .map(|(glob, scheme)| (bald_version_script::Pattern::parse(glob), *scheme))
                 .collect()
         },
-        shared: args.shared,
+        shared: args.common.shared,
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,
         positional_input_order: !has_lto,
         unresolved: args.unresolved,
         no_undefined: args.no_undefined,
         allow_shlib_undefined: args.allow_shlib_undefined,
-        soname: args.soname.as_deref(),
+        soname: args.common.soname.as_deref(),
         export_dynamic: args.export_dynamic,
         rpath,
         version_script: args.version_script.as_ref(),
@@ -186,24 +186,25 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         section_start: &args.section_start,
         eh_frame_hdr: args.eh_frame_hdr,
         output_basename: args
+            .common
             .output
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("a.out"),
-        strip_debug: args.strip_debug || args.strip_all,
-        strip_all: args.strip_all,
-        gc_sections: args.gc_sections && !args.relocatable,
-        incremental: args.incremental && !args.relocatable,
+        strip_debug: args.common.strip_debug || args.common.strip_all,
+        strip_all: args.common.strip_all,
+        gc_sections: args.gc_sections && !args.common.relocatable,
+        incremental: args.incremental && !args.common.relocatable,
         bsymbolic: args.bsymbolic,
         exclude_libs: &args.exclude_libs,
         excluded_lto_symbols,
-        init: args.init.as_deref(),
+        init: args.common.init.as_deref(),
         fini: args.fini.as_deref(),
         page_size: args
             .max_page_size
             .unwrap_or_else(|| arch.default_max_page_size()),
-        relocatable: args.relocatable,
-        image_base: args.image_base,
+        relocatable: args.common.relocatable,
+        image_base: args.common.image_base,
         script: args.script_sections.as_deref(),
         force_common: args.force_common,
         unique_orphans: args.unique_orphans,

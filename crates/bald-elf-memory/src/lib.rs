@@ -15,7 +15,7 @@ pub fn configure_compact_wide_arena(
 ) {
     input_storage::configure_compact_wide_arena(
         expansion_workers > 32
-            && args.inputs.len() <= 64
+            && args.common.inputs.len() <= 64
             && estimate
                 .bytes
                 .is_some_and(|bytes| bytes < pool::SMALL_LINK_BYTES),
@@ -28,20 +28,20 @@ pub fn start_layout_prepopulate(
 ) -> Result<Option<output::LayoutPrepopulate>> {
     input_storage::configure_random_mmap_input(false);
     if std::env::var_os("BALD_WRITE_STATS").is_some() {
-        let sizes: Vec<u64> = args.inputs.iter().map(input_size_estimate).collect();
+        let sizes: Vec<u64> = args.common.inputs.iter().map(input_size_estimate).collect();
         let total = sizes.iter().copied().sum::<u64>();
         let head = sizes.iter().take(64).copied().sum::<u64>();
         let tail = sizes.iter().rev().take(96).copied().sum::<u64>();
         eprintln!(
             "layout.prepopulate-shape: inputs={} gc={} total_bytes={} head64_bytes={} tail96_bytes={}",
-            args.inputs.len(),
+            args.common.inputs.len(),
             args.gc_sections,
             total,
             head,
             tail,
         );
     }
-    if !cfg!(target_os = "linux") || args.relocatable {
+    if !cfg!(target_os = "linux") || args.common.relocatable {
         return Ok(None);
     }
     let configured = std::env::var("BALD_LAYOUT_PREPOPULATE_MIB")
@@ -53,7 +53,7 @@ pub fn start_layout_prepopulate(
         None => {
             if let Some(mib) = compact_layout_prepopulate_mib(args) {
                 mib
-            } else if args.inputs.len() < 200 {
+            } else if args.common.inputs.len() < 200 {
                 let Some(mib) = moderate_gc_prepopulate_mib(args) else {
                     return Ok(None);
                 };
@@ -68,8 +68,8 @@ pub fn start_layout_prepopulate(
                 // Only a positive endpoint gate pays to price the middle.
                 let mut head_input_bytes = 0u64;
                 if let Some(total_input_bytes) =
-                    layout_prepopulate_input_bytes(args.inputs.len(), |index| {
-                        let bytes = input_size_estimate(&args.inputs[index]);
+                    layout_prepopulate_input_bytes(args.common.inputs.len(), |index| {
+                        let bytes = input_size_estimate(&args.common.inputs[index]);
                         if index < 64 {
                             head_input_bytes = head_input_bytes.saturating_add(bytes);
                         }
@@ -77,7 +77,7 @@ pub fn start_layout_prepopulate(
                     })
                 {
                     layout_prepopulate_mib_for_shape(
-                        args.inputs.len(),
+                        args.common.inputs.len(),
                         total_input_bytes,
                         head_input_bytes,
                     )
@@ -109,7 +109,7 @@ pub fn start_layout_prepopulate(
     } else {
         link_workers.min(8)
     };
-    let prepared = output::LayoutPrepopulate::start(&args.output, mib << 20, prepopulate_workers)?;
+    let prepared = output::LayoutPrepopulate::start(&args.common.output, mib << 20, prepopulate_workers)?;
     input_storage::configure_random_mmap_input(streaming_write && prepared.is_some());
     Ok(prepared)
 }
@@ -122,21 +122,21 @@ const COMPACT_ARCHIVE_MAX_INPUTS: usize = 100;
 
 pub fn compact_layout_prepopulate_mib(args: &args::Args) -> Option<usize> {
     const GENERAL_MIN_INPUTS: usize = 200;
-    if args.inputs.len() >= GENERAL_MIN_INPUTS {
+    if args.common.inputs.len() >= GENERAL_MIN_INPUTS {
         return None;
     }
 
     if args.gc_sections {
-        if args.inputs.len() > COMPACT_GC_MAX_INPUTS {
+        if args.common.inputs.len() > COMPACT_GC_MAX_INPUTS {
             return None;
         }
-        let total_bytes = args.inputs.iter().fold(0u64, |bytes, input| {
+        let total_bytes = args.common.inputs.iter().fold(0u64, |bytes, input| {
             bytes.saturating_add(input_size_estimate(input))
         });
-        return compact_gc_prepopulate_mib(args.inputs.len(), total_bytes);
+        return compact_gc_prepopulate_mib(args.common.inputs.len(), total_bytes);
     }
 
-    if args.inputs.len() > COMPACT_ARCHIVE_MAX_INPUTS {
+    if args.common.inputs.len() > COMPACT_ARCHIVE_MAX_INPUTS {
         return None;
     }
 
@@ -144,7 +144,7 @@ pub fn compact_layout_prepopulate_mib(args: &args::Args) -> Option<usize> {
     // input but emits only 15 MiB. Restrict this route to explicit large
     // archives, the common shape shared by Doxygen, Cppcheck and Aria2. Path
     // checks are free of metadata traffic; only `.a` inputs are stat'd.
-    let archive_bytes = args.inputs.iter().fold(0u64, |bytes, input| {
+    let archive_bytes = args.common.inputs.iter().fold(0u64, |bytes, input| {
         let bald_args_types::InputKind::File(path) = &input.kind else {
             return bytes;
         };
@@ -190,12 +190,12 @@ pub fn moderate_gc_prepopulate_mib(args: &args::Args) -> Option<usize> {
     if !args.gc_sections {
         return None;
     }
-    let inputs = args.inputs.len();
+    let inputs = args.common.inputs.len();
     let (mut total_input_bytes, head_input_bytes) = if (177..200).contains(&inputs) {
         // The four compact misses have dense direct objects at the front;
         // nearby Delta/Kondo-sized links fail this endpoint without pricing
         // their remaining inputs.
-        let head = args.inputs.iter().take(64).fold(0u64, |total, input| {
+        let head = args.common.inputs.iter().take(64).fold(0u64, |total, input| {
             total.saturating_add(input_size_estimate(input))
         });
         if head < 96 << 20 {
@@ -207,6 +207,7 @@ pub fn moderate_gc_prepopulate_mib(args: &args::Args) -> Option<usize> {
         // more. Fnm sits immediately below it; a 112-MiB lower bound keeps
         // this fallback away from sparse-runtime commands.
         let tail = args
+            .common
             .inputs
             .iter()
             .rev()
@@ -221,7 +222,7 @@ pub fn moderate_gc_prepopulate_mib(args: &args::Args) -> Option<usize> {
     } else {
         return None;
     };
-    for (index, input) in args.inputs.iter().enumerate() {
+    for (index, input) in args.common.inputs.iter().enumerate() {
         if (177..200).contains(&inputs) && index < 64
             || (300..=512).contains(&inputs) && index >= inputs - 96
         {

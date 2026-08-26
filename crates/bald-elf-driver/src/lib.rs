@@ -38,7 +38,7 @@ fn two_stage_plan(
     if let Some(bootstrap_workers) = forced_bootstrap_workers {
         return Ok(Some(TwoStagePlan {
             bootstrap_workers,
-            post_workers: pool::threads(args.threads),
+            post_workers: pool::threads(args.common.threads),
             lifecycle: route::pool_lifecycle()?,
             late_post: None,
         }));
@@ -46,7 +46,7 @@ fn two_stage_plan(
     Ok(automatic_route.map(|plan| TwoStagePlan {
         bootstrap_workers: plan.bootstrap_workers,
         post_workers: plan.post_workers,
-        lifecycle: if pool::allows_automatic_route(args.threads) {
+        lifecycle: if pool::allows_automatic_route(args.common.threads) {
             route::PoolLifecycle::Precreated
         } else {
             route::PoolLifecycle::Fresh
@@ -66,7 +66,7 @@ pub fn link(
     // BALD_STATS matches --stats, for links whose argv a build system owns
     // (the same escape hatch BALD_LAYOUT_STATS and BALD_GC_STATS provide).
     let mut timer = Timer::new(
-        args.stats || std::env::var_os("BALD_STATS").is_some(),
+        args.common.stats || std::env::var_os("BALD_STATS").is_some(),
         route::enabled(),
         &bald_input::ARENA_TOTAL,
     );
@@ -75,14 +75,14 @@ pub fn link(
     // hashes (validated per file — see bald_input::cache) so unchanged
     // inputs skip the biggest single CPU block of the link. The refreshed
     // cache is written by the teardown child after the parent is released.
-    input::cache::init_for_output(&args.output);
+    input::cache::init_for_output(&args.common.output);
     input::cache::set_incremental(
-        args.incremental && !args.relocatable && args.icf == bald_args_types::IcfArg::None,
+        args.incremental && !args.common.relocatable && args.common.icf == bald_args_types::IcfArg::None,
     );
 
     // Side outputs make an invocation the null path can't reproduce by
     // doing nothing; a link that produces them never stores a null key.
-    if args.map_file.is_some()
+    if args.common.map_file.is_some()
         || args.print_map
         || args.separate_debug_file.is_some()
         || args.gdb_index
@@ -101,7 +101,7 @@ pub fn link(
     {
         let defer_bootstrap = automatic_route.is_some()
             && route_bootstrap_workers.is_none()
-            && pool::allows_automatic_route(args.threads)
+            && pool::allows_automatic_route(args.common.threads)
             && input::cache::recent_fast_relink();
         return link_full_two_stage(args, estimate, &mut timer, plan, true, defer_bootstrap);
     }
@@ -113,9 +113,9 @@ pub fn link(
     // a patch that fails midway falls through to the full link, which
     // rewrites the output from scratch.
     if let Some(result) = complete_fast_relink(
-        cached_fast_relink(&args.inputs),
-        &args.output,
-        args.stats,
+        cached_fast_relink(&args.common.inputs),
+        &args.common.output,
+        args.common.stats,
         &mut timer,
     ) {
         return result;
@@ -124,15 +124,15 @@ pub fn link(
     // cost from here on.
     let input_estimate = input_estimate.unwrap_or_else(|| {
         input_bytes_estimate(
-            &args.inputs,
-            route_bootstrap_workers.is_none() && pool::allows_automatic_route(args.threads),
+            &args.common.inputs,
+            route_bootstrap_workers.is_none() && pool::allows_automatic_route(args.common.threads),
         )
     });
     let automatic_route = if automatic_route_deferred
         && route_bootstrap_workers.is_none()
         && !input_estimate.small_dynamic_link
     {
-        pool::automatic_route(args.threads, args.inputs.len(), input_estimate.bytes)
+        pool::automatic_route(args.common.threads, args.common.inputs.len(), input_estimate.bytes)
     } else {
         automatic_route
     };
@@ -142,8 +142,8 @@ pub fn link(
     }
     if defer_pool {
         pool::install_sized(
-            args.threads,
-            args.inputs.len(),
+            args.common.threads,
+            args.common.inputs.len(),
             input_estimate.bytes,
             input_estimate.two_direct_files,
             input_estimate.small_dynamic_link,
@@ -170,20 +170,20 @@ fn link_full(args: &args::Args, input_estimate: InputEstimate, timer: &mut Timer
     let layout_prepopulate = start_layout_prepopulate(args, workers)?;
     let expanded = if input_estimate.prefer_known_len {
         input::expand_inputs_known_lengths_with_stats(
-            &args.inputs,
-            &args.lib_dirs,
+            &args.common.inputs,
+            &args.common.lib_dirs,
             args.static_mode,
         )?
     } else {
-        input::expand_inputs_with_stats(&args.inputs, &args.lib_dirs, args.static_mode)?
+        input::expand_inputs_with_stats(&args.common.inputs, &args.common.lib_dirs, args.static_mode)?
     };
     timer.phase("expand");
     let mut raw = expanded.units;
     append_dependent_libraries(args, &mut raw)?;
     if let Some(post_workers) = pool::expanded_refinement_workers(
-        args.threads,
+        args.common.threads,
         workers,
-        args.inputs.len(),
+        args.common.inputs.len(),
         raw.len(),
         expanded.object_bytes,
     ) {
@@ -261,8 +261,8 @@ fn link_full_two_stage(
         let verdict = precreated_post_pool
             .as_ref()
             .expect("automatic deferred bootstrap requires a precreated post pool")
-            .install(|| cached_fast_relink(&args.inputs));
-        if let Some(result) = complete_fast_relink(verdict, &args.output, args.stats, timer) {
+            .install(|| cached_fast_relink(&args.common.inputs));
+        if let Some(result) = complete_fast_relink(verdict, &args.common.output, args.common.stats, timer) {
             if let Some(post_pool) = precreated_post_pool.take() {
                 std::mem::forget(post_pool);
             }
@@ -277,8 +277,8 @@ fn link_full_two_stage(
     // initialisation from masquerading as faster expansion.
     timer.phase("bootstrap-pool");
     if check_fast_relink && !defer_bootstrap {
-        let verdict = bootstrap_pool.install(|| cached_fast_relink(&args.inputs));
-        if let Some(result) = complete_fast_relink(verdict, &args.output, args.stats, timer) {
+        let verdict = bootstrap_pool.install(|| cached_fast_relink(&args.common.inputs));
+        if let Some(result) = complete_fast_relink(verdict, &args.common.output, args.common.stats, timer) {
             // These are one-shot process resources. Teardown before the main
             // process notifies its caller would put an executor implementation
             // detail back on the null/patch critical path.
@@ -294,12 +294,12 @@ fn link_full_two_stage(
     let expanded = bootstrap_pool.install(|| {
         if input_estimate.prefer_known_len {
             input::expand_inputs_known_lengths_with_stats(
-                &args.inputs,
-                &args.lib_dirs,
+                &args.common.inputs,
+                &args.common.lib_dirs,
                 args.static_mode,
             )
         } else {
-            input::expand_inputs_with_stats(&args.inputs, &args.lib_dirs, args.static_mode)
+            input::expand_inputs_with_stats(&args.common.inputs, &args.common.lib_dirs, args.static_mode)
         }
     })?;
     // Measure the fixed-width expansion itself before dropping its executor.
@@ -321,7 +321,7 @@ fn link_full_two_stage(
     let raw = expanded.units;
     let (post_pool, pool_lifecycle, intermediate_workers, refinement_phase) = if let Some(late) =
         plan.late_post
-            .filter(|late| late.applies(args.inputs.len(), raw.len(), expanded.object_bytes))
+            .filter(|late| late.applies(args.common.inputs.len(), raw.len(), expanded.object_bytes))
     {
         let speculative_pool = precreated_post_pool
             .take()
@@ -389,12 +389,12 @@ fn prepare_large_raw_archive(
         })
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(raw.len()));
-    let merge_pipeline = (pre.is_some() && !args.relocatable).then(|| {
-        bald_layout_bin::MergePipeline::new(raw.len(), args.strip_debug || args.strip_all)
+    let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
+        bald_layout_bin::MergePipeline::new(raw.len(), args.common.strip_debug || args.common.strip_all)
     });
     let gc_pipeline = (pre.is_some()
         && args.gc_sections
-        && !args.relocatable
+        && !args.common.relocatable
         && rayon::current_num_threads() >= 8
         && !std::env::var_os("BALD_GC_PIPELINE").is_some_and(|v| v == "0"))
     .then(|| bald_gc::GcPipeline::new(raw.len()));
@@ -581,12 +581,12 @@ fn prepare_link_expanded(
         })
         .sum();
     let pre = (lazy_bytes >= (8 << 20)).then(|| input::PreParsed::new(loaded.len()));
-    let merge_pipeline = (pre.is_some() && !args.relocatable).then(|| {
-        bald_layout_bin::MergePipeline::new(loaded.len(), args.strip_debug || args.strip_all)
+    let merge_pipeline = (pre.is_some() && !args.common.relocatable).then(|| {
+        bald_layout_bin::MergePipeline::new(loaded.len(), args.common.strip_debug || args.common.strip_all)
     });
     let gc_pipeline = (pre.is_some()
         && args.gc_sections
-        && !args.relocatable
+        && !args.common.relocatable
         && rayon::current_num_threads() >= 8
         && !std::env::var_os("BALD_GC_PIPELINE").is_some_and(|v| v == "0"))
     .then(|| bald_gc::GcPipeline::new(loaded.len()));

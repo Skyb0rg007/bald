@@ -84,7 +84,7 @@ pub fn check_and_compress(
             }
             let what = format!(
                 "{}: LOAD segment at {:#x} has RWX permissions",
-                args.output.display(),
+                args.common.output.display(),
                 seg.vaddr
             );
             if args.error_rwx_segments {
@@ -123,7 +123,7 @@ pub fn check_and_compress(
     // --no-allow-shlib-undefined (the default for an executable): a library
     // on the line that needs a symbol nobody defines would fail to bind at
     // load time, so it fails here instead.
-    if !args.allow_shlib_undefined && !args.shared && !args.relocatable && !dsos.is_empty() {
+    if !args.allow_shlib_undefined && !args.common.shared && !args.common.relocatable && !dsos.is_empty() {
         let retained: rustc_hash::FxHashSet<&[u8]> = layout
             .dynamic
             .iter()
@@ -171,9 +171,9 @@ pub fn check_and_compress(
             )
         };
 
-    if args.map_file.is_some() || args.print_map {
+    if args.common.map_file.is_some() || args.print_map {
         let map = render_map(files, resolution, layout);
-        if let Some(path) = &args.map_file {
+        if let Some(path) = &args.common.map_file {
             std::fs::write(path, &map)
                 .map_err(|e| anyhow::anyhow!("cannot write map file {}: {e}", path.display()))?;
         }

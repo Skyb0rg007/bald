@@ -40,7 +40,7 @@ pub fn finish_link_expanded(
     });
     let automatic_sparse_candidate = layout_prepopulate.is_none()
         && cfg!(target_os = "linux")
-        && !args.output.exists()
+        && !args.common.output.exists()
         && files.len() >= 256
         && total_file_bytes >= 96 << 20;
     let configured_sparse = std::env::var("BALD_LATE_SPARSE_PREPOPULATE_MIB")
@@ -90,7 +90,7 @@ pub fn finish_link_expanded(
             )
         },
         || -> Option<anyhow::Result<bald_gc::GcPre>> {
-            if !args.gc_sections || args.relocatable {
+            if !args.gc_sections || args.common.relocatable {
                 return None;
             }
             let t = std::time::Instant::now();
@@ -130,17 +130,17 @@ pub fn finish_link_expanded(
     // Other links retain the post-GC route below.
     let exact_early_liveness = automatic_sparse_candidate
         && configured_sparse.is_none()
-        && !args.relocatable
+        && !args.common.relocatable
         && !args.incremental
         && !args.gc_sections
-        && args.icf == bald_args_types::IcfArg::None;
+        && args.common.icf == bald_args_types::IcfArg::None;
     let early_live_file_bytes =
         exact_early_liveness.then(|| live_file_section_bytes(&files, &discarded));
     let early_sparse_mib = early_live_file_bytes.and_then(|live| {
         early_sparse_prepopulate_mib(exact_early_liveness, files.len(), total_file_bytes, live)
     });
     let mut early_sparse_prepopulate = if let Some(mib) = early_sparse_mib {
-        output::LayoutPrepopulate::start_sparse(&args.output, mib << 20, sparse_workers)?
+        output::LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?
     } else {
         None
     };
@@ -150,7 +150,7 @@ pub fn finish_link_expanded(
             rt.elapsed().as_secs_f64() * 1e3
         );
     }
-    let rpath_joined = (!args.rpath.is_empty()).then(|| args.rpath.join(":"));
+    let rpath_joined = (!args.common.rpath.is_empty()).then(|| args.common.rpath.join(":"));
     let opts = build_link_options(LinkOptionsInputs {
         args,
         files: &files,
@@ -180,7 +180,7 @@ pub fn finish_link_expanded(
     // depends only on the arguments, so both join arms agree on the
     // handoff before the precompute has run.
     let fused_gc = args.gc_sections
-        && !args.relocatable
+        && !args.common.relocatable
         && args.defsyms.is_empty()
         && args.defsym_aliases.is_empty()
         && args.just_symbols.is_empty();
@@ -204,8 +204,8 @@ pub fn finish_link_expanded(
                 dsos: &dsos,
                 // A relocatable link resolves like a shared library: undefined
                 // symbols are legitimate and stay undefined in the output.
-                shared: args.shared || args.relocatable,
-                relocatable: args.relocatable,
+                shared: args.common.shared || args.common.relocatable,
+                relocatable: args.common.relocatable,
                 defsyms: &args.defsyms,
                 defsym_aliases: &args.defsym_aliases,
                 undefined: &undefined,
@@ -230,7 +230,7 @@ pub fn finish_link_expanded(
     let (arm_a, pre_core) = rayon::join(
         || -> anyhow::Result<ArmA> {
             let a_t = std::time::Instant::now();
-            let mid = resolve::resolve_mid(&files, &discarded, phase1, args.allow_multiple_def);
+            let mid = resolve::resolve_mid(&files, &discarded, phase1, args.common.allow_multiple_def);
             let t_mid = a_t.elapsed();
             if !fused_gc {
                 return Ok((Some(mid), None, None));
@@ -245,7 +245,7 @@ pub fn finish_link_expanded(
                 .take()
                 .expect("fused gate implies the precompute ran");
             let e_t = std::time::Instant::now();
-            let mut early = bald_gc::gc_early(&files, &mid, gp, &args.entry);
+            let mut early = bald_gc::gc_early(&files, &mid, gp, &args.common.entry);
             let t_early = e_t.elapsed();
             let f_t = std::time::Instant::now();
             let (resolution_res, _) = rayon::join(
@@ -275,11 +275,11 @@ pub fn finish_link_expanded(
             Ok((None, Some(resolution_res?), Some(early)))
         },
         || -> anyhow::Result<Option<bald_layout_bin::PreLayout>> {
-            if args.relocatable {
+            if args.common.relocatable {
                 return Ok(None);
             }
             let at = std::time::Instant::now();
-            let strip_debug = args.strip_debug || args.strip_all;
+            let strip_debug = args.common.strip_debug || args.common.strip_all;
             let Some(pre) = bald_layout_bin::classify_all(
                 &files,
                 &discarded,
@@ -299,7 +299,7 @@ pub fn finish_link_expanded(
             // the name-heavy pre-pass is safe to keep; packing and the rest
             // of binning run inside layout against the final masks. Non-gc
             // links carry the whole BinCore straight through.
-            if args.gc_sections || args.icf != bald_args_types::IcfArg::None {
+            if args.gc_sections || args.common.icf != bald_args_types::IcfArg::None {
                 // The merge-fragment scan+dedup is gc-invariant AND
                 // resolution-independent, so it also fits this arm's
                 // window; the staged gc keeps its own window for the mark.
@@ -349,7 +349,7 @@ pub fn finish_link_expanded(
     // losers, which gc did not remove and ld does not report. Snapshotted
     // only when the flag asked for it.
     let pre_gc_masks: Option<Vec<Option<Vec<bool>>>> =
-        (args.print_gc_sections && args.gc_sections && !args.relocatable)
+        (args.print_gc_sections && args.gc_sections && !args.common.relocatable)
             .then(|| discarded.clone());
     let mut resolution;
     let merge_roots = if fused_gc {
@@ -362,24 +362,24 @@ pub fn finish_link_expanded(
                 files: &files,
                 resolution: &resolution,
                 discarded: &mut discarded,
-                entry: &args.entry,
+                entry: &args.common.entry,
                 undefined: &undefined,
-                keep_exported: args.shared || args.gc_keep_exported,
+                keep_exported: args.common.shared || args.gc_keep_exported,
                 script: args.script_sections.as_deref(),
             },
         )
     } else {
         resolution = resolve_finish(mid.expect("non-fused arm returns mid"))?;
         timer.phase("resolve");
-        if args.gc_sections && !args.relocatable {
+        if args.gc_sections && !args.common.relocatable {
             bald_gc::gc_sections(
                 bald_gc::GcInputs {
                     files: &files,
                     resolution: &resolution,
                     discarded: &mut discarded,
-                    entry: &args.entry,
+                    entry: &args.common.entry,
                     undefined: &undefined,
-                    keep_exported: args.shared || args.gc_keep_exported,
+                    keep_exported: args.common.shared || args.gc_keep_exported,
                     script: args.script_sections.as_deref(),
                 },
                 gc_pre.as_ref(),
@@ -433,7 +433,7 @@ pub fn finish_link_expanded(
             ));
         }
         for chain in
-            bald_gc::why_live(&files, &resolution, &discarded, &args.entry, &args.why_live)?
+            bald_gc::why_live(&files, &resolution, &discarded, &args.common.entry, &args.why_live)?
         {
             let place = |&(f, s): &(u32, u32)| {
                 let obj = &files[f as usize];
@@ -467,11 +467,11 @@ pub fn finish_link_expanded(
     // placement to the representative afterwards. x86-64 only for now
     // (relax/thunk re-layouts on other arches re-bin without fold state).
     let mut icf_folds: Vec<((u32, u32), (u32, u32))> = Vec::new();
-    if args.icf != bald_args_types::IcfArg::None
+    if args.common.icf != bald_args_types::IcfArg::None
         && matches!(arch, bald_elf::Arch::X86_64 | bald_elf::Arch::Aarch64)
-        && !args.relocatable
+        && !args.common.relocatable
     {
-        let mode = match args.icf {
+        let mode = match args.common.icf {
             bald_args_types::IcfArg::Safe => bald_icf::IcfMode::Safe,
             bald_args_types::IcfArg::All => bald_icf::IcfMode::All,
             bald_args_types::IcfArg::None => unreachable!(),
@@ -548,11 +548,11 @@ pub fn finish_link_expanded(
     // -r/--relocatable: merge into one ET_REL object — bin sections
     // verbatim, keep the relocations, and stop before any address is
     // assigned.
-    if args.relocatable {
+    if args.common.relocatable {
         if !dsos.is_empty() {
             anyhow::bail!("shared libraries cannot appear in a relocatable (-r) link");
         }
-        if args.shared || args.pie {
+        if args.common.shared || args.pie {
             anyhow::bail!("-r cannot be combined with -shared or -pie");
         }
         // -r keeps relocations, so nothing is relaxed.
@@ -566,7 +566,7 @@ pub fn finish_link_expanded(
             None,
         )?;
         timer.phase("layout");
-        bald_output_rel::write(&args.output, &files, &resolution, &bin, arch, e_flags)?;
+        bald_output_rel::write(&args.common.output, &files, &resolution, &bin, arch, e_flags)?;
         timer.phase("write");
         if args.gdb_index || args.separate_debug_file.is_some() {
             post_process_debug(args)?;
@@ -579,7 +579,7 @@ pub fn finish_link_expanded(
             timer.phase("lto-cleanup");
         }
         if let Some(record) = &route_record {
-            record.write(&args.output, timer.samples());
+            record.write(&args.common.output, timer.samples());
         }
         return Ok(());
     }
@@ -620,7 +620,7 @@ pub fn finish_link_expanded(
         layout_prepopulate = early_sparse_prepopulate.take();
         if layout_prepopulate.is_none() {
             layout_prepopulate =
-                output::LayoutPrepopulate::start_sparse(&args.output, mib << 20, sparse_workers)?;
+                output::LayoutPrepopulate::start_sparse(&args.common.output, mib << 20, sparse_workers)?;
         }
     }
     drop(early_sparse_prepopulate);
@@ -659,11 +659,11 @@ pub fn finish_link_expanded(
         });
     let write = || {
         output::write(output::WriteRequest {
-            path: &args.output,
+            path: &args.common.output,
             files: &files,
             resolution: &resolution,
             layout: &layout,
-            strip_all: args.strip_all,
+            strip_all: args.common.strip_all,
             dynamic_linker: &args.dynamic_linker,
             debug_blobs: &debug_blobs,
             prepared_output: layout_prepopulate,
@@ -679,7 +679,7 @@ pub fn finish_link_expanded(
     // --oformat binary: the ELF that was just written is the source of the
     // image, not the deliverable.
     if args.oformat_binary {
-        output::write_binary_image(&args.output, &layout)?;
+        output::write_binary_image(&args.common.output, &layout)?;
     }
     report_mem("post-write");
     timer.phase("write");
@@ -694,7 +694,7 @@ pub fn finish_link_expanded(
         timer.phase("lto-cleanup");
     }
     if let Some(record) = &route_record {
-        record.write(&args.output, timer.samples());
+        record.write(&args.common.output, timer.samples());
     }
 
     // The link is done: everything below only needs to reach the caller (or

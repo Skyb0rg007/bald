@@ -149,16 +149,16 @@ pub fn run(
         );
     };
 
-    let output_type = if args.relocatable {
+    let output_type = if args.common.relocatable {
         LDPO_REL
-    } else if args.shared {
+    } else if args.common.shared {
         LDPO_DYN
     } else if args.pie {
         LDPO_PIE
     } else {
         LDPO_EXEC
     };
-    let output_name = args.output.display().to_string();
+    let output_name = args.common.output.display().to_string();
 
     // GCC's liblto_plugin and LLVM's LLVMgold differ in how they turn IR back
     // into machine code, so the setup below is plugin-specific. GCC's plugin
@@ -205,7 +205,7 @@ pub fn run(
         let has_regular = raw
             .iter()
             .any(|unit| matches!(unit, RawInput::Object(_) | RawInput::Member(_)));
-        if args.relocatable
+        if args.common.relocatable
             && let Ok(options) = std::env::var("COLLECT_GCC_OPTIONS")
             && let Some(routed) = route_gcc_relocatable_options(&options, has_regular)
         {
@@ -285,7 +285,7 @@ pub fn run(
     let mut regular_refs: FxHashSet<&[u8]> = Default::default();
     // The entry point and any -u/--undefined names are roots even when no
     // object references them: keep their (possibly IR) definitions visible.
-    regular_refs.insert(args.entry.as_bytes());
+    regular_refs.insert(args.common.entry.as_bytes());
     for u in &args.undefined {
         regular_refs.insert(u.as_bytes());
     }
@@ -414,7 +414,7 @@ pub fn run(
     // -E/--export-dynamic, or a relocatable merge), every prevailing IR
     // definition may be needed by another module, so none can be dead-stripped.
     // A plain executable exports nothing, so unreferenced IR defs are internal.
-    let exports_all = args.shared || args.export_dynamic || args.relocatable;
+    let exports_all = args.common.shared || args.export_dynamic || args.common.relocatable;
     // A dynamic list exports its symbols too, and nothing in the link may
     // reference them: GDB names the libthread_db entry points this way, and
     // the debugger's own code never calls them. Left IR-only, the plugin sees
@@ -461,8 +461,8 @@ pub fn run(
     // shape. Shared and relocatable outputs stay on their setup-time policy.
     let mut options_routed = false;
     if is_gcc_plugin
-        && !args.shared
-        && !args.relocatable
+        && !args.common.shared
+        && !args.common.relocatable
         && let Ok(options) = std::env::var("COLLECT_GCC_OPTIONS")
     {
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
@@ -514,7 +514,7 @@ pub fn run(
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
         // Few per link; leak the generated path for the 'static name.
         let name = String::leak(path.display().to_string());
-        Ok(RawInput::Object(if args.relocatable {
+        Ok(RawInput::Object(if args.common.relocatable {
             parse_relocatable_lto_object(name, data)?
         } else {
             parse_object(name, data)?
@@ -535,8 +535,8 @@ pub fn run(
     // `-flto -r` line carries those pass-throughs, so materializing them
     // turned every driver-run relocatable LTO link into an error while the
     // same link succeeded when invoked directly.
-    if !libs.is_empty() && !args.relocatable {
-        let mut lib_dirs = args.lib_dirs.clone();
+    if !libs.is_empty() && !args.common.relocatable {
+        let mut lib_dirs = args.common.lib_dirs.clone();
         lib_dirs.extend(extra_paths);
         let inputs: Vec<Input> = libs
             .iter()

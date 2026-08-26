@@ -47,13 +47,13 @@ fn main() {
     }
     // --print-output-format: the name of what this link would write.
     // -w/--no-warnings, before anything can warn.
-    if parsed.no_warnings {
+    if parsed.common.no_warnings {
         bald_args::silence_warnings();
     }
     // --dependency-file: the linker is the only one who knows which archive
     // a -l resolved to, so the recording starts before any input is opened.
     // --reproduce needs the same list, for the same reason.
-    if parsed.dependency_file.is_some() || parsed.reproduce.is_some() {
+    if parsed.common.dependency_file.is_some() || parsed.common.reproduce.is_some() {
         bald_input_load::record_dependencies();
     }
     // --remap-inputs: installed before the first open, since that is what it
@@ -81,7 +81,7 @@ fn main() {
     }
     bald_args::set_error_limit(parsed.error_limit);
     // --time-trace: arm the phase recorder before any Timer is built.
-    if parsed.time_trace.is_some() {
+    if parsed.common.time_trace.is_some() {
         bald_timing::enable_trace();
     }
     // Rust gives every codegen object a fresh hash-bearing path after an
@@ -109,7 +109,7 @@ fn main() {
         let mut rename = strict;
         let hash_byte =
             |h: &mut u64, b: u8| *h = (*h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
-        let mut direct_inputs = direct_input_paths(&parsed.inputs);
+        let mut direct_inputs = direct_input_paths(&parsed.common.inputs);
         let mut next_direct = direct_inputs.next();
         for a in &argv {
             // GCC's driver passes the LTO plugin a fresh temp path every
@@ -178,15 +178,15 @@ fn main() {
     // phase omitted argument parsing and other pre-fork CPU/fault work.
     #[cfg(unix)]
     let capture_resources =
-        parsed.stats || std::env::var_os("BALD_STATS").is_some() || route::enabled();
+        parsed.common.stats || std::env::var_os("BALD_STATS").is_some() || route::enabled();
     #[cfg(unix)]
-    let pre_fork_usage = (parsed.fork && capture_resources).then(bald_timing::own_usage);
+    let pre_fork_usage = (parsed.common.fork && capture_resources).then(bald_timing::own_usage);
     #[cfg(windows)]
     let pre_fork_usage: Option<bald_timing::Usage> = None;
 
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
-    let done_fd = if parsed.fork {
+    let done_fd = if parsed.common.fork {
         subprocess::fork_early_exit()
     } else {
         None
@@ -213,33 +213,34 @@ fn main() {
     // than the pool costs — 2000 inputs measure 0.67 ms parallel against
     // 2.34 ms serial.
     const POOL_BEFORE_CHECK: usize = 48;
-    let defer_pool = parsed.inputs.len() < POOL_BEFORE_CHECK;
+    let defer_pool = parsed.common.inputs.len() < POOL_BEFORE_CHECK;
     // The forced two-stage control remains an ELF-only measurement facility.
     // Normal ELF links with no explicit width may independently select the
     // automatic route. Mach-O and COFF retain their established global pool.
     // Detect once and carry the answer through policy selection and backend
     // dispatch. The old pair of boolean probes reopened the same first input
     // here and then repeated both probes inside `link`.
-    let input_format = detect_input_format(&parsed.inputs, &parsed.pe.definitions);
+    let input_format = detect_input_format(&parsed.common.inputs, &parsed.pe.definitions);
     let elf_input = input_format == InputFormat::Elf;
     // Mach-O only consumes this estimate while sizing the initial pool. If
     // the pool is explicit, or the machine has at most the four-worker floor,
     // no byte total can change that decision. Avoid up to 64 path-based stats
     // before opening the same object files on the hot macOS link path.
     let fixed_macho_pool = input_format == InputFormat::Macho
-        && (!pool::allows_automatic_route(parsed.threads) || pool::threads(parsed.threads) <= 4);
+        && (!pool::allows_automatic_route(parsed.common.threads)
+            || pool::threads(parsed.common.threads) <= 4);
     let route_bootstrap_workers = route::enabled()
         .then(pool::route_bootstrap_threads)
         .flatten()
         .filter(|_| elf_input);
     let allow_archive_rescue = elf_input
         && route_bootstrap_workers.is_none()
-        && pool::allows_automatic_route(parsed.threads);
+        && pool::allows_automatic_route(parsed.common.threads);
     let input_estimate = if defer_pool || fixed_macho_pool {
         None
     } else {
         Some(bald_elf_driver::input_bytes_estimate(
-            &parsed.inputs,
+            &parsed.common.inputs,
             allow_archive_rescue,
         ))
     };
@@ -248,13 +249,17 @@ fn main() {
             .then(|| {
                 (!estimate.small_dynamic_link)
                     .then(|| {
-                        pool::automatic_route(parsed.threads, parsed.inputs.len(), estimate.bytes)
+                        pool::automatic_route(
+                            parsed.common.threads,
+                            parsed.common.inputs.len(),
+                            estimate.bytes,
+                        )
                     })
                     .flatten()
                     .or_else(|| {
                         pool::explicit_wide_route(
-                            parsed.threads,
-                            parsed.inputs.len(),
+                            parsed.common.threads,
+                            parsed.common.inputs.len(),
                             estimate.bytes,
                         )
                     })
@@ -262,13 +267,13 @@ fn main() {
             .flatten()
     });
     if fixed_macho_pool && !defer_pool {
-        pool::install(parsed.threads);
+        pool::install(parsed.common.threads);
     } else if let Some(estimate) =
         input_estimate.filter(|_| route_bootstrap_workers.is_none() && automatic_route.is_none())
     {
         pool::install_sized(
-            parsed.threads,
-            parsed.inputs.len(),
+            parsed.common.threads,
+            parsed.common.inputs.len(),
             estimate.bytes,
             estimate.two_direct_files,
             estimate.small_dynamic_link,
@@ -290,8 +295,8 @@ fn main() {
             // --dependency-file: the make rule, written before the caller is
             // released so the build system finds it the moment the link is
             // reported done.
-            if let Some(path) = &parsed.dependency_file
-                && let Err(e) = bald_elf_driver::write_dependency_file(path, &parsed.output)
+            if let Some(path) = &parsed.common.dependency_file
+                && let Err(e) = bald_elf_driver::write_dependency_file(path, &parsed.common.output)
             {
                 eprintln!("bald: {e:#}");
                 std::process::exit(1);
@@ -299,10 +304,10 @@ fn main() {
             // --fatal-warnings: the link ran, but a link that warned did not
             // succeed. Remove the output rather than leave a file behind that
             // a build would happily use.
-            if parsed.fatal_warnings && bald_args::warnings() > 0 {
+            if parsed.common.fatal_warnings && bald_args::warnings() > 0 {
                 let n = bald_args::warnings();
                 eprintln!("bald: error: {n} warning(s) treated as errors (--fatal-warnings)");
-                let _ = std::fs::remove_file(&parsed.output);
+                let _ = std::fs::remove_file(&parsed.common.output);
                 for p in output::take_deferred_unlinks() {
                     let _ = std::fs::remove_file(p);
                 }
@@ -355,7 +360,9 @@ fn main() {
                 let _ = std::fs::remove_file(p);
             }
             if bald_input_cache::needs_direct_inputs() {
-                bald_input_cache::set_direct_inputs(direct_input_paths(&parsed.inputs).collect());
+                bald_input_cache::set_direct_inputs(
+                    direct_input_paths(&parsed.common.inputs).collect(),
+                );
             }
             // Refresh the warm-relink hash cache — also in the lingering
             // child, so no link ever pays the write on its critical path.
@@ -407,32 +414,32 @@ fn link(
     match input_format {
         InputFormat::Macho => {
             if defer_pool {
-                pool::install(args.threads);
+                pool::install(args.common.threads);
             }
             // The timer has to be built HERE, not below: the ELF path
             // constructs it after this dispatch has already returned, which
             // made --stats a silent no-op on Mach-O.
             let mut timer = Timer::new(
-                args.stats || std::env::var_os("BALD_STATS").is_some(),
+                args.common.stats || std::env::var_os("BALD_STATS").is_some(),
                 false,
                 &bald_input_storage::ARENA_TOTAL,
             );
             return bald_macho_driver::link(
                 bald_macho_driver::LinkRequest {
-                    inputs: &args.inputs,
-                    lib_dirs: &args.lib_dirs,
-                    output: &args.output,
-                    entry: &args.entry,
-                    strip_all: args.strip_all,
-                    strip_debug: args.strip_debug,
-                    icf: args.icf,
-                    shared: args.shared,
-                    soname: args.soname.as_deref(),
-                    relocatable: args.relocatable,
-                    rpaths: &args.rpath,
-                    init: args.init.as_deref(),
-                    map_file: args.map_file.as_deref(),
-                    trace: args.trace,
+                    inputs: &args.common.inputs,
+                    lib_dirs: &args.common.lib_dirs,
+                    output: &args.common.output,
+                    entry: &args.common.entry,
+                    strip_all: args.common.strip_all,
+                    strip_debug: args.common.strip_debug,
+                    icf: args.common.icf,
+                    shared: args.common.shared,
+                    soname: args.common.soname.as_deref(),
+                    relocatable: args.common.relocatable,
+                    rpaths: &args.common.rpath,
+                    init: args.common.init.as_deref(),
+                    map_file: args.common.map_file.as_deref(),
+                    trace: args.common.trace,
                     why_load: args.macho.why_load,
                     options: &args.macho,
                 },
@@ -441,16 +448,16 @@ fn link(
         }
         InputFormat::Coff => {
             if defer_pool {
-                pool::install(args.threads);
+                pool::install(args.common.threads);
             }
             return bald_pe_driver::link(bald_pe_driver::LinkRequest {
-                inputs: &args.inputs,
-                lib_dirs: &args.lib_dirs,
-                output: &args.output,
-                entry: &args.entry,
-                shared: args.shared,
-                image_base: args.image_base,
-                allow_multiple_definition: args.allow_multiple_def,
+                inputs: &args.common.inputs,
+                lib_dirs: &args.common.lib_dirs,
+                output: &args.common.output,
+                entry: &args.common.entry,
+                shared: args.common.shared,
+                image_base: args.common.image_base,
+                allow_multiple_definition: args.common.allow_multiple_def,
                 options: &args.pe,
             });
         }
@@ -480,14 +487,14 @@ fn link(
 /// and the reproduction tar. Both are written after the link, wherever it
 /// ended.
 fn write_side_reports(args: &args::Args, argv: &[&'static str]) -> Result<()> {
-    if let Some(path) = &args.time_trace {
-        bald_timing::write_time_trace(path, args.time_trace_granularity)?;
+    if let Some(path) = &args.common.time_trace {
+        bald_timing::write_time_trace(path, args.common.time_trace_granularity)?;
     }
-    if let Some(path) = &args.reproduce {
+    if let Some(path) = &args.common.reproduce {
         bald_reproduce::write(
             path,
-            &args.output,
-            &args.aux_files,
+            &args.common.output,
+            &args.common.aux_files,
             bald_input_load::dependencies(),
             argv,
             env!("CARGO_PKG_VERSION"),

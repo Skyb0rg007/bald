@@ -394,53 +394,6 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             image_base,
             relocatable,
         },
-        gc_sections,
-        static_mode,
-        dynamic_linker,
-        pie,
-        execstack: z.execstack,
-        build_id,
-        package_metadata,
-        retain_symbols,
-        undef_action,
-        no_section_headers: z.no_section_headers,
-        allow_shlib_undefined,
-        just_symbols,
-        z_flags: z.flags,
-        print_gc_sections,
-        orphan_handling,
-        print_archive_stats,
-        why_extract,
-        print_symbol_counts,
-        gdb_index,
-        separate_debug_file,
-        magic,
-        unique,
-        section_order,
-        compress_rules,
-        symbol_order,
-        warn_symbol_ordering,
-        print_icf_sections,
-        keep_unique,
-        spare_program_headers,
-        rosegment,
-        verbose,
-        gc_keep_exported,
-        ignore_unresolved,
-        warn_execstack,
-        error_execstack,
-        warn_rwx_segments,
-        error_rwx_segments,
-        audit,
-        depaudit,
-        filter,
-        auxiliary,
-        relro: z.relro,
-        eh_frame_hdr,
-        now: z.now,
-        pack_relative_relocs: z.pack_relative_relocs,
-        hash_style,
-        compress_debug,
         macho: bald_args_types::MachoArgs {
             framework_dirs,
             arch,
@@ -469,63 +422,6 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             exported_symbols,
             why_load,
         },
-        sysroot,
-        export_dynamic,
-        version_script,
-        dynamic_list,
-        dynamic_list_symbolic,
-        // -Bsymbolic-functions is symbolic binding that keeps data dynamic;
-        // an explicit list takes that rule's place entirely.
-        dynamic_data: dynamic_data
-            || (matches!(
-                bsymbolic,
-                Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
-            ) && !dynamic_list_explicit),
-        no_undefined_version,
-        aux_hash,
-        wrap,
-        defsyms,
-        defsym_aliases,
-        bsymbolic,
-        undefined,
-        exclude_libs,
-        no_undefined: z.no_undefined,
-        spare_dynamic_tags,
-        section_start,
-        unresolved,
-        fini,
-        incremental,
-        print_map,
-        max_page_size: z.max_page_size,
-        script_sections,
-        script_format,
-        force_common,
-        unique_orphans,
-        relax,
-        relax_gp,
-        remap_inputs,
-        why_live,
-        dependent_libraries,
-        gnu_unique,
-        android_relr_tags,
-        memtag_mode,
-        memtag_heap,
-        memtag_stack,
-        execute_only,
-        undefined_glob,
-        error_limit,
-        save_temps,
-        call_graph_profile_sort,
-        call_graph_order,
-        print_symbol_order,
-        no_define_common: inhibit_common,
-        no_cross_refs,
-        oformat_binary,
-        print_memory_usage,
-        check_sections,
-        trace_symbols,
-        cref,
-        emit_relocs,
         pe: bald_args_types::PeArgs {
             subsystem,
             stack_reserve: pe_stack_reserve,
@@ -546,8 +442,114 @@ pub fn parse<I: Iterator<Item = &'static str>>(mut argv: I) -> Result<Args> {
             large_address_aware: pe_large_address_aware,
             no_default_libraries,
         },
-        plugin,
-        plugin_opts,
+        elf: bald_args_types::ElfArgs {
+            gc_sections,
+            static_mode,
+            dynamic_linker,
+            pie,
+            execstack: z.execstack,
+            build_id,
+            package_metadata,
+            retain_symbols,
+            undef_action,
+            no_section_headers: z.no_section_headers,
+            allow_shlib_undefined,
+            just_symbols,
+            z_flags: z.flags,
+            print_gc_sections,
+            orphan_handling,
+            print_archive_stats,
+            why_extract,
+            print_symbol_counts,
+            gdb_index,
+            separate_debug_file,
+            magic,
+            unique,
+            section_order,
+            compress_rules,
+            symbol_order,
+            warn_symbol_ordering,
+            print_icf_sections,
+            keep_unique,
+            spare_program_headers,
+            rosegment,
+            verbose,
+            gc_keep_exported,
+            ignore_unresolved,
+            warn_execstack,
+            error_execstack,
+            warn_rwx_segments,
+            error_rwx_segments,
+            audit,
+            depaudit,
+            filter,
+            auxiliary,
+            relro: z.relro,
+            eh_frame_hdr,
+            now: z.now,
+            pack_relative_relocs: z.pack_relative_relocs,
+            hash_style,
+            compress_debug,
+            sysroot,
+            export_dynamic,
+            version_script,
+            dynamic_list,
+            dynamic_list_symbolic,
+            // -Bsymbolic-functions is symbolic binding that keeps data dynamic;
+            // an explicit list takes that rule's place entirely.
+            dynamic_data: dynamic_data
+                || (matches!(
+                    bsymbolic,
+                    Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
+                ) && !dynamic_list_explicit),
+            no_undefined_version,
+            aux_hash,
+            wrap,
+            defsyms,
+            defsym_aliases,
+            bsymbolic,
+            undefined,
+            exclude_libs,
+            no_undefined: z.no_undefined,
+            spare_dynamic_tags,
+            section_start,
+            unresolved,
+            fini,
+            incremental,
+            print_map,
+            max_page_size: z.max_page_size,
+            script_sections,
+            script_format,
+            force_common,
+            unique_orphans,
+            relax,
+            relax_gp,
+            remap_inputs,
+            why_live,
+            dependent_libraries,
+            gnu_unique,
+            android_relr_tags,
+            memtag_mode,
+            memtag_heap,
+            memtag_stack,
+            execute_only,
+            undefined_glob,
+            error_limit,
+            save_temps,
+            call_graph_profile_sort,
+            call_graph_order,
+            print_symbol_order,
+            no_define_common: inhibit_common,
+            no_cross_refs,
+            oformat_binary,
+            print_memory_usage,
+            check_sections,
+            trace_symbols,
+            cref,
+            emit_relocs,
+            plugin,
+            plugin_opts,
+        },
     })
 }
 
@@ -563,7 +565,8 @@ mod tests {
     }
 
     fn paths(a: &Args) -> Vec<String> {
-        a.inputs
+        a.common
+            .inputs
             .iter()
             .map(|i| match &i.kind {
                 InputKind::File(p) => format!("F:{p}"),
@@ -581,36 +584,48 @@ mod tests {
     #[test]
     fn output_forms() {
         assert_eq!(
-            p(&["-o", "x", "a.o"]).unwrap().output.display().to_string(),
-            "x"
-        );
-        assert_eq!(
-            p(&["--output", "x", "a.o"])
+            p(&["-o", "x", "a.o"])
                 .unwrap()
+                .common
                 .output
                 .display()
                 .to_string(),
             "x"
         );
         assert_eq!(
-            p(&["-ox", "a.o"]).unwrap().output.display().to_string(),
+            p(&["--output", "x", "a.o"])
+                .unwrap()
+                .common
+                .output
+                .display()
+                .to_string(),
+            "x"
+        );
+        assert_eq!(
+            p(&["-ox", "a.o"])
+                .unwrap()
+                .common
+                .output
+                .display()
+                .to_string(),
             "x"
         ); // glued
     }
 
     #[test]
     fn entry_forms() {
-        assert_eq!(p(&["-e", "start", "a.o"]).unwrap().entry, "start");
-        assert_eq!(p(&["-estart", "a.o"]).unwrap().entry, "start"); // glued
-        assert_eq!(p(&["--entry=start", "a.o"]).unwrap().entry, "start");
-        assert_eq!(p(&["a.o"]).unwrap().entry, "_start"); // default
+        assert_eq!(p(&["-e", "start", "a.o"]).unwrap().common.entry, "start");
+        assert_eq!(p(&["-estart", "a.o"]).unwrap().common.entry, "start"); // glued
+        assert_eq!(p(&["--entry=start", "a.o"]).unwrap().common.entry, "start");
+        assert_eq!(p(&["a.o"]).unwrap().common.entry, "_start"); // default
     }
 
     #[test]
     fn lib_and_libpath_forms() {
         let a = p(&["-L", "/x", "-L/y", "-l", "foo", "-lbar", "a.o"]).unwrap();
         assert_eq!(
-            a.lib_dirs
+            a.common
+                .lib_dirs
                 .iter()
                 .map(|d| d.display().to_string())
                 .collect::<Vec<_>>(),
@@ -621,17 +636,17 @@ mod tests {
 
     #[test]
     fn output_kind_flags() {
-        assert!(p(&["-shared", "a.o"]).unwrap().shared);
-        assert!(p(&["--dll", "a.o"]).unwrap().shared);
+        assert!(p(&["-shared", "a.o"]).unwrap().common.shared);
+        assert!(p(&["--dll", "a.o"]).unwrap().common.shared);
         assert!(p(&["-pie", "a.o"]).unwrap().pie);
         assert!(!p(&["-pie", "-no-pie", "a.o"]).unwrap().pie); // last wins
         assert!(p(&["-static", "a.o"]).unwrap().static_mode);
-        assert!(p(&["-s", "a.o"]).unwrap().strip_all);
-        assert!(p(&["--strip-all", "a.o"]).unwrap().strip_all);
-        assert!(p(&["-S", "a.o"]).unwrap().strip_debug);
-        assert!(!p(&["-S", "a.o"]).unwrap().strip_all); // -S keeps the symtab
-        assert!(p(&["a.o"]).unwrap().fork); // fork on by default
-        assert!(!p(&["--no-fork", "a.o"]).unwrap().fork);
+        assert!(p(&["-s", "a.o"]).unwrap().common.strip_all);
+        assert!(p(&["--strip-all", "a.o"]).unwrap().common.strip_all);
+        assert!(p(&["-S", "a.o"]).unwrap().common.strip_debug);
+        assert!(!p(&["-S", "a.o"]).unwrap().common.strip_all); // -S keeps the symtab
+        assert!(p(&["a.o"]).unwrap().common.fork); // fork on by default
+        assert!(!p(&["--no-fork", "a.o"]).unwrap().common.fork);
         assert!(p(&["--gc-sections", "a.o"]).unwrap().gc_sections);
         assert!(
             p(&["-ignore_optimization_hints", "a.o"])
@@ -644,11 +659,11 @@ mod tests {
     #[test]
     fn thread_count_flags() {
         // Default: no request, the pool policy decides.
-        assert_eq!(p(&["a.o"]).unwrap().threads, None);
-        assert_eq!(p(&["--threads=8", "a.o"]).unwrap().threads, Some(8));
-        assert_eq!(p(&["--no-threads", "a.o"]).unwrap().threads, Some(1));
+        assert_eq!(p(&["a.o"]).unwrap().common.threads, None);
+        assert_eq!(p(&["--threads=8", "a.o"]).unwrap().common.threads, Some(8));
+        assert_eq!(p(&["--no-threads", "a.o"]).unwrap().common.threads, Some(1));
         // Bare --threads is mold's "decide for me", not an error.
-        assert_eq!(p(&["--threads", "a.o"]).unwrap().threads, None);
+        assert_eq!(p(&["--threads", "a.o"]).unwrap().common.threads, None);
         // A build system passing these must never fail the link outright,
         // but a nonsense count is worth rejecting loudly.
         assert!(p(&["--threads=0", "a.o"]).is_err());
@@ -683,10 +698,10 @@ mod tests {
         ])
         .unwrap();
         assert!(a.no_undefined);
-        assert!(a.allow_multiple_def);
+        assert!(a.common.allow_multiple_def);
         assert!(a.pack_relative_relocs);
         assert!(a.no_section_headers);
-        assert!(a.strip_all);
+        assert!(a.common.strip_all);
         assert_eq!(a.max_page_size, Some(8192));
         assert_eq!(a.z_flags.stack_size, Some(16384));
         assert_ne!(a.z_flags.dt_flags_1 & bald_elf::DF_1_GROUP, 0);
@@ -700,32 +715,32 @@ mod tests {
     fn as_needed_is_positional() {
         // Only inputs *after* --as-needed carry the flag; --no-as-needed resets.
         let a = p(&["a.o", "--as-needed", "-lb", "--no-as-needed", "-lc"]).unwrap();
-        assert_eq!(a.inputs.len(), 3);
-        assert!(!a.inputs[0].as_needed); // a.o (before)
-        assert!(a.inputs[1].as_needed); //  -lb (in region)
-        assert!(!a.inputs[2].as_needed); // -lc (after reset)
+        assert_eq!(a.common.inputs.len(), 3);
+        assert!(!a.common.inputs[0].as_needed); // a.o (before)
+        assert!(a.common.inputs[1].as_needed); //  -lb (in region)
+        assert!(!a.common.inputs[2].as_needed); // -lc (after reset)
     }
 
     #[test]
     fn whole_archive_is_positional() {
         let a = p(&["--whole-archive", "x.a", "--no-whole-archive", "y.a"]).unwrap();
-        assert!(a.inputs[0].whole_archive); // x.a bracketed
-        assert!(!a.inputs[1].whole_archive); // y.a after --no-whole-archive
+        assert!(a.common.inputs[0].whole_archive); // x.a bracketed
+        assert!(!a.common.inputs[1].whole_archive); // y.a after --no-whole-archive
     }
 
     #[test]
     fn bstatic_bdynamic_is_positional() {
         // How rustc brackets its static rlibs while leaving system libs dynamic.
         let a = p(&["-Bstatic", "-lfoo", "-Bdynamic", "-lc", "-ldl"]).unwrap();
-        assert!(a.inputs[0].link_static); // -lfoo inside -Bstatic
-        assert!(!a.inputs[1].link_static); // -lc after -Bdynamic
-        assert!(!a.inputs[2].link_static); // -ldl still dynamic
+        assert!(a.common.inputs[0].link_static); // -lfoo inside -Bstatic
+        assert!(!a.common.inputs[1].link_static); // -lc after -Bdynamic
+        assert!(!a.common.inputs[2].link_static); // -ldl still dynamic
         // -Bstatic is positional, NOT the global -static: a .so must still link.
         assert!(!a.static_mode);
         // -dn/-dy are the classic aliases.
         let b = p(&["-dn", "-lx", "-dy", "-ly"]).unwrap();
-        assert!(b.inputs[0].link_static);
-        assert!(!b.inputs[1].link_static);
+        assert!(b.common.inputs[0].link_static);
+        assert!(!b.common.inputs[1].link_static);
         // -static remains the global mode and marks every -l static.
         let c = p(&["-static", "-lz"]).unwrap();
         assert!(c.static_mode);
@@ -756,6 +771,7 @@ mod tests {
         assert_eq!(
             p(&["-rpath", "/a", "-rpath=/b", "-R", "/c", "o.o"])
                 .unwrap()
+                .common
                 .rpath,
             vec!["/a", "/b", "/c"]
         );
@@ -772,6 +788,7 @@ mod tests {
         assert!(
             p(&["--allow-multiple-definition", "o.o"])
                 .unwrap()
+                .common
                 .allow_multiple_def
         );
     }
@@ -779,26 +796,38 @@ mod tests {
     #[test]
     fn soname_forms() {
         assert_eq!(
-            p(&["-soname", "libx.so", "o.o"]).unwrap().soname.as_deref(),
+            p(&["-soname", "libx.so", "o.o"])
+                .unwrap()
+                .common
+                .soname
+                .as_deref(),
             Some("libx.so")
         );
         assert_eq!(
-            p(&["-h", "libx.so", "o.o"]).unwrap().soname.as_deref(),
+            p(&["-h", "libx.so", "o.o"])
+                .unwrap()
+                .common
+                .soname
+                .as_deref(),
             Some("libx.so")
         );
         assert_eq!(
-            p(&["-hlibx.so", "o.o"]).unwrap().soname.as_deref(),
+            p(&["-hlibx.so", "o.o"]).unwrap().common.soname.as_deref(),
             Some("libx.so")
         ); // glued
         assert_eq!(
-            p(&["-soname=libx.so", "o.o"]).unwrap().soname.as_deref(),
+            p(&["-soname=libx.so", "o.o"])
+                .unwrap()
+                .common
+                .soname
+                .as_deref(),
             Some("libx.so")
         );
         // The glued `-h<soname>` rule must NOT swallow -hash-style=<style>
         // (the GCC driver passes the single-dash form): a shared library's
         // DT_SONAME would otherwise be corrupted to "ash-style=gnu".
         let gnu = p(&["-hash-style=gnu", "o.o"]).unwrap();
-        assert_eq!(gnu.soname, None);
+        assert_eq!(gnu.common.soname, None);
         assert_eq!(gnu.hash_style, HashStyle::Gnu);
         assert_eq!(
             p(&["--hash-style=sysv", "o.o"]).unwrap().hash_style,
@@ -827,7 +856,7 @@ mod tests {
         assert!(p(&["-mfoobar", "o.o"]).is_err()); // still rejects unknown targets
         assert!(p(&["-b", "elf32-i386", "o.o"]).is_ok());
         let bundle = p(&["-bundle", "o.o"]).unwrap();
-        assert!(bundle.shared && bundle.macho.bundle);
+        assert!(bundle.common.shared && bundle.macho.bundle);
         // Accepted no-ops don't error, including -X/-x (discard locals/all).
         assert!(
             p(&[
@@ -979,7 +1008,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(
-            args.lib_dirs,
+            args.common.lib_dirs,
             vec![
                 PathBuf::from("/sdk/usr/lib"),
                 PathBuf::from("/sdk/lib64"),
@@ -989,7 +1018,7 @@ mod tests {
         );
         assert_eq!(args.sysroot, Some(PathBuf::from("/sdk")));
         assert_eq!(
-            p(&["-L=/host/lib", "o.o"]).unwrap().lib_dirs,
+            p(&["-L=/host/lib", "o.o"]).unwrap().common.lib_dirs,
             vec![PathBuf::from("/host/lib")]
         );
     }

@@ -151,8 +151,7 @@ pub enum HashStyle {
     Both,
 }
 
-pub struct Args {
-    pub common: CommonArgs,
+pub struct ElfArgs {
     /// Discard unreferenced sections.
     pub gc_sections: bool,
     /// Forbid shared objects; prefer .a in -l search.
@@ -278,7 +277,6 @@ pub struct Args {
     /// Compress output `.debug_*` sections into the ELF `SHF_COMPRESSED`
     /// format. --compress-debug-sections=zlib|zstd.
     pub compress_debug: DebugCompress,
-    pub macho: MachoArgs,
     /// GNU `--sysroot`: expands `-L=...`, `-L$SYSROOT/...`, and linker-script
     /// SEARCH_DIR entries using those spellings.
     pub sysroot: Option<PathBuf>,
@@ -439,7 +437,6 @@ pub struct Args {
     /// On by default, as in GNU ld — a script places sections by hand, and
     /// two of them landing on the same bytes is a mistake worth a name.
     pub check_sections: bool,
-    pub pe: PeArgs,
     /// -plugin <path>: the LTO plugin shared object (GCC's liblto_plugin.so
     /// or LLVM's LLVMgold.so). collect2 passes this on every link.
     pub plugin: Option<String>,
@@ -447,11 +444,18 @@ pub struct Args {
     pub plugin_opts: Vec<String>,
 }
 
+pub struct Args {
+    pub common: CommonArgs,
+    pub elf: ElfArgs,
+    pub macho: MachoArgs,
+    pub pe: PeArgs,
+}
+
 impl std::ops::Deref for Args {
-    type Target = CommonArgs;
+    type Target = ElfArgs;
 
     fn deref(&self) -> &Self::Target {
-        &self.common
+        &self.elf
     }
 }
 

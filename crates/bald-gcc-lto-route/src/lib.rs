@@ -157,8 +157,8 @@ pub fn install_gcc_ltrans_route(
     if !cfg!(target_os = "linux")
         || !is_gcc_plugin
         || !options_routed
-        || args.shared
-        || args.relocatable
+        || args.common.shared
+        || args.common.relocatable
         || claimed_units < GCC_LTO_ROUTE_HEAVY_UNITS
         || claimed_bytes < GCC_LTO_ROUTE_HEAVY_BYTES
     {

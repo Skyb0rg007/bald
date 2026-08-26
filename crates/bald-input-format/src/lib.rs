@@ -199,7 +199,7 @@ mod input_format_tests {
         std::fs::write(&definition, "EXPORTS forwarded=KERNEL32.Sleep\n").unwrap();
         let def_arg: &'static str = Box::leak(definition.display().to_string().into_boxed_str());
         let args = bald_args::parse([def_arg].into_iter()).unwrap();
-        assert_eq!(detect(&args.inputs, &args.pe.definitions), InputFormat::Coff);
+        assert_eq!(detect(&args.common.inputs, &args.pe.definitions), InputFormat::Coff);
 
         let object = dir.path().join("input.obj");
         let mut coff_header = [0u8; 20];
@@ -207,6 +207,6 @@ mod input_format_tests {
         std::fs::write(&object, coff_header).unwrap();
         let object_arg: &'static str = Box::leak(object.display().to_string().into_boxed_str());
         let args = bald_args::parse([def_arg, object_arg].into_iter()).unwrap();
-        assert_eq!(detect(&args.inputs, &args.pe.definitions), InputFormat::Coff);
+        assert_eq!(detect(&args.common.inputs, &args.pe.definitions), InputFormat::Coff);
     }
 }
