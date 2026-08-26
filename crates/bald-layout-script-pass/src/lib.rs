@@ -224,6 +224,151 @@ pub fn symbols(
     Ok(syms)
 }
 
+/// Interleave script commands with ordered output sections, inserting orphans
+/// at their precomputed anchors without disturbing command order.
+fn build_events(
+    sections: &Sections,
+    order: &[u32],
+    outsecs: &[OutputSection],
+    anchors: &[i64],
+) -> Vec<Event> {
+    let commands = &sections.commands;
+    let output_command = |name: &[u8]| {
+        commands.iter().position(
+            |command| matches!(command, Command::Output(output) if output.name_bytes == name),
+        )
+    };
+    let mut events = Vec::new();
+    let mut command_index = 0usize;
+    while command_index < commands.len() && !matches!(commands[command_index], Command::Output(_)) {
+        events.push(Event::Command(command_index));
+        command_index += 1;
+    }
+    for &section in order {
+        let section = section as usize;
+        if outsecs[section].flags & SHF_ALLOC == 0 {
+            continue;
+        }
+        match output_command(outsecs[section].name) {
+            Some(position) => {
+                while command_index < position {
+                    events.push(Event::Command(command_index));
+                    command_index += 1;
+                }
+                events.push(Event::Section(section, position));
+                command_index = position + 1;
+            }
+            None => {
+                let target = anchors.get(section).copied().unwrap_or(-1);
+                while (command_index as i64) <= target && command_index < commands.len() {
+                    events.push(Event::Command(command_index));
+                    command_index += 1;
+                }
+                events.push(Event::Section(section, usize::MAX));
+            }
+        }
+    }
+    while command_index < commands.len() {
+        events.push(Event::Command(command_index));
+        command_index += 1;
+    }
+    events
+}
+
+/// Convert assigned VMAs/LMAs into congruent file offsets and LOAD segments.
+fn layout_load_segments(
+    outsecs: &mut [OutputSection],
+    order: &[u32],
+    headers_size: u64,
+    base: u64,
+    page: u64,
+) -> (Vec<Segment>, u64, u64) {
+    let mut segments: Vec<Segment> = Vec::new();
+    let mut offset = headers_size;
+    let mut previous_end = 0u64;
+    let mut previous_delta = 0u64;
+    let mut image_end = base;
+    for (position, &index) in order.iter().enumerate() {
+        let section = index as usize;
+        if outsecs[section].flags & SHF_ALLOC == 0 {
+            continue;
+        }
+        let (address, size, permissions) = (
+            outsecs[section].addr,
+            outsecs[section].size,
+            outsecs[section].perm(),
+        );
+        if size == 0 {
+            outsecs[section].offset = segments
+                .last()
+                .filter(|segment| address >= segment.vaddr)
+                .map(|segment| segment.offset + (address - segment.vaddr))
+                .unwrap_or(offset);
+            continue;
+        }
+        let nobits = outsecs[section].is_nobits();
+        if outsecs[section].flags & SHF_TLS != 0
+            && nobits
+            && let Some(segment) = segments.last_mut()
+        {
+            segment.last = position;
+            outsecs[section].offset = segment.offset + (address - segment.vaddr);
+            continue;
+        }
+        let delta = outsecs[section].lma.wrapping_sub(address);
+        let new_segment = match segments.last() {
+            None => true,
+            Some(segment) => {
+                let fresh_page =
+                    address & !(page - 1) > previous_end.saturating_sub(1) & !(page - 1);
+                if address < segment.vaddr || delta != previous_delta {
+                    true
+                } else if permissions != segment.flags {
+                    fresh_page
+                } else {
+                    address.saturating_sub(previous_end) >= page
+                }
+            }
+        };
+        if new_segment {
+            let (vaddr, segment_offset) = if segments.is_empty() {
+                let page_offset = address & (page - 1);
+                if page_offset >= headers_size {
+                    (address - page_offset, 0)
+                } else {
+                    (address, congruent(offset.max(headers_size), address, page))
+                }
+            } else {
+                (address, congruent(offset, address, page))
+            };
+            segments.push(Segment {
+                flags: permissions,
+                first: position,
+                last: position,
+                vaddr,
+                paddr: outsecs[section].lma - (address - vaddr),
+                offset: segment_offset,
+                filesz: 0,
+                memsz: 0,
+            });
+        }
+        let segment = segments.last_mut().expect("just pushed");
+        segment.last = position;
+        segment.flags |= permissions;
+        let section_offset = segment.offset + (address - segment.vaddr);
+        outsecs[section].offset = if nobits { offset } else { section_offset };
+        if !nobits {
+            segment.filesz = section_offset + size - segment.offset;
+            offset = offset.max(section_offset + size);
+        }
+        segment.memsz = address + size - segment.vaddr;
+        previous_end = address + size;
+        previous_delta = delta;
+        image_end = image_end.max(previous_end);
+    }
+    (segments, offset, image_end)
+}
+
 fn one_pass(
     outsecs: &mut [OutputSection],
     placements: &mut [&'static mut [Placement]],
@@ -249,54 +394,7 @@ fn one_pass(
         page,
     } = layout;
     let cmds = &sc.commands;
-    let output_cmd = |name: &[u8]| {
-        cmds.iter()
-            .position(|c| matches!(c, Command::Output(os) if os.name_bytes == name))
-    };
-    // Interleave the script's commands with the sections actually being
-    // placed, so an orphan lands exactly where its rank put it in `order`
-    // and every assignment still runs in script order.
-    let mut events: Vec<Event> = Vec::new();
-    let mut cmd_i = 0usize;
-    // Whatever precedes the script's first output section — `. = 0x100000;`
-    // above all — runs before anything is placed, including an orphan the
-    // ranking put at the very front. Otherwise the image would start below
-    // the address the script asked for and the first sections would overlap.
-    while cmd_i < cmds.len() && !matches!(cmds[cmd_i], Command::Output(_)) {
-        events.push(Event::Command(cmd_i));
-        cmd_i += 1;
-    }
-    for &si in order {
-        let si = si as usize;
-        if outsecs[si].flags & SHF_ALLOC == 0 {
-            continue;
-        }
-        match output_cmd(outsecs[si].name) {
-            Some(p) => {
-                while cmd_i < p {
-                    events.push(Event::Command(cmd_i));
-                    cmd_i += 1;
-                }
-                events.push(Event::Section(si, p));
-                cmd_i = p + 1;
-            }
-            None => {
-                // An orphan sits after the script command its rank anchored
-                // it to, so everything up to and including that command —
-                // `. = ALIGN(4096);` above all — has to have run.
-                let target = anchors.get(si).copied().unwrap_or(-1);
-                while (cmd_i as i64) <= target && cmd_i < cmds.len() {
-                    events.push(Event::Command(cmd_i));
-                    cmd_i += 1;
-                }
-                events.push(Event::Section(si, usize::MAX));
-            }
-        }
-    }
-    while cmd_i < cmds.len() {
-        events.push(Event::Command(cmd_i));
-        cmd_i += 1;
-    }
+    let events = build_events(sc, order, outsecs, anchors);
 
     let mut syms: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
     let mut replay: Vec<bald_layout_types::ReplayOut> = Vec::new();
@@ -755,120 +853,7 @@ fn one_pass(
         ));
     }
 
-    // --- File offsets and LOAD segments.
-    let mut segments: Vec<Segment> = Vec::new();
-    let mut off = headers_size;
-    let mut prev_end = 0u64;
-    let mut prev_delta = 0u64;
-    let mut image_end = base;
-    for (pos, &i) in order.iter().enumerate() {
-        let si = i as usize;
-        if outsecs[si].flags & SHF_ALLOC == 0 {
-            continue;
-        }
-        let (addr, size, perm) = (outsecs[si].addr, outsecs[si].size, outsecs[si].perm());
-        // Nothing to map: an empty section neither starts a segment nor
-        // stretches one, and ld emits no LOAD for it either.
-        if size == 0 {
-            outsecs[si].offset = segments
-                .last()
-                .filter(|seg| addr >= seg.vaddr)
-                .map(|seg| seg.offset + (addr - seg.vaddr))
-                .unwrap_or(off);
-            continue;
-        }
-        let nobits = outsecs[si].is_nobits();
-        let tls_nobits = outsecs[si].flags & SHF_TLS != 0 && nobits;
-        if tls_nobits && let Some(seg) = segments.last_mut() {
-            // Inside the template image, not the address space: it takes the
-            // offset it would have had and nothing else.
-            seg.last = pos;
-            outsecs[si].offset = seg.offset + (addr - seg.vaddr);
-            continue;
-        }
-        // A new LOAD starts where the permissions change — but only if this
-        // section begins on a page the previous segment does not already
-        // hold. Two mappings of one page contradict each other: the loader
-        // applies the second, and a read-only orphan sharing .text's last
-        // page would take the execute bit away from the code. Sections the
-        // script packed into one page therefore share one segment carrying
-        // the union of their permissions, which is what GNU ld does with the
-        // same script. Same-permission sections split only where the script
-        // left a page or more of empty address space — padding the file
-        // across a gap that big is what makes `. = 0x800000;` cost a
-        // megabyte.
-        // A segment carries ONE p_paddr, so a section whose load address
-        // sits at a different distance from its run address starts a new one
-        // — that is what makes `.data ... AT> flash` its own LOAD, copied
-        // out of ROM by the startup code.
-        let delta = outsecs[si].lma.wrapping_sub(addr);
-        let new_seg = match segments.last() {
-            None => true,
-            Some(seg) => {
-                let fresh_page = addr & !(page - 1) > prev_end.saturating_sub(1) & !(page - 1);
-                // A section BELOW the segment it would join cannot share it:
-                // a segment maps one ascending range, and a script that
-                // alternates between two memory regions produces exactly
-                // this — .data in RAM, then more code back in flash.
-                if addr < seg.vaddr || delta != prev_delta {
-                    true
-                } else if perm != seg.flags {
-                    fresh_page
-                } else {
-                    addr.saturating_sub(prev_end) >= page
-                }
-            }
-        };
-        if new_seg {
-            let (vaddr, offset) = if segments.is_empty() {
-                let page_off = addr & (page - 1);
-                if page_off >= headers_size {
-                    // The headers fit in front of it in the same page, so the
-                    // first LOAD covers them, as in an ordinary link.
-                    (addr - page_off, 0)
-                } else {
-                    // No room in front of it: the headers stay at the start
-                    // of the FILE and no segment covers them, which is what
-                    // ld does for a script that starts its first section at
-                    // 0 — the kernel's boot decompressor. The section's file
-                    // offset is the first page boundary past them, plus its
-                    // own page offset, so the mapping stays congruent.
-                    let off = off.max(headers_size);
-                    (addr, congruent(off, addr, page))
-                }
-            } else {
-                (addr, congruent(off, addr, page))
-            };
-            segments.push(Segment {
-                flags: perm,
-                first: pos,
-                last: pos,
-                vaddr,
-                paddr: outsecs[si].lma - (addr - vaddr),
-                offset,
-                filesz: 0,
-                memsz: 0,
-            });
-        }
-        let seg = segments.last_mut().expect("just pushed");
-        seg.last = pos;
-        seg.flags |= perm;
-        // Inside a segment the file offset tracks the address exactly, which
-        // is what keeps every section's mapping congruent. A NOBITS section
-        // has no file content: it takes the offset the data ends at, as the
-        // ordinary path and GNU ld both do, rather than a hole's worth of
-        // address arithmetic.
-        let sec_off = seg.offset + (addr - seg.vaddr);
-        outsecs[si].offset = if nobits { off } else { sec_off };
-        if !nobits {
-            seg.filesz = sec_off + size - seg.offset;
-            off = off.max(sec_off + size);
-        }
-        seg.memsz = addr + size - seg.vaddr;
-        prev_end = addr + size;
-        prev_delta = delta;
-        image_end = image_end.max(prev_end);
-    }
+    let (segments, off, image_end) = layout_load_segments(outsecs, order, headers_size, base, page);
     // The region runs from where DATA_SEGMENT_ALIGN opened the data segment
     // to the mark DATA_SEGMENT_RELRO_END set.
     // Both marks, even when they coincide: an empty RELRO region still has

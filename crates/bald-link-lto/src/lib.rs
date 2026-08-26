@@ -71,6 +71,474 @@ fn excluded_archive(file_name: &str, exclude_libs: &[String]) -> bool {
         .any(|e| e == "ALL" || base == e || base == format!("lib{e}.a") || base == format!("{e}.a"))
 }
 
+/// Drop only unreachable lazy IR archive members before the plugin handshake.
+/// Regular lazy members stay available for references introduced by codegen.
+fn select_archive_ir(
+    raw: Vec<RawInput>,
+    args: &LinkArgs<'_>,
+) -> (Vec<RawInput>, Option<Vec<bool>>) {
+    if !raw
+        .iter()
+        .any(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
+    {
+        return (raw, None);
+    }
+    let Some(live) = bald_resolve::select_live_raw(&raw, &args.undefined, &args.wrap) else {
+        return (raw, None);
+    };
+    if std::env::var_os("BALD_LTO_STATS").is_some() {
+        let total = raw
+            .iter()
+            .filter(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
+            .count();
+        let selected = raw
+            .iter()
+            .zip(&live)
+            .filter(|(unit, selected)| **selected && matches!(unit, RawInput::Lto(lto) if lto.lazy))
+            .count();
+        let regular_total = raw
+            .iter()
+            .filter(|unit| matches!(unit, RawInput::Member(_)))
+            .count();
+        let regular_selected = raw
+            .iter()
+            .zip(&live)
+            .filter(|(unit, selected)| **selected && matches!(unit, RawInput::Member(_)))
+            .count();
+        eprintln!(
+            "lto.archive: selected {selected}/{total} lazy IR members, \
+             {regular_selected}/{regular_total} regular members"
+        );
+    }
+    let mut kept = Vec::with_capacity(raw.len());
+    let mut kept_live = Vec::with_capacity(raw.len());
+    for (unit, live) in raw.into_iter().zip(live) {
+        if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
+            kept.push(unit);
+            kept_live.push(live);
+        }
+    }
+    (kept, Some(kept_live))
+}
+
+struct PluginSetup {
+    plugin: LtoPlugin,
+    gcc: bool,
+    resolution_path: Option<std::path::PathBuf>,
+}
+
+/// Configure and load the selected linker plugin, including the GCC wrapper
+/// environment that compiler drivers normally supply on our behalf.
+fn load_plugin(raw: &[RawInput], args: &LinkArgs<'_>, stats: bool) -> Result<PluginSetup> {
+    let started = stats.then(std::time::Instant::now);
+    let Some(plugin_path) = args.plugin.clone().or_else(default_plugin) else {
+        bail!(
+            "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so>, \
+             or recompile without -flto / with -ffat-lto-objects)"
+        );
+    };
+    let output_type = if args.common.relocatable {
+        LDPO_REL
+    } else if args.common.shared {
+        LDPO_DYN
+    } else if args.pie {
+        LDPO_PIE
+    } else {
+        LDPO_EXEC
+    };
+    let gcc = std::path::Path::new(&plugin_path)
+        .file_name()
+        .and_then(|file| file.to_str())
+        .is_some_and(|file| file.contains("lto_plugin"));
+    let mut options = args.plugin_opts.clone();
+    let mut resolution_path = None;
+    if gcc {
+        let have_wrapper = options.iter().any(|option| option.ends_with("lto-wrapper"));
+        let have_resolution = options
+            .iter()
+            .any(|option| option.starts_with("-fresolution="));
+        if !have_wrapper && let Some(directory) = std::path::Path::new(&plugin_path).parent() {
+            let wrapper = directory.join("lto-wrapper");
+            if wrapper.exists() {
+                options.insert(0, wrapper.display().to_string());
+            }
+        }
+        if !have_resolution {
+            let path = std::env::temp_dir().join(format!("bald-lto-{}.res", std::process::id()));
+            std::fs::write(&path, b"").ok();
+            options.push(format!("-fresolution={}", path.display()));
+            resolution_path = Some(path);
+        }
+        // SAFETY: plugin setup is serial and no other thread reads the env.
+        unsafe {
+            if std::env::var_os("COLLECT_GCC").is_none() {
+                std::env::set_var("COLLECT_GCC", "gcc");
+            }
+            if std::env::var_os("COLLECT_GCC_OPTIONS").is_none() {
+                std::env::set_var("COLLECT_GCC_OPTIONS", "'-flto'");
+            }
+        }
+        let has_regular = raw
+            .iter()
+            .any(|unit| matches!(unit, RawInput::Object(_) | RawInput::Member(_)));
+        if args.common.relocatable
+            && let Ok(current) = std::env::var("COLLECT_GCC_OPTIONS")
+            && let Some(routed) = route_gcc_relocatable_options(&current, has_regular)
+        {
+            if !options
+                .iter()
+                .any(|option| option == "-linker-output-known")
+            {
+                options.push("-linker-output-known".to_string());
+            }
+            // SAFETY: plugin setup is serial; the wrapper inherits this value.
+            unsafe { std::env::set_var("COLLECT_GCC_OPTIONS", routed) };
+        }
+    }
+    let fd_policy = if gcc {
+        InputFdPolicy::ReleaseAfterClaim
+    } else {
+        InputFdPolicy::RetainThroughFinish
+    };
+    let plugin = LtoPlugin::load(
+        &plugin_path,
+        &options,
+        &args.common.output.display().to_string(),
+        output_type,
+        fd_policy,
+    )?;
+    if let Some(started) = started {
+        eprintln!("lto.setup: {:.3} ms", started.elapsed().as_secs_f64() * 1e3);
+    }
+    Ok(PluginSetup {
+        plugin,
+        gcc,
+        resolution_path,
+    })
+}
+
+/// Parse code-generated objects and materialize non-relocatable pass-through
+/// libraries into the final raw input stream.
+fn integrate_generated(
+    mut kept: Vec<RawInput>,
+    objects: Vec<std::path::PathBuf>,
+    libraries: Vec<String>,
+    extra_paths: Vec<std::path::PathBuf>,
+    args: &LinkArgs<'_>,
+    stats: bool,
+) -> Result<Vec<RawInput>> {
+    let started = stats.then(std::time::Instant::now);
+    let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput> {
+        let data = mmap_input(path)
+            .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
+        let name = String::leak(path.display().to_string());
+        Ok(RawInput::Object(if args.common.relocatable {
+            parse_relocatable_lto_object(name, data)?
+        } else {
+            parse_object(name, data)?
+        }))
+    };
+    let generated: Vec<RawInput> = if objects.len() >= 4 {
+        objects
+            .par_iter()
+            .map(parse_generated)
+            .collect::<Result<_>>()?
+    } else {
+        objects.iter().map(parse_generated).collect::<Result<_>>()?
+    };
+    kept.extend(generated);
+    // A relocatable link produces an object, not a program; plugin
+    // pass-through libraries have nothing valid to contribute under -r.
+    if !libraries.is_empty() && !args.common.relocatable {
+        let mut library_dirs = args.common.lib_dirs.clone();
+        library_dirs.extend(extra_paths);
+        let inputs = libraries
+            .iter()
+            .map(|library| Input {
+                weak: false,
+                kind: InputKind::Lib(library.trim_start_matches("-l").to_string()),
+                direct: false,
+                as_needed: false,
+                whole_archive: false,
+                link_static: false,
+                binary: false,
+                lazy: false,
+            })
+            .collect::<Vec<_>>();
+        kept.extend(expand_inputs(&inputs, &library_dirs, args.static_mode)?);
+    }
+    if let Some(started) = started {
+        eprintln!(
+            "lto.integrate: {:.3} ms",
+            started.elapsed().as_secs_f64() * 1e3,
+        );
+    }
+    Ok(kept)
+}
+
+struct ClaimedInputs<'a> {
+    kept: Vec<RawInput>,
+    claimed: Vec<(usize, Vec<PluginSym>)>,
+    excluded_symbols: ExcludedLtoSymbols,
+    claimed_bytes: usize,
+    regular_definitions: FxHashSet<&'a [u8]>,
+    dynamic_definitions: FxHashSet<&'a [u8]>,
+    regular_references: FxHashSet<&'a [u8]>,
+    temporary_directory: Option<std::path::PathBuf>,
+}
+
+type PluginOutput = (
+    Vec<std::path::PathBuf>,
+    Vec<String>,
+    Vec<std::path::PathBuf>,
+);
+
+fn build_resolutions(
+    claimed: &[(usize, Vec<PluginSym>)],
+    regular_definitions: &FxHashSet<&[u8]>,
+    dynamic_definitions: &FxHashSet<&[u8]>,
+    regular_references: &FxHashSet<&[u8]>,
+    args: &LinkArgs<'_>,
+    stats: bool,
+) -> Vec<(usize, Vec<c_int>)> {
+    // First strong IR definition in command-line order, otherwise first weak.
+    let mut prevailing: FxHashMap<&[u8], (usize, usize)> = Default::default();
+    for (claim_index, (_, symbols)) in claimed.iter().enumerate() {
+        for (symbol_index, symbol) in symbols.iter().enumerate() {
+            if !matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
+                continue;
+            }
+            let strong = symbol.kind == LDPK_DEF;
+            prevailing
+                .entry(symbol.name.as_slice())
+                .and_modify(|current| {
+                    let current_is_weak = claimed[current.0].1[current.1].kind != LDPK_DEF;
+                    if strong && current_is_weak {
+                        *current = (claim_index, symbol_index);
+                    }
+                })
+                .or_insert((claim_index, symbol_index));
+        }
+    }
+    let context = LtoResolutionContext {
+        prevailing: &prevailing,
+        regular_definitions,
+        dynamic_definitions,
+        regular_references,
+        exports_all: args.common.shared || args.export_dynamic || args.common.relocatable,
+        dynamic_list: args.dynamic_list.as_ref(),
+    };
+    let started = stats.then(std::time::Instant::now);
+    let resolutions = claimed
+        .iter()
+        .enumerate()
+        .map(|(claim_index, (handle, symbols))| {
+            let values = symbols
+                .iter()
+                .enumerate()
+                .map(|(symbol_index, symbol)| {
+                    resolve_one(symbol, claim_index, symbol_index, &context)
+                })
+                .collect();
+            (*handle, values)
+        })
+        .collect();
+    if let Some(started) = started {
+        eprintln!(
+            "lto.resolve: {:.3} ms, {} prevailing definitions",
+            started.elapsed().as_secs_f64() * 1e3,
+            prevailing.len(),
+        );
+    }
+    resolutions
+}
+
+struct BackendShape {
+    gcc: bool,
+    claimed_units: usize,
+    claimed_bytes: usize,
+    resolution_path: Option<std::path::PathBuf>,
+    stats: bool,
+}
+
+fn finish_plugin(
+    plugin: &mut LtoPlugin,
+    resolutions: Vec<(usize, Vec<c_int>)>,
+    args: &LinkArgs<'_>,
+    shape: BackendShape,
+) -> Result<PluginOutput> {
+    let BackendShape {
+        gcc,
+        claimed_units,
+        claimed_bytes,
+        resolution_path,
+        stats,
+    } = shape;
+    let mut options_routed = false;
+    if gcc
+        && !args.common.shared
+        && !args.common.relocatable
+        && let Ok(options) = std::env::var("COLLECT_GCC_OPTIONS")
+    {
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        if let Some(routed) = route_gcc_lto_options(&options, cpus, claimed_units, claimed_bytes) {
+            options_routed = true;
+            // SAFETY: this serial handshake owns its scope; idle Rayon workers
+            // do not read the environment before wrapper inheritance.
+            unsafe {
+                std::env::set_var("COLLECT_GCC_OPTIONS", routed);
+                if let Some(tunables) = route_gcc_lto_tunables(
+                    std::env::var_os("GLIBC_TUNABLES").as_deref(),
+                    claimed_bytes,
+                ) {
+                    std::env::set_var("GLIBC_TUNABLES", tunables);
+                }
+            }
+        }
+    }
+    let ltrans_route =
+        install_gcc_ltrans_route(gcc, options_routed, args, claimed_units, claimed_bytes);
+    let started = stats.then(std::time::Instant::now);
+    let output = plugin.finish(resolutions);
+    drop(ltrans_route);
+    let output = output?;
+    if let Some(started) = started {
+        eprintln!(
+            "lto.backend: {:.3} ms, {} generated objects",
+            started.elapsed().as_secs_f64() * 1e3,
+            output.0.len(),
+        );
+    }
+    if let Some(path) = resolution_path {
+        std::fs::remove_file(path).ok();
+    }
+    Ok(output)
+}
+
+/// Offer IR to the plugin while collecting the regular and dynamic symbol
+/// context needed for the resolution callback.
+fn claim_inputs<'a>(
+    raw: Vec<RawInput>,
+    archive_live: Option<&[bool]>,
+    plugin: &mut LtoPlugin,
+    gcc: bool,
+    args: &'a LinkArgs<'_>,
+    lto_count: usize,
+    stats: bool,
+) -> Result<ClaimedInputs<'a>> {
+    let temporary_directory =
+        std::env::temp_dir().join(format!("bald-lto-in-{}", std::process::id()));
+    let mut temporary_created = false;
+    let mut extract = |name: &str, data: &[u8], index: usize| -> Result<String> {
+        if std::path::Path::new(name).is_file() {
+            return Ok(name.to_string());
+        }
+        if !temporary_created {
+            std::fs::create_dir_all(&temporary_directory)?;
+            temporary_created = true;
+        }
+        let path = temporary_directory.join(format!("m{index}.o"));
+        std::fs::write(&path, data)
+            .with_context(|| format!("cannot write LTO temporary {}", path.display()))?;
+        Ok(path.display().to_string())
+    };
+
+    let raw_count = raw.len();
+    let mut claimed = Vec::with_capacity(lto_count);
+    let mut excluded_symbols = ExcludedLtoSymbols::default();
+    let mut claimed_bytes = 0usize;
+    let mut kept = Vec::with_capacity(raw_count - lto_count);
+    let mut regular_definitions: FxHashSet<&[u8]> = Default::default();
+    let mut dynamic_definitions: FxHashSet<&[u8]> = Default::default();
+    let mut regular_references: FxHashSet<&[u8]> = Default::default();
+    regular_references.insert(args.common.entry.as_bytes());
+    for undefined in &args.undefined {
+        regular_references.insert(undefined.as_bytes());
+    }
+    // These names are rewritten or consumed after plugin resolution; keep
+    // their IR definitions externally visible even without an ordinary ref.
+    for wrapped in &args.wrap {
+        regular_references.insert(wrapped.as_bytes());
+        for name in [format!("__wrap_{wrapped}"), format!("__real_{wrapped}")] {
+            regular_references.insert(Box::leak(name.into_bytes().into_boxed_slice()));
+        }
+    }
+    for (_, target) in &args.defsym_aliases {
+        regular_references.insert(target.as_bytes());
+    }
+    let mut record_regular = |symbol: LazySym| match symbol {
+        LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
+            regular_definitions.insert(name);
+        }
+        LazySym::StrongUndef(name) => {
+            regular_references.insert(name);
+        }
+        LazySym::WeakUndef(_) => {}
+    };
+    let started = stats.then(std::time::Instant::now);
+    for (index, unit) in raw.into_iter().enumerate() {
+        match unit {
+            RawInput::Lto(unit) => {
+                let handle = if gcc {
+                    let name = extract(unit.name, unit.data, index)?;
+                    plugin.claim(&name, unit.data)?
+                } else {
+                    plugin.claim(unit.name, unit.data)?
+                };
+                if let Some(handle) = handle {
+                    let symbols = plugin.take_symbols(handle);
+                    if excluded_archive(unit.name, &args.exclude_libs) {
+                        for symbol in &symbols {
+                            if matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
+                                excluded_symbols.insert(symbol.name.clone());
+                            }
+                        }
+                    }
+                    claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
+                    claimed.push((handle, symbols));
+                } else {
+                    if let Ok(symbols) = scan_lazy_symbols(unit.name, unit.data) {
+                        symbols.iter().copied().for_each(&mut record_regular);
+                    }
+                    kept.push(RawInput::Lto(unit));
+                }
+            }
+            RawInput::Member(unit) => {
+                if archive_live.is_none_or(|live| live[index]) {
+                    unit.syms.iter().copied().for_each(&mut record_regular);
+                }
+                kept.push(RawInput::Member(unit));
+            }
+            RawInput::Object(object) => {
+                object.for_each_lazy_symbol(&mut record_regular);
+                kept.push(RawInput::Object(object));
+            }
+            RawInput::Dso(dso) => {
+                dynamic_definitions.extend(dso.defs.keys().copied());
+                kept.push(RawInput::Dso(dso));
+            }
+        }
+    }
+    if let Some(started) = started {
+        let symbols: usize = claimed.iter().map(|(_, symbols)| symbols.len()).sum();
+        eprintln!(
+            "lto.claim: {:.3} ms, {} units, {symbols} symbols",
+            started.elapsed().as_secs_f64() * 1e3,
+            claimed.len(),
+        );
+    }
+    Ok(ClaimedInputs {
+        kept,
+        claimed,
+        excluded_symbols,
+        claimed_bytes,
+        regular_definitions,
+        dynamic_definitions,
+        regular_references,
+        temporary_directory: temporary_created.then_some(temporary_directory),
+    })
+}
+
 pub fn run(
     raw: Vec<RawInput>,
     args: &LinkArgs<'_>,
@@ -86,55 +554,7 @@ pub fn run(
     // authoritative final extraction pass over them. Raw LLVM bitcode has no
     // such summary, and the selector returns None so this optional
     // optimization fails closed.
-    let (raw, archive_live) = if raw
-        .iter()
-        .any(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
-    {
-        match bald_resolve::select_live_raw(&raw, &args.undefined, &args.wrap) {
-            Some(live) => {
-                if std::env::var_os("BALD_LTO_STATS").is_some() {
-                    let total = raw
-                        .iter()
-                        .filter(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
-                        .count();
-                    let selected = raw
-                        .iter()
-                        .zip(&live)
-                        .filter(|(unit, selected)| {
-                            **selected && matches!(unit, RawInput::Lto(lto) if lto.lazy)
-                        })
-                        .count();
-                    let regular_total = raw
-                        .iter()
-                        .filter(|unit| matches!(unit, RawInput::Member(_)))
-                        .count();
-                    let regular_selected = raw
-                        .iter()
-                        .zip(&live)
-                        .filter(|(unit, selected)| {
-                            **selected && matches!(unit, RawInput::Member(_))
-                        })
-                        .count();
-                    eprintln!(
-                        "lto.archive: selected {selected}/{total} lazy IR members, \
-                         {regular_selected}/{regular_total} regular members"
-                    );
-                }
-                let mut kept = Vec::with_capacity(raw.len());
-                let mut kept_live = Vec::with_capacity(raw.len());
-                for (unit, live) in raw.into_iter().zip(live) {
-                    if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
-                        kept.push(unit);
-                        kept_live.push(live);
-                    }
-                }
-                (kept, Some(kept_live))
-            }
-            None => (raw, None),
-        }
-    } else {
-        (raw, None)
-    };
+    let (raw, archive_live) = select_archive_ir(raw, args);
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
@@ -142,247 +562,30 @@ pub fn run(
         return Ok((raw, None, ExcludedLtoSymbols::default()));
     }
     let stats = std::env::var_os("BALD_LTO_STATS").is_some();
-    let setup_started = stats.then(std::time::Instant::now);
-    let Some(plugin_path) = args.plugin.clone().or_else(default_plugin) else {
-        bail!(
-            "LTO input present but no linker plugin found (pass -plugin <liblto_plugin.so>, \
-             or recompile without -flto / with -ffat-lto-objects)"
-        );
-    };
+    let PluginSetup {
+        mut plugin,
+        gcc: is_gcc_plugin,
+        resolution_path: res_path,
+    } = load_plugin(&raw, args, stats)?;
 
-    let output_type = if args.common.relocatable {
-        LDPO_REL
-    } else if args.common.shared {
-        LDPO_DYN
-    } else if args.pie {
-        LDPO_PIE
-    } else {
-        LDPO_EXEC
-    };
-    let output_name = args.common.output.display().to_string();
-
-    // GCC's liblto_plugin and LLVM's LLVMgold differ in how they turn IR back
-    // into machine code, so the setup below is plugin-specific. GCC's plugin
-    // shells out to `lto-wrapper` (which re-runs the compiler) and reports its
-    // symbol resolutions through a `-fresolution=<file>`; LLVMgold does codegen
-    // in-process and drives resolutions through the get_symbols callback,
-    // rejecting any option it doesn't recognize (including `-fresolution`).
-    let is_gcc_plugin = std::path::Path::new(&plugin_path)
-        .file_name()
-        .and_then(|f| f.to_str())
-        .is_some_and(|f| f.contains("lto_plugin"));
-    let mut opts = args.plugin_opts.clone();
-    let mut res_path: Option<std::path::PathBuf> = None;
-    if is_gcc_plugin {
-        // A compiler driver (collect2) passes the lto-wrapper path and a
-        // -fresolution=<file>. When bald is invoked directly they are absent,
-        // so synthesize them: the wrapper sits beside the plugin, and the
-        // plugin writes the get_symbols resolutions to the file itself.
-        let have_wrapper = opts.iter().any(|o| o.ends_with("lto-wrapper"));
-        let have_resolution = opts.iter().any(|o| o.starts_with("-fresolution="));
-        if !have_wrapper && let Some(dir) = std::path::Path::new(&plugin_path).parent() {
-            let wrapper = dir.join("lto-wrapper");
-            if wrapper.exists() {
-                opts.insert(0, wrapper.display().to_string());
-            }
-        }
-        if !have_resolution {
-            let p = std::env::temp_dir().join(format!("bald-lto-{}.res", std::process::id()));
-            std::fs::write(&p, b"").ok();
-            opts.push(format!("-fresolution={}", p.display()));
-            res_path = Some(p);
-        }
-        // lto-wrapper re-invokes the compiler to turn IR back into machine code
-        // and reads these from the environment (a compiler driver sets them).
-        // SAFETY: single-threaded at this point — no other thread reads the env.
-        unsafe {
-            if std::env::var_os("COLLECT_GCC").is_none() {
-                std::env::set_var("COLLECT_GCC", "gcc");
-            }
-            if std::env::var_os("COLLECT_GCC_OPTIONS").is_none() {
-                std::env::set_var("COLLECT_GCC_OPTIONS", "'-flto'");
-            }
-        }
-        let has_regular = raw
-            .iter()
-            .any(|unit| matches!(unit, RawInput::Object(_) | RawInput::Member(_)));
-        if args.common.relocatable
-            && let Ok(options) = std::env::var("COLLECT_GCC_OPTIONS")
-            && let Some(routed) = route_gcc_relocatable_options(&options, has_regular)
-        {
-            // Otherwise liblto_plugin appends its output-type default (`rel`)
-            // after COLLECT_GCC_OPTIONS and overrides the mixed-input route.
-            if !opts.iter().any(|option| option == "-linker-output-known") {
-                opts.push("-linker-output-known".to_string());
-            }
-            // SAFETY: plugin setup is serial; the wrapper inherits this value.
-            unsafe { std::env::set_var("COLLECT_GCC_OPTIONS", routed) };
-        }
-    }
-
-    let input_fd_policy = if is_gcc_plugin {
-        InputFdPolicy::ReleaseAfterClaim
-    } else {
-        InputFdPolicy::RetainThroughFinish
-    };
-    let mut plugin = LtoPlugin::load(
-        &plugin_path,
-        &opts,
-        &output_name,
-        output_type,
-        input_fd_policy,
+    let ClaimedInputs {
+        kept,
+        claimed,
+        excluded_symbols,
+        claimed_bytes,
+        regular_definitions: regular_defs,
+        dynamic_definitions: dynamic_defs,
+        regular_references: regular_refs,
+        temporary_directory,
+    } = claim_inputs(
+        raw,
+        archive_live.as_deref(),
+        &mut plugin,
+        is_gcc_plugin,
+        args,
+        lto_count,
+        stats,
     )?;
-    if let Some(started) = setup_started {
-        eprintln!("lto.setup: {:.3} ms", started.elapsed().as_secs_f64() * 1e3);
-    }
-
-    // GCC's lto-wrapper re-opens each claimed IR file *by name* to recompile
-    // it, so an input that is not a real file on disk — an archive member,
-    // named `libfoo.a(member.o)` — must be extracted to a temp file first, or
-    // the wrapper fails with "open ... failed: No such file or directory".
-    // LLVMgold reads through the fd and needs no extraction; keeping its
-    // original name also avoids a serial stat and String allocation per IR
-    // unit. The temp dir lives until this function returns, past the finish()
-    // call where GCC's recompilation happens.
-    let tmp_dir = std::env::temp_dir().join(format!("bald-lto-in-{}", std::process::id()));
-    let mut tmp_made = false;
-    let mut extract = |name: &str, data: &[u8], idx: usize| -> Result<String> {
-        if std::path::Path::new(name).is_file() {
-            return Ok(name.to_string());
-        }
-        if !tmp_made {
-            std::fs::create_dir_all(&tmp_dir)?;
-            tmp_made = true;
-        }
-        let p = tmp_dir.join(format!("m{idx}.o"));
-        std::fs::write(&p, data)
-            .with_context(|| format!("cannot write LTO temporary {}", p.display()))?;
-        Ok(p.display().to_string())
-    };
-
-    // Offer every object-like unit to the plugin; it claims IR (slim or
-    // fat), leaving regular objects for us. Record claimed handles in order.
-    let raw_count = raw.len();
-    let mut claimed: Vec<(usize, Vec<PluginSym>)> = Vec::with_capacity(lto_count);
-    // Recorded while the member name is still in hand: after code generation
-    // these symbols live in the plugin's objects, where nothing connects them
-    // to the archive --exclude-libs named.
-    let mut excluded_symbols = ExcludedLtoSymbols::default();
-    let mut claimed_bytes = 0usize;
-    let mut kept: Vec<RawInput> = Vec::with_capacity(raw_count - lto_count);
-    // Names defined by the regular (non-claimed) objects, to preempt IR.
-    // Every name already lives in a leaked input mapping or the caller's Args,
-    // so borrowing it avoids allocating and copying every symbol a second time.
-    let mut regular_defs: FxHashSet<&[u8]> = Default::default();
-    // Names supplied by shared objects. An undefined IR reference resolved by
-    // a DSO must be reported as LDPR_RESOLVED_DYN rather than LDPR_UNDEF: GCC
-    // uses that distinction for interposition and visibility decisions.
-    let mut dynamic_defs: FxHashSet<&[u8]> = Default::default();
-    // Names strongly referenced by regular objects. An IR definition in this
-    // set is a real root that must stay visible; one that is not can be marked
-    // IR-only so the plugin may dead-strip it if optimization leaves it
-    // unreachable (without this, dead code pulled from an archive keeps dangling
-    // references to symbols absent from the link, and the final link fails).
-    let mut regular_refs: FxHashSet<&[u8]> = Default::default();
-    // The entry point and any -u/--undefined names are roots even when no
-    // object references them: keep their (possibly IR) definitions visible.
-    regular_refs.insert(args.common.entry.as_bytes());
-    for u in &args.undefined {
-        regular_refs.insert(u.as_bytes());
-    }
-    // --wrap renames undefined references, and that rename happens after the
-    // plugin has been told how every symbol resolves. A regular object's
-    // reference to `foo` is really a reference to `__wrap_foo`, and the
-    // wrapper's `__real_foo` is really `foo`, but under the names the plugin
-    // sees neither definition is referenced by anything: left IR-only they are
-    // internalized, and the final link fails on a symbol the plugin deleted.
-    // All three names are rare and cheap to keep.
-    for w in &args.wrap {
-        regular_refs.insert(w.as_bytes());
-        for name in [format!("__wrap_{w}"), format!("__real_{w}")] {
-            regular_refs.insert(Box::leak(name.into_bytes().into_boxed_slice()));
-        }
-    }
-    // --defsym name=other aliases a symbol nothing else need reference. The
-    // alias is resolved long after the plugin has had its say, so an IR
-    // target left IR-only is gone by then and the link fails on a definition
-    // it was told to alias.
-    for (_, target) in &args.defsym_aliases {
-        regular_refs.insert(target.as_bytes());
-    }
-
-    let mut record_regular = |s: LazySym| match s {
-        LazySym::Def(n) | LazySym::StrongDef(n) | LazySym::Common(n) => {
-            regular_defs.insert(n);
-        }
-        LazySym::StrongUndef(n) => {
-            regular_refs.insert(n);
-        }
-        LazySym::WeakUndef(_) => {}
-    };
-    let claim_started = stats.then(std::time::Instant::now);
-    for (idx, unit) in raw.into_iter().enumerate() {
-        match unit {
-            // Expansion already proved that this is compiler IR. Ordinary
-            // objects and archive members must not be offered to the plugin:
-            // GCC still probes every offered file serially before declining
-            // it, and their regular-symbol summaries are already available.
-            RawInput::Lto(u) => {
-                let handle = if is_gcc_plugin {
-                    let claim_name = extract(u.name, u.data, idx)?;
-                    plugin.claim(&claim_name, u.data)?
-                } else {
-                    plugin.claim(u.name, u.data)?
-                };
-                if let Some(handle) = handle {
-                    let syms = plugin.take_symbols(handle);
-                    if excluded_archive(u.name, &args.exclude_libs) {
-                        for sym in &syms {
-                            if matches!(sym.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
-                                excluded_symbols.insert(sym.name.clone());
-                            }
-                        }
-                    }
-                    claimed_bytes = claimed_bytes.saturating_add(u.data.len());
-                    claimed.push((handle, syms));
-                    // claimed IR unit: dropped from the regular input list
-                } else {
-                    if let Ok(syms) = scan_lazy_symbols(u.name, u.data) {
-                        syms.iter().copied().for_each(&mut record_regular);
-                    }
-                    kept.push(RawInput::Lto(u));
-                }
-            }
-            RawInput::Member(u) => {
-                // Only members reached before the plugin ran can participate
-                // in plugin symbol resolution. Unselected regular members
-                // remain in `kept` so references introduced by generated
-                // code can still extract them in the authoritative final
-                // pass, but treating all of their definitions as eager here
-                // can incorrectly preempt a selected IR definition.
-                if archive_live.as_ref().is_none_or(|live| live[idx]) {
-                    u.syms.iter().copied().for_each(&mut record_regular);
-                }
-                kept.push(RawInput::Member(u));
-            }
-            RawInput::Object(obj) => {
-                obj.for_each_lazy_symbol(&mut record_regular);
-                kept.push(RawInput::Object(obj));
-            }
-            RawInput::Dso(dso) => {
-                dynamic_defs.extend(dso.defs.keys().copied());
-                kept.push(RawInput::Dso(dso));
-            }
-        }
-    }
-    if let Some(started) = claim_started {
-        let symbols: usize = claimed.iter().map(|(_, syms)| syms.len()).sum();
-        eprintln!(
-            "lto.claim: {:.3} ms, {} units, {symbols} symbols",
-            started.elapsed().as_secs_f64() * 1e3,
-            claimed.len(),
-        );
-    }
     if claimed.is_empty() {
         // Fat LTO objects the plugin declined, or a false positive: nothing
         // to do. (The plugin is dropped; its onload state is torn down.)
@@ -390,183 +593,34 @@ pub fn run(
         return Ok((kept, None, ExcludedLtoSymbols::default()));
     }
 
-    // Prevailing IR copy per symbol name: the first (command-line order)
-    // non-weak definition, else the first weak/comdat one.
-    let mut prevail: FxHashMap<&[u8], (usize, usize)> = Default::default();
-    for (ci, (_, syms)) in claimed.iter().enumerate() {
-        for (si, s) in syms.iter().enumerate() {
-            let defining = matches!(s.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON);
-            if !defining {
-                continue;
-            }
-            let strong = s.kind == LDPK_DEF;
-            prevail
-                .entry(s.name.as_slice())
-                .and_modify(|e| {
-                    let cur_weak = claimed[e.0].1[e.1].kind != LDPK_DEF;
-                    if strong && cur_weak {
-                        *e = (ci, si); // a strong def displaces a weak one
-                    }
-                })
-                .or_insert((ci, si));
-        }
-    }
-    // When the link exports its symbols to a dynamic table (a shared library,
-    // -E/--export-dynamic, or a relocatable merge), every prevailing IR
-    // definition may be needed by another module, so none can be dead-stripped.
-    // A plain executable exports nothing, so unreferenced IR defs are internal.
-    let exports_all = args.common.shared || args.export_dynamic || args.common.relocatable;
-    // A dynamic list exports its symbols too, and nothing in the link may
-    // reference them: GDB names the libthread_db entry points this way, and
-    // the debugger's own code never calls them. Left IR-only, the plugin sees
-    // no use at all and internalizes them, so they vanish from .dynsym and
-    // the program silently loses the interface it asked to publish.
-    // Only the names a list spells out can be claimed: a plugin symbol does
-    // not carry its ELF type, so --dynamic-list-data's rule cannot be applied
-    // at this point. GNU ld has the same limitation and resolves it the same
-    // way — under LTO it exports named list symbols and drops unreferenced
-    // data the type rule alone would have covered.
-    let dynamic_list = args.dynamic_list.as_ref();
-    let resolution_context = LtoResolutionContext {
-        prevailing: &prevail,
-        regular_definitions: &regular_defs,
-        dynamic_definitions: &dynamic_defs,
-        regular_references: &regular_refs,
-        exports_all,
-        dynamic_list,
-    };
-
-    // Per-symbol resolutions, in the same order the plugin reported them.
-    let resolve_started = stats.then(std::time::Instant::now);
-    let resolutions: Vec<(usize, Vec<c_int>)> = claimed
-        .iter()
-        .enumerate()
-        .map(|(ci, (handle, syms))| {
-            let res = syms
-                .iter()
-                .enumerate()
-                .map(|(si, s)| resolve_one(s, ci, si, &resolution_context))
-                .collect();
-            (*handle, res)
-        })
-        .collect();
-    if let Some(started) = resolve_started {
-        eprintln!(
-            "lto.resolve: {:.3} ms, {} prevailing definitions",
-            started.elapsed().as_secs_f64() * 1e3,
-            prevail.len(),
-        );
-    }
-    // lto-wrapper reads COLLECT_GCC_OPTIONS when finish invokes it. Route
-    // sufficiently large executable links after claims reveal their exact IR
-    // shape. Shared and relocatable outputs stay on their setup-time policy.
-    let mut options_routed = false;
-    if is_gcc_plugin
-        && !args.common.shared
-        && !args.common.relocatable
-        && let Ok(options) = std::env::var("COLLECT_GCC_OPTIONS")
-    {
-        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-        if let Some(routed) = route_gcc_lto_options(&options, cpus, claimed.len(), claimed_bytes) {
-            options_routed = true;
-            // SAFETY: this serial handshake owns its scope; Bald's idle Rayon
-            // workers do not read the environment before wrapper inheritance.
-            unsafe {
-                std::env::set_var("COLLECT_GCC_OPTIONS", routed);
-                if let Some(tunables) = route_gcc_lto_tunables(
-                    std::env::var_os("GLIBC_TUNABLES").as_deref(),
-                    claimed_bytes,
-                ) {
-                    // glibc reads tunables at exec startup, so this changes
-                    // only lto-wrapper and its compiler children. Bald's own
-                    // allocator was initialized before main.
-                    std::env::set_var("GLIBC_TUNABLES", tunables);
-                }
-            };
-        }
-    }
-    let ltrans_route = install_gcc_ltrans_route(
-        is_gcc_plugin,
-        options_routed,
+    let resolutions = build_resolutions(
+        &claimed,
+        &regular_defs,
+        &dynamic_defs,
+        &regular_refs,
         args,
-        claimed.len(),
-        claimed_bytes,
+        stats,
     );
-    let finish_started = stats.then(std::time::Instant::now);
-    let finish = plugin.finish(resolutions);
-    drop(ltrans_route);
-    let (objs, libs, extra_paths) = finish?;
-    if let Some(started) = finish_started {
-        eprintln!(
-            "lto.backend: {:.3} ms, {} generated objects",
-            started.elapsed().as_secs_f64() * 1e3,
-            objs.len(),
-        );
-    }
-    if let Some(p) = res_path {
-        std::fs::remove_file(p).ok();
-    }
-    // Splice: keep regular units, append the plugin's compiled objects
-    // (always live, like named objects), then any pass-through libraries.
-    let integrate_started = stats.then(std::time::Instant::now);
-    let mut out = kept;
-    let parse_generated = |path: &std::path::PathBuf| -> Result<RawInput> {
-        let data = mmap_input(path)
-            .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
-        // Few per link; leak the generated path for the 'static name.
-        let name = String::leak(path.display().to_string());
-        Ok(RawInput::Object(if args.common.relocatable {
-            parse_relocatable_lto_object(name, data)?
-        } else {
-            parse_object(name, data)?
-        }))
-    };
-    let generated: Vec<RawInput> = if objs.len() >= 4 {
-        objs.par_iter()
-            .map(parse_generated)
-            .collect::<Result<_>>()?
-    } else {
-        objs.iter().map(parse_generated).collect::<Result<_>>()?
-    };
-    out.extend(generated);
-    // A relocatable link produces an object, not a program, so the plugin's
-    // pass-through libraries have nothing to contribute: their archives are
-    // not extracted under -r, and -lgcc_s resolves to a shared object, which
-    // is invalid in a relocatable link and rejected as such. GCC's own
-    // `-flto -r` line carries those pass-throughs, so materializing them
-    // turned every driver-run relocatable LTO link into an error while the
-    // same link succeeded when invoked directly.
-    if !libs.is_empty() && !args.common.relocatable {
-        let mut lib_dirs = args.common.lib_dirs.clone();
-        lib_dirs.extend(extra_paths);
-        let inputs: Vec<Input> = libs
-            .iter()
-            .map(|l| Input {
-                weak: false,
-                kind: InputKind::Lib(l.trim_start_matches("-l").to_string()),
-                direct: false,
-                as_needed: false,
-                whole_archive: false,
-                link_static: false,
-                binary: false,
-                lazy: false,
-            })
-            .collect();
-        out.extend(expand_inputs(&inputs, &lib_dirs, args.static_mode)?);
-    }
-    if let Some(started) = integrate_started {
-        eprintln!(
-            "lto.integrate: {:.3} ms",
-            started.elapsed().as_secs_f64() * 1e3,
-        );
-    }
+    let (objs, libs, extra_paths) = finish_plugin(
+        &mut plugin,
+        resolutions,
+        args,
+        BackendShape {
+            gcc: is_gcc_plugin,
+            claimed_units: claimed.len(),
+            claimed_bytes,
+            resolution_path: res_path,
+            stats,
+        },
+    )?;
+    let out = integrate_generated(kept, objs, libs, extra_paths, args, stats)?;
     // The plugin has finished reading the IR, and every generated object has
     // now been mapped. Under -save-temps GCC can place a generated
     // `.debug.temp.o` beside an extracted archive member, so deleting this
     // directory immediately after finish() made that valid output disappear
     // before the mmap above.
-    if tmp_made {
-        std::fs::remove_dir_all(&tmp_dir).ok();
+    if let Some(directory) = temporary_directory {
+        std::fs::remove_dir_all(directory).ok();
     }
     Ok((out, Some(plugin), excluded_symbols))
 }
