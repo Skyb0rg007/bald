@@ -626,6 +626,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-cache-format"
+version = "0.1.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-types",
+ "bytemuck",
+ "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-cache-io"
+version = "0.1.0"
+dependencies = [
+ "bald-input-name",
+ "libc",
+]
+
+[[package]]
 name = "bald-input-cache-patch"
 version = "0.1.0"
 dependencies = [
@@ -639,13 +658,10 @@ name = "bald-input-cache-state"
 version = "0.1.0"
 dependencies = [
  "bald-env",
- "bald-input-name",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
  "bald-input-types",
- "bytemuck",
- "libc",
- "memmap2",
  "rustc-hash",
- "windows-sys",
 ]
 
 [[package]]

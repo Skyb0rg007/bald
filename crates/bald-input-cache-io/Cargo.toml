@@ -1,0 +1,8 @@
+[package]
+name = "bald-input-cache-io"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-name = { path = "../bald-input-name" }
+libc.workspace = true

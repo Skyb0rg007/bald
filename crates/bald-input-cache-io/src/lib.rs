@@ -1,0 +1,138 @@
+#[cfg(windows)]
+use bald_input_name::file_identity;
+use bald_input_name::metadata_identity;
+
+pub type StatIdentity = (u64, u64, u64, u64);
+
+pub fn stat_id(md: &std::fs::Metadata) -> StatIdentity {
+    metadata_identity(md)
+}
+
+pub fn stat_file(file: &std::fs::File) -> Option<StatIdentity> {
+    let metadata = file.metadata().ok()?;
+    #[cfg(unix)]
+    {
+        Some(stat_id(&metadata))
+    }
+    #[cfg(windows)]
+    {
+        file_identity(file, &metadata)
+    }
+}
+
+pub fn stat_path(path: &std::path::Path) -> Option<(std::fs::Metadata, StatIdentity)> {
+    #[cfg(unix)]
+    {
+        let metadata = std::fs::metadata(path).ok()?;
+        let identity = stat_id(&metadata);
+        Some((metadata, identity))
+    }
+    #[cfg(windows)]
+    {
+        let file = std::fs::File::open(path).ok()?;
+        let metadata = file.metadata().ok()?;
+        let identity = file_identity(&file, &metadata)?;
+        Some((metadata, identity))
+    }
+}
+
+#[inline]
+pub fn write_at(file: &std::fs::File, bytes: &[u8], offset: u64) -> std::io::Result<usize> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        file.write_at(bytes, offset)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        file.seek_write(bytes, offset)
+    }
+}
+
+#[cfg(unix)]
+pub fn touch_modified(path: &std::path::Path) {
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+        return;
+    };
+    let times = [
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_OMIT,
+        },
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_NOW,
+        },
+    ];
+    unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), times.as_ptr(), 0) };
+}
+
+#[cfg(windows)]
+pub fn touch_modified(path: &std::path::Path) {
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
+        return;
+    };
+    let times = std::fs::FileTimes::new().set_modified(std::time::SystemTime::now());
+    let _ = file.set_times(times);
+}
+
+/// Read one large-batch patch candidate while proving that the opened file did
+/// not change under us. The verified mtime can then be committed directly;
+/// re-statting every patched path after the parallel proof would serialize the
+/// batch again and could accidentally record a replacement we never read.
+#[inline(never)]
+pub fn read_stable_patch_candidate(
+    path: &str,
+    before: StatIdentity,
+    max_bytes: u64,
+) -> Option<(Vec<u8>, u64)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    if before.0 > max_bytes {
+        return None;
+    }
+    let expected = usize::try_from(before.0).ok()?;
+    let mut data = Vec::with_capacity(expected);
+    file.by_ref().take(before.0).read_to_end(&mut data).ok()?;
+    if data.len() != expected {
+        return None;
+    }
+    let mut extra = [0u8; 1];
+    if file.read(&mut extra).ok()? != 0 {
+        return None;
+    }
+    let after = stat_file(&file)?;
+    if before != after {
+        return None;
+    }
+    Some((data, after.1))
+}
+
+#[cfg(test)]
+mod stable_read_tests {
+    use super::{read_stable_patch_candidate, stat_file};
+
+    #[test]
+    fn patch_candidate_read_rejects_a_replaced_file() {
+        let stem = format!(
+            "bald-stable-patch-read-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        );
+        let path = std::env::temp_dir().join(&stem);
+        let replacement = std::env::temp_dir().join(format!("{stem}-replacement"));
+        std::fs::write(&path, b"old").unwrap();
+        let before = stat_file(&std::fs::File::open(&path).unwrap()).unwrap();
+        let (data, mtime) = read_stable_patch_candidate(path.to_str().unwrap(), before, 3).unwrap();
+        assert_eq!(data, b"old");
+        assert_eq!(mtime, before.1);
+
+        // Same path and length, different inode: the stat sweep's proof no
+        // longer describes the descriptor that would be read.
+        std::fs::write(&replacement, b"new").unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        assert!(read_stable_patch_candidate(path.to_str().unwrap(), before, 3).is_none());
+        let _ = std::fs::remove_file(path);
+    }
+}
