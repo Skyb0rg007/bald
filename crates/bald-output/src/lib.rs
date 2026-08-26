@@ -324,20 +324,31 @@ fn write_parallel(request: ParallelWriteRequest<'_>) -> Result<ParallelWriteResu
         let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
         bald_output_content::write_content(
             bald_output_content::ContentRequest {
-                cache,
-                files,
-                resolution,
-                layout,
-                jobs,
-                spans,
-                job_gaps,
-                reused,
-                prepared_covers_output,
-                retained_merge_bytes,
-                ordered_chunk_bytes,
-                early_digest_discard,
-                boundary_chunk,
-                early_partials: &early_partials,
+                copy: bald_output_content::CopyRequest {
+                    inputs: bald_output_content::CopyInputs {
+                        cache,
+                        files,
+                        resolution,
+                        layout,
+                    },
+                    plan: bald_output_content::CopyPlan {
+                        jobs,
+                        spans,
+                        job_gaps,
+                        ordered_chunk_bytes,
+                    },
+                    mode: bald_output_content::CopyMode {
+                        reused,
+                        prepared_covers_output,
+                        retained_merge_bytes,
+                    },
+                    early_digest: early_digest_discard.then_some(
+                        bald_output_content::EarlyDigest {
+                            boundary_chunk,
+                            early_partials: &early_partials,
+                        },
+                    ),
+                },
                 debug_blobs,
             },
             out,
