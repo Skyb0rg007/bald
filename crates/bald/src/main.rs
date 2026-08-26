@@ -284,9 +284,11 @@ fn main() {
         parsed.verbose,
         input_remap,
     );
+    let deferred_unlinks = output::DeferredUnlinks::default();
     match link(
         &input_context,
         &diagnostics,
+        &deferred_unlinks,
         &parsed,
         input_format,
         defer_pool,
@@ -320,7 +322,7 @@ fn main() {
                 let n = diagnostics.warnings();
                 eprintln!("bald: error: {n} warning(s) treated as errors (--fatal-warnings)");
                 let _ = std::fs::remove_file(&parsed.common.output);
-                for p in output::take_deferred_unlinks() {
+                for p in deferred_unlinks.take() {
                     let _ = std::fs::remove_file(p);
                 }
                 std::process::exit(1);
@@ -333,7 +335,7 @@ fn main() {
             // init_on_free, which measured ~40% of the link's CPU when it
             // ran concurrently with the write phase. Here it happens in the
             // lingering teardown child, invisible to the build.
-            for p in output::take_deferred_unlinks() {
+            for p in deferred_unlinks.take() {
                 let _ = std::fs::remove_file(p);
             }
             if bald_input_cache::needs_direct_inputs(cache_session.as_ref()) {
@@ -358,7 +360,7 @@ fn main() {
             if let Err(side) = write_side_reports(&diagnostics, &parsed, &argv, &dependencies) {
                 eprintln!("bald: {side:#}");
             }
-            for p in output::take_deferred_unlinks() {
+            for p in deferred_unlinks.take() {
                 let _ = std::fs::remove_file(p);
             }
             std::process::exit(1);
@@ -369,6 +371,7 @@ fn main() {
 fn link(
     input_context: &bald_input_load::InputContext<'_>,
     diagnostics: &args::Diagnostics,
+    deferred_unlinks: &output::DeferredUnlinks,
     args: &args::Args,
     input_format: InputFormat,
     defer_pool: bool,
@@ -460,6 +463,7 @@ fn link(
     bald_elf_driver::link(
         input_context,
         diagnostics,
+        deferred_unlinks,
         &elf_args,
         defer_pool,
         input_estimate,

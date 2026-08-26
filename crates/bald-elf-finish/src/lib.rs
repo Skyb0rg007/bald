@@ -22,6 +22,7 @@ use bald_timing::Timer;
 pub fn finish_link_expanded(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
+    deferred_unlinks: &output::DeferredUnlinks,
     args: &LinkArgs<'_>,
     timer: &mut Timer,
     prepared: PreparedLink,
@@ -271,6 +272,7 @@ pub fn finish_link_expanded(
         });
     let write = || {
         output::write(output::WriteRequest {
+            deferred_unlinks,
             cache: input_context.cache(),
             path: &args.common.output,
             files: &files,

@@ -11,7 +11,7 @@ use bald_input_types::FileRef;
 use bald_layout_types::Layout;
 use bald_output_apply::Job;
 use bald_output_build::build_jobs;
-use bald_output_io::{LayoutPrepopulate, open_output};
+use bald_output_io::{DeferredUnlinks, LayoutPrepopulate, open_output};
 
 const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
 
@@ -24,6 +24,7 @@ fn populate_write(_addr: *mut libc::c_void, _len: usize) {
 }
 
 pub struct OpenPlanRequest<'a> {
+    pub deferred_unlinks: &'a DeferredUnlinks,
     pub cache: bald_input_cache_state::CacheRef<'a>,
     pub path: &'a Path,
     pub files: &'a [FileRef],
@@ -45,6 +46,7 @@ pub struct OpenPlan {
 
 pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
     let OpenPlanRequest {
+        deferred_unlinks,
         cache,
         path,
         files,
@@ -59,7 +61,7 @@ pub fn open_and_plan(request: OpenPlanRequest<'_>) -> OpenPlan {
             Ok((file, map)) => (Ok((file, false)), Some(map)),
             Err(error) => (Err(error), None),
         },
-        None => (open_output(path), None),
+        None => (open_output(path, deferred_unlinks), None),
     };
     let reused = matches!(&file, Ok((_, true)));
     let (mut jobs, spans) = if reused || ordered_chunk_bytes.is_some() {

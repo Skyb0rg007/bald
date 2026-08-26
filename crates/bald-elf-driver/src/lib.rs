@@ -60,6 +60,7 @@ fn two_stage_plan(
 pub fn link(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
+    deferred_unlinks: &output::DeferredUnlinks,
     args: &LinkArgs<'_>,
     defer_pool: bool,
     input_estimate: Option<InputEstimate>,
@@ -108,6 +109,7 @@ pub fn link(
         return link_full_two_stage(
             input_context,
             diagnostics,
+            deferred_unlinks,
             args,
             estimate,
             &mut timer,
@@ -157,6 +159,7 @@ pub fn link(
         return link_full_two_stage(
             input_context,
             diagnostics,
+            deferred_unlinks,
             args,
             input_estimate,
             &mut timer,
@@ -183,12 +186,22 @@ pub fn link(
     // Nested parallel operations can then enqueue directly from a worker
     // instead of injecting a fresh top-level job and blocking the main thread
     // at every phase.
-    rayon::scope(|_| link_full(input_context, diagnostics, args, input_estimate, &mut timer))
+    rayon::scope(|_| {
+        link_full(
+            input_context,
+            diagnostics,
+            deferred_unlinks,
+            args,
+            input_estimate,
+            &mut timer,
+        )
+    })
 }
 
 fn link_full(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
+    deferred_unlinks: &output::DeferredUnlinks,
     args: &LinkArgs<'_>,
     input_estimate: InputEstimate,
     timer: &mut Timer,
@@ -242,7 +255,14 @@ fn link_full(
             if let Some(record) = &mut prepared.route_record {
                 timer.exclude(|| record.observe_pool_refinement("expanded", Some(workers)));
             }
-            finish_link_expanded(input_context, diagnostics, args, timer, prepared)
+            finish_link_expanded(
+                input_context,
+                diagnostics,
+                deferred_unlinks,
+                args,
+                timer,
+                prepared,
+            )
         });
         std::mem::forget(pool);
         result
@@ -260,7 +280,14 @@ fn link_full(
                 layout_prepopulate,
             },
         )?;
-        finish_link_expanded(input_context, diagnostics, args, timer, prepared)
+        finish_link_expanded(
+            input_context,
+            diagnostics,
+            deferred_unlinks,
+            args,
+            timer,
+            prepared,
+        )
     }
 }
 
@@ -277,6 +304,7 @@ fn link_full(
 fn link_full_two_stage(
     input_context: &InputContext<'_>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
+    deferred_unlinks: &output::DeferredUnlinks,
     args: &LinkArgs<'_>,
     input_estimate: InputEstimate,
     timer: &mut Timer,
@@ -428,7 +456,14 @@ fn link_full_two_stage(
         {
             timer.exclude(|| record.observe_pool_refinement(phase, intermediate_workers));
         }
-        finish_link_expanded(input_context, diagnostics, args, timer, prepared)
+        finish_link_expanded(
+            input_context,
+            diagnostics,
+            deferred_unlinks,
+            args,
+            timer,
+            prepared,
+        )
     });
     std::mem::forget(post_pool);
     result

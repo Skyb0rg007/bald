@@ -67,23 +67,31 @@ pub fn copy_bytes(dst: &mut [u8], src: &[u8]) {
     }
 }
 
-/// Files whose deletion is deferred until the link's real work is done —
-/// the renamed-aside previous output. Unlinking it evicts every resident
-/// page of a file the size of the one being written, and on kernels that
-/// zero pages as they free (init_on_free) that measured ~40% of the
-/// link's total CPU when it ran on a helper thread DURING the link.
-/// main() drains this after the parent has been notified, so the cost
-/// lands in the lingering teardown child, off the build's critical path.
-static DEFERRED_UNLINK: std::sync::Mutex<Vec<std::path::PathBuf>> =
-    std::sync::Mutex::new(Vec::new());
+/// Renamed-aside outputs whose deletion is deferred until the link's real
+/// work is done. Unlinking one evicts every resident page of a file the size
+/// of the one being written, and on kernels that zero pages as they free
+/// (init_on_free) that measured ~40% of the link's total CPU when it ran on a
+/// helper thread during the link. `main` owns one collector per invocation and
+/// drains it after notifying the parent.
+#[derive(Default)]
+pub struct DeferredUnlinks(std::sync::Mutex<Vec<std::path::PathBuf>>);
 
-/// Take the paths queued for post-notify deletion (see DEFERRED_UNLINK).
-pub fn take_deferred_unlinks() -> Vec<std::path::PathBuf> {
-    std::mem::take(
-        &mut DEFERRED_UNLINK
+impl DeferredUnlinks {
+    fn push(&self, path: std::path::PathBuf) {
+        self.0
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(path);
+    }
+
+    pub fn take(&self) -> Vec<std::path::PathBuf> {
+        std::mem::take(
+            &mut self
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
 }
 
 /// Reserve and fault an estimated fresh output while the link computes its
@@ -255,11 +263,13 @@ fn remove_if_same_file(path: &Path, dev: u64, ino: u64) {
 
 /// Rename any existing output aside (an O_TRUNC open would stall while the
 /// kernel frees every resident page) and open a fresh inode; the aside file
-/// is deleted after the parent process has been released (see
-/// DEFERRED_UNLINK). See the caller's join: this runs concurrently with
-/// symbol collection.
+/// is deleted after the parent process has been released. See the caller's
+/// join: this runs concurrently with symbol collection.
 #[cfg(unix)]
-pub fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
+pub fn open_output(
+    path: &Path,
+    deferred_unlinks: &DeferredUnlinks,
+) -> Result<(std::fs::File, bool)> {
     // Relink fast path: REUSE the existing output inode. Its page cache is
     // already allocated, so the mapping faults in without page allocation
     // or zeroing, and no displaced inode needs evicting (whose page-freeing
@@ -285,10 +295,7 @@ pub fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
             let tmp = std::path::PathBuf::from(tmp);
             std::fs::rename(path, &tmp)
                 .with_context(|| format!("cannot replace output file {}", path.display()))?;
-            DEFERRED_UNLINK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(tmp);
+            deferred_unlinks.push(tmp);
         }
     }
     let f = OpenOptions::new()
@@ -303,7 +310,10 @@ pub fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
 }
 
 #[cfg(windows)]
-pub fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
+pub fn open_output(
+    path: &Path,
+    deferred_unlinks: &DeferredUnlinks,
+) -> Result<(std::fs::File, bool)> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
@@ -321,10 +331,7 @@ pub fn open_output(path: &Path) -> Result<(std::fs::File, bool)> {
             let temporary = std::path::PathBuf::from(temporary);
             std::fs::rename(path, &temporary)
                 .with_context(|| format!("cannot replace output file {}", path.display()))?;
-            DEFERRED_UNLINK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(temporary);
+            deferred_unlinks.push(temporary);
         }
     }
     let file = OpenOptions::new()

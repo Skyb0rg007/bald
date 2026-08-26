@@ -14,7 +14,7 @@ pub use bald_output_build::compress_sections;
 use bald_output_dyn::write_dynamic;
 #[cfg(all(test, windows))]
 use bald_output_io::open_output;
-pub use bald_output_io::{LayoutPrepopulate, take_deferred_unlinks};
+pub use bald_output_io::{DeferredUnlinks, LayoutPrepopulate};
 #[cfg(all(test, target_arch = "x86_64"))]
 use bald_output_patch::digest_chunk_aes;
 pub use bald_output_patch::patch_output;
@@ -134,6 +134,7 @@ fn binary_image_span(parts: &[(u64, u64, u64)]) -> Result<(u64, usize)> {
 
 /// Inputs for materializing a completed ELF layout.
 pub struct WriteRequest<'a> {
+    pub deferred_unlinks: &'a DeferredUnlinks,
     pub cache: cache::CacheRef<'a>,
     pub path: &'a Path,
     pub files: &'a [FileRef],
@@ -552,6 +553,7 @@ fn discard_output_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
 
 pub fn write(request: WriteRequest<'_>) -> Result<()> {
     let WriteRequest {
+        deferred_unlinks,
         cache,
         path,
         files,
@@ -597,6 +599,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         || symbol_metadata(&layout.symtab),
         move || {
             open_and_plan(OpenPlanRequest {
+                deferred_unlinks,
                 cache,
                 path,
                 files,
@@ -819,14 +822,15 @@ mod tests {
         std::fs::write(&peer, b"peer must survive").unwrap();
         std::fs::hard_link(&peer, &output).unwrap();
 
-        let (mut file, reused) = open_output(&output).unwrap();
+        let deferred_unlinks = DeferredUnlinks::default();
+        let (mut file, reused) = open_output(&output, &deferred_unlinks).unwrap();
         assert!(!reused);
         file.write_all(b"new output").unwrap();
         drop(file);
         assert_eq!(std::fs::read(&peer).unwrap(), b"peer must survive");
         assert_eq!(std::fs::read(&output).unwrap(), b"new output");
 
-        for aside in take_deferred_unlinks() {
+        for aside in deferred_unlinks.take() {
             drop(std::fs::remove_file(aside));
         }
         drop(std::fs::remove_file(output));
