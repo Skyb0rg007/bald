@@ -1,0 +1,702 @@
+use rayon::prelude::*;
+
+use bald_elf::*;
+use bald_input_materialize::PreParsed;
+use bald_input_types::{GsymMeta, LazySym, ObjectFile};
+use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
+
+use crate::{ExtractionInput, ExtractionView, WHY_COMMAND_LINE, WhyExtract};
+
+const NO_DEF: u8 = 0;
+const WEAK_DEF: u8 = 1;
+const COMMON_DEF: u8 = 2;
+const REAL_DEF: u8 = 3;
+const NO_MEMBER: u32 = u32::MAX;
+const BLOOM_WORDS: usize = 1 << 13;
+
+type QueueEntry = (u64, u64, u32, bool);
+type Cause = (&'static [u8], u32);
+
+struct LazyEntry {
+    confirm: u64,
+    name_len: u32,
+    any_member: u32,
+    real_member: u32,
+    state: u8,
+}
+
+struct LazyTable {
+    shards: Vec<hashbrown::HashTable<LazyEntry>>,
+    shard_mask: usize,
+    bloom: Vec<u64>,
+}
+
+impl LazyTable {
+    #[inline]
+    fn bloom_slot(confirm: u64) -> (usize, u64) {
+        let bit = (confirm >> 45) as usize;
+        (bit >> 6, 1u64 << (bit & 63))
+    }
+
+    #[inline]
+    fn may_contain(&self, confirm: u64) -> bool {
+        let (word, mask) = Self::bloom_slot(confirm);
+        self.bloom[word] & mask != 0
+    }
+
+    #[inline]
+    fn find(&self, hash: u64, confirm: u64, name_len: usize) -> Option<(u32, u32)> {
+        if !self.may_contain(confirm) {
+            return None;
+        }
+        self.shards[(hash as usize) & self.shard_mask]
+            .find(confirm, |entry| {
+                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
+            })
+            .map(|entry| (entry.any_member, entry.real_member))
+    }
+
+    #[inline]
+    fn state_and_members(
+        &self,
+        hash: u64,
+        confirm: u64,
+        name_len: usize,
+    ) -> Option<(u8, u32, u32)> {
+        // Drain work is hit-heavy; a Bloom check only adds a load here.
+        self.shards[(hash as usize) & self.shard_mask]
+            .find(confirm, |entry| {
+                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
+            })
+            .map(|entry| (entry.state, entry.any_member, entry.real_member))
+    }
+
+    #[inline]
+    fn raise_state(&mut self, hash: u64, confirm: u64, name_len: usize, state: u8) {
+        let entry = self.shards[(hash as usize) & self.shard_mask]
+            .find_mut(confirm, |entry| {
+                same_name(entry.confirm, entry.name_len as usize, confirm, name_len)
+            })
+            .expect("definition from lazy member missing from lazy table");
+        entry.state = entry.state.max(state);
+    }
+}
+
+struct FileSeed {
+    definitions: Vec<(u64, u64, u32, u8)>,
+    queue: Vec<QueueEntry>,
+    /// Lockstep with `queue`, and populated only under --why-extract.
+    names: Vec<&'static [u8]>,
+}
+
+impl FileSeed {
+    fn new() -> Self {
+        Self {
+            definitions: Vec::new(),
+            queue: Vec::new(),
+            names: Vec::new(),
+        }
+    }
+}
+
+struct Worklist {
+    lazy: LazyTable,
+    queue: Vec<QueueEntry>,
+    causes: Vec<Cause>,
+    live: Vec<bool>,
+}
+
+struct Pipeline<'a> {
+    pre: Option<&'a PreParsed>,
+    on_parsed: Option<&'a (dyn Fn(usize, &'static ObjectFile) + Sync)>,
+    why: Option<&'a mut Vec<WhyExtract>>,
+}
+
+pub(super) fn select_live_inputs<T: ExtractionInput>(
+    files: &[T],
+    undefined: &[String],
+    wrap: &[String],
+    pre: Option<&PreParsed>,
+    on_parsed: Option<&(dyn Fn(usize, &'static ObjectFile) + Sync)>,
+    why: Option<&mut Vec<WhyExtract>>,
+) -> Vec<bool> {
+    let want_why = why.is_some();
+    let live: Vec<bool> = files
+        .iter()
+        .map(|file| {
+            !matches!(
+                file.extraction_view(),
+                ExtractionView::Summary { lazy: true, .. }
+            )
+        })
+        .collect();
+    if live.iter().all(|is_live| *is_live) {
+        return live;
+    }
+    let wrap_rename = bald_resolve_types::build_wrap_rename(wrap);
+    let rename = |name: &[u8]| wrap_rename.get(name).copied();
+    let lazy_metadata = collect_lazy_metadata(files, pre);
+    let lazy = build_lazy_table(files, &lazy_metadata);
+    let mut worklist = Worklist {
+        lazy,
+        queue: Vec::new(),
+        causes: Vec::new(),
+        live,
+    };
+    seed_command_line(undefined, want_why, &mut worklist);
+    let file_seeds = collect_eager_seeds(
+        files,
+        &worklist.lazy,
+        &rename,
+        !wrap_rename.is_empty(),
+        want_why,
+    );
+    merge_file_seeds(file_seeds, want_why, &mut worklist);
+    drain_with_pipeline(
+        files,
+        &lazy_metadata,
+        &rename,
+        want_why,
+        Pipeline {
+            pre,
+            on_parsed,
+            why,
+        },
+        &mut worklist,
+    );
+    worklist.live
+}
+
+fn collect_lazy_metadata<T: ExtractionInput>(
+    files: &[T],
+    pre: Option<&PreParsed>,
+) -> Vec<(&'static [GsymMeta], usize)> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| {
+            let ExtractionView::Summary {
+                syms,
+                meta,
+                lazy: true,
+                ..
+            } = file.extraction_view()
+            else {
+                return (&[][..], 0);
+            };
+            debug_assert_eq!(syms.len(), meta.len());
+            let definition_count = syms
+                .iter()
+                .filter(|&&symbol| {
+                    matches!(
+                        symbol,
+                        LazySym::Def(_) | LazySym::Common(_) | LazySym::StrongDef(_)
+                    )
+                })
+                .count();
+            if let Some(parsed) = pre {
+                parsed.remember_globals(index, meta);
+            }
+            (meta, definition_count)
+        })
+        .collect()
+}
+
+fn build_lazy_table<T: ExtractionInput>(
+    files: &[T],
+    lazy_metadata: &[(&'static [GsymMeta], usize)],
+) -> LazyTable {
+    let definition_count: usize = lazy_metadata.iter().map(|(_, count)| *count).sum();
+    // Eight shards win once the lazy namespace is large enough to amortize
+    // their tasks and rescans; small archives stay serial.
+    const SHARD_ABOVE: usize = 1 << 14;
+    const LARGE_LAZY_SHARDS: usize = NSHARDS / 2;
+    let shard_count = if definition_count >= SHARD_ABOVE {
+        LARGE_LAZY_SHARDS
+    } else {
+        1
+    };
+    let bloom: Vec<std::sync::atomic::AtomicU64> = (0..BLOOM_WORDS)
+        .map(|_| std::sync::atomic::AtomicU64::new(0))
+        .collect();
+    let shards = (0..shard_count)
+        .into_par_iter()
+        .map(|shard| {
+            let mut table = hashbrown::HashTable::with_capacity(definition_count / shard_count + 1);
+            for (file_index, &(metadata, _)) in lazy_metadata.iter().enumerate() {
+                let ExtractionView::Summary {
+                    syms, lazy: true, ..
+                } = files[file_index].extraction_view()
+                else {
+                    continue;
+                };
+                for (symbol, meta) in syms.iter().zip(metadata) {
+                    let real = match *symbol {
+                        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
+                        LazySym::Def(_) | LazySym::Common(_) => false,
+                        LazySym::StrongDef(_) => true,
+                    };
+                    if (meta.h as usize) & (shard_count - 1) != shard {
+                        continue;
+                    }
+                    let (word, mask) = LazyTable::bloom_slot(meta.c);
+                    bloom[word].fetch_or(mask, std::sync::atomic::Ordering::Relaxed);
+                    match table.entry(
+                        meta.c,
+                        |entry: &LazyEntry| {
+                            same_name(
+                                entry.confirm,
+                                entry.name_len as usize,
+                                meta.c,
+                                meta.len as usize,
+                            )
+                        },
+                        |entry| entry.confirm,
+                    ) {
+                        hashbrown::hash_table::Entry::Occupied(mut occupied) => {
+                            let entry = occupied.get_mut();
+                            if real && entry.real_member == NO_MEMBER {
+                                entry.real_member = file_index as u32;
+                            }
+                        }
+                        hashbrown::hash_table::Entry::Vacant(vacant) => {
+                            vacant.insert(LazyEntry {
+                                confirm: meta.c,
+                                name_len: meta.len,
+                                any_member: file_index as u32,
+                                real_member: if real { file_index as u32 } else { NO_MEMBER },
+                                state: NO_DEF,
+                            });
+                        }
+                    }
+                }
+            }
+            table
+        })
+        .collect::<Vec<_>>();
+    LazyTable {
+        shard_mask: shards.len() - 1,
+        shards,
+        bloom: bloom.into_iter().map(|word| word.into_inner()).collect(),
+    }
+}
+
+fn seed_command_line(undefined: &[String], want_why: bool, worklist: &mut Worklist) {
+    // GNU does not apply --wrap to option-level -u names.
+    for name in undefined {
+        let name: &'static [u8] = Box::leak(name.clone().into_bytes().into_boxed_slice());
+        worklist.queue.push((
+            name_hash(name),
+            name_confirm(name),
+            name.len() as u32,
+            false,
+        ));
+        if want_why {
+            worklist.causes.push((name, WHY_COMMAND_LINE));
+        }
+    }
+}
+
+fn collect_eager_seeds<T, R>(
+    files: &[T],
+    lazy: &LazyTable,
+    rename: &R,
+    has_wrap: bool,
+    want_why: bool,
+) -> Vec<FileSeed>
+where
+    T: ExtractionInput,
+    R: Fn(&[u8]) -> Option<&'static [u8]> + Sync,
+{
+    files
+        .par_iter()
+        .map(|file| {
+            let mut seed = FileSeed::new();
+            match file.extraction_view() {
+                ExtractionView::Object(object) => {
+                    collect_object_seed(object, lazy, rename, has_wrap, want_why, &mut seed);
+                }
+                ExtractionView::Summary {
+                    syms,
+                    meta,
+                    lazy: false,
+                    ..
+                } => {
+                    collect_summary_seed(syms, meta, lazy, rename, has_wrap, want_why, &mut seed);
+                }
+                ExtractionView::Dso(dso) => collect_dso_definitions(dso, lazy, &mut seed),
+                ExtractionView::Summary { lazy: true, .. } => {}
+            }
+            debug_assert!(!want_why || seed.names.len() == seed.queue.len());
+            seed
+        })
+        .collect()
+}
+
+fn collect_object_seed<R>(
+    object: &ObjectFile,
+    lazy: &LazyTable,
+    rename: &R,
+    has_wrap: bool,
+    want_why: bool,
+    seed: &mut FileSeed,
+) where
+    R: Fn(&[u8]) -> Option<&'static [u8]> + Sync,
+{
+    let first_global = object.first_global.min(object.symbols.len());
+    let metadata = object.gsym_meta_all();
+    if !has_wrap {
+        // Drive the ordinary path from compact metadata. Most symbols die at
+        // the Bloom before the larger Sym and string-table streams are read.
+        for index in 0..object.symbols.len() - first_global {
+            let confirm = match metadata.get(index) {
+                Some(meta) => meta.c,
+                None => object.sym_name_hashed2_at(first_global + index).2,
+            };
+            if !lazy.may_contain(confirm) {
+                continue;
+            }
+            let symbol = &object.symbols[first_global + index];
+            let (name, hash, confirm) = object.sym_name_hashed2_at(first_global + index);
+            if lazy.find(hash, confirm, name.len()).is_none() {
+                continue;
+            }
+            record_object_hit(symbol, name, hash, confirm, want_why, seed);
+        }
+        return;
+    }
+    for index in 0..object.symbols.len() - first_global {
+        let symbol = &object.symbols[first_global + index];
+        let (mut name, mut hash, mut confirm) = object.sym_name_hashed2_at(first_global + index);
+        if symbol.is_undef()
+            && let Some(renamed) = rename(name)
+        {
+            name = renamed;
+            hash = name_hash(renamed);
+            confirm = name_confirm(renamed);
+        }
+        if !lazy.may_contain(confirm) || lazy.find(hash, confirm, name.len()).is_none() {
+            continue;
+        }
+        record_object_hit(symbol, name, hash, confirm, want_why, seed);
+    }
+}
+
+#[inline(always)]
+fn record_object_hit(
+    symbol: &Sym,
+    name: &'static [u8],
+    hash: u64,
+    confirm: u64,
+    want_why: bool,
+    seed: &mut FileSeed,
+) {
+    if symbol.is_undef() {
+        if symbol.binding() != STB_WEAK {
+            seed.queue.push((hash, confirm, name.len() as u32, false));
+            if want_why {
+                seed.names.push(name);
+            }
+        }
+    } else if symbol.is_common() {
+        seed.definitions
+            .push((hash, confirm, name.len() as u32, COMMON_DEF));
+        seed.queue.push((hash, confirm, name.len() as u32, true));
+        if want_why {
+            seed.names.push(name);
+        }
+    } else {
+        let state = if symbol.binding() == STB_WEAK {
+            WEAK_DEF
+        } else {
+            REAL_DEF
+        };
+        seed.definitions
+            .push((hash, confirm, name.len() as u32, state));
+    }
+}
+
+fn collect_summary_seed<R>(
+    symbols: &[LazySym],
+    metadata: &[GsymMeta],
+    lazy: &LazyTable,
+    rename: &R,
+    has_wrap: bool,
+    want_why: bool,
+    seed: &mut FileSeed,
+) where
+    R: Fn(&[u8]) -> Option<&'static [u8]>,
+{
+    debug_assert_eq!(symbols.len(), metadata.len());
+    for (symbol, meta) in symbols.iter().zip(metadata) {
+        if has_wrap
+            && let LazySym::StrongUndef(name) = *symbol
+            && let Some(renamed) = rename(name)
+        {
+            let (hash, confirm) = (name_hash(renamed), name_confirm(renamed));
+            if lazy.find(hash, confirm, renamed.len()).is_some() {
+                seed.queue
+                    .push((hash, confirm, renamed.len() as u32, false));
+                if want_why {
+                    seed.names.push(renamed);
+                }
+            }
+            continue;
+        }
+        let (name, state, upgrade) = match *symbol {
+            LazySym::StrongUndef(name) => (name, NO_DEF, false),
+            LazySym::WeakUndef(_) => continue,
+            LazySym::Common(name) => (name, COMMON_DEF, true),
+            LazySym::Def(name) => (name, WEAK_DEF, false),
+            LazySym::StrongDef(name) => (name, REAL_DEF, false),
+        };
+        if lazy.find(meta.h, meta.c, name.len()).is_none() {
+            continue;
+        }
+        match *symbol {
+            LazySym::StrongUndef(_) => {
+                seed.queue.push((meta.h, meta.c, name.len() as u32, false));
+                if want_why {
+                    seed.names.push(name);
+                }
+            }
+            LazySym::Common(_) => {
+                seed.definitions
+                    .push((meta.h, meta.c, name.len() as u32, state));
+                seed.queue
+                    .push((meta.h, meta.c, name.len() as u32, upgrade));
+                if want_why {
+                    seed.names.push(name);
+                }
+            }
+            LazySym::Def(_) | LazySym::StrongDef(_) => {
+                seed.definitions
+                    .push((meta.h, meta.c, name.len() as u32, state));
+            }
+            LazySym::WeakUndef(_) => unreachable!(),
+        }
+    }
+}
+
+fn collect_dso_definitions(
+    dso: &bald_dynamic::SharedObject,
+    lazy: &LazyTable,
+    seed: &mut FileSeed,
+) {
+    for name in dso.defs.keys() {
+        let hash = name_hash(name);
+        let confirm = name_confirm(name);
+        if lazy.find(hash, confirm, name.len()).is_some() {
+            seed.definitions
+                .push((hash, confirm, name.len() as u32, REAL_DEF));
+        }
+    }
+}
+
+fn merge_file_seeds(file_seeds: Vec<FileSeed>, want_why: bool, worklist: &mut Worklist) {
+    // Definition states form a monotone max lattice, so this fold is order
+    // independent. Queue seeds remain in file/symbol order.
+    for file in &file_seeds {
+        for &(hash, confirm, name_len, state) in &file.definitions {
+            worklist
+                .lazy
+                .raise_state(hash, confirm, name_len as usize, state);
+        }
+    }
+    for (file_index, file) in file_seeds.iter().enumerate() {
+        for (symbol_index, &(hash, confirm, name_len, upgrade)) in file.queue.iter().enumerate() {
+            let state = worklist
+                .lazy
+                .state_and_members(hash, confirm, name_len as usize)
+                .map_or(NO_DEF, |(state, _, _)| state);
+            let keep = if upgrade {
+                state != REAL_DEF
+            } else {
+                state == NO_DEF
+            };
+            if keep {
+                worklist.queue.push((hash, confirm, name_len, upgrade));
+                if want_why {
+                    worklist
+                        .causes
+                        .push((file.names[symbol_index], file_index as u32));
+                }
+            }
+        }
+    }
+}
+
+fn scan_member<R>(
+    symbols: &[LazySym],
+    metadata: &[GsymMeta],
+    rename: &R,
+    want_why: bool,
+    referrer: u32,
+    worklist: &mut Worklist,
+) where
+    R: Fn(&[u8]) -> Option<&'static [u8]>,
+{
+    debug_assert_eq!(symbols.len(), metadata.len());
+    for (symbol, meta) in symbols.iter().zip(metadata) {
+        match *symbol {
+            LazySym::StrongUndef(name) => {
+                let (name, hash, confirm) = match rename(name) {
+                    Some(renamed) => (renamed, name_hash(renamed), name_confirm(renamed)),
+                    None => (name, meta.h, meta.c),
+                };
+                worklist
+                    .queue
+                    .push((hash, confirm, name.len() as u32, false));
+                if want_why {
+                    worklist.causes.push((name, referrer));
+                }
+            }
+            LazySym::WeakUndef(_) => {}
+            LazySym::Common(name) => {
+                worklist
+                    .lazy
+                    .raise_state(meta.h, meta.c, name.len(), COMMON_DEF);
+                worklist
+                    .queue
+                    .push((meta.h, meta.c, name.len() as u32, true));
+                if want_why {
+                    worklist.causes.push((name, referrer));
+                }
+            }
+            LazySym::Def(name) => {
+                worklist
+                    .lazy
+                    .raise_state(meta.h, meta.c, name.len(), WEAK_DEF);
+            }
+            LazySym::StrongDef(name) => {
+                worklist
+                    .lazy
+                    .raise_state(meta.h, meta.c, name.len(), REAL_DEF);
+            }
+        }
+    }
+}
+
+fn drain_with_pipeline<T, R>(
+    files: &[T],
+    lazy_metadata: &[(&'static [GsymMeta], usize)],
+    rename: &R,
+    want_why: bool,
+    pipeline: Pipeline<'_>,
+    worklist: &mut Worklist,
+) where
+    T: ExtractionInput,
+    R: Fn(&[u8]) -> Option<&'static [u8]> + Sync,
+{
+    let Pipeline {
+        pre,
+        on_parsed,
+        why,
+    } = pipeline;
+    match pre {
+        Some(parsed) => rayon::scope(|scope| {
+            const SPAWN_AFTER_BYTES: usize = 8 << 20;
+            const MIN_SPAWN_MEMBER_BYTES: usize = 4 << 10;
+            let mut extracted_bytes = 0usize;
+            drain(
+                files,
+                lazy_metadata,
+                rename,
+                want_why,
+                why,
+                worklist,
+                |member, name, data| {
+                    extracted_bytes += data.len();
+                    if extracted_bytes >= SPAWN_AFTER_BYTES && data.len() >= MIN_SPAWN_MEMBER_BYTES
+                    {
+                        scope.spawn(move |_| {
+                            if let Some(object) = parsed.fill(member, name, data)
+                                && let Some(analyze) = on_parsed
+                            {
+                                analyze(member, object);
+                            }
+                        });
+                    }
+                },
+            );
+        }),
+        None => drain(
+            files,
+            lazy_metadata,
+            rename,
+            want_why,
+            why,
+            worklist,
+            |_, _, _| {},
+        ),
+    }
+}
+
+fn drain<T, R, S>(
+    files: &[T],
+    lazy_metadata: &[(&'static [GsymMeta], usize)],
+    rename: &R,
+    want_why: bool,
+    mut why: Option<&mut Vec<WhyExtract>>,
+    worklist: &mut Worklist,
+    mut spawn: S,
+) where
+    T: ExtractionInput,
+    R: Fn(&[u8]) -> Option<&'static [u8]>,
+    S: FnMut(usize, &'static str, &'static [u8]),
+{
+    let mut queue_head = 0usize;
+    while queue_head < worklist.queue.len() {
+        let (hash, confirm, name_len, upgrade) = worklist.queue[queue_head];
+        queue_head += 1;
+        let Some((state, any_member, real_member)) =
+            worklist
+                .lazy
+                .state_and_members(hash, confirm, name_len as usize)
+        else {
+            continue;
+        };
+        let member = if upgrade {
+            if state != COMMON_DEF {
+                continue;
+            }
+            real_member
+        } else {
+            if state != NO_DEF {
+                continue;
+            }
+            any_member
+        };
+        if member == NO_MEMBER || worklist.live[member as usize] {
+            continue;
+        }
+        let member_index = member as usize;
+        worklist.live[member_index] = true;
+        if let Some(records) = why.as_deref_mut() {
+            let (symbol, referrer) = worklist.causes[queue_head - 1];
+            records.push(WhyExtract {
+                member,
+                referrer,
+                symbol,
+            });
+        }
+        if let ExtractionView::Summary {
+            syms,
+            name,
+            data,
+            lazy: true,
+            ..
+        } = files[member_index].extraction_view()
+        {
+            scan_member(
+                syms,
+                lazy_metadata[member_index].0,
+                rename,
+                want_why,
+                member,
+                worklist,
+            );
+            spawn(member_index, name, data);
+        }
+    }
+}
