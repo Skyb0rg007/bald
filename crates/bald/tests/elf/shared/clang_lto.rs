@@ -1,0 +1,163 @@
+#[test]
+fn clang_raw_bitcode_lto_links_and_inlines() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    // clang -flto emits *raw* LLVM bitcode (BC\xc0\xde), not an ELF-wrapped
+    // slim object like gcc. bald must defer such inputs to the LTO plugin
+    // (LLVMgold) rather than rejecting them as unlinkable bitcode, drive
+    // cross-module optimization, and link a working, inlined executable.
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let mk = |name: &str, src: &str| -> PathBuf {
+        let s = t.path(name);
+        std::fs::write(&s, src).unwrap();
+        let o = s.with_extension("o");
+        let out = Command::new("clang")
+            .args(["-O2", "-flto", "-c"])
+            .arg(&s)
+            .arg("-o")
+            .arg(&o)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // Confirm the object really is raw bitcode, not ELF.
+        let bytes = std::fs::read(&o).unwrap();
+        assert_eq!(&bytes[..4], b"BC\xc0\xde", "expected raw LLVM bitcode");
+        o
+    };
+    let a = mk(
+        "ca.c",
+        "extern int helper(int);\nint compute(int x){ return helper(x) * 2; }\n",
+    );
+    let b = mk("cb.c", "int helper(int x){ return x + 1; }\n");
+    let m = mk(
+        "cm.c",
+        "#include <stdio.h>\nextern int compute(int);\nint main(void){ printf(\"clto=%d\\n\", compute(20)); return compute(20) - 42; }\n",
+    );
+
+    let exe = t.path("clto.out");
+    let out = Command::new("clang")
+        .arg(format!("-B{}", bdir.display()))
+        .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
+        .args(["-O2", "-flto", "-o"])
+        .arg(&exe)
+        .args([&m, &a, &b])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "clang raw-bitcode LTO link failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let res = run(&exe);
+    assert_eq!(String::from_utf8_lossy(&res.stdout), "clto=42\n");
+    assert_eq!(res.status.code(), Some(0));
+
+    // compute()/helper() should have been cross-module inlined into main: even
+    // though the externally-visible symbols may survive, no call instruction to
+    // them remains (only libc calls like printf).
+    let dis = Command::new("objdump")
+        .args(["-d", "--no-show-raw-insn"])
+        .arg(&exe)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&dis.stdout);
+    let calls_inlinee = text
+        .lines()
+        .any(|l| l.contains("call") && (l.contains("<compute>") || l.contains("<helper>")));
+    assert!(
+        !calls_inlinee,
+        "LTO should have inlined compute/helper away (no call survives)"
+    );
+}
+
+#[test]
+fn clang_lto_claims_zero_symbol_bitcode() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !clang_llvmgold_available() {
+        eprintln!("skipping: clang + LLVMgold.so not available");
+        return;
+    }
+
+    // LLVMgold claims an empty translation unit but may not call add_symbols
+    // for it.  The claim_file result remains authoritative: the plugin reads
+    // the module again during all_symbols_read.  Bald used to treat the
+    // missing callback as an unclaimed file and close that backing fd, making
+    // real ThinLTO and full-LTO links fail with "Failed to get file
+    // information" / "LLVM bitcode ... but no plugin claimed it".
+    let t = TestDir::new();
+    let bdir = bald_as_ld(&t);
+    let empty_src = t.path("empty.c");
+    let main_src = t.path("main.c");
+    std::fs::write(&empty_src, "").unwrap();
+    std::fs::write(&main_src, "int main(void) { return 0; }\n").unwrap();
+
+    for mode in ["thin", "full"] {
+        let flag = format!("-flto={mode}");
+        let empty_obj = t.path(&format!("empty-{mode}.o"));
+        let main_obj = t.path(&format!("main-{mode}.o"));
+        for (src, obj) in [(&empty_src, &empty_obj), (&main_src, &main_obj)] {
+            let out = Command::new("clang")
+                .args(["-O2", &flag, "-c"])
+                .arg(src)
+                .arg("-o")
+                .arg(obj)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "clang {mode}-LTO compile failed:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let bytes = std::fs::read(obj).unwrap();
+            assert_eq!(&bytes[..4], b"BC\xc0\xde", "expected raw LLVM bitcode");
+        }
+        let archive = t.path(&format!("libempty-{mode}.a"));
+        let out = Command::new("ar")
+            .arg("crs")
+            .arg(&archive)
+            .arg(&empty_obj)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "archive {mode}-LTO empty module failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        let exe = t.path(&format!("empty-{mode}.out"));
+        let out = Command::new("clang")
+            .arg(format!("-B{}", bdir.display()))
+            .arg(format!("-fuse-ld={}", bdir.join("ld").display()))
+            .args(["-O2", &flag, "-o"])
+            .arg(&exe)
+            .args([&empty_obj, &main_obj])
+            // Exercise the same zero-symbol module as an explicitly selected
+            // archive member as well as a direct object.
+            .arg("-Wl,--whole-archive")
+            .arg(&archive)
+            .arg("-Wl,--no-whole-archive")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "clang {mode}-LTO zero-symbol link failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(run(&exe).status.code(), Some(0));
+    }
+}
+
