@@ -762,10 +762,14 @@ fn decompress_section(
         }
         ELFCOMPRESS_ZSTD => {
             use std::io::Read;
-            let mut dec = ruzstd::decoding::StreamingDecoder::new(stream)
+            let dec = ruzstd::decoding::StreamingDecoder::new(stream)
                 .map_err(|e| anyhow::anyhow!("zstd: {e}"))?;
-            let mut out = Vec::with_capacity(size as usize);
-            dec.read_to_end(&mut out)
+            let mut out = Vec::new();
+            // Stop one byte beyond the declared size. `read_to_end` without
+            // this bound lets a malformed stream expand without limit before
+            // the size-mismatch check below gets a chance to reject it.
+            dec.take(size + 1)
+                .read_to_end(&mut out)
                 .map_err(|e| anyhow::anyhow!("zstd: {e}"))?;
             out
         }

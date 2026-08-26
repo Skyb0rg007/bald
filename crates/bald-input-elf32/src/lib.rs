@@ -74,8 +74,16 @@ pub fn widen(name: &str, data: &'static [u8]) -> Result<&'static [u8]> {
         bail!("{name}: unexpected 32-bit section header size {e_shentsize}");
     }
     let shdr = |i: usize| -> Result<[u32; 10]> {
-        let o = e_shoff + i * SHDR32;
-        if o + SHDR32 > data.len() {
+        let Some(o) = i
+            .checked_mul(SHDR32)
+            .and_then(|offset| e_shoff.checked_add(offset))
+        else {
+            bail!("{name}: section header {i} offset overflows");
+        };
+        let Some(end) = o.checked_add(SHDR32) else {
+            bail!("{name}: section header {i} offset overflows");
+        };
+        if end > data.len() {
             bail!("{name}: section header {i} is outside the file");
         }
         let mut out = [0u32; 10];
@@ -92,13 +100,25 @@ pub fn widen(name: &str, data: &'static [u8]) -> Result<&'static [u8]> {
     if shstrndx == SHN_XINDEX as usize {
         shstrndx = first[6] as usize;
     }
+    // Prove the whole table exists before collecting it. In particular, an
+    // extended count comes from untrusted section-zero bytes; handing a huge
+    // count directly to `collect` can attempt a correspondingly huge
+    // preallocation before the second header reports truncation.
+    shnum
+        .checked_mul(SHDR32)
+        .and_then(|size| e_shoff.checked_add(size))
+        .filter(|&end| end <= data.len())
+        .ok_or_else(|| anyhow::anyhow!("{name}: section header table is outside the file"))?;
     let headers: Vec<[u32; 10]> = (0..shnum).map(shdr).collect::<Result<_>>()?;
     let content = |h: &[u32; 10]| -> Result<&'static [u8]> {
         if h[1] == SHT_NOBITS || h[5] == 0 {
             return Ok(&[]);
         }
         let (off, size) = (h[4] as usize, h[5] as usize);
-        data.get(off..off + size)
+        let end = off
+            .checked_add(size)
+            .ok_or_else(|| anyhow::anyhow!("{name}: section content range overflows"))?;
+        data.get(off..end)
             .ok_or_else(|| anyhow::anyhow!("{name}: section content is outside the file"))
     };
 
@@ -190,6 +210,9 @@ pub fn widen(name: &str, data: &'static [u8]) -> Result<&'static [u8]> {
             // the width they now describe.
             SHT_DYNAMIC => {
                 let raw = content(h)?;
+                if !raw.len().is_multiple_of(8) {
+                    bail!("{name}: dynamic table is not a whole number of entries");
+                }
                 for e in raw.chunks_exact(8) {
                     let tag = u32_at(e, 0) as i32 as i64;
                     let mut val = u32_at(e, 4) as u64;
@@ -284,4 +307,24 @@ pub fn widen(name: &str, data: &'static [u8]) -> Result<&'static [u8]> {
 
     // Into the arena, where it lives as long as the mapped inputs do.
     Ok(aligned_static_copy(&out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_huge_extended_section_count_before_allocating() {
+        let mut data = vec![0u8; 52 + 40];
+        data[..6].copy_from_slice(b"\x7fELF\x01\x01");
+        data[16..18].copy_from_slice(&ET_REL.to_le_bytes());
+        data[18..20].copy_from_slice(&EM_386.to_le_bytes());
+        data[32..36].copy_from_slice(&(52u32).to_le_bytes());
+        data[46..48].copy_from_slice(&(40u16).to_le_bytes());
+        // e_shnum == 0 selects section zero's sh_size as the real count.
+        data[52 + 20..52 + 24].copy_from_slice(&u32::MAX.to_le_bytes());
+        let data = Vec::leak(data);
+        let error = widen("huge.o", data).unwrap_err().to_string();
+        assert!(error.contains("section header table"), "{error}");
+    }
 }

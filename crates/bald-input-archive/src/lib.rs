@@ -60,8 +60,8 @@ pub fn parse_archive_with_stats(
     let mut pos = ARCHIVE_MAGIC.len();
     let archive_name = archive_path;
 
-    while pos + 60 <= data.len() {
-        let hdr = &data[pos..pos + 60];
+    while let Some(header_end) = pos.checked_add(60).filter(|&end| end <= data.len()) {
+        let hdr = &data[pos..header_end];
         if &hdr[58..60] != b"`\n" {
             bail!("{archive_name}: malformed member header at offset {pos}");
         }
@@ -72,12 +72,12 @@ pub fn parse_archive_with_stats(
             bail!("{archive_name}: bad member size at offset {pos}");
         };
         let name_field = &hdr[..16];
-        let body_start = pos + 60;
+        let body_start = header_end;
 
         // Special members (symbol tables, long-name table) are always inline,
         // even in thin archives.
         if name_field.starts_with(b"/ ") || name_field.starts_with(b"/SYM64/") {
-            pos = align2(body_start + size); // armap: ignored by design
+            pos = next_inline_member(data, body_start, size, archive_name)?; // armap: ignored
             continue;
         }
         // BSD armap (what macOS `ar` writes): the name lives in the member
@@ -89,17 +89,18 @@ pub fn parse_archive_with_stats(
             .unwrap_or(0);
         if bsd_name_len != 0 {
             let n = bsd_name_len;
-            let head = data
-                .get(body_start..body_start + n.min(size))
+            let head = body_start
+                .checked_add(n.min(size))
+                .and_then(|end| data.get(body_start..end))
                 .unwrap_or(&[]);
             if head.starts_with(b"__.SYMDEF") {
-                pos = align2(body_start + size);
+                pos = next_inline_member(data, body_start, size, archive_name)?;
                 continue;
             }
         }
         if name_field.starts_with(b"// ") || name_field == b"//              " {
             long_names = member_body(data, body_start, size, &archive_name)?;
-            pos = align2(body_start + size);
+            pos = next_inline_member(data, body_start, size, archive_name)?;
             continue;
         }
         spans.push((pos, size));
@@ -111,14 +112,17 @@ pub fn parse_archive_with_stats(
         // immediately.
         pos = if thin {
             align2(body_start)
+                .ok_or_else(|| anyhow::anyhow!("{archive_name}: member offset overflow"))?
         } else {
-            align2(body_start + size)
+            next_inline_member(data, body_start, size, archive_name)?
         };
     }
 
     let one = |&(pos, size): &(usize, usize)| -> Result<Member> {
         let hdr = &data[pos..pos + 60];
-        let body_start = pos + 60;
+        let body_start = pos
+            .checked_add(60)
+            .ok_or_else(|| anyhow::anyhow!("{archive_name}: member offset overflow"))?;
         // BSD long names ("#1/<len>", written by macOS `ar`): the name is the
         // first <len> bytes of the BODY, NUL-padded, and those bytes are
         // counted in the member size — so the member's real contents start
@@ -136,7 +140,9 @@ pub fn parse_archive_with_stats(
             member_name(&hdr[..16], long_names)
                 .with_context(|| format!("{archive_name}: bad member name at offset {pos}"))?
         };
-        let body_start = body_start + bsd_name_len;
+        let body_start = body_start
+            .checked_add(bsd_name_len)
+            .ok_or_else(|| anyhow::anyhow!("{archive_name}: member offset overflow"))?;
         let size = size.saturating_sub(bsd_name_len);
         let data = if thin {
             // Thin archives store no member data; the name is a path
@@ -200,6 +206,19 @@ fn member_body(
         bail!("{archive_name}: member data out of bounds");
     };
     Ok(&data[start..end])
+}
+
+fn next_inline_member(
+    data: &[u8],
+    body_start: usize,
+    size: usize,
+    archive_name: &str,
+) -> Result<usize> {
+    let end = body_start
+        .checked_add(size)
+        .filter(|&end| end <= data.len())
+        .ok_or_else(|| anyhow::anyhow!("{archive_name}: member data out of bounds"))?;
+    align2(end).ok_or_else(|| anyhow::anyhow!("{archive_name}: member offset overflow"))
 }
 
 /// Build the `archive(member)` display name directly in one exactly-sized
@@ -294,8 +313,8 @@ fn member_name<'a>(field: &'a [u8], long_names: &'a [u8]) -> Result<Cow<'a, str>
 }
 
 #[inline]
-fn align2(v: usize) -> usize {
-    (v + 1) & !1
+fn align2(v: usize) -> Option<usize> {
+    v.checked_add(1).map(|next| next & !1)
 }
 
 #[cfg(test)]

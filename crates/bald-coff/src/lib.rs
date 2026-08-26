@@ -327,8 +327,11 @@ impl<'a> CoffObject<'a> {
         }
         let has_long_section_name = sections.iter().any(|section| section.name[0] == b'/');
         let string_table_end = if nsym != 0 || symtab != 0 || has_long_section_name {
+            let header_end = string_table_off
+                .checked_add(4)
+                .context("COFF string-table header offset overflow")?;
             let size_bytes = data
-                .get(string_table_off..string_table_off + 4)
+                .get(string_table_off..header_end)
                 .with_context(|| format!("{name}: missing COFF string-table header"))?;
             let size = u32::from_le_bytes(size_bytes.try_into().unwrap()) as usize;
             if size < 4 {
@@ -495,7 +498,9 @@ impl<'a> CoffObject<'a> {
         }
         let o = sh.pointer_to_raw_data as usize;
         let n = sh.size_of_raw_data as usize;
-        self.data.get(o..o + n).unwrap_or(&[])
+        o.checked_add(n)
+            .and_then(|end| self.data.get(o..end))
+            .unwrap_or(&[])
     }
 
     /// MSVC linker options embedded in `.drectve` sections, in input order.

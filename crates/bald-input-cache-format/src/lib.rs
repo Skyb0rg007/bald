@@ -47,8 +47,8 @@ impl GcPreParts {
         };
         let e = take(nedges.checked_mul(8)?)?;
         let rf = take(nrefw.checked_mul(8)?)?;
-        let o = take((nsec + 1).checked_mul(4)?)?;
-        let rk = take((nrefw + 1).checked_mul(4)?)?;
+        let o = take(nsec.checked_add(1)?.checked_mul(4)?)?;
+        let rk = take(nrefw.checked_add(1)?.checked_mul(4)?)?;
         let pn = take(npinned.checked_mul(4)?)?;
         let fd = take(nfdew.checked_mul(4)?)?;
         Some(GcPreParts {
