@@ -1222,23 +1222,28 @@ fn trace_symbol_and_cref_report_who_uses_a_name() {
 }
 
 #[test]
-fn advisory_flags_are_accepted_not_refused() {
-    // These ask the linker to trade memory for speed, size a hash table, or
-    // keep doing what it already does. GNU ld takes them all; refusing one
-    // fails a build for nothing.
+fn compatibility_flags_are_classified_by_effect() {
+    // Tuning hints and requests for behavior Bald already provides are safe
+    // compatibility no-ops. Options that would change layout or diagnostics
+    // must fail instead of being silently ignored.
     let mut t = TestDir::new();
     t.compile("a.s", ".globl _start\n_start: ret\n", &[]);
     for flag in [
         "--no-keep-memory",
         "--reduce-memory-overheads",
         "--hash-size=1021",
-        "--sort-common",
         "-Bno-symbolic",
         "--strip-discarded",
-        "--warn-backrefs",
         "--no-warn-search-mismatch",
     ] {
         t.link_ok(&[flag]);
+    }
+    for flag in ["--sort-common", "--warn-backrefs"] {
+        let (_, out) = t.link(&[flag]);
+        assert!(
+            !out.status.success(),
+            "{flag} was silently accepted even though Bald does not implement it"
+        );
     }
 }
 
