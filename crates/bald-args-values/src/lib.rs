@@ -288,7 +288,7 @@ pub fn canonical_option(arg: &'static str) -> Option<&'static str> {
         .then(|| &*String::leak(format!("--{rest}")))
 }
 
-pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result<()> {
+pub fn handle_z(kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
         "execstack" => z.execstack = Some(true),
         "noexecstack" => z.execstack = Some(false),
@@ -335,13 +335,12 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
                     .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?,
             );
         }
-        // Known, and nothing to do about them here: bald already lays code
-        // out in its own segment, refuses the relocations `-z text` is about,
-        // sizes pages from max-page-size alone, and takes the CET properties
-        // from the objects that carry them.
-        "separate-code"
-        | "noseparate-code"
-        | "text"
+        // Bald already separates code and rejects dynamic text relocations.
+        "separate-code" | "text" => {}
+        // These change segment permissions/layout, synthesized GNU properties,
+        // GC roots, or dynamic-symbol policy. None is safe to consume as a
+        // compatibility no-op.
+        "noseparate-code"
         | "notext"
         | "textoff"
         | "ibt"
@@ -354,11 +353,14 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         | "nostart-stop-gc"
         | "dynamic-undefined-weak"
         | "nodynamic-undefined-weak"
-        | "norelro-nonalloc" => {}
-        s if s.starts_with("common-page-size=") || s.starts_with("cet-report=") => {}
-        // Anything else is a request nobody is acting on. ld says so rather
-        // than swallowing it, and a typo in a build script deserves the same.
-        other => diagnostics.warn(format_args!("-z {other} ignored")),
+        | "norelro-nonalloc" => bail!("-z {kw} is not implemented"),
+        s if s.starts_with("common-page-size=") => {
+            bail!("-z {s} is not implemented: the common page size affects segment layout")
+        }
+        s if s.starts_with("cet-report=") => {
+            bail!("-z {s} is not implemented: Bald does not perform CET property diagnostics")
+        }
+        other => bail!("unknown -z option: {other}"),
     }
     Ok(())
 }

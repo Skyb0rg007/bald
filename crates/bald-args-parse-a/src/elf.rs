@@ -97,15 +97,15 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         "--no-undefined-version" => state.elf_dynamic.no_undefined_version = true,
         "--undefined-version" => state.elf_dynamic.no_undefined_version = false,
         "--wrap" => state.elf_dynamic.wrap.push(next(arg)?.to_string()),
-        // -rpath-link only affects link-time DSO resolution (not recorded in
-        // the output); our -L search already covers that, so consume + ignore.
-        "-rpath-link" | "--rpath-link" => {
-            next(arg)?;
-        }
-        "--enable-new-dtags" | "--disable-new-dtags" => {} // we always emit DT_RUNPATH
-        // Static PIE: no PT_INTERP is emitted anyway when no DSO is on
-        // the link line, so this is naturally satisfied.
-        "--no-dynamic-linker" => {}
+        "-rpath-link" | "--rpath-link" => bail!(
+            "{arg} is not implemented: it adds link-time-only DSO search paths, which are not equivalent to -L"
+        ),
+        // Bald emits DT_RUNPATH, so the positive form is already satisfied.
+        "--enable-new-dtags" => {}
+        "--disable-new-dtags" => bail!(
+            "--disable-new-dtags is not implemented: it requires DT_RPATH instead of DT_RUNPATH"
+        ),
+        "--no-dynamic-linker" => state.elf_layout.dynamic_linker.clear(),
         "-Bsymbolic" => state.elf_dynamic.bsymbolic = Bsymbolic::All,
         "-Bsymbolic-functions" => state.elf_dynamic.bsymbolic = Bsymbolic::Functions,
         "--Bsymbolic-non-weak" | "-Bsymbolic-non-weak" => {

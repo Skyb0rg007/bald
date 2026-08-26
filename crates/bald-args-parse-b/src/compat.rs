@@ -10,11 +10,8 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             .ok_or_else(|| anyhow::anyhow!("{flag} requires an argument"))
     };
     match arg {
-            // Accepted no-ops: warnings, common-symbol sorting, relaxation
-            // toggles, and the linker optimization level don't change the
-            // correctness of bald's output, only diagnostics or micro-layout.
-            "--warn-common" | "--no-warn-common" | "--warn-once"
-            | "--no-warn-mismatch" | "--sort-common"
+            // Defaults or process-tuning hints that cannot change the image.
+            "--no-warn-common" | "--no-warn-mismatch"
             | "--no-add-needed" | "--no-copy-dt-needed-entries"
             | "--no-ld-generated-unwind-info"
             // Advisory too: these ask the linker to trade memory for speed,
@@ -23,38 +20,42 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             // build for nothing.
             | "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
             | "--strip-discarded" | "--no-strip-discarded" | "-Bno-symbolic"
-            | "--warn-backrefs" | "--no-warn-backrefs"
+            | "--no-warn-backrefs"
             | "--no-warn-search-mismatch"
-            // Diagnostics for conditions bald cannot produce or does not
-            // detect: a text relocation (refused outright), an alternate
-            // machine, a global constructor count, a section-alignment
-            // mismatch, a second GP value.
-            | "--warn-textrel" | "--warn-alternate-em" | "--warn-constructors"
-            | "--warn-section-align" | "--warn-multiple-gp"
             // Compatibility spellings from other linkers' command lines that
             // describe what bald does anyway, or ask for nothing it can act
             // on: a.out archive selection, SunOS assertions, the small-data
             // threshold on architectures with no small data, the driver's own
             // -fuse-ld/-flto leaking through, debug flags ld also ignores.
-            | "-g" | "-Qy" | "-qmagic" | "--support-old-code" | "--traditional-format"
+            | "-g" | "-Qy"
             // PE output is NX-compatible unconditionally.
             | "--nxcompat"
             | "--ld-generated-unwind-info" | "--map-whole-files" | "--no-map-whole-files"
-            | "--ctf-share-types" | "--ctf-variables" | "--no-ctf-variables"
-            | "--print-map-locals" | "--no-print-map-locals"
-            | "--print-map-discarded" | "--no-print-map-discarded"
-            // bald prints symbol names exactly as they appear, so
-            // --no-demangle describes it and --demangle asks for a
-            // presentation it does not do.
-            | "--demangle" | "--no-demangle"
-            // ld runs a helper on certain errors to suggest a package to
-            // install; bald reports the error itself and stops there.
-            | "--error-handling-script" => {}
-            s if s.starts_with("--error-handling-script=")
-                || s.starts_with("--max-cache-size=")
+            | "--no-ctf-variables"
+            | "--no-print-map-locals"
+            | "--no-print-map-discarded"
+            | "--no-demangle" => {}
+            s if s.starts_with("--max-cache-size=")
                 || s.starts_with("-flto")
                 || s.starts_with("-fuse-ld=")
-                || s.starts_with("--demangle=") => {}
+                || s == "--demangle=none" => {}
+            "--warn-common" | "--warn-once" | "--sort-common"
+            | "--warn-backrefs" | "--warn-textrel" | "--warn-alternate-em"
+            | "--warn-constructors" | "--warn-section-align" | "--warn-multiple-gp"
+            | "--ctf-share-types" | "--ctf-variables"
+            | "--print-map-locals" | "--print-map-discarded" | "--demangle"
+            | "-qmagic" | "--support-old-code" | "--traditional-format" => bail!(
+                "{arg} is not implemented: silently accepting it would change output layout or requested diagnostics"
+            ),
+            "--error-handling-script" => bail!(
+                "--error-handling-script is not implemented: Bald cannot run an external diagnostic helper"
+            ),
+            s if s.starts_with("--error-handling-script=") => bail!(
+                "{s} is not implemented: Bald cannot run an external diagnostic helper"
+            ),
+            s if s.starts_with("--demangle=") => bail!(
+                "{s} is not implemented: Bald emits symbol names without demangling"
+            ),
             // -a archive|shared|default: HP-UX's spelling of -Bstatic and
             // -Bdynamic, and positional in the same way.
             "-a" => match next("-a")? {

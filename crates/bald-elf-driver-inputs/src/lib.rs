@@ -170,7 +170,9 @@ pub fn check_shlib_undefined(
     // library commonly leans on one it names itself rather than one the
     // command line mentions, and those definitions count.
     let mut dirs: Vec<PathBuf> = args.common.lib_dirs.clone();
-    if let Some(parent) = Path::new(&args.dynamic_linker).parent() {
+    if !args.dynamic_linker.is_empty()
+        && let Some(parent) = Path::new(&args.dynamic_linker).parent()
+    {
         dirs.push(parent.to_path_buf());
     }
     dirs.extend(

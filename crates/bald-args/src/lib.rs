@@ -1,9 +1,8 @@
 //! Command-line argument parsing.
 //!
-//! We accept the subset of GNU ld's interface that compilers actually pass,
-//! ignoring flags that are no-ops for a static x86-64 link so that
-//! `cc -fuse-ld=bald`-style invocations have a chance of working as the
-//! feature set grows.
+//! We accept the subset of GNU ld's interface that Bald implements or whose
+//! requested behavior is already an invariant. Output- or diagnostic-changing
+//! options are rejected explicitly instead of being silently consumed.
 
 use anyhow::{Result, bail};
 use std::path::PathBuf;

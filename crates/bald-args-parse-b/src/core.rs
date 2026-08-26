@@ -19,8 +19,16 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
                 next("-O")?;
             }
             s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {}
-            "--accept-unknown-input-arch" | "--no-accept-unknown-input-arch"
-            | "--enable-non-contiguous-regions-warnings" | "--disable-multiple-abs-defs" => {}
+            "--no-accept-unknown-input-arch" => {}
+            "--accept-unknown-input-arch" => bail!(
+                "--accept-unknown-input-arch is not implemented: Bald validates every input architecture"
+            ),
+            "--enable-non-contiguous-regions-warnings" => bail!(
+                "--enable-non-contiguous-regions-warnings is not implemented: Bald does not implement non-contiguous MEMORY-region placement"
+            ),
+            "--disable-multiple-abs-defs" => bail!(
+                "--disable-multiple-abs-defs is not implemented: it changes duplicate absolute-symbol handling"
+            ),
             "--target-help" => {
                 println!("bald: no target-specific options; see --help");
                 std::process::exit(0);
@@ -115,10 +123,10 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             // the `-m <emu>` or joined `-m<emu>` spelling).
             "-m" => check_emulation(next("-m")?)?,
             s if s.starts_with("-m") && s.len() > 2 => check_emulation(&s[2..])?,
-            "-z" => handle_z(diagnostics, next("-z")?, &mut state.elf_link.z)?,
+            "-z" => handle_z(next("-z")?, &mut state.elf_link.z)?,
             // Glued -z form (`-znoexecstack`) some drivers emit.
             s if s.starts_with("-z") && s.len() > 2 => {
-                handle_z(diagnostics, &s[2..], &mut state.elf_link.z)?
+                handle_z(&s[2..], &mut state.elf_link.z)?
             }
             "--pack-dyn-relocs" => match next(arg)? {
                 "relr" => state.elf_link.z.pack_relative_relocs = true,
@@ -164,7 +172,14 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             "--no-as-needed" => state.input.as_needed = false,
             "--whole-archive" => state.input.whole_archive = true,
             "--no-whole-archive" => state.input.whole_archive = false,
-            "--push-state" | "--pop-state" | "--fix-cortex-a53-843419" | "-EL" => {}
+            "--push-state" | "--pop-state" => bail!(
+                "{arg} is not implemented: positional linker state cannot be saved and restored"
+            ),
+            "--fix-cortex-a53-843419" => bail!(
+                "--fix-cortex-a53-843419 is not implemented: it requires instruction rewriting for the Cortex-A53 erratum"
+            ),
+            // Every supported target is little-endian.
+            "-EL" => {}
         _ => return Ok(false),
     }
     Ok(true)

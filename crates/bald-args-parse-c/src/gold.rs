@@ -166,9 +166,14 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         | "--no-optimize-bb-jumps"
         | "--mmap-output-file"
         | "--fat-lto-objects"
-        | "--no-warn-ifunc-textrel"
-        | "--warn-ifunc-textrel" => {}
-        s if s.starts_with("--warn-backrefs-exclude") || s.starts_with("--rsp-quoting=posix") => {}
+        | "--no-warn-ifunc-textrel" => {}
+        "--warn-ifunc-textrel" => {
+            bail!("--warn-ifunc-textrel is not implemented: Bald does not perform that diagnostic")
+        }
+        s if s.starts_with("--warn-backrefs-exclude") => {
+            bail!("{s} is not implemented: Bald does not perform --warn-backrefs diagnostics")
+        }
+        s if s == "--rsp-quoting=posix" => {}
         // ---- refused by name, with the reason
         "--optimize-bb-jumps" => bail!(
             "--optimize-bb-jumps is not implemented: it rewrites jumps between \

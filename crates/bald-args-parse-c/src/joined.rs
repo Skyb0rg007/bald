@@ -25,7 +25,9 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         s if s.starts_with("--sysroot=") => {
             state.elf_link.sysroot = Some(PathBuf::from(&s["--sysroot=".len()..]))
         }
-        s if s.starts_with("-dynamic-linker=") => {}
+        s if s.starts_with("-dynamic-linker=") => {
+            state.elf_layout.dynamic_linker = s["-dynamic-linker=".len()..].to_string()
+        }
         s if s.starts_with("-o") && s.len() > 2 => state.common.output = PathBuf::from(&s[2..]),
         s if s.starts_with("-e") && s.len() > 2 && !s.starts_with("--") => {
             state.common.entry = s[2..].to_string();
@@ -95,25 +97,28 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         // Linker -O level and debug-section compression don't affect output
         // correctness for bald; accept and ignore.
         s if s.len() == 3 && s.starts_with("-O") && s.as_bytes()[2].is_ascii_digit() => {}
-        // --compress-debug-sections[=zlib|zstd|none|zlib-gnu]. bald
-        // implements the zlib and zstd SHF_COMPRESSED formats; a bare flag
-        // means zlib (GNU ld's default). The deprecated .zdebug_ zlib-gnu
-        // (and anything unrecognized) falls back to no compression —
-        // opt-in and correctness-preserving to leave debug sections raw.
+        // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib.
+        // Refuse unsupported algorithms instead of silently changing the
+        // requested output format to uncompressed sections.
         "--compress-debug-sections" => state.elf_layout.compress_debug = DebugCompress::Zlib,
         s if s.starts_with("--compress-debug-sections=") => {
             state.elf_layout.compress_debug = match &s["--compress-debug-sections=".len()..] {
                 "zlib" => DebugCompress::Zlib,
                 "zstd" => DebugCompress::Zstd,
-                _ => DebugCompress::None,
+                "none" => DebugCompress::None,
+                other => bail!("unsupported --compress-debug-sections mode: {other}"),
             };
         }
-        s if s.starts_with("--sort-section") => {}
+        s if s.starts_with("--sort-section") => {
+            bail!("{s} is not implemented: section sorting changes input-section layout")
+        }
         s if s.starts_with("-rpath=") => state.common.rpath.push(s["-rpath=".len()..].to_string()),
         s if s.starts_with("--rpath=") => {
             state.common.rpath.push(s["--rpath=".len()..].to_string())
         }
-        s if s.starts_with("-rpath-link=") || s.starts_with("--rpath-link=") => {}
+        s if s.starts_with("-rpath-link=") || s.starts_with("--rpath-link=") => bail!(
+            "{s} is not implemented: it adds link-time-only DSO search paths, which are not equivalent to -L"
+        ),
         s if s.starts_with("-soname=") => {
             state.common.soname = Some(s["-soname=".len()..].to_string())
         }

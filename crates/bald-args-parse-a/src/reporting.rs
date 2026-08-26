@@ -17,11 +17,13 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         // for codegen the compiler's plugin owns: the diagnostics are
         // plain text either way, RELATIVE addends are always written in
         // place, and ICF never folds data (so being allowed to is moot).
-        "--color-diagnostics"
-        | "--no-color-diagnostics"
-        | "--apply-dynamic-relocs"
-        | "--no-apply-dynamic-relocs"
-        | "--ignore-data-address-equality" => {}
+        "--no-color-diagnostics" | "--apply-dynamic-relocs" | "--ignore-data-address-equality" => {}
+        "--color-diagnostics" => {
+            bail!("--color-diagnostics is not implemented: Bald emits plain-text diagnostics")
+        }
+        "--no-apply-dynamic-relocs" => bail!(
+            "--no-apply-dynamic-relocs is not implemented: Bald always writes RELATIVE addends in place"
+        ),
         "--warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = true,
         "--no-warn-symbol-ordering" => state.elf_layout.warn_symbol_ordering = false,
         "--symbol-ordering-file" => {
@@ -34,11 +36,19 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
                 &s["--symbol-ordering-file=".len()..],
             )?
         }
-        s if s.starts_with("--color-diagnostics=")
-            || s.starts_with("--lto-O")
+        s if s == "--color-diagnostics=never" => {}
+        s if s.starts_with("--color-diagnostics=") => {
+            bail!("{s} is not implemented: Bald emits plain-text diagnostics")
+        }
+        s if s.starts_with("--lto-O")
             || s.starts_with("--lto=")
             || s.starts_with("--lto-partitions=")
-            || s.starts_with("--thinlto-") => {}
+            || s.starts_with("--thinlto-") =>
+        {
+            bail!(
+                "{s} is not implemented: silently discarding an LTO code-generation policy can change the program"
+            )
+        }
         // Deliberately disturb the order of input sections within their
         // output section: what a build does to find code that depends on
         // a layout nothing promised.

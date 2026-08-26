@@ -96,7 +96,7 @@ fn configure_interpreter(
     has_dsos: bool,
     opts: &Options,
 ) {
-    if !opts.shared && has_dsos {
+    if !opts.shared && has_dsos && !opts.interp.is_empty() {
         info.interp_sec = Some(outsecs.get_sec(b".interp", SHF_ALLOC, SHT_PROGBITS));
         outsecs[info.interp_sec.unwrap() as usize].size = opts.interp.len() as u64 + 1;
     }

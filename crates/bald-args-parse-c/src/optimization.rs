@@ -95,6 +95,7 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
         "--copy-dt-needed-entries" => diagnostics.warn(format_args!(
             "--copy-dt-needed-entries is not implemented: a reference must name its own library"
         )),
+        // A hash-table sizing hint only; it cannot change the linked image.
         s if s.starts_with("--hash-size=") => {}
         // --oformat binary writes the image instead of an ELF around it;
         // every other format name is the ELF bald already writes, and a

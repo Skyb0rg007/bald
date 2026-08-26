@@ -34,9 +34,9 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
             state.common.image_base = Some(parse_address(&s["--image-base=".len()..])?);
         }
         // The separated spellings of options bald had only with `=`.
-        "--lto" => {
-            next(arg)?;
-        }
+        "--lto" => bail!(
+            "--lto is not implemented: silently discarding an LTO code-generation policy can change the program"
+        ),
         "--plugin-opt" | "-plugin-opt" => state.elf_link.plugin_opts.push(next(arg)?.to_string()),
         // GNU's tuning knobs for tables and caches bald sizes itself.
         "--hash-size" | "--max-cache-size" => {
@@ -59,7 +59,9 @@ pub(super) fn handle<I: Iterator<Item = &'static str>>(
                 .section_start
                 .push((format!(".{}", &arg[2..]), addr));
         }
-        s if s.starts_with("--no-lto-") => {}
+        s if s.starts_with("--no-lto-") => bail!(
+            "{s} is not implemented: silently discarding an LTO policy can change the program"
+        ),
         "--hash-style" => state.elf_layout.hash_style = parse_hash_style(next(arg)?)?,
         "--section-start" => state
             .elf_layout
