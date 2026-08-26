@@ -255,6 +255,10 @@ fn got_page_relative_loads_are_supported() {
         .arg(&src)
         .arg(&helper)
         .arg("-lpthread")
+        // Some cross-GCC builds enable the Cortex-A53 linker rewrite by
+        // default. This test exercises GOT-page relocation support, not that
+        // optional erratum pass, which Bald deliberately does not implement.
+        .arg("-mno-fix-cortex-a53-843419")
         .output()
         .unwrap();
     assert!(
