@@ -1,0 +1,44 @@
+use rustc_hash::FxHashMap;
+
+use bald_elf::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
+use bald_layout_dyn_select::EffectiveDynamic;
+use bald_layout_types::{DynInfo, OutSecs, align_up};
+use bald_resolve::Resolution;
+
+use crate::base::dynamic_metadata;
+
+pub(super) fn allocate(
+    info: &mut DynInfo,
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    outsecs: &mut OutSecs,
+    effective: &FxHashMap<u32, EffectiveDynamic>,
+) {
+    if info.copies.is_empty() {
+        return;
+    }
+    let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+    let mut by_source = FxHashMap::default();
+    for index in 0..info.copies.len() {
+        let global_index = info.copies[index].0;
+        let metadata = dynamic_metadata(global_index, resolution, effective)
+            .expect("COPY relocation without a dynamic provider");
+        debug_assert_ne!(metadata.dso, bald_resolve::NO_DSO);
+        let source_value = dsos[metadata.dso as usize]
+            .defs
+            .get(resolution.globals[global_index as usize].name)
+            .map(|symbol| symbol.value)
+            .unwrap_or(0);
+        if let Some(&shared_offset) = by_source.get(&(metadata.dso, source_value)) {
+            info.copies[index].1 = shared_offset;
+            continue;
+        }
+        let alignment = if metadata.size >= 32 { 32 } else { 16 };
+        let section = &mut outsecs[bss as usize];
+        section.align = section.align.max(alignment);
+        section.size = align_up(section.size, alignment);
+        info.copies[index].1 = section.size;
+        section.size += metadata.size;
+        by_source.insert((metadata.dso, source_value), info.copies[index].1);
+    }
+}

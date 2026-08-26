@@ -1,0 +1,194 @@
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use bald_layout_dyn_common::{dynamic_symbol_hashes, split_symver};
+use bald_layout_types::{DynInfo, DynsymMap, GlobalSet, Options};
+use bald_resolve::Resolution;
+
+pub(super) struct Summary {
+    pub canonical_dynsyms: u32,
+    pub cached_hashes: bool,
+}
+
+struct DynstrOut(*mut u8);
+
+// SAFETY: callers use disjoint ranges calculated by a prefix sum.
+unsafe impl Sync for DynstrOut {}
+
+impl DynstrOut {
+    unsafe fn write(&self, offset: usize, name: &[u8]) {
+        // SAFETY: the caller guarantees an in-bounds, disjoint range with one
+        // byte available for the terminator.
+        unsafe {
+            std::ptr::copy_nonoverlapping(name.as_ptr(), self.0.add(offset), name.len());
+            *self.0.add(offset + name.len()) = 0;
+        }
+    }
+}
+
+pub(super) fn build(
+    info: &mut DynInfo,
+    resolution: &Resolution,
+    opts: &Options<'_>,
+    import_order: &[u32],
+    participating_naked: &[u32],
+    explicit_versions: &FxHashMap<u32, (Vec<u8>, bool)>,
+) -> Summary {
+    let copy_set: FxHashSet<u32> = info.copies.iter().map(|(global, _)| *global).collect();
+    let export_set = GlobalSet::from_slice(&info.exports, resolution.globals.len());
+    let tail_import = |global: &u32| {
+        info.canonical_plts.contains(global)
+            && !copy_set.contains(global)
+            && !export_set.contains(global)
+    };
+    let undefined_imports: Vec<u32> = import_order
+        .iter()
+        .copied()
+        .filter(|global| {
+            !copy_set.contains(global) && !export_set.contains(global) && !tail_import(global)
+        })
+        .collect();
+    let canonical_imports: Vec<u32> = import_order.iter().copied().filter(tail_import).collect();
+    let canonical_dynsyms = canonical_imports.len() as u32;
+    let order: Vec<u32> = undefined_imports
+        .iter()
+        .copied()
+        .chain(canonical_imports)
+        .chain(info.copies.iter().map(|(global, _)| *global))
+        .chain(info.exports.iter().copied())
+        .collect();
+    // Large export tables cache hashes and build their multi-MiB dynstr in
+    // parallel. Ordinary tables retain the simpler serial path.
+    let cached_hashes = info.copies.len() + info.exports.len() >= 4_096;
+    if cached_hashes {
+        build_large(info, resolution, opts, explicit_versions, order);
+    } else {
+        build_small(info, resolution, order);
+    }
+    insert_participating(
+        info,
+        resolution,
+        participating_naked,
+        undefined_imports.len(),
+        opts,
+        cached_hashes,
+    );
+    Summary {
+        canonical_dynsyms,
+        cached_hashes,
+    }
+}
+
+fn build_large(
+    info: &mut DynInfo,
+    resolution: &Resolution,
+    opts: &Options<'_>,
+    explicit_versions: &FxHashMap<u32, (Vec<u8>, bool)>,
+    order: Vec<u32>,
+) {
+    info.dynsym_map.make_dense(resolution.globals.len());
+    // Export classification already parsed every `.symver` spelling. With no
+    // explicit versions the contiguous export tail therefore needs no rescan.
+    let names: Vec<&[u8]> = if (opts.shared || opts.export_dynamic) && explicit_versions.is_empty()
+    {
+        let export_start = order.len() - info.exports.len();
+        let (prefix, exports) = order.split_at(export_start);
+        prefix
+            .par_iter()
+            .map(|&global| split_symver(resolution.globals[global as usize].name).0)
+            .chain(exports.par_iter().map(|&global| {
+                let name = resolution.globals[global as usize].name;
+                debug_assert!(!name.contains(&b'@'));
+                name
+            }))
+            .collect()
+    } else {
+        order
+            .par_iter()
+            .map(|&global| split_symver(resolution.globals[global as usize].name).0)
+            .collect()
+    };
+    let mut offsets = Vec::with_capacity(names.len());
+    let mut next = info.dynstr.len();
+    for name in &names {
+        offsets.push(next as u32);
+        next += name.len() + 1;
+    }
+    // Leave room for DT_NEEDED and version strings so the first small append
+    // does not copy the complete multi-MiB table.
+    info.dynstr.reserve(next - info.dynstr.len() + (64 << 10));
+    info.dynstr.resize(next, 0);
+    let output = DynstrOut(info.dynstr.as_mut_ptr());
+    info.dynsym_hashes = names
+        .par_iter()
+        .zip(offsets.par_iter())
+        .map(|(&name, &offset)| {
+            // SAFETY: the prefix sum assigned each name a distinct range.
+            unsafe {
+                output.write(offset as usize, name);
+            }
+            dynamic_symbol_hashes(name, opts.hash_style)
+        })
+        .collect();
+    let first_index = info.dynsyms.len() as u32 + 1;
+    for (index, &global) in order.iter().enumerate() {
+        info.dynsym_map.insert(global, first_index + index as u32);
+    }
+    info.dynsyms = order;
+    info.dynsym_name_offs = offsets;
+}
+
+fn build_small(info: &mut DynInfo, resolution: &Resolution, order: Vec<u32>) {
+    info.dynsyms.reserve(order.len());
+    info.dynsym_name_offs.reserve(order.len());
+    info.dynsym_map.reserve(order.len());
+    for global in order {
+        let index = info.dynsyms.len() as u32 + 1;
+        info.dynsym_map.insert(global, index);
+        info.dynsyms.push(global);
+        info.dynsym_name_offs.push(info.dynstr.len() as u32);
+        let base = split_symver(resolution.globals[global as usize].name).0;
+        info.dynstr.extend_from_slice(base);
+        info.dynstr.push(0);
+    }
+}
+
+fn insert_participating(
+    info: &mut DynInfo,
+    resolution: &Resolution,
+    participating: &[u32],
+    insertion: usize,
+    opts: &Options<'_>,
+    cached_hashes: bool,
+) {
+    if participating.is_empty() {
+        return;
+    }
+    let mut name_offsets = Vec::with_capacity(participating.len());
+    let mut hashes = Vec::with_capacity(participating.len());
+    for &global in participating {
+        let name = split_symver(resolution.globals[global as usize].name).0;
+        name_offsets.push(info.dynstr.len() as u32);
+        if cached_hashes {
+            hashes.push(dynamic_symbol_hashes(name, opts.hash_style));
+        }
+        info.dynstr.extend_from_slice(name);
+        info.dynstr.push(0);
+    }
+    info.dynsyms
+        .splice(insertion..insertion, participating.iter().copied());
+    info.dynsym_name_offs
+        .splice(insertion..insertion, name_offsets);
+    if cached_hashes {
+        info.dynsym_hashes.splice(insertion..insertion, hashes);
+    }
+    info.dynsym_map = DynsymMap::default();
+    if cached_hashes {
+        info.dynsym_map.make_dense(resolution.globals.len());
+    } else {
+        info.dynsym_map.reserve(info.dynsyms.len());
+    }
+    for (index, &global) in info.dynsyms.iter().enumerate() {
+        info.dynsym_map.insert(global, index as u32 + 1);
+    }
+}

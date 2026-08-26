@@ -1,0 +1,137 @@
+use anyhow::{Result, bail};
+use rustc_hash::FxHashMap;
+
+use bald_elf::*;
+use bald_input_types::FileRef;
+use bald_layout_dyn_select::{EffectiveDynamic, RefFlags};
+use bald_layout_types::{DynInfo, GlobalSet, Options};
+use bald_resolve::{Definition, Resolution};
+
+use crate::base::dynamic_metadata;
+
+struct ImportCandidate<'a> {
+    global_index: u32,
+    name: &'a [u8],
+    symbol_type: u8,
+    size: u64,
+    flags: RefFlags,
+}
+
+pub(super) fn classify(
+    info: &mut DynInfo,
+    files: &[FileRef],
+    resolution: &Resolution,
+    opts: &Options<'_>,
+    import_flags: &FxHashMap<u32, RefFlags>,
+    import_order: &[u32],
+    effective: &FxHashMap<u32, EffectiveDynamic>,
+) -> Result<()> {
+    let mut canonical = Vec::new();
+    for &global_index in import_order {
+        let flags = import_flags[&global_index];
+        let global = &resolution.globals[global_index as usize];
+        if matches!(global.def, Definition::WeakUndef) {
+            if flags.got {
+                info.glob_dat.push(global_index);
+            }
+            continue;
+        }
+        let (symbol_type, size, is_import) =
+            match dynamic_metadata(global_index, resolution, effective) {
+                Some(metadata) => (metadata.sym_type, metadata.size, true),
+                None => match global.def {
+                    Definition::Section(reference) => {
+                        let symbol =
+                            &files[reference.file as usize].symbols[reference.sym as usize];
+                        (symbol.sym_type(), symbol.st_size, false)
+                    }
+                    Definition::Common { size, .. } => (STT_OBJECT, size, false),
+                    _ => continue,
+                },
+            };
+        if flags.tls {
+            continue;
+        }
+        if flags.got {
+            info.glob_dat.push(global_index);
+        }
+        if opts.shared {
+            classify_shared(
+                info,
+                global_index,
+                global.name,
+                symbol_type,
+                is_import,
+                flags,
+            )?;
+        } else if flags.direct || flags.plt_call || flags.abs_ref {
+            classify_executable(
+                info,
+                &mut canonical,
+                ImportCandidate {
+                    global_index,
+                    name: global.name,
+                    symbol_type,
+                    size,
+                    flags,
+                },
+                opts.arch,
+            )?;
+        }
+    }
+    info.canonical_plts = GlobalSet::from_indices(canonical, resolution.globals.len());
+    Ok(())
+}
+
+fn classify_shared(
+    info: &mut DynInfo,
+    global_index: u32,
+    name: &[u8],
+    symbol_type: u8,
+    is_import: bool,
+    flags: RefFlags,
+) -> Result<()> {
+    if flags.plt_call || flags.direct {
+        if symbol_type == STT_OBJECT && flags.direct {
+            bail!(
+                "direct reference to interposable data symbol `{}` cannot be used when making a \
+                 shared object (recompile with -fPIC, or bind it locally with -Bsymbolic or a \
+                 version script)",
+                String::from_utf8_lossy(name)
+            );
+        }
+        let index = info.plt_syms.len() as u32;
+        info.plt_map.insert(global_index, index);
+        info.plt_syms.push(global_index);
+    } else if flags.abs_ref && is_import {
+        info.abs_imports.push(global_index);
+    }
+    Ok(())
+}
+
+fn classify_executable(
+    info: &mut DynInfo,
+    canonical: &mut Vec<u32>,
+    candidate: ImportCandidate<'_>,
+    arch: Arch,
+) -> Result<()> {
+    if candidate.symbol_type == STT_OBJECT && (candidate.flags.direct || candidate.flags.abs_ref) {
+        if candidate.size == 0 {
+            bail!(
+                "cannot copy-relocate zero-sized object {} from a shared library",
+                String::from_utf8_lossy(candidate.name)
+            );
+        }
+        info.copies.push((candidate.global_index, 0));
+    } else {
+        let index = info.plt_syms.len() as u32;
+        info.plt_map.insert(candidate.global_index, index);
+        info.plt_syms.push(candidate.global_index);
+        // Address-taking references need a process-wide canonical stub. GNU's
+        // RISC-V backend publishes one for every non-weak reference.
+        if candidate.flags.abs_ref || arch == Arch::Riscv64 {
+            canonical.push(candidate.global_index);
+        }
+    }
+    Ok(())
+}
