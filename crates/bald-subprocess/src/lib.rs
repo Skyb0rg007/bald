@@ -41,7 +41,7 @@ pub fn fork_early_exit() -> Option<i32> {
             // ~0.03 ms after the notify and is reaped ~0.16 ms after `_exit`
             // — see the table in main.rs.
             let t0 = std::time::Instant::now();
-            let dbg = std::env::var_os("BALD_FORK_STATS").is_some();
+            let dbg = bald_env::fork_stats();
             let mut buf = [0u8; 1];
             loop {
                 let n = libc::read(fds[0], buf.as_mut_ptr().cast(), 1);

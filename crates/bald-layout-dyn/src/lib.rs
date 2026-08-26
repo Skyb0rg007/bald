@@ -82,7 +82,7 @@ pub fn build_dynamic_shape(
     // RELR is safe to emit when: requested + PIC, and either no marker is
     // needed (static-pie) or a provider was found.
     let relr_ok = pack_relative_relocs && pic && (!relr_needs_marker || relr_provider.is_some());
-    let sdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let sdbg = bald_env::layout_stats();
     let mut st0 = std::time::Instant::now();
     let mut smark = |what: &str| {
         if sdbg {

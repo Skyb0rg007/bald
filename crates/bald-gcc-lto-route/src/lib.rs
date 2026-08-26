@@ -1,6 +1,11 @@
 //! GCC LTO partition and LTRANS process routing.
 
 use bald_args_elf::LinkArgs;
+use bald_env::{
+    GCC_MAKE_CRITICAL_CPUS_ENV as GCC_MAKE_CRITICAL_CPUS,
+    GCC_MAKE_OTHER_CPUS_ENV as GCC_MAKE_OTHER_CPUS, GCC_MAKE_REAL_ENV as GCC_MAKE_REAL,
+    GCC_MAKE_WRAPPER_ENV as GCC_MAKE_WRAPPER,
+};
 
 const GCC_LTO_ROUTE_MIN_CPUS: usize = 32;
 const GCC_LTO_ROUTE_MIN_UNITS: usize = 8;
@@ -14,10 +19,6 @@ const GCC_LTO_ROUTE_MAX_HEAVY_WORKERS: usize = 48;
 #[doc(hidden)]
 pub const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str =
     "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864";
-const GCC_MAKE_WRAPPER: &str = "BALD_INTERNAL_GCC_MAKE_WRAPPER";
-const GCC_MAKE_REAL: &str = "BALD_INTERNAL_GCC_MAKE_REAL";
-const GCC_MAKE_CRITICAL_CPUS: &str = "BALD_INTERNAL_GCC_CRITICAL_CPUS";
-const GCC_MAKE_OTHER_CPUS: &str = "BALD_INTERNAL_GCC_OTHER_CPUS";
 #[doc(hidden)]
 pub const GCC_LTRANS_CACHE_PRESSURE_SECTION_BYTES: usize = 384 * 1024;
 const GCC_LTRANS_CACHE_PRESSURE_SECTIONS: usize = 2;
@@ -262,7 +263,7 @@ fn format_cpu_list(cpus: &[usize]) -> String {
 /// generated temporary makefile and immediately execs the real make.
 pub fn maybe_run_gcc_make_wrapper() {
     #[cfg(target_os = "linux")]
-    if std::env::var_os(GCC_MAKE_WRAPPER).is_some() {
+    if bald_env::gcc_make_wrapper() {
         run_gcc_make_wrapper();
     }
 }
@@ -276,32 +277,29 @@ fn run_gcc_make_wrapper() -> ! {
         .windows(2)
         .find(|pair| pair[0] == "-f")
         .map(|pair| std::path::PathBuf::from(&pair[1]))
-        && let (Ok(contents), Ok(critical), Ok(others)) = (
-            std::fs::read_to_string(&makefile),
-            std::env::var(GCC_MAKE_CRITICAL_CPUS),
-            std::env::var(GCC_MAKE_OTHER_CPUS),
-        )
+        && let Ok(contents) = std::fs::read_to_string(&makefile)
+        && let Some((critical, others)) = bald_env::gcc_make_cpu_sets()
         && gcc_ltrans_makefile_has_cache_pressure(&contents)
-        && let Some(routed) = route_gcc_ltrans_makefile(&contents, &critical, &others)
+        && let Some(routed) = route_gcc_ltrans_makefile(&contents, critical, others)
     {
         // This scheduling route is optional. A read-only temporary directory
         // or an unfamiliar makefile must fall back to GCC's normal schedule,
         // never make an otherwise valid link fail.
         replace_makefile_atomically(&makefile, routed.as_bytes()).ok();
     }
-    let Some(real) = std::env::var_os(GCC_MAKE_REAL) else {
+    let Some(real) = bald_env::gcc_make_real() else {
         eprintln!("bald: missing internal make path");
         std::process::exit(126);
     };
-    let err = std::process::Command::new(&real)
+    let err = std::process::Command::new(real)
         .args(argv)
-        .env("MAKE", &real)
+        .env("MAKE", real)
         .env_remove(GCC_MAKE_WRAPPER)
         .env_remove(GCC_MAKE_REAL)
         .env_remove(GCC_MAKE_CRITICAL_CPUS)
         .env_remove(GCC_MAKE_OTHER_CPUS)
         .exec();
-    eprintln!("bald: cannot exec make {:?}: {err}", real);
+    eprintln!("bald: cannot exec make {real:?}: {err}");
     std::process::exit(127);
 }
 

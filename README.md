@@ -565,6 +565,11 @@ bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives
 
 `--stats` prints per-phase wall times to stderr.
 
+Environment controls are centralized and documented in
+[ENVIRONMENT.md](ENVIRONMENT.md). Supported controls, developer diagnostics,
+benchmark-only overrides, and private subprocess handshakes are kept
+separate there.
+
 ## Development
 
 ```

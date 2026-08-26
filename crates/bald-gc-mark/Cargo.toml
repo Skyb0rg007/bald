@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-env = { path = "../bald-env" }
 rayon.workspace = true
 bald-elf = { path = "../bald-elf" }
 bald-gc-pre = { path = "../bald-gc-pre" }

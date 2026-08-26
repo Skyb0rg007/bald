@@ -86,7 +86,7 @@ fn finish_bin(
     } = core;
     let relocatable = opts.relocatable;
     let build_id = opts.build_id.clone();
-    let fdbg = std::env::var_os("BALD_BIN_STATS").is_some();
+    let fdbg = bald_env::bin_stats();
     let mut ft0 = std::time::Instant::now();
     let mut fmark = |what: &str| {
         if fdbg {

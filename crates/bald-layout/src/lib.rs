@@ -191,7 +191,7 @@ fn build(
         merge_roots,
         folds,
     } = *inputs;
-    let dbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let dbg = bald_env::layout_stats();
     let mut t0 = std::time::Instant::now();
     let mut mark = |what: &str| {
         if dbg {

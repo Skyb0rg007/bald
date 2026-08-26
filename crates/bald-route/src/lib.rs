@@ -15,12 +15,10 @@ use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "bald.workload-shape";
 const SCHEMA_VERSION: u32 = 7;
-static ROUTE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PoolLifecycle {
@@ -47,7 +45,7 @@ impl PoolLifecycle {
 /// bootstrap control are both enabled. An invalid experimental control is a
 /// hard error instead of silently contaminating a labelled batch.
 pub fn pool_lifecycle() -> anyhow::Result<PoolLifecycle> {
-    match std::env::var_os("BALD_ROUTE_POOL_LIFECYCLE") {
+    match bald_env::route_pool_lifecycle() {
         None => Ok(PoolLifecycle::Fresh),
         Some(value) if value == "fresh" => Ok(PoolLifecycle::Fresh),
         Some(value) if value == "prewarmed" => Ok(PoolLifecycle::Prewarmed),
@@ -133,12 +131,7 @@ pub fn enabled() -> bool {
 }
 
 fn route_dir() -> Option<&'static Path> {
-    ROUTE_DIR
-        .get_or_init(|| {
-            let value = std::env::var_os("BALD_ROUTE_DIR")?;
-            (!value.is_empty()).then(|| PathBuf::from(value))
-        })
-        .as_deref()
+    bald_env::route_dir()
 }
 
 impl WorkloadRecord {
@@ -164,20 +157,15 @@ impl WorkloadRecord {
         }
         let (thread_source, requested_threads) = if let Some(n) = args.common.threads {
             ("argument", Some(n as u64))
-        } else if let Some(n) = std::env::var("RAYON_NUM_THREADS")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-        {
-            ("rayon_env", Some(n))
+        } else if let Some(n) = bald_env::rayon_threads() {
+            ("rayon_env", Some(n as u64))
         } else {
             ("automatic", None)
         };
         let (logical_per_core, performance_cores) = bald_pool::topology();
         Some(Self {
             dir,
-            workload_id: std::env::var("BALD_ROUTE_WORKLOAD_ID")
-                .ok()
-                .filter(|s| !s.is_empty()),
+            workload_id: bald_env::route_workload_id().map(str::to_owned),
             estimated_input_bytes,
             pool_lifecycle,
             intermediate_workers: None,

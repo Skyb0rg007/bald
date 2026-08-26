@@ -67,7 +67,7 @@ pub fn link(
     // BALD_STATS matches --stats, for links whose argv a build system owns
     // (the same escape hatch BALD_LAYOUT_STATS and BALD_GC_STATS provide).
     let mut timer = Timer::new(
-        args.common.stats || std::env::var_os("BALD_STATS").is_some(),
+        args.common.stats || bald_env::stats(),
         route::enabled(),
         &bald_input::ARENA_TOTAL,
     );
@@ -415,7 +415,7 @@ fn prepare_large_raw_archive(
         && args.gc_sections
         && !args.common.relocatable
         && rayon::current_num_threads() >= 8
-        && !std::env::var_os("BALD_GC_PIPELINE").is_some_and(|v| v == "0"))
+        && bald_env::gc_pipeline())
     .then(|| bald_gc::GcPipeline::new(raw.len()));
     let analyze = |idx: usize, obj: &'static input::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
@@ -472,7 +472,7 @@ fn prepare_large_raw_archive(
         write_extraction_reports(args, &live, &why_records, raw.len(), &name_of)
     })?;
     timer.phase("extract");
-    let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
+    let rdbg = bald_env::resolve_stats();
     let rt = std::time::Instant::now();
     let input::MaterializedInputs {
         files,
@@ -544,7 +544,7 @@ fn prepare_link_expanded(
     if let Some(record) = &mut route_record {
         timer.exclude(|| record.observe_expanded(&raw));
     }
-    if std::env::var_os("BALD_CACHE_STATS").is_some() {
+    if bald_env::cache_stats() {
         eprintln!(
             "cache: {} per-file table hits",
             bald_input::cache::lookup_counts().0
@@ -610,7 +610,7 @@ fn prepare_link_expanded(
         && args.gc_sections
         && !args.common.relocatable
         && rayon::current_num_threads() >= 8
-        && !std::env::var_os("BALD_GC_PIPELINE").is_some_and(|v| v == "0"))
+        && bald_env::gc_pipeline())
     .then(|| bald_gc::GcPipeline::new(loaded.len()));
     let analyze = |idx: usize, obj: &'static input::ObjectFile| {
         if let Some(mp) = merge_pipeline.as_ref() {
@@ -669,7 +669,7 @@ fn prepare_link_expanded(
         write_extraction_reports(args, &live, &why_records, loaded.len(), &name_of)
     })?;
     timer.phase("extract");
-    let rdbg = std::env::var_os("BALD_RESOLVE_STATS").is_some();
+    let rdbg = bald_env::resolve_stats();
     let rt = std::time::Instant::now();
     let input::MaterializedInputs {
         files,

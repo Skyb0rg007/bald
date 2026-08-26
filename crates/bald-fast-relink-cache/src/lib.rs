@@ -6,7 +6,7 @@
 
 macro_rules! fast_debug {
     ($($token:tt)*) => {
-        if std::env::var_os("BALD_PATCH_DEBUG").is_some() {
+        if bald_env::patch_debug() {
             eprintln!("bald-fast-debug: {}", format!($($token)*));
         }
     };
@@ -28,7 +28,7 @@ pub fn fast_relink(current_direct_inputs: &dyn Fn() -> Vec<&'static str>) -> Fas
     use FastVerdict::Full;
 
     fast_debug!("fast_relink: enter");
-    if std::env::var_os("BALD_NULL").is_some_and(|value| value == "0") {
+    if !bald_env::null_relinks() {
         return Full;
     }
     let Some(session) = session() else {

@@ -202,7 +202,7 @@ pub fn resolve_mid(
     phase1: Phase1,
     allow_multiple_def: bool,
 ) -> ResolveMid {
-    let dbg_stats = std::env::var_os("BALD_RESOLVE_STATS").is_some();
+    let dbg_stats = bald_env::resolve_stats();
     let mut t0 = std::time::Instant::now();
     let mut mark = |what: &str| {
         if dbg_stats {
@@ -898,7 +898,7 @@ fn diagnose_undefined(
 /// rebase the per-file indices, then bind DSO imports, linker-defined names,
 /// --defsym injections, and undefined-symbol diagnostics.
 pub fn resolve_finish(mid: ResolveMid, inputs: ResolveInputs<'_>) -> Result<Resolution> {
-    let dbg_stats = std::env::var_os("BALD_RESOLVE_STATS").is_some();
+    let dbg_stats = bald_env::resolve_stats();
     let mut t0 = std::time::Instant::now();
     let mut mark = |what: &str| {
         if dbg_stats {

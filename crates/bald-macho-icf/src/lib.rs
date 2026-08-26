@@ -475,7 +475,7 @@ pub fn compute_live(
     let mut work: Vec<(usize, usize)> = Vec::new();
     // Diagnostic only: BALD_WHYLIVE=<symbol> prints the chain of atoms that
     // kept <symbol> alive, back to the root that started it.
-    let why = std::env::var("BALD_WHYLIVE").ok();
+    let why = bald_env::macho_why_live();
     let mut parent: FxHashMap<(usize, usize), (usize, usize)> = FxHashMap::default();
     const ROOT: (usize, usize) = (usize::MAX, usize::MAX);
     let tracing = why.is_some();

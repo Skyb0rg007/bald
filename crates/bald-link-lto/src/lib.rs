@@ -86,7 +86,7 @@ fn select_archive_ir(
     let Some(live) = bald_resolve::select_live_raw(&raw, &args.undefined, &args.wrap) else {
         return (raw, None);
     };
-    if std::env::var_os("BALD_LTO_STATS").is_some() {
+    if bald_env::lto_stats() {
         let total = raw
             .iter()
             .filter(|unit| matches!(unit, RawInput::Lto(lto) if lto.lazy))
@@ -561,7 +561,7 @@ pub fn run(
     if lto_count == 0 {
         return Ok((raw, None, ExcludedLtoSymbols::default()));
     }
-    let stats = std::env::var_os("BALD_LTO_STATS").is_some();
+    let stats = bald_env::lto_stats();
     let PluginSetup {
         mut plugin,
         gcc: is_gcc_plugin,

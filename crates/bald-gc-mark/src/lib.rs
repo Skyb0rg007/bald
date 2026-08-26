@@ -106,7 +106,7 @@ pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [O
 /// Binning later filters the source section against final placements, after
 /// ICF has added its own discard decisions.
 pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
-    let dbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let dbg = bald_env::gc_stats();
     let t0 = std::time::Instant::now();
     let mut roots = Vec::with_capacity(pre.merge_refs.iter().map(|refs| refs.len()).sum());
     for (fi, refs) in pre.merge_refs.iter().enumerate() {
@@ -246,7 +246,7 @@ pub fn gc_early(
     pre: GcPre,
     entry: &str,
 ) -> GcEarly {
-    let gdbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let gdbg = bald_env::gc_stats();
     let t0 = std::time::Instant::now();
     let live = Live::new(files);
     let mut worklist: Vec<(u32, u32)> = Vec::new();
@@ -432,7 +432,7 @@ fn fde_fixpoint(
 /// in `gc_early`), so it runs CONCURRENTLY with `resolve_finish` — the
 /// drain's poorly-parallel frontier fills the merge's spare capacity.
 pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
-    let gdbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let gdbg = bald_env::gc_stats();
     let t0 = std::time::Instant::now();
     let GcEarly {
         pre,
@@ -464,7 +464,7 @@ pub fn gc_drain(early: &mut GcEarly, files: &[FileRef]) {
                     _ => None,
                 }
             };
-            let grouped = !std::env::var_os("BALD_FDE_GROUPS").is_some_and(|v| v == "0");
+            let grouped = bald_env::fde_groups();
             let r = arm_fdes(pre, grouped, &tof);
             if gdbg {
                 eprintln!("gc.arm_fdes: {:.3} ms", t.elapsed().as_secs_f64() * 1e3);
@@ -535,7 +535,7 @@ pub fn gc_finish(early: GcEarly, inputs: GcInputs<'_>) -> Option<Vec<MergeRoot>>
         keep_exported,
         script,
     } = inputs;
-    let gdbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let gdbg = bald_env::gc_stats();
     let t0 = std::time::Instant::now();
     // Resolve records the (rare) start/stop encapsulation globals as it
     // defines them, so this reads a short list instead of scanning every

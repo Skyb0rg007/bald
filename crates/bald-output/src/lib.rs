@@ -583,7 +583,7 @@ pub fn write(request: WriteRequest<'_>) -> Result<()> {
         debug_blobs,
         prepared_output,
     } = request;
-    let dbg = std::env::var_os("BALD_WRITE_STATS").is_some();
+    let dbg = bald_env::write_stats();
     let retained_merge_bytes = retained_merge_output_bytes(layout);
     let streaming_write = cfg!(target_os = "linux")
         && prepared_output.is_some()

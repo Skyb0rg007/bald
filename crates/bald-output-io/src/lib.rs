@@ -163,9 +163,7 @@ impl LayoutPrepopulate {
                 return Ok(None);
             }
         };
-        let workers = std::env::var("BALD_LAYOUT_PREPOPULATE_THREADS")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
+        let workers = bald_env::layout_prepopulate_threads()
             .unwrap_or(workers)
             .clamp(1, 32);
         let page_size = system_page_size();

@@ -746,10 +746,10 @@ pub fn session() -> Option<&'static CacheSession> {
 /// Call once, before input expansion. Never fails: a missing, torn, or
 /// mismatched cache file reads as absent.
 pub fn init_for_output(output: &std::path::Path, args_hash: u64, rename_args_hash: u64) {
-    let path = match std::env::var_os("BALD_CACHE") {
-        Some(v) if v == "0" || v == "off" => return,
-        Some(v) => PathBuf::from(v),
-        None => {
+    let path = match bald_env::cache() {
+        bald_env::CacheMode::Disabled => return,
+        bald_env::CacheMode::Path(path) => path.clone(),
+        bald_env::CacheMode::Default => {
             let mut s = output.as_os_str().to_owned();
             s.push(".bald-cache");
             PathBuf::from(s)

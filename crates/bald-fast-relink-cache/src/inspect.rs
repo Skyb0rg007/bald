@@ -41,7 +41,7 @@ pub(crate) fn inspect(
         fast_debug!("rehash cap exceeded");
         return None;
     }
-    let allow_patch = !std::env::var_os("BALD_PATCH").is_some_and(|value| value == "0");
+    let allow_patch = bald_env::patches();
 
     if positional_rename && candidates.len() > MAX_PATCH_FILES {
         inspect_bulk_rename(loaded, candidates, allow_patch)

@@ -173,7 +173,7 @@ fn select_live_inputs<T: ExtractionInput>(
     // entry, which is the only way to answer the question after the fact —
     // the queue itself holds hashes, deliberately.
     let want_why = why.is_some();
-    let xdbg = std::env::var_os("BALD_EXTRACT_STATS").is_some();
+    let xdbg = bald_env::extract_stats();
     let mut xt0 = std::time::Instant::now();
     let mut xmark = |what: &str| {
         if xdbg {

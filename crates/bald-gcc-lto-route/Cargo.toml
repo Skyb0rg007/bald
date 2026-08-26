@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-env = { path = "../bald-env" }
 bald-args-elf = { path = "../bald-args-elf" }
 libc.workspace = true
 memmap2.workspace = true

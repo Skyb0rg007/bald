@@ -28,7 +28,7 @@ pub fn start_layout_prepopulate(
     link_workers: usize,
 ) -> Result<Option<output::LayoutPrepopulate>> {
     input_storage::configure_random_mmap_input(false);
-    if std::env::var_os("BALD_WRITE_STATS").is_some() {
+    if bald_env::write_stats() {
         let sizes: Vec<u64> = args.common.inputs.iter().map(input_size_estimate).collect();
         let total = sizes.iter().copied().sum::<u64>();
         let head = sizes.iter().take(64).copied().sum::<u64>();
@@ -45,9 +45,7 @@ pub fn start_layout_prepopulate(
     if !cfg!(target_os = "linux") || args.common.relocatable {
         return Ok(None);
     }
-    let configured = std::env::var("BALD_LAYOUT_PREPOPULATE_MIB")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok());
+    let configured = bald_env::layout_prepopulate_mib();
     let mib = match configured {
         Some(0) => return Ok(None),
         Some(mib) => mib,
@@ -91,7 +89,7 @@ pub fn start_layout_prepopulate(
             }
         }
     };
-    if std::env::var_os("BALD_WRITE_STATS").is_some() {
+    if bald_env::write_stats() {
         eprintln!("layout.prepopulate-mib: {mib}");
     }
     // At this point the predicted mapping is large enough that output-order

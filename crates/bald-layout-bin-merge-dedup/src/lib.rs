@@ -38,7 +38,7 @@ pub fn prescan_merge(files: &[FileRef], pre: &PreClass) -> Result<Prescanned> {
     }
     // The gc path's merge work is the same scan+dedup bin_core does, but it
     // was unmarked, so on a gc link (every Rust link) the phase was invisible.
-    let dbg = std::env::var_os("BALD_BIN_STATS").is_some();
+    let dbg = bald_env::bin_stats();
     let t = std::time::Instant::now();
     let scanned = scan_merge_sections_dispatch(files, &merge_inputs)?;
     let st = t.elapsed();
@@ -79,7 +79,7 @@ pub fn prescan_merge_pipelined(
             }
         }
     }
-    let dbg = std::env::var_os("BALD_BIN_STATS").is_some();
+    let dbg = bald_env::bin_stats();
     let t = std::time::Instant::now();
     let scanned =
         scan_merge_sections_dispatch_pipelined(files, &merge_inputs, loaded_indices, pipeline)?;

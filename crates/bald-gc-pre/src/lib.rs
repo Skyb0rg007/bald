@@ -252,7 +252,7 @@ pub fn precompute(files: &[FileRef]) -> Result<GcPre> {
 }
 
 fn precompute_impl(files: &[FileRef], report_stats: bool) -> Result<GcPre> {
-    let dbg = report_stats && std::env::var_os("BALD_GC_STATS").is_some();
+    let dbg = report_stats && bald_env::gc_stats();
     let edge_capacity = std::sync::atomic::AtomicUsize::new(0);
     let edge_used = std::sync::atomic::AtomicUsize::new(0);
     // Everything here is a pure function of ONE input file (edges are
@@ -664,7 +664,7 @@ pub fn precompute_pipelined(
     file_indices: &[usize],
     pipeline: GcPipeline,
 ) -> Result<GcPre> {
-    let dbg = std::env::var_os("BALD_GC_STATS").is_some();
+    let dbg = bald_env::gc_stats();
     let t0 = std::time::Instant::now();
     debug_assert_eq!(files.len(), file_indices.len());
     let mut slots: Vec<Option<GcPre>> = pipeline

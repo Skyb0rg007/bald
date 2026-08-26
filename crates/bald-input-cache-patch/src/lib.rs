@@ -153,7 +153,7 @@ pub fn build_patch_file(
 ) -> Option<PatchFile> {
     macro_rules! rej {
         ($($t:tt)*) => {
-            if std::env::var_os("BALD_PATCH_DEBUG").is_some() {
+            if bald_env::patch_debug() {
                 eprintln!("bald-patch-debug [{}]: {}", c.path, format!($($t)*));
             }
         };

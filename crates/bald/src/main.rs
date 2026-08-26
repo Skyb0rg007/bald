@@ -175,8 +175,7 @@ fn main() {
     // deliberately starts at process entry. Without this offset the first
     // phase omitted argument parsing and other pre-fork CPU/fault work.
     #[cfg(unix)]
-    let capture_resources =
-        parsed.common.stats || std::env::var_os("BALD_STATS").is_some() || route::enabled();
+    let capture_resources = parsed.common.stats || bald_env::stats() || route::enabled();
     #[cfg(unix)]
     let pre_fork_usage = (parsed.common.fork && capture_resources).then(bald_timing::own_usage);
     #[cfg(windows)]
@@ -336,7 +335,7 @@ fn main() {
                 // reads as a 1.5-4.75 ms gap that does not exist. Difference
                 // the monotonic stamps, not the phase clock.
                 #[cfg(unix)]
-                if std::env::var_os("BALD_FORK_STATS").is_some() {
+                if bald_env::fork_stats() {
                     let mut ts = libc::timespec {
                         tv_sec: 0,
                         tv_nsec: 0,
@@ -425,7 +424,7 @@ fn link(
             // constructs it after this dispatch has already returned, which
             // made --stats a silent no-op on Mach-O.
             let mut timer = Timer::new(
-                args.common.stats || std::env::var_os("BALD_STATS").is_some(),
+                args.common.stats || bald_env::stats(),
                 false,
                 &bald_input_storage::ARENA_TOTAL,
             );

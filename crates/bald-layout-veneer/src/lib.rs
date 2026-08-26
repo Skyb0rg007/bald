@@ -32,10 +32,7 @@ pub const VENEER_SIZE: u64 = 16;
 /// The branch-reach limit. ±128 MB by default; an internal env override lets
 /// tests exercise the machinery on small binaries.
 pub fn range_limit() -> i64 {
-    match std::env::var("BALD_AARCH64_BRANCH_RANGE") {
-        Ok(v) => v.parse().unwrap_or(1 << 27),
-        Err(_) => 1 << 27,
-    }
+    bald_env::aarch64_branch_range()
 }
 
 /// The main executable output section (`.text`) — where islands are placed.

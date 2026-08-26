@@ -264,8 +264,9 @@ pub fn classify_all(
     script: Option<&bald_script::Sections>,
 ) -> Result<Option<PreClass>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
-    let forced = std::env::var("BALD_BIN_PATH").ok();
-    if total_sections < PARALLEL_BIN_SECTION_CUTOFF && forced.as_deref() != Some("parallel") {
+    if total_sections < PARALLEL_BIN_SECTION_CUTOFF
+        && bald_env::bin_path() != bald_env::BinPath::Parallel
+    {
         return Ok(None);
     }
     let per_file = par_collect_ok(

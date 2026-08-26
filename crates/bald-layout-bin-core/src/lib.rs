@@ -59,11 +59,10 @@ pub fn bin_core(
     // produce the same image byte for byte — that is the invariant the
     // parallel one is allowed to exist under — and a knob is how a test can
     // link the same inputs both ways and diff them.
-    let forced = std::env::var("BALD_BIN_PATH").ok();
-    let parallel = match forced.as_deref() {
-        Some("serial") => false,
-        Some("parallel") => true,
-        _ => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
+    let parallel = match bald_env::bin_path() {
+        bald_env::BinPath::Serial => false,
+        bald_env::BinPath::Parallel => true,
+        bald_env::BinPath::Automatic => total_sections >= PARALLEL_BIN_SECTION_CUTOFF,
     };
     // --unique gives matching sections an output section each, which the
     // chunked parallel walk (one chunk per output name) cannot express; the
@@ -75,7 +74,7 @@ pub fn bin_core(
         // order — intern each chunk's name, merge flags, align the chunk base
         // — so output-section numbering and every offset are identical to a
         // fully serial walk. Pass C scatters the final placements per file.
-        let dbg = std::env::var_os("BALD_BIN_STATS").is_some();
+        let dbg = bald_env::bin_stats();
         let mut t0 = std::time::Instant::now();
         let mut mark = |what: &str| {
             if dbg {

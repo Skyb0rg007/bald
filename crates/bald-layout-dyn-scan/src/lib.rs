@@ -61,7 +61,7 @@ pub fn scan_prepare(
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
     // This used to be the serial prefix of the relocation-scan arm after
     // bin_core. Keep its stages visible now that it overlaps binning.
-    let pdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let pdbg = bald_env::layout_stats();
     let mut pt0 = std::time::Instant::now();
     let mut pmark = |what: &str| {
         if pdbg {
@@ -469,7 +469,7 @@ pub fn scan_pre(
     prepared: Option<ScanPrepare>,
 ) -> Result<ScanPre> {
     let pic = opts.pie || opts.shared;
-    let pdbg = std::env::var_os("BALD_LAYOUT_STATS").is_some();
+    let pdbg = bald_env::layout_stats();
     let pt0 = std::time::Instant::now();
     let ScanPrepare {
         exports,

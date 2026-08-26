@@ -179,7 +179,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     if !reused
         && !prepared_covers_output
         && total_size >= LATE_FALLOCATE_MIN_BYTES
-        && !std::env::var_os("BALD_FALLOCATE").is_some_and(|value| value == "0")
+        && bald_env::fallocate()
     {
         let started = std::time::Instant::now();
         let result = unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, total_size as libc::off_t) };
@@ -218,9 +218,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     }
 
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let populate = POPULATE_AVAILABLE
-        && !streaming_write
-        && !std::env::var_os("BALD_POPULATE").is_some_and(|value| value == "0");
+    let populate = POPULATE_AVAILABLE && !streaming_write && bald_env::populate();
     let handle = populate.then(|| {
         let base = map.as_mut_ptr() as usize;
         let len = total_size as usize;

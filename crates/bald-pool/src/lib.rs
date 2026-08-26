@@ -63,10 +63,7 @@ use bald_pool_topology::{
 /// That makes a post-expand width sweep a real two-stage measurement instead
 /// of a counterfactual whose expansion cache state changed with every arm.
 pub fn route_bootstrap_threads() -> Option<usize> {
-    std::env::var("BALD_ROUTE_BOOTSTRAP_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|&value| value > 0)
+    bald_env::route_bootstrap_threads()
 }
 
 /// A default two-stage ELF execution plan selected before input expansion.
@@ -132,12 +129,8 @@ pub fn explicit_wide_route(
     if inputs < MIN_INPUTS {
         return None;
     }
-    let requested_workers = requested.or_else(|| {
-        std::env::var("RAYON_NUM_THREADS")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .filter(|&value| value > 0)
-    })?;
+    let requested_workers =
+        requested.or_else(|| bald_env::rayon_threads().filter(|&value| value > 0))?;
     let transition_floor = if inputs < LARGE_FAN_IN_INPUTS {
         MODERATE_WIDE_POOL
     } else {
@@ -307,7 +300,7 @@ pub fn automatic_route(
 /// pre-expansion estimator uses it only to avoid archive-rescue metadata probes
 /// when an explicit width will suppress automatic routing regardless.
 pub fn allows_automatic_route(requested: Option<usize>) -> bool {
-    requested.is_none() && std::env::var_os("RAYON_NUM_THREADS").is_none()
+    requested.is_none() && !bald_env::rayon_threads_configured()
 }
 
 /// Workers to run the parallel phases with.
@@ -315,11 +308,7 @@ pub fn threads(requested: Option<usize>) -> usize {
     if let Some(n) = requested {
         return n.max(1);
     }
-    if let Some(n) = std::env::var("RAYON_NUM_THREADS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-    {
+    if let Some(n) = bald_env::rayon_threads().filter(|&n| n > 0) {
         return n;
     }
     // Heterogeneous cores first: the count below would include the efficiency
@@ -501,7 +490,7 @@ pub fn install_sized(
     two_direct_files: bool,
     small_dynamic_link: bool,
 ) {
-    let explicit = requested.is_some() || std::env::var_os("RAYON_NUM_THREADS").is_some();
+    let explicit = requested.is_some() || bald_env::rayon_threads_configured();
     // Before the pool exists, so the workers inherit the mask. An explicit
     // worker count is a deliberate choice about how much machine to use, so
     // it suppresses the placement policy as well.
@@ -534,7 +523,7 @@ pub fn install_sized(
 }
 
 pub fn install(requested: Option<usize>) {
-    if requested.is_none() && std::env::var_os("RAYON_NUM_THREADS").is_none() {
+    if requested.is_none() && !bald_env::rayon_threads_configured() {
         pin_to_performance_cores();
     }
     let n = threads(requested);

@@ -44,9 +44,7 @@ pub fn finish_link_expanded(
         && !args.common.output.exists()
         && files.len() >= 256
         && total_file_bytes >= 96 << 20;
-    let configured_sparse = std::env::var("BALD_LATE_SPARSE_PREPOPULATE_MIB")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok());
+    let configured_sparse = bald_env::late_sparse_prepopulate_mib();
     let sparse_workers = rayon::current_num_threads().div_ceil(2).min(4);
     // COMDAT dedup runs after archive extraction (only live files may own a
     // group) but before resolution (discarded definitions must never enter
@@ -530,9 +528,9 @@ pub fn finish_link_expanded(
                 .get_or_insert_with(|| vec![false; files[f as usize].sections.len()])[s as usize] =
                 true;
         }
-        if rdbg || std::env::var_os("BALD_ICF_STATS").is_some() {
+        if rdbg || bald_env::icf_stats() {
             eprintln!("main.icf: {} sections folded", icf_folds.len());
-            if std::env::var_os("BALD_ICF_STATS").is_some() {
+            if bald_env::icf_stats() {
                 for &((f, s), (rf, rs)) in &icf_folds {
                     eprintln!(
                         "  fold {}:{} -> {}:{}",
@@ -617,7 +615,7 @@ pub fn finish_link_expanded(
         }
         None => None,
     };
-    if std::env::var_os("BALD_WRITE_STATS").is_some() {
+    if bald_env::write_stats() {
         eprintln!(
             "layout.sparse-prepopulate: files={} input_bytes={} live_bytes={} mib={:?} early_mib={:?}",
             files.len(),

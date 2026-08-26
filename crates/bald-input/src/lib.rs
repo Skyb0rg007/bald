@@ -497,7 +497,7 @@ fn expand_archive(
     } else {
         32
     };
-    let scan_rmeta = std::env::var_os("BALD_SCAN_RMETA").is_some_and(|value| value == "1");
+    let scan_rmeta = bald_env::scan_rmeta();
     let rust_rlib = path.ends_with(".rlib");
     members
         .into_par_iter()

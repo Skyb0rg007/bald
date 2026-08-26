@@ -514,7 +514,7 @@ fn scan_merge_sections<const SHARDS: usize, const OFFSETS: usize>(
     // fragment grammar are checked before an alias is accepted.
     const WHOLE_DEDUP_MIN_SECTIONS: usize = 2048;
     const WHOLE_DEDUP_BYTE_BUDGET: u64 = 1 << 20;
-    let stats = std::env::var_os("BALD_BIN_STATS").is_some();
+    let stats = bald_env::bin_stats();
     let enough_sections = merge_inputs.len() >= WHOLE_DEDUP_MIN_SECTIONS;
     let total_bytes: u64 = if enough_sections || stats {
         merge_inputs
@@ -651,7 +651,7 @@ fn scan_merge_sections_large_pipelined(
     if merge_inputs.len() >= 2048 && total_bytes <= (1 << 20) {
         return scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(files, merge_inputs);
     }
-    if std::env::var_os("BALD_BIN_STATS").is_some() {
+    if bald_env::bin_stats() {
         eprintln!(
             "merge.whole_dedup: 0/{} sections aliased ({:.1} MB, enabled=false)",
             merge_inputs.len(),

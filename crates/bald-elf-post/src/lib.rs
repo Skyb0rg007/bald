@@ -74,7 +74,7 @@ pub fn post_process_debug(args: &LinkArgs<'_>) -> Result<()> {
 }
 
 pub fn report_mem(tag: &str) {
-    if std::env::var_os("BALD_MEM").is_some() {
+    if bald_env::memory_stats() {
         let arena = bald_input_storage::ARENA_TOTAL.load(std::sync::atomic::Ordering::Relaxed);
         let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let get = |key: &str| {

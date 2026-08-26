@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-env = { path = "../bald-env" }
 anyhow.workspace = true
 libc.workspace = true
 memmap2.workspace = true
@@ -13,4 +14,3 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_SystemInformation",
 ] }
-
