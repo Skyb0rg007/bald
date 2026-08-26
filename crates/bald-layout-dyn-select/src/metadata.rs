@@ -1,0 +1,91 @@
+use rustc_hash::FxHashMap;
+
+use bald_elf::STT_NOTYPE;
+use bald_resolve::{Definition, Resolution};
+
+use crate::EffectiveDynamic;
+
+pub(super) fn effective_dynamic(
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution,
+    import_order: &[u32],
+    naked_dynamic_imports: &[u32],
+    retained_dsos: &[u32],
+) -> FxHashMap<u32, EffectiveDynamic> {
+    let mut effective = FxHashMap::default();
+    for &global_index in import_order.iter().chain(naked_dynamic_imports) {
+        if effective.contains_key(&global_index) {
+            continue;
+        }
+        let global = &resolution.globals[global_index as usize];
+        if !matches!(
+            global.def,
+            Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef
+        ) {
+            continue;
+        }
+        let original = original_metadata(global);
+        let selected = selected_metadata(dsos, global, retained_dsos);
+        if selected != original {
+            effective.insert(global_index, selected);
+        }
+    }
+    effective
+}
+
+fn original_metadata(global: &bald_resolve::Global) -> EffectiveDynamic {
+    match global.def {
+        Definition::Dynamic {
+            dso,
+            sym_type,
+            size,
+            ..
+        } => EffectiveDynamic {
+            dso,
+            sym_type,
+            size,
+        },
+        Definition::WeakUndef | Definition::DeferredUndef => EffectiveDynamic {
+            dso: bald_resolve::NO_DSO,
+            sym_type: global.unresolved_type(),
+            size: 0,
+        },
+        _ => unreachable!(),
+    }
+}
+
+fn selected_metadata(
+    dsos: &[bald_dynamic::SharedObject],
+    global: &bald_resolve::Global,
+    retained_dsos: &[u32],
+) -> EffectiveDynamic {
+    let definition = retained_dsos.iter().find_map(|&index| {
+        dsos[index as usize]
+            .defs
+            .get(global.name)
+            .map(|symbol| (index, *symbol))
+    });
+    if let Some((dso, symbol)) = definition {
+        return EffectiveDynamic {
+            dso,
+            sym_type: symbol.import_type(),
+            size: symbol.size,
+        };
+    }
+    let sym_type = retained_dsos
+        .iter()
+        .find_map(|&index| {
+            dsos[index as usize].refs.iter().find_map(|reference| {
+                (reference.kind != bald_dynamic::DsoRefKind::Needed
+                    && reference.name == global.name)
+                    .then_some(reference.sym_type)
+                    .filter(|sym_type| *sym_type != STT_NOTYPE)
+            })
+        })
+        .unwrap_or_else(|| global.unresolved_type());
+    EffectiveDynamic {
+        dso: bald_resolve::NO_DSO,
+        sym_type,
+        size: 0,
+    }
+}
