@@ -15,5 +15,6 @@ bald-output-apply-i386 = { path = "../bald-output-apply-i386" }
 bald-output-apply-riscv64 = { path = "../bald-output-apply-riscv64" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
+bald-output-apply-x86-64 = { path = "../bald-output-apply-x86-64" }
 bald-reloc = { path = "../bald-reloc" }
 bald-resolve = { path = "../bald-resolve" }

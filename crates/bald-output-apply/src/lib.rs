@@ -5,20 +5,19 @@ pub use bald_output_apply_i386 as i386;
 
 mod arch;
 mod merge;
-mod x86_64;
 
 use anyhow::{Result, bail};
 
 use bald_elf::*;
 use bald_input_types::ObjectFile;
-use bald_layout_types::{GotEntry, Layout};
+use bald_layout_types::Layout;
 use bald_output_apply_aarch64 as aarch64;
 pub use bald_output_apply_eh::write_eh_frame;
 use bald_output_apply_riscv64 as riscv64;
 pub use bald_output_apply_types::Job;
 pub use bald_output_apply_util::{check_i32, reloc_width, write32, write64};
 use bald_output_apply_util::{write32_at_off, write64_at_off};
-use bald_reloc::got_target;
+use bald_output_apply_x86_64 as x86_64;
 use bald_resolve::Resolution;
 
 use merge::MergeState;
@@ -44,30 +43,6 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
         String::from_utf8_lossy(obj.sym_name(&obj.symbols[sym_idx])),
         what
     )
-}
-
-/// Byte offset within `.got` of a symbol's `Addr` slot — the target of a plain
-/// GOTPCREL/GOT64 indirection. Globals (the overwhelming majority) resolve
-/// through the precomputed gidx-indexed table with a single load; locals fall
-/// back to the `GotEntry` hash. Equivalent to
-/// `offset_of(Addr(got_target(..)))`, which the fallback preserves exactly.
-#[inline]
-pub(crate) fn got_addr_offset(
-    file: u32,
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    layout: &Layout,
-    sym_idx: usize,
-) -> Result<u64> {
-    if sym_idx >= obj.first_global {
-        let gidx = resolution.file_globals[file as usize][sym_idx - obj.first_global];
-        let off = layout.got_addr_off_global[gidx as usize];
-        if off != u32::MAX {
-            return Ok(off as u64);
-        }
-    }
-    let t = got_target(file, obj, resolution, sym_idx as u32)?;
-    Ok(layout.got.offset_of(GotEntry::Addr(t)))
 }
 
 /// `src` is the section's pristine input bytes (the caller already has them

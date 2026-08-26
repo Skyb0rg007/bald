@@ -1803,6 +1803,7 @@ dependencies = [
  "bald-output-apply-riscv64",
  "bald-output-apply-types",
  "bald-output-apply-util",
+ "bald-output-apply-x86-64",
  "bald-reloc",
  "bald-resolve",
  "rustc-hash",
@@ -1860,6 +1861,20 @@ name = "bald-output-apply-util"
 version = "0.1.0"
 dependencies = [
  "bald-elf",
+]
+
+[[package]]
+name = "bald-output-apply-x86-64"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-apply-types",
+ "bald-output-apply-util",
+ "bald-reloc",
+ "bald-resolve",
 ]
 
 [[package]]
