@@ -1229,10 +1229,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf",
- "bald-layout-bin",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-state",
+ "bald-layout-script-walk",
  "bald-layout-types",
  "bald-script",
  "rustc-hash",
@@ -1255,6 +1255,21 @@ version = "0.1.0"
 dependencies = [
  "bald-elf",
  "bald-layout-merge-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-script-walk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf",
+ "bald-layout-bin",
+ "bald-layout-script-order",
+ "bald-layout-script-output",
+ "bald-layout-script-state",
+ "bald-layout-types",
+ "bald-script",
  "rustc-hash",
 ]
 

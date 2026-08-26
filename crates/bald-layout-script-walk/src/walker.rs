@@ -1,0 +1,537 @@
+use std::cell::{Cell, RefCell};
+
+use anyhow::{Result, bail};
+use bald_elf::{SHF_TLS, SHT_NOBITS};
+use bald_layout_script_order::align_up;
+use bald_layout_script_output::{match_cmd, region_fits};
+use bald_layout_script_state::{Event, LayoutEnv, PassInputs, PassResult, Region};
+use bald_layout_types::{OutputSection, Placement, ReplayOut};
+use bald_script::{Command, Expr, SecCommand, Sections};
+use rustc_hash::FxHashMap;
+
+use crate::{events, replay, segments};
+
+type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
+
+#[derive(Default)]
+struct Overlay {
+    group: Option<u32>,
+    vma: u64,
+    lma: u64,
+    end: u64,
+}
+
+pub struct Walker<'pass, 'script, 'out> {
+    outsecs: &'out mut [OutputSection],
+    placements: &'out mut [&'static mut [Placement]],
+    inputs: &'pass PassInputs<'script>,
+    body_assignments: FxHashMap<u32, BodyAssignment<'script>>,
+    symbols: FxHashMap<Vec<u8>, u64>,
+    replay: Vec<ReplayOut>,
+    local_dots: FxHashMap<u32, u64>,
+    commons_base: Option<(u32, u64)>,
+    relro_end: Cell<Option<(u64, u64)>>,
+    data_segment: Cell<Option<u64>>,
+    placed: Vec<bool>,
+    regions: Vec<Region>,
+    assertion_failures: RefCell<Vec<String>>,
+    empty_body_symbols: FxHashMap<Vec<u8>, u64>,
+    dot: u64,
+    lma_delta: u64,
+    lma_delta_region: Option<usize>,
+    current_region: Option<usize>,
+    overlay: Overlay,
+}
+
+impl<'pass, 'script, 'out> Walker<'pass, 'script, 'out> {
+    pub fn new(
+        outsecs: &'out mut [OutputSection],
+        placements: &'out mut [&'static mut [Placement]],
+        inputs: &'pass PassInputs<'script>,
+    ) -> Result<Self> {
+        let sections = inputs.layout.sections;
+        let body_assignments = sections
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Output(output) => Some(&output.body),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|command| match command {
+                SecCommand::Assign(assignment) => Some((
+                    assignment.id,
+                    (
+                        (!assignment.is_dot()).then(|| assignment.name.clone().into_bytes()),
+                        &assignment.expr,
+                    ),
+                )),
+                _ => None,
+            })
+            .collect();
+        Ok(Self {
+            regions: initialize_regions(sections, inputs.layout.page)?,
+            body_assignments,
+            symbols: FxHashMap::default(),
+            replay: Vec::new(),
+            local_dots: FxHashMap::default(),
+            commons_base: None,
+            relro_end: Cell::new(None),
+            data_segment: Cell::new(None),
+            placed: vec![false; outsecs.len()],
+            assertion_failures: RefCell::new(Vec::new()),
+            empty_body_symbols: FxHashMap::default(),
+            dot: inputs.layout.base,
+            lma_delta: 0,
+            lma_delta_region: None,
+            current_region: None,
+            overlay: Overlay::default(),
+            outsecs,
+            placements,
+            inputs,
+        })
+    }
+
+    pub fn run(mut self) -> Result<PassResult> {
+        let events = events::build(
+            self.inputs.layout.sections,
+            self.inputs.layout.order,
+            self.outsecs,
+            self.inputs.anchors,
+        );
+        for event in events {
+            self.handle_event(event)?;
+        }
+        Ok(self.finish())
+    }
+
+    fn handle_event(&mut self, event: Event) -> Result<()> {
+        match event {
+            Event::Command(index) => self.handle_command(index),
+            Event::Section(index, _) if !self.inputs.assign_addresses => {
+                self.read_placed_section(index)
+            }
+            Event::Section(index, command) => self.place_section(index, command),
+        }
+    }
+
+    fn handle_command(&mut self, index: usize) -> Result<()> {
+        match &self.inputs.layout.sections.commands[index] {
+            Command::Assign(assignment) => {
+                if assignment.provide
+                    && !self
+                        .inputs
+                        .layout
+                        .provided_symbols
+                        .contains(assignment.name.as_bytes())
+                {
+                    return Ok(());
+                }
+                let value = self.eval(&assignment.expr, self.dot)?;
+                if assignment.is_dot() {
+                    self.dot = value;
+                } else {
+                    self.symbols
+                        .insert(assignment.name.clone().into_bytes(), value);
+                }
+            }
+            Command::Assert(expression, message) => {
+                if self.eval(expression, self.dot)? == 0 {
+                    self.assertion_failures.borrow_mut().push(message.clone());
+                }
+            }
+            Command::Output(output) => {
+                for command in &output.body {
+                    if let SecCommand::Assign(assignment) = command
+                        && !assignment.is_dot()
+                        && !(assignment.provide
+                            && !self
+                                .inputs
+                                .layout
+                                .provided_symbols
+                                .contains(assignment.name.as_bytes()))
+                    {
+                        let value = self.eval(&assignment.expr, self.dot)?;
+                        self.symbols
+                            .insert(assignment.name.clone().into_bytes(), value);
+                    }
+                }
+            }
+            Command::Discard(_) => {}
+        }
+        Ok(())
+    }
+
+    fn read_placed_section(&mut self, section: usize) -> Result<()> {
+        let commands = &self.inputs.layout.sections.commands;
+        if let Some(Command::Output(output)) =
+            commands.get(match_cmd(commands, self.outsecs[section].name))
+            && (output.has_fixed_addr()
+                || output.region.is_some()
+                || output.lma_region.is_some()
+                || output.at.is_some())
+        {
+            bail!(
+                "linker script: {} asks for an address of its own, which an INSERT script cannot give it — the sections around it are placed by the ordinary layout",
+                output.name
+            );
+        }
+        let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
+        self.dot = address;
+        self.placed[section] = true;
+        self.write_body_symbols(section, match_cmd(commands, self.outsecs[section].name))?;
+        if !(self.outsecs[section].flags & SHF_TLS != 0
+            && self.outsecs[section].sh_type == SHT_NOBITS)
+        {
+            self.dot = address + size;
+        }
+        Ok(())
+    }
+
+    fn place_section(&mut self, section: usize, command: usize) -> Result<()> {
+        let (declared_align, vma_region) = self.place_vma(section, command)?;
+        self.replay_body(section)?;
+        self.write_body_symbols(section, command)?;
+        self.place_lma(section, command, declared_align, vma_region)
+    }
+
+    fn place_vma(&mut self, section: usize, command: usize) -> Result<(u64, Option<usize>)> {
+        let script = self.inputs.layout.sections;
+        let mut align = self.outsecs[section].align.max(1);
+        let mut declared_align = 1;
+        let vma_region;
+        if let Some(Command::Output(output)) = script.commands.get(command) {
+            if let Some(address) = &output.addr {
+                self.dot = self.eval(address, self.dot)?;
+                vma_region = output
+                    .region
+                    .as_deref()
+                    .map(|name| region_index(script, &self.regions, name))
+                    .transpose()?;
+            } else if output.overlay.is_some() && self.overlay.group == output.overlay {
+                self.dot = self.overlay.vma;
+                vma_region = None;
+            } else if let Some(name) = &output.region {
+                let index = region_index(script, &self.regions, name)?;
+                self.dot = self.regions[index].cursor;
+                vma_region = Some(index);
+            } else {
+                vma_region = self.current_region;
+            }
+            for expression in output.alignments() {
+                declared_align = declared_align.max(self.eval(expression, self.dot)?.max(1));
+            }
+            align = align.max(declared_align);
+            self.outsecs[section].align = align;
+        } else {
+            vma_region = self.current_region;
+        }
+        self.dot = align_up(self.dot, align);
+        self.outsecs[section].addr = self.dot;
+        self.placed[section] = true;
+        Ok((declared_align, vma_region))
+    }
+
+    fn replay_body(&mut self, section: usize) -> Result<()> {
+        let Some(plan) = self
+            .inputs
+            .plans
+            .iter()
+            .find(|plan| plan.out_sec == section as u32)
+        else {
+            return Ok(());
+        };
+        let section_address = self.outsecs[section].addr;
+        let mut eval_error = None;
+        let mut body_symbols = FxHashMap::default();
+        let body_assignments = &self.body_assignments;
+        let symbols = &self.symbols;
+        let assertion_failures = &self.assertion_failures;
+        let outsecs = &*self.outsecs;
+        let placed = &self.placed;
+        let regions = &self.regions;
+        let inputs = self.inputs;
+        let relro_end = &self.relro_end;
+        let data_segment = &self.data_segment;
+        let output;
+        {
+            let mut set_dot = |id: u32, dot: u64| -> Option<u64> {
+                let (name, expression) = body_assignments.get(&id)?;
+                let environment = LayoutEnv {
+                    sc: inputs.layout.sections,
+                    dot,
+                    syms: symbols,
+                    body: &body_symbols,
+                    asserts: Some(assertion_failures),
+                    outsecs,
+                    placed,
+                    regions,
+                    prev: inputs.previous_sections,
+                    objsyms: inputs.layout.object_symbols,
+                    relro_end,
+                    dataseg: data_segment,
+                    prev_relro_len: inputs.previous_relro_len,
+                    headers_size: inputs.headers_size,
+                    page: inputs.layout.page,
+                };
+                let value = match bald_script::eval(expression, &environment) {
+                    Ok(value) => value,
+                    Err(message) => {
+                        eval_error = Some(message);
+                        return None;
+                    }
+                };
+                match name {
+                    None => Some(value),
+                    Some(name) => {
+                        body_symbols.insert(name.clone(), value);
+                        None
+                    }
+                }
+            };
+            output = bald_layout_bin::replay_script_section(
+                plan,
+                section_address,
+                self.placements,
+                Some(&mut set_dot),
+            );
+        }
+        if let Some(message) = eval_error {
+            bail!("linker script: {message}");
+        }
+        if let Some((_, from, to)) = output.moved_back {
+            bail!(
+                "linker script: {}: `.` moved backwards, from {from:#x} to {to:#x}",
+                String::from_utf8_lossy(self.outsecs[section].name)
+            );
+        }
+        self.outsecs[section].size = output.size;
+        self.local_dots
+            .extend(output.dots.iter().map(|&(id, _, offset)| (id, offset)));
+        if let Some(base) = output.commons_base {
+            self.commons_base = Some((section as u32, base));
+        }
+        self.replay.push(output);
+        Ok(())
+    }
+
+    fn write_body_symbols(&mut self, section: usize, command: usize) -> Result<()> {
+        let Some(Command::Output(output)) = self.inputs.layout.sections.commands.get(command)
+        else {
+            return Ok(());
+        };
+        let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
+        for command in &output.body {
+            if let SecCommand::Assign(assignment) = command
+                && !assignment.is_dot()
+            {
+                let offset = self
+                    .local_dots
+                    .get(&assignment.id)
+                    .or_else(|| self.inputs.dots.get(&assignment.id))
+                    .copied()
+                    .unwrap_or(size);
+                let value = self.eval(&assignment.expr, address + offset)?;
+                self.symbols
+                    .insert(assignment.name.clone().into_bytes(), value);
+            }
+        }
+        Ok(())
+    }
+
+    fn place_lma(
+        &mut self,
+        section: usize,
+        command: usize,
+        declared_align: u64,
+        vma_region: Option<usize>,
+    ) -> Result<()> {
+        let script = self.inputs.layout.sections;
+        let output = script
+            .commands
+            .get(command)
+            .and_then(|command| match command {
+                Command::Output(output) => Some(output),
+                _ => None,
+            });
+        let (address, size) = (self.outsecs[section].addr, self.outsecs[section].size);
+        let nobits = self.outsecs[section].sh_type == SHT_NOBITS;
+        let overlay_group = output.and_then(|output| output.overlay);
+        if vma_region != self.lma_delta_region {
+            self.lma_delta = 0;
+            self.lma_delta_region = vma_region;
+        }
+        let mut lma_region = None;
+        let lma = if overlay_group.is_some() && overlay_group == self.overlay.group {
+            self.overlay.lma
+        } else if let Some(expression) = output.and_then(|output| output.at.as_ref()) {
+            self.eval(expression, address)?
+        } else if let Some(name) = output.and_then(|output| output.lma_region.as_deref()) {
+            let index = region_index(script, &self.regions, name)?;
+            lma_region = Some(index);
+            align_up(self.regions[index].cursor, declared_align)
+        } else {
+            address.wrapping_add(self.lma_delta)
+        };
+        self.outsecs[section].lma = lma;
+        self.lma_delta = lma.wrapping_sub(address);
+        if let Some(index) = lma_region
+            && !nobits
+        {
+            self.regions[index].cursor = lma + size;
+            region_fits(&self.regions[index], self.outsecs[section].name)?;
+        }
+        self.current_region = vma_region;
+        if let Some(index) = vma_region {
+            let region = &self.regions[index];
+            if address < region.origin || address > region.origin + region.length {
+                bail!(
+                    "linker script: address {address:#x} of section `{}' is not within region `{}'",
+                    String::from_utf8_lossy(self.outsecs[section].name),
+                    region.name
+                );
+            }
+            self.regions[index].cursor = self.regions[index].cursor.max(address + size);
+            region_fits(&self.regions[index], self.outsecs[section].name)?;
+        }
+        self.advance_dot(overlay_group, address, lma, size, section);
+        Ok(())
+    }
+
+    fn advance_dot(
+        &mut self,
+        overlay_group: Option<u32>,
+        address: u64,
+        lma: u64,
+        size: u64,
+        section: usize,
+    ) {
+        let advances = !(self.outsecs[section].flags & SHF_TLS != 0
+            && self.outsecs[section].sh_type == SHT_NOBITS);
+        match overlay_group {
+            Some(group) => {
+                if self.overlay.group != Some(group) {
+                    self.overlay.group = Some(group);
+                    self.overlay.vma = address;
+                    self.overlay.end = address;
+                }
+                self.overlay.lma = lma + size;
+                self.overlay.end = self.overlay.end.max(address + size);
+                if advances {
+                    self.dot = self.overlay.end;
+                }
+            }
+            None => {
+                self.overlay.group = None;
+                if advances {
+                    self.dot = address + size;
+                }
+            }
+        }
+    }
+
+    fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
+        bald_script::eval(expression, &self.environment(dot, &self.empty_body_symbols))
+            .map_err(|message| anyhow::anyhow!("linker script: {message}"))
+    }
+
+    fn environment<'a>(&'a self, dot: u64, body: &'a FxHashMap<Vec<u8>, u64>) -> LayoutEnv<'a> {
+        LayoutEnv {
+            sc: self.inputs.layout.sections,
+            dot,
+            syms: &self.symbols,
+            body,
+            asserts: Some(&self.assertion_failures),
+            outsecs: self.outsecs,
+            placed: &self.placed,
+            regions: &self.regions,
+            prev: self.inputs.previous_sections,
+            objsyms: self.inputs.layout.object_symbols,
+            relro_end: &self.relro_end,
+            dataseg: &self.data_segment,
+            prev_relro_len: self.inputs.previous_relro_len,
+            headers_size: self.inputs.headers_size,
+            page: self.inputs.layout.page,
+        }
+    }
+
+    fn finish(self) -> PassResult {
+        let replayed = replay::collect(self.replay, self.outsecs, self.commons_base);
+        let spent = self
+            .regions
+            .iter()
+            .map(|region| {
+                (
+                    region.name.clone(),
+                    region.origin,
+                    region.length,
+                    region.cursor - region.origin,
+                )
+            })
+            .collect();
+        if !self.inputs.assign_addresses {
+            return (
+                Vec::new(),
+                0,
+                0,
+                self.symbols,
+                None,
+                replayed,
+                spent,
+                self.assertion_failures.into_inner(),
+            );
+        }
+        let (segments, offset, image_end) = segments::layout(
+            self.outsecs,
+            self.inputs.layout.order,
+            self.inputs.headers_size,
+            self.inputs.layout.base,
+            self.inputs.layout.page,
+        );
+        let relro = match (self.data_segment.get(), self.relro_end.get()) {
+            (Some(start), Some((raw, end))) => Some((start, raw, end)),
+            _ => None,
+        };
+        (
+            segments,
+            offset,
+            image_end,
+            self.symbols,
+            relro,
+            replayed,
+            spent,
+            self.assertion_failures.into_inner(),
+        )
+    }
+}
+
+fn initialize_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
+    let environment = bald_script::ConstEnv {
+        max_page_size: page,
+        common_page_size: 0x1000,
+    };
+    sections
+        .regions()
+        .iter()
+        .map(|region| {
+            let origin = bald_script::eval(&region.origin, &environment)
+                .map_err(|message| anyhow::anyhow!("memory region `{}`: {message}", region.name))?;
+            let length = bald_script::eval(&region.length, &environment)
+                .map_err(|message| anyhow::anyhow!("memory region `{}`: {message}", region.name))?;
+            Ok(Region {
+                name: region.name.clone(),
+                origin,
+                length,
+                cursor: origin,
+            })
+        })
+        .collect()
+}
+
+fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Result<usize> {
+    let resolved = sections.region_of(name);
+    regions
+        .iter()
+        .position(|region| region.name == resolved)
+        .ok_or_else(|| anyhow::anyhow!("linker script: no memory region `{name}`"))
+}
