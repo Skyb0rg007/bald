@@ -1,22 +1,8 @@
 //! Link-phase timing, resource accounting, and Chrome trace output.
 
 use anyhow::{Context, Result};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-
-/// Wall clock at process entry. `--stats` reports everything before the
-/// first phase as `startup`, which is otherwise invisible.
-static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-
-/// Start the process-relative wall clock.
-pub fn mark_start() {
-    let _ = START.set(Instant::now());
-}
-
-/// Wall time since [`mark_start`].
-pub fn elapsed_since_start() -> Duration {
-    START.get().copied().unwrap_or_else(Instant::now).elapsed()
-}
 
 /// One measured link phase.
 #[derive(Clone)]
@@ -58,11 +44,6 @@ struct ResourceUsage {
     own: Usage,
     children: Usage,
 }
-
-/// Resource work done by the original coordinator before it forked the link
-/// child. The child inherits this value in memory, while its kernel rusage
-/// counters restart at zero.
-static PRE_FORK_USAGE: std::sync::OnceLock<Usage> = std::sync::OnceLock::new();
 
 /// CPU and faults charged so far to either this process or its reaped
 /// descendants. GCC's LTO plugin runs its backend in child processes; looking
@@ -137,11 +118,6 @@ pub fn own_usage() -> Usage {
     usage(USAGE_SELF)
 }
 
-/// Carry a pre-fork coordinator snapshot into the link child.
-pub fn set_pre_fork_usage(usage: Usage) {
-    let _ = PRE_FORK_USAGE.set(usage);
-}
-
 /// CPU seconds consumed by the current process.
 pub fn process_cpu_secs() -> f64 {
     usage(USAGE_SELF).cpu_secs
@@ -155,11 +131,16 @@ fn resource_usage() -> ResourceUsage {
 }
 
 impl Timer {
-    pub fn new(print: bool, capture: bool, arena_total: &'static AtomicUsize) -> Self {
-        let now = START.get().copied().unwrap_or_else(Instant::now);
-        let trace = TRACING.load(Ordering::Relaxed);
+    pub fn new(
+        print: bool,
+        capture: bool,
+        trace: bool,
+        start: Instant,
+        pre_fork_usage: Option<Usage>,
+        arena_total: &'static AtomicUsize,
+    ) -> Self {
         // Kernel resource counters start at exec (and therefore include the
-        // loader/pre-main work that START's wall clock cannot observe). In a
+        // loader/pre-main work that `start`'s wall clock cannot observe). In a
         // forked link they restart in the child, so a negative baseline adds
         // coordinator work through the snapshot immediately before fork to
         // phase one. The record explicitly excludes the coordinator after
@@ -167,7 +148,7 @@ impl Timer {
         // second parent-to-child accounting pipe on a diagnostic-only path.
         let mut last_usage = ResourceUsage::default();
         if (print || capture || trace)
-            && let Some(startup) = PRE_FORK_USAGE.get()
+            && let Some(startup) = pre_fork_usage
         {
             last_usage.own.cpu_secs = -startup.cpu_secs;
             last_usage.own.minor_faults = -startup.minor_faults;
@@ -176,8 +157,8 @@ impl Timer {
             print,
             capture,
             trace,
-            start: now,
-            last: now,
+            start,
+            last: start,
             last_usage,
             last_arena: 0,
             samples: Vec::new(),
@@ -229,19 +210,7 @@ impl Timer {
                     );
                 }
             }
-            if self.trace {
-                trace_record(PhaseSample {
-                    name: name.to_owned(),
-                    wall_ns: wall_duration_ns(now.duration_since(self.last)),
-                    cpu_ns: (cpu * 1e9) as u64,
-                    child_cpu_ns: (child_cpu * 1e9) as u64,
-                    minor_faults: faults as u64,
-                    child_minor_faults: child_faults as u64,
-                    arena_bytes: arena.saturating_sub(self.last_arena) as u64,
-                    total_wall_ns: wall_duration_ns(total),
-                });
-            }
-            if self.capture {
+            if self.capture || self.trace {
                 self.samples.push(PhaseSample {
                     name: name.to_owned(),
                     wall_ns: wall_duration_ns(now.duration_since(self.last)),
@@ -290,25 +259,14 @@ impl Timer {
     }
 }
 
-/// `--time-trace`. The phases a `--stats` run prints are exactly the spans a
-/// trace viewer wants; recording them globally keeps every exit path covered
-/// by one writer.
-static TRACING: AtomicBool = AtomicBool::new(false);
-static TRACE: std::sync::Mutex<Vec<PhaseSample>> = std::sync::Mutex::new(Vec::new());
-
-pub fn enable_trace() {
-    TRACING.store(true, Ordering::Relaxed);
-}
-
-fn trace_record(sample: PhaseSample) {
-    TRACE.lock().unwrap_or_else(|p| p.into_inner()).push(sample);
-}
-
 /// Write Chrome Trace Event JSON, as consumed by Chrome, Perfetto, speedscope,
 /// and lld-compatible `--time-trace` tooling.
-pub fn write_time_trace(path: &std::path::Path, granularity_us: u64) -> Result<()> {
+pub fn write_time_trace(
+    path: &std::path::Path,
+    granularity_us: u64,
+    samples: &[PhaseSample],
+) -> Result<()> {
     use std::io::Write as _;
-    let samples = std::mem::take(&mut *TRACE.lock().unwrap_or_else(|p| p.into_inner()));
     let pid = std::process::id();
     let epoch_us = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -339,7 +297,7 @@ pub fn write_time_trace(path: &std::path::Path, granularity_us: u64) -> Result<(
             "{{\"pid\":{pid},\"tid\":{pid},\"ph\":\"X\",\"ts\":0,\"dur\":{total_us},\"name\":\"link\"}}"
         ),
     )?;
-    for s in &samples {
+    for s in samples {
         let dur_us = s.wall_ns / 1000;
         if dur_us < granularity_us {
             continue;

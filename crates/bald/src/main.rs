@@ -14,7 +14,7 @@ static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 use anyhow::Result;
 fn main() {
     lto::maybe_run_gcc_make_wrapper();
-    bald_timing::mark_start();
+    let timing_start = std::time::Instant::now();
     // glibc serves every allocation past 128KB with a fresh mmap and
     // munmaps it on free — each table the link builds is faulted in page by
     // page and then, on kernels with init_on_free, zeroed again on release,
@@ -77,10 +77,6 @@ fn main() {
                 .map(|(_, to)| to.clone())
         }))
     };
-    // --time-trace: arm the phase recorder before any Timer is built.
-    if parsed.common.time_trace.is_some() {
-        bald_timing::enable_trace();
-    }
     // Rust gives every codegen object a fresh hash-bearing path after an
     // edit. Keep a second command identity which replaces only DIRECT input
     // path tokens with an impossible UTF-8 marker. The cache still proves
@@ -172,7 +168,8 @@ fn main() {
     // deliberately starts at process entry. Without this offset the first
     // phase omitted argument parsing and other pre-fork CPU/fault work.
     #[cfg(unix)]
-    let capture_resources = parsed.common.stats || route::enabled();
+    let capture_resources =
+        parsed.common.stats || route::enabled() || parsed.common.time_trace.is_some();
     #[cfg(unix)]
     let pre_fork_usage = (parsed.common.fork && capture_resources).then(bald_timing::own_usage);
     #[cfg(windows)]
@@ -185,11 +182,15 @@ fn main() {
     } else {
         None
     };
-    if done_fd.is_some()
-        && let Some(startup) = pre_fork_usage
-    {
-        bald_timing::set_pre_fork_usage(startup);
-    }
+    let pre_fork_usage = done_fd.is_some().then_some(pre_fork_usage).flatten();
+    let mut timer = Timer::new(
+        parsed.common.stats,
+        route::enabled(),
+        parsed.common.time_trace.is_some(),
+        timing_start,
+        pre_fork_usage,
+        &bald_input_storage::ARENA_TOTAL,
+    );
     // After the fork (threads do not survive it), before any rayon use.
     //
     // Building the pool costs ~0.25 ms plus ~25 us per thread, and on a null
@@ -290,6 +291,7 @@ fn main() {
         &diagnostics,
         &deferred_unlinks,
         &parsed,
+        &mut timer,
         input_format,
         defer_pool,
         input_estimate,
@@ -298,7 +300,9 @@ fn main() {
     ) {
         Ok(()) => {
             let dependencies = input_context.dependencies();
-            if let Err(e) = write_side_reports(&diagnostics, &parsed, &argv, &dependencies) {
+            if let Err(e) =
+                write_side_reports(&diagnostics, &parsed, &argv, &dependencies, timer.samples())
+            {
                 eprintln!("bald: {e:#}");
                 std::process::exit(1);
             }
@@ -357,7 +361,9 @@ fn main() {
             // elsewhere, so the tar and the trace are written before the
             // error takes the process down.
             let dependencies = input_context.dependencies();
-            if let Err(side) = write_side_reports(&diagnostics, &parsed, &argv, &dependencies) {
+            if let Err(side) =
+                write_side_reports(&diagnostics, &parsed, &argv, &dependencies, timer.samples())
+            {
                 eprintln!("bald: {side:#}");
             }
             for p in deferred_unlinks.take() {
@@ -373,6 +379,7 @@ fn link(
     diagnostics: &args::Diagnostics,
     deferred_unlinks: &output::DeferredUnlinks,
     args: &args::Args,
+    timer: &mut Timer,
     input_format: InputFormat,
     defer_pool: bool,
     input_estimate: Option<bald_elf_driver::InputEstimate>,
@@ -404,10 +411,6 @@ fn link(
             if defer_pool {
                 pool::install(args.common.threads);
             }
-            // The timer has to be built HERE, not below: the ELF path
-            // constructs it after this dispatch has already returned, which
-            // made --stats a silent no-op on Mach-O.
-            let mut timer = Timer::new(args.common.stats, false, &bald_input_storage::ARENA_TOTAL);
             return bald_macho_driver::link(
                 input_context,
                 diagnostics,
@@ -429,7 +432,7 @@ fn link(
                     why_load: args.macho.why_load,
                     options: &args.macho,
                 },
-                &mut timer,
+                timer,
             );
         }
         InputFormat::Coff => {
@@ -465,6 +468,7 @@ fn link(
         diagnostics,
         deferred_unlinks,
         &elf_args,
+        timer,
         defer_pool,
         input_estimate,
         route_bootstrap_workers,
@@ -480,9 +484,10 @@ fn write_side_reports(
     args: &args::Args,
     argv: &[&'static str],
     dependencies: &[std::path::PathBuf],
+    phases: &[bald_timing::PhaseSample],
 ) -> Result<()> {
     if let Some(path) = &args.common.time_trace {
-        bald_timing::write_time_trace(path, args.common.time_trace_granularity)?;
+        bald_timing::write_time_trace(path, args.common.time_trace_granularity, phases)?;
     }
     if let Some(path) = &args.common.reproduce {
         bald_reproduce::write(

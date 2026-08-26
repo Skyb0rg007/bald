@@ -62,18 +62,13 @@ pub fn link(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     deferred_unlinks: &output::DeferredUnlinks,
     args: &LinkArgs<'_>,
+    timer: &mut Timer,
     defer_pool: bool,
     input_estimate: Option<InputEstimate>,
     route_bootstrap_workers: Option<usize>,
     automatic_route: Option<pool::AutomaticRoute>,
 ) -> Result<()> {
     let automatic_route_deferred = input_estimate.is_none();
-    let mut timer = Timer::new(
-        args.common.stats,
-        route::enabled(),
-        &bald_input::ARENA_TOTAL,
-    );
-
     // Warm-relink hash cache: load the previous link's parse-derived name
     // hashes (validated per file — see bald_input::cache) so unchanged
     // inputs skip the biggest single CPU block of the link. The refreshed
@@ -112,7 +107,7 @@ pub fn link(
             deferred_unlinks,
             args,
             estimate,
-            &mut timer,
+            timer,
             plan,
             true,
             defer_bootstrap,
@@ -130,7 +125,7 @@ pub fn link(
         cached_fast_relink(input_context.cache(), &args.common.inputs),
         &args.common.output,
         args.common.stats,
-        &mut timer,
+        timer,
     ) {
         return result;
     }
@@ -162,7 +157,7 @@ pub fn link(
             deferred_unlinks,
             args,
             input_estimate,
-            &mut timer,
+            timer,
             plan,
             false,
             false,
@@ -193,7 +188,7 @@ pub fn link(
             deferred_unlinks,
             args,
             input_estimate,
-            &mut timer,
+            timer,
         )
     })
 }
