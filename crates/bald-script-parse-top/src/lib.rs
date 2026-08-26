@@ -29,8 +29,8 @@ impl<'a> TopParser for Parser<'a> {
                 continue;
             }
             let save = self.pos;
-            let w = self.word()?;
-            match w.as_str() {
+            let command = self.word()?;
+            match command.as_str() {
                 "SECTIONS" => {
                     self.expect("{")?;
                     acc.saw_sections = true;
@@ -43,33 +43,8 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "INPUT" | "GROUP" => self.file_group(&mut acc.script.inputs, false)?,
                 "AS_NEEDED" => self.file_group(&mut acc.script.inputs, true)?,
-                "SEARCH_DIR" => {
-                    self.expect("(")?;
-                    while !self.eat(")") {
-                        if self.eat(",") {
-                            continue;
-                        }
-                        acc.script.search_dirs.push(self.word()?);
-                    }
-                }
-                // Accepted and ignored: they describe an output shape bald
-                // already derives from the inputs, or a host convention that
-                // does not change the image.
-                // The output format the script expects. bald takes the
-                // real one from the input objects; this is kept so the
-                // caller can refuse a script written for another target
-                // rather than quietly producing one it did not ask for.
-                "OUTPUT_FORMAT" => {
-                    self.expect("(")?;
-                    let first = self.word()?;
-                    acc.script.output_format.get_or_insert(first);
-                    while !self.eat(")") {
-                        if self.eat(",") {
-                            continue;
-                        }
-                        self.word()?;
-                    }
-                }
+                "SEARCH_DIR" => acc.script.search_dirs.extend(parenthesized_words(self)?),
+                "OUTPUT_FORMAT" => parse_output_format(self, acc)?,
                 // `OUTPUT("name")`: where to write, when -o did not say.
                 "OUTPUT" => {
                     self.expect("(")?;
@@ -82,17 +57,7 @@ impl<'a> TopParser for Parser<'a> {
                     acc.script.startup.get_or_insert(self.word()?);
                     self.expect(")")?;
                 }
-                // `EXTERN(sym ...)`: undefined references the link must
-                // satisfy, exactly like -u.
-                "EXTERN" => {
-                    self.expect("(")?;
-                    while !self.eat(")") {
-                        if self.eat(",") {
-                            continue;
-                        }
-                        acc.script.externs.push(self.word()?);
-                    }
-                }
+                "EXTERN" => acc.script.externs.extend(parenthesized_words(self)?),
                 // Allocate common symbols even in a relocatable link.
                 "FORCE_COMMON_ALLOCATION" => {
                     acc.script.force_common = true;
@@ -106,23 +71,8 @@ impl<'a> TopParser for Parser<'a> {
                 // Informational: the architecture comes from the objects,
                 // and a mismatch shows up there.
                 "OUTPUT_ARCH" | "TARGET" => self.skip_parens()?,
-                // NOCROSSREFS(.a .b): none of these output sections may
-                // reference another. NOCROSSREFS_TO(.to .from...): none of
-                // the `from` sections may reference `.to`.
                 "NOCROSSREFS" | "NOCROSSREFS_TO" => {
-                    self.expect("(")?;
-                    let mut sections = Vec::new();
-                    while !self.eat(")") {
-                        if self.eat(",") {
-                            continue;
-                        }
-                        sections.push(self.word()?);
-                    }
-                    self.eat(";");
-                    acc.script.no_cross_refs.push(NoCrossRefs {
-                        to_only: w == "NOCROSSREFS_TO",
-                        sections,
-                    });
+                    parse_no_cross_refs(self, acc, command == "NOCROSSREFS_TO")?
                 }
                 "ASSERT" => {
                     let (e, msg) = self.assert_call()?;
@@ -130,154 +80,15 @@ impl<'a> TopParser for Parser<'a> {
                     self.eat(";");
                 }
                 "PROVIDE" | "PROVIDE_HIDDEN" | "HIDDEN" => {
-                    let a = self.provide_call(&w)?;
+                    let a = self.provide_call(&command)?;
                     acc.commands.push(Command::Assign(a));
                     self.eat(";");
                 }
-                // `INSERT AFTER .data;` / `INSERT BEFORE .text;` — the
-                // script adds its sections to the built-in layout at that
-                // point rather than replacing the layout wholesale.
-                "INSERT" => {
-                    let where_ = self.word()?;
-                    let after = match where_.as_str() {
-                        "AFTER" => true,
-                        "BEFORE" => false,
-                        other => {
-                            return Err(format!("INSERT expects AFTER or BEFORE, got `{other}`"));
-                        }
-                    };
-                    acc.insert = Some(Insert {
-                        after,
-                        section: self.word()?,
-                    });
-                    self.eat(";");
-                }
-                // MEMORY { name (attrs) : ORIGIN = expr, LENGTH = expr ... }
-                "MEMORY" => {
-                    self.expect("{")?;
-                    loop {
-                        self.skip_ws();
-                        if self.eat("}") {
-                            break;
-                        }
-                        if self.eat(";") || self.eat(",") {
-                            continue;
-                        }
-                        let name = self.word()?;
-                        // Region attributes (`(rwx)`, `(!x)`) only steer
-                        // orphan sections into regions, which bald places by
-                        // its own rules; read and drop them.
-                        if self.peek() == Some(b'(') {
-                            self.skip_parens()?;
-                        }
-                        self.expect(":")?;
-                        let mut origin = None;
-                        let mut length = None;
-                        loop {
-                            self.skip_ws();
-                            if self.eat(",") {
-                                continue;
-                            }
-                            let save = self.pos;
-                            let Ok(key) = self.ident() else { break };
-                            match key.as_str() {
-                                "ORIGIN" | "org" | "o" => {
-                                    self.expect("=")?;
-                                    origin = Some(self.expr()?);
-                                }
-                                "LENGTH" | "len" | "l" => {
-                                    self.expect("=")?;
-                                    length = Some(self.expr()?);
-                                }
-                                _ => {
-                                    self.pos = save;
-                                    break;
-                                }
-                            }
-                        }
-                        let (Some(origin), Some(length)) = (origin, length) else {
-                            return Err(format!(
-                                "memory region `{name}` needs both ORIGIN and LENGTH"
-                            ));
-                        };
-                        acc.regions.push(MemoryRegion {
-                            name,
-                            origin,
-                            length,
-                        });
-                    }
-                }
-                // PHDRS { name TYPE [FILEHDR] [PHDRS] [AT(e)] [FLAGS(n)] ; ... }
-                "PHDRS" => {
-                    self.expect("{")?;
-                    loop {
-                        self.skip_ws();
-                        if self.eat("}") {
-                            break;
-                        }
-                        if self.eat(";") {
-                            continue;
-                        }
-                        let name = self.word()?;
-                        let type_name = self.word()?;
-                        let p_type = phdr_type(&type_name)
-                            .ok_or_else(|| format!("PHDRS: unknown segment type `{type_name}`"))?;
-                        let mut decl = PhdrDecl {
-                            name,
-                            p_type,
-                            filehdr: false,
-                            phdrs: false,
-                            flags: None,
-                            at: None,
-                        };
-                        loop {
-                            self.skip_ws();
-                            if self.eat(";") {
-                                break;
-                            }
-                            let w = self.word()?;
-                            match w.as_str() {
-                                "FILEHDR" => decl.filehdr = true,
-                                "PHDRS" => decl.phdrs = true,
-                                "AT" => {
-                                    self.expect("(")?;
-                                    decl.at = Some(self.expr()?);
-                                    self.expect(")")?;
-                                }
-                                "FLAGS" => {
-                                    self.expect("(")?;
-                                    decl.flags = Some(self.expr()?);
-                                    self.expect(")")?;
-                                }
-                                other => {
-                                    return Err(format!(
-                                        "PHDRS: unexpected `{other}` in segment `{}`",
-                                        decl.name
-                                    ));
-                                }
-                            }
-                        }
-                        acc.phdrs.push(decl);
-                    }
-                }
-                // INCLUDE "file": parse it here, into the same script.
-                "INCLUDE" => {
-                    let path = self.word()?;
-                    self.eat(";");
-                    self.include(&path, |p, acc| p.script_into(acc), acc)?;
-                }
-                // REGION_ALIAS("alias", "region"): another name for a
-                // region, so one script can serve boards whose memory is
-                // laid out differently.
-                "REGION_ALIAS" => {
-                    self.expect("(")?;
-                    let alias = self.word()?;
-                    self.expect(",")?;
-                    let target = self.word()?;
-                    self.expect(")")?;
-                    self.eat(";");
-                    acc.aliases.push((alias, target));
-                }
+                "INSERT" => parse_insert(self, acc)?,
+                "MEMORY" => parse_memory(self, acc)?,
+                "PHDRS" => parse_phdrs(self, acc)?,
+                "INCLUDE" => parse_top_include(self, acc)?,
+                "REGION_ALIAS" => parse_region_alias(self, acc)?,
                 "OVERLAY" => {
                     return Err("OVERLAY belongs inside a SECTIONS command".into());
                 }
@@ -287,18 +98,7 @@ impl<'a> TopParser for Parser<'a> {
                     let text = self.braced_text()?;
                     acc.script.version.push(text);
                 }
-                _ => {
-                    // The only other thing a top-level statement can be is a
-                    // symbol assignment.
-                    self.pos = save;
-                    let name = self.ident()?;
-                    match self.assign_rest(name, false, false)? {
-                        Some(a) => acc.commands.push(Command::Assign(a)),
-                        None => {
-                            return Err(format!("unknown script command `{w}` {}", self.here()));
-                        }
-                    }
-                }
+                _ => parse_top_assignment(self, acc, save, &command)?,
             }
         }
         Ok(())
@@ -772,5 +572,223 @@ impl<'a> TopParser for Parser<'a> {
         self.skip_ws();
         self.eat(",");
         Ok(sec)
+    }
+}
+
+fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>, String> {
+    parser.expect("(")?;
+    let mut words = Vec::new();
+    while !parser.eat(")") {
+        if parser.eat(",") {
+            continue;
+        }
+        words.push(parser.word()?);
+    }
+    Ok(words)
+}
+
+// The output format the script expects. bald takes the real one from the
+// input objects, but the caller uses the first spelling to reject a script
+// written for another target. The remaining alternatives are accepted and
+// ignored, matching the previous top-level parser behavior.
+fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+    parser.expect("(")?;
+    let first = parser.word()?;
+    acc.script.output_format.get_or_insert(first);
+    while !parser.eat(")") {
+        if !parser.eat(",") {
+            parser.word()?;
+        }
+    }
+    Ok(())
+}
+
+// NOCROSSREFS(.a .b): none of these output sections may reference another.
+// NOCROSSREFS_TO(.to .from...): none of the `from` sections may reference
+// `.to`.
+fn parse_no_cross_refs(
+    parser: &mut Parser<'_>,
+    acc: &mut Acc,
+    to_only: bool,
+) -> Result<(), String> {
+    let sections = parenthesized_words(parser)?;
+    parser.eat(";");
+    acc.script
+        .no_cross_refs
+        .push(NoCrossRefs { to_only, sections });
+    Ok(())
+}
+
+// `INSERT AFTER .data;` / `INSERT BEFORE .text;` adds script sections to the
+// built-in layout at that point rather than replacing it wholesale.
+fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+    let where_ = parser.word()?;
+    let after = match where_.as_str() {
+        "AFTER" => true,
+        "BEFORE" => false,
+        other => return Err(format!("INSERT expects AFTER or BEFORE, got `{other}`")),
+    };
+    acc.insert = Some(Insert {
+        after,
+        section: parser.word()?,
+    });
+    parser.eat(";");
+    Ok(())
+}
+
+// MEMORY { name (attrs) : ORIGIN = expr, LENGTH = expr ... }
+fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+    parser.expect("{")?;
+    loop {
+        parser.skip_ws();
+        if parser.eat("}") {
+            return Ok(());
+        }
+        if parser.eat(";") || parser.eat(",") {
+            continue;
+        }
+        let name = parser.word()?;
+        // Region attributes only steer orphan sections into regions, which
+        // bald places by its own rules; read and drop them.
+        if parser.peek() == Some(b'(') {
+            parser.skip_parens()?;
+        }
+        parser.expect(":")?;
+        acc.regions.push(parse_memory_region(parser, name)?);
+    }
+}
+
+fn parse_memory_region(parser: &mut Parser<'_>, name: String) -> Result<MemoryRegion, String> {
+    let mut origin = None;
+    let mut length = None;
+    loop {
+        parser.skip_ws();
+        if parser.eat(",") {
+            continue;
+        }
+        let save = parser.pos;
+        let Ok(key) = parser.ident() else { break };
+        match key.as_str() {
+            "ORIGIN" | "org" | "o" => {
+                parser.expect("=")?;
+                origin = Some(parser.expr()?);
+            }
+            "LENGTH" | "len" | "l" => {
+                parser.expect("=")?;
+                length = Some(parser.expr()?);
+            }
+            _ => {
+                parser.pos = save;
+                break;
+            }
+        }
+    }
+    let (Some(origin), Some(length)) = (origin, length) else {
+        return Err(format!(
+            "memory region `{name}` needs both ORIGIN and LENGTH"
+        ));
+    };
+    Ok(MemoryRegion {
+        name,
+        origin,
+        length,
+    })
+}
+
+// PHDRS { name TYPE [FILEHDR] [PHDRS] [AT(e)] [FLAGS(n)] ; ... }
+fn parse_phdrs(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+    parser.expect("{")?;
+    loop {
+        parser.skip_ws();
+        if parser.eat("}") {
+            return Ok(());
+        }
+        if parser.eat(";") {
+            continue;
+        }
+        let name = parser.word()?;
+        let type_name = parser.word()?;
+        let p_type = phdr_type(&type_name)
+            .ok_or_else(|| format!("PHDRS: unknown segment type `{type_name}`"))?;
+        let mut decl = PhdrDecl {
+            name,
+            p_type,
+            filehdr: false,
+            phdrs: false,
+            flags: None,
+            at: None,
+        };
+        parse_phdr_options(parser, &mut decl)?;
+        acc.phdrs.push(decl);
+    }
+}
+
+fn parse_phdr_options(parser: &mut Parser<'_>, decl: &mut PhdrDecl) -> Result<(), String> {
+    loop {
+        parser.skip_ws();
+        if parser.eat(";") {
+            return Ok(());
+        }
+        let option = parser.word()?;
+        match option.as_str() {
+            "FILEHDR" => decl.filehdr = true,
+            "PHDRS" => decl.phdrs = true,
+            "AT" => {
+                parser.expect("(")?;
+                decl.at = Some(parser.expr()?);
+                parser.expect(")")?;
+            }
+            "FLAGS" => {
+                parser.expect("(")?;
+                decl.flags = Some(parser.expr()?);
+                parser.expect(")")?;
+            }
+            other => {
+                return Err(format!(
+                    "PHDRS: unexpected `{other}` in segment `{}`",
+                    decl.name
+                ));
+            }
+        }
+    }
+}
+
+// INCLUDE "file": parse it here into the same script and document order.
+fn parse_top_include(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+    let path = parser.word()?;
+    parser.eat(";");
+    parser.include(&path, |included, acc| included.script_into(acc), acc)
+}
+
+// REGION_ALIAS("alias", "region") lets one script serve differently laid
+// out boards by naming the same region through an alias.
+fn parse_region_alias(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<(), String> {
+    parser.expect("(")?;
+    let alias = parser.word()?;
+    parser.expect(",")?;
+    let target = parser.word()?;
+    parser.expect(")")?;
+    parser.eat(";");
+    acc.aliases.push((alias, target));
+    Ok(())
+}
+
+fn parse_top_assignment(
+    parser: &mut Parser<'_>,
+    acc: &mut Acc,
+    command_start: usize,
+    command: &str,
+) -> Result<(), String> {
+    parser.pos = command_start;
+    let name = parser.ident()?;
+    match parser.assign_rest(name, false, false)? {
+        Some(assignment) => {
+            acc.commands.push(Command::Assign(assignment));
+            Ok(())
+        }
+        None => Err(format!(
+            "unknown script command `{command}` {}",
+            parser.here()
+        )),
     }
 }
