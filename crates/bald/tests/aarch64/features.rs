@@ -248,17 +248,13 @@ fn got_page_relative_loads_are_supported() {
     std::fs::create_dir_all(&driver).unwrap();
     make_file_link(env!("CARGO_BIN_EXE_bald"), driver.join("ld")).unwrap();
     let exe = t.path("gotpage.elf");
-    let out = Command::new(cc)
+    let out = cross_link_command(cc)
         .arg(format!("-B{}", driver.display()))
         .args(["-O1", "-fpie", "-pie", "-o"])
         .arg(&exe)
         .arg(&src)
         .arg(&helper)
         .arg("-lpthread")
-        // Some cross-GCC builds enable the Cortex-A53 linker rewrite by
-        // default. This test exercises GOT-page relocation support, not that
-        // optional erratum pass, which Bald deliberately does not implement.
-        .arg("-mno-fix-cortex-a53-843419")
         .output()
         .unwrap();
     assert!(
