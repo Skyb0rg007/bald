@@ -14,18 +14,23 @@ pub fn commit_null(cache: CacheRef<'_>, plan: &CacheUpdatePlan) {
     let cache_file = cache
         .map(CacheSession::cache_path)
         .and_then(|path| std::fs::OpenOptions::new().write(true).open(path).ok());
+    let mut fields_valid = false;
     if let Some(file) = &cache_file {
-        write_cache_repairs(file, plan);
-        if let Some(rename) = &plan.rename {
-            let _ = write_cache_rename_fields(file, rename);
-        }
+        fields_valid = write_cache_repairs(file, plan)
+            && plan
+                .rename
+                .as_ref()
+                .is_none_or(|rename| write_cache_rename_fields(file, rename));
     }
 
     if let Some(out) = cache.map(CacheSession::output_path) {
         touch_modified(out);
-        if let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
+        if fields_valid && let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
             let (_, mtime_ns, _, _) = stat_id(&metadata);
-            let _ = write_at(file, &mtime_ns.to_le_bytes(), HDR_OUT_MTIME as u64);
+            // The output mtime is the null-link commit marker. Leave its old
+            // value intact when an earlier field failed so the next run
+            // rejects this cache instead of accepting a partial update.
+            let _ = write_exact_at(file, &mtime_ns.to_le_bytes(), HDR_OUT_MTIME);
         }
     }
     mark_fast_relink_committed(cache);
@@ -51,16 +56,21 @@ pub fn commit_patch(cache: CacheRef<'_>, plan: &FastPatchPlan) {
     let Ok(file) = std::fs::OpenOptions::new().write(true).open(cache_path) else {
         return;
     };
-    write_cache_repairs(&file, &plan.cache);
-    write_patch_fields(&file, &plan.output);
-    if let Some(rename) = &plan.cache.rename
-        && !write_cache_rename_fields(&file, rename)
-    {
+    let fields_valid = write_cache_repairs(&file, &plan.cache)
+        && write_patch_fields(&file, &plan.output)
+        && plan
+            .cache
+            .rename
+            .as_ref()
+            .is_none_or(|rename| write_cache_rename_fields(&file, rename));
+    if !fields_valid {
         return;
     }
     sync_output(cache);
     if let Some((_, identity)) = stat_path(out) {
-        let _ = write_at(&file, &encode_identity(identity), HDR_OUT_SIZE as u64);
+        // The output identity is the final commit marker. A failed write
+        // leaves the previous identity in place and forces a safe miss.
+        let _ = write_exact_at(&file, &encode_identity(identity), HDR_OUT_SIZE);
     }
 }
 
@@ -69,9 +79,10 @@ pub fn mark_recent_fast_relink(cache: CacheRef<'_>) {
     set_recent_fast_relink(cache, true);
 }
 
-fn write_cache_repairs(file: &std::fs::File, plan: &CacheUpdatePlan) {
+fn write_cache_repairs(file: &std::fs::File, plan: &CacheUpdatePlan) -> bool {
     // A torn repair can only leave an old timestamp, which re-runs the content
     // proof on the next invocation; it cannot produce an incorrect fast hit.
+    let mut valid = true;
     for repair in &plan.repairs {
         let mtime_ns = repair.verified_mtime_ns.or_else(|| {
             std::fs::metadata(&repair.path)
@@ -80,11 +91,12 @@ fn write_cache_repairs(file: &std::fs::File, plan: &CacheUpdatePlan) {
         });
         let Some(mtime_ns) = mtime_ns else { continue };
         let bytes = mtime_ns.to_le_bytes();
-        let _ = write_at(file, &bytes, repair.note_mtime_off as u64);
+        valid &= write_exact_at(file, &bytes, repair.note_mtime_off);
         if let Some(offset) = repair.entry_mtime_off {
-            let _ = write_at(file, &bytes, offset as u64);
+            valid &= write_exact_at(file, &bytes, offset);
         }
     }
+    valid
 }
 
 fn write_cache_rename_fields(file: &std::fs::File, plan: &CacheRenamePlan) -> bool {
@@ -111,7 +123,8 @@ fn write_cache_rename_fields(file: &std::fs::File, plan: &CacheRenamePlan) -> bo
         == Some(8)
 }
 
-fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) {
+fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) -> bool {
+    let mut valid = true;
     for patch_file in &plan.files {
         let mtime_ns = patch_file.verified_mtime_ns.or_else(|| {
             std::fs::metadata(&patch_file.path)
@@ -120,34 +133,38 @@ fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) {
         });
         if let Some(mtime_ns) = mtime_ns {
             let bytes = mtime_ns.to_le_bytes();
-            let _ = write_at(file, &bytes, patch_file.note_mtime_off as u64);
-            let _ = write_at(file, &bytes, patch_file.entry_mtime_off as u64);
+            valid &= write_exact_at(file, &bytes, patch_file.note_mtime_off);
+            valid &= write_exact_at(file, &bytes, patch_file.entry_mtime_off);
         }
-        let _ = write_at(
+        valid &= write_exact_at(
             file,
             &patch_file.new_chash.to_le_bytes(),
-            patch_file.note_chash_off as u64,
+            patch_file.note_chash_off,
         );
         // The note's stored SIZE moves with a drift patch (record layout:
         // size sits 8 bytes before the mtime field).
-        let _ = write_at(
+        let Some(size_offset) = patch_file.note_mtime_off.checked_sub(8) else {
+            valid = false;
+            continue;
+        };
+        valid &= write_exact_at(
             file,
             &(patch_file.data.len() as u64).to_le_bytes(),
-            (patch_file.note_mtime_off - 8) as u64,
+            size_offset,
         );
         for &(offset, value) in &patch_file.symsize_commits {
-            let _ = write_at(file, &value.to_le_bytes(), offset as u64);
+            valid &= write_exact_at(file, &value.to_le_bytes(), offset);
         }
         for section in &patch_file.secs {
-            let _ = write_at(
+            valid &= write_exact_at(
                 file,
                 &section.new_sechash.to_le_bytes(),
-                section.sechash_field_off as u64,
+                section.sechash_field_off,
             );
-            let _ = write_at(
+            valid &= write_exact_at(
                 file,
                 &section.new_winhash.to_le_bytes(),
-                section.winhash_field_off as u64,
+                section.winhash_field_off,
             );
             if let PatchMode::Resize {
                 snapshot_file_off,
@@ -157,10 +174,15 @@ fn write_patch_fields(file: &std::fs::File, plan: &PatchPlan) {
             {
                 // The snapshot must describe the current relocation offsets
                 // so the next drift transplants from the right places.
-                let _ = write_at(file, new_rela, *snapshot_file_off as u64);
+                valid &= write_exact_at(file, new_rela, *snapshot_file_off);
             }
         }
     }
+    valid
+}
+
+fn write_exact_at(file: &std::fs::File, bytes: &[u8], offset: usize) -> bool {
+    write_at(file, bytes, offset as u64).ok() == Some(bytes.len())
 }
 
 #[inline(never)]
