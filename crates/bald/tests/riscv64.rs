@@ -13,63 +13,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn make_file_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(original, link)
-    }
-    #[cfg(windows)]
-    {
-        std::fs::hard_link(original, link)
-    }
-}
-
-/// GNU `readelf`, or LLVM's drop-in when the GNU binutils are absent — macOS
-/// ships neither, so every `readelf` call here died with NotFound. Both
-/// accept the `-h/-l/-S/-r/-d/-W` flags used below and print the same tables.
-fn readelf() -> &'static str {
-    static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    PICK.get_or_init(|| {
-        let ok = |p: &str| {
-            Command::new(p)
-                .arg("--version")
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
-        };
-        if ok("readelf") {
-            "readelf"
-        } else {
-            "llvm-readelf"
-        }
-    })
-}
-
-/// The GNU cross toolchain and an emulator to run what it builds. Separate
-/// from `tools()`: those tests need clang and the LLVM binutils, these need
-/// a riscv64 libc to link against and something to execute the result.
-fn gnu_and_qemu() -> Option<(&'static str, &'static str)> {
-    let ok = |p: &str| {
-        Command::new(p)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    };
-    let qemu = ["qemu-riscv64-static", "qemu-riscv64"]
-        .into_iter()
-        .find(|&q| ok(q))?;
-    ok("riscv64-linux-gnu-gcc").then_some(("riscv64-linux-gnu-gcc", qemu))
-}
-
-/// Where the cross gcc keeps one of its files.
-fn gcc_file(gcc: &str, what: &str) -> PathBuf {
-    let out = Command::new(gcc)
-        .arg(format!("-print-file-name={what}"))
-        .output()
-        .unwrap();
-    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
-}
+use bald_test_support::cross::{gcc_file, gnu_and_qemu};
+use bald_test_support::elf_tools::{read_at_va, readelf, sym_addr};
+use bald_test_support::fs::make_file_link;
 
 fn tools() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -256,44 +202,6 @@ fn incompatible_riscv_float_abis_are_rejected() {
         "{}",
         String::from_utf8_lossy(&link.stderr)
     );
-}
-
-/// Symbol address from llvm-nm.
-fn sym_addr(exe: &Path, name: &str) -> u64 {
-    let out = Command::new("llvm-nm").arg(exe).output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .find(|l| l.split_whitespace().nth(2) == Some(name))
-        .map(|l| u64::from_str_radix(l.split_whitespace().next().unwrap(), 16).unwrap())
-        .unwrap_or_else(|| panic!("no symbol {name} in {}", exe.display()))
-}
-
-/// Read `n` bytes at virtual address `va`, mapping through the section that
-/// contains it (readelf -S gives addr/offset).
-fn read_at_va(exe: &Path, va: u64, n: usize) -> Vec<u8> {
-    let out = Command::new(readelf())
-        .args(["-S", "-W"])
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    for line in text.lines() {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if let Some(pos) = cols.iter().position(|c| c.starts_with("PROGBITS"))
-            && let (Ok(addr), Ok(off), Ok(size)) = (
-                u64::from_str_radix(cols[pos + 1], 16),
-                u64::from_str_radix(cols[pos + 2], 16),
-                u64::from_str_radix(cols[pos + 3], 16),
-            )
-            && va >= addr
-            && va + n as u64 <= addr + size
-        {
-            let file = std::fs::read(exe).unwrap();
-            let fo = (off + (va - addr)) as usize;
-            return file[fo..fo + n].to_vec();
-        }
-    }
-    panic!("va {va:#x} not in any PROGBITS section");
 }
 
 fn insn_at(exe: &Path, va: u64) -> u32 {
@@ -1320,7 +1228,10 @@ fn dynamic_tls_index_carries_the_dtv_bias() {
 /// time rather than at link time.
 #[test]
 fn glibc_programs_run_under_qemu() {
-    let Some((gcc, qemu)) = gnu_and_qemu() else {
+    let Some((gcc, qemu)) = gnu_and_qemu(
+        "riscv64-linux-gnu-gcc",
+        &["qemu-riscv64-static", "qemu-riscv64"],
+    ) else {
         eprintln!("skipping: no riscv64 cross toolchain or qemu");
         return;
     };

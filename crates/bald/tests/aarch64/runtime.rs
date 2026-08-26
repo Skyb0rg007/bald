@@ -1,29 +1,5 @@
 use super::*;
 
-/// The GNU cross toolchain and an emulator to run what it builds.
-fn gnu_and_qemu() -> Option<(&'static str, &'static str)> {
-    let ok = |p: &str| {
-        Command::new(p)
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    };
-    let qemu = ["qemu-aarch64-static", "qemu-aarch64"]
-        .into_iter()
-        .find(|&q| ok(q))?;
-    ok("aarch64-linux-gnu-gcc").then_some(("aarch64-linux-gnu-gcc", qemu))
-}
-
-/// Where the cross gcc keeps one of its files.
-fn gcc_file(gcc: &str, what: &str) -> PathBuf {
-    let out = Command::new(gcc)
-        .arg(format!("-print-file-name={what}"))
-        .output()
-        .unwrap();
-    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
-}
-
 /// Link real programs against the aarch64 glibc and run them.
 ///
 /// Decoding a relocation back out of the image proves the field was written
@@ -33,7 +9,10 @@ fn gcc_file(gcc: &str, what: &str) -> PathBuf {
 /// actually enforces. The dynamic half adds the loader's own view.
 #[test]
 fn glibc_programs_run_under_qemu() {
-    let Some((gcc, qemu)) = gnu_and_qemu() else {
+    let Some((gcc, qemu)) = gnu_and_qemu(
+        "aarch64-linux-gnu-gcc",
+        &["qemu-aarch64-static", "qemu-aarch64"],
+    ) else {
         eprintln!("skipping: no aarch64 cross toolchain or qemu");
         return;
     };

@@ -8,23 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn readelf() -> &'static str {
-    static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    PICK.get_or_init(|| {
-        let ok = |p: &str| {
-            Command::new(p)
-                .arg("--version")
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
-        };
-        if ok("readelf") {
-            "readelf"
-        } else {
-            "llvm-readelf"
-        }
-    })
-}
+use bald_test_support::elf_tools::readelf;
 
 /// Can this host build and run 32-bit x86 programs? Both halves matter: a
 /// container may have the compiler's 32-bit support and a kernel without
