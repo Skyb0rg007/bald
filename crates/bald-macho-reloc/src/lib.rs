@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use bald_macho::*;
 use bald_macho_core::*;
 use bald_macho_input::MachoObject;
-pub use bald_macho_reloc_target::*;
+use bald_macho_reloc_target::*;
 
 /// Link-wide tables shared by every per-section relocation job.
 #[derive(Clone, Copy)]

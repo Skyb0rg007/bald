@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use bald_elf::*;
 use bald_input_types::{FileRef, ObjectFile};
 use bald_layout_types::*;
-pub use bald_reloc_scan::*;
+use bald_reloc_scan::*;
 use bald_reloc_scan_x86_64::scan_file_x86_64;
 use bald_resolve::{Definition, Resolution};
 /// Build the per-global flag array used by relocation scanning.

@@ -11,4 +11,4 @@ bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-dyld = { path = "../bald-macho-dyld" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-link-util = { path = "../bald-macho-link-util" }
-bald-macho-reloc = { path = "../bald-macho-reloc" }
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use bald_elf::SHF_EXECINSTR;
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
-use bald_reloc::{GotUse, classify_gotpcrel};
+use bald_reloc_scan::{GotUse, classify_gotpcrel};
 
 use crate::{ApplyInput, got_addr_offset, reloc_err};
 

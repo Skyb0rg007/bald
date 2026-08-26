@@ -1,5 +1,5 @@
+use bald_macho_atoms::{Folds, IcfMode};
 use bald_macho_core::MachoOpts;
-use bald_macho_icf::{Folds, IcfMode};
 use bald_macho_input::MachoObject;
 
 pub struct Plan {
@@ -10,7 +10,7 @@ pub struct Plan {
 pub fn plan(opts: &MachoOpts<'_>, objects: &mut [MachoObject], dylib: bool) -> Plan {
     let want_atoms = opts.icf == IcfMode::All || opts.dead_strip;
     if want_atoms {
-        bald_macho_icf::split_atoms(objects);
+        bald_macho_atoms::split_atoms(objects);
     }
     let mut folds = if opts.icf == IcfMode::All {
         bald_macho_icf::compute(objects, opts.icf)

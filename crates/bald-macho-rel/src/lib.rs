@@ -81,7 +81,7 @@ pub fn write(
     platform_version: (u32, u32, u32),
 ) -> Result<()> {
     let arch = validate_arch(objects)?;
-    bald_macho_icf::split_atoms(objects);
+    bald_macho_atoms::split_atoms(objects);
     let objects: &[MachoObject] = objects;
 
     let mut merged_globals = merge_globals(objects)?;

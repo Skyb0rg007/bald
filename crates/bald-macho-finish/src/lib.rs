@@ -25,7 +25,7 @@ pub struct FinishContext<'a, 'names> {
     pub objects: &'a [MachoObject],
     pub dylibs: &'a [MachoDylib],
     pub placements: &'a [Vec<Option<Placement>>],
-    pub folds: &'a bald_macho_icf::Folds,
+    pub folds: &'a bald_macho_atoms::Folds,
     pub globals: &'a FxHashMap<&'names [u8], Def>,
     pub import_ordinal: &'a FxHashMap<Vec<u8>, i64>,
     pub weak_imports: &'a FxHashSet<Vec<u8>>,

@@ -1,7 +1,8 @@
 use anyhow::Result;
 use bald_layout_types::GotEntry;
 use bald_output_apply_util::{check_i32, write32, write32_at_off, write64_at_off};
-use bald_reloc::{LdForm, got_target, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form};
+use bald_reloc::got_target;
+use bald_reloc_scan::{LdForm, tlsdesc_relaxable, tlsgd_relaxable, tlsld_form};
 
 use crate::{ApplyInput, reloc_err};
 
@@ -268,7 +269,7 @@ fn apply_descriptor(dst: &mut [u8], input: ApplyInput<'_>) -> Result<()> {
         write32_at_off(dst, off, value as u32);
     } else {
         // DESC → LE: rebuild the prefix because the register moves to ModRM.rm.
-        let register = bald_reloc::tlsdesc_register(src, rela.r_offset);
+        let register = bald_reloc_scan::tlsdesc_register(src, rela.r_offset);
         dst[off - 3] = 0x48 | ((register >> 3) & 1);
         dst[off - 2] = 0xc7;
         dst[off - 1] = 0xc0 | (register & 7);

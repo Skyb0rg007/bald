@@ -1,8 +1,6 @@
 //! Symbol-value and parallel record utilities for ELF layout assignment.
 
-mod prep;
-
-pub use prep::*;
+pub mod prep;
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;

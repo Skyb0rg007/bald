@@ -22,7 +22,7 @@ pub struct Prepared {
     pub flat_ok: bool,
     pub objects: Vec<MachoObject>,
     pub dylibs: Vec<MachoDylib>,
-    pub folds: bald_macho_icf::Folds,
+    pub folds: bald_macho_atoms::Folds,
     pub live: Option<Vec<Vec<bool>>>,
     pub out_secs: Vec<OutSec>,
     pub placements: Vec<Vec<Option<Placement>>>,

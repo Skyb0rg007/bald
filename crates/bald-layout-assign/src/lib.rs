@@ -10,9 +10,9 @@ use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build
 use bald_layout_assign_sections::prepare;
 pub use bald_layout_assign_sections::validate_elf_program_header_count;
 use bald_layout_assign_state::{Prepared, PreparedLayout, PreparedSymbols};
+use bald_layout_assign_symbols::prep::{GlobalPrep, GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
-    GlobalPrep, GlobalPrepRequest, collect_global_records, compact_global_records, prepare_globals,
-    relocation_globals, section_sym_value,
+    collect_global_records, compact_global_records, relocation_globals, section_sym_value,
 };
 use bald_layout_bin::Bin;
 use bald_layout_dyn::DynShape;

@@ -6,7 +6,7 @@ use bald_macho_core::{Def, Imports, OutSec, Placement, SegOut};
 use bald_macho_dyld::{self as macho_dyld, Bind, Export, Rebase};
 use bald_macho_input::MachoObject;
 use bald_macho_link_util::{RebaseInputs, collect_direct_binds, collect_rebases};
-use bald_macho_reloc::final_addr;
+use bald_macho_reloc_target::final_addr;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct DyldContext<'a, 'names> {

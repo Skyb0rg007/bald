@@ -9,8 +9,9 @@ use bald_input_cache as cache;
 use bald_input_load::{InputContext, mmap_input, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
 use bald_macho as macho;
+use bald_macho_core::Arch;
+use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_input as macho_input;
-use bald_macho_link as macho_layout;
 use rayon::prelude::*;
 
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
@@ -162,7 +163,7 @@ fn macho_target_cputype(
         let le32 = |o: usize| u32::from_le_bytes([hdr[o], hdr[o + 1], hdr[o + 2], hdr[o + 3]]);
         if macho_input::is_macho(&hdr) && le32(12) == macho::MH_OBJECT {
             let ct = le32(4) as i32;
-            if macho_layout::Arch::from_cputype(ct).is_some() {
+            if Arch::from_cputype(ct).is_some() {
                 return ct;
             }
         }
@@ -405,8 +406,8 @@ fn load_resolved_input(
     objc_load: bool,
 ) -> Result<LoadedInput> {
     let data = mmap_input_meta(input_context, path)?.0;
-    let data = if macho_input::is_fat(data) {
-        macho_input::fat_slice(&path.display().to_string(), data, target_cputype)?
+    let data = if is_fat(data) {
+        fat_slice(&path.display().to_string(), data, target_cputype)?
     } else {
         data
     };

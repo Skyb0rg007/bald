@@ -1,5 +1,5 @@
+use bald_macho_atoms::Folds;
 use bald_macho_core::{MachoOpts, OutSec, Placement, align_up};
-use bald_macho_icf::Folds;
 use bald_macho_input::MachoObject;
 use rustc_hash::FxHashMap;
 

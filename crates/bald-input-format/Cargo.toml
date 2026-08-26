@@ -10,6 +10,7 @@ bald-elf = { path = "../bald-elf" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-load = { path = "../bald-input-load" }
 bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-fat = { path = "../bald-macho-fat" }
 bald-macho-lto = { path = "../bald-macho-lto" }
 
 [dev-dependencies]

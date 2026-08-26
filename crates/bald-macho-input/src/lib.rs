@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use std::path::Path;
 
 use bald_macho::*;
-pub use bald_macho_fat::*;
+use bald_macho_fat::{fat_slice, is_fat};
 
 /// Read a fixed-size Pod struct at `off`, bounds-checked. A malformed object
 /// can point any load-command field anywhere, so every structured read from the

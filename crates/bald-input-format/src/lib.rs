@@ -18,7 +18,7 @@ pub enum InputFormat {
 /// bytes do not identify a supported object format; callers decide whether
 /// that is an archive envelope or the ELF/default path.
 fn recognized_input_format(data: &[u8]) -> Option<InputFormat> {
-    if macho_input::is_macho(data) || macho_input::is_fat(data) {
+    if macho_input::is_macho(data) || bald_macho_fat::is_fat(data) {
         Some(InputFormat::Macho)
     } else if coff::is_coff(data) {
         Some(InputFormat::Coff)

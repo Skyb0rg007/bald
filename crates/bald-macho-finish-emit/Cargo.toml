@@ -8,6 +8,7 @@ anyhow.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
+bald-macho-commands = { path = "../bald-macho-commands" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-finish-dyld = { path = "../bald-macho-finish-dyld" }
 bald-macho-input = { path = "../bald-macho-input" }

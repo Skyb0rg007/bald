@@ -7,7 +7,8 @@ use bald_input_storage::par_collect_ok;
 use bald_input_types::FileRef;
 use bald_layout_dyn_common::{excluded_from_exports, quick_tag, split_symver};
 use bald_layout_types::{GlobalSet, Options, Placement};
-use bald_reloc::{ScanContext, ScanResult, scan_file};
+use bald_reloc::scan_file;
+use bald_reloc_scan::{ScanContext, ScanResult};
 use bald_resolve::{Definition, Resolution};
 
 pub struct ScanPre {
@@ -424,7 +425,9 @@ pub fn scan_prepare(
     let gflags = bald_reloc::build_global_flags(files, resolution, &preemptible, loader_present);
     // A fully static link has no interposable symbol anywhere; the scan's
     // fast path skips import collection wholesale on that basis.
-    let has_interposable = gflags.iter().any(|&f| f & bald_reloc::GF_INTERPOSABLE != 0);
+    let has_interposable = gflags
+        .iter()
+        .any(|&f| f & bald_reloc_scan::GF_INTERPOSABLE != 0);
     Ok(ScanPrepare {
         exports,
         export_node,

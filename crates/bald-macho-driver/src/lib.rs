@@ -6,6 +6,7 @@ use bald_args_macho::MachoArgs;
 use bald_fast_relink_commit::commit_null;
 use bald_fast_relink_probe::{FastVerdict, cached_fast_relink};
 use bald_input_load::InputContext;
+use bald_macho_core::{MachoOpts, OutputKind};
 use bald_macho_driver_dylibs::{DylibRequest, parse as parse_dylibs};
 use bald_macho_driver_load::{LoadRequest, LoadedInputs, load};
 use bald_macho_link as macho_layout;
@@ -125,13 +126,13 @@ pub fn link(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let options = macho_layout::MachoOpts {
+    let options = MachoOpts {
         kind: if macho_args.bundle {
-            macho_layout::OutputKind::Bundle
+            OutputKind::Bundle
         } else if shared {
-            macho_layout::OutputKind::Dylib
+            OutputKind::Dylib
         } else {
-            macho_layout::OutputKind::Executable
+            OutputKind::Executable
         },
         entry,
         platform_version: macho_args.platform_version,
@@ -158,9 +159,9 @@ pub fn link(
         map_file,
         discard_locals: macho_args.discard_locals || strip_all,
         icf: match icf {
-            IcfArg::None => bald_macho_icf::IcfMode::None,
-            IcfArg::Safe => bald_macho_icf::IcfMode::Safe,
-            IcfArg::All => bald_macho_icf::IcfMode::All,
+            IcfArg::None => bald_macho_atoms::IcfMode::None,
+            IcfArg::Safe => bald_macho_atoms::IcfMode::Safe,
+            IcfArg::All => bald_macho_atoms::IcfMode::All,
         },
     };
 

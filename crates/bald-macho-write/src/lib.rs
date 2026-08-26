@@ -1,12 +1,11 @@
 //! Mach-O output emission: __unwind_info conversion, the output
 //! symbol table, and the header/load-command writer.
 
-pub use bald_macho_commands::*;
-pub use bald_macho_unwind_write::*;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
 
 use bald_macho::*;
+use bald_macho_commands::out_sec_number;
 use bald_macho_core::*;
 use bald_macho_input::MachoObject;
 

@@ -8,8 +8,10 @@ use bald_input_types::FileRef;
 use bald_layout_assign_state::*;
 use bald_layout_bin::Bin;
 use bald_layout_dyn::DynShape;
-use bald_layout_script_order::section_rank;
+use bald_layout_script_order::{Plan, anchors, insert_order, order_keys, orphans, section_rank};
+use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
+use bald_layout_script_state::{ObjSym, ScriptLayoutInputs};
 use bald_layout_types::*;
 use bald_resolve::{Definition, Resolution};
 
@@ -50,8 +52,8 @@ fn order_sections(
         // ordinary rank (see `script::order_keys`).
         Some(sc) if sc.insert().is_none() => {
             report_orphans(diagnostics, sc, outsecs, placements, opts)?;
-            let keys = script::order_keys(sc, outsecs);
-            script_anchors = script::anchors(&keys);
+            let keys = order_keys(sc, outsecs);
+            script_anchors = anchors(&keys);
             order.sort_by_key(|&i| keys[i as usize]);
         }
         // An INSERT script only adds sections: rank the image as usual, then
@@ -62,7 +64,7 @@ fn order_sections(
                 (s.rank, s.name)
             });
             if let Some(sc) = script {
-                script::insert_order(sc, outsecs, &mut order);
+                insert_order(sc, outsecs, &mut order);
             }
         }
     }
@@ -111,7 +113,7 @@ fn report_orphans(
             }
         }
     }
-    let orphans = script::orphans(sc, outsecs, &fed);
+    let orphans = orphans(sc, outsecs, &fed);
     let fatal = opts.orphan_handling == bald_args_elf::OrphanHandling::Error;
     for name in &orphans {
         let name = String::from_utf8_lossy(name);
@@ -137,7 +139,7 @@ fn script_object_symbols(
     resolution: &Resolution,
     files: &[FileRef],
     placements: &[&mut [Placement]],
-) -> FxHashMap<Vec<u8>, script::ObjSym> {
+) -> FxHashMap<Vec<u8>, ObjSym> {
     let Some(sc) = sc else {
         return FxHashMap::default();
     };
@@ -146,19 +148,19 @@ fn script_object_symbols(
         .filter_map(|name| {
             let g = resolution.lookup(name.as_bytes())?;
             let value = match g.def {
-                Definition::Absolute(value) => script::ObjSym::Abs(value),
+                Definition::Absolute(value) => ObjSym::Abs(value),
                 Definition::Section(reference) => {
                     let object = &files[reference.file as usize];
                     let symbol = object.symbols.get(reference.sym as usize)?;
                     if symbol.st_shndx == SHN_ABS {
-                        script::ObjSym::Abs(symbol.st_value)
+                        ObjSym::Abs(symbol.st_value)
                     } else {
                         let placement =
                             placements[reference.file as usize].get(symbol.st_shndx as usize)?;
                         if placement.out_sec >= MERGE_SEC {
                             return None;
                         }
-                        script::ObjSym::Sec {
+                        ObjSym::Sec {
                             sec: placement.out_sec,
                             off: placement.offset + symbol.st_value,
                             file: reference.file,
@@ -334,7 +336,7 @@ struct AddressInputs<'a, 'opts> {
     resolution: &'a Resolution,
     order: &'a [u32],
     script_dots: &'a [(u32, u32, u64)],
-    script_objsyms: &'a FxHashMap<Vec<u8>, script::ObjSym>,
+    script_objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
     base: u64,
     page: u64,
     headers_size: u64,
@@ -360,7 +362,7 @@ fn assign_addresses(
     outsecs: &mut [OutputSection],
     placements: &mut [&'static mut [Placement]],
     mut segments: Vec<Segment>,
-    script_plan: Option<script::Plan>,
+    script_plan: Option<Plan>,
     mut script_data: Vec<(u32, u32, u64, u8)>,
     mut script_fills: Vec<ScriptWrite>,
 ) -> Result<AssignedAddresses> {
@@ -411,7 +413,7 @@ fn assign_addresses(
         })?;
         match opts.script {
             Some(sc) => script::symbols(
-                script::ScriptLayoutInputs {
+                ScriptLayoutInputs {
                     sections: sc,
                     order,
                     script_dots,
@@ -429,7 +431,7 @@ fn assign_addresses(
     };
 
     if let Some(sc) = opts.script {
-        script_fills.extend(script::data_writes(
+        script_fills.extend(data_writes(
             sc,
             outsecs,
             &script_syms,
@@ -725,7 +727,7 @@ pub fn prepare(
     // it assigns are worth.
     let script_plan = match replacing_script {
         Some(sc) => Some(script::assign(
-            script::ScriptLayoutInputs {
+            ScriptLayoutInputs {
                 sections: sc,
                 order: &order,
                 script_dots: &script_dots,

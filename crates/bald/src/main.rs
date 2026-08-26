@@ -1,7 +1,6 @@
 use bald_args as args;
 use bald_fast_relink::direct_input_paths;
 use bald_input_format::{InputFormat, detect as detect_input_format};
-use bald_link_lto as lto;
 use bald_output as output;
 use bald_pool as pool;
 use bald_response::cmdline_args;
@@ -13,7 +12,7 @@ static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 
 use anyhow::Result;
 fn main() {
-    lto::maybe_run_gcc_make_wrapper();
+    bald_gcc_lto_route::maybe_run_gcc_make_wrapper();
     let timing_start = std::time::Instant::now();
     // glibc serves every allocation past 128KB with a fresh mmap and
     // munmaps it on free — each table the link builds is faulted in page by

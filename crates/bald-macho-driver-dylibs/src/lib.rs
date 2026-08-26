@@ -2,9 +2,9 @@
 
 use anyhow::Result;
 use bald_input_storage::par_collect_ok;
+use bald_macho_core::Arch;
 use bald_macho_driver_load::DylibKind;
 use bald_macho_input::{self as macho_input, MachoDylib, MachoObject};
-use bald_macho_link::Arch;
 
 pub struct DylibRequest<'a> {
     pub inputs: &'a [(std::path::PathBuf, DylibKind, bool, &'static [u8])],

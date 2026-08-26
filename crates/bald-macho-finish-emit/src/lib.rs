@@ -2,15 +2,15 @@
 
 use anyhow::Result;
 use bald_macho::INDIRECT_SYMBOL_LOCAL;
+use bald_macho_commands::{
+    CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, write_header_and_commands,
+};
 use bald_macho_core::{Arch, Def, MachoOpts, OutSec, Placement, SegOut, align_u32, align_up};
 use bald_macho_finish_dyld::DyldBlobs;
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_link_util::{find_uuid_field, image_digest, write_executable};
 use bald_macho_map::{MapInputs, render_map};
-use bald_macho_write::{
-    BuiltSymtab, CommandHeader, CommandInputs, CommandLinkedit, CommandSegments, SymtabInputs,
-    build_symtab, write_header_and_commands,
-};
+use bald_macho_write::{BuiltSymtab, SymtabInputs, build_symtab};
 use rustc_hash::FxHashMap;
 use std::path::Path;
 

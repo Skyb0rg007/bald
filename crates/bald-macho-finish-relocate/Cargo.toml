@@ -8,8 +8,8 @@ anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
+bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-icf = { path = "../bald-macho-icf" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-reloc = { path = "../bald-macho-reloc" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }

@@ -336,7 +336,8 @@ fn write_pie_relative(
         let value = match target {
             GotTarget::Global(global_index) => {
                 if dynamic.glob_dat.contains(&global_index)
-                    || layout.global_flags[global_index as usize] & bald_reloc::GF_BASE_REL == 0
+                    || layout.global_flags[global_index as usize] & bald_reloc_scan::GF_BASE_REL
+                        == 0
                 {
                     continue;
                 }

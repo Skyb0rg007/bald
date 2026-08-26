@@ -7,6 +7,7 @@ edition.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 bald-macho = { path = "../bald-macho" }
+bald-macho-commands = { path = "../bald-macho-commands" }
 bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-discover = { path = "../bald-macho-discover" }
 bald-macho-input = { path = "../bald-macho-input" }
@@ -15,6 +16,5 @@ bald-macho-link-util = { path = "../bald-macho-link-util" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 bald-macho-layout = { path = "../bald-macho-layout" }
 bald-macho-prepare = { path = "../bald-macho-prepare" }
-bald-macho-reloc = { path = "../bald-macho-reloc" }
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-macho-unwind = { path = "../bald-macho-unwind" }
-bald-macho-write = { path = "../bald-macho-write" }

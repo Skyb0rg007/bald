@@ -16,7 +16,7 @@ pub struct RelocateInput<'a, 'names> {
     pub sections: &'a [OutSec],
     pub placements: &'a [Vec<Option<Placement>>],
     pub objects: &'a [MachoObject],
-    pub folds: &'a bald_macho_icf::Folds,
+    pub folds: &'a bald_macho_atoms::Folds,
     pub globals: &'a FxHashMap<&'names [u8], Def>,
     pub imports: &'a Imports,
     pub arch: Arch,

@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use bald_macho::*;
 use bald_macho_core::*;
 use bald_macho_input::MachoObject;
-use bald_macho_reloc::*;
+use bald_macho_reloc_target::{final_addr, section_out_addr};
 
 struct CuResolver<'a> {
     out_secs: &'a [OutSec],

@@ -30,11 +30,11 @@ dependencies = [
  "bald-bumpalloc",
  "bald-elf-driver",
  "bald-fast-relink",
+ "bald-gcc-lto-route",
  "bald-input-cache",
  "bald-input-format",
  "bald-input-load",
  "bald-input-storage",
- "bald-link-lto",
  "bald-macho-driver",
  "bald-output",
  "bald-pe-driver",
@@ -704,6 +704,7 @@ dependencies = [
  "bald-input-archive",
  "bald-input-load",
  "bald-macho",
+ "bald-macho-fat",
  "bald-macho-input",
  "bald-macho-lto",
  "tempfile",
@@ -893,7 +894,9 @@ dependencies = [
  "bald-layout-dyn",
  "bald-layout-emit-relocs",
  "bald-layout-script-order",
+ "bald-layout-script-output",
  "bald-layout-script-pass",
+ "bald-layout-script-state",
  "bald-layout-types",
  "bald-resolve",
  "bald-script",
@@ -1121,6 +1124,7 @@ dependencies = [
  "bald-layout-dyn-select",
  "bald-layout-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve",
  "bald-script",
  "rayon",
@@ -1166,6 +1170,7 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-layout-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve",
  "rayon",
  "rustc-hash",
@@ -1389,7 +1394,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
- "bald-macho-icf",
+ "bald-macho-atoms",
  "bytemuck",
  "rustc-hash",
 ]
@@ -1423,9 +1428,10 @@ dependencies = [
  "bald-fast-relink-probe",
  "bald-input-cache",
  "bald-input-load",
+ "bald-macho-atoms",
+ "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-driver-load",
- "bald-macho-icf",
  "bald-macho-link",
  "bald-macho-rel",
  "bald-timing",
@@ -1437,9 +1443,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-input-storage",
+ "bald-macho-core",
  "bald-macho-driver-load",
  "bald-macho-input",
- "bald-macho-link",
  "rayon",
  "rustc-hash",
 ]
@@ -1457,8 +1463,9 @@ dependencies = [
  "bald-input-load",
  "bald-input-storage",
  "bald-macho",
+ "bald-macho-core",
+ "bald-macho-fat",
  "bald-macho-input",
- "bald-macho-link",
  "bald-macho-lto",
  "rayon",
  "rustc-hash",
@@ -1486,11 +1493,11 @@ name = "bald-macho-finish"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-macho-atoms",
  "bald-macho-core",
  "bald-macho-finish-dyld",
  "bald-macho-finish-emit",
  "bald-macho-finish-relocate",
- "bald-macho-icf",
  "bald-macho-input",
  "rustc-hash",
 ]
@@ -1505,7 +1512,7 @@ dependencies = [
  "bald-macho-dyld",
  "bald-macho-input",
  "bald-macho-link-util",
- "bald-macho-reloc",
+ "bald-macho-reloc-target",
  "rustc-hash",
 ]
 
@@ -1515,6 +1522,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-finish-dyld",
  "bald-macho-input",
@@ -1532,8 +1540,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-atoms",
  "bald-macho-core",
- "bald-macho-icf",
  "bald-macho-input",
  "bald-macho-reloc",
  "bald-macho-unwind",
@@ -1580,6 +1588,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-discover",
  "bald-macho-finish",
@@ -1588,9 +1597,8 @@ dependencies = [
  "bald-macho-link-synthetics",
  "bald-macho-link-util",
  "bald-macho-prepare",
- "bald-macho-reloc",
+ "bald-macho-reloc-target",
  "bald-macho-unwind",
- "bald-macho-write",
  "rustc-hash",
 ]
 
@@ -1652,6 +1660,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-atoms",
  "bald-macho-core",
  "bald-macho-dyld",
  "bald-macho-icf",
@@ -1659,7 +1668,6 @@ dependencies = [
  "bald-macho-live",
  "bald-macho-reloc",
  "bald-macho-unwind",
- "bald-macho-write",
  "rustc-hash",
 ]
 
@@ -1669,6 +1677,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-macho",
+ "bald-macho-atoms",
  "bald-macho-core",
  "bald-macho-icf",
  "bald-macho-input",
@@ -1750,7 +1759,7 @@ dependencies = [
  "bald-macho",
  "bald-macho-core",
  "bald-macho-input",
- "bald-macho-reloc",
+ "bald-macho-reloc-target",
  "bald-macho-unwind",
  "rustc-hash",
 ]
@@ -1764,7 +1773,6 @@ dependencies = [
  "bald-macho-core",
  "bald-macho-debug",
  "bald-macho-input",
- "bald-macho-unwind-write",
  "rustc-hash",
 ]
 
@@ -1887,6 +1895,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve",
 ]
 
@@ -1964,6 +1973,7 @@ dependencies = [
  "bald-output-dyn-symbols",
  "bald-output-plt",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve",
  "bytemuck",
 ]

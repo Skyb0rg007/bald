@@ -32,7 +32,7 @@
 //! function pointers, which is the documented contract of the flag everywhere.
 
 use bald_macho::*;
-pub use bald_macho_atoms::*;
+use bald_macho_atoms::*;
 use bald_macho_input::{MachoObject, MachoSection};
 use rustc_hash::FxHashMap;
 

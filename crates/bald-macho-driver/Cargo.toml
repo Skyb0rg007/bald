@@ -14,7 +14,8 @@ bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-input-cache = { path = "../bald-input-cache" }
 bald-input-load = { path = "../bald-input-load" }
-bald-macho-icf = { path = "../bald-macho-icf" }
+bald-macho-atoms = { path = "../bald-macho-atoms" }
+bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-link = { path = "../bald-macho-link" }
 bald-macho-rel = { path = "../bald-macho-rel" }
 bald-timing = { path = "../bald-timing" }

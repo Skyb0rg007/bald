@@ -13,6 +13,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc = { path = "../bald-reloc" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-resolve = { path = "../bald-resolve" }
 rayon.workspace = true
 rustc-hash.workspace = true

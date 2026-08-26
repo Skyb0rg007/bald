@@ -13,7 +13,7 @@ use std::ffi::c_int;
 
 use bald_args_common::{Input, InputKind};
 use bald_args_elf::LinkArgs;
-pub use bald_gcc_lto_route::*;
+use bald_gcc_lto_route::*;
 use bald_input::{
     InputContext, LazySym, RawInput, expand_inputs, mmap_input, parse_object,
     parse_relocatable_lto_object, scan_lazy_symbols,

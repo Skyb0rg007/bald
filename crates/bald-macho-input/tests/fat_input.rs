@@ -1,5 +1,6 @@
 use bald_macho::*;
-use bald_macho_input::{FAT_MAGIC, fat_slice, filetype, parse_bytes};
+use bald_macho_fat::{FAT_MAGIC, fat_slice};
+use bald_macho_input::{filetype, parse_bytes};
 
 #[test]
 fn an_odd_universal_slice_reaches_the_object_reader() {

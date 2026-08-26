@@ -104,7 +104,7 @@ pub struct MachoOpts<'a> {
     /// `--icf`: fold identical code atoms. `Safe` folds nothing on Mach-O —
     /// there is no address-significance table to prove it by (see
     /// bald-macho-icf).
-    pub icf: bald_macho_icf::IcfMode,
+    pub icf: bald_macho_atoms::IcfMode,
     /// `-rpath`: directories dyld searches for `@rpath/...` dependencies.
     pub rpaths: &'a [String],
     /// `-dead_strip`: drop atoms nothing reaches.

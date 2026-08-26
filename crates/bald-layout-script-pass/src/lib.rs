@@ -16,9 +16,9 @@ use anyhow::{Result, bail};
 use rustc_hash::FxHashMap;
 
 use bald_elf::*;
-pub use bald_layout_script_order::*;
-pub use bald_layout_script_output::*;
-pub use bald_layout_script_state::*;
+use bald_layout_script_order::*;
+use bald_layout_script_output::*;
+use bald_layout_script_state::*;
 use bald_layout_types::{OutputSection, Placement, ScriptSecPlan, ehdr_size, phdr_size};
 
 /// Lay the image out under the script. `extras` is the number of program

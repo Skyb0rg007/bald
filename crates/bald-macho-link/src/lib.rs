@@ -8,18 +8,17 @@ use anyhow::Result;
 use rustc_hash::FxHashMap;
 use std::path::Path;
 
+use bald_macho_commands::out_sec_number;
 use bald_macho_discover::{Discovery, DiscoveryInputs, discover};
 use bald_macho_finish::{
     FinishConfig, FinishContext, FinishFixups, FinishImage, FinishInput, finish,
 };
 use bald_macho_input::{MachoDylib, MachoObject};
 use bald_macho_layout::{ImageLayout, LayoutRequest, layout as layout_image};
-pub use bald_macho_link_util::collect_direct_binds;
 use bald_macho_prepare::{Prepared, prepare};
 
-pub use bald_macho_core::*;
-use bald_macho_reloc::*;
-use bald_macho_write::*;
+use bald_macho_core::*;
+use bald_macho_reloc_target::final_addr;
 
 use addresses::AddressRequest;
 use bald_macho_link_synthetics::SyntheticRequest;
