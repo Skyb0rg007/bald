@@ -10,6 +10,7 @@ pub fn check_and_compress(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     args: &LinkArgs<'_>,
     files: &[bald_input_types::FileRef],
+    discarded: &[Option<Vec<bool>>],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &bald_resolve::Resolution,
     layout: &mut bald_layout::Layout,
@@ -100,7 +101,7 @@ pub fn check_and_compress(
     // when something references SYM — how glibc says a function is
     // dangerous. Nothing to do unless an input carried one, which is what
     // the list being empty means.
-    let link_warnings = bald_layout_bin::link_warnings(files);
+    let link_warnings = bald_layout_bin::link_warnings(files, discarded);
     if !link_warnings.is_empty() {
         for (sym, text) in &link_warnings {
             // Referenced, not merely present: the object that carries the

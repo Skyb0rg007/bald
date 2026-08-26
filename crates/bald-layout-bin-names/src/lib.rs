@@ -248,44 +248,38 @@ pub fn is_linker_ir_section(name: &[u8]) -> bool {
     name.starts_with(b".gnu.lto_") || name == b".llvmbc" || name == b".llvmcmd"
 }
 
-/// `.gnu.warning.SYM` sections seen so far: (symbol, the section header
-/// carrying the message).
+/// Every surviving `.gnu.warning.SYM` input: (symbol, message text).
 ///
-/// A global because the walks that see these sections run in parallel, one
-/// per file, and this is the only thing any of them wants to say to the rest
-/// of the link — threading a channel for a message glibc emits a handful of
-/// times would cost every ordinary link something.
-static LINK_WARNINGS: std::sync::Mutex<Vec<(&'static [u8], Shdr)>> =
-    std::sync::Mutex::new(Vec::new());
-
-fn note_link_warning(sym: &[u8], shdr: &Shdr) {
-    // The name lives in the mmapped object, which outlives the link.
-    let sym: &'static [u8] = unsafe { std::mem::transmute::<&[u8], &'static [u8]>(sym) };
-    LINK_WARNINGS
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .push((sym, *shdr));
-}
-
-/// Every `.gnu.warning.SYM` the link passed over: (symbol, message text).
-/// The message is read from the object that carried it, which is why the
-/// header is kept rather than the bytes.
-pub fn link_warnings(files: &[FileRef]) -> Vec<(&'static [u8], String)> {
-    let seen = std::mem::take(&mut *LINK_WARNINGS.lock().unwrap_or_else(|p| p.into_inner()));
-    seen.into_iter()
-        .filter_map(|(sym, shdr)| {
-            // The section is small and belongs to one of these objects; find
-            // the one whose mapping covers it.
-            let text = files.iter().find_map(|obj| {
-                let start = shdr.sh_offset as usize;
-                let end = start.checked_add(shdr.sh_size as usize)?;
-                obj.data.get(start..end).filter(|_| {
-                    obj.sections
-                        .iter()
-                        .any(|s| s.sh_offset == shdr.sh_offset && s.sh_size == shdr.sh_size)
+/// This deliberately scans at the one point that consumes these diagnostics
+/// instead of making the parallel section-classification hot path append to
+/// process-global state. Warning sections are rare, and the name lookup is
+/// deferred until a section has the flags that can make it one.
+pub fn link_warnings(
+    files: &[FileRef],
+    discarded: &[Option<Vec<bool>>],
+) -> Vec<(&'static [u8], String)> {
+    files
+        .iter()
+        .enumerate()
+        .flat_map(|(fi, obj)| {
+            obj.sections
+                .iter()
+                .enumerate()
+                .filter_map(move |(shndx, shdr)| {
+                    if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) != 0
+                        || name_irrelevant_type(shdr.sh_type)
+                        || discarded[fi].as_deref().is_some_and(|mask| mask[shndx])
+                    {
+                        return None;
+                    }
+                    let sym = obj
+                        .section_name(shdr)
+                        .strip_prefix(b".gnu.warning.".as_slice())?;
+                    let start = shdr.sh_offset as usize;
+                    let end = start.checked_add(shdr.sh_size as usize)?;
+                    let text = obj.data.get(start..end)?;
+                    Some((sym, String::from_utf8_lossy(text).into_owned()))
                 })
-            })?;
-            Some((sym, String::from_utf8_lossy(text).into_owned()))
         })
         .collect()
 }
@@ -311,12 +305,10 @@ pub fn is_placed(shdr: &Shdr, name: &[u8], strip_debug: bool) -> bool {
     if shdr.sh_flags & SHF_EXCLUDE != 0 {
         return false;
     }
-    // `.gnu.warning.SYM` is a message for the linker to deliver, not
-    // content: ld prints it when something references SYM and drops the
-    // section. Recorded on the way past, where the name is already decoded
-    // and the section is already being skipped.
-    if let Some(sym) = name.strip_prefix(b".gnu.warning.".as_slice()) {
-        note_link_warning(sym, shdr);
+    // `.gnu.warning.SYM` is a message for the linker to deliver, not output
+    // content. The diagnostic pass finds surviving warning sections directly;
+    // classification itself remains pure.
+    if name.starts_with(b".gnu.warning.") {
         return false;
     }
     if strip_debug && (name.starts_with(b".debug_") || name.starts_with(b".zdebug_")) {

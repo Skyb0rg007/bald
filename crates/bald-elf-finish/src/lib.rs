@@ -253,6 +253,7 @@ pub fn finish_link_expanded(
         diagnostics,
         args,
         &files,
+        &discarded,
         &dsos,
         &resolution,
         &mut layout,
